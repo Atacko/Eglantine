@@ -979,7 +979,14 @@ void Device::LoadStaticPipelineCache() {
         create(0, nullptr);
         return;
     }
-    create(data.size(), data.empty() ? nullptr : data.data());
+    try {
+        create(data.size(), data.empty() ? nullptr : data.data());
+    } catch (const vk::Exception& e) {
+        const bool removed = Common::FS::RemoveFile(filename);
+        LOG_WARNING(Render_Vulkan, "Vulkan static pipeline cache rejected ({}); {}. Retrying empty",
+                    e.what(), removed ? "discarded cache" : "failed to discard cache");
+        create(0, nullptr);
+    }
 }
 
 void Device::SaveStaticPipelineCache() const {

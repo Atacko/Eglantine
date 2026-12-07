@@ -4574,10 +4574,19 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
         std::vector<char> cache_data(cache_size);
         file.read(cache_data.data(), cache_size);
 
-        LOG_INFO(Render_Vulkan,
-                 "Loaded Vulkan driver pipeline cache: ", Common::FS::PathToUTF8String(filename));
-
-        return create_pipeline_cache(cache_size, cache_data.data());
+        file.close();
+        try {
+            auto cache = create_pipeline_cache(cache_size, cache_data.data());
+            LOG_INFO(Render_Vulkan, "Loaded Vulkan driver pipeline cache: {}",
+                     Common::FS::PathToUTF8String(filename));
+            return cache;
+        } catch (const vk::Exception& e) {
+            const bool removed = Common::FS::RemoveFile(filename);
+            LOG_WARNING(Render_Vulkan,
+                        "Vulkan driver pipeline cache rejected ({}); {}. Retrying empty", e.what(),
+                        removed ? "discarded cache" : "failed to discard cache");
+            return create_pipeline_cache(0, nullptr);
+        }
 
     } catch (const std::ios_base::failure& e) {
         LOG_ERROR(Common_Filesystem, "{}", e.what());

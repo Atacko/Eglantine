@@ -85,7 +85,7 @@ See also [an extended breakdown of graphics options](./Graphics.mdx).
 | **Extended Dynamic State** | Selects how many Vulkan extended dynamic state features to use. Higher levels expose more features and may improve performance, but can cause graphical issues. |
 | **Vertex Input Dynamic State** | Enables Vulkan vertex input dynamic state. |
 | **Use persistent pipeline cache** | Saves shaders to storage to speed up later game launches. The UI describes disabling it as intended for debugging. |
-| **Use Vulkan pipeline cache** | Enables a GPU-vendor-specific Vulkan pipeline cache, which may improve shader loading when the driver does not save pipeline cache files itself. |
+| **Use Vulkan pipeline cache** | Enables a GPU-vendor-specific Vulkan pipeline cache, which may improve shader loading when the driver does not save pipeline cache files itself. If the driver rejects saved cache data, Eglantine discards it and retries with an empty cache. |
 | **Force Maxwell lowering for vertex shaders** | Translates Switch 2 vertex shaders through the Maxwell lowering instead of the direct Ampere frontend. The same lowering is used automatically when a vertex shader's direct translation is rejected or its pipeline fails to build. It is slower to translate, so leave it off unless the direct path misbehaves. |
 
 :::warning[Graphics extensions]
