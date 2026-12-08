@@ -17,6 +17,7 @@
 #include "common/common_types.h"
 #include "common/settings.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/renderer_vulkan/disabled_color_aliases.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/vertex_repack.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
@@ -175,12 +176,11 @@ void FixedPipelineState::SetupDirtyRegisters(Tegra::Engines::Maxwell3D& maxwell3
     TRACK(blend_per_target_enabled);
     TRACK(blend_per_target);
     TRACK(iterated_blend);
-    for (size_t index = 0; index < Maxwell::NumRenderTargets; ++index) {
-        track(MAXWELL3D_REG_INDEX(rt) +
-                  (index * sizeof(Maxwell::RenderTargetConfig) +
-                   offsetof(Maxwell::RenderTargetConfig, format)) / sizeof(u32),
-              1);
-    }
+    // Aliases affect the pipeline's color formats even with dynamic write masks.
+    TRACK(rt);
+    TRACK(rt_control);
+    TRACK(color_mask_common);
+    TRACK(color_mask);
     for (size_t index = 0; index < Maxwell::NumViewports; ++index) {
         track(MAXWELL3D_REG_INDEX(viewport_transform) +
                   (index * sizeof(Maxwell::ViewportTransform) +
@@ -226,10 +226,6 @@ void FixedPipelineState::SetupDirtyRegisters(Tegra::Engines::Maxwell3D& maxwell3
             TRACK(polygon_offset_line_enable);
             TRACK(polygon_offset_fill_enable);
         }
-    }
-    if (!features.has_extended_dynamic_state_3_blend) {
-        TRACK(color_mask_common);
-        TRACK(color_mask);
     }
     if (!features.has_dynamic_state3_logic_op_enable) {
         TRACK(logic_op.enable);
@@ -379,8 +375,10 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
     line_stipple_factor = regs.line_stipple_params.factor;
     line_stipple_pattern = regs.line_stipple_params.pattern;
 
+    const u8 unused = DisabledColorAliases(regs);
     for (size_t i = 0; i < regs.rt.size(); ++i) {
-        color_formats[i] = static_cast<u8>(regs.rt[i].format);
+        const auto format = (unused & (1U << i)) ? Tegra::RenderTargetFormat::NONE : regs.rt[i].format;
+        color_formats[i] = static_cast<u8>(format);
     }
     // The reference is part of the pipeline only while the test compares with it: title 1
     // animates the register with the test off (text fading in and out), which made a new
