@@ -21,6 +21,9 @@
 #include "core/device_memory.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/kernel.h"
+#include "core/hle/nvn/bridge.h"
+#include "core/memory.h"
 
 namespace Core {
 
@@ -142,8 +145,42 @@ ArmScarletNx64::~ArmScarletNx64() {
 
 void ArmScarletNx64::Svc(CPU* cpu, u32 imm) {
     auto& self = From(cpu);
+    if (self.m_scalar_thread && imm >= NvnHle::Thunk::SvcBase && self.TryScalarSvc(imm)) {
+        return;
+    }
     self.m_svc = imm;
     self.YieldToHost(HaltReason::SupervisorCall, true, true);
+}
+
+bool ArmScarletNx64::TryScalarSvc(u32 svc) {
+    auto* bridge = NvnHle::Bridge::ScalarCandidate(svc);
+    if (!bridge || m_interrupt.load(std::memory_order_acquire)) {
+        return false;
+    }
+    auto& system = m_process->m_system;
+    auto& process = m_process->m_process;
+    const u32 core = system.Kernel().GetCurrentHostThreadID();
+    const u64 pc = m_cpu.pc;
+    const u64 lr = m_cpu.x[30];
+    if (pc < sizeof(u32) || (lr & 3) != 0 || lr >> 48 ||
+        !NvnHle::Bridge::CanRunScalar(system, *this, m_scalar_thread, &process, core)) {
+        return false;
+    }
+    // Sail resumes at the instruction after SVC. Only an immutable HLE return stub is valid.
+    std::array<u32, 4> words{};
+    if (!process.GetMemory().TryReadNormalPage(pc - sizeof(u32), words.data(), sizeof(words)) ||
+        words != NvnHle::Thunk::DirectSlotWords(svc - NvnHle::Thunk::SvcBase) ||
+        m_process->CodeGeneration() != m_suspended_generation) {
+        return false;
+    }
+    u64 x0 = m_cpu.x[0];
+    const std::array<u64, 4> args{m_cpu.x[1], m_cpu.x[2], m_cpu.x[3], m_cpu.x[4]};
+    if (!bridge->TryHandleScalar(system, &process, svc, pc, x0, args)) {
+        return false;
+    }
+    m_cpu.x[0] = x0;
+    m_cpu.excl_on = 0;
+    return true;
 }
 
 void ArmScarletNx64::Undefined(CPU* cpu, u64 pc, u32 word) {
@@ -262,14 +299,19 @@ HaltReason ArmScarletNx64::RunThread(Kernel::KThread* thread) {
     m_resumable = false;
     m_fault_scope.fault.exception = 0;
     m_fault_scope.last_attempt.exception = 0;
+    m_suspended_generation = generation;
+    m_scalar_thread = NvnHle::Bridge::ScalarEnabled() && m_process->m_process.IsSwitch2() &&
+                              ScarletNxDispatchCache::IsStable(generation)
+                          ? thread
+                          : nullptr;
     SetScarletNxFaultScope(&m_fault_scope);
     m_guest = ctx::jump_fcontext(m_guest, this).fctx;
     SetScarletNxFaultScope(nullptr);
+    m_scalar_thread = nullptr;
 
     SaveCpu();
     if (m_resumable) {
         m_suspended_thread_id = thread->GetThreadId();
-        m_suspended_generation = generation;
         m_suspended_ctx = m_ctx;
     }
     return m_halt;

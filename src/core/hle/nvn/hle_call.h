@@ -160,6 +160,12 @@ void InvalidateMappedRange(Call& c, u64 address, u64 size);
 /// of its function; without one (unit tests) they are only collected and can be invoked by name.
 class Registry {
 public:
+    template <VideoCommon::Nvn::ScalarCommand Command>
+    static bool Record(VideoCommon::Nvn::Recorder& recorder, u64& command_buffer,
+                       const std::array<u64, 4>& args) {
+        return recorder.TryRecordScalar(Command, command_buffer, args);
+    }
+
     explicit Registry(Bridge* nvn_bridge) : bridge{nvn_bridge} {}
 
     /// Registers `H` as the body of the NVN function `name` (must be in nvn_functions.inc).
@@ -168,7 +174,7 @@ public:
         AddImpl(name, H, &Invoke<H>);
     }
     template <Handler H>
-    void Add(std::string_view name, VideoCommon::Nvn::ScalarCommand scalar) {
+    void Add(std::string_view name, ScalarFn scalar) {
         AddImpl(name, H, &Invoke<H>, scalar);
     }
     /// Registers `H` as the body of the hooked nv:: symbol `mangled_name`.
@@ -210,7 +216,7 @@ private:
                          bool observer);
     void AddImpl(std::string_view name, Handler handler, HleFn bridge_fn);
     void AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
-                 VideoCommon::Nvn::ScalarCommand scalar);
+                 ScalarFn scalar);
     void AddNvImpl(std::string_view name, Handler handler, HleFn bridge_fn, bool observer);
 
     Bridge* bridge;

@@ -51,6 +51,22 @@ inline constexpr u32 Brk0 = 0xD4200000;
     return {EncodeSvc(SvcBase + slot), EncodeLdrX16Literal(distance), BrX16, Brk0};
 }
 
+/// A direct HLE call can complete in the CPU callback. Backends which continue at the
+/// next instruction after an SVC must see a return, never the pass-through trampoline.
+[[nodiscard]] constexpr std::array<u32, 4> DirectSlotWords(u32 slot) {
+    constexpr u32 ret = 0xD65F03C0;
+    return {EncodeSvc(SvcBase + slot), ret, Brk0, Brk0};
+}
+
+/// SDKs that do not special-case texture zero use only integer arithmetic. X17 (IP1)
+/// is a scratch register under AAPCS64. Preserve X1, X2, the flags, and the link register.
+inline constexpr std::array<u32, 4> TextureHandleWords{
+    0x93407C20, // sxtw x0, w1
+    0x93407C51, // sxtw x17, w2
+    0xAA115000, // orr  x0, x0, x17, lsl #20
+    0xD65F03C0, // ret
+};
+
 /// Decodes `ldr x16, <literal>` located at `pc`; returns the literal's address, or false.
 [[nodiscard]] bool DecodeLdrX16Literal(u32 word, u64 pc, u64& literal_address);
 

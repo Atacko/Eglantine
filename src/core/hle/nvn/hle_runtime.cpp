@@ -879,11 +879,11 @@ Handler Registry::Find(std::string_view name) {
 }
 
 void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn) {
-    AddImpl(name, handler, bridge_fn, VideoCommon::Nvn::ScalarCommand::None);
+    AddImpl(name, handler, bridge_fn, nullptr);
 }
 
 void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
-                       VideoCommon::Nvn::ScalarCommand scalar) {
+                       ScalarFn scalar) {
     const auto names = FunctionNames();
     const auto it = std::ranges::find(names, name);
     if (it == names.end() || handlers.contains(name)) {

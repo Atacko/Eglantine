@@ -31,12 +31,12 @@ class System;
 } // namespace Core
 
 namespace Kernel {
+class KProcess;
 class KThread;
-}
+} // namespace Kernel
 
 namespace VideoCommon::Nvn {
 class Recorder;
-enum class ScalarCommand : u8;
 }
 
 namespace Core::NvnHle {
@@ -44,6 +44,10 @@ namespace Core::NvnHle {
 /// HLE function body. Reads its arguments from / writes its results to the guest register context.
 /// The bridge sets pc = x30 after the body returns, so the thunk's ldr/br tail never runs.
 using HleFn = void (*)(Core::System&, Kernel::Svc::ThreadContext&);
+
+/// Runs inside a CPU callback. No waits, allocations or trapping guest accesses. On failure
+/// leave the registers and recorder untouched so the ordinary HLE body can run.
+using ScalarFn = bool (*)(VideoCommon::Nvn::Recorder&, u64& x0, const std::array<u64, 4>& args);
 
 /// Guest register and memory access for the bridge. Real implementation wraps the ArmInterface of
 /// the halted core; tests supply a fake.
@@ -119,16 +123,20 @@ public:
 
     /// PhysicalCore hook: handles `svc` when it is a thunk SVC of the registered region. Returns
     /// false when the call is not ours, in which case the caller falls through to Svc::Call.
-    static bool Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& interface,
+    static bool Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& cpu,
                        u32 svc);
 
+    [[nodiscard]] static bool ScalarEnabled();
     [[nodiscard]] static Bridge* ScalarCandidate(u32 svc);
+    [[nodiscard]] static bool CanRunScalar(Core::System& system, Core::ArmInterface& cpu,
+                                           Kernel::KThread* thread, Kernel::KProcess* process,
+                                           u32 core);
     [[nodiscard]] bool TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
-                                       u64 cmd_va, const std::array<s32, 4>& values);
+                                       u64& x0, const std::array<u64, 4>& values);
     /// Completes slot and boot checks on a callback whose thunk words have been validated.
     [[nodiscard]] bool TryDispatchScalar(const void* process, u32 svc, u64 pc,
-                                         VideoCommon::Nvn::Recorder& recorder, u64 cmd_va,
-                                         const std::array<s32, 4>& values);
+                                         VideoCommon::Nvn::Recorder& recorder, u64& x0,
+                                         const std::array<u64, 4>& values);
 
     /// System shutdown hook: stops the reporter and writes the final reports. Idempotent.
     static void Shutdown();
@@ -152,8 +160,7 @@ public:
     void SetFunctionNames(std::span<const std::string_view> names);
 
     /// Registers the HLE body of NVN function `function_id` (index in nvn_functions.inc).
-    void RegisterHle(u32 function_id, HleFn fn);
-    void RegisterHle(u32 function_id, HleFn fn, VideoCommon::Nvn::ScalarCommand scalar);
+    void RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar = nullptr);
 
     /// Registers an HLE body for a hooked nv:: symbol (exact mangled name). Used when HLE is
     /// active; without a body the original guest function runs (pass-through).
@@ -214,6 +221,17 @@ public:
     }
     [[nodiscard]] u64 SlotCalls(u32 slot) const;
     [[nodiscard]] SlotKind GetSlotKind(u32 slot) const;
+    /// The exact instruction sequence installed for a slot of the active SDK at load time.
+    [[nodiscard]] std::array<u32, 4> SlotCode(u32 slot) const {
+        switch (slots[slot].code) {
+        case SlotEncoding::Direct:
+            return Thunk::DirectSlotWords(slot);
+        case SlotEncoding::TextureHandle:
+            return Thunk::TextureHandleWords;
+        default:
+            return Thunk::SlotWords(slot);
+        }
+    }
     [[nodiscard]] std::string_view SlotName(u32 slot) const;
     [[nodiscard]] u32 AllocatedSlots() const {
         return next_slot.load(std::memory_order_acquire);
@@ -228,9 +246,11 @@ public:
     }
 
 private:
+    enum class SlotEncoding : u8 { PassThrough, Direct, TextureHandle };
     struct Slot {
         std::atomic<u64> calls{0};
         std::atomic<bool> scalar_candidate{false};
+        SlotEncoding code{};
         std::atomic<u8> kind{static_cast<u8>(SlotKind::Free)};
         u32 function_id{~0u};
         u8 name_arg{};
@@ -287,7 +307,7 @@ private:
     std::span<const std::string_view> names;
     std::map<std::string, u32, std::less<>> name_ids;
     std::array<HleFn, MaxFunctions> hle_bodies{};
-    std::array<VideoCommon::Nvn::ScalarCommand, MaxFunctions> scalar_bodies{};
+    std::array<ScalarFn, MaxFunctions> scalar_bodies{};
     std::shared_mutex scalar_mutex;
     bool scalar_active{};
     std::map<std::string, HleFn, std::less<>> nv_hooks;

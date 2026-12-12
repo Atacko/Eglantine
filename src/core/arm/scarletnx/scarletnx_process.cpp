@@ -721,7 +721,7 @@ void ScarletNxProcess::Resolve(u64 pc) {
         bool read =
             m_process.GetMemory().ReadBlockUnsafe(range->addr, snapshot.data(), snapshot.size());
         if (read && range->thunk_slot) {
-            const auto words = NvnHle::Thunk::SlotWords(*range->thunk_slot);
+            const auto words = NvnHle::Bridge::Instance().SlotCode(*range->thunk_slot);
             static_assert(sizeof(words) == NvnHle::Thunk::SlotBytes);
             read = std::memcmp(snapshot.data(), words.data(), sizeof(words)) == 0;
         }

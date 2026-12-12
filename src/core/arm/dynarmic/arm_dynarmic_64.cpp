@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstdlib>
 #include <mutex>
 #include <thread>
 #if defined(_M_X64) || defined(__x86_64__)
@@ -24,7 +23,6 @@
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
-#include "core/hle/kernel/physical_core.h"
 #include "core/hle/nvn/bridge.h"
 #include "dynarmic/interface/A64/config.h"
 #include "dynarmic/interface/jit_creation.h"
@@ -189,14 +187,8 @@ bool ArmDynarmic64::TryScalarSvc(u32 svc) {
     if (!bridge) {
         return false;
     }
-    auto& kernel = m_system.Kernel();
     auto* const process = m_cb->m_process;
-    if (m_system.DebuggerEnabled() || kernel.GetCurrentHostThreadID() != m_core_index ||
-        kernel.PhysicalCore(m_core_index).IsInterrupted() ||
-        Kernel::GetCurrentThreadPointer(kernel) != m_scalar_thread ||
-        m_scalar_thread->GetOwnerProcess() != process || process != m_system.ApplicationProcess() ||
-        process->GetArmInterface(m_core_index) != this || m_scalar_thread->HasDpc() ||
-        m_scalar_thread->GetStepState() != Kernel::StepState::NotStepping) {
+    if (!NvnHle::Bridge::CanRunScalar(m_system, *this, m_scalar_thread, process, m_core_index)) {
         return false;
     }
     return TryNvnScalarSvc(
@@ -204,7 +196,7 @@ bool ArmDynarmic64::TryScalarSvc(u32 svc) {
         [&](u64 pc, auto& words) {
             return m_cb->m_memory.TryReadNormalPage(pc, words.data(), sizeof(words));
         },
-        [&](u64 pc, u64 cmd_va, const auto& values) {
+        [&](u64 pc, u64& cmd_va, const auto& values) {
             return bridge->TryHandleScalar(m_system, process, svc, pc, cmd_va, values);
         });
 }
@@ -483,13 +475,9 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
 HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
     m_jit->ClearExclusiveState();
 #if defined(ARCHITECTURE_x86_64)
-    static const bool scalar_svc = [] {
-        const char* const value = std::getenv("EDEN_NX2_NVN_FAST_SVC");
-        return value == nullptr || std::string_view{value} != "0";
-    }();
     // Repeated cycle-accounted Run boundaries and debugger steps use the ordinary exit.
-    const bool use_scalar_svc = scalar_svc && m_uses_wall_clock && !m_cb->m_debugger_enabled &&
-                                m_cb->m_process->IsSwitch2();
+    const bool use_scalar_svc = NvnHle::Bridge::ScalarEnabled() && m_uses_wall_clock &&
+                                !m_cb->m_debugger_enabled && m_cb->m_process->IsSwitch2();
     m_scalar_thread = use_scalar_svc ? thread : nullptr;
     const auto reason = m_jit->Run();
     m_scalar_thread = nullptr;

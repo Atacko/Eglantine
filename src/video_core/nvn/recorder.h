@@ -22,6 +22,11 @@ enum class ScalarCommand : u8 {
     None,
     Viewport,
     Scissor,
+    BindTexture,
+    BindUniformBuffer,
+    BindStorageBuffer,
+    BindVertexBuffer,
+    CallCommands,
 };
 
 /// The NVN entry point the calling thread is executing (set by the HLE bridge around a body), so
@@ -357,9 +362,9 @@ public:
     void ClearColor(u64 cmd_va, s32 index, u64 values_va, u32 mask, bool is_integer);
     void ClearDepthStencil(u64 cmd_va, f32 depth, u32 depth_mask, s32 stencil, u32 stencil_mask);
     void RecordScalar(ScalarCommand command, u64 cmd_va, const std::array<s32, 4>& values);
-    /// Returns false without side effects if recording would read other memory, grow or block.
+    /// False without side effects if an argument is invalid or the call would fault, grow or block.
     [[nodiscard]] bool TryRecordScalar(ScalarCommand command, u64 cmd_va,
-                                       const std::array<s32, 4>& values);
+                                       const std::array<u64, 4>& args);
     void SetViewports(u64 cmd_va, s32 first, s32 count, u64 values_va); ///< 4 floats each
     void SetScissors(u64 cmd_va, s32 first, s32 count, u64 values_va);  ///< 4 ints each
     void SetDepthRanges(u64 cmd_va, s32 first, s32 count, u64 values_va); ///< 2 floats each

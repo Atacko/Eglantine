@@ -490,10 +490,10 @@ void RegisterCommandBufferBindFunctions(Registry& registry) {
     NVN_HLE(registry, nvnCommandBufferClearDepthStencil);
 
     registry.Add<&nvnCommandBufferSetViewport>("nvnCommandBufferSetViewport",
-        VideoCommon::Nvn::ScalarCommand::Viewport);
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::Viewport>);
     NVN_HLE(registry, nvnCommandBufferSetViewports);
     registry.Add<&nvnCommandBufferSetScissor>("nvnCommandBufferSetScissor",
-        VideoCommon::Nvn::ScalarCommand::Scissor);
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::Scissor>);
     NVN_HLE(registry, nvnCommandBufferSetScissors);
     NVN_HLE(registry, nvnCommandBufferSetDepthRange);
     NVN_HLE(registry, nvnCommandBufferSetDepthRanges);
@@ -509,16 +509,20 @@ void RegisterCommandBufferBindFunctions(Registry& registry) {
     NVN_HLE(registry, nvnCommandBufferBindVertexAttribState);
     NVN_HLE(registry, nvnCommandBufferBindVertexStreamState);
 
-    NVN_HLE(registry, nvnCommandBufferBindVertexBuffer);
+    registry.Add<&nvnCommandBufferBindVertexBuffer>("nvnCommandBufferBindVertexBuffer",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::BindVertexBuffer>);
     NVN_HLE(registry, nvnCommandBufferBindVertexBuffers);
-    NVN_HLE(registry, nvnCommandBufferBindUniformBuffer);
-    NVN_HLE(registry, nvnCommandBufferBindStorageBuffer);
+    registry.Add<&nvnCommandBufferBindUniformBuffer>("nvnCommandBufferBindUniformBuffer",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::BindUniformBuffer>);
+    registry.Add<&nvnCommandBufferBindStorageBuffer>("nvnCommandBufferBindStorageBuffer",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::BindStorageBuffer>);
     registry.Add<&BindUniformBuffersImpl<false>>("nvnCommandBufferBindUniformBuffers");
     registry.Add<&BindUniformBuffersImpl<true>>("nvnCommandBufferBindUniformBuffersDeferred");
     registry.Add<&BindStorageBuffersImpl<false>>("nvnCommandBufferBindStorageBuffers");
     registry.Add<&BindStorageBuffersImpl<true>>("nvnCommandBufferBindStorageBuffersDeferred");
 
-    registry.Add<&BindHandleImpl<Op::BindTextures>>("nvnCommandBufferBindTexture");
+    registry.Add<&BindHandleImpl<Op::BindTextures>>("nvnCommandBufferBindTexture",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::BindTexture>);
     registry.Add<&BindHandleImpl<Op::BindImages>>("nvnCommandBufferBindImage");
     registry.Add<&BindHandleImpl<Op::BindSeparateTextures>>("nvnCommandBufferBindSeparateTexture");
     registry.Add<&BindHandleImpl<Op::BindSeparateSamplers>>("nvnCommandBufferBindSeparateSampler");

@@ -4,7 +4,6 @@
 #pragma once
 
 #include <array>
-#include <bit>
 
 #include "common/common_types.h"
 #include "core/hle/nvn/thunk_encoding.h"
@@ -24,16 +23,19 @@ bool TryNvnScalarSvc(Dynarmic::A64::Jit& jit, u32 svc, ReadCode&& read_code, Dis
     }
     std::array<u32, 4> words{};
     if (!read_code(pc - sizeof(u32), words) ||
-        words != NvnHle::Thunk::SlotWords(svc - NvnHle::Thunk::SvcBase)) {
+        (words != NvnHle::Thunk::DirectSlotWords(svc - NvnHle::Thunk::SvcBase) &&
+         words != NvnHle::Thunk::SlotWords(svc - NvnHle::Thunk::SvcBase))) {
         return false;
     }
-    std::array<s32, 4> values{};
+    std::array<u64, 4> values{};
     for (size_t i = 0; i < values.size(); ++i) {
-        values[i] = std::bit_cast<s32>(static_cast<u32>(jit.GetRegister(i + 1)));
+        values[i] = jit.GetRegister(i + 1);
     }
-    if (!dispatch(pc, jit.GetRegister(0), values)) {
+    u64 x0 = jit.GetRegister(0);
+    if (!dispatch(pc, x0, values)) {
         return false;
     }
+    jit.SetRegister(0, x0);
     jit.SetPC(lr);
     return true;
 }

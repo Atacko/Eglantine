@@ -63,6 +63,7 @@ private:
 
     // Runtime hooks called by the generated code.
     static void Svc(CPU* cpu, u32 imm);
+    bool TryScalarSvc(u32 svc);
     static void Undefined(CPU* cpu, u64 pc, u32 word);
     static void Breakpoint(CPU* cpu, u64 pc, u32 imm);
     static void Poll(CPU* cpu);
@@ -87,6 +88,7 @@ private:
     HaltReason m_halt{};
     u32 m_svc{};
     std::atomic<bool> m_interrupt{};
+    Kernel::KThread* m_scalar_thread{};
 
     // The coroutine, and what it was suspended in, when it can be resumed.
     boost::context::detail::fcontext_t m_guest{};

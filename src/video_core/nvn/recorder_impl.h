@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "common/boot_counter.h"
+#include "common/container/unordered_map.h"
 #include "common/logging.h"
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/recorder.h"
@@ -369,6 +370,7 @@ struct CommandBufferObject : Object {
     u8 recording = 0; ///< 0 none, 1 recording, 2 recording without a record yet
     std::vector<std::pair<u64, u64>> pieces;
     std::vector<u64> words;
+    size_t last_record{}; ///< word index of the last record when words is nonempty
     std::vector<u64> refs; ///< references taken on this open recording (may hold duplicates)
     std::array<u64, 256> ref_cache{};
     std::vector<Action> actions;
@@ -559,7 +561,9 @@ struct Recorder::Impl {
     // Handle -> recorded list
     std::mutex lists_mutex;
     std::map<u64, ListEntry> lists;
-    std::unordered_map<u64, ListEntry*> lists_by_handle;
+    // Entries live in the ordered map. Expand resolves thousands of handles per frame,
+    // so keep its point lookup index contiguous.
+    Common::unordered_map<u64, ListEntry*> lists_by_handle;
     const std::shared_ptr<RecordedWordPool> recorded_word_pool;
     /// Synthetic lists by last use (stamp -> handle): the least recently submitted goes first when
     /// the cap is reached.

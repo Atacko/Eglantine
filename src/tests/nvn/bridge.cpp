@@ -24,6 +24,7 @@
 
 #if defined(ARCHITECTURE_x86_64)
 #include "core/arm/dynarmic/nvn_scalar_svc.h"
+#include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "dynarmic/interface/A64/config.h"
 #include "video_core/nvn/sink.h"
@@ -326,6 +327,12 @@ TEST_CASE("NVN bridge: thunk slot words", "[nvn][bridge]") {
     REQUIRE(first[2] == 0xD61F0200u); // br x16
     REQUIRE(first[3] == 0xD4200000u); // brk #0
 
+    const auto direct = Thunk::DirectSlotWords(0);
+    CHECK(direct[0] == first[0]);
+    CHECK(direct[1] == 0xD65F03C0u); // ret
+    CHECK(direct[2] == Thunk::Brk0);
+    CHECK(direct[3] == Thunk::Brk0);
+
     const auto last = Thunk::SlotWords(Thunk::ReturnSlot);
     REQUIRE(last[0] == (0xD4000001u | ((0x8000u + 2047u) << 5)));
 
@@ -597,6 +604,7 @@ TEST_CASE("NVN bridge: PrepareSdk hooks the sdk exports", "[nvn][bridge]") {
     std::array<u32, 4> words{};
     std::memcpy(words.data(), fx.image.data() + SyntheticRegionOffset, sizeof(words));
     REQUIRE(words == Thunk::SlotWords(0));
+    CHECK(words == fx.bridge->SlotCode(0));
 
     const u32 bootstrap = FindSlot(*fx.bridge, "nvnBootstrapLoader");
     u64 target{};
@@ -1278,6 +1286,51 @@ public:
     Submission submitted{};
 };
 
+TEST_CASE("NVN fast texture handle follows the SDK ABI and keeps counting thunks intact",
+          "[nvn][nvn-scalar]") {
+    const bool census = GENERATE(false, true);
+    BridgeFixture fx{Config{.census = census, .hle = true}, "scalar-handle", {}};
+    fx.bridge->SetFunctionNames(Core::NvnHle::FunctionNames());
+    fx.bridge->SetBackendProbe(&BackendAvailable);
+    Core::NvnHle::Hle::Registry registry{fx.bridge.get()};
+    Core::NvnHle::Hle::RegisterDeviceFunctions(registry);
+    fx.image = MakeSdkImage(BridgeFixture::DefaultSymbols());
+    fx.bridge->PrepareSdk({fx.image, SyntheticRegionOffset, LoadBase, "synthetic"});
+    fx.bridge->Activate(&fx.owner, RegionBase, TitleId);
+    fx.port.PutString(NamePointer, "nvnDeviceGetTextureHandle");
+    fx.port.ctx.r[0] = NamePointer;
+    REQUIRE(fx.Call(FindSlot(*fx.bridge, "nvnBootstrapLoader")));
+    const u64 thunk = fx.port.ctx.r[0];
+    REQUIRE(thunk >= RegionBase);
+    const u32 slot = static_cast<u32>((thunk - RegionBase) / Thunk::SlotBytes);
+    REQUIRE(slot < Thunk::ReturnSlot);
+    std::array<u32, 4> code{};
+    std::memcpy(code.data(), fx.image.data() + SyntheticRegionOffset + Thunk::SlotOffset(slot),
+                sizeof(code));
+    REQUIRE(code == fx.bridge->SlotCode(slot));
+    if (census || !Bridge::ScalarEnabled()) {
+        CHECK(code == Thunk::SlotWords(slot));
+        return;
+    }
+    REQUIRE(code == Thunk::DirectSlotWords(slot));
+    ScalarMemory memory;
+    ScalarSink sink;
+    VideoCommon::Nvn::Recorder recorder{memory, sink};
+    u64 x0 = 0xCAFE;
+    const auto invoke = [&](u64 texture, u64 sampler) {
+        return fx.bridge->TryDispatchScalar(&fx.owner, Thunk::SvcBase + slot, thunk + sizeof(u32),
+                                            recorder, x0, {texture, sampler});
+    };
+    CHECK_FALSE(invoke(0, 0x123));
+    CHECK(x0 == 0xCAFE);
+    REQUIRE(invoke(0xDEADBEEF00000012, 0xBAADF00D00000345));
+    CHECK(x0 == 0x34500012);
+    REQUIRE(invoke(0xFFFFFFFE, 1));
+    CHECK(x0 == 0xFFFFFFFFFFFFFFFE);
+    REQUIRE(invoke(8, 0xFFFFFFFF));
+    CHECK(x0 == 0xFFFFFFFFFFF00008);
+}
+
 class ScalarJit;
 thread_local ScalarJit* scalar_fixture{};
 
@@ -1294,7 +1347,9 @@ public:
                                                        ? "nvnCommandBufferSetViewport"
                                                        : "nvnCommandBufferSetScissor");
         REQUIRE(handler);
-        fx.bridge->RegisterHle(1, &StockBody, command);
+        using Registry = Core::NvnHle::Hle::Registry;
+        fx.bridge->RegisterHle(1, &StockBody, command == ScalarCommand::Viewport
+                ? &Registry::Record<ScalarCommand::Viewport> : &Registry::Record<ScalarCommand::Scissor>);
         fx.port.PutString(NamePointer, "nvnFoo");
         fx.port.ctx.r[0] = NamePointer;
         REQUIRE(fx.Call(FindSlot(*fx.bridge, "nvnBootstrapLoader")));
@@ -1435,7 +1490,7 @@ public:
                                }
                                return false;
                            },
-                           [&](u64 pc, u64 cmd, const std::array<s32, 4>& values) {
+                           [&](u64 pc, u64& cmd, const std::array<u64, 4>& values) {
                                return fx.bridge->TryDispatchScalar(fixture_owner, number, pc,
                                                                    recorder, cmd, values);
                            })) {
@@ -1501,6 +1556,27 @@ public:
 };
 } // namespace
 
+TEST_CASE("NVN arithmetic texture thunk sign-extends both ids without leaving guest code",
+          "[nvn][dynarmic-fast-svc]") {
+    ScalarJit f;
+    f.thunk_code = Thunk::TextureHandleWords;
+    for (const u64 texture : {0ULL, 0x42ULL, 0x80000000ULL, 0x12345678FFFFFFFEULL}) {
+        for (const u64 sampler : {1ULL, 0x123400000007ULL, 0x80000000ULL, 0xFFFFFFFFULL}) {
+            f.Start(1, f.thunk);
+            f.jit.SetRegister(1, texture);
+            f.jit.SetRegister(2, sampler);
+            REQUIRE(f.jit.Run() == FinishExit);
+            const auto extend = [](u64 x) { return static_cast<u64>(static_cast<s32>(x)); };
+            CHECK(f.jit.GetRegister(0) == (extend(texture) | (extend(sampler) << 20)));
+            CHECK(f.jit.GetRegister(1) == texture);
+            CHECK(f.jit.GetRegister(2) == sampler);
+            CHECK(f.jit.GetRegister(30) == ScalarCaller + 4);
+        }
+    }
+    CHECK(f.exits == 0);
+    CHECK(f.fast_calls == 0);
+}
+
 TEST_CASE("Dynarmic scalar NVN SVC continues at LR and submits identical records",
           "[nvn][dynarmic-fast-svc]") {
     constexpr u32 count = 4096;
@@ -1508,6 +1584,9 @@ TEST_CASE("Dynarmic scalar NVN SVC continues at LR and submits identical records
     ScalarJit stock{command};
     ScalarJit fast{command};
     fast.enabled = true;
+    if (GENERATE(false, true)) {
+        fast.thunk_code = Thunk::DirectSlotWords(fast.svc - Thunk::SvcBase);
+    }
     for (auto* f : {&stock, &fast}) {
         f->Reserve(count);
         f->Start(count, f->thunk);

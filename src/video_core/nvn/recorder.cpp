@@ -663,6 +663,14 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
 
 // ---- Submission -----------------------------------------------------------------------------------------
 
+Submission::~Submission() {
+    if (auto pool = word_pool.lock()) {
+        for (auto& words : lists) {
+            pool->TryPut(words);
+        }
+    }
+}
+
 namespace {
 
 /// A read inside one 4 KiB page goes straight through the host pointer (the deferred handle and
@@ -729,7 +737,22 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
     refs.insert(refs.end(), list->refs.begin(), list->refs.end());
     const std::vector<u64>& words = list->words;
     if (depth == 0) {
-        out.reserve(out.size() + words.size()); // about as long as the list itself
+        // A leaf already has its final size. Only lists with calls can need the extra room.
+        const size_t required = list->expansion_offsets.empty()
+                                    ? words.size()
+                                    : (std::max)(words.size(), last_expanded_words);
+        size_t reserve = required;
+        if (recorded_word_pool && RecordedWordPool::Fits(required)) {
+            // A nested list's output varies with its callees. Reuse vectors grown by the
+            // normal doubling policy and leave some headroom on a new allocation.
+            const bool nested = !list->expansion_offsets.empty();
+            const size_t limit = nested ? required * 2 : required + required / 2;
+            out = recorded_word_pool->TryTake(required, limit);
+            if (nested && out.capacity() == 0 && RecordedWordPool::Fits(required + required / 8)) {
+                reserve += required / 8;
+            }
+        }
+        out.reserve(reserve);
     }
     size_t action_index = 0;
     const auto copy = [&](size_t begin, size_t end) {
@@ -1175,7 +1198,6 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
         const u64 presents = impl->stats.presents.load(std::memory_order_relaxed);
         for (const u64 handle : handles) {
             std::vector<u64> words;
-            words.reserve(impl->last_expanded_words);
             if (!impl->ExpandLocked(handle, words, actions, refs, 0, presents)) {
                 NVN_WARN_LIMITED(impl->stats.unknown_call_handle,
                                  "[nvn] QueueSubmitCommands of unknown command handle {:#x}",
@@ -1188,8 +1210,10 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
             }
             impl->last_expanded_words = (std::min<size_t>)(
                 (std::max)(words.size() + 1, impl->last_expanded_words), size_t{4} << 20);
-            words.push_back(0); // End record: op 0, flags 0, size 8
-            words.back() = u64{8} << 32;
+            words.push_back(u64{8} << 32); // End record: op 0, flags 0, size 8
+            if (RecordedWordPool::Fits(words.capacity())) {
+                submission.word_pool = impl->recorded_word_pool;
+            }
             submission.lists.push_back(std::move(words));
         }
     }

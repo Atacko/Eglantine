@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,8 @@
 #include "core/core.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/kernel.h"
+#include "core/hle/kernel/physical_core.h"
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/hle_running.h"
 #include "core/hle/nvn/dynsym.h"
@@ -400,11 +403,7 @@ void Bridge::SetFunctionNames(std::span<const std::string_view> function_names) 
     }
 }
 
-void Bridge::RegisterHle(u32 function_id, HleFn fn) {
-    RegisterHle(function_id, fn, VideoCommon::Nvn::ScalarCommand::None);
-}
-
-void Bridge::RegisterHle(u32 function_id, HleFn fn, VideoCommon::Nvn::ScalarCommand scalar) {
+void Bridge::RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar) {
     if (function_id >= MaxFunctions) {
         LOG_ERROR(Core, "[nvn] RegisterHle: function id {} out of range", function_id);
         return;
@@ -464,6 +463,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
         slots[i].calls.store(0, std::memory_order_relaxed);
         slots[i].scalar_candidate.store(false, std::memory_order_relaxed);
         slots[i].kind.store(static_cast<u8>(SlotKind::Free), std::memory_order_relaxed);
+        slots[i].code = SlotEncoding::PassThrough;
         slots[i].name.clear();
         slots[i].function_id = ~0u;
         slots[i].hle = nullptr;
@@ -509,6 +509,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
     LOG_INFO(Core, "[nvn] sdk build id {} load base {:#x} thunk region sdk+{:#x}", build_id,
              sdk.load_base, sdk.region_offset);
 
+    bool plain_texture_handle = false;
     // The names the game's own sdk resolves through GetProcAddress, and its size as the SDK
     // generation the HLE bodies answer for (nvnDeviceGetInteger).
     {
@@ -567,6 +568,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
         if (const std::optional<u64> texture_handle =
                 SdkImplOffset(code, procs.table, impl_tables, "nvnDeviceGetTextureHandle")) {
             texture_zero_null = SdkTextureHandleNullForTextureZero(code, *texture_handle);
+            plain_texture_handle = !texture_zero_null;
             LOG_INFO(Core, "[nvn] sdk nvnDeviceGetTextureHandle sdk+{:#x}: texture id 0 gives {}",
                      *texture_handle,
                      texture_zero_null ? "the null handle" : "id | sampler << 20 like any id");
@@ -623,6 +625,25 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
         }
         LOG_INFO(Core, "[nvn] hook {} sdk+{:#x} -> slot {}", hit.name, hit.value, index);
     }
+    // The thunk region is immutable once the module is mapped. Assign direct slots now
+    // while the CPU cannot have compiled their pass-through tails.
+    if (hle && !count_calls && ScalarEnabled()) {
+        for (u32 id = 0; id < hle_slots.size() && id < MaxFunctions; ++id) {
+            if (!scalar_bodies[id] || !hle_bodies[id]) {
+                continue;
+            }
+            HleThunkFor(id);
+            if (hle_slots[id] < 0) {
+                break;
+            }
+            const auto index = static_cast<u32>(hle_slots[id]);
+            slots[index].code = plain_texture_handle && names[id] == "nvnDeviceGetTextureHandle"
+                                    ? SlotEncoding::TextureHandle
+                                    : SlotEncoding::Direct;
+            const auto words = SlotCode(index);
+            std::memcpy(region.data() + Thunk::SlotOffset(index), words.data(), sizeof(words));
+        }
+    }
     const size_t rewritten = RewriteSymbolValues(sdk.image, rewrites);
     const bool has_entry = rewrites.contains(BootstrapName) || rewrites.contains(ProcAddressName);
     render_entry_hooked.store(hle && has_entry && (rewritten != 0 || sdk.standalone.has_value()),
@@ -656,7 +677,7 @@ void Bridge::Activate(const void* owner_, u64 base, u64 title) {
     }
 }
 
-bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& interface,
+bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& cpu,
                     u32 svc) {
     if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount) {
         return false;
@@ -671,17 +692,36 @@ bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInte
         }
         // Threads still running while the process shuts down: every thunk returns 0 to its caller.
         Kernel::Svc::ThreadContext ctx;
-        interface.GetContext(ctx);
+        cpu.GetContext(ctx);
         ctx.r[0] = 0;
         ctx.v[0] = {0, 0};
         ctx.pc = ctx.lr;
-        interface.SetContext(ctx);
+        cpu.SetContext(ctx);
         thread->GetContext() = ctx;
         return true;
     }
     auto* process = thread->GetOwnerProcess();
-    CorePort port{system, interface, process->GetMemory(), thread};
+    CorePort port{system, cpu, process->GetMemory(), thread};
     return bridge->Dispatch(&system, port, process, svc);
+}
+
+bool Bridge::ScalarEnabled() {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_NX2_NVN_FAST_SVC");
+        return !value || std::string_view{value} != "0";
+    }();
+    return enabled;
+}
+
+bool Bridge::CanRunScalar(Core::System& system, Core::ArmInterface& cpu, Kernel::KThread* thread,
+                          Kernel::KProcess* process, u32 core) {
+    auto& kernel = system.Kernel();
+    return thread && process && !system.DebuggerEnabled() && core < Hardware::NUM_CPU_CORES &&
+           kernel.GetCurrentHostThreadID() == core && !kernel.PhysicalCore(core).IsInterrupted() &&
+           Kernel::GetCurrentThreadPointer(kernel) == thread && !thread->HasDpc() &&
+           thread->GetStepState() == Kernel::StepState::NotStepping &&
+           thread->GetOwnerProcess() == process && process == system.ApplicationProcess() &&
+           process->GetArmInterface(core) == &cpu;
 }
 
 Bridge* Bridge::ScalarCandidate(u32 svc) {
@@ -697,14 +737,14 @@ Bridge* Bridge::ScalarCandidate(u32 svc) {
 }
 
 bool Bridge::TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
-                             u64 cmd_va, const std::array<s32, 4>& values) {
+                             u64& x0, const std::array<u64, 4>& values) {
     auto* const recorder = Hle::Runtime::Instance().ReadyScalarRecorder(system);
-    return recorder && TryDispatchScalar(process, svc, pc, *recorder, cmd_va, values);
+    return recorder && TryDispatchScalar(process, svc, pc, *recorder, x0, values);
 }
 
 bool Bridge::TryDispatchScalar(const void* process, u32 svc, u64 pc,
-                               VideoCommon::Nvn::Recorder& recorder, u64 cmd_va,
-                               const std::array<s32, 4>& values) {
+                               VideoCommon::Nvn::Recorder& recorder, u64& x0,
+                               const std::array<u64, 4>& values) {
     if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount ||
         hle_state.load(std::memory_order_acquire) != 1) {
         return false;
@@ -720,7 +760,8 @@ bool Bridge::TryDispatchScalar(const void* process, u32 svc, u64 pc,
         slot.function_id >= MaxFunctions || !hle_bodies[slot.function_id]) {
         return false;
     }
-    return recorder.TryRecordScalar(scalar_bodies[slot.function_id], cmd_va, values);
+    const ScalarFn fn = scalar_bodies[slot.function_id];
+    return fn && fn(recorder, x0, values);
 }
 
 void Bridge::Shutdown() {
@@ -880,7 +921,7 @@ u64 Bridge::HleThunkFor(u32 function_id) {
         Publish(static_cast<u32>(slot), kind, std::string{name}, function_id, name_arg, nullptr);
         if (kind == SlotKind::Hle && function_id < MaxFunctions) {
             const std::shared_lock scalar_lock{scalar_mutex};
-            if (scalar_bodies[function_id] != VideoCommon::Nvn::ScalarCommand::None) {
+            if (scalar_bodies[function_id] != nullptr) {
                 slots[slot].scalar_candidate.store(true, std::memory_order_release);
             }
         }
