@@ -124,6 +124,11 @@ void TranslatorVisitor::SGXT(const Instruction& insn) {
     const u32 count = insn.words[1];
     const bool is_signed = insn.Bits(73, 1) != 0;
     const IR::U32 src = R(insn.Bits(24, 8));
+    if (insn.Bits(0, 12) == 0x21a) {
+        const IR::U32 bits = ir.UMin(R(insn.Bits(32, 8)), ir.Imm32(32U));
+        R(dest, ir.BitFieldExtract(src, ir.Imm32(0U), bits, is_signed));
+        return;
+    }
     if (count == 0U) {
         R(dest, ir.Imm32(0U));
     } else if (count >= 32U) {

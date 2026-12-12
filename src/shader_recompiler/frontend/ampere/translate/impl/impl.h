@@ -82,6 +82,10 @@ public:
 
     // FP16, scalar/packed conversions, and swizzled FP add
     void F2F(const Instruction& insn);
+    void F2F_64(const Instruction& insn);
+    void DADD(const Instruction& insn);
+    void DMUL(const Instruction& insn);
+    void DFMA(const Instruction& insn);
     void F2FP(const Instruction& insn);
     void HMUL2(const Instruction& insn);
     void HADD2(const Instruction& insn);
@@ -180,6 +184,9 @@ private:
     [[nodiscard]] IR::U32 AluSourceU32(const Instruction& insn, u32 which);
     [[nodiscard]] IR::F32 ReadCbufF32(const Instruction& insn);
     [[nodiscard]] IR::F32 AluSourceF32(const Instruction& insn, u32 which);
+    [[nodiscard]] IR::F64 D(u32 reg);
+    void D(u32 reg, const IR::F64& value);
+    [[nodiscard]] IR::F64 AluSourceF64(const Instruction& insn, u32 which);
 
     struct HalfOperand {
         IR::U32 value;

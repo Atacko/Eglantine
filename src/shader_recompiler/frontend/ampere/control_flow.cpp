@@ -83,6 +83,19 @@ void MarkBranchTargets(std::span<u8> targets, u32 index, const Instruction& insn
     return !insn.Bits(91, 1) && CbufBank(insn) < 18 && (insn.Bits(38, 16) % 4) == 0;
 }
 
+[[nodiscard]] constexpr bool WritesDouble(const Instruction& insn) noexcept {
+    switch (insn.Bits(0, 12)) {
+    case 0x310:                         // F2F, to or from a double
+        return insn.Bits(75, 2) == 3U;
+    case 0x228: case 0xa28:             // DMUL
+    case 0x229: case 0x629:             // DADD
+    case 0x22b: case 0x62b: case 0xa2b: // DFMA
+        return true;
+    default:
+        return false;
+    }
+}
+
 void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc) {
     if (pc <= old_block->begin || pc >= old_block->end) {
         throw InvalidArgument("Invalid Ampere CFG address to split={:#x}", pc.Offset());
@@ -379,6 +392,10 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
         return (!(insn.words[2] & ~0x200U) && insn.words[1] <= 32 && dest < 255)
                    ? true
                    : fail("native sign extend mode");
+    case 0x21a: // SGXT[.U32] with a register bit count, clamp mode only
+        return (!(insn.words[2] & ~0x200U) && insn.words[1] <= 0xffU && dest < 255)
+                   ? true
+                   : fail("native register sign extend mode");
     case 0x21b:
         // BMSK Rd, Ra (start), Rb (width), clamp mode only.
         return (insn.words[2] == 0U && insn.words[1] <= 0xffU && dest < 255)
@@ -516,7 +533,8 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
         }
         const u32 written_reg = candidate.Bits(16, 8);
         written[written_reg] = true;
-        if (prior_opcode == 0x225 || prior_opcode == 0x625 || prior_opcode == 0x825) {
+        if (prior_opcode == 0x225 || prior_opcode == 0x625 || prior_opcode == 0x825 ||
+            WritesDouble(candidate)) {
             written[(written_reg + 1) & 0xff] = true;
         }
     }
@@ -668,7 +686,7 @@ struct AmpereBranchTableInfo {
     }
     // Wide / multi-register writers
     if (op == 0x225 || op == 0x625 || op == 0x825 || op == 0x311 || op == 0x805 || op == 0x34e ||
-        (op == 0xb82 && insn.Bits(73, 3) >= 5U)) {
+        WritesDouble(insn) || (op == 0xb82 && insn.Bits(73, 3) >= 5U)) {
         return reg == rd + 1U;
     }
     if (op == 0x381 || op == 0x981 || op == 0xb97 || op == 0xb60 || op == 0xf60 || op == 0x361 ||
@@ -1160,6 +1178,31 @@ struct AmpereBranchTableInfo {
             return fail("native scalar float conversion mode");
         }
         return true;
+    case 0x228: case 0xa28: case 0x229: case 0x629: // DMUL / DADD
+    case 0x22b: case 0x62b: case 0xa2b: {           // DFMA, round to nearest
+        const auto valid_pair = [](u32 reg) { return reg == 255U || (reg < 254U && !(reg & 1U)); };
+        const u32 operation = opcode & 0xffU;
+        // Bits 64-75 hold the upper register and the operand modifiers.
+        if ((insn.words[2] & ~0xfffU) || !valid_pair(insn.Bits(16, 8)) ||
+            !valid_pair(insn.Bits(24, 8)) || !valid_pair(insn.Bits(64, 8)) ||
+            (operation == 0x28U && insn.Bits(64, 8)) ||
+            (form == 1U && (!valid_pair(insn.Bits(32, 8)) || insn.Bits(40, 22) ||
+                            (operation == 0x29U && insn.words[1]))) ||
+            (form != 1U && insn.Bits(38, 16) % 8U)) {
+            return fail("native double arithmetic mode");
+        }
+        return valid_alu_form();
+    }
+    case 0x310: { // F2F.F32.F64 / F2F.F64.F32, round to nearest
+        const bool widen = insn.words[2] == 0x00201800U;
+        const u32 pair = insn.Bits(widen ? 16U : 32U, 8);
+        if ((!widen && insn.words[2] != 0x00301000U) || insn.Bits(24, 8) != 0U ||
+            (insn.words[1] & ~0xc00000ffU) != 0U ||
+            (pair != 255U && ((pair & 1U) || pair >= 254U))) {
+            return fail("native double conversion mode");
+        }
+        return true;
+    }
     case 0x23e:
     case 0xa3e:
     case 0xc3e: // F2FP
@@ -2123,6 +2166,7 @@ std::optional<u32> FindGatherPtpOffsetImmediate(std::span<const Instruction> cod
             continue;
         }
         const u32 count = (op == 0x225 || op == 0x625 || op == 0x825 || op == 0x805) ? 2U
+                          : WritesDouble(def)                                       ? 2U
                           : (op == 0x305 && def.Bits(75, 2) == 3U)                  ? 2U
                                                                                     : 1U;
         if (target == 255U || reg < target || reg >= target + count) {
@@ -2212,7 +2256,7 @@ bool IsDirectTier1Opcode(u32 opcode) noexcept {
     case 0x212: case 0x812: case 0xa12: case 0xc12: case 0x292: case 0x892:
     case 0x219: case 0x419: case 0x819: case 0xa19: case 0xc19:
     case 0x299: case 0x499: case 0x899:
-    case 0x81a: case 0x21b:
+    case 0x21a: case 0x81a: case 0x21b:
     case 0x816: case 0x896:
     case 0x300: case 0xd00: case 0x2bd:
     case 0x309: case 0xd09: case 0x2bf:
@@ -2243,7 +2287,9 @@ bool IsDirectTier2Opcode(u32 opcode) noexcept {
     case 0x20a: case 0x80a: case 0xa0a: case 0xc0a:                                     // FSET
     case 0x20b: case 0x80b: case 0xa0b: case 0xc0b:                                     // FSETP
     // FP16 ALU, scalar/packed conversions, and swizzled FP add
-    case 0x304:                                                                         // F2F
+    case 0x304: case 0x310:                                                             // F2F
+    case 0x228: case 0xa28: case 0x229: case 0x629:                                     // DMUL / DADD
+    case 0x22b: case 0x62b: case 0xa2b:                                                 // DFMA
     case 0x23e:
     case 0xa3e:
     case 0xc3e:                                                                         // F2FP
@@ -2323,7 +2369,7 @@ bool CanIfConvertPredicated(const Instruction& insn) noexcept {
     case 0x212: case 0x812: case 0xa12: case 0xc12: case 0x292: case 0x892:
     case 0x219: case 0x419: case 0x819: case 0xa19: case 0xc19:
     case 0x299: case 0x499: case 0x899:
-    case 0x81a: case 0x21b:
+    case 0x21a: case 0x81a: case 0x21b:
     case 0x816: case 0x896:
     case 0x300: case 0xd00: case 0x2bd:
     case 0x309: case 0xd09: case 0x2bf:
@@ -2343,7 +2389,9 @@ bool CanIfConvertPredicated(const Instruction& insn) noexcept {
     case 0x208: case 0x808: case 0xa08:
     case 0x20a: case 0x80a: case 0xa0a: case 0xc0a:
     case 0x20b: case 0x80b: case 0xa0b: case 0xc0b:
-    case 0x304:
+    case 0x304: case 0x310:
+    case 0x228: case 0xa28: case 0x229: case 0x629:
+    case 0x22b: case 0x62b: case 0xa2b:
     case 0x23e:
     case 0xa3e:
     case 0xc3e:
@@ -2427,7 +2475,8 @@ ProgramAnalysis AnalyzeProgram(std::span<const Instruction> code, const Lowering
             const bool no_destination = opcode == 0x950 || opcode == 0x947 || opcode == 0x918 ||
                                         opcode == 0x95b || opcode == 0x95c ||
                                         (opcode & 0x1ff) == 0x00c || (opcode & 0x1ff) == 0x00b;
-            const bool pair = opcode == 0x225 || opcode == 0x625 || opcode == 0x825;
+            const bool pair = opcode == 0x225 || opcode == 0x625 || opcode == 0x825 ||
+                              WritesDouble(insn);
             if (active_link && !no_destination &&
                 (insn.Bits(16, 8) == *active_link ||
                  (pair && insn.Bits(16, 8) + 1 == *active_link))) {
