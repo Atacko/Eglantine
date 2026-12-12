@@ -708,6 +708,24 @@ TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidat
     CHECK(locked == 12); // A full invalidation between the two reads also falls back.
     CHECK(lookup(Entry).module == second.get());
     CHECK(locked == 12);
+
+    // The aligned thunk and caller addresses that collided in the small cache
+    // no longer displace each other. Positive slots still follow the generation.
+    REQUIRE_FALSE(cache.HasNvnCache());
+    cache.EnableNvnCache();
+    REQUIRE(cache.HasNvnCache());
+    CHECK(lookup(Entry).module == second.get());
+    CHECK(lookup(Collision).module == colliding.get());
+    cache.EnableNvnCache();
+    CHECK(lookup(Entry).module == second.get());
+    CHECK(locked == 14);
+    generation = 10;
+    published = third.get();
+    CHECK(lookup(Entry).module == third.get());
+    CHECK(locked == 15);
+    REQUIRE(snx_recompiled_invalidate(third.get(), Entry, sizeof(u32), nullptr, nullptr) == 1);
+    CHECK(lookup(Entry).entry == nullptr);
+    CHECK(locked == 16);
 }
 
 TEST_CASE("ScarletNX requires fastmem without reactive flushing", "[scarletnx][cpu-backend]") {

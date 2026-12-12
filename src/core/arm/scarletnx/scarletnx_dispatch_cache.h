@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <memory>
 
 #include "common/common_types.h"
 
@@ -27,10 +28,24 @@ public:
         return (generation & 1) == 0;
     }
 
+    // NVN thunks and the guest's many render call sites are often aligned alike.
+    // Give them a wider index once the process starts using HLE graphics.
+    void EnableNvnCache() {
+        if (!m_nvn_entries) {
+            m_nvn_entries = std::make_unique<Entry[]>(1U << NvnIndexBits);
+        }
+    }
+
+    [[nodiscard]] bool HasNvnCache() const {
+        return m_nvn_entries != nullptr;
+    }
+
     template <typename ReadGeneration, typename ReadSlot, typename FindLocked>
     Function Lookup(u64 pc, ReadGeneration read_generation, ReadSlot read_slot,
                     FindLocked find_locked) {
-        auto& cached = m_entries[(pc >> 2) & (EntryCount - 1)];
+        auto& cached = m_nvn_entries
+                           ? m_nvn_entries[(pc * 0x9e3779b97f4a7c15ULL) >> (64 - NvnIndexBits)]
+                           : m_entries[(pc >> 2) & (EntryCount - 1)];
         if (cached.module && cached.pc == pc) {
             const auto generation = read_generation();
             if (IsStable(generation) && generation == cached.generation) {
@@ -57,7 +72,9 @@ private:
         u64 generation{};
         snx_recompiled* module{};
     };
+    static constexpr unsigned NvnIndexBits = 14;
     std::array<Entry, EntryCount> m_entries{};
+    std::unique_ptr<Entry[]> m_nvn_entries;
 };
 
 } // namespace Core

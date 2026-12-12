@@ -23,6 +23,7 @@
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/nvn/bridge.h"
+#include "core/hle/nvn/hle_running.h"
 #include "core/memory.h"
 
 namespace Core {
@@ -310,6 +311,11 @@ HaltReason ArmScarletNx64::RunThread(Kernel::KThread* thread) {
     m_scalar_thread = nullptr;
 
     SaveCpu();
+    if (m_dispatch_cache && !m_dispatch_cache->HasNvnCache() &&
+        m_halt == HaltReason::SupervisorCall && m_svc >= NvnHle::Thunk::SvcBase &&
+        NvnHle::HleRunning()) {
+        m_dispatch_cache->EnableNvnCache();
+    }
     if (m_resumable) {
         m_suspended_thread_id = thread->GetThreadId();
         m_suspended_ctx = m_ctx;

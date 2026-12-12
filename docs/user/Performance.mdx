@@ -24,6 +24,8 @@ In builds with ScarletNX enabled, select **ScarletNX (Experimental)** under **CP
 
 Enabling ScarletNX at build time preserves the platform?s default CPU backend. ScarletNX requires a 64-bit game, multicore emulation and fastmem. Debugging, reactive flushing or an unsupported memory configuration will cause a fallback to Dynarmic. The emulator compiles native code as it encounters new entry points and caches it under `scarletnx-sail` in the cache directory. A first boot may take longer.
 
+When a game starts using NVN HLE, ScarletNX expands its in-memory dispatch cache to reduce collisions between aligned graphics calls. This happens automatically and leaves the on-disk cache format unchanged.
+
 ## First-run stutter and caches
 
 The emulator and graphics driver compile shaders and pipelines as a game uses them. The first time an effect appears, compilation can cause a pause or uneven frame time. Later visits may be smoother when the persistent shader and pipeline caches are enabled. A game update, emulator update, driver change, or cleared cache can make compilation happen again.
