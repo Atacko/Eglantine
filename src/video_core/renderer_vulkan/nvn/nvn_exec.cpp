@@ -8515,18 +8515,10 @@ void Recorder::MaybeSubmitEarly() {
         (!draw.PassOpen() && (draw.HasInlineUpdates() || draw.HasPendingClears()))) {
         return;
     }
-    if (impl.mario_kart_world && impl.mkw_coalesce_early_submit && early_pieces >= 2) {
-        return;
-    }
     const auto now = std::chrono::steady_clock::now();
     const u64 elapsed = static_cast<u64>(
         std::chrono::duration_cast<std::chrono::microseconds>(now - piece_start).count());
-    const u64 normal_us =
-        early_pieces == 0
-            ? config.early_first_us
-            : ((!impl.mario_kart_world && impl.mkw_coalesce_early_submit && early_pieces >= 2)
-                   ? (std::max<u64>)(config.early_interval_us, 3500)
-                   : config.early_interval_us);
+    const u64 normal_us = early_pieces == 0 ? config.early_first_us : config.early_interval_us;
     if (impl.mkw_coalesce_early_submit) {
         const u64 done = impl.gpu_completed_seq.load(std::memory_order_relaxed);
         const u64 busy_until = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
@@ -8534,13 +8526,8 @@ void Recorder::MaybeSubmitEarly() {
         if (done < busy_until && busy_until < flight.seq && elapsed < busy_wait_us) {
             return;
         }
-        const bool due =
-            impl.mario_kart_world
-                ? MkwEarlySubmitDue(early_pieces, elapsed, normal_us, config.early_pass_us,
-                                    draw.PassOpen(), draw.HasShadows())
-                : CoalescedEarlySubmitDue(elapsed, normal_us, config.early_pass_us,
-                                          draw.PassOpen(), draw.HasShadows());
-        if (!due) {
+        if (!CoalescedEarlySubmitDue(early_pieces, elapsed, normal_us, config.early_pass_us,
+                                     draw.PassOpen(), draw.HasShadows())) {
             return;
         }
     } else {

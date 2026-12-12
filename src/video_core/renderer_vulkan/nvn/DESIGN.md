@@ -2410,7 +2410,10 @@ each cache exact:
   last one and the binary present signal is only on the last segment. `SubmitSegments` flushes only
   the arena/staging chunks it has not flushed yet. A recorder that fails after an early piece
   waits for the pieces before it lets the flight go (`Recorder::Abort`). Counted in the log line
-  `[nvn] early submits: N ...` at shutdown.
+  `[nvn] early submits: N ...` at shutdown. With default coalescing, the third and later
+  early submissions wait at least 3,500 microseconds per piece. Open passes and live shadows
+  retain their longer threshold. Mario Kart World also waits up to 8 ms per piece while the
+  GPU is still processing an earlier submission.
 - **Graphics pipelines.** Each draw context keeps 512 sets of four entries. The hash selects
   a set, then replay compares the programs, targets and fixed state and validates the shader
   queries. A shader generation change clears graphics and compute entries together.

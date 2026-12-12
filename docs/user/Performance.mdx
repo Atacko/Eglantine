@@ -53,6 +53,10 @@ the presenter can return other frames. NVN replay uses pending-write masks to sk
 pool mirrors during pass preparation. `EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS=0` restores per-owner
 checks for comparison.
 
+With early submission enabled, long NVN command lists in Mario Kart World can continue
+feeding the GPU after the first two batches. The default policy spaces later batches at
+least 3.5 ms apart and allows more time when the GPU is already busy.
+
 NVN texture trimming accounts for a bounded amount of reusable space in its Vulkan allocator
 before trimming for soft memory pressure. A recent allocation failure suspends this allowance.
 Hard pressure continues to use physical memory usage.
