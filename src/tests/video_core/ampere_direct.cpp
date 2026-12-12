@@ -819,6 +819,45 @@ TEST_CASE("Direct Ampere translates SGXT with a register bit count", "[ampere_di
     CHECK_FALSE(static_cast<bool>(AnalyzeProgram(wrap_mode)));
 }
 
+TEST_CASE("Direct Ampere reads unpacked TEX operands after the coordinates",
+          "[ampere_direct][video_core]") {
+    const auto mov = [](u32 rd, f32 value) -> Instruction {
+        return {{0x00007802U | (rd << 16), std::bit_cast<u32>(value), 0x00000f00U, Sched}};
+    };
+    // TEX.LL.DC ARRAY_2D R31, (R28 layer, R29, R30), (R32 LOD, R33 reference)
+    // Tears of the Kingdom's sun shadow sample. R31 must not be read.
+    const std::array<Instruction, 9> code{{
+        {{0x001c7802U, 1U, 0x00000f00U, Sched}},
+        mov(29U, 0.125f),
+        mov(30U, 0.25f),
+        mov(31U, 8.0f),
+        mov(32U, 2.0f),
+        mov(33U, 0.75f),
+        {{0x1c1f7b60U, 0xa0801220U, 0x059e41ffU, Sched}},
+        {{0x06007386U, (8U << 8) | 31U, 0x0010a900U, Sched}}, // STG.E [R6+0x8], R31
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    u32 samples = 0;
+    for (const Shader::IR::Block* const block : program.blocks) {
+        for (const Shader::IR::Inst& inst : block->Instructions()) {
+            const auto opcode = inst.GetOpcode();
+            if (opcode != Shader::IR::Opcode::ImageSampleDrefExplicitLod &&
+                opcode != Shader::IR::Opcode::BoundImageSampleDrefExplicitLod &&
+                opcode != Shader::IR::Opcode::BindlessImageSampleDrefExplicitLod) {
+                continue;
+            }
+            ++samples;
+            REQUIRE(inst.Arg(2).Resolve().IsImmediate());
+            REQUIRE(inst.Arg(3).Resolve().IsImmediate());
+            CHECK(inst.Arg(2).Resolve().F32() == 0.75f);
+            CHECK(inst.Arg(3).Resolve().F32() == 2.0f);
+        }
+    }
+    CHECK(samples == 1);
+}
+
 TEST_CASE("Direct Ampere translates double arithmetic", "[ampere_direct][video_core]") {
     // Forms used by Tears of the Kingdom's flame vertex programs.
     const std::array<Instruction, 8> code{{
