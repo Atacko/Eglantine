@@ -37,6 +37,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
 #include "video_core/renderer_vulkan/nvn/nvn_counters.h"
+#include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -132,6 +133,23 @@ public:
             }
         }
     }
+    bool SupportsDisarmWritten() const override {
+        return true;
+    }
+    void DisarmWritten(u64 id, u64 va, u64 size,
+                       std::vector<std::pair<u64, u64>>& runs) override {
+        Tracker& t = trackers.at(id - 1);
+        const size_t first = runs.size();
+        TakeWritten(id, va, size, runs);
+        for (size_t i = first; i < runs.size(); ++i) {
+            const auto [begin, end] = runs[i];
+            for (u64 page = begin >> 12; page < end >> 12; ++page) {
+                t.armed.erase(page);
+                ++disarmed_pages;
+            }
+        }
+    }
+    u64 disarmed_pages{};
     std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) override {
         return trackers.at(id - 1).epoch;
     }
@@ -4142,6 +4160,7 @@ TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that 
         const u64 ranges = stats.vram_vertex_ranges;
 
         // The guest moves one point off the screen between two submissions.
+        const u64 disarmed = rig.memory.disarmed_pages;
         rig.CpuSetVertex(4, F32_FIVE);
         REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 2);
         stats = rig.context.Stats();
@@ -4156,9 +4175,13 @@ TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that 
             CHECK(stats.vram_copy_in_bytes == 2 * 4096);
             CHECK(stats.vram_vertex_ranges == ranges + 2);
         }
-        // And it can come back.
+        // Copying a disarmed page back into the mirror must re-arm it for the next write.
         rig.CpuSetVertex(4, F32_ONE_64TH);
         REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 3);
+        if (mirror) {
+            CHECK(rig.memory.disarmed_pages == disarmed + 2);
+            CHECK(rig.context.Stats().vram_copy_in_bytes == 3 * 4096);
+        }
         REQUIRE(rig.context.Stats().ops_failed == 0);
     }
 }
@@ -4406,8 +4429,8 @@ u64 CovBinds(const Vulkan::Nvn::ContextStats& stats, VtxCov reason) {
 }
 
 /// One submission of one pass: a draw of 3 points from page 2 of the vertex pool (bound before
-/// the pass), the same SetRenderTargets again (the pass goes on, the staging scan stopped there)
-/// and a draw of 3 points from page 0, bound only then. Returns the SAMPLES_PASSED of both.
+/// the pass), then a staging scan boundary and a draw of 3 points from page 0, bound only then.
+/// Returns the SAMPLES_PASSED of both.
 u32 DrawInPass(VertexMirrorRig& rig) {
     ++rig.seq;
     std::vector<u64> list;
@@ -4422,7 +4445,10 @@ u32 DrawInPass(VertexMirrorRig& rig) {
     VertexMirrorRig::BindVertexBuffer(list, 0x2000);
     Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
     Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .first = 0, .count = 3, .instance_count = 1});
+    // The span scan continues past SetRenderTargets, but stops at the following barrier.
+    // Neither changes this pass: the targets are the same and there are no shader writes.
     Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{0, 0}, {});
+    Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x2});
     VertexMirrorRig::BindVertexBuffer(list, 0);
     Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .first = 0, .count = 3, .instance_count = 1});
     const u64 report_offset = 0x2000 + 16 * rig.seq;
@@ -4443,6 +4469,8 @@ TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, a
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
+    const VtxCov unscanned = Vulkan::Nvn::Debug::Get().try_stage_span ? VtxCov::NotScanned
+                                                                    : VtxCov::NotScannedTargets;
     {
         // No pool mirrors: page 2 is in a pass of too few draws to stage, page 0 was not scanned.
         VertexMirrorRig rig(*vulkan, false, false);
@@ -4463,7 +4491,7 @@ TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, a
             CHECK(delta(VtxCov::Device) == 2);
         } else {
             CHECK(delta(VtxCov::FewDraws) == 1);
-            CHECK(delta(VtxCov::NotScannedTargets) == 1);
+            CHECK(delta(unscanned) == 1);
         }
         CHECK(delta(VtxCov::MirrorBind) == 0);
         CHECK(after.ops_failed == 0);
@@ -4492,7 +4520,7 @@ TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, a
             return CovBinds(after, reason) - CovBinds(before, reason);
         };
         CHECK(delta(VtxCov::Mirror) == 1); // page 2, through the pass's scan
-        CHECK(delta(VtxCov::NotScannedTargets) == (inpass ? 0u : 1u));
+        CHECK(delta(unscanned) == (inpass ? 0u : 1u));
         CHECK(delta(VtxCov::MirrorBind) == (inpass ? 1u : 0u));
         CHECK(after.ops_failed == 0);
 

@@ -1970,6 +1970,10 @@ VtxCov DrawContext::VtxCovServeOrMiss(BufferRef& ref, u64 address, u64 size, boo
                 return VtxCov::RawWrites;
             }
             if (impl.MirrorCurrent(pool, ref.pool_offset, size)) {
+                if (mirror->prefetch && !mirror->storage) {
+                    // This in-pass bind still uses the page. Renew its prefetch request.
+                    mirror->MarkWanted(pool.size, ref.pool_offset, size);
+                }
                 ref.buffer = *mirror->buffer;
                 ref.offset = ref.pool_offset;
                 impl.stats.vram_bindings.fetch_add(1, std::memory_order_relaxed);

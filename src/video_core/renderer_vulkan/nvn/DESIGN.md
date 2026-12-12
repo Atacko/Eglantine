@@ -1537,6 +1537,9 @@ conflicting use, at `MAX_LIVE_SHADOWS` (a partial entry goes back first) and at 
   `NotePoolWrite` invalidates the page at record time, but a copy-in recorded before that completion
   re-validates it with the old bytes, and the completion write is never seen. Only matters for a report
   inside a range bound as storage / read as indirect arguments (none seen so far).
+- A read-only mirror disarms dirty pages until their next copy. Prefetch consumes only
+  the requests it fulfills. A later binding renews the request, including a vertex binding
+  inside an open pass. Storage mirrors keep their access tracking and prefetch requests.
 - Raw global stores invalidate every *read-only* mirror (below); storage mirrors are in the raw table and take
   the stores themselves. A title with such a draw every frame re-copies the pages its later draws use
   (watch `ro_mirrors(... raw invalidations ...)` per present).
