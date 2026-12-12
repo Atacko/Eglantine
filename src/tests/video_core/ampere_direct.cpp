@@ -229,6 +229,52 @@ std::array<u32, 2> Rel50(s64 byte_offset) {
 
 } // namespace
 
+TEST_CASE("Signed predicate normalization only folds proven masks", "[ampere][ampere_direct][video_core][predicate-mask]") {
+    namespace IR = Shader::IR;
+    TestEnv env;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::Program program;
+    program.blocks.push_back(&block);
+    program.post_order_blocks.push_back(&block);
+    IR::IREmitter ir{block};
+    const IR::U32 input = ir.BitCast<IR::U32>(ir.GetAttribute(IR::Attribute::PositionX));
+    const auto zero = ir.Imm32(0U);
+    const auto one = ir.Imm32(1U);
+    const auto pred = ir.IEqual(input, zero);
+    const IR::U32 bit{ir.Select(pred, zero, one)};
+    const IR::U32 merged{ir.Select(ir.IEqual(input, one), ir.INeg(bit), ir.ISub(one, bit))};
+    const IR::U32 neg{ir.INeg(merged)};
+    const IR::U32 abs_mask{ir.IAbs(merged)};
+    const IR::U32 abs_bit{ir.IAbs(bit)};
+    const auto max_mask = ir.IMax(neg, merged, true);
+    const IR::U32 all_bits{ir.Select(pred, ir.Imm32(0xffffffffU), zero)};
+    const IR::U32 abs_all_bits{ir.IAbs(all_bits)};
+    const IR::U32 abs_sum{ir.IAbs(ir.IAdd(all_bits, one))};
+    const IR::U32 overflow{ir.IAbs(ir.IAdd(bit, one))};
+    const IR::U32 arbitrary{ir.IAbs(input)};
+    const IR::U32 outside{ir.IAbs(ir.ISub(one, ir.INeg(bit)))};
+    const IR::U32 negative{ir.IAbs(ir.ISub(ir.Imm32(0xffffffffU), bit))};
+
+    Shader::Optimization::ConstantPropagationPass(env, program);
+    for (const auto& result : {abs_mask, max_mask}) {
+        const auto* folded = result.TryInstRecursive();
+        REQUIRE(folded != nullptr);
+        REQUIRE(folded->GetOpcode() == IR::Opcode::BitwiseAnd32);
+        CHECK(folded->Arg(0).Resolve() == merged.Resolve());
+        CHECK(folded->Arg(1).U32() == 1);
+    }
+    CHECK(abs_bit.Resolve() == bit.Resolve());
+    REQUIRE(abs_all_bits.InstRecursive()->GetOpcode() == IR::Opcode::SelectU32);
+    CHECK(abs_all_bits.InstRecursive()->Arg(1).U32() == 1);
+    CHECK(abs_all_bits.InstRecursive()->Arg(2).U32() == 0);
+    CHECK(abs_sum.InstRecursive()->GetOpcode() == IR::Opcode::IAdd32);
+    for (const auto& result : {arbitrary, outside, negative, overflow}) {
+        REQUIRE(result.TryInstRecursive() != nullptr);
+        CHECK(result.InstRecursive()->GetOpcode() == IR::Opcode::IAbs32);
+    }
+}
+
 TEST_CASE("Direct Ampere IMAD eliminates XMAD bit-extraction bloat", "[ampere_direct][video_core]") {
     // Load R4 and R5 from c[0][0x20/0x24], compute IMAD R4, R4, R5, R6 (here via LDC + IMAD + STG),
     // or pure ALU sequence: IMAD R4, R4, R5, R6 -> STG [R2], R4.
