@@ -104,7 +104,7 @@ bool DrawContext::OpKeepsPass(VC::Op op) noexcept {
 DrawContext::DrawContext(Context::Impl& impl_, u32 queue_)
     : impl{impl_}, resources{*impl_.draw_resources}, queue{queue_},
       costsplit{impl_.costsplit.get()} {
-    pipeline_memo.resize(1024);
+    pipeline_memo.resize(2048 / PipelineSet::Ways);
     std::memset(&fixed, 0, sizeof(fixed));
     fixed.blend.fill(VC::BlendState::Defaults());
     fixed.color = VC::ColorState::Defaults();
@@ -2374,22 +2374,29 @@ bool DrawContext::QueriesValidFor(const GraphicsPipeline& candidate,
     return true;
 }
 
+void DrawContext::ResetPipelineCache(u64 generation) {
+    pipeline.reset();
+    for (auto& set : pipeline_memo) {
+        set.used.fill(0);
+        for (auto& memo : set.entries) {
+            memo.pipeline.reset();
+        }
+    }
+    query_cache = {};
+    pipeline_dirty = true;
+    bound_pipeline = VK_NULL_HANDLE;
+    bound_state.Reset();
+    last_kept = nullptr;
+    compute_memo = {};
+    last_compute_kept = nullptr;
+    shader_generation = generation;
+}
+
 std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 element_count,
     bool& awaiting_async, const PipelineLookahead* lookahead) {
     const u64 generation = resources.Cache().ShaderGeneration();
     if (!lookahead && shader_generation != generation) {
-        pipeline.reset();
-        for (PipelineMemo& memo : pipeline_memo) {
-            memo.pipeline.reset();
-        }
-        query_cache = {};
-        pipeline_dirty = true;
-        bound_pipeline = VK_NULL_HANDLE;
-        bound_state.Reset();
-        last_kept = nullptr;
-        compute_memo = {};
-        last_compute_kept = nullptr;
-        shader_generation = generation;
+        ResetPipelineCache(generation);
     }
     const DrawOracle oracle{*this};
     const u64 sub_seq = submission != nullptr ? submission->seq : ~u64{0};
@@ -2447,34 +2454,42 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
         programs[stage] = ((stage_mask >> stage) & 1) != 0 ? stages[stage].program_serial : 0;
     }
-    u64 memo_hash = programs[0] ^ (programs[1] * 0x9e3779b97f4a7c15ULL);
-    memo_hash ^= programs[2] * 0xbf58476d1ce4e5b9ULL;
-    memo_hash ^= programs[STAGE_TASK] * 0x517cc1b727220a95ULL;
-    memo_hash ^= programs[7] * 0x94d049bb133111ebULL;
-    memo_hash ^= (static_cast<u64>(static_cast<u32>(targets.color[0])) |
-                  (static_cast<u64>(static_cast<u32>(targets.color[1])) << 32)) *
-                 0xd6e8feb86659fd93ULL;
-    memo_hash ^= (static_cast<u64>(static_cast<u32>(targets.depth)) |
-                  (static_cast<u64>(targets.samples) << 32)) *
-                 0xa0761d6478bd642fULL;
-    memo_hash ^= (static_cast<u64>(input.topology) | (static_cast<u64>(input.polygon) << 32)) *
-                 0xe7037ed1a0b428dbULL;
-    memo_hash ^= (static_cast<u64>(input.color) | (static_cast<u64>(input.depth_stencil) << 32)) *
-                 0x8ebc6af09c88c6e3ULL;
-    memo_hash *= 0x9e3779b97f4a7c15ULL;
-    const size_t memo_slot = static_cast<size_t>(memo_hash >> 54);
+    PipelineSet* memo_set = nullptr;
+    size_t victim = 0;
+    u64 memo_hash = 0;
     if (!lookahead) {
-        PipelineMemo& memo = pipeline_memo[memo_slot];
-        if (memo.pipeline && memo.programs == programs && memo.targets == targets &&
-            std::memcmp(&memo.state, &input, sizeof(input)) == 0) {
-            if (queries_ok(*memo.pipeline, memo.query_handle_gen, memo.query_sub_seq,
-                           memo.query_tex_epoch)) {
-                pipeline = memo.pipeline;
-                last_mode = mode;
-                pipeline_dirty = false;
-                query_cache = {memo.query_sub_seq, memo.query_tex_epoch, memo.query_handle_gen};
-                return pipeline;
+        // Draws with the same programs and pass often differ in vertex input or blend state.
+        // Index by all of the uncanonicalized inputs. The full comparison still decides reuse.
+        memo_hash = Common::CityHash64(reinterpret_cast<const char*>(&input), sizeof(input));
+        memo_hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(programs.data()),
+                                               sizeof(programs), memo_hash);
+        memo_hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(&targets),
+                                               sizeof(targets), memo_hash);
+        memo_set = &pipeline_memo[static_cast<size_t>(memo_hash) & (pipeline_memo.size() - 1)];
+        // Keep the tags together so a miss need not read several large state snapshots.
+        for (size_t i = 0; i < PipelineSet::Ways; ++i) {
+            if (memo_set->used[i] < memo_set->used[victim]) {
+                victim = i;
             }
+            if (memo_set->tags[i] != memo_hash) {
+                continue;
+            }
+            PipelineMemo& memo = memo_set->entries[i];
+            if (!memo.pipeline || memo.programs != programs || memo.targets != targets ||
+                std::memcmp(&memo.state, &input, sizeof(input)) != 0) {
+                continue;
+            }
+            if (!queries_ok(*memo.pipeline, memo.query_handle_gen, memo.query_sub_seq,
+                            memo.query_tex_epoch)) {
+                victim = i;
+                break;
+            }
+            memo_set->used[i] = ++memo_clock;
+            pipeline = memo.pipeline;
+            last_mode = mode;
+            pipeline_dirty = false;
+            query_cache = {memo.query_sub_seq, memo.query_tex_epoch, memo.query_handle_gen};
+            return pipeline;
         }
     }
     GraphicsRequest request;
@@ -2576,8 +2591,10 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     last_mode = mode;
     pipeline_dirty = false;
     query_cache = {sub_seq, tex_epoch, handle_gen};
-    if (memoizable) {
-        PipelineMemo& memo = pipeline_memo[memo_slot];
+    if (memoizable && memo_set) {
+        memo_set->tags[victim] = memo_hash;
+        memo_set->used[victim] = ++memo_clock;
+        PipelineMemo& memo = memo_set->entries[victim];
         memo.programs = programs;
         memo.state = input;
         memo.targets = targets;
@@ -2839,9 +2856,12 @@ BufferRef DrawContext::AllocArena(u64 size, u64 alignment, u8** pointer) {
 BufferRef DrawContext::TryCopyMirrorRangeToArena(Pool& pool, u64 pool_offset, u64 address, u64 size,
                                                 u64 alignment) {
     constexpr u64 MAX_INPASS_MIRROR_ARENA_BYTES = 65536;
-    const u64 current_seq = host->HostFlight().seq;
     if (!pass_open || size == 0 || size > MAX_INPASS_MIRROR_ARENA_BYTES ||
-        pool.backing != Pool::Backing::Mirror || InlineUpdatePending(address, size) ||
+        pool.backing != Pool::Backing::Mirror) {
+        return {};
+    }
+    const u64 current_seq = host->HostFlight().seq;
+    if (InlineUpdatePending(address, size) ||
         HasOverlappingShadow(pool, pool_offset, pool_offset + size) ||
         impl.NeedsGpuFlushForUniform(address, address + size, current_seq) ||
         host->HostMirrorHasPendingGpuWrites(pool, pool_offset, size) ||
@@ -3056,7 +3076,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     }
     // Vertex buffers of the streams the attributes read.
     const auto try_inpass_mirror_arena = [&](BufferRef& ref, u64 address, u64 size) -> bool {
-        if (ref.pool == nullptr) {
+        if (ref.pool == nullptr || ref.pool->backing != Pool::Backing::Mirror) {
             return false;
         }
         const BufferRef copy = TryCopyMirrorRangeToArena(*ref.pool, ref.pool_offset, address, size, 16);
@@ -3069,10 +3089,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     std::array<BufferRef, MAX_VERTEX_STREAMS> vertex{};
     const u32 used_streams = active->mesh ? 0u : vertex_input.used_streams;
     u32 inpass_arena_streams = 0;
-    for (u32 s = 0; s < MAX_VERTEX_STREAMS; ++s) {
-        if (!((used_streams >> s) & 1)) {
-            continue;
-        }
+    for (u32 mask = used_streams; mask != 0; mask &= mask - 1) {
+        const u32 s = static_cast<u32>(std::countr_zero(mask));
         const VC::BufferRange& range = vertex_buffers[s];
         bool vertex_arena = false;
         if (!ResolveBuffer(range.address, range.size, false, vertex[s], ShadowPolicy::Defer)) {
@@ -3157,10 +3175,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             found = it->second.mirror ? VtxCov::Mirror : VtxCov::Staged;
             return true;
         };
-        for (u32 s = 0; s < MAX_VERTEX_STREAMS; ++s) {
-            if (!((used_streams >> s) & 1)) {
-                continue;
-            }
+        for (u32 mask = used_streams; mask != 0; mask &= mask - 1) {
+            const u32 s = static_cast<u32>(std::countr_zero(mask));
             const u64 size = vertex_buffers[s].size;
             if (vertex[s].pool == nullptr) {
                 if (impl.vtxcov_diag && ((inpass_arena_streams >> s) & 1)) {
@@ -3389,10 +3405,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     // Vertex buffers: contiguous runs of used streams the pass does not have bound already.
     const bool elide = !Debug::Get().no_state_elide;
     u32 stale_streams = 0;
-    for (u32 s = 0; s < MAX_VERTEX_STREAMS; ++s) {
-        if (!((used_streams >> s) & 1)) {
-            continue;
-        }
+    for (u32 mask = used_streams; mask != 0; mask &= mask - 1) {
+        const u32 s = static_cast<u32>(std::countr_zero(mask));
         if (cs_mode == CostSplit::Mode::NoBind && cs_draw_index > 0 &&
             ((cs_bound_streams >> s) & 1) != 0) [[unlikely]] {
             // The pass's first class draw bound this stream: kept.
@@ -3402,21 +3416,18 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             stale_streams |= 1u << s;
         }
     }
-    for (u32 s = 0; s < MAX_VERTEX_STREAMS;) {
-        if (!((stale_streams >> s) & 1)) {
-            ++s;
-            continue;
-        }
+    for (u32 mask = stale_streams; mask != 0;) {
+        const u32 s = static_cast<u32>(std::countr_zero(mask));
         u32 end = s;
         std::array<VkBuffer, MAX_VERTEX_STREAMS> buffers;
         std::array<VkDeviceSize, MAX_VERTEX_STREAMS> offsets;
-        while (end < MAX_VERTEX_STREAMS && ((stale_streams >> end) & 1)) {
+        while (end < MAX_VERTEX_STREAMS && ((mask >> end) & 1)) {
+            mask &= mask - 1;
             buffers[end - s] = vertex[end].buffer;
             offsets[end - s] = vertex[end].offset;
             ++end;
         }
         cmd.BindVertexBuffers(s, end - s, buffers.data(), offsets.data());
-        s = end;
     }
     vertex_dirty = false;
     if (cs_mode == CostSplit::Mode::NoBind) [[unlikely]] {

@@ -1240,7 +1240,6 @@ private:
     /// the pass formats): a draw whose state words are the ones of an earlier draw finds its
     /// pipeline without canonicalizing and hashing the key again.
     struct PipelineMemo {
-        u64 hash{};
         std::array<u64, GRAPHICS_STAGE_COUNT> programs{};
         GraphicsFixedState state{};
         RenderPassKey targets{};
@@ -1249,7 +1248,15 @@ private:
         u64 query_sub_seq{~u64{0}};
         u64 query_tex_epoch{~u64{0}};
     };
-    std::vector<PipelineMemo> pipeline_memo;
+    struct PipelineSet {
+        static constexpr size_t Ways = 4;
+        std::array<u64, Ways> tags{};
+        std::array<u64, Ways> used{};
+        std::array<PipelineMemo, Ways> entries;
+    };
+    std::vector<PipelineSet> pipeline_memo;
+    u64 memo_clock{};
+    void ResetPipelineCache(u64 generation);
     struct QueryCache {
         u64 sub_seq{~u64{0}};
         u64 tex_epoch{~u64{0}};

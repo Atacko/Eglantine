@@ -2411,6 +2411,9 @@ each cache exact:
   the arena/staging chunks it has not flushed yet. A recorder that fails after an early piece
   waits for the pieces before it lets the flight go (`Recorder::Abort`). Counted in the log line
   `[nvn] early submits: N ...` at shutdown.
+- **Graphics pipelines.** Each draw context keeps 512 sets of four entries. The hash selects
+  a set, then replay compares the programs, targets and fixed state and validates the shader
+  queries. A shader generation change clears graphics and compute entries together.
 - **Buffer range lookups** (`Impl::ResolveBuffer`): 16 recent results, valid while
   `pool_generation` is unchanged, each limited to the part of its pool in which no other pool
   starts (the address map's answer is the same for every address in it). `EnsureBacking` returns

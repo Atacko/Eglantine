@@ -31,6 +31,7 @@
 
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <map>
@@ -105,6 +106,9 @@ private:
     u64 seq{};
     std::vector<u8> dropped;
     std::vector<Upload> uploads;
+    // Hints only. Ranges are disjoint and immutable within a submission. Find rechecks
+    // their bounds and the current drop bit, including after switching submissions.
+    mutable std::array<size_t, 128> recent{};
 };
 
 /// The GPU writes and the snapshots being replayed. Replay thread only.

@@ -21,6 +21,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_draw_resources.h"
 #include "video_core/renderer_vulkan/nvn/nvn_descriptor_template.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pass_state.h"
+#include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_vertex_stage.h"
 
 namespace {
@@ -43,6 +44,36 @@ struct Descriptors {
 };
 
 } // namespace
+
+TEST_CASE("NVN uniform lookup rechecks the live snapshot after drops and collisions",
+          "[nvn][pass_state][nvn-uniform]") {
+    using Vulkan::Nvn::UniformSnapshotView;
+    using VideoCommon::Nvn::UniformSnapshot;
+    constexpr size_t missing = UniformSnapshotView::npos;
+    UniformSnapshotView view;
+    UniformSnapshot snap;
+    snap.ranges = {{0x1000, 0x1100, 0}, {0x9000, 0x9800, 0x100}};
+    snap.bytes.resize(0x900);
+    view.Reset(&snap, 4);
+    CHECK(view.Find(0x1000, 0x100) == 0);
+    CHECK(view.Find(0x1010, 0xf0) == 0);
+    CHECK(view.Find(0x1010, 0xf1) == missing);
+    CHECK(view.Find(0x1100, 1) == missing);
+    CHECK(view.Find(0x9000, 1) == 1);
+    CHECK(view.Find(0x1000, 1) == 0);
+    CHECK(view.Find(0x9000, 0x800) == 1);
+    CHECK(view.Drop(0x97ff, 0x9900) == 1);
+    CHECK(view.Find(0x9000, 0x100) == missing);
+    view.Reset(nullptr);
+    CHECK(view.Find(0x9000, 1) == missing);
+    snap.ranges.erase(snap.ranges.begin());
+    view.Reset(&snap, 5);
+    CHECK(view.Find(0x9000, 0x800) == 0);
+    CHECK(view.Find(0x1000, 1) == missing);
+    CHECK(view.Find(0x9000, ~u64{0}) == missing);
+    CHECK(view.DropAll() == 1);
+    CHECK(view.Find(0x9000, 1) == missing);
+}
 
 TEST_CASE("NVN dynamic values retain exact float bits and the force-record path",
           "[nvn][pass_state]") {
@@ -833,14 +864,13 @@ TEST_CASE("NVN draw plan: image uses merge their layouts, sample-only only when 
     DrawPlan plan;
     const auto sampled = std::make_shared<Storage>();
     const auto written = std::make_shared<Storage>();
-    const auto absent = std::make_shared<Storage>();
 
     // Two samples of one image in one layout: one use, nothing but sampling.
-    plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    const u32 first = plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    CHECK(plan.UseImage(sampled, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true) == first);
     // Sampled and bound as a storage image: GENERAL, and no longer sample-only.
-    plan.UseImage(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
-    plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL);
+    const u32 second = plan.UseImage(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    CHECK(plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL) == second);
     REQUIRE(plan.images.size() == 2);
     CHECK(plan.images[0].owner == sampled);
     CHECK(plan.images[0].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -849,14 +879,12 @@ TEST_CASE("NVN draw plan: image uses merge their layouts, sample-only only when 
     CHECK(plan.images[1].layout == VK_IMAGE_LAYOUT_GENERAL);
     CHECK_FALSE(plan.images[1].sample_only);
 
-    // Every descriptor of an image names the merged layout; an image the plan does not use keeps
-    // the descriptor's own.
-    CHECK(plan.LayoutOf(written.get(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) ==
-          VK_IMAGE_LAYOUT_GENERAL);
-    CHECK(plan.LayoutOf(sampled.get(), VK_IMAGE_LAYOUT_GENERAL) ==
-          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    CHECK(plan.LayoutOf(absent.get(), VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) ==
-          VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+    // Descriptors keep their indices when the vector grows and read the final layout.
+    plan.images.reserve(plan.images.capacity() + 1);
+    REQUIRE(first == 0);
+    REQUIRE(second == 1);
+    CHECK(plan.images[first].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    CHECK(plan.images[second].layout == VK_IMAGE_LAYOUT_GENERAL);
 
     // A storage use first, a sample later: still not sample-only.
     plan.Clear();

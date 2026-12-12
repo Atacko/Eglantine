@@ -480,15 +480,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     const ComputeOracle oracle{*this, control->compute.HandleTables()};
     const u64 generation = resources.Cache().ShaderGeneration();
     if (shader_generation != generation) {
-        pipeline.reset();
-        pipeline_memo = {};
-        pipeline_dirty = true;
-        bound_pipeline = VK_NULL_HANDLE;
-        bound_state.Reset();
-        last_kept = nullptr;
-        compute_memo = {};
-        last_compute_kept = nullptr;
-        shader_generation = generation;
+        ResetPipelineCache(generation);
     }
     ComputeMemo& memo = compute_memo[static_cast<size_t>(bound.program_serial) &
                                      (compute_memo.size() - 1)];
