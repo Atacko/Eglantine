@@ -22,6 +22,8 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ```
 
+For the optional [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backend), add `-DENABLE_SCARLETNX=ON` to the configure command on native x86-64 Linux or Windows with MinGW UCRT. Put Clang, Clang++ and GNU `patch` on PATH. The build verifies the archive pinned in `CMakeModules/ScarletNX.cmake` and builds only the recompiler. Run `build/bin/tests "[scarletnx],[cpu-backend]"` in a test build.
+
 Read the [Dependencies](./Deps) guide for platform requirements. Android has a [separate build process](./build/Android).
 
 ## Dependencies

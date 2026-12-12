@@ -49,6 +49,7 @@ add_executable(tests
     common/bit_field.cpp
     common/cityhash.cpp
     common/container_hash.cpp
+    common/cpu_backend_settings.cpp
     common/cpu_layout.cpp
     common/event.cpp
     common/fibers.cpp
@@ -217,6 +218,18 @@ if (ENABLE_UPDATE_CHECKER)
 endif()
 
 target_link_libraries(tests PRIVATE common core input_common video_core frontend_common Opus::opus)
+
+if (ENABLE_SCARLETNX)
+    set_property(SOURCE common/cpu_backend_settings.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
+    target_sources(tests PRIVATE core/scarletnx.cpp)
+    set_property(SOURCE core/scarletnx.cpp APPEND PROPERTY INCLUDE_DIRECTORIES ${SCARLETNX_INCLUDE_DIRS})
+    target_link_libraries(tests PRIVATE ScarletNX::recompiler)
+    if (LINUX)
+        target_link_options(tests PRIVATE "LINKER:--wrap=snx_fresh_image_load"
+            "LINKER:--wrap=mprotect" "LINKER:--wrap=mmap")
+    endif()
+endif()
+
 if (ARCHITECTURE_x86_64)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
 endif()
