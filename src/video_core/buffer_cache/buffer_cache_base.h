@@ -293,6 +293,15 @@ public:
         return !AsyncBufferDownloads();
     }
 
+    /// An image copied into a buffer: its fence is released before the data reaches guest memory,
+    /// so a read must be trapped even where fences download the range (see GetFlushArea).
+    void TrapImageReadback(GPUVAddr gpu_addr, u64 size) {
+        if (const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+            device_addr && FlushesOnCpuRead()) {
+            ArmReadTraps(*device_addr, size);
+        }
+    }
+
     bool InlineMemory(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer);
 
     void BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr, u32 size) {
