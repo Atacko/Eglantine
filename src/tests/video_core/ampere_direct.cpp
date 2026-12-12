@@ -919,6 +919,35 @@ TEST_CASE("Direct Ampere translates surface stores and atomics with a register h
     CHECK(CountOpcode(prog, Shader::IR::Opcode::ImageAtomicIAdd32) == 1U);
     CHECK(CountOpcode(prog, Shader::IR::Opcode::ImageAtomicExchange32) == 1U);
     CHECK(CountOpcode(prog, Shader::IR::Opcode::ImageWrite) == 3U);
+    // Each operation uses the handle in the register it encodes.
+    const auto uses_handle = [&prog](Shader::IR::Opcode opcode, Shader::TextureType type,
+                                     u32 cbuf_offset) {
+        const auto from_cbuf = [cbuf_offset](const auto& descriptors, u32 index) {
+            return index < descriptors.size() && descriptors[index].cbuf_index == 2U &&
+                   descriptors[index].cbuf_offset == cbuf_offset;
+        };
+        for (const Shader::IR::Block* block : prog.blocks) {
+            for (const Shader::IR::Inst& inst : block->Instructions()) {
+                if (inst.GetOpcode() != opcode) {
+                    continue;
+                }
+                const auto info = inst.Flags<Shader::IR::TextureInstInfo>();
+                const u32 index = info.descriptor_index;
+                if (info.type == type && (type == Shader::TextureType::Buffer
+                                              ? from_cbuf(prog.info.image_buffer_descriptors, index)
+                                              : from_cbuf(prog.info.image_descriptors, index))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    using Shader::TextureType;
+    CHECK(uses_handle(Shader::IR::Opcode::ImageAtomicIAdd32, TextureType::Buffer, 0x10U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageAtomicExchange32, TextureType::Buffer, 0x14U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Color2D, 0x18U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Color3D, 0x1cU));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Buffer, 0x18U));
     const auto rejects = [](Instruction insn) {
         const std::array<Instruction, 2> program{insn, EXIT};
         return !AnalyzeProgram(program, {});
