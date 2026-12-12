@@ -1,8 +1,13 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-if (NOT (LINUX OR (WIN32 AND MINGW)) OR ANDROID OR NOT ARCHITECTURE_x86_64 OR CMAKE_CROSSCOMPILING)
-    message(FATAL_ERROR "ScarletNX currently requires a native x86-64 Linux or MinGW Windows build")
+# The library selects native code generation. The embedding still needs a host
+# signal/exception adapter and a confined Sail memory emitter for that machine.
+if (ANDROID OR CMAKE_CROSSCOMPILING OR
+    NOT ((LINUX OR (WIN32 AND MINGW)) AND (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64)
+         OR (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND ARCHITECTURE_x86_64)
+         OR (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND ARCHITECTURE_arm64)))
+    message(FATAL_ERROR "ScarletNX requires native Linux or MinGW (x86-64/ARM64), FreeBSD x86-64 or macOS ARM64")
 endif()
 
 include(ExternalProject)
@@ -10,7 +15,7 @@ include(GNUInstallDirs)
 find_package(Threads REQUIRED)
 find_program(SCARLETNX_CLANG NAMES clang REQUIRED)
 find_program(SCARLETNX_CLANGXX NAMES clang++ REQUIRED)
-find_program(SCARLETNX_PATCH NAMES patch REQUIRED)
+find_program(SCARLETNX_PATCH NAMES gpatch patch REQUIRED)
 set(snx_prefix "${PROJECT_BINARY_DIR}/scarletnx")
 set(snx_build "${snx_prefix}/build")
 set(snx_source "${snx_prefix}/source")
@@ -22,6 +27,9 @@ set(snx_patches
     sail-loader.patch
     sail-prune-helpers.patch
     sail-unit-cache.patch)
+if (ARCHITECTURE_arm64)
+    list(APPEND snx_patches sail-arm64.patch)
+endif()
 if (WIN32)
     list(APPEND snx_patches sail-win64.patch)
 endif()
@@ -30,6 +38,13 @@ set(snx_patch_commands)
 foreach (patch IN LISTS snx_patches)
     list(APPEND snx_patch_commands COMMAND "${SCARLETNX_PATCH}" --batch --forward --fuzz=0 -p1 -i "${patch}")
 endforeach()
+
+if (APPLE)
+    list(APPEND snx_platform_args
+        -DCMAKE_OSX_ARCHITECTURES=arm64
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+        -DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT})
+endif()
 
 # Only the CPU library uses Clang; the rest of Eglantine retains its selected compiler.
 ExternalProject_Add(scarletnx-project
@@ -43,9 +58,9 @@ ExternalProject_Add(scarletnx-project
     CMAKE_GENERATOR "${CMAKE_GENERATOR}"
     CMAKE_ARGS
         -DCMAKE_BUILD_TYPE=Release
+        ${snx_platform_args}
         -DCMAKE_C_COMPILER=${SCARLETNX_CLANG}
         -DCMAKE_CXX_COMPILER=${SCARLETNX_CLANGXX}
-        -DSNX_SAIL_X64=ON
         -DSNX_BUILD_NX=OFF
         -DSNX_BUILD_GNUABI=OFF
         -DSNX_BUILD_3DS=OFF

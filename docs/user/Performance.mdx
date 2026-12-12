@@ -22,7 +22,7 @@ During window or sidebar resizing, photo and carousel banner backgrounds reuse t
 
 In builds with ScarletNX enabled, select **ScarletNX (Experimental)** under **CPU > Backend** and turn off **Enable Reactive Flushing** in the graphics settings for that game. Restart the game. Look for `Using ScarletNX for process` in the log to confirm the selection.
 
-Dynarmic remains the default. ScarletNX requires a 64-bit game, multicore emulation and fastmem. Debugging, reactive flushing or an unsupported memory configuration will cause a fallback to Dynarmic. The emulator compiles native code as it encounters new entry points and caches it under `scarletnx-sail` in the cache directory. A first boot may take longer.
+Enabling ScarletNX at build time preserves the platform?s default CPU backend. ScarletNX requires a 64-bit game, multicore emulation and fastmem. Debugging, reactive flushing or an unsupported memory configuration will cause a fallback to Dynarmic. The emulator compiles native code as it encounters new entry points and caches it under `scarletnx-sail` in the cache directory. A first boot may take longer.
 
 ## First-run stutter and caches
 

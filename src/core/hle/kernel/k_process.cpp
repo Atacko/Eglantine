@@ -1342,7 +1342,7 @@ Result KProcess::InitializeInterfaces(KernelCore& kernel) {
         for (auto& interface : interfaces) {
             interface = std::make_unique<Core::ArmScarletNx64>(scarletnx);
         }
-        LOG_INFO(Core_ARM, "Using ScarletNX for process {:016X} (Sail x86-64)", m_program_id);
+        LOG_INFO(Core_ARM, "Using ScarletNX for process {:016X} (native Sail)", m_program_id);
     } else
 #endif
     if (this->Is64Bit()) {

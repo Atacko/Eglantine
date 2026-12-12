@@ -61,13 +61,16 @@ std::string_view FaultActionName(ScarletNxFaultAction action) {
 }
 
 std::string_view FaultAccess(const ScarletNxFault& fault) {
-    if (fault.x86_trap != 14) {
+    switch (fault.access) {
+    case ScarletNxAccess::Read:
+        return "read";
+    case ScarletNxAccess::Write:
+        return "write";
+    case ScarletNxAccess::Execute:
+        return "execute";
+    default:
         return "unknown";
     }
-    if (fault.IsInstructionFetch()) {
-        return "execute";
-    }
-    return fault.IsWrite() ? "write" : "read";
 }
 
 } // namespace
@@ -186,8 +189,8 @@ void ArmScarletNx64::Miss(CPU* cpu, u64 pc) {
     }
     if (function.entry) {
         snx_recompiled_bind(function.module, cpu);
-        // A guest loop may cross modules indefinitely. Win64 must discard this
-        // frame before transferring control, even with sibling-call optimization off.
+        // A guest loop may cross modules indefinitely. Discard the dispatch frame
+        // before transferring control, even with sibling-call optimization off.
 #if defined(__clang__)
         [[clang::musttail]]
 #endif
@@ -291,20 +294,20 @@ void ArmScarletNx64::ReportMemoryFault() {
     };
     // Generated code does not materialize the guest PC for every load or store.
     LOG_CRITICAL(Core_ARM,
-                 "ScarletNX fastmem fault: va={:#x} saved_pc={:#x} host_rip={:#x} access={} "
-                 "exception={:#x} si_code={} x86_trap={} x86_error={:#x} page_tag={} marked={} "
+                 "ScarletNX fastmem fault: va={:#x} saved_pc={:#x} host_pc={:#x} access={} "
+                 "exception={:#x} si_code={} page_tag={} marked={} "
                  "block={} backing={:#x} pa={:#x} disposition={} reactive_flushing_setting={}",
                  fault.address, m_ctx.pc, fault.host_pc, FaultAccess(fault), fault.exception,
-                 fault.signal_code, fault.x86_trap, fault.x86_error, static_cast<u8>(fault.page_type),
+                 fault.signal_code, static_cast<u8>(fault.page_type),
                  fault.marked, fault.block, fault.backing, physical_address(fault),
                  FaultActionName(m_fault_scope.action),
                  Settings::values.use_reactive_flushing.GetValue());
     if (attempt.exception) {
         LOG_CRITICAL(Core_ARM,
-                     "ScarletNX last fastmem retry: va={:#x} host_rip={:#x} access={} "
-                     "x86_error={:#x} page_tag={} backing={:#x} pa={:#x} handler={} "
+                     "ScarletNX last fastmem retry: va={:#x} host_pc={:#x} access={} "
+                     "page_tag={} backing={:#x} pa={:#x} handler={} "
                      "handler_returned={} (true requests replay, not proof of success)",
-                     attempt.address, attempt.host_pc, FaultAccess(attempt), attempt.x86_error,
+                     attempt.address, attempt.host_pc, FaultAccess(attempt),
                      static_cast<u8>(attempt.page_type), attempt.backing, physical_address(attempt),
                      attempt.IsWrite() ? "InvalidateNCE" : "ReadBlock",
                      m_fault_scope.last_attempt_returned);

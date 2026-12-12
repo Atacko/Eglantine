@@ -224,7 +224,7 @@ if (ENABLE_SCARLETNX)
     target_sources(tests PRIVATE core/scarletnx.cpp)
     set_property(SOURCE core/scarletnx.cpp APPEND PROPERTY INCLUDE_DIRECTORIES ${SCARLETNX_INCLUDE_DIRS})
     target_link_libraries(tests PRIVATE ScarletNX::recompiler)
-    if (LINUX)
+    if (LINUX AND ARCHITECTURE_x86_64)
         target_link_options(tests PRIVATE "LINKER:--wrap=snx_fresh_image_load"
             "LINKER:--wrap=mprotect" "LINKER:--wrap=mmap")
     endif()

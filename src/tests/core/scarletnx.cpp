@@ -17,7 +17,13 @@
 #include <unordered_set>
 #include <vector>
 
-#ifdef __linux__
+#ifndef _WIN32
+#include <unistd.h>
+#else
+#include <windows.h>
+#endif
+
+#if defined(__linux__) && defined(ARCHITECTURE_x86_64)
 #include <elf.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -31,8 +37,7 @@
 #include <sys/sysmacros.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
-#include <unistd.h>
-#elif defined(_WIN32)
+#elif defined(_WIN32) && defined(ARCHITECTURE_x86_64)
 #include "core/arm/scarletnx/scarletnx_win64_store.h"
 #endif
 
@@ -45,7 +50,7 @@
 #include "core/arm/scarletnx/scarletnx_jit_budget.h"
 #include "core/arm/scarletnx/scarletnx_process.h"
 
-#ifdef __linux__
+#if defined(__linux__) && defined(ARCHITECTURE_x86_64)
 extern "C" {
 #include "common/cpu/recompiler/object/fresh_image.h"
 int __real_snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* image,
@@ -183,7 +188,7 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
     constexpr u64 Entry = 0x10000;
     constexpr u64 Stop = Entry + 0x1000;
     constexpr u64 Tick = 0x123456789abc;
-    constexpr std::array<u32, 10> code{
+    constexpr std::array<u32, 12> code{
         0xd53be001, // mrs x1, cntfrq_el0
         0xd53be047, // mrs x7, cntvct_el0
         0xf9400402, // ldr x2, [x0, #8]
@@ -191,6 +196,8 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
         0x3dc00400, // ldr q0, [x0, #16]
         0x4c408c05, // ld2 {v5.2d, v6.2d}, [x0]
         0xf8230004, // ldadd x3, x4, [x0]
+        0xc85f7c09, // ldxr x9, [x0]
+        0xc80a7c09, // stxr w10, x9, [x0]
         0xd40008e1, // svc #0x47
         0x91000400, // add x0, x0, #1
         0xd65f03c0, // ret
@@ -218,7 +225,9 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
     INFO(snx_recompiler_error(compiler.get()));
     REQUIRE(module);
     REQUIRE(snx_recompiled_functions(module.get()) > 0);
+#ifdef ARCHITECTURE_x86_64
     CHECK(snx_recompiled_x64_functions(module.get()) == snx_recompiled_functions(module.get()));
+#endif
 
     RtAPI runtime{};
     snx_runtime_defaults(&runtime);
@@ -260,7 +269,7 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
         snx_recompiled_call(module.get(), &cpu, Entry);
         CHECK_FALSE(call.exception);
         CHECK(call.number == 0x47);
-        CHECK(call.pc == Entry + 32);
+        CHECK(call.pc == Entry + 40);
         CHECK(call.address == address);
         CHECK(call.frequency == Common::WallClock::Switch2CNTFRQ);
         CHECK(call.loaded == InitialMemory[confined ? 0 : 3]);
@@ -276,6 +285,8 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
         const size_t atomic_index = confined ? 0 : 2;
         CHECK(cpu.x[4] == InitialMemory[atomic_index]);
         CHECK(memory[atomic_index] == InitialMemory[atomic_index] + 3);
+        CHECK(cpu.x[9] == memory[atomic_index]);
+        CHECK(cpu.x[10] == 0);
         CHECK(cpu.x[7] == Tick);
         CHECK(cpu.x[0] == 42);
         CHECK(cpu.pc == Stop);
@@ -520,6 +531,29 @@ TEST_CASE("ScarletNX PACGA matches the Dynarmic identity model", "[scarletnx][pa
     expect_undefined(SNX_RECOMPILER_A64_MAX, 0x9ad13662); // Unallocated adjacent opcode
 }
 
+TEST_CASE("ScarletNX classifies host faults before selecting a retry", "[scarletnx][fastmem]") {
+    using Access = Core::ScarletNxAccess;
+    CHECK(Core::X86PageAccess(0x5) == Access::Read);
+    CHECK(Core::X86PageAccess(0x7) == Access::Write);
+    CHECK(Core::X86PageAccess(0x15) == Access::Execute);
+    CHECK(Core::Arm64PageAccess(0x9200000f) == Access::Read);
+    CHECK(Core::Arm64PageAccess(0x9200004f) == Access::Write);
+    CHECK(Core::Arm64PageAccess(0x8200000f) == Access::Execute);
+    CHECK(Core::Arm64PageAccess(0) == Access::Unknown);
+
+    // A Linux signal frame can contain other records before the ESR.
+    std::array<u8, 32> frame{1, 0, 0, 0, 16};
+    CHECK(Core::LinuxArm64PageAccess(frame) == Access::Unknown);
+    constexpr std::array<u8, 16> esr{1, 0x52, 0x53, 0x45, 16, 0, 0, 0, 0x4f, 0, 0, 0x92};
+    std::copy(esr.begin(), esr.end(), frame.begin() + 16);
+    CHECK(Core::LinuxArm64PageAccess(frame) == Access::Write);
+    CHECK(Core::LinuxArm64PageAccess(std::span{frame}.first(31)) == Access::Unknown);
+    for (const u8 size : {0, 8, 17, 48}) {
+        frame[4] = size;
+        CHECK(Core::LinuxArm64PageAccess(frame) == Access::Unknown);
+    }
+}
+
 TEST_CASE("ScarletNX only retries data protection faults on cached backing", "[scarletnx][fastmem]") {
     using Core::ScarletNxFault;
     using Core::ScarletNxFaultAction;
@@ -527,9 +561,9 @@ TEST_CASE("ScarletNX only retries data protection faults on cached backing", "[s
     const ScarletNxFault read{
         .address = 0x21000,
         .host_pc = 0x10000,
+        .access = Core::ScarletNxAccess::Read,
         .exception = 1,
         .protection_fault = true,
-        .x86_trap = 14,
         .page_type = Common::PageType::RasterizerCachedMemory,
         .backing = 0x100000,
     };
@@ -537,7 +571,7 @@ TEST_CASE("ScarletNX only retries data protection faults on cached backing", "[s
     CHECK(read.SelectAction(read) == ScarletNxFaultAction::RetryAlreadyRequested);
 
     auto fault = read;
-    fault.x86_error = 0x2;
+    fault.access = Core::ScarletNxAccess::Write;
     CHECK(fault.SelectAction(read) == ScarletNxFaultAction::InvalidateCache);
     CHECK(fault.SelectAction(fault) == ScarletNxFaultAction::RetryAlreadyRequested);
 
@@ -558,10 +592,10 @@ TEST_CASE("ScarletNX only retries data protection faults on cached backing", "[s
     fault.protection_fault = false;
     CHECK(fault.SelectAction({}) == ScarletNxFaultAction::NotDataProtectionFault);
     fault = read;
-    fault.x86_error = 0x10;
+    fault.access = Core::ScarletNxAccess::Execute;
     CHECK(fault.SelectAction({}) == ScarletNxFaultAction::NotDataProtectionFault);
     fault = read;
-    fault.x86_trap = 13;
+    fault.access = Core::ScarletNxAccess::Unknown;
     CHECK(fault.SelectAction({}) == ScarletNxFaultAction::NotDataProtectionFault);
 }
 
@@ -853,7 +887,7 @@ TEST_CASE("ScarletNX profiles cold compilation and native cache reuse", "[scarle
     }
 }
 
-#ifdef __linux__
+#if defined(__linux__) && defined(ARCHITECTURE_x86_64)
 TEST_CASE("ScarletNX fresh image validates relocations and finalizes distinct R/RX/RW mappings",
           "[scarletnx][inprocess]") {
     constexpr size_t Page = 4096;
@@ -1417,7 +1451,12 @@ TEST_CASE("ScarletNX keeps distinct modules without retaining file handles", "[s
         REQUIRE(GetProcessHandleCount(GetCurrentProcess(), &handles));
         return handles;
 #else
-        return std::distance(std::filesystem::directory_iterator{"/proc/self/fd"},
+#ifdef __linux__
+        constexpr auto directory = "/proc/self/fd";
+#else
+        constexpr auto directory = "/dev/fd";
+#endif
+        return std::distance(std::filesystem::directory_iterator{directory},
                              std::filesystem::directory_iterator{});
 #endif
     };
@@ -1462,7 +1501,7 @@ TEST_CASE("ScarletNX keeps distinct modules without retaining file handles", "[s
     }
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) && defined(ARCHITECTURE_x86_64)
 TEST_CASE("ScarletNX Win64 completes only verified single-page stores", "[scarletnx][fastmem]") {
     constexpr uintptr_t Arena = 0x180000000;
     CONTEXT cpu{};

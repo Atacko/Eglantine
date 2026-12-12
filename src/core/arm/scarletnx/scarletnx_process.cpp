@@ -29,7 +29,10 @@
 #include "core/memory.h"
 
 #ifdef _WIN32
+#include <windows.h>
+#ifdef ARCHITECTURE_x86_64
 #include "core/arm/scarletnx/scarletnx_win64_store.h"
+#endif
 #endif
 
 namespace Core {
@@ -146,6 +149,7 @@ bool RetryFault(ScarletNxFaultScope* scope, ScarletNxFault fault) {
 }
 
 #ifdef _WIN32
+#ifdef ARCHITECTURE_x86_64
 // Some device-owned pages stay read-only after invalidation. Complete ordinary Sail
 // stores through Memory instead of making a shared fastmem page writable. Only accept
 // the scalar MOV and vector MOV forms emitted for [base + index + displacement].
@@ -167,6 +171,7 @@ bool CompleteCachedStore(ScarletNxFaultScope& scope, CONTEXT& context) {
     scope.fault = {};
     return true;
 }
+#endif
 
 LONG CALLBACK FaultHandler(EXCEPTION_POINTERS* info) {
     auto* const scope = g_fault_scope;
@@ -183,24 +188,39 @@ LONG CALLBACK FaultHandler(EXCEPTION_POINTERS* info) {
 
     auto& context = *info->ContextRecord;
     const auto access = record.ExceptionInformation[0];
-    // Normalize the Win64 access kind to the x86 page-fault write and fetch bits.
     const ScarletNxFault fault{
         .address = address,
+#ifdef ARCHITECTURE_arm64
+        .host_pc = context.Pc,
+#else
         .host_pc = context.Rip,
-        .x86_error = access << 1,
+#endif
+        .access = access == 0 ? ScarletNxAccess::Read
+                  : access == 1 ? ScarletNxAccess::Write
+                  : access == 8 ? ScarletNxAccess::Execute : ScarletNxAccess::Unknown,
         .exception = record.ExceptionCode,
         .protection_fault = access == 0 || access == 1,
-        .x86_trap = 14,
     };
     g_fault_scope = nullptr;
-    if (RetryFault(scope, fault) || CompleteCachedStore(*scope, context)) {
+    bool handled = RetryFault(scope, fault);
+#ifdef ARCHITECTURE_x86_64
+    if (!handled) {
+        handled = CompleteCachedStore(*scope, context);
+    }
+#endif
+    if (handled) {
         g_fault_scope = scope;
     } else {
+#ifdef ARCHITECTURE_arm64
+        context.Pc = reinterpret_cast<uintptr_t>(scope->abort_guest);
+        context.X0 = reinterpret_cast<uintptr_t>(scope->guest);
+#else
         // Return through Windows exception dispatch before switching stacks. Enter the
         // non-returning callback with Win64 alignment, a return slot and 32 bytes of home space.
         context.Rsp = (context.Rsp & ~u64{15}) - 40;
         context.Rip = reinterpret_cast<uintptr_t>(scope->abort_guest);
         context.Rcx = reinterpret_cast<uintptr_t>(scope->guest);
+#endif
     }
     return EXCEPTION_CONTINUE_EXECUTION;
 }
@@ -219,9 +239,27 @@ void FaultHandler(int sig, siginfo_t* info, void* raw_context) {
                          .protection_fault = sig == SIGSEGV && info->si_code == SEGV_ACCERR};
     if (raw_context) {
         const auto* context = static_cast<ucontext_t*>(raw_context);
-        fault.host_pc = static_cast<u64>(context->uc_mcontext.gregs[REG_RIP]);
-        fault.x86_error = static_cast<u64>(context->uc_mcontext.gregs[REG_ERR]);
-        fault.x86_trap = static_cast<int>(context->uc_mcontext.gregs[REG_TRAPNO]);
+        const auto& machine = context->uc_mcontext;
+#if defined(__APPLE__)
+        fault.host_pc = machine->__ss.__pc;
+        const u64 syndrome = machine->__es.__esr;
+        fault.access = Arm64PageAccess(syndrome);
+        // Darwin can deliver a permission fault as SIGBUS.
+        if (sig == SIGBUS && (syndrome & 0x3c) == 0x0c) {
+            fault.protection_fault = true;
+        }
+#elif defined(__FreeBSD__)
+        fault.host_pc = machine.mc_rip;
+        fault.access = X86PageAccess(machine.mc_err);
+#elif defined(ARCHITECTURE_arm64)
+        fault.host_pc = machine.pc;
+        fault.access = LinuxArm64PageAccess(machine.__reserved);
+#else
+        fault.host_pc = static_cast<u64>(machine.gregs[REG_RIP]);
+        if (machine.gregs[REG_TRAPNO] == 14) {
+            fault.access = X86PageAccess(static_cast<u64>(machine.gregs[REG_ERR]));
+        }
+#endif
     }
     if (!RetryFault(scope, fault)) {
         siglongjmp(scope->env, 1);
@@ -506,8 +544,6 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
 
     m_recompiler = snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE);
     ASSERT(m_recompiler && "cannot create the recompiler");
-    // The upstream factory uses the legacy LLVM flag for its native backend.
-    snx_recompiler_set_backend(m_recompiler, 1);
     const char* unit_cache = std::getenv("EDEN_SCARLETNX_UNIT_CACHE");
     snx_recompiler_set_unit_cache(m_recompiler, unit_cache && std::string_view{unit_cache} == "1");
     snx_recompiler_set_jobs(m_recompiler, 2);
@@ -518,7 +554,7 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
 #ifdef _WIN32
     constexpr bool inprocess_loader = true;
     constexpr bool file_backed_rx = false;
-#else
+#elif defined(__linux__) && defined(ARCHITECTURE_x86_64)
     const char* loader = std::getenv("EDEN_SCARLETNX_INPROCESS_LOADER");
     const bool inprocess_loader = loader && std::string_view{loader} == "1";
     if (inprocess_loader) {
@@ -532,6 +568,9 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
     if (file_backed_rx) {
         snx_recompiler_set_file_backed_rx(m_recompiler, 1);
     }
+#else
+    constexpr bool inprocess_loader = false;
+    constexpr bool file_backed_rx = false;
 #endif
     if (const char* value = std::getenv("EDEN_SCARLETNX_PROFILE");
         value && std::string_view{value} == "1") {

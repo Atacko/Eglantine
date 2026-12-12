@@ -4,9 +4,19 @@ Eglantine optionally builds the [ScarletNX](https://github.com/scarletnx/Scarlet
 recompiler library. It does not use ScarletNX's kernel, services or graphics runtime.
 The dependency is GPL-3.0-or-later and pinned in `CMakeModules/ScarletNX.cmake`.
 
-Enable it at configure time with `-DENABLE_SCARLETNX=ON` on native x86-64 Linux or Windows (MinGW UCRT).
-This requires Clang and `patch`. When the native Sail x86-64 recompiler is
-selected, the process log reports `Using ScarletNX for process … (Sail x86-64)`.
+Enable it at configure time with `-DENABLE_SCARLETNX=ON`. Native build targets
+are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, FreeBSD on x86-64
+and macOS on ARM64. Use Clang and GNU `patch` (`gpatch` on BSD or macOS).
+Only native, single-architecture builds are configured. Look for
+`Using ScarletNX for process ? (native Sail)` in the log.
+
+The library selects its native code generator through `SNX_RECOMPILER_FLAG_NATIVE`.
+The guest stays AArch64 across hosts. The embedding adapts OS fault contexts
+to read, write and execute access kinds. It never retries an unknown access.
+Linux ARM64 needs a 4 KiB page configuration for normal fastmem. The optional
+in-process ELF loader is restricted to Linux x86-64. Windows uses COFF on
+both architectures. The additional recovery of repeated, protected x86 MOV
+stores applies only to Windows x86-64.
 
 Then select **ScarletNX (Experimental)** in the CPU settings and disable
 **Enable Reactive Flushing** in the graphics settings for that profile, or add
@@ -22,7 +32,7 @@ use_reactive_flushing=false
 use_reactive_flushing\default=false
 ```
 
-ScarletNX is not the default, even in a build that includes it. Only AArch64
+Enabling the build option preserves the platform?s default CPU backend. Only AArch64
 applications with multicore CPU emulation and fastmem enabled can use it.
 A32, single-core, debugger, no-fastmem, and reactive-flushing sessions fall back
 to Dynarmic without changing any settings. With reactive flushing disabled,
@@ -36,12 +46,16 @@ and authenticated returns, as well as its deterministic masked XOR for `PACGA`.
 The register and return forms still require PAuth support in the guest profile.
 Instructions Sail cannot lower raise an undefined-instruction exception.
 
+On ARM64, `sail-arm64.patch` applies the same address confinement to ordinary
+and atomic accesses. Store-exclusive checks compare the original guest address
+with the exclusive monitor before writing through the confined offset.
+
 On Windows, `sail-win64.patch` uses ScarletNX's Win64 COFF loader. Modules
 share the runtime helpers in a process-local code arena and keep their own
 symbols private. The cache stores packed objects (`.coff.objs`). No per-module
-DLL is needed. The loader and RX backing switches below apply only to Linux.
+DLL is needed. The loader and RX backing switches below apply only to Linux x86-64.
 
-On Linux, incremental JIT modules are loaded from uniquely named files in private
+On Unix hosts, incremental JIT modules are loaded from uniquely named files in private
 temporary directories. The loader unlinks each file after loading it, so
 retaining compiled code doesn't retain a file descriptor. This adds temporary
 filesystem work on JIT misses. `TMPDIR` (default `/tmp`) must allow executable

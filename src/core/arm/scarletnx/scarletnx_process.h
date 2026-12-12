@@ -18,6 +18,7 @@
 #include "common/common_types.h"
 #include "common/page_table.h"
 #include "core/arm/scarletnx/scarletnx_dispatch_cache.h"
+#include "core/arm/scarletnx/scarletnx_fault.h"
 
 struct CPU;
 struct snx_recompiler;
@@ -119,28 +120,21 @@ enum class ScarletNxFaultAction {
 struct ScarletNxFault {
     u64 address{};
     u64 host_pc{};
-    u64 x86_error{};
+    ScarletNxAccess access{};
     u32 exception{};
     int signal_code{};
     bool protection_fault{};
-    int x86_trap{};
     Common::PageType page_type{Common::PageType::Unmapped};
     u16 block{};
     bool marked{};
     uintptr_t backing{};
 
     constexpr bool IsWrite() const {
-        return (x86_error & 0x2) != 0;
-    }
-
-    constexpr bool IsInstructionFetch() const {
-        return (x86_error & 0x10) != 0;
+        return access == ScarletNxAccess::Write;
     }
 
     constexpr ScarletNxFaultAction SelectAction(const ScarletNxFault& attempted) const {
-        constexpr int X86PageFault = 14;
-        if (!protection_fault || x86_trap != X86PageFault ||
-            IsInstructionFetch()) {
+        if (!protection_fault || (access != ScarletNxAccess::Read && !IsWrite())) {
             return ScarletNxFaultAction::NotDataProtectionFault;
         }
         if (page_type != Common::PageType::RasterizerCachedMemory || !backing) {

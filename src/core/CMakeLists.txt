@@ -1373,6 +1373,7 @@ if (ENABLE_SCARLETNX)
         arm/scarletnx/arm_scarletnx_64.h
         arm/scarletnx/scarletnx_api.h
         arm/scarletnx/scarletnx_dispatch_cache.h
+        arm/scarletnx/scarletnx_fault.h
         arm/scarletnx/scarletnx_jit_budget.h
         arm/scarletnx/scarletnx_process.cpp
         arm/scarletnx/scarletnx_process.h)
