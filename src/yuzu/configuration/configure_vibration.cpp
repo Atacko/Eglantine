@@ -58,7 +58,7 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
     // greyed out while HD owns the rumble; the HD options grey out the other way.
     auto* regular_radio = new QRadioButton(tr("Regular rumble"));
     auto* hd_radio = new QRadioButton(tr("HD rumble"));
-    hd_radio->setVisible(InputCommon::IsRenHDrumBuilt());
+    const bool renhdrum_built = InputCommon::IsRenHDrumBuilt();
     // The per-player strengths shape both worlds, so they stay above the choice
     ui->verticalLayout->addWidget(ui->vibrationStrengthGroup);
     auto* regular_sub = new QWidget;
@@ -76,29 +76,30 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
         regular_sub->setEnabled(regular_radio->isChecked());
         hd_sub->setEnabled(hd_radio->isChecked());
     };
-    // The radio IS the hd_rumble_enabled setting: what the config says opens the dialog,
-    // and switching it drives the setting (the driver re-reads it on every vibration).
-    // The initial state is applied before the handlers connect, so merely opening the tab
-    // neither fires the warning nor rewrites the config.
-    const bool hd_from_config = Settings::values.hd_rumble_enabled.GetValue();
+    const bool hd_from_config = renhdrum_built && Settings::values.hd_rumble_enabled.GetValue();
     regular_radio->setChecked(!hd_from_config);
     hd_radio->setChecked(hd_from_config);
     apply_choice();
     connect(regular_radio, &QRadioButton::toggled, regular_sub, apply_choice);
     connect(hd_radio, &QRadioButton::toggled, hd_sub, apply_choice);
-    // Reaching for HD rumble with no compatible pad connected gets the warning here, not
-    // only later inside the settings dialog
-    connect(hd_radio, &QRadioButton::toggled, this, [this](bool on) {
-        Settings::values.hd_rumble_enabled.SetValue(on);
-        if (on) {
-            ShowRenHDrumNoControllerWarningOnce(this);
-        }
-    });
-    apply_choice();
+    if (renhdrum_built) {
+        // Preview the selected mode so the controller and the HD test use it immediately.
+        connect(hd_radio, &QRadioButton::toggled, this, [this](bool on) {
+            Settings::values.hd_rumble_enabled.SetValue(on);
+            if (on) {
+                ShowRenHDrumNoControllerWarningOnce(this);
+            }
+        });
+        connect(this, &QDialog::rejected, this, [hd_from_config] {
+            Settings::values.hd_rumble_enabled.SetValue(hd_from_config);
+        });
+    }
     ui->verticalLayout->addWidget(regular_radio);
     ui->verticalLayout->addWidget(regular_sub);
     ui->verticalLayout->addWidget(hd_radio);
     ui->verticalLayout->addWidget(hd_sub);
+    hd_radio->setVisible(renhdrum_built);
+    hd_sub->setVisible(renhdrum_built);
     ui->verticalLayout->addStretch();
 
     auto* hd_rumble_button = new QPushButton(tr("RenHDrum settings"));
@@ -111,11 +112,10 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
         }
     });
     hd_col->addWidget(hd_rumble_button);
-    hd_rumble_button->setVisible(InputCommon::IsRenHDrumBuilt());
 
     // The 15 ms packet filter above is bypassed while HD Rumble is on (renhdrum_pad paces the
     // packets itself), so say so where the checkbox is, not only in the HD Rumble dialog.
-    if (InputCommon::IsRenHDrumBuilt()) {
+    if (renhdrum_built) {
         ui->checkBoxAccurateVibration->setToolTip(
             tr("Not used while HD Rumble is on: the HD Rumble engine paces packets itself.\n"
                "Otherwise, off drops vibrations that arrive less than 15 ms apart."));
