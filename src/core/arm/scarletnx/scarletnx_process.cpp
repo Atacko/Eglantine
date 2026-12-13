@@ -670,12 +670,28 @@ ScarletNxProcess::Function ScarletNxProcess::FindFunctionLocked(u64 pc) const {
     return {.failed = m_failed_entries.contains(pc)};
 }
 
+void ScarletNxSharedDispatch::Bind(CPU& cpu) const {
+    cpu.disp = m_slots.get();
+    cpu.code_lo = m_begin;
+    cpu.code_hi = m_end;
+}
+
+const ScarletNxSharedDispatch* ScarletNxProcess::EnableNvnDispatch() {
+    const auto& bridge = NvnHle::Bridge::Instance();
+    const u64 begin = GetInteger(m_process.GetEntryPoint());
+    const u64 end = bridge.RegionBase() + NvnHle::Thunk::CodeBytes;
+    std::scoped_lock lk{m_mutex};
+    return m_nvn_dispatch.Initialize(begin, end) ? &m_nvn_dispatch : nullptr;
+}
+
 ScarletNxProcess::Function ScarletNxProcess::FindFunction(u64 pc, u64* generation) {
     std::scoped_lock lk{m_mutex};
     if (generation) {
         *generation = m_code_generation.load(std::memory_order_relaxed);
     }
-    return FindFunctionLocked(pc);
+    const auto found = FindFunctionLocked(pc);
+    m_nvn_dispatch.Publish(pc, found.entry);
+    return found;
 }
 
 void ScarletNxProcess::CountDispatchMiss(const Function& function) {
@@ -784,10 +800,17 @@ void ScarletNxProcess::Resolve(u64 pc) {
 void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
     std::scoped_lock lk{m_mutex};
     m_code_generation.fetch_add(1, std::memory_order_acq_rel);
-    for (auto& [_, modules] : m_windows) {
+    for (auto& [window, modules] : m_windows) {
+        bool cleared = false;
         std::erase_if(modules, [&](const Module& mod) {
             if (addr >= mod.range.addr + mod.range.size || mod.range.addr >= addr + size) {
                 return false;
+            }
+            // The lookup index publishes only PCs belonging to this window. An invalidation
+            // retires a whole module, including any of its other entry points in the window.
+            if (!cleared) {
+                m_nvn_dispatch.ClearWindow(window, window + CodeWindowSize);
+                cleared = true;
             }
             snx_recompiled_invalidate(mod.mod, mod.lo, mod.hi - mod.lo, nullptr, nullptr);
             m_retired_modules.push_back(mod.mod);
@@ -801,7 +824,8 @@ void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
 void ScarletNxProcess::ClearInstructionCache() {
     std::scoped_lock lk{m_mutex};
     m_code_generation.fetch_add(1, std::memory_order_acq_rel);
-    for (const auto& [_, modules] : m_windows) {
+    for (const auto& [window, modules] : m_windows) {
+        m_nvn_dispatch.ClearWindow(window, window + CodeWindowSize);
         for (const auto& mod : modules) {
             snx_recompiled_invalidate(mod.mod, mod.lo, mod.hi - mod.lo, nullptr, nullptr);
             m_retired_modules.push_back(mod.mod);

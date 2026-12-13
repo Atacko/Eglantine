@@ -91,6 +91,8 @@ private:
     Function FindFunctionLocked(u64 pc) const;
     void CountDispatchMiss(const Function& function);
 
+    const ScarletNxSharedDispatch* EnableNvnDispatch();
+    ScarletNxSharedDispatch m_nvn_dispatch;
     std::unordered_map<u64, std::vector<Module>> m_windows;
     std::vector<snx_recompiled*> m_retired_modules;
     std::unordered_set<u64> m_failed_entries;

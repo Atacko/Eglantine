@@ -728,6 +728,72 @@ TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidat
     CHECK(locked == 16);
 }
 
+TEST_CASE("ScarletNX shares NVN entries across modules and drops invalidated windows",
+          "[scarletnx][dispatch-cache]") {
+    Core::ScarletNxSharedDispatch table;
+    constexpr u64 entry = 0x40000;
+    constexpr u64 callee = entry + 0x20000;
+    CHECK_FALSE(table.Initialize(entry, entry));
+    CHECK_FALSE(table.Initialize(entry, entry + 3));
+    CHECK_FALSE(table.Initialize(entry, entry + (1ULL << 32)));
+    REQUIRE(table.Initialize(entry, callee + 0x1000));
+    REQUIRE_FALSE(table.Contains(entry - 4));
+    REQUIRE_FALSE(table.Contains(entry + 1));
+    REQUIRE_FALSE(table.Contains(callee + 0x1000));
+
+    using Module = std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)>;
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    const auto compile = [&](u64 pc, std::span<const u32> words) {
+        const snx_code_range range{pc, words.data(), words.size_bytes()};
+        Module module{
+            snx_recompile_from(compiler.get(), &range, 1, &pc, 1, words.size(), nullptr, nullptr),
+            &snx_recompiled_free};
+        INFO(snx_recompiler_error(compiler.get()));
+        REQUIRE(module);
+        table.Publish(pc, snx_recompiled_function(module.get(), pc));
+        return module;
+    };
+    constexpr std::array<u32, 5> caller_code{
+        0xaa1e03e9, // mov x9, x30
+        0xd63f0040, // blr x2
+        0x91000400, // add x0, x0, #1
+        0xaa0903fe, // mov x30, x9
+        0xd65f03c0, // ret
+    };
+    constexpr std::array<u32, 2> target_code{0xd2800540, 0xd65f03c0}; // mov x0, #42; ret
+    const auto caller = compile(entry, caller_code);
+    const auto target = compile(callee, target_code);
+
+    RtAPI rt{};
+    snx_runtime_defaults(&rt);
+    // Return from the simulated missing function to the instruction after BLR.
+    rt.miss = +[](CPU* cpu, u64) {
+        cpu->x[0] = 0;
+        cpu->pc = cpu->x[30];
+    };
+    CPU cpu{};
+    cpu.rt = &rt;
+    cpu.x[2] = callee;
+    cpu.x[30] = 0x123000;
+    table.Bind(cpu);
+    REQUIRE(snx_lookup(&cpu, entry) != rt.miss);
+    REQUIRE(snx_lookup(&cpu, callee) != rt.miss);
+    CHECK(snx_lookup(&cpu, callee + 0x1000) == rt.miss);
+    snx_lookup(&cpu, entry)(&cpu, entry);
+    CHECK(cpu.x[0] == 43);
+    table.ClearWindow(callee, callee + 0x20000);
+    CHECK(snx_lookup(&cpu, callee) == rt.miss);
+    CHECK(snx_lookup(&cpu, entry) != rt.miss);
+    snx_lookup(&cpu, entry)(&cpu, entry);
+    CHECK(cpu.x[0] == 1);
+    table.ClearWindow(0, callee);
+    CHECK(snx_lookup(&cpu, entry) == rt.miss);
+}
+
 TEST_CASE("ScarletNX requires fastmem without reactive flushing", "[scarletnx][cpu-backend]") {
     using Core::ScarletNxProcess;
     CHECK(ScarletNxProcess::MemoryModeFallback(false, false) == "requires fastmem");

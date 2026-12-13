@@ -100,14 +100,17 @@ executable copies, and linked modules can still be looked up on disk. Set
 `EDEN_SCARLETNX_UNIT_CACHE=1` to restore ScarletNX's upstream object cache
 for comparison. `EDEN_SCARLETNX_PROFILE=1` reports its retained bytes and hits.
 
-On Windows the per-core dispatch cache is enabled by default. Set
-`EDEN_SCARLETNX_DISPATCH_CACHE=0` to turn it off.
+Before the first NVN HLE call, each core can remember 256 positive module lookups.
+This cache starts enabled on Windows and disabled on Linux. The existing
+`EDEN_SCARLETNX_DISPATCH_CACHE` override controls that initial state.
 
-For the Linux dispatch A/B, use in-process loading, anonymous RX,
-and the default 2,048 budget in both legs. Leave profiling disabled and set
-`EDEN_SCARLETNX_DISPATCH_CACHE=1` only for treatment. Each core can remember
-256 positive module lookups. A hit reloads the dispatch slot and checks that
-invalidation did not change the generation; misses still use the locked lookup.
+On the first NVN HLE call, each core automatically expands its local cache and
+uses the process-wide table for calls between application code and SDK thunks.
+The table covers the range from the process entry point through the thunk code,
+up to 128 MiB of guest addresses. Code outside that range continues through
+the library's module tables. Invalidation clears the affected lookup windows
+before retiring modules. Per-core hits reload the module slot and check the
+generation to detect concurrent invalidation.
 
 For the RX backing A/B, enable in-process loading and
 leave the budget unset in both runs. Set `EDEN_SCARLETNX_FILE_RX=1` only for

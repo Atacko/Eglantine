@@ -227,7 +227,11 @@ void ArmScarletNx64::Miss(CPU* cpu, u64 pc) {
         self.m_process->CountDispatchMiss(function);
     }
     if (function.entry) {
-        snx_recompiled_bind(function.module, cpu);
+        if (self.m_nvn_dispatch && self.m_nvn_dispatch->Contains(pc)) {
+            self.m_nvn_dispatch->Bind(*cpu);
+        } else {
+            snx_recompiled_bind(function.module, cpu);
+        }
         // A guest loop may cross modules indefinitely. Discard the dispatch frame
         // before transferring control, even with sibling-call optimization off.
 #if defined(__clang__)
@@ -281,8 +285,12 @@ void ArmScarletNx64::YieldToHost(HaltReason reason, bool resumable, bool in_svc)
 
 void ArmScarletNx64::ResetGuest() {
     m_guest = ctx::make_fcontext(m_stack + StackSize, StackSize - GuardSize, &Entry);
-    m_cpu.disp = nullptr;
-    m_cpu.code_lo = m_cpu.code_hi = 0;
+    if (m_nvn_dispatch) {
+        m_nvn_dispatch->Bind(m_cpu);
+    } else {
+        m_cpu.disp = nullptr;
+        m_cpu.code_lo = m_cpu.code_hi = 0;
+    }
 }
 
 HaltReason ArmScarletNx64::RunThread(Kernel::KThread* thread) {
@@ -311,10 +319,15 @@ HaltReason ArmScarletNx64::RunThread(Kernel::KThread* thread) {
     m_scalar_thread = nullptr;
 
     SaveCpu();
-    if (m_dispatch_cache && !m_dispatch_cache->HasNvnCache() &&
-        m_halt == HaltReason::SupervisorCall && m_svc >= NvnHle::Thunk::SvcBase &&
-        NvnHle::HleRunning()) {
+    // The first NVN call identifies a process that benefits from cross-module dispatch.
+    if (m_halt == HaltReason::SupervisorCall && m_svc >= NvnHle::Thunk::SvcBase &&
+        m_svc < NvnHle::Thunk::SvcBase + NvnHle::Thunk::SlotCount &&
+        (!m_dispatch_cache || !m_dispatch_cache->HasNvnCache()) && NvnHle::HleRunning()) {
+        if (!m_dispatch_cache) {
+            m_dispatch_cache = std::make_unique<ScarletNxDispatchCache>();
+        }
         m_dispatch_cache->EnableNvnCache();
+        m_nvn_dispatch = m_process->EnableNvnDispatch();
     }
     if (m_resumable) {
         m_suspended_thread_id = thread->GetThreadId();

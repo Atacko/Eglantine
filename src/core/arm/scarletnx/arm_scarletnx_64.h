@@ -79,6 +79,7 @@ private:
 
     std::shared_ptr<ScarletNxProcess> m_process;
     std::unique_ptr<ScarletNxDispatchCache> m_dispatch_cache;
+    const ScarletNxSharedDispatch* m_nvn_dispatch{};
 
     // The context the kernel reads and writes; m_cpu holds it while guest code runs.
     Kernel::Svc::ThreadContext m_ctx{};

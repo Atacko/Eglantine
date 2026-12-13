@@ -24,7 +24,10 @@ In builds with ScarletNX enabled, select **ScarletNX (Experimental)** under **CP
 
 Enabling ScarletNX at build time preserves the platform?s default CPU backend. ScarletNX requires a 64-bit game, multicore emulation and fastmem. Debugging, reactive flushing or an unsupported memory configuration will cause a fallback to Dynarmic. The emulator compiles native code as it encounters new entry points and caches it under `scarletnx-sail` in the cache directory. A first boot may take longer.
 
-When a game starts using NVN HLE, ScarletNX expands its in-memory dispatch cache to reduce collisions between aligned graphics calls. This happens automatically and leaves the on-disk cache format unchanged.
+When a game starts using NVN HLE, ScarletNX shares compiled entry points across emulated CPU cores.
+The lookup table covers up to 128 MiB of guest code and uses up to 256 MiB of host memory.
+If that range is too large or the allocation fails, ScarletNX continues using per-module lookup.
+The on-disk cache format stays the same.
 
 ## First-run stutter and caches
 
