@@ -1754,6 +1754,10 @@ struct Context::Impl {
     std::future<std::unique_ptr<BcGpuEncoder>> bc_encoder_future;
     bool bc_encoder_failed{false};
     [[nodiscard]] BcGpuEncoder* BcEncoder();
+    /// Optional direct transcode. The ordinary decoder and encoder work while it compiles.
+    std::unique_ptr<AstcBcTranscoder> astc_bc;
+    std::future<std::unique_ptr<AstcBcTranscoder>> astc_bc_future;
+    [[nodiscard]] AstcBcTranscoder* AstcBc();
     /// Replay thread: LRU pool of scratch BC stand-in images (up to 4 shapes within
     /// BC_SCRATCH_BUDGET), plus a 4-slot ring of small scratches for barrier-batched chunks.
     static constexpr size_t BC_SMALL_SCRATCH_COUNT = 4;

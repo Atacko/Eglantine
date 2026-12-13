@@ -207,6 +207,26 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
     endif()
 endforeach()
 
+# NVN needs the same LDR rounding and padding for both of its ASTC upload paths.
+# Build the variants from the shared shaders without changing the renderer pipelines.
+foreach(FILENAME IN ITEMS astc_decoder.comp astc_bc.comp)
+    string(REPLACE "." "_" SHADER_NAME "nvn_${FILENAME}")
+    string(TOUPPER "${SHADER_NAME}_SPV" SPIRV_VARIABLE_NAME)
+    set(SPIRV_HEADER_FILE ${SHADER_DIR}/${SHADER_NAME}_spv.h)
+    set(SPIRV_DEPENDS)
+    if (FILENAME STREQUAL "astc_bc.comp")
+        set(SPIRV_DEPENDS astc_decode.glsl astc_bc.glsl bcn_encode.glsl)
+    endif()
+    add_custom_command(
+        OUTPUT ${SPIRV_HEADER_FILE}
+        COMMAND ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_ASTC=1
+            --variable-name ${SPIRV_VARIABLE_NAME} -o ${SPIRV_HEADER_FILE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/${FILENAME} --target-env ${SPIR_V_VERSION}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${FILENAME} ${SPIRV_DEPENDS}
+    )
+    list(APPEND SHADER_HEADERS ${SPIRV_HEADER_FILE})
+endforeach()
+
 # Integer variants of the MSAA conversion shaders. They only differ from the float
 # source in the sampler and output types, so they are generated from it via defines.
 set(SHADER_TYPE_VARIANTS

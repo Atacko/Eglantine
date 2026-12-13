@@ -79,6 +79,10 @@ When converting large textures to BC formats, the Vulkan NVN renderer processes 
 in horizontal bands aligned to texture tiles. This keeps the temporary RGBA image close to
 a 64 MiB budget without changing the texture resolution.
 
+For supported ASTC textures, the GPU can decode tiled blocks and encode BC output in
+one pass. This avoids writing and rereading a temporary RGBA image. Unsupported inputs
+and batches that exceed device limits use the existing conversion paths.
+
 NVN texture trimming accounts for a bounded amount of reusable space in its Vulkan allocator
 before trimming for soft memory pressure. A recent allocation failure suspends this allowance.
 Hard pressure continues to use physical memory usage.

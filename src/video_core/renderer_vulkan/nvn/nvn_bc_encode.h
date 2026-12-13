@@ -49,7 +49,8 @@ enum class BcBlocks : u32 {
 class BcGpuEncoder {
 public:
     /// Format of the storage views the encoder reads (and the ASTC decoder writes).
-    static constexpr VkFormat SOURCE_FORMAT = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+    // Both BC encoders read this intermediate as a layout(rgba8) storage image.
+    static constexpr VkFormat SOURCE_FORMAT = VK_FORMAT_R8G8B8A8_UNORM;
 
     /// True when the device can run the encoder (push descriptors, a storable RGBA8 format) and
     /// sample and copy into BC1/BC3 images.

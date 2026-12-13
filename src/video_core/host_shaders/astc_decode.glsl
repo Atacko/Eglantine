@@ -21,8 +21,12 @@
 #define QUINT 1u
 #define TRIT 2u
 
-/* Match astc_decoder.comp for invalid blocks, including zero-filled texture regions. */
+#ifdef NVN_ASTC
+// Match the NVN decoder's transparent padding and its LDR error color.
+#define INVALID_BLOCK_COLOR (all(equal(blk, uvec4(0u))) ? 0u : 0xFFFF00FFu)
+#else
 #define INVALID_BLOCK_COLOR 0u
+#endif
 /* ScarletNX's LDR error color for HDR partitions, which this decoder does not support. */
 #define HDR_PARTITION_COLOR 0xFFFF00FFu
 
@@ -350,10 +354,14 @@ void DecodeBlock() {
             return;
         }
         const uint r = blk.z & 0xFFFFu, g = blk.z >> 16u, b = blk.w & 0xFFFFu;
+#ifdef NVN_ASTC
+        SetSolid(PackRGBA(r >> 8u, g >> 8u, b >> 8u, blk.w >> 24u));
+#else
         /* sRGB decode mode: the top 8 bits of the color */
         const uint rgb = srgb != 0u ? PackRGBA(r >> 8u, g >> 8u, b >> 8u, 0u)
                                     : PackRGBA(Unorm16To8(r), Unorm16To8(g), Unorm16To8(b), 0u);
         SetSolid(rgb | (Unorm16To8(blk.w >> 16u) << 24u));
+#endif
         return;
     }
     /* reserved modes */
@@ -432,7 +440,11 @@ void DecodeBlock() {
            leave anything there): Eden decodes the last trit or quint block's spare values from them */
         s = blk;
         Skip(header);
+#ifdef NVN_ASTC
+        KeepLow(color_bits);
+#else
         KeepLow(BitLength(n, range));
+#endif
         const uint kind = EncKind(range), b = EncBits(range);
         ColorParams(kind, b);
         DecodeSequence(kind, b, n);
@@ -543,6 +555,15 @@ uint SlotTexel(uint slot, uint i, uint j, uint Ds, uint Dt) {
     const uint sdw = ((Bits(E1, pc * 8u, 8u) - Bits(E0, pc * 8u, 8u)) << ((pc >> 1u) * 16u)) * (ws - w) * dual;
     const uint xe = (e0e << 6u) + 0x00200020u + (e1e - e0e) * w + ((pc & 1u) == 0u ? sdw : 0u);
     const uint xo = (e0o << 6u) + 0x00200020u + (e1o - e0o) * w + ((pc & 1u) != 0u ? sdw : 0u);
+#ifdef NVN_ASTC
+    // UNORM expands endpoints to 16 bits by replication. For each packed lane x = v + 32,
+    // (257 * v + 32) >> 14 equals (v + (x >> 8)) >> 6. sRGB uses the midpoint instead.
+    if (srgb == 0u) {
+        const uint e = xe - 0x00200020u + ((xe >> 8u) & 0x00FF00FFu);
+        const uint o = xo - 0x00200020u + ((xo >> 8u) & 0x00FF00FFu);
+        return ((e >> 6u) & 0x00FF00FFu) | ((o << 2u) & 0xFF00FF00u);
+    }
+#endif
     return ((xe >> 6u) & 0x00FF00FFu) | ((xo << 2u) & 0xFF00FF00u);
 }
 

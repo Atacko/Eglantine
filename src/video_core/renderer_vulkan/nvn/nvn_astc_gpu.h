@@ -70,7 +70,7 @@ public:
                                                      std::span<const Level> levels) const;
 
     /// Records a single level dispatch into `cmd` (outside a render pass) using an existing
-    /// GENERAL storage `view` (2D array, `VIEW_FORMAT`), avoiding per-upload image view creation.
+    /// GENERAL RGBA8 storage view (2D array), including the BC encoder's shared scratch view.
     void RecordWithView(vk::CommandBuffer cmd, VkBuffer input, u64 input_offset, u64 input_size,
                         VkImageView view, const Level& level) const;
 
@@ -83,6 +83,33 @@ private:
     vk::ShaderModule module;
     vk::Pipeline pipeline;
     u64 offset_alignment{16};
+    u64 max_range{};
+};
+
+struct BcChunk;
+enum class BcBlocks : u32;
+
+/// Decode tiled ASTC directly into a temporary BC buffer. A whole batch of levels
+/// can share the buffer and a single transfer, without an intermediate RGBA image.
+class AstcBcTranscoder {
+public:
+    [[nodiscard]] static bool Supported(const Device& device);
+    explicit AstcBcTranscoder(const Device& device);
+
+    /// The required size of the reusable storage buffer, or zero for an oversized chunk.
+    [[nodiscard]] u64 ScratchBytes(std::span<const BcChunk> chunks, u32 block_bytes) const;
+    /// The destination must already be in TRANSFER_DST_OPTIMAL. The final consumer of the
+    /// scratch buffer is a transfer read, just as for the untile shader.
+    /// Returns false without recording if a chunk does not fit.
+    [[nodiscard]] bool Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo input, VkBuffer scratch,
+                              u64 capacity, bool reuse, VkImage destination, BcBlocks mode,
+                              u32 block_bytes, std::span<const AstcGpuDecoder::Level> levels,
+                              std::span<const BcChunk> chunks) const;
+
+private:
+    vk::DescriptorSetLayout set_layout;
+    vk::PipelineLayout pipeline_layout;
+    vk::Pipeline pipeline;
     u64 max_range{};
 };
 

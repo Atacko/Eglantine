@@ -887,8 +887,17 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         chunks.push_back({level, 0, LAYERS, WIDTH >> level, HEIGHT >> level});
     }
 
-    for (const bool bc3 : {true, false}) {
-        INFO((bc3 ? "BC3" : "BC1"));
+    std::unique_ptr<AstcBcTranscoder> direct;
+    if (AstcBcTranscoder::Supported(device)) {
+        direct = std::make_unique<AstcBcTranscoder>(device);
+    }
+    std::array<std::vector<u8>, 2> reference;
+    for (const auto [bc3, fused] : {std::pair{true, false}, std::pair{false, false},
+                                    std::pair{true, true}, std::pair{false, true}}) {
+        if (fused && !direct) {
+            continue;
+        }
+        INFO((bc3 ? "BC3" : "BC1") << " fused " << fused);
         const u32 block_bytes = bc3 ? 16 : 8;
         VmaAllocator vma = device.CreateThreadSafeAllocator();
         SCOPE_EXIT {
@@ -993,9 +1002,28 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             };
             cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
                                 to_dst);
-            std::vector<vk::ImageView> views;
             // The recorder's sequence (Recorder::RecordBcUpload), one level per scratch fill.
-            for (const auto& chunk : chunks) {
+            std::span<const BcChunk> remaining = chunks;
+            if (fused) {
+                std::vector<AstcGpuDecoder::Level> parts;
+                for (const BcChunk& chunk : chunks) {
+                    parts.push_back(levels[chunk.level].Slice(chunk.first_layer, chunk.layers,
+                                                             chunk.y, chunk.height));
+                }
+                // Force scratch reuse within the upload. The final batch combines layers
+                // and mip levels at nonzero buffer offsets.
+                const u64 capacity = BcBlocksSize(WIDTH, step, 2, block_bytes);
+                REQUIRE(direct->ScratchBytes(chunks, block_bytes) > capacity);
+                const auto record = [&](u64 size) {
+                    return direct->Record(cmd, {*input, 0, guest.size()}, *scratch->blocks, size,
+                                          false, *image, bc3 ? BcBlocks::Bc3 : BcBlocks::Bc1,
+                                          block_bytes, parts, chunks);
+                };
+                CHECK_FALSE(record(1));
+                REQUIRE(record(capacity));
+                remaining = {};
+            }
+            for (const auto& chunk : remaining) {
                 const u32 width = chunk.width;
                 const u32 height = chunk.height;
                 const auto part =
@@ -1021,11 +1049,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                 };
                 cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, reuse, {}, to_general);
-                for (vk::ImageView& view :
-                     decoder.Record(cmd, *input, 0, guest.size(), *scratch->image,
-                                    std::span{&part, 1})) {
-                    views.push_back(std::move(view));
-                }
+                decoder.RecordWithView(cmd, *input, 0, guest.size(), *scratch->view, part);
                 const VkMemoryBarrier texels_written{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -1089,6 +1113,13 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             // The blocks as a sampler reads them, against the ASTC texels: 565 colour endpoints
             // (5 bits: within 5), BC3's 8-bit alpha (within 1), BC1's punch-through alpha.
             const u8* blocks = download.Mapped().data();
+            auto& baseline = reference[bc3 ? 1 : 0];
+            if (fused) {
+                REQUIRE(baseline.size() == download_size);
+                CHECK(std::memcmp(blocks, baseline.data(), baseline.size()) == 0);
+            } else {
+                baseline.assign(blocks, blocks + download_size);
+            }
             size_t wrong = 0;
             for (const Expected& texels : expected) {
                 const u64 size = BcBlocksSize(texels.width, texels.height, 1, block_bytes);

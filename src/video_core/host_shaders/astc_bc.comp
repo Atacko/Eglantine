@@ -29,6 +29,9 @@ layout (push_constant) uniform PushConstants {
     uint block_height_mask;
     uint native_tiling;    /* nonzero: Switch 2 GOBs, which swap offset bits 5 and 6 */
     uint out_offset;       /* the level's first output word, in 8-byte units */
+#ifdef NVN_ASTC
+    uint bc_mode;          /* one pipeline handles all smart BC choices */
+#endif
 };
 
 /* the ASTC blocks of this level, 16 bytes each, as they sit in the upload's staging buffer */

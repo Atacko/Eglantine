@@ -941,6 +941,8 @@ private:
     /// The flight's BcUploadTimes with room for one more upload (created on first use), null
     /// without timestamps or when it is full (counted untimed).
     BcUploadTimes* BcTimes();
+    BcUploadTimes* BeginBcUpload(const Storage& s);
+    void EndBcUpload(BcUploadTimes* times);
     bool RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool guest_contents,
                         const std::function<void(const BcChunk&, BcScratch&)>& fill);
     /// A whole upload of smart stand-in `s` (nvn_format.h SmartBc) from guest bytes `data`: their
@@ -3485,7 +3487,7 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
                 return false;
             }
             const u64 part_bytes = (std::min)(size - part.offset, part.InputBytes());
-            if (part_bytes == 0) {
+            if (part_bytes == 0 || part_bytes > max_range) {
                 return false;
             }
             if (from_pool) {
@@ -3532,6 +3534,38 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
             draw.FlushShadowsOverlapping(pool, s.pool_offset, s.layout.size);
         }
         FlushPending(); // earlier writes of the pool's bytes before the decoder reads them
+    }
+    // The fused decoder reads the same aligned ASTC slices and writes packed blocks
+    // straight into the untile buffer. Independently staged chunks and BC7 still need
+    // the general upload path.
+    if (!stage_per_chunk && BcStandinOf(s.host) != AstcStandin::Bc7) {
+        if (const auto* direct = impl.AstcBc()) {
+            const u32 block_bytes = BcStandinBlockBytes(s.host);
+            const u64 capacity = direct->ScratchBytes(chunks, block_bytes);
+            bool reuse = false;
+            const VkBuffer scratch =
+                capacity ? AcquireUntileScratch(capacity, reuse) : VK_NULL_HANDLE;
+            if (scratch) {
+                const bool saved = track_writes;
+                track_writes = false;
+                PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+                track_writes = saved;
+                BcUploadTimes* const times = BeginBcUpload(s);
+                const bool encoded = direct->Record(
+                    Cmd(), {input, input_offset, input_size}, scratch, capacity, reuse, *s.image,
+                    BcBlocksOf(BcStandinOf(s.host), s.smart_standin), block_bytes, chunk_levels,
+                    chunks);
+                if (times && encoded) {
+                    times->uploads.back().bytes = s.vram_bytes;
+                }
+                EndBcUpload(times);
+                if (encoded) {
+                    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                    impl.stats.astc_bc_encodes.fetch_add(1, std::memory_order_relaxed);
+                    return true;
+                }
+            }
+        }
     }
     size_t next = 0;
     bool chunk_oom = false;
@@ -3762,20 +3796,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
     PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
     track_writes = saved;
     // The upload's GPU time: a timestamp pair around its chunks (CompleteBcTimes).
-    BcUploadTimes* const times = BcTimes();
-    u32 query = 0;
-    if (times) {
-        query = static_cast<u32>(times->uploads.size() * 2);
-        times->uploads.push_back({
-            .width = s.extent.width,
-            .height = s.extent.height,
-            .layers = s.layers,
-            .levels = s.levels,
-            .format = s.desc.format,
-            .kind = AstcStandinName(kind),
-        });
-        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool, query);
-    }
+    BcUploadTimes* const times = BeginBcUpload(s);
     bool recorded = false;
     const bool bc7 = kind == AstcStandin::Bc7;
     const BcBlocks bc_blocks = BcBlocksOf(kind, s.smart_standin);
@@ -3796,10 +3817,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
                 std::shared_ptr<BcScratch> scratch = impl.AcquireBcScratchSlot(
                     batch_count, chunk.width, chunk.height, chunk.layers);
                 if (!scratch) {
-                    if (times) {
-                        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool,
-                                             query + 1);
-                    }
+                    EndBcUpload(times);
                     return false;
                 }
                 flight.keepalive.push_back(scratch);
@@ -3811,10 +3829,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
             std::shared_ptr<BcScratch> scratch =
                 impl.AcquireBcScratch(chunk.width, chunk.height, chunk.layers);
             if (!scratch) {
-                if (times) {
-                    Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool,
-                                         query + 1);
-                }
+                EndBcUpload(times);
                 return false;
             }
             flight.keepalive.push_back(scratch);
@@ -3902,7 +3917,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
             Cmd().CopyBufferToImage(*batch_scratches[j]->blocks, *s.image,
                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
             if (times) {
-                times->uploads[query / 2].bytes += blocks_size;
+                times->uploads.back().bytes += blocks_size;
             }
             recorded = true;
         }
@@ -3911,14 +3926,36 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
         }
         i += batch_count;
     }
-    if (times) {
-        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool, query + 1);
-    }
+    EndBcUpload(times);
     if (recorded) {
         MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         impl.stats.astc_bc_encodes.fetch_add(1, std::memory_order_relaxed);
     }
     return recorded;
+}
+
+BcUploadTimes* Recorder::BeginBcUpload(const Storage& s) {
+    BcUploadTimes* const times = BcTimes();
+    if (times) {
+        const u32 query = static_cast<u32>(times->uploads.size() * 2);
+        times->uploads.push_back({
+            .width = s.extent.width,
+            .height = s.extent.height,
+            .layers = s.layers,
+            .levels = s.levels,
+            .format = s.desc.format,
+            .kind = AstcStandinName(BcStandinOf(s.host)),
+        });
+        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool, query);
+    }
+    return times;
+}
+
+void Recorder::EndBcUpload(BcUploadTimes* times) {
+    if (times) {
+        const u32 query = static_cast<u32>(times->uploads.size() * 2 - 1);
+        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool, query);
+    }
 }
 
 BcUploadTimes* Recorder::BcTimes() {

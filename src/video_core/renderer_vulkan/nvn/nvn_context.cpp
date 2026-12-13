@@ -306,6 +306,12 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
                 Common::SetCurrentThreadName("NvnBcInit");
                 return std::make_unique<BcGpuEncoder>(device, bc7);
             });
+            if (!bc7 && !smart_bc.refine && astc_gpu_enabled && AstcBcTranscoder::Supported(device)) {
+                astc_bc_future = std::async(std::launch::async, [this] {
+                    Common::SetCurrentThreadName("NvnAstcBcInit");
+                    return std::make_unique<AstcBcTranscoder>(device);
+                });
+            }
             const auto families = device.GetPhysical().GetQueueFamilyProperties();
             const u32 valid_bits = device.GetGraphicsFamily() < families.size()
                                        ? families[device.GetGraphicsFamily()].timestampValidBits
@@ -404,6 +410,19 @@ AstcGpuDecoder* Context::Impl::AstcDecoder() {
         }
     }
     return astc_decoder.get();
+}
+
+AstcBcTranscoder* Context::Impl::AstcBc() {
+    if (astc_bc_future.valid() &&
+        astc_bc_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            astc_bc = astc_bc_future.get();
+        } catch (const std::exception& exception) {
+            LOG_WARNING(Render_Vulkan, "[nvn] direct ASTC to BC unavailable, using two passes: {}",
+                        exception.what());
+        }
+    }
+    return astc_bc.get();
 }
 
 BcGpuEncoder* Context::Impl::BcEncoder() {
@@ -657,6 +676,9 @@ Context::Impl::~Impl() {
     }
     if (bc_encoder_future.valid()) {
         bc_encoder_future.wait();
+    }
+    if (astc_bc_future.valid()) {
+        astc_bc_future.wait();
     }
     if (present_target) {
         present_target->Drain();

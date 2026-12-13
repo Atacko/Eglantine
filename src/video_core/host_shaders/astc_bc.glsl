@@ -48,8 +48,16 @@ uvec4 AstcBlock(uint ax, uint ay, uint z) {
 }
 
 vec4 UnpackTexel(uint word) {
+#ifdef NVN_ASTC
+    // Match a normalized RGBA8 image load. A single rounded reciprocal of 255 can shift
+    // a channel by one ULP, changing the closest BC palette entry.
+    const vec4 value = vec4(uvec4(word & 0xFFu, (word >> 8u) & 0xFFu, (word >> 16u) & 0xFFu, word >> 24u));
+    precise vec4 result = value * (1.0 / 256.0) + value * (1.0 / 65280.0);
+    return result;
+#else
     return vec4(uvec4(word & 0xFFu, (word >> 8u) & 0xFFu, (word >> 16u) & 0xFFu, word >> 24u)) /
            255.0;
+#endif
 }
 
 /* the i-th texel of the block, from the packed words: what bcn_encode.glsl's encoders read */
@@ -84,8 +92,13 @@ layout(constant_id = 1) const uint ASTC_BC_REFINE = 0u;
 /* The block at (bx, by) of slice z, its words written where the level's blocks go, cx to a row. */
 void Store(uint cx, uint cy, uint bx, uint by, uint z) {
     const uint at = (z * cy + by) * cx + bx;
+#ifdef NVN_ASTC
+    const uint kind = bc_mode;
+    const bool refine = false;
+#else
     const uint kind = ASTC_BC_KIND;
     const bool refine = ASTC_BC_REFINE != 0u;
+#endif
     const uint real = InsideMask(bx, by);
     if (kind == MODE_BC3) {
         out_blocks[out_offset + at * 2u] = EncodeAlpha();

@@ -7,8 +7,11 @@
 #include <cstring>
 
 #include "common/common_types.h"
-#include "video_core/host_shaders/astc_decoder_comp_spv.h"
+#include "video_core/host_shaders/nvn_astc_bc_comp_spv.h"
+#include "video_core/host_shaders/nvn_astc_decoder_comp_spv.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
+#include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
+#include "video_core/renderer_vulkan/vk_compute_pass.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
@@ -27,6 +30,12 @@ struct PushConstants {
     u32 srgb;
 };
 static_assert(sizeof(PushConstants) == 36);
+
+struct DirectBcConstants {
+    AstcBcPushConstants geometry;
+    BcBlocks mode;
+};
+static_assert(sizeof(DirectBcConstants) == 76);
 
 constexpr u32 BINDING_INPUT = 0;
 constexpr u32 BINDING_OUTPUT = 1;
@@ -116,7 +125,7 @@ AstcGpuDecoder::AstcGpuDecoder(const Device& device_) : device{device_} {
         .pushConstantRangeCount = 1,
         .pPushConstantRanges = &push_range,
     });
-    const std::span<const u32> code = ASTC_DECODER_COMP_SPV;
+    const std::span<const u32> code = NVN_ASTC_DECODER_COMP_SPV;
     module = logical.CreateShaderModule({
         .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
         .pNext = nullptr,
@@ -250,6 +259,166 @@ std::vector<vk::ImageView> AstcGpuDecoder::Record(vk::CommandBuffer cmd, VkBuffe
         DispatchLevel(cmd, input, input_offset, input_size, *views.back(), level);
     }
     return views;
+}
+
+bool AstcBcTranscoder::Supported(const Device& device) {
+    // The proprietary AMD driver produces incorrect blocks in the fused shader (#969).
+    // Keep the same restriction as TextureCacheRuntime, including support for RADV.
+    return device.GetDriverID() != VK_DRIVER_ID_AMD_PROPRIETARY &&
+           AstcGpuDecoder::Supported(device) && BcGpuEncoder::Supported(device);
+}
+
+AstcBcTranscoder::AstcBcTranscoder(const Device& device)
+    : max_range{device.GetMaxStorageBufferRange()} {
+    const auto& logical = device.GetLogical();
+    std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+    for (u32 i = 0; i < bindings.size(); ++i) {
+        bindings[i] = {.binding = i,
+                       .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                       .descriptorCount = 1,
+                       .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
+    }
+    set_layout = logical.CreateDescriptorSetLayout({
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
+        .bindingCount = static_cast<u32>(bindings.size()),
+        .pBindings = bindings.data(),
+    });
+    const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(DirectBcConstants)};
+    pipeline_layout = logical.CreatePipelineLayout({
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1,
+        .pSetLayouts = set_layout.address(),
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = &range,
+    });
+    const auto shader = logical.CreateShaderModule({
+        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = sizeof(NVN_ASTC_BC_COMP_SPV),
+        .pCode = NVN_ASTC_BC_COMP_SPV,
+    });
+    pipeline = logical.CreateComputePipeline(
+        {
+            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                      .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                      .module = *shader,
+                      .pName = "main"},
+            .layout = *pipeline_layout,
+        },
+        VK_NULL_HANDLE);
+}
+
+u64 AstcBcTranscoder::ScratchBytes(std::span<const BcChunk> chunks, u32 block_bytes) const {
+    // Match the untile scratch limit so the buffer can return to the same free list.
+    const u64 limit = (std::min)(max_range, u64{32} << 20);
+    u64 total = 0;
+    for (const auto& chunk : chunks) {
+        const u64 size = BcBlocksSize(chunk.width, chunk.height, chunk.layers, block_bytes);
+        if (size > limit) {
+            return 0;
+        }
+        total = (std::min)(total + size, limit);
+    }
+    return total;
+}
+
+bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo input,
+                              VkBuffer scratch, u64 capacity, bool reuse, VkImage destination,
+                              BcBlocks mode, u32 block_bytes,
+                              std::span<const AstcGpuDecoder::Level> levels,
+                              std::span<const BcChunk> chunks) const {
+    if (levels.size() != chunks.size() || chunks.empty() || !capacity || capacity > max_range) {
+        return false;
+    }
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        const auto& chunk = chunks[i];
+        if (levels[i].offset >= input.range ||
+            BcBlocksSize(chunk.width, chunk.height, chunk.layers, block_bytes) > capacity) {
+            return false;
+        }
+    }
+    cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
+    const VkDescriptorBufferInfo output{scratch, 0, capacity};
+    std::array<VkBufferImageCopy, 32> regions;
+    for (size_t i = 0; i < chunks.size();) {
+        if (reuse) {
+            // Finish reading the previous batch before the next batch overwrites its blocks.
+            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                0, VkMemoryBarrier{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                                   .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+                                                   .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT});
+        }
+        u64 offset = 0;
+        size_t count = 0;
+        while (i < chunks.size() && count < regions.size()) {
+            const auto& chunk = chunks[i];
+            const auto& part = levels[i];
+            const u64 size = BcBlocksSize(chunk.width, chunk.height, chunk.layers, block_bytes);
+            if (offset + size > capacity) {
+                break;
+            }
+            const VkDescriptorBufferInfo source{
+                input.buffer, input.offset + part.offset, (std::min)(input.range - part.offset, max_range)};
+            std::array<VkWriteDescriptorSet, 2> writes{};
+            for (u32 binding = 0; binding < writes.size(); ++binding) {
+                writes[binding] = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                   .dstBinding = binding,
+                                   .descriptorCount = 1,
+                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                   .pBufferInfo = binding == BINDING_INPUT ? &source : &output};
+            }
+            cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, writes);
+            const u32 bw = part.block_width;
+            const u32 bh = part.block_height;
+            const DirectBcConstants constants{
+                .geometry = {
+                    .width = chunk.width,
+                    .height = chunk.height,
+                    .blocks_x = part.columns,
+                    .blocks_y = part.rows,
+                    .srgb = part.srgb,
+                    .block_w = bw,
+                    .block_h = bh,
+                    .recip_w = ((1U << 18) + bw - 1) / bw,
+                    .recip_h = ((1U << 18) + bh - 1) / bh,
+                    .infill_ds = (1024U + bw / 2U) / (bw - 1U),
+                    .infill_dt = (1024U + bh / 2U) / (bh - 1U),
+                    .layer_stride = part.layer_stride,
+                    .block_size = static_cast<u32>(part.TileRowBytes()),
+                    .x_shift = Tegra::Texture::GOB_SIZE_SHIFT + part.tile_height + part.tile_depth,
+                    .block_height = part.tile_height,
+                    .block_height_mask = (1U << part.tile_height) - 1U,
+                    .native_tiling = 1,
+                    .out_offset = static_cast<u32>(offset / 8),
+                },
+                .mode = mode,
+            };
+            cmd.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
+            const bool whole_blocks = ((bw | bh) & 3U) == 0;
+            const u32 columns = whole_blocks ? part.columns : (chunk.width + 3) / 4;
+            const u32 rows = whole_blocks ? part.rows : (chunk.height + 3) / 4;
+            cmd.Dispatch((columns + 63) / 64, rows, part.layers);
+            regions[count++] = {
+                .bufferOffset = offset,
+                .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, chunk.level, chunk.first_layer,
+                                     chunk.layers},
+                .imageOffset = {static_cast<s32>(chunk.x), static_cast<s32>(chunk.y), 0},
+                .imageExtent = {chunk.width, chunk.height, 1},
+            };
+            offset += size;
+            ++i;
+        }
+        DEBUG_ASSERT(count != 0);
+        cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                            VkMemoryBarrier{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                                            .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT});
+        cmd.CopyBufferToImage(scratch, destination, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                              {regions.data(), count});
+        reuse = true;
+    }
+    return true;
 }
 
 } // namespace Vulkan::Nvn
