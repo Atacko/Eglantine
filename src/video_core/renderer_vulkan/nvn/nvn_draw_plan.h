@@ -99,9 +99,9 @@ struct DrawPlan {
         u64 dst_offset;
         u64 size;
     };
-    // The recorder already holds touched storages for the lifetime of the submission.
-    // Retain first uses here too, including bindless entries resolved from weak pointers.
-    u64 recording_seq{};
+    // Resolve weak bindings directly into the submission that will consume them.
+    // Plans built outside a recorder own these references until Clear().
+    InFlight* flight{};
     std::vector<std::shared_ptr<Storage>> retained;
     std::vector<ImageUse> images;
     u64 image_mask{};
@@ -136,7 +136,7 @@ struct DrawPlan {
 
     /// Empties the plan, keeping its capacity (one plan serves every draw of a context).
     void Clear() {
-        recording_seq = 0;
+        flight = nullptr;
         retained.clear();
         images.clear();
         image_mask = 0;
@@ -188,7 +188,9 @@ struct DrawPlan {
             }
         }
         image_mask |= bit;
-        if (!recording_seq || storage->touched_seq != recording_seq) {
+        if (flight) {
+            flight->RetainStorage(storage);
+        } else {
             retained.push_back(storage);
         }
         images.push_back({

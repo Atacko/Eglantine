@@ -448,7 +448,7 @@ struct DrawResources {
     std::vector<Scratch> scratch_images;
     u64 next_scratch_serial{0x8000'0000'0000'0000ull};
     /// A scratch image of the shape of `source`; `slot` tells apart the scratches of one draw.
-    /// Created lazily, kept for the context's lifetime. Null when it cannot be created.
+    /// Created lazily and kept while in use. Null when it cannot be created.
     Scratch* GetScratch(const Storage& source, u32 slot);
     /// The scratch whose image is `storage` (null when it is not one).
     Scratch* FindScratch(const Storage& storage);
@@ -459,6 +459,8 @@ struct DrawResources {
     /// (Row). `slot` tells apart the scratches of one draw. Created lazily and kept. Null on
     /// failure.
     Scratch* GetRetypedScratch(const Storage& source, u32 slot, RetypeTarget target);
+    /// Discard old feedback copies at presentation, after their last GPU use has completed.
+    void TrimScratchImages(u64 present, u64 max_age);
 
     // --- arena ---
     std::mutex arena_mutex;

@@ -90,6 +90,10 @@ NVN texture trimming accounts for a bounded amount of reusable space in its Vulk
 before trimming for soft memory pressure. A recent allocation failure suspends this allowance.
 Hard pressure continues to use physical memory usage.
 
+NVN keeps images used by in-flight submissions alive through GPU completion. Under
+memory pressure, trimming favors cold images and can release a redundant copy of a
+scaled texture while preserving the current contents.
+
 On the Vulkan NVN path, a required draw or compute dispatch can immediately prepare its
 matching saved native pipeline recipe. It can also join preparation already in progress for that
 exact variant, including its texture query results. Mario Kart World interleaves cached graphics

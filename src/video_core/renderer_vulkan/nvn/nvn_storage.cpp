@@ -586,7 +586,7 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
     if (s.sparse && s.image && !will_overwrite && s.checked_seq == seq && !s.sparse->HasWork()) {
         return false;
     }
-    if (!EnsureImage(s)) {
+    if (!(scaled_ok && !will_overwrite && s.HasNewerTwin()) && !EnsureImage(s)) {
         return false;
     }
     if (s.scale_owner != nullptr) {
@@ -709,7 +709,7 @@ void Context::Impl::SetStandin(Storage& s, AstcStandin standin) {
 }
 
 vk::Image Context::Impl::TakeRecycledImage(const VkImageCreateInfo& info) {
-    if (image_recycle_count == 0) {
+    if (recycled_images.empty()) {
         return {};
     }
     u32 view_format_count = 0;
@@ -746,19 +746,27 @@ vk::Image Context::Impl::TakeRecycledImage(const VkImageCreateInfo& info) {
     if (it == image_recycle_pool.end() || it->second.empty()) {
         return {};
     }
-    RecycledImage entry = std::move(it->second.back());
+    const auto node = it->second.back();
     it->second.pop_back();
     if (it->second.empty()) {
         image_recycle_pool.erase(it);
     }
-    image_recycle_bytes -= (std::min)(image_recycle_bytes, entry.vram_bytes);
-    --image_recycle_count;
+    auto image = std::move(node->image);
+    image_recycle_bytes -= node->vram_bytes;
+    recycled_images.erase(node);
     stats.storages_recycled.fetch_add(1, std::memory_order_relaxed);
-    return std::move(entry.image);
+    return image;
 }
 
-void Context::Impl::RecycleImage(Storage& s) {
-    if (!s.image || s.sparse || s.vram_bytes == 0 || s.vram_bytes > IMAGE_RECYCLE_MAX_BYTES / 2) {
+void Context::Impl::RecycleImage(Storage& s, u64 capacity) {
+    const u64 limit = capacity < StorageTrimPlan::FULL_RECYCLE_BUDGET ? capacity / 32 : capacity / 2;
+    if (!s.image || s.sparse || !s.vram_bytes || s.vram_bytes > limit) {
+        return;
+    }
+    // Small images can still consume an entire allocation granule. Charge the allocation,
+    // not the texel count, and never reuse an unbacked image.
+    const u64 bytes = s.image.GetMemoryBlock().size;
+    if (bytes == 0 || bytes > limit) {
         return;
     }
     const u32 view_format_count =
@@ -780,44 +788,41 @@ void Context::Impl::RecycleImage(Storage& s) {
         .view_format_count = view_format_count,
         .view_formats = view_formats,
     };
-    const u64 bytes = s.vram_bytes;
-    image_recycle_pool[key].push_back(RecycledImage{
+    const u64 presents = stats.presents.load(std::memory_order_relaxed);
+    const auto node = recycled_images.insert(recycled_images.end(), RecycledImage{
         .key = key,
         .image = std::move(s.image),
         .vram_bytes = bytes,
-        .lru_tick = ++image_recycle_tick,
+        .present = presents,
     });
-    s.image = vk::Image{};
+    image_recycle_pool[key].push_back(node);
     image_recycle_bytes += bytes;
-    ++image_recycle_count;
-    while (image_recycle_bytes > IMAGE_RECYCLE_MAX_BYTES ||
-           image_recycle_count > IMAGE_RECYCLE_MAX_COUNT) {
-        auto oldest_bucket = image_recycle_pool.end();
-        u64 oldest_tick = ~u64{0};
-        for (auto it = image_recycle_pool.begin(); it != image_recycle_pool.end(); ++it) {
-            if (!it->second.empty() && it->second.front().lru_tick < oldest_tick) {
-                oldest_tick = it->second.front().lru_tick;
-                oldest_bucket = it;
-            }
-        }
-        if (oldest_bucket == image_recycle_pool.end()) {
+    TrimRecycledImages(capacity, presents);
+}
+
+void Context::Impl::TrimRecycledImages(u64 capacity, u64 presents) {
+    constexpr size_t MAX_SPARES = 512;
+    while (!recycled_images.empty()) {
+        const auto& oldest = recycled_images.front();
+        if (image_recycle_bytes <= capacity && recycled_images.size() <= MAX_SPARES &&
+            (presents < oldest.present || presents - oldest.present < StorageTrimPlan::BUDGET_IDLE)) {
             break;
         }
-        const u64 evicted_bytes = oldest_bucket->second.front().vram_bytes;
-        if (oldest_bucket->second.size() == 1) {
-            image_recycle_pool.erase(oldest_bucket);
-        } else {
-            oldest_bucket->second.erase(oldest_bucket->second.begin());
+        auto it = image_recycle_pool.find(oldest.key);
+        DEBUG_ASSERT(it != image_recycle_pool.end() && it->second.front() == recycled_images.begin());
+        it->second.pop_front();
+        if (it->second.empty()) {
+            image_recycle_pool.erase(it);
         }
-        image_recycle_bytes -= (std::min)(image_recycle_bytes, evicted_bytes);
-        --image_recycle_count;
+        image_recycle_bytes -= oldest.vram_bytes;
+        recycled_images.pop_front();
     }
 }
 
 void Context::Impl::ClearRecycledImages() {
     image_recycle_pool.clear();
+    recycled_images.clear();
     image_recycle_bytes = 0;
-    image_recycle_count = 0;
 }
 
 bool Context::Impl::EnsureImage(Storage& s) {
@@ -901,12 +906,19 @@ bool Context::Impl::EnsureImage(Storage& s) {
     NoteBindlessStorageChanged(s);
     s.last_used_present = stats.presents.load(std::memory_order_relaxed);
     stats.storages_created.fetch_add(1, std::memory_order_relaxed);
+    s.device_local = s.image.IsDeviceLocal();
     if (!s.sparse && s.image && s.image.IsUnbacked()) {
         s.vram_bytes = 0;
     }
     if (s.cached) {
         AccountImage(s);
-        TrimStorageCache();
+        if (s.HasNewerTwin()) {
+            // ResolveOverlaps can be restoring several sources borrowed from the pool
+            // index. Rebuilding one must not remove the next one from under the scan.
+            trim_next_present = 0;
+        } else {
+            TrimStorageCache();
+        }
         stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
     }
     return true;
@@ -1802,19 +1814,28 @@ void Context::Impl::SwapStorageSlots(size_t a, size_t b) {
 }
 void Context::Impl::AccountImage(Storage& storage) {
     DEBUG_ASSERT(storage.cached && storage.image && !storage.sparse);
-    DEBUG_ASSERT(storage.cache_slot >= resident_count);
-    SwapStorageSlots(storage.cache_slot, resident_count++);
+    // A downscale can reinstate the native image of a resident scaled target.
+    if (storage.cache_slot >= resident_count) {
+        SwapStorageSlots(storage.cache_slot, resident_count++);
+    }
     storage_cache_bytes += storage.vram_bytes;
 }
 void Context::Impl::UnaccountImage(Storage& storage) {
     if (!storage.cached || storage.cache_slot >= resident_count) {
         return;
     }
-    SwapStorageSlots(storage.cache_slot, --resident_count);
+    if (!storage.HasNewerTwin()) {
+        SwapStorageSlots(storage.cache_slot, --resident_count);
+    }
     storage_cache_bytes -= (std::min)(storage_cache_bytes, storage.vram_bytes);
 }
 void Context::Impl::UncacheStorage(Storage& storage) {
-    UnaccountImage(storage);
+    if (storage.image) {
+        UnaccountImage(storage);
+    }
+    if (storage.cache_slot < resident_count) {
+        SwapStorageSlots(storage.cache_slot, --resident_count);
+    }
     SwapStorageSlots(storage.cache_slot, storage_entries.size() - 1);
     storage_entries.pop_back();
     storage.cached = false;
@@ -1844,7 +1865,8 @@ void Context::Impl::EvictPoolStorages(u64 pool_serial) {
 
 bool Context::Impl::StorageSuperseded(const Storage& s) const {
     // Only what the GPU wrote and what can take part in an overlap transfer is judged.
-    if (s.origin != StorageOrigin::Gpu || s.gpu_write_gen == 0 || !s.image || s.sparse ||
+    if (s.origin != StorageOrigin::Gpu || s.gpu_write_gen == 0 ||
+        (!s.image && !s.HasNewerTwin()) || s.sparse ||
         s.samples != VK_SAMPLE_COUNT_1_BIT || s.layout.size == 0) {
         return false;
     }
@@ -1862,14 +1884,25 @@ bool Context::Impl::StorageSuperseded(const Storage& s) const {
          ++it) {
         const Storage& other = *it->second;
         const u64 other_end = it->first + other.layout.size;
-        if (&other == &s || other_end <= begin || !other.image || other.sparse ||
+        if (&other == &s || other_end <= begin || (!other.image && !other.HasNewerTwin()) ||
+            other.sparse ||
             other.samples != VK_SAMPLE_COUNT_1_BIT || other.origin != StorageOrigin::Gpu ||
             other.gpu_write_gen <= s.gpu_write_gen) {
             continue;
         }
         // A pair whose contents no transfer could carry (ResolveOverlaps logged it) did not take
         // this storage's texels over.
-        if (alias_logged.contains({reinterpret_cast<u64>(&s), reinterpret_cast<u64>(&other)})) {
+        if (alias_logged.contains({reinterpret_cast<u64>(&s), reinterpret_cast<u64>(&other)}) ||
+            alias_logged.contains({reinterpret_cast<u64>(&other), reinterpret_cast<u64>(&s)})) {
+            continue;
+        }
+        if (s.scaled) {
+            // A scaled image can be the only copy left. Matching allocated spans alone
+            // is insufficient when the last tile contains padding or the pitch changed.
+            if (it->first <= begin && other_end >= end && other.contents_valid &&
+                !other.force_upload && CanRestoreFrom(other, s)) {
+                return true;
+            }
             continue;
         }
         covers.emplace_back((std::max)(begin, it->first), (std::min)(end, other_end));
@@ -1885,8 +1918,6 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     constexpr u64 HARD_PRESSURE_INTERVAL_PRESENTS = 2;
     constexpr u64 SOFT_PRESSURE_INTERVAL_PRESENTS = 4;
     constexpr u64 ALLOCATION_PRESSURE_CREDIT_COOLDOWN = 120;
-    // Superseded-storage tests per pass (each scans the storages over the tested one's bytes).
-    constexpr size_t MAX_SUPERSEDED_TESTS = 1024;
     const u64 presents = stats.presents.load(std::memory_order_relaxed);
     const bool over_budget = storage_cache_bytes > storage_cache_budget;
     std::optional<Device::DeviceMemoryPressure> memory;
@@ -1896,6 +1927,11 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
             return;
         }
     } else if (at_present) {
+        if (draw_resources) {
+            draw_resources->TrimScratchImages(presents, trim_device_excess != 0
+                                                           ? StorageTrimPlan::PRESSURE_IDLE
+                                                           : StorageTrimPlan::BUDGET_IDLE);
+        }
         HintColdUploadedGuestRanges(presents);
         // The periodic pass: textures died, storages aged, the device budget moved. Strict
         // device-local allocations over the budget (EDEN_NX2_TRY_VMA_DEVICE_STRICT) bring it
@@ -1955,35 +1991,50 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     if (current_pressure.excess != 0) {
         stats.storage_trim_pressure_passes.fetch_add(1, std::memory_order_relaxed);
         RetireCompleted();
-        if (image_recycle_count != 0) {
-            ClearRecycledImages();
-        }
         memory = device.GetDeviceMemoryPressure(vma);
         current_pressure = pressure(*memory);
         trim_device_excess = current_pressure.excess;
     }
-    const bool hard_pressure = current_pressure.hard;
-    const u64 device_budget = memory ? memory->budget : 0;
-    const u64 device_used = memory ? memory->occupied : 0;
-    const bool emergency_pressure =
-        hard_pressure && device_budget != 0 && device_used > device_budget + device_budget / 4;
-    constexpr size_t MAX_SOFT_PRESSURE_OPS_PER_PASS = 48;
-    const bool soft_pressure_capped = trim_device_excess != 0 && !hard_pressure;
-    size_t pressure_ops = 0;
-    const u64 budget_target = storage_cache_budget / 10 * 9;
-    u64 target = over_budget ? budget_target : storage_cache_bytes;
-    if (hard_pressure) {
-        const u64 hard_target_device = device_budget - device_budget / 16;
-        const u64 hard_excess = device_used > hard_target_device ? device_used - hard_target_device : 0;
-        const u64 shed = hard_excess + device_budget / 16;
-        const u64 min_target = emergency_pressure ? device_budget / 4 : device_budget / 2;
-        target = (std::min)(
-            target, (std::max)(min_target, storage_cache_bytes - (std::min)(storage_cache_bytes, shed)));
-    } else if (trim_device_excess != 0) {
-        // The excess and a margin, so that the next pass does not find the device over at once.
-        const u64 shed = trim_device_excess + device_budget / 32;
-        target = (std::min)(target, storage_cache_bytes - (std::min)(storage_cache_bytes, shed));
+    auto plan = PlanStorageTrim(storage_cache_bytes, storage_cache_budget,
+                                memory ? memory->budget : 0, current_pressure);
+    if (presents < trim_slack_credit_resume_present) {
+        // The allocator has actually failed a budgeted allocation. Release every spare
+        // and retry reuse only after the allocator has had time to recover.
+        plan.recycle_budget = 0;
     }
+    TrimRecycledImages(plan.recycle_budget, presents);
+    const bool incomplete = TrimResidentImages(plan, at_present, retire_seq);
+    // Repeated allocations can keep moving the ordinary pass out indefinitely. Schedule one
+    // bounded present pass when a mid-frame trim leaves the cache above budget.
+    if (!trim_legacy && !at_present && storage_cache_bytes > storage_cache_budget) {
+        trim_demote_present = (std::min)(trim_demote_present, presents + DEMOTE_INTERVAL_PRESENTS);
+    }
+    trim_floor_bytes = storage_cache_bytes + (std::max)(storage_cache_budget / 32, u64{1});
+    trim_next_present =
+        presents + (incomplete ? SOFT_PRESSURE_INTERVAL_PRESENTS
+                                             : PASS_INTERVAL_PRESENTS);
+    if (plan.hard) {
+        trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
+        if (Debug::Get().storage_census && presents >= census_next_present) {
+            LogStorageCensus();
+            census_next_present = presents + 20;
+        }
+    }
+    stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
+}
+
+bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_present, u64 retire_seq) {
+    constexpr size_t MAX_SUPERSEDED_TESTS = 1024;
+    constexpr u64 DEMOTE_INTERVAL_PRESENTS = 8;
+    const u64 presents = stats.presents.load(std::memory_order_relaxed);
+    const u64 target = plan.target;
+    const u64 budget_target = plan.budget_target;
+    // A pressure pass can run every other present. Bound driver teardown work even if
+    // a large batch of streaming textures has just gone cold.
+    const size_t max_ops = !plan.pressure ? std::numeric_limits<size_t>::max()
+                           : plan.hard   ? 192
+                                         : 48;
+    size_t pressure_ops = 0;
     const bool trim_for_budget = storage_cache_bytes > target;
     const bool trim_for_age = !trim_legacy && trim_age_presents != 0;
     const auto aged = [&](const Storage& storage) {
@@ -1994,39 +2045,64 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     constexpr u64 PRESSURE_KEEP_PRESENTS = 4;
     constexpr u64 DEMOTE_KEEP_GPU_PRESENTS = 60;
-    constexpr u64 DEMOTE_KEEP_PRESENTS_PRESSURE = 60;
-    constexpr u64 DEMOTE_KEEP_PRESENTS_BUDGET = 180;
-    const bool can_demote = trim_for_budget && (at_present || emergency_pressure);
+    // Live demotion is a frame-boundary operation. The ordinary budget pass can still
+    // drop unreferenced images during a burst of allocations.
+    const bool can_demote = at_present && (trim_for_budget || plan.pressure);
     const u64 done_seq = completed_seq.load(std::memory_order_acquire);
-    const u64 demote_keep = hard_pressure           ? PRESSURE_KEEP_PRESENTS
-                            : trim_device_excess != 0 ? DEMOTE_KEEP_PRESENTS_PRESSURE
-                                                      : DEMOTE_KEEP_PRESENTS_BUDGET;
     // One pass classifies each image. Erasing a map node leaves every other iterator valid.
     struct Candidate {
         u64 last_used;
         decltype(storage_cache)::iterator entry;
+        u64 keep_below{};
     };
     std::vector<Candidate> gpu_written;
     std::vector<Candidate> from_guest;
     std::vector<Candidate> demotable;
     std::vector<Candidate> live_gpu_demotable;
+    std::vector<Candidate> cold_scaled;
+    const auto idle_target = [&](const Storage& s) {
+        return !s.InUseAfter(done_seq) && s.bindless_active_count == 0 &&
+               presents >= s.last_used_present &&
+               presents - s.last_used_present >= DEMOTE_KEEP_GPU_PRESENTS;
+    };
     for (size_t i = 0; i < resident_count; ++i) {
         const auto it = storage_entries[i];
         const auto& storage = it->second;
         const bool live = storage.use_count() > 1;
-        if ((live && !can_demote) || !storage->image || storage->sparse) {
+        if ((live && !can_demote) || storage->sparse || storage->InUseAfter(done_seq) ||
+            storage->bindless_active_count != 0 ||
+            (!live && storage->scaled && (storage->scaled.use_count() > 1 ||
+                                           storage->scaled->InUseAfter(done_seq)))) {
             continue;
         }
         const bool gpu = storage->origin == StorageOrigin::Gpu;
+        // Twin allocations are outside the guest-sized budget. When the device is
+        // under pressure, reclaim replaced pairs even if the native cache fits.
+        if (at_present && plan.pressure && gpu && storage->scaled && storage->scaled->image &&
+            storage->contents_valid && !storage->force_upload && storage->linear_writeback_seq == 0 &&
+            idle_target(*storage) && idle_target(*storage->scaled)) {
+            cold_scaled.push_back({storage->last_used_seq, it});
+            continue;
+        }
+        if (!storage->image) {
+            continue;
+        }
         if (live) {
-            if (storage->scaled || storage->last_used_seq > done_seq ||
-                storage->touched_seq > done_seq || storage->bindless_active_count != 0 ||
-                presents < storage->last_used_present) {
+            if (storage->touched_seq == ~u64{0} || presents < storage->last_used_present) {
                 continue;
             }
             const u64 idle = presents - storage->last_used_present;
-            if (storage->origin == StorageOrigin::Cpu && idle >= demote_keep) {
-                demotable.push_back({storage->last_used_seq, it});
+            if (storage->scaled) {
+                // A native image that would need a downscale before the next read has
+                // no independent data. Keep the authoritative twin and its write history.
+                continue;
+            }
+            if (storage->origin == StorageOrigin::Cpu) {
+                const u64 keep_below =
+                    plan.GuestImageTarget(idle, storage->device_local, storage->host.bc_standin);
+                if (storage_cache_bytes > keep_below) {
+                    demotable.push_back({storage->last_used_seq, it, keep_below});
+                }
             } else if (gpu && idle >= DEMOTE_KEEP_GPU_PRESENTS) {
                 live_gpu_demotable.push_back({storage->last_used_seq, it});
             }
@@ -2038,7 +2114,10 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         }
         (gpu ? gpu_written : from_guest).push_back({storage->last_used_seq, it});
     }
-    const auto by_age = [](const Candidate& a, const Candidate& b) { return a.last_used < b.last_used; };
+    const auto by_age = [](const Candidate& a, const Candidate& b) {
+        return a.keep_below != b.keep_below ? a.keep_below < b.keep_below
+                                            : a.last_used < b.last_used;
+    };
     enum class Reason { Budget, Superseded, Aged };
     const auto evict = [&](Candidate& candidate, Reason reason) {
         // The age pass revisits the same lists after pressure eviction.
@@ -2063,10 +2142,10 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         } else if (reason == Reason::Aged) {
             stats.storages_aged_evicted.fetch_add(1, std::memory_order_relaxed);
         }
-        if (trim_device_excess == 0 && !storage.sparse && storage.image &&
+        if (!plan.pressure && !storage.sparse && storage.image &&
             it->second.use_count() == 1 &&
             storage.last_used_seq <= completed_seq.load(std::memory_order_acquire)) {
-            RecycleImage(storage);
+            RecycleImage(storage, plan.recycle_budget);
         }
         storage_cache.erase(it);
         ++pressure_ops;
@@ -2087,11 +2166,9 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         storage.trim_checked_gen = gen;
         return false;
     };
-    // Unless under hard device-memory pressure (used > device_budget), storages used in the last
-    // few presents stay: transient/aliased targets a game re-uses every frame would otherwise be
-    // evicted, recreated, and alias-transferred every frame.
+    // Keep transient targets reused every frame unless the cache itself needs room.
     const auto kept_recently_used = [&](const Storage& storage) {
-        return !hard_pressure && storage_cache_bytes <= budget_target &&
+        return storage_cache_bytes <= budget_target &&
                presents >= storage.last_used_present &&
                presents - storage.last_used_present < PRESSURE_KEEP_PRESENTS;
     };
@@ -2102,7 +2179,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     std::sort(gpu_written.begin(), gpu_written.end(), by_age);
     for (Candidate& candidate : gpu_written) {
         if (storage_cache_bytes <= target || tests >= MAX_SUPERSEDED_TESTS ||
-            (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS)) {
+            pressure_ops >= max_ops) {
             break;
         }
         const auto it = candidate.entry;
@@ -2114,7 +2191,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     std::sort(from_guest.begin(), from_guest.end(), by_age);
     for (Candidate& candidate : from_guest) {
         if (storage_cache_bytes <= target ||
-            (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS)) {
+            pressure_ops >= max_ops) {
             break;
         }
         const auto it = candidate.entry;
@@ -2125,15 +2202,12 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     // If live CPU-sourced (guest memory) textures keep the cache over target (e.g., MKW keeping
     // thousands of Texture objects registered), demote the oldest idle images at present boundaries
     // while keeping the Storage entry intact so EnsureImage can rebuild them on future use.
-    if (can_demote && storage_cache_bytes > target &&
-        !(soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS)) {
-        constexpr size_t MAX_MIDFRAME_DEMOTE_OPS = 32;
-        constexpr size_t MAX_BUDGET_DEMOTE_OPS = 192;
-        const size_t demote_limit = !at_present     ? MAX_MIDFRAME_DEMOTE_OPS
-                                    : hard_pressure ? std::numeric_limits<size_t>::max()
-                                                    : MAX_BUDGET_DEMOTE_OPS;
+    if (can_demote && (storage_cache_bytes > target || !cold_scaled.empty()) &&
+        pressure_ops < max_ops) {
+        constexpr size_t demote_limit = 192;
         size_t demote_ops = 0;
-        const auto demote_storage = [&](Storage& s, bool is_superseded) {
+        enum class Release { Guest, Superseded, StaleNative };
+        const auto detach = [&](Storage& s, bool recycle) {
             const u64 fb_epoch_before =
                 draw_resources ? draw_resources->framebuffer_views_epoch : 0;
             std::vector<vk::ImageView> views = draw_resources
@@ -2153,44 +2227,84 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
                 // GPU already completed every submission touching `s` and no framebuffer holds it:
                 // drop views before the image right now to release device memory immediately.
                 views.clear();
+                if (recycle) {
+                    RecycleImage(s, plan.recycle_budget);
+                }
             }
             s.image = vk::Image{};
             s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
-            s.contents_valid = false;
-            s.origin = StorageOrigin::None;
             ++s.image_gen;
             NoteBindlessStorageChanged(s);
-            if (is_superseded) {
+        };
+        const auto demote_storage = [&](Storage& s, Release reason) {
+            const bool native = bool(s.image);
+            if (reason == Release::Superseded && s.scaled) {
+                detach(*s.scaled, false);
+                s.scale_state = Rescale::State::Native;
+            }
+            if (native) {
+                detach(s, reason == Release::Guest);
+            }
+            if (reason != Release::StaleNative) {
+                s.contents_valid = false;
+                s.origin = StorageOrigin::None;
+            }
+            if (reason == Release::Superseded) {
+                s.gpu_write_gen = s.sync_gen = 0;
+                s.pool_gen_seen = ~u64{0};
+                s.gpu_guest_sig_valid = s.gpu_takeover_armed = false;
+                s.watch_valid = false;
+                NoteBindlessStorageChanged(s);
                 stats.storages_superseded_evicted.fetch_add(1, std::memory_order_relaxed);
             }
-            if (trim_device_excess != 0 || storage_cache_bytes <= budget_target) {
+            if (plan.pressure || storage_cache_bytes <= budget_target) {
                 stats.storages_pressure_evicted.fetch_add(1, std::memory_order_relaxed);
             }
-            UnaccountImage(s);
+            if (native) {
+                UnaccountImage(s);
+            } else {
+                SwapStorageSlots(s.cache_slot, --resident_count);
+            }
             stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
             ++pressure_ops;
             ++demote_ops;
         };
+        std::sort(cold_scaled.begin(), cold_scaled.end(), by_age);
+        for (Candidate& candidate : cold_scaled) {
+            if (pressure_ops >= max_ops) {
+                break;
+            }
+            const auto& storage = candidate.entry->second;
+            if (superseded(*storage).value_or(false)) {
+                if (storage.use_count() == 1 && storage->scaled.use_count() == 1) {
+                    evict(candidate, Reason::Superseded);
+                } else {
+                    demote_storage(*storage, Release::Superseded);
+                }
+            } else if (storage_cache_bytes > target && storage->image && storage->HasNewerTwin()) {
+                demote_storage(*storage, Release::StaleNative);
+            }
+        }
         std::sort(live_gpu_demotable.begin(), live_gpu_demotable.end(), by_age);
         for (const Candidate& candidate : live_gpu_demotable) {
             if (storage_cache_bytes <= target || tests >= MAX_SUPERSEDED_TESTS ||
-                (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS) ||
+                pressure_ops >= max_ops ||
                 demote_ops >= demote_limit) {
                 break;
             }
             Storage& storage = *candidate.entry->second;
             if (superseded(storage).value_or(false)) {
-                demote_storage(storage, true);
+                demote_storage(storage, Release::Superseded);
             }
         }
         std::sort(demotable.begin(), demotable.end(), by_age);
         for (const Candidate& candidate : demotable) {
-            if (storage_cache_bytes <= target ||
-                (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS) ||
+            if (storage_cache_bytes <= candidate.keep_below ||
+                pressure_ops >= max_ops ||
                 demote_ops >= demote_limit) {
                 break;
             }
-            demote_storage(*candidate.entry->second, false);
+            demote_storage(*candidate.entry->second, Release::Guest);
         }
         if (at_present && demote_ops >= demote_limit && storage_cache_bytes > storage_cache_budget) {
             trim_demote_present = presents + DEMOTE_INTERVAL_PRESENTS;
@@ -2201,7 +2315,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     // only when superseded, never with texels no other storage holds.
     if (trim_for_age) {
         for (Candidate& candidate : from_guest) {
-            if (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS) {
+            if (pressure_ops >= max_ops) {
                 break;
             }
             const auto it = candidate.entry;
@@ -2212,7 +2326,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         }
         for (Candidate& candidate : gpu_written) {
             if (tests >= MAX_SUPERSEDED_TESTS ||
-                (soft_pressure_capped && pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS)) {
+                pressure_ops >= max_ops) {
                 break;
             }
             const auto it = candidate.entry;
@@ -2223,26 +2337,7 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
             }
         }
     }
-    const bool soft_pressure_incomplete = soft_pressure_capped &&
-                                          pressure_ops >= MAX_SOFT_PRESSURE_OPS_PER_PASS &&
-                                          storage_cache_bytes > target;
-    // Repeated allocations can keep moving the ordinary pass out indefinitely. Schedule one
-    // bounded present pass when a mid-frame trim leaves the cache above budget.
-    if (!trim_legacy && !at_present && storage_cache_bytes > storage_cache_budget) {
-        trim_demote_present = (std::min)(trim_demote_present, presents + DEMOTE_INTERVAL_PRESENTS);
-    }
-    trim_floor_bytes = storage_cache_bytes + (std::max)(storage_cache_budget / 32, u64{1});
-    trim_next_present =
-        presents + (soft_pressure_incomplete ? SOFT_PRESSURE_INTERVAL_PRESENTS
-                                             : PASS_INTERVAL_PRESENTS);
-    if (hard_pressure) {
-        trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
-        if (Debug::Get().storage_census && presents >= census_next_present) {
-            LogStorageCensus();
-            census_next_present = presents + 20;
-        }
-    }
-    stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
+    return plan.pressure && pressure_ops >= max_ops && storage_cache_bytes > target;
 }
 
 std::unordered_map<const Storage*, VC::TextureHolder> Context::Impl::StorageHolders() const {
@@ -2281,12 +2376,14 @@ void Context::Impl::NoteTextureHoldersNow(VC::TextureHolderReport& report) {
     std::array<u64, VC::TEXTURE_HOLDER_KINDS> count{};
     std::array<u64, VC::TEXTURE_HOLDER_KINDS> bytes{};
     for (const auto& [storage, holder] : StorageHolders()) {
-        if (!storage->image) {
+        if (!storage->image && !storage->HasNewerTwin()) {
             continue;
         }
         const size_t i = static_cast<size_t>(holder);
         ++count[i];
-        bytes[i] += storage->vram_bytes;
+        if (storage->image) {
+            bytes[i] += storage->vram_bytes;
+        }
         if (storage->scaled && storage->scaled->image) {
             bytes[i] += storage->scaled->vram_bytes;
         }
@@ -2305,7 +2402,7 @@ void Context::Impl::LogStorageCensus() {
         u64 bytes{};
     };
     Kind sparse, targets, depth, astc, other, gpu_written;
-    std::array<Kind, ASTC_STANDIN_COUNT> astc_bc{}; // by AstcStandin
+    std::array<Kind, ASTC_STANDIN_COUNT> held_by_format{}; // by AstcStandin
     u64 sparse_bound = 0;
     std::vector<const Storage*> largest;
     const auto add = [&](const Storage& s) {
@@ -2320,7 +2417,7 @@ void Context::Impl::LogStorageCensus() {
         ++kind.count;
         kind.bytes += s.vram_bytes;
         if (s.host.bc_standin) {
-            Kind& bc = astc_bc[static_cast<size_t>(BcStandinOf(s.host))];
+            Kind& bc = held_by_format[static_cast<size_t>(BcStandinOf(s.host))];
             ++bc.count;
             bc.bytes += s.vram_bytes;
         }
@@ -2350,7 +2447,7 @@ void Context::Impl::LogStorageCensus() {
     std::string as_bc;
     for (const AstcStandin bc : {AstcStandin::Bc1, AstcStandin::Bc3, AstcStandin::Bc4,
                                  AstcStandin::Bc5, AstcStandin::Bc7}) {
-        const Kind& held = astc_bc[static_cast<size_t>(bc)];
+        const Kind& held = held_by_format[static_cast<size_t>(bc)];
         if (held.count != 0) {
             as_bc += fmt::format("{}as {} {} ({})", as_bc.empty() ? "" : ", ", AstcStandinName(bc),
                                  mib(held.bytes), held.count);

@@ -1705,6 +1705,7 @@ void Context::Impl::CompleteMain() {
         }
         flight->download.reset();
         flight->keepalive.clear();
+        flight->touched.clear();
         {
             const u64 current = gpu_completed_seq.load(std::memory_order_relaxed);
             if (flight->seq > current) {

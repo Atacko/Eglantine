@@ -926,7 +926,7 @@ std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool gr
 
 bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics) {
     plan.graphics = graphics;
-    plan.recording_seq = host->HostFlight().seq;
+    plan.flight = &host->HostFlight();
     if (graphics) {
         compute_groups = {};
         compute_thread_group = {};
@@ -2352,9 +2352,6 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
                 continue;
             }
             Storage& s = *use.storage;
-            if (s.touched_seq != seq) {
-                host->HostNoteTouched(s.shared_from_this());
-            }
             if (use.needs_upgrade_storage || use.needs_upgrade_formats) {
                 if (!host->HostUpgradeImageCaps(s, use.needs_upgrade_storage,
                                                 use.needs_upgrade_formats)) {
@@ -2426,11 +2423,6 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             host->HostFlushBarrierBeforeDispatch();
         }
     } else {
-        for (const DrawPlan::ImageUse& use : plan.images) {
-            if (!use.skip && use.storage->touched_seq != seq) {
-                host->HostNoteTouched(use.storage->shared_from_this());
-            }
-        }
         if (shadow.any) {
             ApplyShadows(plan, false);
         }

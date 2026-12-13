@@ -945,10 +945,13 @@ TEST_CASE("NVN draw plan: borrow only images pinned by this submission", "[nvn][
 
     DrawPlan plan;
     const auto pinned = std::make_shared<Storage>();
-    pinned->touched_seq = 9;
-    plan.recording_seq = 9;
+    Vulkan::Nvn::InFlight flight;
+    flight.seq = 9;
+    flight.RetainStorage(pinned);
+    plan.flight = &flight;
     plan.UseImage(pinned, VK_IMAGE_LAYOUT_GENERAL);
-    CHECK(pinned.use_count() == 1);
+    CHECK(pinned.use_count() == 2);
+    CHECK(flight.touched.size() == 1);
     auto fresh = std::make_shared<Storage>();
     fresh->touched_seq = 8;
     const std::weak_ptr<Storage> previous{fresh};
@@ -958,6 +961,9 @@ TEST_CASE("NVN draw plan: borrow only images pinned by this submission", "[nvn][
     fresh.reset();
     CHECK_FALSE(previous.expired());
     plan.Clear();
+    CHECK_FALSE(previous.expired());
+    CHECK(flight.touched.size() == 2);
+    flight.touched.clear();
     CHECK(previous.expired());
 }
 

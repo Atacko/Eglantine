@@ -15,6 +15,7 @@
 #include <deque>
 #include <functional>
 #include <future>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -56,6 +57,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
+#include "video_core/renderer_vulkan/nvn/nvn_storage_pressure.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -394,6 +396,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
                (view_format_count > 1 && fmt == view_formats[1]);
     }
     bool image_failed{false};
+    bool device_local{true}; ///< Placement of the current allocation, cached for trim passes.
     /// The guest wrote the storage itself (WriteTexels): upload again whatever the origin.
     bool force_upload{false};
     u64 last_used_seq{0};
@@ -423,6 +426,10 @@ struct Storage : std::enable_shared_from_this<Storage> {
     Storage* scale_owner{};
     Rescale::State scale_state{Rescale::State::Native};
 
+    [[nodiscard]] bool HasNewerTwin() const {
+        return Rescale::NativeIsStale(scale_state) && scaled && scaled->image;
+    }
+
     // Keep layout metadata out of the fields checked on every descriptor bind.
     TextureLayoutDesc desc;
     TextureLayout layout;
@@ -435,8 +442,12 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 sync_gen{0};
     /// DrawContext::render_target_epoch of the last feedback copy of this storage.
     u64 feedback_epoch{0};
-    /// Seq of the last submission that recorded a use of this storage (Recorder::NoteTouched).
+    /// Highest submission using this image. Queues can be recorded out of sequence.
     u64 touched_seq{~u64{0}};
+
+    [[nodiscard]] bool InUseAfter(u64 completed) const {
+        return last_used_seq > completed || (touched_seq != ~u64{0} && touched_seq > completed);
+    }
     /// CPU origin: hash of the guest bytes behind the contents, the check schedule. A check
     /// compares a cheap signature of ~16 KiB spread over the storage (any change that touches a
     /// sampled line shows at once, which is what a decoded video frame does); the full hash is
@@ -612,6 +623,23 @@ struct InFlight {
     std::vector<std::shared_ptr<Pool>> dirty_pools;
     std::vector<VkCommandBuffer> command_buffers;
     std::vector<std::shared_ptr<void>> keepalive;
+    /// Includes overlap sources without a live texture. A recorded batch can outlive
+    /// its recorder and must keep these images alive until the GPU finishes it.
+    std::vector<std::shared_ptr<Storage>> touched;
+
+    void RetainStorage(const std::shared_ptr<Storage>& storage) {
+        if (storage->touched_seq == seq) {
+            return;
+        }
+        if (storage->touched_seq == ~u64{0} || storage->touched_seq < seq) {
+            storage->touched_seq = seq;
+        } else if (!out_of_order.insert(storage.get()).second) {
+            return;
+        }
+        touched.push_back(storage);
+    }
+    std::unordered_set<Storage*> out_of_order;
+
     /// The raw global table the draws of this submission use (kept alive once through keepalive).
     const RawTableBuffer* raw_table_kept{nullptr};
     /// A draw or dispatch of this submission stored to raw global memory (Impl::split_raw_epoch).
@@ -1436,8 +1464,8 @@ struct Context::Impl {
     /// Every storage created, kept after its textures died (strong references) so that the next
     /// texture over the same bytes reuses the image. Replay thread only.
     std::map<StorageKey, std::shared_ptr<Storage>> storage_cache;
-    // The first resident_count entries have an ordinary image. Keep stable map iterators
-    // so trimming visits just this prefix and can erase candidates without another lookup.
+    // The first resident_count entries hold a native image, a current twin or both.
+    // Stable iterators let trimming erase candidates without another lookup.
     std::vector<decltype(storage_cache)::iterator> storage_entries;
     size_t resident_count{};
     u64 storage_cache_bytes{0};
@@ -1463,14 +1491,14 @@ struct Context::Impl {
         ImageRecycleKey key;
         vk::Image image;
         u64 vram_bytes{};
-        u64 lru_tick{};
+        u64 present{};
     };
-    static constexpr u64 IMAGE_RECYCLE_MAX_BYTES = u64{256} << 20;
-    static constexpr u64 IMAGE_RECYCLE_MAX_COUNT = 128;
-    std::map<ImageRecycleKey, std::vector<RecycledImage>> image_recycle_pool;
-    u64 image_recycle_bytes{0};
-    u64 image_recycle_count{0};
-    u64 image_recycle_tick{0};
+    // Newest compatible image on reuse, oldest image globally on capacity or age eviction.
+    // List iterators remain valid when an unrelated allocation is reused.
+    using RecycledImages = std::list<RecycledImage>;
+    RecycledImages recycled_images;
+    std::map<ImageRecycleKey, std::deque<RecycledImages::iterator>> image_recycle_pool;
+    u64 image_recycle_bytes{};
     /// Trim threshold (ContextOptions::storage_cache_budget_bytes) and the throttle of the passes
     /// over the whole cache: the next one runs when the cache has grown past `trim_floor_bytes` or
     /// at present `trim_next_present`. Replay thread only.
@@ -2012,9 +2040,10 @@ struct Context::Impl {
     /// The fast read case of StorageNeedsCommands. A new write in this pool, a remapped
     /// index, or a pending rescale or writeback all require the full check.
     [[nodiscard]] bool StorageCurrent(const Storage& s, u64 seq, bool scaled_ok = false) const {
-        return !s.sparse && s.image && s.contents_valid && !s.force_upload &&
+        return !s.sparse && s.contents_valid && !s.force_upload &&
                s.checked_seq == seq && s.scale_owner == nullptr &&
-               (scaled_ok || !Rescale::NativeIsStale(s.scale_state)) && s.linear_writeback_seq == 0 &&
+               (Rescale::NativeIsStale(s.scale_state) ? scaled_ok && s.HasNewerTwin() : bool(s.image)) &&
+               s.linear_writeback_seq == 0 &&
                s.pool_index != nullptr && s.pool_index_epoch == storage_index_epoch &&
                static_cast<const PoolIndex*>(s.pool_index)->write_gen == s.pool_gen_seen;
     }
@@ -2023,7 +2052,8 @@ struct Context::Impl {
     /// Takes a recycled non-sparse VkImage matching `info`, or an empty handle on miss.
     [[nodiscard]] vk::Image TakeRecycledImage(const VkImageCreateInfo& info);
     /// Moves a completed, non-sparse storage's VkImage into `image_recycle_pool`.
-    void RecycleImage(Storage& s);
+    void RecycleImage(Storage& s, u64 capacity);
+    void TrimRecycledImages(u64 capacity, u64 presents);
     /// Releases every VkImage held in `image_recycle_pool`.
     void ClearRecycledImages();
     /// Creates the VkImage of `s` on first use. False when it cannot be created (logged once).
@@ -2123,11 +2153,15 @@ struct Context::Impl {
     void UnaccountImage(Storage& storage);
     void UncacheStorage(Storage& storage);
     void TrimStorageCache(bool at_present = false, u64 retire_seq = 0);
+    /// Apply one measured pressure snapshot on the replay thread.
+    bool TrimResidentImages(const StorageTrimPlan& plan, bool at_present, u64 retire_seq);
     /// True when the GPU wrote every byte of the storage's span again after the storage's own last
     /// write, through other storages of the pool that took its contents over first (overlap
     /// resolution at their use): its image holds nothing the pool's bytes do not, so a later
     /// texture over the same bytes gets the same contents from those storages. Replay thread only.
     [[nodiscard]] bool StorageSuperseded(const Storage& s) const;
+    /// Can the overlap path restore every texel, including the last block-linear row?
+    [[nodiscard]] static bool CanRestoreFrom(const Storage& source, const Storage& target);
     /// Logs where the device memory of the storages goes (every 900 presents): per kind, and the
     /// largest ones.
     void LogStorageCensus();

@@ -1166,8 +1166,6 @@ private:
     std::unordered_set<Pool*> dirty_pool_set;
     std::vector<std::shared_ptr<Storage>> linear_writebacks;
     std::unordered_set<Storage*> linear_writeback_set;
-    std::vector<std::shared_ptr<Storage>> touched;
-    std::unordered_set<Storage*> touched_set;
     std::shared_ptr<ShadowChunk> alias_scratch;
     bool alias_scratch_used{false};
     std::shared_ptr<ShadowChunk> untile_scratch;
@@ -1305,7 +1303,7 @@ void Recorder::Abort() {
         void(impl.dld.vkWaitSemaphores(impl.logical, &wait_info, 5'000'000'000ull));
     }
     // The commands never ran, so the layouts they would have left are not real.
-    for (const auto& storage : touched) {
+    for (const auto& storage : flight.touched) {
         storage->current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
         impl.NoteBindlessLayoutDirty(*storage);
     }
@@ -1434,14 +1432,7 @@ void Recorder::EmitDeferredBarrier() {
 }
 
 void Recorder::NoteTouched(const std::shared_ptr<Storage>& storage) {
-    // One compare per use: the set is per submission, and so is the sequence number.
-    if (storage->touched_seq == flight.seq) {
-        return;
-    }
-    storage->touched_seq = flight.seq;
-    if (touched_set.insert(storage.get()).second) {
-        touched.push_back(storage);
-    }
+    flight.RetainStorage(storage);
 }
 
 void Recorder::PrepareImagesSpan(std::span<const std::pair<Storage*, VkImageLayout>> images,
@@ -2348,6 +2339,13 @@ bool Recorder::MakeCopyGeometry(const Storage& s, u32 level, u32 layer,
 }
 
 bool Recorder::EnsureContents(Storage& s, bool will_overwrite, bool keep_scaled) {
+    // A scaled read can use the only up-to-date copy. Still check guest writes and aliases.
+    if (keep_scaled && !will_overwrite && s.HasNewerTwin() &&
+        !impl.StorageNeedsCommands(s, false, flight.seq, true)) {
+        s.last_used_seq = flight.seq;
+        s.last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
+        return true;
+    }
     if (!impl.EnsureImage(s)) {
         return false;
     }
@@ -2357,8 +2355,7 @@ bool Recorder::EnsureContents(Storage& s, bool will_overwrite, bool keep_scaled)
     if (s.scale_owner != nullptr) {
         return true; // a twin: the guest storage that owns it decides what is current
     }
-    if (s.scaled && !will_overwrite && Rescale::NativeIsStale(s.scale_state) &&
-        (!keep_scaled || impl.StorageNeedsCommands(s, false, flight.seq, true))) {
+    if (!will_overwrite && Rescale::NativeIsStale(s.scale_state)) {
         // The guest-sized image is about to be read, or changed by guest bytes: the twin's pixels
         // are the newest ones, bring them over first.
         MakeNativeCurrent(s);
@@ -4343,8 +4340,8 @@ struct OverlapCopyPlan {
 };
 
 bool PlanOverlapCopy(const Storage& source, const Storage& destination, OverlapCopyPlan& out) {
-    if ((!source.image && !Rescale::NativeIsStale(source.scale_state)) || !destination.image ||
-        source.samples != VK_SAMPLE_COUNT_1_BIT ||
+    if ((!source.image && !source.HasNewerTwin()) ||
+        (!destination.image && !destination.HasNewerTwin()) || source.samples != VK_SAMPLE_COUNT_1_BIT ||
         destination.samples != VK_SAMPLE_COUNT_1_BIT) {
         return false;
     }
@@ -7727,9 +7724,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     NoteTouched(texture.storage);
     // The picture is the scaled twin when the Resolution setting drew it (and nothing wrote the
     // guest-sized image since); everything below reads `s` and sizes in its pixels.
-    const bool twin_only = !guest.image && guest.scaled &&
-                           Rescale::NativeIsStale(guest.scale_state) && guest.scaled->image;
-    const bool image_ready = twin_only || EnsureContentsAs("Present", guest, false, true);
+    const bool image_ready = EnsureContentsAs("Present", guest, false, true);
     Storage& s = image_ready ? PresentSource(guest) : guest;
     const Rescale::Factor present_scale = &s != &guest ? impl.RescaleFactor() : Rescale::Factor{};
     if (!image_ready || !s.image) {
@@ -8768,6 +8763,11 @@ private:
 };
 
 } // Anonymous namespace
+
+bool Context::Impl::CanRestoreFrom(const Storage& source, const Storage& target) {
+    OverlapCopyPlan plan;
+    return PlanOverlapCopy(source, target, plan) && plan.covers_whole_destination;
+}
 
 void Context::Impl::FlushSubmitBatch() {
     CommandStream::Drain();

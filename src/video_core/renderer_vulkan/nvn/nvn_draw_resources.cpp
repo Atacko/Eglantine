@@ -721,6 +721,7 @@ DrawResources::Scratch* DrawResources::GetScratch(const Storage& source, u32 slo
             s.extent.depth == source.extent.depth && s.levels == source.levels &&
             s.layers == source.layers && s.aspect == source.aspect &&
             (s.create_flags & cube_flag) == cube_flag) {
+            scratch.storage->last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
             return &scratch;
         }
     }
@@ -757,14 +758,16 @@ DrawResources::Scratch* DrawResources::GetScratch(const Storage& source, u32 slo
             .queueFamilyIndexCount = 0,
             .pQueueFamilyIndices = nullptr,
             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        });
+        }, false, true);
     } catch (const vk::Exception& exception) {
         LOG_ERROR(Render_Vulkan, "[nvn] feedback scratch image ({}x{}x{}, format {}) failed: {}",
                   source.extent.width, source.extent.height, source.extent.depth,
                   static_cast<int>(source.host.format), exception.what());
         return nullptr;
     }
+    storage->vram_bytes = storage->image.GetMemoryBlock().size;
     // Written by copies only: no guest bytes behind it, nothing to upload or check.
+    storage->last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
     storage->contents_valid = true;
     storage->origin = StorageOrigin::Gpu;
     auto texture = std::make_shared<Texture>();
@@ -790,6 +793,7 @@ DrawResources::Scratch* DrawResources::GetRetypedScratch(const Storage& source, 
             s.extent.width == extent.width && s.extent.height == extent.height &&
             s.extent.depth == 1 &&
             s.layers == layers && s.aspect == source.aspect) {
+            scratch.storage->last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
             return &scratch;
         }
     }
@@ -830,6 +834,7 @@ DrawResources::Scratch* DrawResources::GetRetypedScratch(const Storage& source, 
                   cube ? "cube" : target == RetypeTarget::Row ? "1D" : "3D", exception.what());
         return nullptr;
     }
+    storage->last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
     storage->contents_valid = true;
     storage->origin = StorageOrigin::Gpu;
     auto texture = std::make_shared<Texture>();
@@ -838,6 +843,29 @@ DrawResources::Scratch* DrawResources::GetRetypedScratch(const Storage& source, 
     texture->host = storage->host;
     scratch_images.push_back({std::move(storage), std::move(texture), slot});
     return &scratch_images.back();
+}
+
+void DrawResources::TrimScratchImages(u64 present, u64 max_age) {
+    // A change in render size needs a different image. These are copies, so a later
+    // draw can fill a new scratch from its source. Spread teardown over presents.
+    constexpr size_t MAX_RELEASES = 8;
+    const u64 completed = impl.completed_seq.load(std::memory_order_acquire);
+    size_t released = 0;
+    std::erase_if(scratch_images, [&](const Scratch& scratch) {
+        const Storage& s = *scratch.storage;
+        // Large targets otherwise get a dedicated allocation for every change in
+        // dimensions. Keep adjacent frames and return older spans to the transient pool.
+        const u64 keep = s.vram_bytes > Device::SeparatePoolBlockSize / 2 ? 2 : max_age;
+        if (released >= MAX_RELEASES || present < s.last_used_present ||
+            present - s.last_used_present < keep || scratch.texture.use_count() != 1 ||
+            scratch.texture->views.use_count() > 1 ||
+            scratch.storage.use_count() != (scratch.texture->views ? 3 : 2) ||
+            s.InUseAfter(completed)) {
+            return false;
+        }
+        ++released;
+        return true;
+    });
 }
 
 std::shared_ptr<ArenaChunk> DrawResources::AcquireArena(u64 min_size) {
