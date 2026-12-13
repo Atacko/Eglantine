@@ -736,6 +736,49 @@ TEST_CASE("NVN ASTC stand-in: chunks and sizes", "[nvn]") {
     REQUIRE(bc3 * 90 < (u64{230} << 20));
 }
 
+TEST_CASE("NVN ASTC stand-in: oversized layers keep tile and BC block boundaries", "[nvn]") {
+    const AstcGpuDecoder::Level source{
+        .level = 2,
+        .layers = 3,
+        .columns = 1024,
+        .rows = 1024,
+        .offset = 8192,
+        .layer_stride = 24u << 20,
+        .block_width = 8,
+        .block_height = 8,
+        .tile_height = 5,
+    };
+    REQUIRE(source.TileRowTexels() == 2048);
+    REQUIRE(source.TileRowBytes() == 4u << 20);
+    const auto full = SplitBcUpload(2, 1, 2, 8192, 8192, source.TileRowTexels());
+    REQUIRE(full.size() == 8);
+    for (u32 i = 0; i < full.size(); ++i) {
+        const auto& band = full[i];
+        REQUIRE(band.first_layer == 1 + i / 4);
+        REQUIRE(band.layers == 1);
+        REQUIRE(band.y == i % 4 * 2048);
+        REQUIRE(band.height == 2048);
+        const auto part = source.Slice(band.first_layer, band.layers, band.y, band.height);
+        REQUIRE(part.level == 0);
+        REQUIRE(part.rows == 256);
+        REQUIRE(part.offset ==
+                source.offset + band.first_layer * source.layer_stride + (i % 4) * (4u << 20));
+        REQUIRE(part.InputBytes() == 4u << 20);
+    }
+    for (const u32 alignment : {4u, 32u, 1280u, 1536u, 2048u, 3072u}) {
+        u32 y = 0;
+        for (const auto& band : SplitBcUpload(0, 0, 1, 7640, 7663, alignment)) {
+            REQUIRE(band.y == y);
+            REQUIRE(band.y % alignment == 0);
+            REQUIRE(BcRegionAligned(0, y, band.width, band.height, 7640, 7663));
+            REQUIRE((u64{band.width} * band.height * 4 <= BC_SCRATCH_BUDGET ||
+                     band.height <= alignment));
+            y += band.height;
+        }
+        REQUIRE(y == 7663);
+    }
+}
+
 TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC image", "[nvn]") {
     using namespace Vulkan;
     auto vulkan = MakeHeadlessVulkan();
@@ -752,7 +795,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
     // quantization.
     constexpr s32 FORMAT = 0x79;
     constexpr u32 WIDTH = 70;
-    constexpr u32 HEIGHT = 45;
+    constexpr u32 HEIGHT = 145;
     constexpr u32 LEVELS = 4;
     constexpr u32 LAYERS = 3;
     TextureLayoutDesc desc{
@@ -765,7 +808,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         .depth = LAYERS,
         .levels = LEVELS,
         .stride = 0,
-        .pkg_block_h = 0,
+        .pkg_block_h = 2, // 16 ASTC block rows per tile row
     };
     const TextureLayout layout = ComputeTextureLayout(desc);
     const BlockInfo block = FormatBlockInfo(FORMAT);
@@ -828,6 +871,20 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             .tile_height = tile_h,
             .tile_depth = tile_d,
         });
+    }
+
+    // Exercise the same offsets as a large upload with a small test image. Split level
+    // zero inside every layer, including a short final band, and batch the smaller mips.
+    std::vector<BcChunk> chunks;
+    const u32 step = levels[0].TileRowTexels();
+    REQUIRE(step == 64);
+    for (u32 layer = 0; layer < LAYERS; ++layer) {
+        for (u32 y = 0; y < HEIGHT; y += step) {
+            chunks.push_back({0, layer, 1, WIDTH, (std::min)(step, HEIGHT - y), 0, y});
+        }
+    }
+    for (u32 level = 1; level < LEVELS; ++level) {
+        chunks.push_back({level, 0, LAYERS, WIDTH >> level, HEIGHT >> level});
     }
 
     for (const bool bc3 : {true, false}) {
@@ -938,9 +995,11 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                                 to_dst);
             std::vector<vk::ImageView> views;
             // The recorder's sequence (Recorder::RecordBcUpload), one level per scratch fill.
-            for (u32 level = 0; level < LEVELS; ++level) {
-                const u32 width = (std::max)(WIDTH >> level, 1u);
-                const u32 height = (std::max)(HEIGHT >> level, 1u);
+            for (const auto& chunk : chunks) {
+                const u32 width = chunk.width;
+                const u32 height = chunk.height;
+                const auto part =
+                    levels[chunk.level].Slice(chunk.first_layer, chunk.layers, chunk.y, height);
                 const VkMemoryBarrier reuse{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -964,7 +1023,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, reuse, {}, to_general);
                 for (vk::ImageView& view :
                      decoder.Record(cmd, *input, 0, guest.size(), *scratch->image,
-                                    std::span{&levels[level], 1})) {
+                                    std::span{&part, 1})) {
                     views.push_back(std::move(view));
                 }
                 const VkMemoryBarrier texels_written{
@@ -975,9 +1034,9 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                 };
                 cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, texels_written);
-                encoder.Record(cmd, *scratch->view, width, height, LAYERS,
+                encoder.Record(cmd, *scratch->view, width, height, chunk.layers,
                                bc3 ? BcBlocks::Bc3 : BcBlocks::Bc1, false, *scratch->blocks,
-                               BcBlocksSize(width, height, LAYERS, block_bytes));
+                               BcBlocksSize(width, height, chunk.layers, block_bytes));
                 const VkMemoryBarrier blocks_written{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -990,8 +1049,9 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                     .bufferOffset = 0,
                     .bufferRowLength = (width + 3) / 4 * 4,
                     .bufferImageHeight = (height + 3) / 4 * 4,
-                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, LAYERS},
-                    .imageOffset = {0, 0, 0},
+                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, chunk.level, chunk.first_layer,
+                                         chunk.layers},
+                    .imageOffset = {0, static_cast<s32>(chunk.y), 0},
                     .imageExtent = {width, height, 1},
                 };
                 cmd.CopyBufferToImage(*scratch->blocks, *image,

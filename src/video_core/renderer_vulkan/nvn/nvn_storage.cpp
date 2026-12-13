@@ -301,7 +301,7 @@ bool Context::Impl::SettleLinearWriteback(Storage& s) {
                 s.pool_offset < pool.size) {
                 const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
                 if (size != 0) {
-                    std::vector<u8> scratch;
+                    Common::ScratchBuffer<u8> scratch;
                     if (const u8* const data = GuestBytes(pool, s.pool_offset, size, scratch)) {
                         s.gpu_guest_sig = SampleGuestBytes(data, size, mario_kart_world);
                         s.gpu_guest_sig_valid = true;
@@ -417,7 +417,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     if (written && s.page_hashes.size() == last_page - first_page + 1 &&
         last_page < check_pool->page_write_gen.size()) {
         ArmPoolMirrorPages(*check_pool, first_page, last_page);
-        std::vector<u8> page_scratch;
+        Common::ScratchBuffer<u8> page_scratch;
         const auto page_begin = std::chrono::steady_clock::now();
         if (const u8* bytes = GuestBytes(pool, s.pool_offset, size, page_scratch)) {
             bool differs = false;
@@ -487,7 +487,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     if (tracked && full && !watching) {
         ArmPoolMirrorPages(*check_pool, first_page, last_page);
     }
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const auto guest_begin = std::chrono::steady_clock::now();
     const u8* data = gathered_lines ? nullptr : GuestBytes(pool, s.pool_offset, size, scratch);
     if (!data && !gathered_lines) {
@@ -676,7 +676,7 @@ void Context::Impl::ChooseSmartStandin(Storage& s) {
         return;
     }
     const u64 size = (std::min)(s.layout.size, pool.size - s.pool_offset);
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const u8* data = GuestBytes(pool, s.pool_offset, size, scratch);
     if (data == nullptr) {
         return;
@@ -912,7 +912,7 @@ bool Context::Impl::EnsureImage(Storage& s) {
 }
 
 const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
-                                    std::vector<u8>& scratch) const {
+                                    Common::ScratchBuffer<u8>& scratch) const {
     if (size == 0 || offset > pool.size || size > pool.size - offset) {
         return nullptr;
     }
@@ -924,14 +924,15 @@ const u8* Context::Impl::GuestBytes(const Pool& pool, u64 offset, u64 size,
         if (const u8* pointer = GuestPointer(pool.address + offset, size)) {
             return pointer;
         }
-        scratch.resize(static_cast<size_t>(size));
+        scratch.resize_destructive(static_cast<size_t>(size));
         if (memory && memory->Read(pool.address + offset, scratch.data(), size)) {
             return scratch.data();
         }
         return nullptr;
     }
     // A virtual pool: gather the mapped parts from the physical pools, zero elsewhere.
-    scratch.assign(static_cast<size_t>(size), 0);
+    scratch.resize_destructive(static_cast<size_t>(size));
+    std::memset(scratch.data(), 0, scratch.size());
     GatherVirtual(pool, offset, size, scratch.data());
     return scratch.data();
 }

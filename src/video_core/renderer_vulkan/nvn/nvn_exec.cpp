@@ -2432,7 +2432,7 @@ std::optional<u64> GuestSignatureOf(Context::Impl& impl, const Storage& s) {
     if (size == 0) {
         return std::nullopt;
     }
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const u8* const data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
     if (data == nullptr) {
         return std::nullopt;
@@ -2914,7 +2914,19 @@ void Recorder::UploadStorage(Storage& s) {
         }
     }
     const auto log_begin = std::chrono::steady_clock::now();
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
+    // Borrow exclusively until all staging and uploads have consumed the bytes. A nested
+    // upload must not replace the outer one's input. Let unusually large copies go.
+    constexpr u64 MaxCachedUpload = u64{32} << 20;
+    if (size <= MaxCachedUpload) {
+        scratch.swap(impl.upload_scratch);
+    }
+    SCOPE_EXIT {
+        if (scratch.capacity() <= MaxCachedUpload &&
+            scratch.capacity() > impl.upload_scratch.capacity()) {
+            scratch.swap(impl.upload_scratch);
+        }
+    };
     const u8* data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
     const auto log_guest = std::chrono::steady_clock::now();
     if (!data) {
@@ -3463,23 +3475,13 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     for (const AstcGpuDecoder::Level& level : levels) {
         const u32 width = (std::max)(s.extent.width >> level.level, 1u);
         const u32 height = (std::max)(s.extent.height >> level.level, 1u);
-        for (const BcChunk& chunk : SplitBcLayers(level.level, 0, s.layers, width, height)) {
-            AstcGpuDecoder::Level part = level;
-            part.level = 0;
-            part.layers = chunk.layers;
-            part.offset += u64{chunk.first_layer} * level.layer_stride;
+        for (const BcChunk& chunk :
+             SplitBcUpload(level.level, 0, s.layers, width, height, level.TileRowTexels())) {
+            const auto part = level.Slice(chunk.first_layer, chunk.layers, chunk.y, chunk.height);
             if (part.offset >= size) {
                 return false;
             }
-            const u32 stride = part.columns * 16u;
-            const u32 gobs_in_x =
-                (stride + Tegra::Texture::GOB_SIZE_X - 1u) >> Tegra::Texture::GOB_SIZE_X_SHIFT;
-            const u32 tile_y_shift = Tegra::Texture::GOB_SIZE_Y_SHIFT + part.tile_height;
-            const u32 tile_rows = (part.rows + ((1u << tile_y_shift) - 1u)) >> tile_y_shift;
-            const u64 x_shift = Tegra::Texture::GOB_SIZE_SHIFT + part.tile_height + part.tile_depth;
-            const u64 single_layer_bytes = (u64{gobs_in_x} << x_shift) * tile_rows;
-            const u64 bytes_needed = u64{part.layers - 1} * part.layer_stride + single_layer_bytes;
-            const u64 part_bytes = (std::min)(size - part.offset, bytes_needed);
+            const u64 part_bytes = (std::min)(size - part.offset, part.InputBytes());
             if (part_bytes == 0) {
                 return false;
             }
@@ -3579,13 +3581,11 @@ void Recorder::UploadBcFromStaging(Storage& s, const UploadPlan& plan,
                pieces[end]->layer == pieces[end - 1]->layer + 1) {
             ++end;
         }
-        size_t first = i;
         for (const BcChunk& chunk :
-             SplitBcLayers(pieces[i]->level, pieces[i]->layer, static_cast<u32>(end - i),
-                           pieces[i]->width, pieces[i]->height)) {
+             SplitBcUpload(pieces[i]->level, pieces[i]->layer, static_cast<u32>(end - i),
+                           pieces[i]->width, pieces[i]->height, 4)) {
             chunks.push_back(chunk);
-            chunk_first.push_back(first);
-            first += chunk.layers;
+            chunk_first.push_back(i + (chunk.first_layer - pieces[i]->layer));
         }
         i = end;
     }
@@ -3597,7 +3597,8 @@ void Recorder::UploadBcFromStaging(Storage& s, const UploadPlan& plan,
         for (u32 i = 0; i < chunk.layers; ++i) {
             const UploadPiece& piece = *pieces[first + i];
             regions.push_back({
-                .bufferOffset = staging.offset + piece.staging_offset,
+                .bufferOffset =
+                    staging.offset + piece.staging_offset + u64{chunk.y} * piece.width * 4,
                 .bufferRowLength = 0,
                 .bufferImageHeight = 0,
                 .imageSubresource{
@@ -3607,7 +3608,7 @@ void Recorder::UploadBcFromStaging(Storage& s, const UploadPlan& plan,
                     .layerCount = 1,
                 },
                 .imageOffset = {0, 0, 0},
-                .imageExtent = {piece.width, piece.height, 1},
+                .imageExtent = {chunk.width, chunk.height, 1},
             });
         }
         Cmd().CopyBufferToImage(staging.buffer, *scratch.image, VK_IMAGE_LAYOUT_GENERAL, regions);
@@ -5870,7 +5871,7 @@ bool Recorder::DecodeBufferToTexture(Storage& s, u32 level, u32 layer,
             }
         }
     }
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const u8* data = impl.GuestBytes(pool, offset, span, scratch);
     if (!data) {
         Failed("CopyBufferToTexture", "source bytes are not readable");

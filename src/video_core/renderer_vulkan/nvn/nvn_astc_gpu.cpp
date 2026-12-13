@@ -36,6 +36,33 @@ constexpr u32 ASTC_BLOCK_BYTES = 16;
 
 } // Anonymous namespace
 
+u32 AstcGpuDecoder::Level::TileRowTexels() const {
+    return block_height << (Tegra::Texture::GOB_SIZE_Y_SHIFT + tile_height);
+}
+
+u64 AstcGpuDecoder::Level::TileRowBytes() const {
+    const u32 stride = columns * ASTC_BLOCK_BYTES;
+    const u32 gobs_in_x =
+        (stride + Tegra::Texture::GOB_SIZE_X - 1) >> Tegra::Texture::GOB_SIZE_X_SHIFT;
+    return u64{gobs_in_x} << (Tegra::Texture::GOB_SIZE_SHIFT + tile_height + tile_depth);
+}
+
+u64 AstcGpuDecoder::Level::InputBytes() const {
+    const u32 shift = Tegra::Texture::GOB_SIZE_Y_SHIFT + tile_height;
+    const u32 tile_rows = (rows + (1u << shift) - 1) >> shift;
+    return u64{layers - 1} * layer_stride + tile_rows * TileRowBytes();
+}
+
+AstcGpuDecoder::Level AstcGpuDecoder::Level::Slice(u32 first_layer, u32 count, u32 y,
+                                                   u32 height) const {
+    Level part = *this;
+    part.level = 0;
+    part.layers = count;
+    part.offset += u64{first_layer} * layer_stride + (y / TileRowTexels()) * TileRowBytes();
+    part.rows = (height + block_height - 1) / block_height;
+    return part;
+}
+
 bool AstcGpuDecoder::Supported(const Device& device) {
     static const bool disabled = [] {
         const char* value = std::getenv("EDEN_NX2_NVN_NO_ASTC_GPU");
@@ -166,14 +193,11 @@ void AstcGpuDecoder::DispatchLevel(vk::CommandBuffer cmd, VkBuffer input, u64 in
     cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, writes);
     // The shader's addressing is block_linear_unswizzle_2d's: a row of blocks is `stride`
     // bytes (rounded up to whole 64-byte GOB columns), a tile is 2^tile_height GOBs tall.
-    const u32 stride = level.columns * ASTC_BLOCK_BYTES;
-    const u32 gobs_in_x =
-        (stride + Tegra::Texture::GOB_SIZE_X - 1) >> Tegra::Texture::GOB_SIZE_X_SHIFT;
     const u32 x_shift = Tegra::Texture::GOB_SIZE_SHIFT + level.tile_height + level.tile_depth;
     const PushConstants constants{
         .block_dims = {level.block_width, level.block_height},
         .layer_stride = level.layer_stride,
-        .block_size = gobs_in_x << x_shift,
+        .block_size = static_cast<u32>(level.TileRowBytes()),
         .x_shift = x_shift,
         .block_height = level.tile_height,
         .block_height_mask = (1u << level.tile_height) - 1u,

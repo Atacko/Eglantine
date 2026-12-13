@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "common/hdr.h"
+#include "common/scratch_buffer.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/queue_sync.h"
@@ -1138,6 +1139,9 @@ struct Context::Impl {
     std::mutex free_commands_mutex;
     std::vector<VkCommandBuffer> free_command_buffers;
 
+    // Replay thread only. A fragmented guest texture may need a contiguous CPU copy.
+    Common::ScratchBuffer<u8> upload_scratch;
+
     // The completion thread returns ordinary upload and download buffers after their final timeline signal.
     static constexpr u64 STAGING_CHUNK = u64{8} << 20;
     std::mutex staging_cache_mutex;
@@ -1995,7 +1999,7 @@ struct Context::Impl {
     /// when there is one, else a copy in `scratch` (virtual pools are gathered from the physical
     /// pools; unmapped parts are zero). Null when guest memory cannot be read.
     [[nodiscard]] const u8* GuestBytes(const Pool& pool, u64 offset, u64 size,
-                                       std::vector<u8>& scratch) const;
+                                       Common::ScratchBuffer<u8>& scratch) const;
     /// Copies the bytes [offset, offset + size) of a virtual pool into `out` (already zeroed): the
     /// mapped parts come from the physical pools.
     void GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const;

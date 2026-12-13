@@ -543,6 +543,33 @@ std::shared_ptr<BcScratch> MakeBcScratch(const Device& device, const MemoryAlloc
     return scratch;
 }
 
+std::vector<BcChunk> SplitBcUpload(u32 level, u32 first_layer, u32 layers, u32 width, u32 height,
+                                   u32 row_alignment) {
+    if (u64{width} * height * 4 <= BC_SCRATCH_BUDGET || row_alignment == 0 ||
+        row_alignment >= height) {
+        return SplitBcLayers(level, first_layer, layers, width, height);
+    }
+    // A whole tile row may itself be over budget. Splitting inside one would change the
+    // decoder's GOB addressing. The full width stays intact, including any padding.
+    const u64 row_bytes = u64{width} * row_alignment * 4;
+    const u32 rows = static_cast<u32>((std::max)(u64{1}, BC_SCRATCH_BUDGET / row_bytes));
+    const u32 band_height = rows * row_alignment;
+    std::vector<BcChunk> chunks;
+    for (u32 layer = 0; layer < layers; ++layer) {
+        for (u32 y = 0; y < height; y += band_height) {
+            chunks.push_back({
+                .level = level,
+                .first_layer = first_layer + layer,
+                .layers = 1,
+                .width = width,
+                .height = (std::min)(band_height, height - y),
+                .y = y,
+            });
+        }
+    }
+    return chunks;
+}
+
 std::vector<BcChunk> SplitBcLayers(u32 level, u32 first_layer, u32 layers, u32 width, u32 height,
                                    u32 x, u32 y) {
     const u64 layer_bytes = (std::max)(u64{width} * height * 4, u64{1});

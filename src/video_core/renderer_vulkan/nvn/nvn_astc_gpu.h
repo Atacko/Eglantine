@@ -35,6 +35,14 @@ public:
         u32 tile_height{};  ///< log2 of the GOBs per tile row (the level's block height)
         u32 tile_depth{};
         bool srgb{};
+
+        /// A tile row is the smallest vertical step that preserves the block-linear addressing.
+        [[nodiscard]] u32 TileRowTexels() const;
+        [[nodiscard]] u64 TileRowBytes() const;
+        [[nodiscard]] u64 InputBytes() const;
+
+        /// Rebase consecutive layers starting on a tile row to mip zero of the scratch image.
+        [[nodiscard]] Level Slice(u32 first_layer, u32 count, u32 y, u32 height) const;
     };
 
     /// True when the device can run the decoder (push descriptors, a storable RGBA8 format) and

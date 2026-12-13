@@ -63,6 +63,10 @@ With early submission enabled, long NVN command lists in Mario Kart World can co
 feeding the GPU after the first two batches. The default policy spaces later batches at
 least 3.5 ms apart and allows more time when the GPU is already busy.
 
+When converting large textures to BC formats, the Vulkan NVN renderer processes wide images
+in horizontal bands aligned to texture tiles. This keeps the temporary RGBA image close to
+a 64 MiB budget without changing the texture resolution.
+
 NVN texture trimming accounts for a bounded amount of reusable space in its Vulkan allocator
 before trimming for soft memory pressure. A recent allocation failure suspends this allowance.
 Hard pressure continues to use physical memory usage.
