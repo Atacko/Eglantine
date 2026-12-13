@@ -41,7 +41,7 @@ struct ShadowChunk {
     u64 used{};
 };
 
-/// The views of one Texture object. Holds the storage so the image outlives the views.
+/// All aliases of one storage share these views. The image outlives every view.
 struct TextureViews {
     std::shared_ptr<Storage> storage;
     std::vector<std::pair<ViewKey, vk::ImageView>> views;
@@ -426,17 +426,15 @@ struct DrawResources {
     void ReleaseSampler(u64 serial, u64 after_seq);
 
     // --- views ---
-    std::unordered_map<u64, TextureViews> texture_views;
-    u64 views_epoch{1}; ///< Invalidates borrowed view handles and texture_views node pointers.
     u64 framebuffer_views_epoch{1}; ///< Bumped when any cached image view is destroyed or detached.
     u64 samplers_epoch{1}; ///< Bumped when a sampler is released (DrawContext::sampler_slots).
-    /// Image view of a texture object for `key`, created on first use. Null on failure.
+    /// Image view of the backing image for `key`, created on first use. Null on failure.
     VkImageView GetView(const Texture& texture, const ViewKey& key, bool for_framebuffer = false);
     /// Detaches the views of a destroyed texture so they can be released after its last use.
-    std::shared_ptr<TextureViews> TakeViews(u64 serial);
+    std::shared_ptr<TextureViews> TakeViews(Texture& texture);
     /// Detaches the views of every texture over `storage`, whose image is being replaced, so they
     /// can be released after its last use (the textures make new ones on the new image).
-    std::vector<vk::ImageView> TakeStorageViews(const Storage& storage);
+    std::vector<vk::ImageView> TakeStorageViews(Storage& storage);
 
     // --- feedback copies (a texture sampled while it is a render target of the draw) ---
     struct Scratch {

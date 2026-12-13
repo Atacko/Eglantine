@@ -67,6 +67,10 @@ Vulkan replay can prepare the next draw while a worker records earlier commands.
 worker preserves command order and finishes before submission. Presentation stays on
 the replay thread. If the worker cannot start, replay records commands directly.
 
+NVN textures over the same Vulkan image can share matching views. Draws can reuse a
+pipeline when only dynamic settings change, such as vertex offsets on devices with
+dynamic vertex input. Replay still binds the current values for each draw.
+
 With early submission enabled, long NVN command lists in Mario Kart World can continue
 feeding the GPU after the first two batches. The default policy spaces later batches at
 least 3.5 ms apart and allows more time when the GPU is already busy.

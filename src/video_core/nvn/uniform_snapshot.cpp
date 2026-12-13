@@ -14,7 +14,7 @@
 namespace VideoCommon::Nvn {
 namespace {
 
-using Range = UniformSnapshot::Range;
+using Range = UniformBindingRange;
 
 /// Snapshot objects are reused: their byte vectors are a few hundred KiB to a few MiB per
 /// submission, and fresh pages made the copy about three times slower than memcpy
@@ -63,6 +63,9 @@ SnapshotRecycler& Recycler() {
 /// The uniform ranges the lists bind (usnap_collect). Bindings without an address or a size read
 /// zero and need no copy.
 void Collect(const std::vector<std::vector<u64>>& lists, std::vector<Range>& out, u64& bindings) {
+    // Repeated bindings in adjacent draws are common. Store indices plus one (zero means
+    // empty) across vector growth. A collision only costs an extra range in the sort.
+    std::array<size_t, 128> recent{};
     for (const std::vector<u64>& list : lists) {
         RecordReader reader{list.data(), list.size()};
         while (const RecordHeader* header = reader.Next()) {
@@ -78,9 +81,22 @@ void Collect(const std::vector<std::vector<u64>>& lists, std::vector<Range>& out
             bindings += count;
             for (u32 i = 0; i < count; ++i) {
                 const u64 size = (std::min)(ranges[i].size, UNIFORM_SNAPSHOT_MAX_BINDING);
-                if (ranges[i].address != 0 && size != 0) {
-                    out.push_back({ranges[i].address, ranges[i].address + size, 0});
+                const u64 begin = ranges[i].address;
+                if (begin == 0 || size == 0) {
+                    continue;
                 }
+                const u64 end = begin + size;
+                const u64 block = begin >> 8; // uniform buffer alignment
+                auto& slot = recent[(block ^ (block >> 9) ^ (block >> 18)) & (recent.size() - 1)];
+                if (slot != 0) {
+                    Range& previous = out[slot - 1];
+                    if (previous.begin == begin && previous.end == end) {
+                        ++previous.bindings;
+                        continue;
+                    }
+                }
+                out.push_back({begin, end});
+                slot = out.size();
             }
         }
     }
@@ -130,7 +146,7 @@ constexpr u64 PAGE_BITS = 12;
 constexpr u64 PAGE_SIZE = u64{1} << PAGE_BITS;
 
 /// Keeps the ranges that start inside a snapshot pool, cut at the pool's end (a uniform binding
-/// is 256-byte granular and may run past it). `Range::offset` holds the pool's start meanwhile.
+/// is 256-byte granular and may run past it). `Range::pool_begin` records the enclosing pool.
 void AssignPools(std::vector<Range>& ranges, const UniformSnapshotPools& pools) {
     size_t kept = 0;
     u64 pool_begin = 1; // the pool of the last lookup (sorted input: mostly the same pool)
@@ -148,7 +164,7 @@ void AssignPools(std::vector<Range>& ranges, const UniformSnapshotPools& pools) 
             pool_begin = it->first;
             pool_end = it->second.end;
         }
-        ranges[kept++] = {range.begin, (std::min)(range.end, pool_end), pool_begin};
+        ranges[kept++] = {range.begin, (std::min)(range.end, pool_end), pool_begin, range.bindings};
     }
     ranges.resize(kept);
 }
@@ -208,7 +224,7 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
     // One pass per run of touched pages of one pool: the tracker is asked once per run.
     size_t i = 0;
     while (i < ranges.size()) {
-        const u64 pool_begin = ranges[i].offset;
+        const u64 pool_begin = ranges[i].pool_begin;
         UniformSnapshotPool& pool = pools.find(pool_begin)->second;
         if (!pool.track_tried) {
             pool.track_tried = true;
@@ -222,7 +238,7 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
         const u64 first = ranges[i].begin >> PAGE_BITS;
         u64 last = (ranges[i].end - 1) >> PAGE_BITS;
         size_t j = i + 1;
-        while (j < ranges.size() && ranges[j].offset == pool_begin &&
+        while (j < ranges.size() && ranges[j].pool_begin == pool_begin &&
                (ranges[j].begin >> PAGE_BITS) <= last + 1) {
             last = (std::max)(last, (ranges[j].end - 1) >> PAGE_BITS);
             ++j;
@@ -276,9 +292,10 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
     size_t kept = 0;
     u64 last_pool_begin = ~u64{0};
     bool last_tracked = false;
+    u64 dropped = 0;
     for (const Range& range : ranges) {
-        if (range.offset != last_pool_begin) {
-            last_pool_begin = range.offset;
+        if (range.pool_begin != last_pool_begin) {
+            last_pool_begin = range.pool_begin;
             last_tracked = pools.find(last_pool_begin)->second.track_id != 0;
         }
         if (last_tracked) {
@@ -293,26 +310,26 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
                 }
             }
             if (!written) {
+                dropped += range.bindings;
                 continue;
             }
         }
         ranges[kept++] = range;
     }
-    const u64 dropped = ranges.size() - kept;
     ranges.resize(kept);
     return dropped;
 }
 
 /// Merges the sorted ranges in place (mtl_sub_capture_ubos / usnap_take): overlapping ranges of
 /// one pool become one, and ranges at most UNIFORM_SNAPSHOT_MERGE_GAP apart merge while the
-/// result stays within UNIFORM_SNAPSHOT_MERGE_LIMIT. `offset` still holds the pool's start.
+/// result stays within UNIFORM_SNAPSHOT_MERGE_LIMIT.
 void MergeRanges(std::vector<Range>& ranges) {
     size_t kept = 0;
     for (size_t i = 0; i < ranges.size(); ++i) {
         const Range range = ranges[i];
         if (kept != 0) {
             Range& last = ranges[kept - 1];
-            if (last.offset == range.offset &&
+            if (last.pool_begin == range.pool_begin &&
                 range.begin <= last.end + UNIFORM_SNAPSHOT_MERGE_GAP) {
                 if (range.end <= last.end) {
                     continue;
@@ -387,7 +404,7 @@ void UniformSnapshotShared::Forget(u64 begin, u64 end) {
     written.insert(keep.begin(), keep.end());
 }
 
-u64 UniformSnapshotShared::ExcludeGpuWritten(std::vector<UniformSnapshot::Range>& ranges) const {
+u64 UniformSnapshotShared::ExcludeGpuWritten(std::vector<UniformBindingRange>& ranges) const {
     std::scoped_lock lock{mutex};
     if (written.empty()) {
         return 0;
@@ -395,6 +412,7 @@ u64 UniformSnapshotShared::ExcludeGpuWritten(std::vector<UniformSnapshot::Range>
     // Bindings are sorted by start. Reuse the surrounding GPU-written runs until a
     // binding starts in or beyond the next one. The ends need not be sorted.
     auto next = written.begin();
+    u64 dropped = 0;
     u64 previous_end = 0;
     size_t kept = 0;
     for (const Range& range : ranges) {
@@ -406,9 +424,10 @@ u64 UniformSnapshotShared::ExcludeGpuWritten(std::vector<UniformSnapshot::Range>
         }
         if (begin >= previous_end && (next == written.end() || end <= next->first)) {
             ranges[kept++] = range;
+        } else {
+            dropped += range.bindings;
         }
     }
-    const u64 dropped = ranges.size() - kept;
     ranges.resize(kept);
     return dropped;
 }

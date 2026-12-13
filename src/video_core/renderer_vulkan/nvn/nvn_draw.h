@@ -362,7 +362,31 @@ public:
     /// of its draws now instead of at the next draw.
     void DebugEndFrame();
     /// True when `op` can be recorded while a render pass is open (draw-path ops).
-    [[nodiscard]] static bool OpKeepsPass(VC::Op op) noexcept;
+    [[nodiscard]] static constexpr bool OpKeepsPass(VC::Op op) noexcept {
+        using VC::Op;
+        switch (op) {
+        case Op::End:
+        case Op::CallList:
+        case Op::FenceSync:
+        case Op::SignalEvent:
+            return true;             // record nothing on the command buffer
+        case Op::SetRenderTargets:   // ends the pass itself, when it binds other targets
+        case Op::Barrier:            // ends the pass itself, when the pass wrote through shaders
+        case Op::SetRenderCondition: // the recorder ends the pass when a predicate must be computed
+            return true;
+        case Op::Dispatch:
+        case Op::EvaluateDlss: // outside a pass: DLSS and the fallbacks record their own passes
+        case Op::ReportValue:
+        case Op::ReportCounter:
+        case Op::ResetCounter:
+            return false;
+        default:
+            break;
+        }
+        const u16 value = static_cast<u16>(op);
+        return value >= static_cast<u16>(Op::SetRenderTargets) &&
+               value <= static_cast<u16>(Op::SetProvokingVertex);
+    }
 
     /// Binds pipeline, dynamic state, descriptors, vertex buffers (and the index buffer when
     /// `index` is given) for a draw and leaves the render pass open. False = the draw must be
@@ -946,12 +970,14 @@ private:
                                                       u32 element) const;
     /// The texture behind a descriptor id of the submission's snapshot (null reference: none).
     /// The reference stays valid until a texture is destroyed.
-    [[nodiscard]] const std::shared_ptr<Texture>& TextureOfId(u32 id) const;
     struct TextureSlot {
         u32 id{~0u};
+        TextureInfo info{};
         u64 serial{};
         std::shared_ptr<Texture> texture;
     };
+    [[nodiscard]] const TextureSlot& LookupTexture(u32 id) const;
+    [[nodiscard]] const std::shared_ptr<Texture>& TextureOfId(u32 id) const;
     mutable std::array<TextureSlot, 4096> texture_slots{};
     u64 texture_slots_cleaned_epoch{0};
     [[nodiscard]] u64 SamplerSerialOfId(u32 id) const;
@@ -992,6 +1018,7 @@ private:
         u64 alias_gen{~u64{0}};
         u64 address{};
         u64 binding_size{};
+        size_t snapshot_index{UniformSnapshotView::npos};
     };
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> uniform_cache{};
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> storage_cache{};
@@ -1210,10 +1237,9 @@ private:
     u32 feedback_logged{0};
     std::vector<PassBoundState::ImageSig> scratch_image_sigs;
     std::shared_ptr<GraphicsPipeline> pipeline;
-    /// The view `texture` (on `s`) is bound with for a shader of `type`; false when the storage
-    /// cannot be bound as that type. `key` is always filled.
-    bool ViewKeyOf(Texture& texture, const Storage& s, Shader::TextureType type, bool is_image,
-                   ViewKey& key);
+    /// The texture's cached view description for this shader binding, including compatibility.
+    [[nodiscard]] const DescriptorView& ViewOf(Texture& texture, const Storage& s,
+                                                Shader::TextureType type, bool is_image);
     /// Samplers by descriptor id, valid while `DrawResources::samplers_epoch` is unchanged:
     /// `plain` is the guest's own sampler, `boosted` the one with the Anisotropic Filtering
     /// setting applied (for views ViewSupportsAnisotropy accepts); null until first asked for.
@@ -1226,9 +1252,8 @@ private:
     };
     std::array<SamplerSlot, 256> sampler_slots{};
     [[nodiscard]] VkSampler SamplerOf(u32 id, u64 serial, bool boosted);
-    /// ResolvePipeline's memo of recent requests (program serials, the draw's raw fixed state and
-    /// the pass formats): a draw whose state words are the ones of an earlier draw finds its
-    /// pipeline without canonicalizing and hashing the key again.
+    /// Recent requests keyed by program serials, fixed state and pass formats. Dynamic vertex
+    /// layouts can vary between hits. Texture queries still have to match the current draw.
     struct PipelineMemo {
         std::array<u64, GRAPHICS_STAGE_COUNT> programs{};
         GraphicsFixedState state{};

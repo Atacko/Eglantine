@@ -237,17 +237,50 @@ TEST_CASE("nvn uniform snapshot: sorted bindings can end on either side of GPU w
     shared.NoteGpuWrite(0x6000, 0x8000);
     shared.NoteGpuWrite(0xb200, 0xb210);
 
-    std::vector<UniformSnapshot::Range> ranges{
-        {0x1000, 0x2010, 0}, {0x1100, 0x2000, 1}, {0x2000, 0x2010, 2}, {0x2ff0, 0x3100, 3},
-        {0x3000, 0x9000, 4}, {0x3000, 0x6000, 5}, {0x8000, 0xb000, 6}, {0xaf00, 0xb001, 7},
-        {0xbf00, 0xc000, 8}, {0xc000, 0xd000, 9},
+    std::vector<UniformBindingRange> ranges{
+        {0x1000, 0x2010, 0}, {0x1100, 0x2000, 1}, {0x2000, 0x2010, 2},
+        {0x2ff0, 0x3100, 3}, {0x3000, 0x9000, 4}, {0x3000, 0x6000, 5},
+        {0x8000, 0xb000, 6}, {0xaf00, 0xb001, 7}, {0xbf00, 0xc000, 8},
+        {0xc000, 0xd000, 9},
     };
     CHECK(shared.ExcludeGpuWritten(ranges) == 6);
     REQUIRE(ranges.size() == 4);
-    CHECK(ranges[0].offset == 1);
-    CHECK(ranges[1].offset == 5);
-    CHECK(ranges[2].offset == 6);
-    CHECK(ranges[3].offset == 9);
+    CHECK(ranges[0].pool_begin == 1);
+    CHECK(ranges[1].pool_begin == 5);
+    CHECK(ranges[2].pool_begin == 6);
+    CHECK(ranges[3].pool_begin == 9);
+}
+
+
+TEST_CASE("nvn uniform snapshot: duplicate bindings keep distinct lengths and live counts", "[nvn]") {
+    constexpr u64 B = TrackingMemory::BASE;
+    TrackingMemory memory;
+    UniformSnapshotPools pools{{B, UniformSnapshotPool{B + 0x100000}}};
+    UniformSnapshotCpuPages cpu;
+    UniformSnapshotShared shared;
+    shared.Reset(UniformSnapshotMode::Strict);
+    UniformSnapshotScratch scratch;
+    UniformSnapshotTotals totals;
+    const auto lists = BindList({{B + 0x1000, 0x100}, {B + 0x5000, 0x100}, {B + 0x9000, 0x100},
+                                 {B + 0x5000, 0x100}, {B + 0x5000, 0x100}, {B + 0x9000, 0x100},
+                                 {B + 0x1000, 0x100}, {B + 0x1000, 0x1100}});
+    const auto capture = [&] {
+        return CaptureUniformSnapshot(lists, pools, cpu, shared, memory, 0, scratch, totals);
+    };
+    CHECK(capture() == nullptr);
+    CHECK(totals.not_cpu == 8);
+    memory.Fill(B + 0x1000, 0x100, 0x11);
+    memory.Fill(B + 0x5000, 0x100, 0x22);
+    shared.NoteGpuWrite(B + 0x5080, B + 0x5090);
+    totals = {};
+    const auto snapshot = capture();
+    REQUIRE(snapshot != nullptr);
+    REQUIRE(snapshot->ranges.size() == 1);
+    CHECK(snapshot->ranges[0].begin == B + 0x1000);
+    CHECK(snapshot->ranges[0].end == B + 0x1100);
+    CHECK(totals.bindings == 8);
+    CHECK(totals.not_cpu == 3);
+    CHECK(totals.gpu_written == 3);
 }
 
 TEST_CASE("nvn uniform snapshot: only pages the CPU wrote lately and the GPU never", "[nvn]") {

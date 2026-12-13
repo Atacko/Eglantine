@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <utility>
 
 #include <fmt/format.h>
 
@@ -592,7 +593,10 @@ VkImageView DrawResources::GetView(const Texture& texture, const ViewKey& key,
     // left without the texture for this binding (the next binding pass rebuilds the key from the
     // storage, ViewKeyOf) instead of creating the view.
     const ViewKey& key_valid = key;
-    if (texture.storage && texture.storage->host.bc_standin &&
+    if (!texture.storage) {
+        return VK_NULL_HANDLE;
+    }
+    if (texture.storage->host.bc_standin &&
         !ViewsBcStandin(key.format, texture.storage->host.format)) {
         static std::atomic<u32> skipped{0};
         if (skipped.fetch_add(1) < 16) {
@@ -604,16 +608,15 @@ VkImageView DrawResources::GetView(const Texture& texture, const ViewKey& key,
         }
         return VK_NULL_HANDLE;
     }
-    // The texture remembers its texture_views node (stable until TakeViews erases it).
-    if (texture.view_slot == nullptr || texture.view_slot_epoch != views_epoch) {
-        auto& fresh = const_cast<Texture&>(texture);
-        fresh.view_slot = &texture_views[texture.serial];
-        fresh.view_slot_epoch = views_epoch;
+    if (!texture.views) {
+        texture.views = texture.storage->views.lock();
+        if (!texture.views) {
+            texture.views = std::make_shared<TextureViews>();
+            texture.views->storage = texture.storage;
+            texture.storage->views = texture.views;
+        }
     }
-    TextureViews& views = *static_cast<TextureViews*>(texture.view_slot);
-    if (!views.storage) {
-        views.storage = texture.storage;
-    }
+    TextureViews& views = *texture.views;
     for (auto& [existing, view] : views.views) {
         if (existing == key_valid) {
             if (for_framebuffer) {
@@ -673,42 +676,31 @@ VkImageView DrawResources::GetView(const Texture& texture, const ViewKey& key,
     }
 }
 
-std::vector<vk::ImageView> DrawResources::TakeStorageViews(const Storage& storage) {
+std::vector<vk::ImageView> DrawResources::TakeStorageViews(Storage& storage) {
+    const auto shared = storage.views.lock();
+    if (!shared || shared->views.empty()) {
+        return {};
+    }
     std::vector<vk::ImageView> taken;
-    bool any_framebuffer = false;
-    for (auto& [serial, views] : texture_views) {
-        if (views.storage.get() != &storage) {
-            continue;
-        }
-        any_framebuffer |= (!views.views.empty() && views.used_in_framebuffer);
-        views.used_in_framebuffer = false;
-        for (auto& [key, view] : views.views) {
-            taken.push_back(std::move(view));
-        }
-        views.views.clear();
+    taken.reserve(shared->views.size());
+    for (auto& [key, view] : shared->views) {
+        taken.push_back(std::move(view));
     }
-    if (!taken.empty()) {
-        ++views_epoch;
-    }
-    if (any_framebuffer) {
+    shared->views.clear();
+    ++storage.view_epoch;
+    if (std::exchange(shared->used_in_framebuffer, false)) {
         ++framebuffer_views_epoch;
     }
     return taken;
 }
 
-std::shared_ptr<TextureViews> DrawResources::TakeViews(u64 serial) {
-    const auto it = texture_views.find(serial);
-    if (it == texture_views.end()) {
-        return nullptr;
-    }
-    const bool was_framebuffer = it->second.used_in_framebuffer;
-    auto result = std::make_shared<TextureViews>(std::move(it->second));
-    texture_views.erase(it);
-    ++views_epoch;
-    if (was_framebuffer) {
+std::shared_ptr<TextureViews> DrawResources::TakeViews(Texture& texture) {
+    auto views = std::move(texture.views);
+    if (views && views->used_in_framebuffer) {
         ++framebuffer_views_epoch;
     }
-    return result;
+    texture.descriptor.view = VK_NULL_HANDLE;
+    return views;
 }
 
 DrawResources::Scratch* DrawResources::FindScratch(const Storage& storage) {

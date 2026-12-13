@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -81,6 +82,7 @@ class WriteBackMerge;
 class SparseBacking;
 class SparsePagePool;
 struct DrawResources;
+struct TextureViews;
 class DrawContext;
 class PresentChain;
 
@@ -357,6 +359,10 @@ struct Storage : std::enable_shared_from_this<Storage> {
     /// Counts the images made for the storage (EnsureImage): what was derived from `image` (the
     /// bindless table's entries) is stale when it moved.
     u32 image_gen{0};
+    // The textures and their retirement records keep views alive. A weak link avoids
+    // retaining an image solely because it once had a view.
+    std::weak_ptr<TextureViews> views;
+    u64 view_epoch{1}; ///< Invalidates borrowed handles when this image is replaced.
     HostFormat host;
     VkImageType type{VK_IMAGE_TYPE_2D};
     VkExtent3D extent{};
@@ -486,6 +492,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     const u8* guest_pointer{};
     bool guest_pointer_resolved{false};
     bool cached{false}; ///< Registered in Context::Impl::storage_cache / storage_index.
+    size_t cache_slot{}; ///< Position in storage_entries while cached.
     /// The image has STORAGE usage and extended usage so that `AstcGpuDecoder` can write its
     /// levels (ASTC stand-ins only). Whether it is used is decided per upload.
     bool astc_gpu{false};
@@ -526,7 +533,7 @@ struct ViewKey {
 };
 
 /// The most recent descriptor binding for a texture. Its non-owning handle is valid only
-/// while DrawResources::views_epoch is unchanged. Attachment views are tracked separately.
+/// while Storage::view_epoch is unchanged. Attachment views are tracked separately.
 struct DescriptorView {
     const Storage* storage{};
     VkFormat storage_format{};
@@ -535,15 +542,14 @@ struct DescriptorView {
     VkImageView view{};
     u64 epoch{};
     bool compatible{};
+    bool anisotropy{};
 };
 
 struct Texture {
     u64 serial{};
     std::shared_ptr<Storage> storage; ///< Null when the image could not be created.
-    /// DrawResources::GetView: this texture's TextureViews (a texture_views node) and the
-    /// DrawResources::views_epoch it was found at. Replay thread only.
-    void* view_slot{};
-    u64 view_slot_epoch{0};
+    /// Identical views of one image are shared across texture aliases on replay.
+    mutable std::shared_ptr<TextureViews> views;
     /// Last submission seq that retained this texture (avoids hashing into `Impl::last_use`).
     u64 last_use_seq{0};
     bool live{true};
@@ -1381,6 +1387,24 @@ struct Context::Impl {
     std::vector<std::weak_ptr<Storage>> pending_standins;
     /// Storages of one pool, for overlap resolution.
     struct PoolIndex {
+        void Insert(Storage& storage);
+
+        // Any overlapping storage either starts in/after this page or crosses its lower
+        // boundary. Deletion can leave a conservative earlier start, never a dangling pointer.
+        [[nodiscard]] u64 ScanFrom(u64 begin) const {
+            const u64 earliest = begin > max_size ? begin - max_size : 0;
+            const u64 page = begin / PAGE_SIZE;
+            if (page >= MAX_PAGES) {
+                return earliest;
+            }
+            const u64 extra = page < lookback.size() ? lookback[page] : 0;
+            return (std::max)(earliest, page * PAGE_SIZE - extra);
+        }
+
+        static constexpr u64 PAGE_SIZE = 64 * 1024;
+        // Bound auxiliary storage to 1 MiB per pool even for sparse virtual addresses.
+        static constexpr u64 MAX_PAGES = 1 << 17;
+        std::vector<u64> lookback;
         std::multimap<u64, Storage*> spans; ///< begin offset -> cached storage
         u64 max_size{};
         /// Bumped at every GPU write to a storage of the pool (see Storage::pool_gen_seen).
@@ -1412,6 +1436,10 @@ struct Context::Impl {
     /// Every storage created, kept after its textures died (strong references) so that the next
     /// texture over the same bytes reuses the image. Replay thread only.
     std::map<StorageKey, std::shared_ptr<Storage>> storage_cache;
+    // The first resident_count entries have an ordinary image. Keep stable map iterators
+    // so trimming visits just this prefix and can erase candidates without another lookup.
+    std::vector<decltype(storage_cache)::iterator> storage_entries;
+    size_t resident_count{};
     u64 storage_cache_bytes{0};
     /// Exact-shape VkImage recycler for non-sparse storage images (avoids WDDM vmaCreateImage /
     /// vmaDestroyImage kernel overhead when storages churn). Replay thread only.
@@ -1449,6 +1477,8 @@ struct Context::Impl {
     u64 storage_cache_budget{0};
     u64 trim_floor_bytes{0};
     u64 trim_next_present{0};
+    // Allocation passes cannot demote live images. Keep their follow-up independent of growth.
+    u64 trim_demote_present{~u64{0}};
     u64 trim_hard_next_present{0};
     u64 census_next_present{0};
     /// EDEN_NX2_NVN_TRIM_LEGACY: only the over-budget pass at image creation, without the age and
@@ -1980,9 +2010,8 @@ struct Context::Impl {
     [[nodiscard]] bool StorageCurrent(const Storage& s, u64 seq, bool scaled_ok = false) const {
         return !s.sparse && s.image && s.contents_valid && !s.force_upload &&
                s.checked_seq == seq && s.scale_owner == nullptr &&
-               (scaled_ok || !Rescale::NativeIsStale(s.scale_state)) &&
-               s.linear_writeback_seq == 0 && s.pool_index != nullptr &&
-               s.pool_index_epoch == storage_index_epoch &&
+               (scaled_ok || !Rescale::NativeIsStale(s.scale_state)) && s.linear_writeback_seq == 0 &&
+               s.pool_index != nullptr && s.pool_index_epoch == storage_index_epoch &&
                static_cast<const PoolIndex*>(s.pool_index)->write_gen == s.pool_gen_seen;
     }
 
@@ -2084,6 +2113,11 @@ struct Context::Impl {
     /// Drops cached storages nobody uses once the cache is over budget (least recently used first)
     /// or the device over its memory budget, and idle render targets past the age limit.
     /// `at_present`: the periodic pass of a present (the cache need not have grown).
+    void CacheStorage(const StorageKey& key, const std::shared_ptr<Storage>& storage);
+    void SwapStorageSlots(size_t a, size_t b);
+    void AccountImage(Storage& storage);
+    void UnaccountImage(Storage& storage);
+    void UncacheStorage(Storage& storage);
     void TrimStorageCache(bool at_present = false, u64 retire_seq = 0);
     /// True when the GPU wrote every byte of the storage's span again after the storage's own last
     /// write, through other storages of the pool that took its contents over first (overlap

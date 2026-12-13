@@ -465,10 +465,11 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
                             (state.requested_types_mask & (1u << static_cast<u32>(*type))) == 0) {
                             continue;
                         }
-                        ViewKey key{};
-                        if (!ViewKeyOf(*texture, s, *type, false, key)) {
+                        const DescriptorView& desc = ViewOf(*texture, s, *type, false);
+                        if (!desc.compatible) {
                             continue;
                         }
+                        const ViewKey key = desc.key;
                         eligible_for_prime = true;
                         if (s.pending_unrestricted_formats || !s.FormatListAllows(key.format)) {
                             if (!pass_open) {
@@ -508,8 +509,7 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
                             (state.requested_types_mask & (1u << static_cast<u32>(*type))) == 0) {
                             continue;
                         }
-                        ViewKey key{};
-                        if (ViewKeyOf(*texture, s, *type, false, key)) {
+                        if (ViewOf(*texture, s, *type, false).compatible) {
                             eligible_for_prime = true;
                             break;
                         }

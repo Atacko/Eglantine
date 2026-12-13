@@ -1319,7 +1319,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
     // is read after the other was written, see Recorder::ResolveOverlaps).
     PoolIndex& index = storage_index[d.pool_serial];
     {
-        const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
+        const u64 scan_from = index.ScanFrom(begin);
         bool overlaps = false;
         for (auto it = index.spans.lower_bound(scan_from);
              it != index.spans.end() && it->first < end; ++it) {
@@ -1339,10 +1339,8 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
             }
         }
     }
-    index.spans.emplace(begin, storage.get());
-    index.max_size = (std::max)(index.max_size, layout.size);
-    storage->cached = true;
-    storage_cache.emplace(key, storage);
+    index.Insert(*storage);
+    CacheStorage(key, storage);
     texture->storage = std::move(storage);
     stats.textures_created.fetch_add(1, std::memory_order_relaxed);
     return texture;
@@ -1469,7 +1467,7 @@ void Context::Impl::DestroyNow(u64 serial) {
         // The image views of the draw path go with the texture, after the last submission that
         // used them completed.
         std::shared_ptr<TextureViews> views =
-            draw_resources ? draw_resources->TakeViews(serial) : nullptr;
+            draw_resources ? draw_resources->TakeViews(*texture) : nullptr;
         // Its render-target aliases (TargetAlias) were last used with it (SetRenderTargets notes
         // the texture's serial).
         std::vector<std::pair<std::shared_ptr<Texture>, std::shared_ptr<TextureViews>>> aliases;
@@ -1477,13 +1475,13 @@ void Context::Impl::DestroyNow(u64 serial) {
              alias != target_aliases.end() && std::get<0>(alias->first) == serial;
              alias = target_aliases.erase(alias)) {
             std::shared_ptr<TextureViews> alias_views =
-                draw_resources ? draw_resources->TakeViews(alias->second->serial) : nullptr;
+                draw_resources ? draw_resources->TakeViews(*alias->second) : nullptr;
             aliases.emplace_back(std::move(alias->second), std::move(alias_views));
         }
         // So are the views of its scaled twin (Resolution setting), made under a serial of their own.
         if (texture->scaled) {
             std::shared_ptr<TextureViews> twin_views =
-                draw_resources ? draw_resources->TakeViews(texture->scaled->serial) : nullptr;
+                draw_resources ? draw_resources->TakeViews(*texture->scaled) : nullptr;
             aliases.emplace_back(std::move(texture->scaled), std::move(twin_views));
         }
         retired.push_back({after, [texture = std::move(texture), views = std::move(views),

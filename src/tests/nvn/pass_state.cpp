@@ -98,6 +98,43 @@ TEST_CASE("NVN uniform lookup rechecks the live snapshot after drops and collisi
     CHECK(view.Find(0x9000, 1) == missing);
 }
 
+TEST_CASE("NVN uniform uploads are only reused for a live aligned range",
+          "[nvn][pass_state][nvn-uniform]") {
+    using Vulkan::Nvn::UniformSnapshotView;
+    VideoCommon::Nvn::UniformSnapshot snap;
+    snap.ranges = {{0x1020, 0x1300, 0}, {0x9000, 0x9200, 0x2e0}};
+    snap.bytes.resize(0x4e0);
+    UniformSnapshotView view;
+    view.Reset(&snap, 1);
+    const auto buffer = Handle<VkBuffer>(0x100);
+    const auto other = Handle<VkBuffer>(0x200);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, 256).buffer);
+    view.UploadAt(0) = {buffer, 0x420};
+    view.UploadAt(1) = {other, 0x4000};
+    const auto info = view.Uploaded(0, 0x1100, 0x200);
+    CHECK(info.buffer == buffer);
+    CHECK(info.offset == 0x500);
+    CHECK(info.range == 0x200);
+    CHECK_FALSE(view.Uploaded(0, 0x1020, 1).buffer);
+    CHECK_FALSE(view.Uploaded(0, 0x1000, 1).buffer);
+    CHECK_FALSE(view.Uploaded(0, 0x1300, 0).buffer);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, ~u64{0}).buffer);
+    CHECK_FALSE(view.Uploaded(1, 0x1100, 256).buffer);
+    CHECK_FALSE(view.Uploaded(UniformSnapshotView::npos, 0x1100, 256).buffer);
+    const u8 byte = 17;
+    REQUIRE(view.Layer(0x11ff, &byte, 1) == 1);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, 256).buffer);
+    CHECK(view.Uploaded(1, 0x9000, 256).buffer == other);
+    view.UploadAt(0) = {buffer, 0x620};
+    CHECK(view.Uploaded(0, 0x1100, 256).offset == 0x700);
+    REQUIRE(view.Drop(0x11ff, 0x1201) == 1);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, 256).buffer);
+    view.Reset(&snap, 2);
+    CHECK_FALSE(view.Uploaded(1, 0x9000, 256).buffer);
+    view.Reset(nullptr);
+    CHECK_FALSE(view.Uploaded(0, 0x1100, 256).buffer);
+}
+
 TEST_CASE("NVN dynamic values retain exact float bits and the force-record path",
           "[nvn][pass_state]") {
     using Vulkan::Nvn::ReplaceDynamicState;
@@ -880,6 +917,50 @@ TEST_CASE("NVN pass state: state ops keep the pass, the provoking vertex too",
     CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::EvaluateDlss));
 }
 
+TEST_CASE("NVN draw plan: collisions preserve separate images and merge repeated uses",
+          "[nvn][pass_state]") {
+    Vulkan::Nvn::DrawPlan plan;
+    std::array<std::shared_ptr<Vulkan::Nvn::Storage>, 96> images;
+    for (u32 i = 0; i < images.size(); ++i) {
+        images[i] = std::make_shared<Vulkan::Nvn::Storage>();
+        CHECK(plan.UseImage(images[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true) == i);
+    }
+    for (u32 i = 0; i < images.size(); ++i) {
+        CHECK(plan.UseImage(images[i], VK_IMAGE_LAYOUT_GENERAL, false, true) == i);
+        CHECK(plan.images[i].storage == images[i].get());
+        CHECK(plan.images[i].layout == VK_IMAGE_LAYOUT_GENERAL);
+        CHECK(plan.images[i].write);
+        CHECK_FALSE(plan.images[i].sample_only);
+    }
+    CHECK(plan.images.size() == images.size());
+    plan.Clear();
+    CHECK(plan.UseImage(images.back(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true) == 0);
+    REQUIRE(plan.images.size() == 1);
+    CHECK(plan.images.front().sample_only);
+}
+
+TEST_CASE("NVN draw plan: borrow only images pinned by this submission", "[nvn][pass_state]") {
+    using Vulkan::Nvn::DrawPlan;
+    using Vulkan::Nvn::Storage;
+
+    DrawPlan plan;
+    const auto pinned = std::make_shared<Storage>();
+    pinned->touched_seq = 9;
+    plan.recording_seq = 9;
+    plan.UseImage(pinned, VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(pinned.use_count() == 1);
+    auto fresh = std::make_shared<Storage>();
+    fresh->touched_seq = 8;
+    const std::weak_ptr<Storage> previous{fresh};
+    plan.UseImage(fresh, VK_IMAGE_LAYOUT_GENERAL);
+    plan.UseImage(fresh, VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(fresh.use_count() == 2);
+    fresh.reset();
+    CHECK_FALSE(previous.expired());
+    plan.Clear();
+    CHECK(previous.expired());
+}
+
 TEST_CASE("NVN draw plan: image uses merge their layouts, sample-only only when every use samples",
           "[nvn][pass_state]") {
     using Vulkan::Nvn::DrawPlan;
@@ -895,10 +976,10 @@ TEST_CASE("NVN draw plan: image uses merge their layouts, sample-only only when 
     const u32 second = plan.UseImage(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
     CHECK(plan.UseImage(written, VK_IMAGE_LAYOUT_GENERAL) == second);
     REQUIRE(plan.images.size() == 2);
-    CHECK(plan.images[0].owner == sampled);
+    CHECK(plan.images[0].storage == sampled.get());
     CHECK(plan.images[0].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     CHECK(plan.images[0].sample_only);
-    CHECK(plan.images[1].owner == written);
+    CHECK(plan.images[1].storage == written.get());
     CHECK(plan.images[1].layout == VK_IMAGE_LAYOUT_GENERAL);
     CHECK_FALSE(plan.images[1].sample_only);
 

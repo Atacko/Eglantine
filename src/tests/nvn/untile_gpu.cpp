@@ -141,6 +141,22 @@ const std::vector<Shape>& Shapes() {
 
 } // Anonymous namespace
 
+TEST_CASE("NVN staging copies unaligned inputs, whole slices and tails", "[nvn]") {
+    constexpr size_t mib = 1 << 20;
+    std::vector<u8> source(7 * mib + 41);
+    for (size_t i = 0; i < source.size(); ++i) {
+        source[i] = static_cast<u8>((i * 37) ^ (i >> 20));
+    }
+    for (const size_t size : {size_t{0}, size_t{17}, 4 * mib - 1, 4 * mib, 7 * mib + 31}) {
+        CAPTURE(size);
+        std::vector<u8> staging(size + 2, 0xCD);
+        Nvn::CopyUploadBytes(staging.data() + 1, source.data() + 3, size);
+        CHECK(staging.front() == 0xCD);
+        CHECK(staging.back() == 0xCD);
+        CHECK(std::equal(staging.begin() + 1, staging.end() - 1, source.begin() + 3));
+    }
+}
+
 TEST_CASE("NVN untile GPU: sizes and element choice follow the CPU untile", "[nvn]") {
     for (const Shape& shape : Shapes()) {
         INFO(shape.name);

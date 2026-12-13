@@ -86,6 +86,23 @@ public:
     [[nodiscard]] Upload& UploadAt(size_t index) {
         return uploads[index];
     }
+    /// The hint may come from another submission. Only reuse an upload in the current view.
+    [[nodiscard]] VkDescriptorBufferInfo Uploaded(size_t index, u64 address, u64 size) const {
+        if (index >= uploads.size() || dropped[index] || !uploads[index].buffer) {
+            return {};
+        }
+        const auto& range = RangeAt(index);
+        if (address < range.begin || address >= range.end || size == 0 ||
+            size > range.end - address) {
+            return {};
+        }
+        const auto& upload = uploads[index];
+        const u64 offset = upload.offset + (address - range.begin);
+        if (offset % 256 != 0) {
+            return {};
+        }
+        return {upload.buffer, offset, size};
+    }
     /// A GPU write of [begin, end): the ranges it overlaps read memory from now on. Returns how
     /// many were dropped.
     u32 Drop(u64 begin, u64 end);

@@ -75,32 +75,6 @@ struct AttachmentFormat {
 
 } // namespace
 
-bool DrawContext::OpKeepsPass(VC::Op op) noexcept {
-    using VC::Op;
-    switch (op) {
-    case Op::End:
-    case Op::CallList:
-    case Op::FenceSync:
-    case Op::SignalEvent:
-        return true;             // record nothing on the command buffer
-    case Op::SetRenderTargets:   // ends the pass itself, when it binds other targets
-    case Op::Barrier:            // ends the pass itself, when the pass wrote through shaders
-    case Op::SetRenderCondition: // the recorder ends the pass when a predicate must be computed
-        return true;
-    case Op::Dispatch:
-    case Op::EvaluateDlss: // outside a pass: DLSS and the fallbacks record their own passes
-    case Op::ReportValue:
-    case Op::ReportCounter:
-    case Op::ResetCounter:
-        return false;
-    default:
-        break;
-    }
-    const u16 value = static_cast<u16>(op);
-    return value >= static_cast<u16>(Op::SetRenderTargets) &&
-           value <= static_cast<u16>(Op::SetProvokingVertex);
-}
-
 DrawContext::DrawContext(Context::Impl& impl_, u32 queue_)
     : impl{impl_}, resources{*impl_.draw_resources}, queue{queue_},
       costsplit{impl_.costsplit.get()} {
@@ -2461,10 +2435,15 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     PipelineSet* memo_set = nullptr;
     size_t victim = 0;
     u64 memo_hash = 0;
+    GraphicsFixedState memo_state;
     if (!lookahead) {
-        // Draws with the same programs and pass often differ in vertex input or blend state.
-        // Index by all of the uncanonicalized inputs. The full comparison still decides reuse.
-        memo_hash = Common::CityHash64(reinterpret_cast<const char*>(&input), sizeof(input));
+        memo_state = input;
+        // Use the same device-specific key form as pipeline creation, keeping all input types
+        // until the vertex shader is known. The draw and its bindings still use the raw state.
+        MakeKeyState(memo_state, resources.Cache().VertexInput(),
+                     impl.device.MustEmulateScaledFormats());
+        memo_hash =
+            Common::CityHash64(reinterpret_cast<const char*>(&memo_state), sizeof(memo_state));
         memo_hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(programs.data()),
                                                sizeof(programs), memo_hash);
         memo_hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(&targets),
@@ -2480,7 +2459,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
             }
             PipelineMemo& memo = memo_set->entries[i];
             if (!memo.pipeline || memo.programs != programs || memo.targets != targets ||
-                std::memcmp(&memo.state, &input, sizeof(input)) != 0) {
+                std::memcmp(&memo.state, &memo_state, sizeof(memo_state)) != 0) {
                 continue;
             }
             if (!queries_ok(*memo.pipeline, memo.query_handle_gen, memo.query_sub_seq,
@@ -2600,7 +2579,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         memo_set->used[victim] = ++memo_clock;
         PipelineMemo& memo = memo_set->entries[victim];
         memo.programs = programs;
-        memo.state = input;
+        memo.state = memo_state;
         memo.targets = targets;
         memo.pipeline = result;
         memo.query_handle_gen = handle_gen;

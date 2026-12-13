@@ -48,6 +48,15 @@ enum class UniformSnapshotMode : u32 {
     CpuOnly = 2,
 };
 
+/// Scratch for one submit. Exact duplicates share the pool and page checks, but every
+/// binding still contributes to the counters when the range has to stay live.
+struct UniformBindingRange {
+    u64 begin;
+    u64 end;
+    u64 pool_begin{};
+    u64 bindings{1};
+};
+
 /// State the submit threads and the replay share: the mode, and the guest pages the GPU has
 /// written (sticky until their pool is finalized). Process-wide; the recorder resets it when it
 /// is created. Thread safe.
@@ -61,8 +70,8 @@ public:
     void NoteGpuWrite(u64 begin, u64 end);
     /// The pool [begin, end) is gone: its history goes with it.
     void Forget(u64 begin, u64 end);
-    /// Removes the ranges (sorted by begin) that touch a page with GPU history; returns how many.
-    u64 ExcludeGpuWritten(std::vector<UniformSnapshot::Range>& ranges) const;
+    /// Filters sorted ranges that touch GPU history. Returns the number of bindings removed.
+    u64 ExcludeGpuWritten(std::vector<UniformBindingRange>& ranges) const;
     [[nodiscard]] size_t Runs() const;
 
 private:
@@ -103,8 +112,8 @@ struct UniformSnapshotCpuPages {
 
 /// Reusable scratch of the capture (the submit thread's; the recorder keeps one).
 struct UniformSnapshotScratch {
-    std::vector<UniformSnapshot::Range> ranges;
-    std::vector<UniformSnapshot::Range> sort_tmp;
+    std::vector<UniformBindingRange> ranges;
+    std::vector<UniformBindingRange> sort_tmp;
     std::vector<std::pair<u64, u64>> runs;
 };
 

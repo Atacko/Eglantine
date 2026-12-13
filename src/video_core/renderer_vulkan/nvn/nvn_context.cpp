@@ -702,6 +702,8 @@ Context::Impl::~Impl() {
     bindless_layout_dirty.clear();
     draw_resources.reset();
     storage_index.clear();
+    storage_entries.clear();
+    resident_count = 0;
     storage_cache.clear();
     ClearRecycledImages();
     textures.clear();

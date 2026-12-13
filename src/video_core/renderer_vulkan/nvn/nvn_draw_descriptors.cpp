@@ -189,10 +189,27 @@ VkImageViewType DummyViewType(Shader::TextureType type) {
     }
 }
 
+bool IsTextureBuffer(const Texture& texture) {
+    const s32 target = texture.desc.view.set_target ? texture.desc.view.target : texture.desc.target;
+    return target == static_cast<s32>(TexTarget::Buffer) &&
+           texture.host.format != VK_FORMAT_UNDEFINED;
+}
+
+/// What the shader translation needs to know about the texture behind a handle.
+TextureInfo InfoOfTexture(const Texture& texture) {
+    const s32 target = texture.desc.view.set_target ? texture.desc.view.target : texture.desc.target;
+    TextureInfo info;
+    info.type = TypeOfTarget(target);
+    info.format = ShaderFormatOf(texture.host.pixel_format);
+    info.is_integer = VideoCore::Surface::IsPixelFormatInteger(texture.host.pixel_format);
+    return info;
+}
+
+/// Longest uniform buffer range a frozen oracle keeps (the NVN limit is 64 KiB).
 } // namespace
 
-const std::shared_ptr<Texture>& DrawContext::TextureOfId(u32 id) const {
-    static const std::shared_ptr<Texture> none;
+const DrawContext::TextureSlot& DrawContext::LookupTexture(u32 id) const {
+    static const TextureSlot none;
     if (!submission || id == 0 || id >= submission->texture_pool_snapshot.size()) {
         return none;
     }
@@ -202,14 +219,22 @@ const std::shared_ptr<Texture>& DrawContext::TextureOfId(u32 id) const {
     }
     TextureSlot& slot = texture_slots[id % texture_slots.size()];
     if (slot.id == id && slot.serial == serial && slot.texture && slot.texture->live) {
-        return slot.texture;
+        return slot;
     }
     const auto it = impl.textures.find(serial);
     if (it == impl.textures.end()) {
         return none;
     }
-    slot = {id, serial, it->second};
-    return slot.texture;
+    // A texture's target and shader format belong to its view, even when its storage is
+    // shared or rehydrated. Refresh them with the same snapshot and liveness checks as the view.
+    const Texture& texture = *it->second;
+    const bool valid = texture.storage || IsTextureBuffer(texture);
+    slot = {id, valid ? InfoOfTexture(texture) : TextureInfo{}, serial, it->second};
+    return slot;
+}
+
+const std::shared_ptr<Texture>& DrawContext::TextureOfId(u32 id) const {
+    return LookupTexture(id).texture;
 }
 
 u64 DrawContext::SamplerSerialOfId(u32 id) const {
@@ -373,23 +398,6 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
 namespace {
 
 /// A texture buffer: a view of a pool range with no image (and so no storage).
-bool IsTextureBuffer(const Texture& texture) {
-    const s32 target = texture.desc.view.set_target ? texture.desc.view.target : texture.desc.target;
-    return target == static_cast<s32>(TexTarget::Buffer) &&
-           texture.host.format != VK_FORMAT_UNDEFINED;
-}
-
-/// What the shader translation needs to know about the texture behind a handle.
-TextureInfo InfoOfTexture(const Texture& texture) {
-    const s32 target = texture.desc.view.set_target ? texture.desc.view.target : texture.desc.target;
-    TextureInfo info;
-    info.type = TypeOfTarget(target);
-    info.format = ShaderFormatOf(texture.host.pixel_format);
-    info.is_integer = VideoCore::Surface::IsPixelFormatInteger(texture.host.pixel_format);
-    return info;
-}
-
-/// Longest uniform buffer range a frozen oracle keeps (the NVN limit is 64 KiB).
 constexpr u64 FROZEN_UNIFORM_BYTES = 65536;
 constexpr u64 FROZEN_CHUNK = 4096;
 
@@ -525,9 +533,9 @@ std::unique_ptr<TextureOracle> DrawContext::FreezeOracle(
         if (id == 0 || frozen->textures.contains(id)) {
             return;
         }
-        const std::shared_ptr<Texture> texture = TextureOfId(id);
-        if (texture && (texture->storage || IsTextureBuffer(*texture))) {
-            frozen->textures.emplace(id, InfoOfTexture(*texture));
+        const TextureSlot& slot = LookupTexture(id);
+        if (slot.texture && (slot.texture->storage || IsTextureBuffer(*slot.texture))) {
+            frozen->textures.emplace(id, slot.info);
         }
     };
     for (u32 stage = 0; stage < BIND_STAGES; ++stage) {
@@ -643,11 +651,7 @@ TextureInfo DrawContext::QueryTexture(u32 stage, const VC::NvnHandleRecord& reco
     if (!word) {
         return {};
     }
-    const std::shared_ptr<Texture>& texture = TextureOfId(VC::TextureIdOf(*word));
-    if (!texture || (!texture->storage && !IsTextureBuffer(*texture))) {
-        return {};
-    }
-    return InfoOfTexture(*texture);
+    return LookupTexture(VC::TextureIdOf(*word)).info;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -775,19 +779,18 @@ void DrawContext::LogUnboundStorage(bool graphics, const PipelineBase& pipe,
              compute.storage_count, compute.storage_offset);
 }
 
-bool DrawContext::ViewKeyOf(Texture& texture, const Storage& s, Shader::TextureType type,
-                            bool is_image, ViewKey& key) {
+const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
+                                           Shader::TextureType type, bool is_image) {
     // Everything below is a function of the texture object, its storage and the binding kind,
     // none of which changes while the texture lives: remember the answer.
     const u32 kind = static_cast<u32>(type) << 1 | (is_image ? 1u : 0u);
     DescriptorView& slot = texture.descriptor;
     // A smart BC stand-in's storage can change format (Recorder::RefitStandin): it is in the key.
     if (slot.storage == &s && slot.kind == kind && slot.storage_format == s.host.format) {
-        key = slot.key;
-        return slot.compatible;
+        return slot;
     }
     const u32 level_base = texture.desc.view.set_levels ? texture.desc.view.base_level : 0;
-    key = ViewKey{};
+    ViewKey key{};
     // A BC stand-in is viewed in its storage's BC format (each storage chooses its own), with the
     // texture object's sRGB-ness.
     key.format = s.host.bc_standin ? StandinViewFormat(texture.host, s.host) : texture.host.format;
@@ -892,8 +895,9 @@ bool DrawContext::ViewKeyOf(Texture& texture, const Storage& s, Shader::TextureT
     slot.storage_format = s.host.format;
     slot.kind = kind;
     slot.compatible = compatible;
+    slot.anisotropy = compatible && ViewSupportsAnisotropy(key.format, key.type, key.levels);
     slot.key = key;
-    return compatible;
+    return slot;
 }
 
 std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool graphics,
@@ -922,6 +926,7 @@ std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool gr
 
 bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics) {
     plan.graphics = graphics;
+    plan.recording_seq = host->HostFlight().seq;
     if (graphics) {
         compute_groups = {};
         compute_thread_group = {};
@@ -1091,6 +1096,15 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 size = ref.range;
                 resolved = true;
                 impl.NoteUse(*ref.pool, current_seq);
+                if (uniform && !write && inline_updates.empty() && ref.offset % 256 == 0 &&
+                    cs_mode == CostSplit::Mode::Count) {
+                    const auto info =
+                        usnap.Uploaded(slot_cache->snapshot_index, binding.address, size);
+                    if (info.buffer) {
+                        ++counters.uniform_snapshot_binds;
+                        return info;
+                    }
+                }
             }
         }
         if (!resolved) {
@@ -1238,6 +1252,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         }
         if (snapshot_range != UniformSnapshotView::npos) {
             if (const auto info = SnapshotUniform(snapshot_range, binding.address, size)) {
+                if (slot_cache) {
+                    slot_cache->snapshot_index = snapshot_range;
+                }
                 return *info;
             }
         }
@@ -1509,11 +1526,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 bool view_anisotropy = false;
                 if (texture && texture->storage && !texture->storage->image_failed) {
                     Storage& s = *texture->storage;
-                    ViewKey key{};
-                    const bool compatible = ViewKeyOf(*texture, s, binding.type, is_image, key);
-                    view_anisotropy =
-                        compatible && ViewSupportsAnisotropy(key.format, key.type, key.levels);
-                    if (compatible) {
+                    const DescriptorView& desc = ViewOf(*texture, s, binding.type, is_image);
+                    const ViewKey& key = desc.key;
+                    view_anisotropy = desc.anisotropy;
+                    if (desc.compatible) {
                         const bool depth = s.host.depth || s.host.stencil;
                         // The scratch copy of a depth target has no attachment usage: it is
                         // sampled in SHADER_READ_ONLY (DEPTH_STENCIL_READ_ONLY needs the usage).
@@ -1705,21 +1721,22 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                                              made->texture, 0, 1, 0, 1,
                                                              row ? 0u : faces, row});
                                 }
-                                key.type = row     ? VK_IMAGE_VIEW_TYPE_1D
+                                ViewKey typed_key = key;
+                                typed_key.type = row     ? VK_IMAGE_VIEW_TYPE_1D
                                            : !cube ? VK_IMAGE_VIEW_TYPE_3D
                                            : binding.type == Shader::TextureType::ColorCube
                                                ? VK_IMAGE_VIEW_TYPE_CUBE
                                                : VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
-                                key.base_level = 0;
-                                key.levels = 1;
-                                key.base_layer = 0;
-                                key.layers = faces;
+                                typed_key.base_level = 0;
+                                typed_key.levels = 1;
+                                typed_key.base_layer = 0;
+                                typed_key.layers = faces;
                                 const VkImageLayout typed_layout =
                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                                 const u32 use_index = plan.UseImage(made->storage, typed_layout);
                                 info.imageLayout = typed_layout;
                                 plan.bindings.push_back({static_cast<u32>(scratch_images.size()),
-                                                         use_index, made->texture.get(), key,
+                                                         use_index, made->texture.get(), typed_key,
                                                          DummyViewType(binding.type), is_image,
                                                          true});
                                 bound = true;
@@ -2152,11 +2169,11 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             u64 t_serial = 0, t_lo = 0, t_hi = 0;
             storage_range(*target.texture->storage, t_serial, t_lo, t_hi);
             for (const DrawPlan::ImageUse& use : plan.images) {
-                if (!use.owner) {
+                if (!use.storage) {
                     continue;
                 }
                 u64 u_serial = 0, u_lo = 0, u_hi = 0;
-                storage_range(*use.owner, u_serial, u_lo, u_hi);
+                storage_range(*use.storage, u_serial, u_lo, u_hi);
                 if (u_serial == t_serial && u_lo < t_hi && t_lo < u_hi) {
                     return true;
                 }
@@ -2200,7 +2217,7 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
     // its contents record commands" answered BEFORE the pass is begun or continued.
     const u64 seq = host->HostFlight().seq;
     for (DrawPlan::ImageUse& use : plan.images) {
-        Storage& s = *use.owner;
+        Storage& s = *use.storage;
         // Repeated sampled descriptors in this submission already have an image and
         // need no barriers while the storage is current and the view is permitted.
         if (use.sample_only && !use.is_storage_image && s.current_layout == use.layout &&
@@ -2242,7 +2259,7 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             IsFlipTargetLayout(s.current_layout) &&
             (use.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
              use.layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)) {
-            NoteFlipTarget(use.owner, use.layout);
+            NoteFlipTarget(s.shared_from_this(), use.layout);
         }
         if (!use.skip && (use.needs_contents || s.current_layout != use.layout ||
                           use.needs_upgrade_storage || use.needs_upgrade_formats)) {
@@ -2334,8 +2351,10 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             if (use.skip) {
                 continue;
             }
-            Storage& s = *use.owner;
-            host->HostNoteTouched(use.owner);
+            Storage& s = *use.storage;
+            if (s.touched_seq != seq) {
+                host->HostNoteTouched(s.shared_from_this());
+            }
             if (use.needs_upgrade_storage || use.needs_upgrade_formats) {
                 if (!host->HostUpgradeImageCaps(s, use.needs_upgrade_storage,
                                                 use.needs_upgrade_formats)) {
@@ -2408,8 +2427,8 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         }
     } else {
         for (const DrawPlan::ImageUse& use : plan.images) {
-            if (!use.skip && use.owner->touched_seq != seq) {
-                host->HostNoteTouched(use.owner);
+            if (!use.skip && use.storage->touched_seq != seq) {
+                host->HostNoteTouched(use.storage->shared_from_this());
             }
         }
         if (shadow.any) {
@@ -2447,7 +2466,7 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         // the image needed no transition, so aliases see the latest contents.
         for (const DrawPlan::ImageUse& use : plan.images) {
             if (use.write && !use.skip) {
-                host->HostNoteImageWrite(*use.owner);
+                host->HostNoteImageWrite(*use.storage);
             }
         }
     }
@@ -2483,9 +2502,9 @@ void DrawContext::FinishImages(DrawPlan& plan) {
             auto& cached = binding.texture->descriptor;
             if (cached.storage == &storage && cached.storage_format == storage.host.format &&
                 cached.key == key) {
-                if (!cached.view || cached.epoch != resources.views_epoch) {
+                if (!cached.view || cached.epoch != storage.view_epoch) {
                     cached.view = resources.GetView(*binding.texture, key);
-                    cached.epoch = resources.views_epoch;
+                    cached.epoch = storage.view_epoch;
                 }
                 view = cached.view;
             } else {

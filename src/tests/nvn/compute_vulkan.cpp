@@ -3985,11 +3985,11 @@ struct VertexMirrorRig {
         memory.CpuWrite(VERTEX_POOL_VA + offset, &bits, sizeof(bits));
     }
     /// Binds the vertex pool's first page as stream 0 (R32F, stride 4).
-    static void BindVertices(std::vector<u64>& list) {
-        const u32 attribute = NVN_FORMAT_R32F;
+    static void BindVertices(std::vector<u64>& list, u32 offset = 0, u32 stride = 4) {
+        const u32 attribute = NVN_FORMAT_R32F | (offset << 8);
         Push(list, VC::Op::BindVertexAttribs, VC::BindVertexAttribsPayload{.first = 0, .count = 1},
              {reinterpret_cast<const u8*>(&attribute), sizeof(attribute)});
-        const VC::VertexStreamState stream{.stride = 4, .divisor = 0};
+        const VC::VertexStreamState stream{.stride = stride, .divisor = 0};
         Push(list, VC::Op::BindVertexStreams, VC::BindVertexStreamsPayload{.first = 0, .count = 1},
              {reinterpret_cast<const u8*>(&stream), sizeof(stream)});
         BindVertexBuffer(list, 0);
@@ -4125,6 +4125,29 @@ struct VertexMirrorRig {
 };
 
 } // namespace
+
+TEST_CASE("NVN draw: pipeline reuse preserves changed vertex offsets", "[nvn][compute]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, false, false);
+    for (u32 i = 0; i < 3; ++i) {
+        rig.SetVertex(2 * i, F32_ONE_64TH);
+        rig.SetVertex(2 * i + 1, i == 0 ? F32_ONE_64TH : F32_FIVE);
+    }
+
+    // Both columns have the same attribute type. Only the first point of column two is visible.
+    const auto draw_column = [&](u32 offset) {
+        return rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, [&](std::vector<u64>& list) {
+            VertexMirrorRig::BindVertices(list, offset, 8);
+        });
+    };
+    REQUIRE(draw_column(0) == 3);
+    REQUIRE(draw_column(4) == 1);
+    REQUIRE(draw_column(0) == 3);
+    REQUIRE(rig.context.Stats().ops_failed == 0);
+}
 
 TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that sees guest writes",
           "[nvn][compute][mirror]") {

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -17,7 +18,7 @@ namespace Vulkan::Nvn {
 /// the images exist and are in layout).
 struct DrawPlan {
     struct ImageUse {
-        std::shared_ptr<Storage> owner;
+        Storage* storage;
         VkImageLayout layout;
         /// Set by PrepareOutsidePass: loading the contents records commands.
         bool needs_contents{false};
@@ -98,7 +99,12 @@ struct DrawPlan {
         u64 dst_offset;
         u64 size;
     };
+    // The recorder already holds touched storages for the lifetime of the submission.
+    // Retain first uses here too, including bindless entries resolved from weak pointers.
+    u64 recording_seq{};
+    std::vector<std::shared_ptr<Storage>> retained;
     std::vector<ImageUse> images;
+    u64 image_mask{};
     std::vector<RangeUse> ranges;
     std::vector<ImageBinding> bindings;
     std::vector<FeedbackCopy> feedback;
@@ -130,7 +136,10 @@ struct DrawPlan {
 
     /// Empties the plan, keeping its capacity (one plan serves every draw of a context).
     void Clear() {
+        recording_seq = 0;
+        retained.clear();
         images.clear();
+        image_mask = 0;
         ranges.clear();
         bindings.clear();
         feedback.clear();
@@ -150,31 +159,40 @@ struct DrawPlan {
                   bool is_storage_img = false, VkFormat view_fmt = VK_FORMAT_UNDEFINED,
                   bool layout_only = false, bool from_bindless_prime = false) {
         image_writes |= write;
-        for (u32 i = 0; i < images.size(); ++i) {
-            ImageUse& use = images[i];
-            if (use.owner == storage) {
-                if (use.layout != layout) {
-                    use.layout = VK_IMAGE_LAYOUT_GENERAL;
-                }
-                use.sample_only = use.sample_only && sample_only;
-                use.write |= write;
-                use.write_only = use.write_only && write_only_image;
-                use.is_storage_image |= is_storage_img;
-                use.layout_only &= layout_only;
-                use.from_bindless_prime &= from_bindless_prime;
-                if (view_fmt != VK_FORMAT_UNDEFINED) {
-                    if (use.view_format == VK_FORMAT_UNDEFINED) {
-                        use.view_format = view_fmt;
-                    } else if (view_fmt != use.view_format &&
-                               !storage->FormatListAllows(view_fmt)) {
-                        use.view_format_needs_unrestricted = true;
+        // Most images appear only once in a draw. Rule out an existing use with one bit.
+        // Collisions still compare the full pointer and merge the same way as repeated views.
+        const u64 bit = u64{1} << ((reinterpret_cast<uintptr_t>(storage.get()) >> 6) & 63);
+        if (image_mask & bit) {
+            for (u32 i = 0; i < images.size(); ++i) {
+                ImageUse& use = images[i];
+                if (use.storage == storage.get()) {
+                    if (use.layout != layout) {
+                        use.layout = VK_IMAGE_LAYOUT_GENERAL;
                     }
+                    use.sample_only = use.sample_only && sample_only;
+                    use.write |= write;
+                    use.write_only = use.write_only && write_only_image;
+                    use.is_storage_image |= is_storage_img;
+                    use.layout_only &= layout_only;
+                    use.from_bindless_prime &= from_bindless_prime;
+                    if (view_fmt != VK_FORMAT_UNDEFINED) {
+                        if (use.view_format == VK_FORMAT_UNDEFINED) {
+                            use.view_format = view_fmt;
+                        } else if (view_fmt != use.view_format &&
+                                   !storage->FormatListAllows(view_fmt)) {
+                            use.view_format_needs_unrestricted = true;
+                        }
+                    }
+                    return i;
                 }
-                return i;
             }
         }
+        image_mask |= bit;
+        if (!recording_seq || storage->touched_seq != recording_seq) {
+            retained.push_back(storage);
+        }
         images.push_back({
-            .owner = storage,
+            .storage = storage.get(),
             .layout = layout,
             .sample_only = sample_only,
             .write = write,

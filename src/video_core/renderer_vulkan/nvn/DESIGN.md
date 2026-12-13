@@ -670,7 +670,10 @@ tiny copies, surrounding texels, high array layers, untouched coarse levels and 
 mips; these do not establish that every reported gameplay artifact is fixed.
 
 Every `Storage` (one VkImage per pool, offset and shape) stays in `storage_cache` after its textures
-died, so the game's transient render targets reuse their image. `TrimStorageCache` keeps the
+died, so the game's transient render targets reuse their image. A dense index of cache entries
+keeps non-sparse images at the front. Image creation, replacement, demotion and pool teardown
+update that prefix together with the byte count. Trimming walks only this prefix, skipping lazy
+storages and sparse tile backings. `TrimStorageCache` keeps the
 cache under `ContextOptions::storage_cache_budget_bytes` (6 GiB): a pass runs when the cache is over
 the budget and has grown by 1/32 of it since the last pass or 30 presents went by, and drops
 storages only the cache holds, oldest first, until the cache is at 90% of the budget. First the
@@ -2432,14 +2435,17 @@ each cache exact:
 - **Texture of descriptor id** (`DrawContext::TextureOfId`): direct-mapped slots keyed by (id,
   serial) holding the `textures` node; `Impl::texture_epoch` is bumped when a texture is erased.
   The draw plan holds raw `Texture*` for its image bindings (the textures outlive the draw).
-- **Views** (`DrawResources::GetView`): the texture remembers its `texture_views` node
-  (`views_epoch`, bumped by `TakeViews`).
+- **Views** (`DrawResources::GetView`) are shared by textures over the same image when the
+  format, swizzle, type and subresource range match. Each texture keeps its own reference through
+  GPU retirement. Replacing the image detaches its views once and invalidates cached descriptor
+  handles on all aliases through the storage's view epoch.
 - **`NoteUse`**: 256 recent (serial, seq) pairs in front of the `last_use` map.
 - **`StorageNeedsCommands`**: the storage remembers its `storage_index` node
   (`storage_index_epoch`, bumped when a pool's index is evicted).
-- **Pipeline lookup** (`ResolvePipeline`): 8 recent (program serials, raw fixed state, pass formats)
-  -> pipeline entries; a draw whose state words were set again to the values of an earlier draw
-  skips `MakeKeyState`, the key hash and the cache map (texture-type queries are still checked).
+- **Pipeline lookup** (`ResolvePipeline`) keeps four recent entries per set, 2048 in total.
+  The key combines program serials, pass formats and the fixed state after device-dependent
+  normalization. Dynamic vertex bindings still come from the draw. Hits skip program lookup
+  and construction of the full cache key, and still validate the pipeline's texture queries.
 - **Constant banks** (`BuildDescriptors`): the graphics driver (c0) and handle (c2) banks are built
   once per submission and per change of what they hold (storage buffer table of the stage, push
   constants, handle tables, raw global table), tracked by `bank_clock` generations that

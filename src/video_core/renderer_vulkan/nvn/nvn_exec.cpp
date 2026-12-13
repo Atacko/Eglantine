@@ -2509,9 +2509,7 @@ bool Recorder::UpgradeImageCaps(Storage& s, bool need_storage, bool need_unrestr
         impl.draw_resources ? impl.draw_resources->TakeStorageViews(s)
                             : std::vector<vk::ImageView>{});
     s.image = vk::Image{};
-    if (s.cached) {
-        impl.storage_cache_bytes -= (std::min)(impl.storage_cache_bytes, s.vram_bytes);
-    }
+    impl.UnaccountImage(s);
     apply_flags();
     s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     impl.NoteBindlessLayoutDirty(s);
@@ -3420,7 +3418,7 @@ bool Recorder::UploadAstcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool, c
         }
         try {
             const StagingRange staging = AllocStaging(size, decoder->OffsetAlignment());
-            std::memcpy(staging.pointer, data, static_cast<size_t>(size));
+            CopyUploadBytes(staging.pointer, data, static_cast<size_t>(size));
             input = staging.buffer;
             input_offset = staging.offset;
         } catch (const vk::Exception& exception) {
@@ -3511,7 +3509,7 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     if (stage_whole) {
         try {
             const StagingRange staging = AllocStaging(size, align);
-            std::memcpy(staging.pointer, data, static_cast<size_t>(size));
+            CopyUploadBytes(staging.pointer, data, static_cast<size_t>(size));
             input = staging.buffer;
             input_offset = staging.offset;
         } catch (const vk::Exception& exception) {
@@ -3545,8 +3543,8 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
             }
             try {
                 const StagingRange staging = AllocStaging(chunk_bytes[idx], align);
-                std::memcpy(staging.pointer, data + chunk_levels[idx].offset,
-                            static_cast<size_t>(chunk_bytes[idx]));
+                CopyUploadBytes(staging.pointer, data + chunk_levels[idx].offset,
+                                static_cast<size_t>(chunk_bytes[idx]));
                 AstcGpuDecoder::Level local_part = chunk_levels[idx];
                 local_part.offset = 0;
                 decoder->RecordWithView(Cmd(), staging.buffer, staging.offset, chunk_bytes[idx],
@@ -3649,9 +3647,7 @@ bool Recorder::Restandin(Storage& s, AstcStandin standin, bool deferred) {
                                     *old_image = vk::Image{};
                                 }});
         s.image = vk::Image{};
-        if (s.cached) {
-            impl.storage_cache_bytes -= (std::min)(impl.storage_cache_bytes, s.vram_bytes);
-        }
+        impl.UnaccountImage(s);
     }
     impl.SetStandin(s, standin);
     s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -4668,7 +4664,7 @@ void Recorder::ResolveOverlaps(Storage& s) {
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
     std::vector<Storage*> sources;
-    const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
+    const u64 scan_from = index.ScanFrom(begin);
     for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
          ++it) {
         Storage* const other = it->second;
@@ -7169,11 +7165,14 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         // The time other streams ran is not this piece's recording time.
         piece_start = std::chrono::steady_clock::now();
     }
+    current_list = list;
+    const auto& debug = Debug::Get();
+    const bool log_ops = debug.op_log && Debug::FrameSelected(impl.presents_recorded + 1);
+    const u64 watch = debug.watch_address;
     size_t index = start;
     while (index < list.size()) {
         if (++ops_since_check >= 32) {
             ops_since_check = 0;
-            current_list = list;
             next_record = index;
             MaybeSubmitEarly();
         }
@@ -7200,8 +7199,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
             }
             return true;
         };
-        if (Debug::Get().op_log && Debug::FrameSelected(impl.presents_recorded + 1) &&
-            !(resuming && index == start)) {
+        if (log_ops && !(resuming && index == start)) {
             LogOp(op, payload, payload_size);
         }
         // Draw-path ops run inside the pass the draw context keeps open; everything else is
@@ -7227,7 +7225,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
                 break;
             }
         }
-        if (Debug::Get().watch_address == 3) {
+        if (watch == 3) {
             // The GPU view of the peeked range, after the peeked dispatch and before what follows.
             if (const u64 peek = draw.TakePeekAddress(); peek != 0) {
                 WatchSnapshot(fmt::format("f{} peek {:#x} after op #{}", impl.presents_recorded + 1,
@@ -7236,13 +7234,12 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
                 if (const u64 chase = std::exchange(draw.peek_chase_address, 0); chase != 0) {
                     WatchSnapshot(fmt::format("f{} chase {:#x} after op #{}",
                                               impl.presents_recorded + 1, chase, op_log_count),
-                                  chase, Debug::Get().chase_words * 4);
+                                  chase, debug.chase_words * 4);
                 }
             }
-        } else if (Debug::Get().watch_address == 4) {
+        } else if (watch == 4) {
             // The GPU view of each indirect dispatch's arguments, right before it.
-            if (op == VC::Op::Dispatch && payload_size >= sizeof(VC::DispatchPayload) &&
-                Debug::Get().op_log && Debug::FrameSelected(impl.presents_recorded + 1)) {
+            if (log_ops && op == VC::Op::Dispatch && payload_size >= sizeof(VC::DispatchPayload)) {
                 const auto* p = static_cast<const VC::DispatchPayload*>(payload);
                 if (p->indirect != 0) {
                     WatchSnapshot(fmt::format("f{} disp {:#x} op #{}", impl.presents_recorded + 1,
@@ -7250,14 +7247,12 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
                                   p->indirect);
                 }
             }
-        } else if (Debug::Get().watch_address != 0 && Debug::Get().op_log &&
-                   Debug::FrameSelected(impl.presents_recorded + 1) &&
+        } else if (watch != 0 && log_ops &&
                    (op == VC::Op::Dispatch || op == VC::Op::Barrier ||
                     op == VC::Op::SetRenderTargets)) {
             WatchSnapshot(
                 fmt::format("f{} before op #{}", impl.presents_recorded + 1, op_log_count));
         }
-        current_list = list;
         next_record = index + words;
         if (static_cast<u16>(op) >= static_cast<u16>(VC::Op::SetRenderTargets) &&
             draw.Handle(header)) {

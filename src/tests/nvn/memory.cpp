@@ -71,6 +71,48 @@ constexpr u32 POOL_CPU_CACHED = 4;
 constexpr u32 POOL_VIRTUAL = 0x200;
 constexpr u32 POOL_CPU_NO_ACCESS = 1;
 
+TEST_CASE("NVN storage overlap search preserves crossing spans and bounds sparse offsets",
+          "[nvn][nvn-storage-pressure]") {
+    using Index = Nvn::Context::Impl::PoolIndex;
+    constexpr u64 PAGE = Index::PAGE_SIZE;
+    constexpr u64 LIMIT = PAGE * Index::MAX_PAGES;
+    Index index;
+    std::array<Nvn::Storage, 8> storage;
+    size_t count = 0;
+    const auto add = [&](u64 begin, u64 size) {
+        auto& s = storage[count++];
+        s.pool_offset = begin;
+        s.layout.size = size;
+        index.Insert(s);
+    };
+    add(7, 3 * PAGE - 7);
+    add(PAGE - 4, 5);
+    add(PAGE - 4, PAGE + 5);
+    add(3 * PAGE, 2);
+    CHECK(index.ScanFrom(PAGE) <= 7);
+    CHECK(index.ScanFrom(3 * PAGE) == 3 * PAGE);
+    CHECK(index.ScanFrom(12 * PAGE + 1) >= 12 * PAGE);
+
+    add(5 * PAGE + 1, 7 * PAGE);
+    add(6 * PAGE, PAGE);
+    add(LIMIT - PAGE / 2, 3 * PAGE);
+    add(4 * LIMIT + 3, 5 * PAGE);
+    const auto check_all = [&] {
+        for (const auto& [offset, s] : index.spans) {
+            const u64 last = offset + s->layout.size - 1;
+            for (u64 begin : {offset, last, offset + (last - offset) / 2}) {
+                CHECK(index.ScanFrom(begin) <= offset);
+            }
+        }
+    };
+    check_all();
+    index.spans.erase(7);
+    check_all();
+    CHECK(index.ScanFrom(PAGE) <= PAGE - 4);
+    CHECK(index.ScanFrom(LIMIT) <= LIMIT - PAGE / 2);
+    CHECK(index.lookback.size() <= Index::MAX_PAGES);
+}
+
 TEST_CASE("NVN storage trim separates allocator slack from hard device pressure",
           "[nvn][nvn-storage-pressure]") {
     using Nvn::MeasureStoragePressure;
@@ -392,6 +434,26 @@ void Run(Nvn::Context& context, u64& seq, std::vector<u64> list) {
 
 // ---------------------------------------------------------------------------------------------
 // CPU only
+
+TEST_CASE("NVN staging copies fragmented guest pages and rejects a missing slice", "[nvn]") {
+    constexpr u64 VA = 0x1000'0041;
+    constexpr size_t SIZE = (5 << 20) + 37;
+    FakeMemory memory;
+    u8* const bytes = memory.Add(VA, SIZE);
+    for (size_t i = 0; i < SIZE; ++i) {
+        bytes[i] = static_cast<u8>(i * 13 + (i >> 20));
+    }
+    std::vector<u8> result(SIZE + 2, 0xA5);
+    REQUIRE(Nvn::ReadUploadBytes(memory, VA, result.data() + 1, SIZE));
+    CHECK(std::memcmp(bytes, result.data() + 1, SIZE) == 0);
+    CHECK(result.front() == 0xA5);
+    CHECK(result.back() == 0xA5);
+    CHECK_FALSE(Nvn::ReadUploadBytes(memory, VA + 1, result.data(), SIZE));
+    FakeMemory gap;
+    gap.Add(VA, 2 << 20);
+    gap.Add(VA + (3 << 20), SIZE - (3 << 20));
+    CHECK_FALSE(Nvn::ReadUploadBytes(gap, VA, result.data(), SIZE));
+}
 
 TEST_CASE("MKW batched texture signatures keep every sampled line", "[nvn][mkw]") {
     const bool batch = GENERATE(false, true);
@@ -2970,6 +3032,252 @@ TEST_CASE("MKW buffer lookup cache follows pool replacement and virtual remaps",
     REQUIRE_FALSE(impl->ResolveBuffer(0x50040, 64, pool, offset));
     REQUIRE_FALSE(impl->ResolveBuffer(0x3fff0, 32, pool, offset));
     resolve(0x3fff0, 16, 2, 0xfff0);
+}
+
+TEST_CASE("NVN storage trim drops exactly the destroyed pool's range", "[nvn][nvn-views]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Impl = Nvn::Context::Impl;
+    Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {.background_backing = false});
+    const auto add = [&](u64 serial, u64 offset) {
+        auto storage = std::make_shared<Nvn::Storage>();
+        storage->pool_serial = serial;
+        storage->pool_offset = offset;
+        Impl::StorageKey key{};
+        key.pool_serial = serial;
+        key.offset = offset;
+        key.size = 4096;
+        impl.CacheStorage(key, storage);
+        impl.storage_index[serial].spans.emplace(offset, storage.get());
+        return storage;
+    };
+    const auto before = add(1, 4096);
+    const auto first = add(2, 0);
+    const auto last = add(2, 8192);
+    const auto after = add(3, 0);
+    // Mix lazy and resident entries, including a promotion across pool boundaries.
+    for (auto* storage : {first.get(), after.get()}) {
+        storage->host.format = VK_FORMAT_R8G8B8A8_UNORM;
+        storage->extent = {4, 4, 1};
+        storage->usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+        storage->vram_bytes = 64;
+        REQUIRE(impl.EnsureImage(*storage));
+    }
+    REQUIRE(impl.resident_count == 2);
+    impl.EvictPoolStorages(2);
+    REQUIRE(impl.storage_entries.size() == 2);
+    REQUIRE(impl.resident_count == 1);
+    CHECK(impl.storage_cache_bytes == 64);
+    CHECK(impl.storage_entries.front()->second == after);
+    CHECK(impl.storage_entries.back()->second == before);
+    CHECK(after->cache_slot == 0);
+    CHECK(before->cache_slot == 1);
+    CHECK(impl.storage_cache.size() == 2);
+    CHECK(impl.storage_index.size() == 2);
+    CHECK_FALSE(impl.storage_index.contains(2));
+    CHECK(before->cached);
+    CHECK_FALSE(first->cached);
+    CHECK_FALSE(last->cached);
+    CHECK(after->cached);
+    impl.EvictPoolStorages(2);
+    CHECK(impl.stats.storages_evicted.load() == 2);
+    impl.EvictPoolStorages(3);
+    impl.EvictPoolStorages(1);
+    CHECK(impl.storage_cache.empty());
+    CHECK(impl.storage_entries.empty());
+    CHECK(impl.resident_count == 0);
+    CHECK(impl.storage_cache_bytes == 0);
+    CHECK(impl.storage_index.empty());
+}
+
+TEST_CASE("NVN image views share exact keys until the image or last texture retires", "[nvn][nvn-views]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    auto& resources = *impl.draw_resources;
+    constexpr Nvn::ViewKey key{
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .type = VK_IMAGE_VIEW_TYPE_2D,
+        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+        .levels = 1,
+        .layers = 1,
+    };
+    Nvn::Texture primary{.serial = 1, .storage = std::make_shared<Nvn::Storage>()};
+    Nvn::Texture alias{.serial = 2, .storage = primary.storage};
+    Nvn::Texture other{.serial = 3, .storage = std::make_shared<Nvn::Storage>()};
+    for (auto* storage : {primary.storage.get(), other.storage.get()}) {
+        storage->host.format = key.format;
+        storage->extent = {4, 4, 1};
+        storage->usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        REQUIRE(impl.EnsureImage(*storage));
+    }
+    const auto a = resources.GetView(primary, key, true);
+    const auto b = resources.GetView(alias, key);
+    const auto c = resources.GetView(other, key);
+    REQUIRE(a != VK_NULL_HANDLE);
+    REQUIRE(b == a);
+    REQUIRE(c != VK_NULL_HANDLE);
+    CHECK(c != a);
+    auto swizzled = key;
+    swizzled.swizzle = VK_COMPONENT_SWIZZLE_ONE;
+    const auto alternate = resources.GetView(alias, swizzled);
+    REQUIRE(alternate != VK_NULL_HANDLE);
+    CHECK(alternate != a);
+    CHECK(resources.GetView(primary, swizzled) == alternate);
+    const u64 epoch = primary.storage->view_epoch;
+    const u64 unrelated = other.storage->view_epoch;
+    const u64 framebuffer = resources.framebuffer_views_epoch;
+    auto detached = resources.TakeStorageViews(*primary.storage);
+    CHECK(detached.size() == 2);
+    CHECK(primary.storage->view_epoch != epoch);
+    CHECK(other.storage->view_epoch == unrelated);
+    CHECK(resources.framebuffer_views_epoch != framebuffer);
+    CHECK(resources.GetView(other, key) == c);
+    const auto replacement = resources.GetView(primary, key);
+    REQUIRE(replacement != VK_NULL_HANDLE);
+    CHECK(replacement != a);
+    const auto restored = resources.GetView(alias, key);
+    REQUIRE(restored != VK_NULL_HANDLE);
+    CHECK(restored != b);
+    CHECK(restored == replacement);
+    primary.descriptor.view = replacement;
+    const u64 before = resources.framebuffer_views_epoch;
+    auto retired = resources.TakeViews(primary);
+    REQUIRE(retired);
+    REQUIRE(retired->views.size() == 1);
+    CHECK(*retired->views[0].second == replacement);
+    CHECK_FALSE(resources.TakeViews(primary));
+    CHECK(resources.framebuffer_views_epoch == before);
+    CHECK(resources.GetView(alias, key) == restored);
+    CHECK(resources.GetView(other, key) == c);
+    CHECK(other.storage->view_epoch == unrelated);
+    CHECK(primary.descriptor.view == VK_NULL_HANDLE);
+    CHECK(resources.GetView(primary, key) == replacement);
+    auto last_alias = resources.TakeViews(alias);
+    auto last_primary = resources.TakeViews(primary);
+    last_primary.reset();
+    retired.reset();
+    REQUIRE(last_alias);
+    CHECK(*last_alias->views[0].second == replacement);
+    CHECK_FALSE(primary.storage->views.expired());
+    last_alias.reset();
+    CHECK(primary.storage->views.expired());
+}
+
+TEST_CASE("NVN storage trim still demotes idle images during sustained allocation",
+          "[nvn][nvn-views]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Impl = Nvn::Context::Impl;
+    Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {.background_backing = false});
+    std::vector<std::shared_ptr<Nvn::Storage>> live;
+    constexpr u64 bytes = 4 * 4 * 4;
+    for (u64 i = 0; i < 256; ++i) {
+        auto storage = std::make_shared<Nvn::Storage>();
+        storage->host.format = VK_FORMAT_R8G8B8A8_UNORM;
+        storage->extent = {4, 4, 1};
+        storage->usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+        storage->vram_bytes = bytes;
+        Impl::StorageKey key{};
+        key.offset = i * bytes;
+        key.size = bytes;
+        impl.CacheStorage(key, storage);
+        REQUIRE(impl.EnsureImage(*storage));
+        storage->origin = Nvn::StorageOrigin::Cpu;
+        storage->last_used_seq = 1;
+        storage->touched_seq = 1;
+        live.push_back(std::move(storage));
+    }
+    impl.completed_seq.store(1);
+    live.front()->origin = Nvn::StorageOrigin::Gpu;
+    live[1]->touched_seq = 2;
+    live.back()->last_used_present = 300;
+    impl.storage_cache_budget = 8 * bytes;
+    for (u64 frame = 300; frame <= 308; ++frame) {
+        impl.stats.presents.store(frame);
+        impl.trim_floor_bytes = 0;
+        impl.TrimStorageCache();
+        CHECK(impl.storage_cache_bytes == live.size() * bytes);
+        impl.TrimStorageCache(true, frame);
+    }
+    REQUIRE(impl.storage_cache_bytes < live.size() * bytes);
+    REQUIRE(impl.storage_cache_bytes > impl.storage_cache_budget);
+    impl.stats.presents.store(316);
+    impl.TrimStorageCache(true, 316);
+    CHECK(impl.storage_cache_bytes <= impl.storage_cache_budget);
+    CHECK(live.front()->image);
+    CHECK(live[1]->image);
+    CHECK(live.back()->image);
+    CHECK(impl.storage_cache.size() == live.size());
+    const auto check_residency = [&] {
+        REQUIRE(impl.storage_entries.size() == live.size());
+        CHECK(impl.resident_count * bytes == impl.storage_cache_bytes);
+        for (size_t i = 0; i < impl.storage_entries.size(); ++i) {
+            const auto& storage = *impl.storage_entries[i]->second;
+            CHECK(storage.cache_slot == i);
+            CHECK(static_cast<bool>(storage.image) == (i < impl.resident_count));
+        }
+    };
+    check_residency();
+    impl.storage_cache_budget = live.size() * bytes;
+    for (const auto& storage : live) {
+        REQUIRE(impl.EnsureImage(*storage));
+    }
+    check_residency();
+    CHECK(impl.resident_count == live.size());
+}
+
+TEST_CASE("NVN storage trim applies age and budget eviction to the same snapshot",
+          "[nvn][nvn-views]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Impl = Nvn::Context::Impl;
+    Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {.background_backing = false});
+    constexpr u64 bytes = 4 * 4 * 4;
+    std::shared_ptr<Nvn::Storage> live;
+    for (u64 i = 0; i < 4; ++i) {
+        auto storage = std::make_shared<Nvn::Storage>();
+        storage->host.format = VK_FORMAT_R8G8B8A8_UNORM;
+        storage->extent = {4, 4, 1};
+        storage->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        storage->vram_bytes = bytes;
+        Impl::StorageKey key{};
+        key.offset = i * bytes;
+        key.size = bytes;
+        impl.CacheStorage(key, storage);
+        REQUIRE(impl.EnsureImage(*storage));
+        storage->origin = Nvn::StorageOrigin::Cpu;
+        storage->last_used_seq = i + 1;
+        storage->last_used_present = i == 3 ? 298 : 0;
+        storage->touched_seq = i + 1;
+        if (i == 2) {
+            live = storage;
+        }
+    }
+    impl.completed_seq.store(4);
+    impl.stats.presents.store(300);
+    impl.trim_age_presents = 180;
+    impl.trim_next_present = 0;
+    // One image satisfies the budget. The age pass must still find the other idle target.
+    impl.storage_cache_budget = 220;
+    impl.TrimStorageCache(true, 300);
+    REQUIRE(impl.storage_cache.size() == 2);
+    CHECK(impl.storage_entries.size() == 2);
+    CHECK(impl.resident_count == 2);
+    CHECK(impl.storage_cache_bytes == 2 * bytes);
+    CHECK(impl.stats.storages_evicted.load() == 2);
+    CHECK(impl.stats.storages_aged_evicted.load() == 1);
+    CHECK(live->image);
+    CHECK(impl.storage_cache.rbegin()->first.offset == 3 * bytes);
 }
 
 TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget key hits",
