@@ -99,6 +99,10 @@ matching saved native pipeline recipe. It can also join preparation already in p
 exact variant, including its texture query results. Mario Kart World interleaves cached graphics
 and compute work during startup so both are eligible as soon as the workers begin.
 
+The portable cache loader translates recipes while workers assemble earlier pipelines.
+It queues up to eight at a time within the existing preload time budget. Observations
+that share a key wait for pending variants before checking texture queries.
+
 On NVIDIA, Mario Kart World keeps fast-linked graphics pipelines during play to leave driver
 time for required builds. Set `EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional
 whole-pipeline optimization during play.

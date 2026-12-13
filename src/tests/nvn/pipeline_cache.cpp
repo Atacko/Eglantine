@@ -4307,7 +4307,8 @@ TEST_CASE("Portable NVN discovery rederives exact pipelines after translation ca
     const auto vertex = MakeAddProgram(0, 13);
     const auto fragment = MakeTexturedFragment();
     const auto compute = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, 14);
-    UnfreezableOracle oracle;
+    FreezableOracle oracle;
+    oracle.answer.type = Shader::TextureType::Color2D;
     auto graphics = MakeGraphicsRequest(vertex, fragment, &oracle);
     Vulkan::Nvn::GuestRenderPassKey guest_targets;
     guest_targets.color[0] = 0x25; // NVN_FORMAT_RGBA8
@@ -4321,13 +4322,16 @@ TEST_CASE("Portable NVN discovery rederives exact pipelines after translation ca
         train.Flush();
         REQUIRE(train.RecordsPortableDiscovery());
         REQUIRE(train.GetGraphics(graphics));
+        // The second recipe has the same cache key but different texture queries.
+        oracle.answer.type = Shader::TextureType::ColorArray2D;
+        REQUIRE(train.GetGraphics(graphics));
         REQUIRE(train.GetCompute(dispatch));
         train.Flush();
-        REQUIRE(train.Stats().compiled_at_runtime == 2);
+        REQUIRE(train.Stats().compiled_at_runtime == 3);
     }
     const auto path = options.directory / Discovery::FileName(options.title_id, options.game_build_id);
     std::vector<Discovery::Inputs> loaded;
-    REQUIRE(Discovery::Load(path, options.title_id, options.game_build_id, loaded).records == 2);
+    REQUIRE(Discovery::Load(path, options.title_id, options.game_build_id, loaded).records == 3);
     REQUIRE_FALSE(loaded[0].queries.empty());
     const auto size = std::filesystem::file_size(path);
     options.translation_epoch = "upgrade-epoch";
@@ -4335,8 +4339,14 @@ TEST_CASE("Portable NVN discovery rederives exact pipelines after translation ca
     {
         PipelineCache rebuilt{*vulkan->device, options};
         rebuilt.Flush();
-        REQUIRE(rebuilt.Stats().loaded == 2);
-        REQUIRE(rebuilt.GetGraphics(graphics));
+        REQUIRE(rebuilt.Stats().loaded == 3);
+        oracle.answer.type = Shader::TextureType::ColorArray2D;
+        const auto array = rebuilt.GetGraphics(graphics);
+        REQUIRE(array);
+        oracle.answer.type = Shader::TextureType::Color2D;
+        const auto plain = rebuilt.GetGraphics(graphics);
+        REQUIRE(plain);
+        CHECK(plain != array);
         REQUIRE(rebuilt.GetCompute(dispatch));
         REQUIRE(rebuilt.Stats().compiled_at_runtime == 0);
         REQUIRE(std::filesystem::file_size(path) == size);
@@ -4346,8 +4356,14 @@ TEST_CASE("Portable NVN discovery rederives exact pipelines after translation ca
         options.read_portable_discovery = false;
         PipelineCache cached{*vulkan->device, options};
         cached.Flush();
-        REQUIRE(cached.Stats().loaded == 2);
-        REQUIRE(cached.GetGraphics(graphics));
+        REQUIRE(cached.Stats().loaded == 3);
+        oracle.answer.type = Shader::TextureType::ColorArray2D;
+        const auto array = cached.GetGraphics(graphics);
+        REQUIRE(array);
+        oracle.answer.type = Shader::TextureType::Color2D;
+        const auto plain = cached.GetGraphics(graphics);
+        REQUIRE(plain);
+        CHECK(plain != array);
         REQUIRE(cached.GetCompute(dispatch));
         REQUIRE(cached.Stats().compiled_at_runtime == 0);
     }

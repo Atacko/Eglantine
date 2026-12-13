@@ -594,13 +594,30 @@ std::vector<Discovery::Inputs> PipelineCache::Impl::ReadObservedInputs(bool can_
 void PipelineCache::Impl::PrepareObservedInputs(std::span<const Discovery::Inputs> observations,
                                                std::stop_token stop) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{8};
-    size_t attempted = 0;
-    const auto needed = [this](const auto& key, const auto& live, const auto& pending,
+    // Translation runs on the loader. Let the existing preload workers assemble
+    // previous recipes concurrently. Bound the queue so a live request can take
+    // priority, and retain the time limit even for a long observation history.
+    constexpr size_t PRELOAD_BATCH = 8;
+    size_t queued = 0;
+    const auto drain = [&] {
+        if (queued != 0) {
+            workers->WaitForRequests(stop);
+            queued = 0;
+        }
+    };
+    const auto needed = [&](const auto& key, const auto& live, const auto& pending,
                               const TextureOracle& oracle) {
         using Variants = typename std::remove_reference_t<decltype(live)>::mapped_type;
         Variants variants;
         {
-            std::scoped_lock lock{pipeline_mutex};
+            std::unique_lock lock{pipeline_mutex};
+            if (queued && pending.contains(key)) {
+                // Same key may have different texture query results. Finish this
+                // batch before testing the new observation against those variants.
+                lock.unlock();
+                drain();
+                lock.lock();
+            }
             if (pending.contains(key)) {
                 return false;
             }
@@ -621,7 +638,7 @@ void PipelineCache::Impl::PrepareObservedInputs(std::span<const Discovery::Input
     size_t first = 0;
     size_t last = observations.size();
     bool earlier = true;
-    while (first < last && attempted < 512 && !stop.stop_requested() &&
+    while (first < last && !stop.stop_requested() &&
            std::chrono::steady_clock::now() < deadline && DiskEnabled()) {
         if (live_recipe_compiles.load(std::memory_order_acquire) != 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds{8});
@@ -693,7 +710,6 @@ void PipelineCache::Impl::PrepareObservedInputs(std::span<const Discovery::Input
                                                    must_emulate_scaled_formats);
                 input.translation = &translation;
             }
-            ++attempted;
             TranslateOutput translated;
             if (!Translate(input, translated) || stop.stop_requested()) {
                 continue;
@@ -717,7 +733,9 @@ void PipelineCache::Impl::PrepareObservedInputs(std::span<const Discovery::Input
             } else {
                 PreloadGraphics(graphics_record, shaders, true);
             }
-            workers->WaitForRequests(stop);
+            if (++queued == PRELOAD_BATCH) {
+                drain();
+            }
         } catch (const UncapturedTextureQuery&) {
             // Current translation requested a texture answer absent from this observation.
         } catch (const std::exception& error) {
@@ -725,6 +743,7 @@ void PipelineCache::Impl::PrepareObservedInputs(std::span<const Discovery::Input
             break;
         }
     }
+    drain();
 }
 
 void PipelineCache::Impl::RunLoader(std::stop_token stop) {
