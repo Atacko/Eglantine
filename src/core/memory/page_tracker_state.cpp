@@ -208,11 +208,21 @@ u64 PageTrackerState::Register(u64 page_begin, u64 page_end, bool armed) {
     return id;
 }
 
+void PageTrackerState::ForgetAccess(u64 page) {
+    auto& slot = access_cache[page % access_cache.size()];
+    if (slot.load(std::memory_order_relaxed) == page + 1) {
+        slot.store(0, std::memory_order_release);
+    }
+}
+
 void PageTrackerState::Unregister(u64 id) {
     const auto it = std::find_if(owners.begin(), owners.end(),
                                  [id](const std::unique_ptr<Owner>& owner) { return owner->id == id; });
     if (it == owners.end()) {
         return;
+    }
+    for (u64 page = (*it)->page_begin; page != (*it)->page_end; ++page) {
+        ForgetAccess(page);
     }
     const size_t first = static_cast<size_t>(it - owners.begin());
     const std::unique_ptr<Owner> owner = std::move(*it);
@@ -396,6 +406,7 @@ void PageTrackerState::ArmAccess(u64 id, u64 page_begin, u64 page_end) {
     const u64 generation = owner->access.NewGeneration();
     RunEmitter emitter{sink};
     for (u64 page = page_begin; page != page_end; ++page) {
+        ForgetAccess(page);
         owner->access.Arm(page, generation);
         bool tracked;
         emitter.Add(page, ClaimOf(page, tracked));
@@ -450,7 +461,16 @@ bool PageTrackerState::CollectAccessHits(u64 page_begin, u64 page_end,
                                  });
                              });
     });
-    return single ? (!tracked || device) : NeedsDevicePath(page_begin, page_end);
+    if (!single) {
+        return NeedsDevicePath(page_begin, page_end);
+    }
+    if (tracked && !device && hits.empty()) {
+        // A new owner inherits the device bit and has no access traps. Only arming a trap,
+        // adding a device claim or dropping the last owner can invalidate this result.
+        access_cache[page_begin % access_cache.size()].store(page_begin + 1,
+                                                            std::memory_order_release);
+    }
+    return !tracked || device;
 }
 
 void PageTrackerState::FinishAccess(std::span<const AccessHit> hits) {
@@ -531,6 +551,9 @@ void PageTrackerState::SetDeviceCached(u64 page_begin, u64 page_end, bool cached
     for (const auto& [span_begin, span_end] : spans) {
         emitter.AddRun(cursor, span_begin, PageClaim{.device = cached});
         for (u64 page = span_begin; page != span_end; ++page) {
+            if (cached) {
+                ForgetAccess(page);
+            }
             ForEachOwner(page, page + 1, [&](Owner& owner) {
                 if (cached) {
                     SetBit(owner.device, page - owner.page_begin);
@@ -551,6 +574,7 @@ void PageTrackerState::OnRemap(u64 page_begin, u64 page_end, bool mapped) {
     TrackedSpans(page_begin, page_end);
     for (const auto& [span_begin, span_end] : spans) {
         for (u64 page = span_begin; page != span_end; ++page) {
+            ForgetAccess(page);
             ForEachOwner(page, page + 1, [&](Owner& owner) {
                 const u64 index = page - owner.page_begin;
                 ClearBit(owner.device, index);

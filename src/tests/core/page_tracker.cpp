@@ -522,6 +522,48 @@ TEST_CASE("PageTracker: access traps and device claims share an overlap", "[core
     state.Unregister(b);
 }
 
+TEST_CASE("PageTracker: repeated reads respect changing claims", "[core][page_tracker]") {
+    FakeSink sink;
+    PageTrackerState state{sink};
+    std::vector<PageTrackerState::AccessHit> hits;
+    const u64 a = state.Register(0, 2, true);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    CHECK(state.CanSkipAccess(0));
+    CHECK_FALSE(state.CanSkipAccess(512));
+    CHECK_FALSE(state.CanSkipAccess(1));
+
+    const u64 b = state.Register(0, 1, false);
+    state.ArmAccess(b, 0, 1);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    REQUIRE(hits.size() == 1);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    state.FinishAccess(hits);
+    hits.clear();
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    CHECK(state.CanSkipAccess(0));
+
+    state.SetDeviceCached(0, 4, true);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    CHECK(state.CollectAccessHits(0, 1, hits));
+    CHECK_FALSE(state.CanSkipAccess(0));
+    state.SetDeviceCached(0, 4, false);
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    CHECK(state.CanSkipAccess(0));
+    state.OnRemap(0, 1, false);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    state.OnRemap(0, 1, true);
+
+    state.Unregister(b);
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    CHECK(state.CanSkipAccess(0));
+    state.Unregister(a);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    CHECK(state.CollectAccessHits(0, 1, hits));
+    CHECK_FALSE(state.CanSkipAccess(0));
+}
+
 TEST_CASE("PageTracker: a guest remap makes tracked pages dirty", "[core][page_tracker]") {
     FakeSink sink;
     PageTrackerState state{sink};

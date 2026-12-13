@@ -1031,6 +1031,10 @@ struct Memory::Impl final : PageClaimSink {
         vaddr &= 0xffffffffffffULL;
         const u64 page_begin = vaddr >> YUZU_PAGEBITS;
         const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        if (!retry_write && page_end == page_begin + 1 &&
+            page_tracker_state.CanSkipAccess(page_begin)) {
+            return false;
+        }
         std::vector<PageTrackerState::AccessHit> hits;
         {
             auto lk = LockPageTracker();
