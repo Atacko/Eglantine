@@ -183,6 +183,15 @@ void BindStateImpl(Call& c) {
     c.rec.BindState(cmd, Kind, state);
 }
 
+template <StateKind Kind>
+void RegisterState(Registry& registry, std::string_view name) {
+    registry.Add<&BindStateImpl<Kind>>(
+        name, [](VideoCommon::Nvn::Recorder& recorder, u64& cmd, const std::array<u64, 4>& args) {
+            return recorder.TryRecordScalar(VideoCommon::Nvn::ScalarCommand::BindState, cmd,
+                                            {args[0], static_cast<u32>(Kind)});
+        });
+}
+
 void nvnCommandBufferBindVertexAttribState(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const s32 count = c.args.NextS32();
@@ -499,13 +508,15 @@ void RegisterCommandBufferBindFunctions(Registry& registry) {
     NVN_HLE(registry, nvnCommandBufferSetDepthRanges);
     NVN_HLE(registry, nvnCommandBufferSetViewportSwizzles);
 
-    NVN_HLE(registry, nvnCommandBufferBindProgram);
-    registry.Add<&BindStateImpl<StateKind::Blend>>("nvnCommandBufferBindBlendState");
-    registry.Add<&BindStateImpl<StateKind::Color>>("nvnCommandBufferBindColorState");
-    registry.Add<&BindStateImpl<StateKind::ChannelMask>>("nvnCommandBufferBindChannelMaskState");
-    registry.Add<&BindStateImpl<StateKind::Multisample>>("nvnCommandBufferBindMultisampleState");
-    registry.Add<&BindStateImpl<StateKind::Polygon>>("nvnCommandBufferBindPolygonState");
-    registry.Add<&BindStateImpl<StateKind::DepthStencil>>("nvnCommandBufferBindDepthStencilState");
+    registry.Add<&nvnCommandBufferBindProgram>(
+        "nvnCommandBufferBindProgram",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::BindProgram>);
+    RegisterState<StateKind::Blend>(registry, "nvnCommandBufferBindBlendState");
+    RegisterState<StateKind::Color>(registry, "nvnCommandBufferBindColorState");
+    RegisterState<StateKind::ChannelMask>(registry, "nvnCommandBufferBindChannelMaskState");
+    RegisterState<StateKind::Multisample>(registry, "nvnCommandBufferBindMultisampleState");
+    RegisterState<StateKind::Polygon>(registry, "nvnCommandBufferBindPolygonState");
+    RegisterState<StateKind::DepthStencil>(registry, "nvnCommandBufferBindDepthStencilState");
     NVN_HLE(registry, nvnCommandBufferBindVertexAttribState);
     NVN_HLE(registry, nvnCommandBufferBindVertexStreamState);
 

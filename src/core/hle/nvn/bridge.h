@@ -126,7 +126,6 @@ public:
     static bool Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInterface& cpu,
                        u32 svc);
 
-    [[nodiscard]] static bool ScalarEnabled();
     [[nodiscard]] static Bridge* ScalarCandidate(u32 svc);
     [[nodiscard]] static bool CanRunScalar(Core::System& system, Core::ArmInterface& cpu,
                                            Kernel::KThread* thread, Kernel::KProcess* process,
@@ -160,7 +159,8 @@ public:
     void SetFunctionNames(std::span<const std::string_view> names);
 
     /// Registers the HLE body of NVN function `function_id` (index in nvn_functions.inc).
-    void RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar = nullptr);
+    void RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar = nullptr,
+                     std::span<const u32> guest_code = {});
 
     /// Registers an HLE body for a hooked nv:: symbol (exact mangled name). Used when HLE is
     /// active; without a body the original guest function runs (pass-through).
@@ -223,14 +223,11 @@ public:
     [[nodiscard]] SlotKind GetSlotKind(u32 slot) const;
     /// The exact instruction sequence installed for a slot of the active SDK at load time.
     [[nodiscard]] std::array<u32, 4> SlotCode(u32 slot) const {
-        switch (slots[slot].code) {
-        case SlotEncoding::Direct:
-            return Thunk::DirectSlotWords(slot);
-        case SlotEncoding::TextureHandle:
-            return Thunk::TextureHandleWords;
-        default:
-            return Thunk::SlotWords(slot);
-        }
+        return slots[slot].code;
+    }
+    /// Adjacent slots occupied by one immutable guest function, including the entry.
+    [[nodiscard]] u32 SlotSpan(u32 slot) const {
+        return slots[slot].span;
     }
     [[nodiscard]] std::string_view SlotName(u32 slot) const;
     [[nodiscard]] u32 AllocatedSlots() const {
@@ -246,11 +243,11 @@ public:
     }
 
 private:
-    enum class SlotEncoding : u8 { PassThrough, Direct, TextureHandle };
     struct Slot {
         std::atomic<u64> calls{0};
         std::atomic<bool> scalar_candidate{false};
-        SlotEncoding code{};
+        std::array<u32, 4> code{};
+        u32 span{1};
         std::atomic<u8> kind{static_cast<u8>(SlotKind::Free)};
         u32 function_id{~0u};
         u8 name_arg{};
@@ -276,12 +273,12 @@ private:
     }
     /// `config.output_dir`, or `OutputDirectory()` when the config leaves it empty.
     [[nodiscard]] std::filesystem::path ReportDirectory() const;
-    s32 AllocateSlot();
+    s32 AllocateSlot(u32 count = 1);
     void Publish(u32 slot, SlotKind kind, std::string name, u32 function_id, u8 name_arg,
                  HleFn hle, bool observer = false);
     /// Slot (thunk) address for a proc the game obtained. 0 when no slot is left.
     u64 CountThunkFor(GuestPort& port, const std::string& name, u64 target);
-    u64 HleThunkFor(u32 function_id);
+    u64 HleThunkFor(u32 function_id, u32 count = 1);
     /// nvnDeviceGetProcAddress / nvnBootstrapLoader under HLE: NULL for a name the game's sdk does
     /// not resolve, the HLE thunk otherwise. Logs each distinct name once with its answer.
     u64 ResolveHleProc(const std::string& name);
@@ -308,6 +305,7 @@ private:
     std::map<std::string, u32, std::less<>> name_ids;
     std::array<HleFn, MaxFunctions> hle_bodies{};
     std::array<ScalarFn, MaxFunctions> scalar_bodies{};
+    std::map<u32, std::vector<u32>> guest_bodies;
     std::shared_mutex scalar_mutex;
     bool scalar_active{};
     std::map<std::string, HleFn, std::less<>> nv_hooks;

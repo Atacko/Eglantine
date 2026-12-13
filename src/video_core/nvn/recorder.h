@@ -26,6 +26,8 @@ enum class ScalarCommand : u8 {
     BindUniformBuffer,
     BindStorageBuffer,
     BindVertexBuffer,
+    BindState,
+    BindProgram,
     CallCommands,
 };
 
@@ -97,6 +99,7 @@ struct BufferInfo {
     u64 address; ///< pool address + offset read from the guest object
     u64 offset;
     u64 size;
+    u32 pool_flags;
 };
 
 /// `fenced`: a queue or command buffer fenced the sync (`fence_seq` is that submission).
@@ -265,6 +268,9 @@ public:
     void BufferFinalize(u64 buffer_va);
     /// Reads offset/size from the guest object (the game may have rewritten them).
     [[nodiscard]] std::optional<BufferInfo> GetBuffer(u64 buffer_va);
+    /// Non-blocking queries for scalar thunks. On a miss use the full HLE handler.
+    [[nodiscard]] std::optional<BufferInfo> TryGetBuffer(u64 buffer_va);
+    [[nodiscard]] std::optional<u32> TryMemoryPoolFlags(u64 pool_va);
 
     // ---- Programs ---------------------------------------------------------------------------------
     bool ProgramInitialize(u64 program_va);

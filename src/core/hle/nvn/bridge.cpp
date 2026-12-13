@@ -403,7 +403,8 @@ void Bridge::SetFunctionNames(std::span<const std::string_view> function_names) 
     }
 }
 
-void Bridge::RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar) {
+void Bridge::RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar,
+                         std::span<const u32> guest_code) {
     if (function_id >= MaxFunctions) {
         LOG_ERROR(Core, "[nvn] RegisterHle: function id {} out of range", function_id);
         return;
@@ -411,6 +412,12 @@ void Bridge::RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar) {
     std::scoped_lock lock{scalar_mutex};
     hle_bodies[function_id] = fn;
     scalar_bodies[function_id] = scalar;
+    if (!guest_code.empty() && guest_code.size_bytes() % Thunk::SlotBytes == 0 &&
+        guest_code.size_bytes() <= Thunk::CodeBytes) {
+        guest_bodies[function_id].assign(guest_code.begin(), guest_code.end());
+    } else {
+        guest_bodies.erase(function_id);
+    }
 }
 
 void Bridge::RegisterNvHook(std::string_view mangled_name, HleFn fn) {
@@ -433,13 +440,13 @@ std::string_view Bridge::FunctionName(u32 function_id) const {
     return function_id < names.size() ? names[function_id] : std::string_view{};
 }
 
-s32 Bridge::AllocateSlot() {
+s32 Bridge::AllocateSlot(u32 count) {
     std::scoped_lock lock{alloc_mutex};
     const u32 index = next_slot.load(std::memory_order_relaxed);
-    if (index >= Thunk::ReturnSlot) {
+    if (!count || count > Thunk::ReturnSlot - index) {
         return -1;
     }
-    next_slot.store(index + 1, std::memory_order_release);
+    next_slot.store(index + count, std::memory_order_release);
     return static_cast<s32>(index);
 }
 
@@ -463,7 +470,8 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
         slots[i].calls.store(0, std::memory_order_relaxed);
         slots[i].scalar_candidate.store(false, std::memory_order_relaxed);
         slots[i].kind.store(static_cast<u8>(SlotKind::Free), std::memory_order_relaxed);
-        slots[i].code = SlotEncoding::PassThrough;
+        slots[i].code = Thunk::SlotWords(i);
+        slots[i].span = 1;
         slots[i].name.clear();
         slots[i].function_id = ~0u;
         slots[i].hle = nullptr;
@@ -627,21 +635,38 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
     }
     // The thunk region is immutable once the module is mapped. Assign direct slots now
     // while the CPU cannot have compiled their pass-through tails.
-    if (hle && !count_calls && ScalarEnabled()) {
+    if (hle && !count_calls) {
         for (u32 id = 0; id < hle_slots.size() && id < MaxFunctions; ++id) {
-            if (!scalar_bodies[id] || !hle_bodies[id]) {
+            if (!hle_bodies[id]) {
                 continue;
             }
-            HleThunkFor(id);
+            std::span<const u32> guest_code;
+            if (const auto it = guest_bodies.find(id); it != guest_bodies.end()) {
+                guest_code = it->second;
+            } else if (!scalar_bodies[id]) {
+                continue;
+            } else if (plain_texture_handle && names[id] == "nvnDeviceGetTextureHandle") {
+                guest_code = Thunk::TextureHandleWords;
+            }
+            const u32 count = guest_code.empty()
+                                  ? 1
+                                  : static_cast<u32>(guest_code.size_bytes() / Thunk::SlotBytes);
+            HleThunkFor(id, count);
             if (hle_slots[id] < 0) {
-                break;
+                continue;
             }
             const auto index = static_cast<u32>(hle_slots[id]);
-            slots[index].code = plain_texture_handle && names[id] == "nvnDeviceGetTextureHandle"
-                                    ? SlotEncoding::TextureHandle
-                                    : SlotEncoding::Direct;
-            const auto words = SlotCode(index);
-            std::memcpy(region.data() + Thunk::SlotOffset(index), words.data(), sizeof(words));
+            const auto direct = Thunk::DirectSlotWords(index);
+            if (guest_code.empty()) {
+                guest_code = direct;
+            }
+            slots[index].span = count;
+            for (u32 i = 0; i < count; ++i) {
+                auto& words = slots[index + i].code;
+                std::copy_n(guest_code.begin() + i * words.size(), words.size(), words.begin());
+            }
+            std::memcpy(region.data() + Thunk::SlotOffset(index), guest_code.data(),
+                        guest_code.size_bytes());
         }
     }
     const size_t rewritten = RewriteSymbolValues(sdk.image, rewrites);
@@ -703,14 +728,6 @@ bool Bridge::Handle(Core::System& system, Kernel::KThread* thread, Core::ArmInte
     auto* process = thread->GetOwnerProcess();
     CorePort port{system, cpu, process->GetMemory(), thread};
     return bridge->Dispatch(&system, port, process, svc);
-}
-
-bool Bridge::ScalarEnabled() {
-    static const bool enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_NVN_FAST_SVC");
-        return !value || std::string_view{value} != "0";
-    }();
-    return enabled;
 }
 
 bool Bridge::CanRunScalar(Core::System& system, Core::ArmInterface& cpu, Kernel::KThread* thread,
@@ -898,13 +915,13 @@ u64 Bridge::ResolveHleProc(const std::string& name) {
     return address;
 }
 
-u64 Bridge::HleThunkFor(u32 function_id) {
+u64 Bridge::HleThunkFor(u32 function_id, u32 count) {
     std::scoped_lock lock{thunk_mutex};
     if (function_id >= hle_slots.size()) {
         return 0;
     }
     if (hle_slots[function_id] < 0) {
-        const s32 slot = AllocateSlot();
+        const s32 slot = AllocateSlot(count);
         if (slot < 0) {
             LOG_ERROR(Core, "[nvn] out of thunk slots for {}", FunctionName(function_id));
             return 0;

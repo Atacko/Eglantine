@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <source_location>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -177,6 +178,13 @@ public:
     void Add(std::string_view name, ScalarFn scalar) {
         AddImpl(name, H, &Invoke<H>, scalar);
     }
+    /// A state setter can run entirely as AArch64 guest code. Its normal handler remains
+    /// available for call counting, internal calls and SDKs without prepared thunks.
+    template <Handler H, const auto& Code>
+    void AddGuest(std::string_view name) {
+        static_assert(sizeof(Code) % Thunk::SlotBytes == 0);
+        AddImpl(name, H, &Invoke<H>, nullptr, Code);
+    }
     /// Registers `H` as the body of the hooked nv:: symbol `mangled_name`.
     template <Handler H>
     void AddNv(std::string_view mangled_name) {
@@ -216,7 +224,7 @@ private:
                          bool observer);
     void AddImpl(std::string_view name, Handler handler, HleFn bridge_fn);
     void AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
-                 ScalarFn scalar);
+                 ScalarFn scalar, std::span<const u32> guest_code = {});
     void AddNvImpl(std::string_view name, Handler handler, HleFn bridge_fn, bool observer);
 
     Bridge* bridge;

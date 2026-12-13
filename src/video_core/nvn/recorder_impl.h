@@ -162,7 +162,7 @@ public:
 
     template <typename Fn>
     bool TryWithLive(u64 serial, Fn&& fn) {
-        const std::unique_lock lock{mutex, std::try_to_lock};
+        const std::unique_lock lock{live_locks[serial % live_locks.size()], std::try_to_lock};
         if (!lock.owns_lock()) {
             return false;
         }
@@ -171,6 +171,7 @@ public:
     }
 
     void Free(u64 serial) {
+        std::lock_guard lifetime{live_locks[serial % live_locks.size()]};
         std::lock_guard lock{mutex};
         const u32 index = static_cast<u32>(serial);
         const u32 chunk_index = index / CHUNK_SLOTS;
@@ -220,6 +221,10 @@ private:
     };
 
     ObjectKind kind;
+    // Scalar callbacks on distinct buffers may be recording on different cores. Pin
+    // only the selected slot's lifetime against Free. Allocation cannot reuse a slot
+    // until Free has invalidated its generation under the slab mutex.
+    std::array<std::mutex, 32> live_locks;
     std::mutex mutex;
     std::vector<u32> free_slots;
     std::vector<T*> graveyard;
@@ -373,6 +378,11 @@ struct CommandBufferObject : Object {
     size_t last_record{}; ///< word index of the last record when words is nonempty
     std::vector<u64> refs; ///< references taken on this open recording (may hold duplicates)
     std::array<u64, 256> ref_cache{};
+
+    u64& RefSlot(u64 key) {
+        return ref_cache[(key * 0x9E3779B97F4A7C15ULL) >> 56];
+    }
+
     std::vector<Action> actions;
     u32 tex_base = 0;
     u32 samp_base = 0;
@@ -662,7 +672,7 @@ struct Recorder::Impl {
     /// away, so the object cannot be retired while the recording is open. Duplicates (cache misses)
     /// are possible; EndRecording releases the extra references.
     void AddRef(CommandBufferObject& cb, u64 serial) {
-        u64& cached = cb.ref_cache[(serial * 0x9E3779B97F4A7C15ULL) >> 56];
+        u64& cached = cb.RefSlot(serial);
         if (cached == serial) {
             return;
         }

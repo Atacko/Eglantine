@@ -528,6 +528,22 @@ void EmitHandle(Recorder::Impl& impl, CommandBufferObject& cb, Op kind, u32 stag
     *const_cast<u64*>(TrailingArray<u64>(payload)) = rebased;
 }
 
+void EmitState(Recorder::Impl& impl, CommandBufferObject& cb, u32 index, const u8* bytes) {
+    const u32 size = STATE_OBJECT_SIZES[index];
+    auto* payload = impl.Emit<BindStatePayload>(cb, Op::BindState, 0, size);
+    payload->kind = index;
+    payload->size = size;
+    std::memcpy(payload + 1, bytes, size);
+}
+
+u32 ProgramStages(u32 stages, u32 program_stages) {
+    constexpr u32 compute_bit = 1U << 5;
+    if ((stages & program_stages & compute_bit) != 0) {
+        return stages;
+    }
+    return stages | (program_stages & ~compute_bit);
+}
+
 bool HasRoom(const CommandBufferObject& cb, size_t payload_bytes) {
     const size_t bytes = sizeof(RecordHeader) + Align8(payload_bytes);
     return cb.cur && cb.cur <= cb.end && cb.end - cb.cur >= bytes + COMMAND_RESERVE &&
@@ -596,6 +612,56 @@ bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::arr
             }
             EmitVertexBuffer(*impl, cb, static_cast<s32>(stage), args[1], args[2]);
             return true;
+        case ScalarCommand::BindProgram: {
+            const u32 stages = static_cast<u32>(args[1]);
+            if (!stages) {
+                return true;
+            }
+            if (!HasRoom(cb, sizeof(BindProgramPayload))) {
+                return false;
+            }
+            u64 serial = 0;
+            u32 mask = stages;
+            if (args[0]) {
+                // First use goes through BindProgram to create and retain the program. A
+                // repeated bind cannot outlive that reference or grow the reference list.
+                GuestTag program_tag{};
+                if (!impl->memory.TryReadNormalPage(args[0], &program_tag, sizeof(program_tag)) ||
+                    program_tag.magic != GUEST_TAG_MAGIC ||
+                    program_tag.kind != static_cast<u32>(ObjectKind::Program)) {
+                    return false;
+                }
+                serial = program_tag.serial;
+                if (cb.RefSlot(serial) != serial) {
+                    return false;
+                }
+                const ProgramObject* const program = impl->programs.Get(serial);
+                if (!program || !program->created.load(std::memory_order_acquire)) {
+                    return false;
+                }
+                mask = ProgramStages(stages, program->desc.stage_mask);
+            }
+            auto* payload = impl->Emit<BindProgramPayload>(cb, Op::BindProgram);
+            payload->program_serial = serial;
+            payload->stages = mask;
+            return true;
+        }
+        case ScalarCommand::BindState: {
+            // The binding supplies the state kind. Copy the same packed bytes as BindState,
+            // falling back before recording if the read or the append would need guest work.
+            const u64 kind = args[1];
+            if (kind >= std::size(STATE_OBJECT_SIZES)) {
+                return false;
+            }
+            const u32 size = STATE_OBJECT_SIZES[kind];
+            u8 bytes[16]{};
+            if (!HasRoom(cb, sizeof(BindStatePayload) + size) ||
+                !impl->memory.TryReadNormalPage(args[0], bytes, size)) {
+                return false;
+            }
+            EmitState(*impl, cb, static_cast<u32>(kind), bytes);
+            return true;
+        }
         case ScalarCommand::CallCommands: {
             u64 handle{};
             if (static_cast<s32>(args[0]) != 1 || !HasRoom(cb, sizeof(CallListPayload)) ||
@@ -1032,23 +1098,18 @@ void Recorder::BindProgram(u64 cmd_va, u64 program_va, u32 stages) {
     if (!program) {
         DROP();
     }
-    constexpr u32 compute_bit = 1U << 5;
     const u32 program_stages = program->desc.stage_mask; // set once by ProgramSetShaders
-    if ((stages & program_stages & compute_bit) == 0) {
-        const u32 widened = stages | (program_stages & ~compute_bit);
-        if (widened != stages) {
-            static Common::BootCounter logged;
-            if (logged.First()) {
-                LOG_INFO(Render_Vulkan,
-                         "[nvn] BindProgram mask {:#x} narrower than the program's stages {:#x}: "
-                         "binding {:#x} as the driver does",
-                         stages, program_stages, widened);
-            }
+    const u32 widened = ProgramStages(stages, program_stages);
+    if (widened != stages) {
+        static Common::BootCounter logged;
+        if (logged.First()) {
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] BindProgram mask {:#x} narrower than the program's stages {:#x}: "
+                     "binding {:#x} as the driver does",
+                     stages, program_stages, widened);
         }
         stages = widened;
     }
-    // ProgramSetShaders publishes a new object for every update. Only a program whose
-    // code was not ready then needs to synchronize with the sink on a bind.
     if (!program->created.load(std::memory_order_acquire)) {
         std::lock_guard lock{impl->sink_mutex};
         impl->EnsureProgramLocked(*program, false);
@@ -1062,7 +1123,7 @@ void Recorder::BindProgram(u64 cmd_va, u64 program_va, u32 stages) {
 void Recorder::BindState(u64 cmd_va, StateKind kind, u64 state_va) {
     RECORDING(cb)
     const u32 index = static_cast<u32>(kind);
-    if (index >= 6) {
+    if (index >= std::size(STATE_OBJECT_SIZES)) {
         BAD_ARGUMENT();
     }
     const u32 size = STATE_OBJECT_SIZES[index];
@@ -1070,10 +1131,7 @@ void Recorder::BindState(u64 cmd_va, StateKind kind, u64 state_va) {
     if (!impl->GuestRead(state_va, bytes, size)) {
         DROP();
     }
-    auto* payload = impl->Emit<BindStatePayload>(*cb, Op::BindState, 0, size);
-    payload->kind = index;
-    payload->size = size;
-    std::memcpy(const_cast<u8*>(reinterpret_cast<const u8*>(payload + 1)), bytes, size);
+    EmitState(*impl, *cb, index, bytes);
 }
 
 void Recorder::BindVertexAttribState(u64 cmd_va, s32 count, u64 states_va) {

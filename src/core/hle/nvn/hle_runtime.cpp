@@ -883,7 +883,7 @@ void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn) 
 }
 
 void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
-                       ScalarFn scalar) {
+                       ScalarFn scalar, std::span<const u32> guest_code) {
     const auto names = FunctionNames();
     const auto it = std::ranges::find(names, name);
     if (it == names.end() || handlers.contains(name)) {
@@ -895,7 +895,7 @@ void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
     handlers.emplace(std::string{name}, handler);
     PublishHandler(name, handler);
     if (bridge != nullptr) {
-        bridge->RegisterHle(static_cast<u32>(it - names.begin()), bridge_fn, scalar);
+        bridge->RegisterHle(static_cast<u32>(it - names.begin()), bridge_fn, scalar, guest_code);
     }
 }
 

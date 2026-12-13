@@ -1413,20 +1413,34 @@ TEST_CASE("NVN direct integer bindings match ordinary recording", "[nvn][recorde
     for (bool fast : {false, true}) {
         Fixture f;
         auto& r = f.recorder;
+        REQUIRE(r.ProgramInitialize(Obj(11)));
+        REQUIRE(SetTestProgram(f, Obj(11), 0x35));
         const u64 called = f.Record(0, [&] { r.DrawArrays(cmd, 4, 12, 3, 1, 0); });
         f.memory.Put(SCRATCH, called);
+        constexpr u64 state = SCRATCH + 64;
+        f.memory.Put(state, std::array<u8, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
         f.recorder.AddCommandMemory(cmd, Fixture::POOL, 0x2000, 4096);
         r.BeginRecording(cmd);
         for (size_t i = 0; i < 32; ++i) {
             r.DrawArrays(cmd, 4, 0, 3, 1, 0);
         }
         const u64 list = f.Record(0x4000, [&] {
+            if (fast) {
+                CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {Obj(11), 2}));
+            }
+            r.BindProgram(cmd, Obj(11), 2);
             if (!fast) {
+                r.BindProgram(cmd, Obj(11), 1);
+                r.BindProgram(cmd, 0, 3);
+                r.BindProgram(cmd, Obj(11), 0);
                 r.BindHandle(cmd, Op::BindTextures, 1, 4, handle);
                 r.BindUniformBuffer(cmd, 3, 8, address, 0x12400);
                 r.BindStorageBuffer(cmd, 2, 9, address, size);
                 r.BindVertexBuffer(cmd, 15, address, size);
                 r.CallCommands(cmd, 1, SCRATCH);
+                for (u32 i = 0; i < std::size(STATE_OBJECT_SIZES); ++i) {
+                    r.BindState(cmd, static_cast<StateKind>(i), state);
+                }
                 return;
             }
             const auto before = r.GetCommandMemoryUsed(cmd);
@@ -1435,12 +1449,22 @@ TEST_CASE("NVN direct integer bindings match ordinary recording", "[nvn][recorde
             CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindVertexBuffer, cmd, {16, address, size}));
             CHECK_FALSE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {1, SCRATCH + 4092}));
             CHECK_FALSE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {2, SCRATCH}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {state, 6}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {SCRATCH + 4092, 0}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {cmd, 1}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {SCRATCH + 4092, 1}));
             REQUIRE(r.GetCommandMemoryUsed(cmd) == before);
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {Obj(11), 1}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {0, 3}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {Obj(11), 0}));
             REQUIRE(r.TryRecordScalar(ScalarCommand::BindTexture, cmd, {0x1'0000'0001, 4, handle}));
             REQUIRE(r.TryRecordScalar(ScalarCommand::BindUniformBuffer, cmd, {3, 8, address, size}));
             REQUIRE(r.TryRecordScalar(ScalarCommand::BindStorageBuffer, cmd, {2, 9, address, size}));
             REQUIRE(r.TryRecordScalar(ScalarCommand::BindVertexBuffer, cmd, {15, address, size}));
             REQUIRE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {1, SCRATCH}));
+            for (u32 i = 0; i < std::size(STATE_OBJECT_SIZES); ++i) {
+                REQUIRE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {state, i}));
+            }
         });
         const u64 seq = r.QueueSubmitCommands(Fixture::QUEUE, std::array{list});
         REQUIRE(seq != 0);

@@ -302,8 +302,7 @@ HaltReason ArmScarletNx64::RunThread(Kernel::KThread* thread) {
     m_fault_scope.fault.exception = 0;
     m_fault_scope.last_attempt.exception = 0;
     m_suspended_generation = generation;
-    m_scalar_thread = NvnHle::Bridge::ScalarEnabled() && m_process->m_process.IsSwitch2() &&
-                              ScarletNxDispatchCache::IsStable(generation)
+    m_scalar_thread = m_process->m_process.IsSwitch2() && ScarletNxDispatchCache::IsStable(generation)
                           ? thread
                           : nullptr;
     SetScarletNxFaultScope(&m_fault_scope);

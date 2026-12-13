@@ -649,7 +649,7 @@ std::optional<ScarletNxProcess::CodeRange> ScarletNxProcess::GetCodeRange(u64 pc
         }
         const auto slot = static_cast<u32>((pc - bridge.RegionBase()) / NvnHle::Thunk::SlotBytes);
         return CodeRange{bridge.RegionBase() + NvnHle::Thunk::SlotOffset(slot),
-                         NvnHle::Thunk::SlotBytes, slot};
+                         NvnHle::Thunk::SlotBytes * bridge.SlotSpan(slot), slot};
     }
     const u64 window = CodeWindow(pc);
     const u64 start = std::max(window, info.GetAddress());
@@ -721,9 +721,17 @@ void ScarletNxProcess::Resolve(u64 pc) {
         bool read =
             m_process.GetMemory().ReadBlockUnsafe(range->addr, snapshot.data(), snapshot.size());
         if (read && range->thunk_slot) {
-            const auto words = NvnHle::Bridge::Instance().SlotCode(*range->thunk_slot);
-            static_assert(sizeof(words) == NvnHle::Thunk::SlotBytes);
-            read = std::memcmp(snapshot.data(), words.data(), sizeof(words)) == 0;
+            // Validate every occupied slot, including the continuation of a guest state setter.
+            const auto& bridge = NvnHle::Bridge::Instance();
+            u32 slot = *range->thunk_slot;
+            for (size_t offset = 0; offset < snapshot.size(); offset += NvnHle::Thunk::SlotBytes) {
+                const auto words = bridge.SlotCode(slot++);
+                static_assert(sizeof(words) == NvnHle::Thunk::SlotBytes);
+                if (std::memcmp(snapshot.data() + offset, words.data(), sizeof(words)) != 0) {
+                    read = false;
+                    break;
+                }
+            }
         }
         sample.Record(Profile::Snapshot, read, snapshot.size());
         if (read) {

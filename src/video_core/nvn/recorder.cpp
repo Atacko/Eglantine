@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cmath>
 #include <iterator>
 #include <cstring>
@@ -2031,6 +2032,47 @@ u32 Recorder::Impl::BufferBytesFrom(u64 address) {
     return static_cast<u32>((std::min<u64>)(end != 0 ? end - address : 0, 0xFFFF'FFFFu));
 }
 
+std::optional<u32> Recorder::TryMemoryPoolFlags(u64 pool_va) {
+    GuestTag tag{};
+    if (!pool_va || !impl->memory.TryReadNormalPage(pool_va, &tag, sizeof(tag)) ||
+        tag.magic != GUEST_TAG_MAGIC || tag.kind != static_cast<u32>(ObjectKind::MemoryPool)) {
+        return std::nullopt;
+    }
+    std::optional<u32> flags;
+    impl->memory_pools.TryWithLive(tag.serial, [&](const MemoryPoolObject& pool) {
+        flags = pool.flags;
+        return true;
+    });
+    return flags;
+}
+
+std::optional<BufferInfo> Recorder::TryGetBuffer(u64 buffer_va) {
+    // Read the tag and the game's mutable offset and size in one normal-page access.
+    struct BufferFields {
+        GuestTag tag;
+        u64 reserved;
+        u64 offset;
+        u64 size;
+    } fields{};
+    static_assert(offsetof(BufferFields, offset) == GUEST_BUFFER_OFFSET_OFFSET);
+    static_assert(offsetof(BufferFields, size) == GUEST_BUFFER_SIZE_OFFSET);
+    if (!buffer_va || !impl->memory.TryReadNormalPage(buffer_va, &fields, sizeof(fields)) ||
+        fields.tag.magic != GUEST_TAG_MAGIC ||
+        fields.tag.kind != static_cast<u32>(ObjectKind::Buffer)) {
+        return std::nullopt;
+    }
+    std::optional<BufferInfo> result;
+    impl->buffers.TryWithLive(fields.tag.serial, [&](const BufferObject& buffer) {
+        return impl->memory_pools.TryWithLive(
+            buffer.pool_serial, [&](const MemoryPoolObject& pool) {
+                result = BufferInfo{buffer.serial, pool.serial, pool.address + fields.offset,
+                                    fields.offset, fields.size, pool.flags};
+                return true;
+            });
+    });
+    return result;
+}
+
 std::optional<BufferInfo> Recorder::GetBuffer(u64 buffer_va) {
     const BufferObject* buffer =
         impl->Lookup(impl->buffers, ObjectKind::Buffer, buffer_va, __func__);
@@ -2047,7 +2089,7 @@ std::optional<BufferInfo> Recorder::GetBuffer(u64 buffer_va) {
         return std::nullopt;
     }
     return BufferInfo{buffer->serial, buffer->pool_serial, pool->address + fields[0], fields[0],
-                      fields[1]};
+                      fields[1], pool->flags};
 }
 
 // ---- Programs ---------------------------------------------------------------------------------------------

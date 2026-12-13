@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
 #include <algorithm>
+#include <array>
 
 #include "common/boot_counter.h"
 #include "common/logging.h"
@@ -21,6 +22,74 @@ namespace Core::NvnHle::Hle {
 namespace {
 
 using namespace VideoCommon::Nvn;
+
+// These setters only update packed guest words. Keep those loads, bit operations and stores
+// in the guest CPU so each call avoids an SVC. X9-X12 are caller-saved. Boolean arguments use
+// only their low byte. See the corresponding handlers and state_layouts.h for field widths.
+constexpr std::array<u32, 4> BlendTargetCode{
+    0xF9400009, // ldr x9, [x0]
+    0xB3400829, // bfi x9, x1, #0, #3
+    0xF9000009, // str x9, [x0]
+    0xD65F03C0, // ret
+};
+
+constexpr std::array<u32, 8> BlendFuncCode{
+    0xF9400009, // ldr x9, [x0]
+    0xB37D1829, // bfi x9, x1, #3, #7
+    0xB3761849, // bfi x9, x2, #10, #7
+    0xB36F1869, // bfi x9, x3, #17, #7
+    0xB3681889, // bfi x9, x4, #24, #7
+    0xF9000009, // str x9, [x0]
+    0xD65F03C0, // ret
+    Thunk::Brk0,
+};
+
+constexpr std::array<u32, 8> BlendEquationCode{
+    0xF9400009, // ldr x9, [x0]
+    0xB3610829, // bfi x9, x1, #31, #3
+    0xB35E0849, // bfi x9, x2, #34, #3
+    0xF9000009, // str x9, [x0]
+    0xD65F03C0, // ret
+    Thunk::Brk0, Thunk::Brk0, Thunk::Brk0,
+};
+
+constexpr std::array<u32, 12> BlendEnableCode{
+    0x7100203F, // cmp w1, #8
+    0x54000122, // b.hs 1f
+    0xB9400009, // ldr w9, [x0]
+    0x5280002A, // mov w10, #1
+    0x1AC1214A, // lsl w10, w10, w1
+    0x72001C5F, // tst w2, #0xff
+    0x2A0A012B, // orr w11, w9, w10
+    0x0A2A0129, // bic w9, w9, w10
+    0x1A891169, // csel w9, w11, w9, ne
+    0xB9000009, // str w9, [x0]
+    0xD65F03C0, // 1: ret
+    Thunk::Brk0,
+};
+
+constexpr std::array<u32, 20> ChannelMaskCode{
+    0xB9400009, // ldr w9, [x0]
+    0x531E742A, // lsl w10, w1, #2
+    0x72001CBF, // tst w5, #0xff
+    0x1A9F07EB, // cset w11, ne
+    0x72001C9F, // tst w4, #0xff
+    0x1A9F07EC, // cset w12, ne
+    0x2A0B058B, // orr w11, w12, w11, lsl #1
+    0x72001C7F, // tst w3, #0xff
+    0x1A9F07EC, // cset w12, ne
+    0x2A0B058B, // orr w11, w12, w11, lsl #1
+    0x72001C5F, // tst w2, #0xff
+    0x1A9F07EC, // cset w12, ne
+    0x2A0B058B, // orr w11, w12, w11, lsl #1
+    0x1ACA2D29, // ror w9, w9, w10
+    0x33000D69, // bfi w9, w11, #0, #4
+    0x4B0A03EA, // neg w10, w10
+    0x1ACA2D29, // ror w9, w9, w10
+    0xB9000009, // str w9, [x0]
+    0xD65F03C0, // ret
+    Thunk::Brk0,
+};
 
 void LogOnce(Common::BootCounter& logged, const char* what) {
     if (logged.First()) {
@@ -653,9 +722,10 @@ void nvnVertexStreamStateGetDivisor(Call& c) {
 
 void RegisterStateFunctions(Registry& registry) {
     NVN_HLE(registry, nvnBlendStateSetDefaults);
-    NVN_HLE(registry, nvnBlendStateSetBlendTarget);
-    NVN_HLE(registry, nvnBlendStateSetBlendFunc);
-    NVN_HLE(registry, nvnBlendStateSetBlendEquation);
+    registry.AddGuest<&nvnBlendStateSetBlendTarget, BlendTargetCode>("nvnBlendStateSetBlendTarget");
+    registry.AddGuest<&nvnBlendStateSetBlendFunc, BlendFuncCode>("nvnBlendStateSetBlendFunc");
+    registry.AddGuest<&nvnBlendStateSetBlendEquation, BlendEquationCode>(
+        "nvnBlendStateSetBlendEquation");
     NVN_HLE(registry, nvnBlendStateSetAdvancedMode);
     NVN_HLE(registry, nvnBlendStateSetAdvancedOverlap);
     NVN_HLE(registry, nvnBlendStateSetAdvancedPremultipliedSrc);
@@ -669,7 +739,7 @@ void RegisterStateFunctions(Registry& registry) {
     NVN_HLE(registry, nvnBlendStateGetAdvancedNormalizedDst);
 
     NVN_HLE(registry, nvnColorStateSetDefaults);
-    NVN_HLE(registry, nvnColorStateSetBlendEnable);
+    registry.AddGuest<&nvnColorStateSetBlendEnable, BlendEnableCode>("nvnColorStateSetBlendEnable");
     NVN_HLE(registry, nvnColorStateSetLogicOp);
     NVN_HLE(registry, nvnColorStateSetAlphaTest);
     NVN_HLE(registry, nvnColorStateGetBlendEnable);
@@ -677,7 +747,8 @@ void RegisterStateFunctions(Registry& registry) {
     NVN_HLE(registry, nvnColorStateGetAlphaTest);
 
     NVN_HLE(registry, nvnChannelMaskStateSetDefaults);
-    NVN_HLE(registry, nvnChannelMaskStateSetChannelMask);
+    registry.AddGuest<&nvnChannelMaskStateSetChannelMask, ChannelMaskCode>(
+        "nvnChannelMaskStateSetChannelMask");
     NVN_HLE(registry, nvnChannelMaskStateGetChannelMask);
 
     NVN_HLE(registry, nvnMultisampleStateSetDefaults);

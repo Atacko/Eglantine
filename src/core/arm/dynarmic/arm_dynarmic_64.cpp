@@ -476,8 +476,8 @@ HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
     m_jit->ClearExclusiveState();
 #if defined(ARCHITECTURE_x86_64)
     // Repeated cycle-accounted Run boundaries and debugger steps use the ordinary exit.
-    const bool use_scalar_svc = NvnHle::Bridge::ScalarEnabled() && m_uses_wall_clock &&
-                                !m_cb->m_debugger_enabled && m_cb->m_process->IsSwitch2();
+    const bool use_scalar_svc =
+        m_uses_wall_clock && !m_cb->m_debugger_enabled && m_cb->m_process->IsSwitch2();
     m_scalar_thread = use_scalar_svc ? thread : nullptr;
     const auto reason = m_jit->Run();
     m_scalar_thread = nullptr;
