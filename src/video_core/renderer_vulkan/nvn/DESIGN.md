@@ -35,11 +35,19 @@ exposes it through `NvnSink()`. The core never sees the Vulkan types.
 | Thread | Role |
 |---|---|
 | caller (guest) | `Sink` calls only enqueue a command and, for `Submit`/`Present`, an `InFlight` entry (both under one mutex, so global order is preserved). |
-| `NvnReplay` | Owns every host object (pools, textures, queue state, sync table). Executes commands in order, records `vk::CommandBuffer`s, submits to `device.GetGraphicsQueue()` holding `scheduler.submit_mutex` (as `PresentManager` does). |
+| `NvnReplay` | Owns every host object (pools, textures, queue state, sync table). Processes guest commands in order, builds command buffers and submits to `device.GetGraphicsQueue()` holding `scheduler.submit_mutex` (as `PresentManager` does). |
+| `NvnEncode` | Records batches of Vulkan commands in order on behalf of replay. The replay thread owns the command pool and handles submission. |
 | `NvnComplete` | Takes `InFlight` entries in seq order, waits for the timeline value, writes mirror ranges back, recycles resources, calls the completion callback in seq order and then publishes `completed_seq` for `Wait`. |
 
 `Sink::Wait(seq)` waits for `completed_seq >= seq`, i.e. for the callback of `seq` to have returned.
-Neither worker takes a guest lock.
+The workers take no guest locks.
+
+For non-present work, replay can prepare the next draw while the driver records the previous
+commands. The stream copies temporary arguments into a bounded ring. Each command either joins
+that stream or waits for earlier commands and runs inline. Unknown extension chains and oversized
+payloads use the inline path. Replay joins the worker before ending a command buffer, accessing
+its pool, passing a raw handle to an external recorder or releasing a failed submission. The
+worker drains and exits with the replay thread. If the worker cannot start, replay records inline.
 
 ### Lifecycle across boots (`core/hle/nvn/hle_runtime.*`, tests `src/tests/nvn/lifecycle.cpp`)
 

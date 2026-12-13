@@ -32,6 +32,7 @@
 #include "video_core/nvn_draw_probe.h"
 #include "video_core/nx2.h"
 #include "video_core/renderer_base.h"
+#include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
 #include "video_core/renderer_vulkan/nvn/nvn_condition_prefetch.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
@@ -232,7 +233,8 @@ class Recorder final : public DrawHost {
 public:
     Recorder(Context::Impl& impl_, u32 queue_index_, InFlight& flight_, bool present = false)
         : impl{impl_}, queue_index{queue_index_}, flight{flight_},
-          queue{impl_.GetQueue(queue_index_)}, draw{impl_.GetDrawContext(queue_index_)} {
+          queue{impl_.GetQueue(queue_index_)}, draw{impl_.GetDrawContext(queue_index_)},
+          command_dispatch{present ? impl_.dld : CommandStream::Dispatch(impl_.dld)} {
         if (impl.gpu_profiler && !flight.gpu_prof) {
             flight.gpu_prof = impl.gpu_profiler->NewFlight(present);
             if (flight.gpu_prof) {
@@ -1065,6 +1067,7 @@ private:
     InFlight& flight;
     QueueState& queue;
     DrawContext& draw;
+    const vk::DeviceDispatch& command_dispatch;
 
     std::vector<Segment> segments;
     std::vector<std::pair<VkSemaphore, u64>> pending_waits;
@@ -1177,7 +1180,7 @@ void Recorder::BeginSegment(bool keep_shadows) {
     segment.raw = impl.AcquireCommandBuffer();
     flight.command_buffers.push_back(segment.raw);
     segment.compute_binding = std::make_unique<vk::CommandBuffer::ComputeBinding>();
-    segment.cmd = vk::CommandBuffer{segment.raw, impl.dld, segment.compute_binding.get()};
+    segment.cmd = vk::CommandBuffer{segment.raw, command_dispatch, segment.compute_binding.get()};
     segment.cmd.Begin({
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .pNext = nullptr,
@@ -1244,6 +1247,7 @@ void Recorder::EndSegment(bool flush_shadows) {
         const u32 end = flight.gpu_prof->StampSegment(segment.cmd);
         flight.gpu_prof->Add(segment.prof_begin, end, GpuProf::Tag{.kind = GpuProf::Kind::Segment});
     }
+    CommandStream::Drain();
     segment.cmd.End();
     segment.ended = true;
     in_segment_end = false;
@@ -1274,6 +1278,7 @@ void Recorder::Abort() {
     }
     for (Segment& segment : segments) {
         if (!segment.ended) {
+            CommandStream::Drain();
             void(impl.dld.vkEndCommandBuffer(segment.raw));
             segment.ended = true;
         }
@@ -8733,6 +8738,7 @@ private:
 } // Anonymous namespace
 
 void Context::Impl::FlushSubmitBatch() {
+    CommandStream::Drain();
     if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
         return;
     }

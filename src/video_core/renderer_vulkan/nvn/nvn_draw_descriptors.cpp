@@ -20,6 +20,7 @@
 #include "video_core/buffer_cache/raw_coverage.h"
 #include "video_core/nvn/shader/nvn_handle_program.h"
 #include "video_core/pathdiff.h"
+#include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_plan.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
@@ -2601,7 +2602,11 @@ bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoi
                                           scratch_template_data)
                                     : nullptr;
     if (template_data && pipe.push_descriptors) {
-        cmd.PushDescriptorSetWithTemplateKHR(pipe.update_template, pipe.layout, 0, template_data);
+        const size_t bytes = scratch_buffers.size() * sizeof(VkDescriptorBufferInfo) +
+                             scratch_images.size() * sizeof(VkDescriptorImageInfo) +
+                             scratch_views.size() * sizeof(VkBufferView);
+        CommandStream::PushTemplate(cmd, pipe.update_template, pipe.layout, 0,
+                                    {static_cast<const std::byte*>(template_data), bytes});
         return true;
     }
     if (pipe.push_descriptors) {

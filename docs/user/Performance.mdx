@@ -63,6 +63,10 @@ VTX-HLE batches common bindings, indexed draws and command list calls in command
 order. It copies temporary arguments immediately and falls back to the ordinary handler
 when a call cannot be queued.
 
+Vulkan replay can prepare the next draw while a worker records earlier commands. The
+worker preserves command order and finishes before submission. Presentation stays on
+the replay thread. If the worker cannot start, replay records commands directly.
+
 With early submission enabled, long NVN command lists in Mario Kart World can continue
 feeding the GPU after the first two batches. The default policy spaces later batches at
 least 3.5 ms apart and allows more time when the GPU is already busy.

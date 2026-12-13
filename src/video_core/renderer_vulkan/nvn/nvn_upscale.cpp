@@ -27,6 +27,7 @@
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #ifdef EGLANTINE_STREAMLINE
@@ -297,6 +298,7 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
     request.auto_exposure =
         job.auto_exposure || (job.hdr_color && request.exposure.image == VK_NULL_HANDLE);
     request.motion_vectors_jittered = job.motion_vectors_jittered;
+    CommandStream::Drain();
     const bool evaluated = GameDlss::Evaluate(*cmd, request);
     // DLSS bound its own pipelines and descriptors on the command buffer.
     bound_pipeline = VK_NULL_HANDLE;

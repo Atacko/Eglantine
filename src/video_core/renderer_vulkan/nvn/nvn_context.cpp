@@ -27,6 +27,7 @@
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/renderer_base.h"
 #include "video_core/upscaler.h"
+#include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/present/fsr3.h"
@@ -374,6 +375,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     draw_resources = std::make_unique<DrawResources>(*this);
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
+        CommandStream stream{dld};
         ReplayMain();
     });
     if (options.background_backing) {
@@ -1019,6 +1021,8 @@ void Context::Impl::MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 v
 }
 
 void Context::Impl::FailFlight(InFlight& flight) {
+    // Recorder construction itself may fail after the first commands are queued.
+    CommandStream::Drain();
     MarkSubmitted(flight, VK_NULL_HANDLE, 0);
 }
 
@@ -1308,6 +1312,8 @@ QueueState& Context::Impl::GetQueue(u32 index) {
 }
 
 VkCommandBuffer Context::Impl::AcquireCommandBuffer() {
+    // The pool is externally synchronized, including immediate submits during replay.
+    CommandStream::Drain();
     {
         std::scoped_lock lock{free_commands_mutex};
         if (!free_command_buffers.empty()) {

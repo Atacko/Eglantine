@@ -156,6 +156,7 @@ add_executable(tests
     nvn/compute.cpp
     nvn/compute_census.cpp
     nvn/compute_legacy.cpp
+    nvn/command_stream.cpp
     nvn/compute_vulkan.cpp
     nvn/condition_prefetch.cpp
     nvn/costsplit.cpp
