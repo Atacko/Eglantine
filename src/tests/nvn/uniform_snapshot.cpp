@@ -230,6 +230,26 @@ std::vector<std::vector<u64>> BindList(std::initializer_list<BufferRange> ranges
 
 } // namespace
 
+TEST_CASE("nvn uniform snapshot: sorted bindings can end on either side of GPU writes", "[nvn]") {
+    UniformSnapshotShared shared;
+    shared.Reset(UniformSnapshotMode::Strict);
+    shared.NoteGpuWrite(0x2400, 0x2420);
+    shared.NoteGpuWrite(0x6000, 0x8000);
+    shared.NoteGpuWrite(0xb200, 0xb210);
+
+    std::vector<UniformSnapshot::Range> ranges{
+        {0x1000, 0x2010, 0}, {0x1100, 0x2000, 1}, {0x2000, 0x2010, 2}, {0x2ff0, 0x3100, 3},
+        {0x3000, 0x9000, 4}, {0x3000, 0x6000, 5}, {0x8000, 0xb000, 6}, {0xaf00, 0xb001, 7},
+        {0xbf00, 0xc000, 8}, {0xc000, 0xd000, 9},
+    };
+    CHECK(shared.ExcludeGpuWritten(ranges) == 6);
+    REQUIRE(ranges.size() == 4);
+    CHECK(ranges[0].offset == 1);
+    CHECK(ranges[1].offset == 5);
+    CHECK(ranges[2].offset == 6);
+    CHECK(ranges[3].offset == 9);
+}
+
 TEST_CASE("nvn uniform snapshot: only pages the CPU wrote lately and the GPU never", "[nvn]") {
     constexpr u64 B = TrackingMemory::BASE;
     TrackingMemory memory;

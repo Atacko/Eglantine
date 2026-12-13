@@ -342,10 +342,10 @@ private:
 struct List {
     std::vector<u64> words;
     std::vector<u64> refs; ///< sorted, unique serials referenced by the records
+    size_t record_end{};   ///< word index of the end marker
+    std::vector<size_t> expansion_offsets; ///< calls and deferred records in word order
     std::vector<Action> actions;
     std::vector<u64> callees; ///< sorted, unique synthetic handles its CallList records call
-    std::vector<size_t> expansion_offsets; ///< calls and deferred records in word order
-    size_t record_end{}; ///< word index of the end marker
 };
 
 /// Host memory a list takes.
@@ -429,6 +429,12 @@ private:
     std::mutex mutex;
     std::vector<u64> entries;
     std::vector<Range> ranges;
+    // Submissions can outlive the table and release their last reference on the replay thread.
+    struct Spare {
+        std::mutex mutex;
+        std::unique_ptr<std::vector<u64>> table;
+    };
+    std::shared_ptr<Spare> spare{std::make_shared<Spare>()};
     std::shared_ptr<const std::vector<u64>> snapshot;
     bool dirty = true;
 };
@@ -571,9 +577,9 @@ struct Recorder::Impl {
     // Handle -> recorded list
     std::mutex lists_mutex;
     std::map<u64, ListEntry> lists;
-    // Entries live in the ordered map. Expand resolves thousands of handles per frame,
-    // so keep its point lookup index contiguous.
-    Common::unordered_map<u64, ListEntry*> lists_by_handle;
+    // The ordered map owns the lists. Ordinary command memory needs no LRU updates, so
+    // expansion can go straight to the immutable recording without touching the map node.
+    Common::unordered_map<u64, const List*> lists_by_handle;
     const std::shared_ptr<RecordedWordPool> recorded_word_pool;
     /// Synthetic lists by last use (stamp -> handle): the least recently submitted goes first when
     /// the cap is reached.

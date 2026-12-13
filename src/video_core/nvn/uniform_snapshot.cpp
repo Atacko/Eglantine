@@ -392,16 +392,19 @@ u64 UniformSnapshotShared::ExcludeGpuWritten(std::vector<UniformSnapshot::Range>
     if (written.empty()) {
         return 0;
     }
+    // Bindings are sorted by start. Reuse the surrounding GPU-written runs until a
+    // binding starts in or beyond the next one. The ends need not be sorted.
+    auto next = written.begin();
+    u64 previous_end = 0;
     size_t kept = 0;
     for (const Range& range : ranges) {
         const u64 begin = range.begin & ~(PAGE_SIZE - 1);
         const u64 end = (range.end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
-        const auto it = written.upper_bound(begin);
-        bool hit = it != written.end() && it->first < end;
-        if (!hit && it != written.begin()) {
-            hit = std::prev(it)->second > begin;
+        if (next != written.end() && next->first <= begin) {
+            next = written.upper_bound(begin);
+            previous_end = std::prev(next)->second;
         }
-        if (!hit) {
+        if (begin >= previous_end && (next == written.end() || end <= next->first)) {
             ranges[kept++] = range;
         }
     }

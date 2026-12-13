@@ -295,6 +295,42 @@ TEST_CASE("nvn recorder: tagged objects, serials and re-initialization", "[nvn]"
     CHECK(info.size == 0x80);
 }
 
+TEST_CASE("nvn recorder: only idle descriptor snapshots are recycled", "[nvn][recorder]") {
+    IdSnapshot retained;
+    {
+        DescriptorTable table;
+        const u32 base = table.Allocate(1024);
+        u64 previous{};
+        REQUIRE(table.Set(base, 1000, 11, previous));
+        retained = table.Snapshot();
+        REQUIRE(table.Set(base, 1000, 22, previous));
+        auto second = table.Snapshot();
+        REQUIRE(second.size() == 1001);
+        const u64* const idle = second.Values().data();
+        CHECK(second[1000] == 22);
+        CHECK(retained[1000] == 11);
+        REQUIRE(table.Set(base, 1000, 33, previous));
+        auto third = table.Snapshot();
+        CHECK(third.Values().data() != idle);
+        CHECK(second[1000] == 22);
+        CHECK(third[1000] == 33);
+
+        std::thread release{[copy = std::move(second)]() mutable { copy = {}; }};
+        release.join();
+        REQUIRE(table.Set(base, 1000, 0, previous));
+        REQUIRE(table.Set(base, 3, 44, previous));
+        const auto small = table.Snapshot();
+        REQUIRE(small.size() == 4);
+        CHECK(small.Values().data() == idle);
+        CHECK(small[3] == 44);
+        CHECK(third[1000] == 33);
+        CHECK(table.Release(base) == std::vector<u64>{44});
+        CHECK(table.Snapshot().size() == 0);
+    }
+    REQUIRE(retained.size() == 1001);
+    CHECK(retained[1000] == 11);
+}
+
 TEST_CASE("nvn recorder: descriptor pool bases and snapshots", "[nvn]") {
     Fixture f;
     REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));

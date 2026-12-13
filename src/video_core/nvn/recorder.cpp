@@ -92,7 +92,23 @@ IdSnapshot DescriptorTable::Snapshot() {
         while (size > 0 && entries[size - 1] == 0) {
             --size;
         }
-        snapshot = std::make_shared<const std::vector<u64>>(entries.begin(), entries.begin() + size);
+        // Reuse one allocation per table, but only once its last reader has released it.
+        // Drop our reference first so an idle snapshot is available for this very copy.
+        snapshot.reset();
+        std::unique_ptr<std::vector<u64>> next;
+        {
+            std::lock_guard guard{spare->mutex};
+            next = std::move(spare->table);
+        }
+        if (!next) {
+            next = std::make_unique<std::vector<u64>>();
+        }
+        next->assign(entries.begin(), entries.begin() + size);
+        snapshot = {next.release(), [slot = spare](std::vector<u64>* old) {
+                        std::unique_ptr<std::vector<u64>> retired{old};
+                        std::lock_guard guard{slot->mutex};
+                        slot->table.swap(retired);
+                    }};
         dirty = false;
     }
     return IdSnapshot{snapshot};
@@ -518,14 +534,17 @@ u64 Recorder::Impl::AnonymousSamplerSerial(const SamplerDesc& desc) {
 // ---- Handle -> list map -----------------------------------------------------------------------------
 
 const List* Recorder::Impl::FindListLocked(u64 handle, u64 presents) {
-    const auto it = lists_by_handle.find(handle);
-    if (it == lists_by_handle.end()) {
+    if (handle < SYNTHETIC_BASE) {
+        const auto it = lists_by_handle.find(handle);
+        return it == lists_by_handle.end() ? nullptr : it->second;
+    }
+    const auto it = lists.find(handle);
+    if (it == lists.end()) {
         return nullptr;
     }
-    ListEntry& entry = *it->second;
+    ListEntry& entry = it->second;
     entry.last_used_present = presents;
-    if (handle >= SYNTHETIC_BASE &&
-        (synthetic_cap_bytes != 0 || synthetic_lru.size() >= MAX_SYNTHETIC_LISTS / 2)) {
+    if (synthetic_cap_bytes != 0 || synthetic_lru.size() >= MAX_SYNTHETIC_LISTS / 2) {
         synthetic_lru.erase(entry.stamp);
         entry.stamp = ++lru_clock;
         synthetic_lru.emplace(entry.stamp, handle);
@@ -555,12 +574,13 @@ std::map<u64, ListEntry>::iterator Recorder::Impl::EraseListLocked(
         synthetic_bytes -= (std::min)(synthetic_bytes, it->second.bytes);
         stats.synthetic_lists.store(synthetic_count, std::memory_order_relaxed);
         stats.synthetic_list_bytes.store(synthetic_bytes, std::memory_order_relaxed);
+    } else {
+        lists_by_handle.erase(it->first);
     }
     if (it->second.list) {
         NoteCalleesLocked(*it->second.list, false);
     }
     removed.push_back(std::move(it->second.list));
-    lists_by_handle.erase(it->first);
     return lists.erase(it);
 }
 
@@ -623,7 +643,9 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
         const List& inserted = *list;
         auto [inserted_it, inserted_ok] = lists.try_emplace(handle);
         ListEntry& entry = inserted_it->second;
-        lists_by_handle[handle] = &entry;
+        if (handle < SYNTHETIC_BASE) {
+            lists_by_handle[handle] = &inserted;
+        }
         entry.end = ranges.front().second;
         entry.bytes = ListBytes(inserted);
         entry.last_used_present = stats.presents.load(std::memory_order_relaxed);
@@ -735,7 +757,9 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
     if (list == nullptr) {
         return false;
     }
-    refs.insert(refs.end(), list->refs.begin(), list->refs.end());
+    if (!list->refs.empty()) {
+        refs.insert(refs.end(), list->refs.begin(), list->refs.end());
+    }
     const std::vector<u64>& words = list->words;
     if (depth == 0) {
         // A leaf already has its final size. Only lists with calls can need the extra room.
@@ -797,7 +821,9 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
             offset = expand_record(offset);
         }
     }
-    actions.insert(actions.end(), list->actions.begin() + action_index, list->actions.end());
+    if (action_index != list->actions.size()) {
+        actions.insert(actions.end(), list->actions.begin() + action_index, list->actions.end());
+    }
     return true;
 }
 
@@ -1525,7 +1551,7 @@ void Recorder::MemoryPoolFinalize(u64 pool_va) {
                 impl->memory.Untrack(it->second.track_id);
             }
             impl->snapshot_pools.erase(it);
-            std::erase_if(impl->snapshot_cpu.written, [low, high](const auto& page) {
+            boost::unordered::erase_if(impl->snapshot_cpu.written, [low, high](const auto& page) {
                 return (page.first << 12) >= low && (page.first << 12) < high;
             });
             SharedUniformSnapshot().Forget(low, high);

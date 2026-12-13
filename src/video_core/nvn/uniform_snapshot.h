@@ -28,11 +28,11 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/container/unordered_map.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/sink.h"
 
@@ -95,7 +95,7 @@ struct UniformSnapshotPageState {
 /// mutex.
 struct UniformSnapshotCpuPages {
     /// Page index -> written/checked timestamps. A page without an entry is not armed.
-    std::unordered_map<u64, UniformSnapshotPageState> written;
+    Common::unordered_map<u64, UniformSnapshotPageState> written;
     /// Presents so far (QueuePresentTexture).
     u64 presents{};
     u64 last_rearm_presents{};
