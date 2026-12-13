@@ -126,7 +126,7 @@ IR::U32 TranslatorVisitor::MeshDriverOffset(u32 bank, u32 offset) {
     if (!first && (offset < DriverMeshDimsOffset || offset >= DriverMeshDimsOffset + 12)) {
         return direct;
     }
-    const u32 field = first ? 0 : sizeof(u32) + offset - DriverMeshDimsOffset;
+    const u32 field = first ? 0 : static_cast<u32>(sizeof(u32)) + offset - DriverMeshDimsOffset;
     const auto mode = ir.GetCbuf(ir.Imm32(DriverBank), ir.Imm32(DriverMeshIndirectOffset));
     const auto indirect = first ? ir.INotEqual(mode, ir.Imm32(0))
                                 : ir.IEqual(mode, ir.Imm32(3));

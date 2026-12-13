@@ -10,7 +10,6 @@
 #define VMA_IMPLEMENTATION
 #include "video_core/vulkan_common/vma.h"
 
-#include <codecvt>
 #include <cstdio>
 #include <cstring>
 #include <locale>

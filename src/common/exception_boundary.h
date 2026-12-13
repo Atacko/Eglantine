@@ -16,6 +16,7 @@
 namespace Common {
 
 std::optional<std::string> TryGetHostTimeZone();
+[[noreturn]] void ThrowUnicodeConversionError(const char* message);
 void ReportUncaughtException(const std::exception_ptr& exception);
 
 namespace Log {
