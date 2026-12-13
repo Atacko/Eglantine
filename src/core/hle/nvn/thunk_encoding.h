@@ -13,12 +13,15 @@ namespace Core::NvnHle::Thunk {
 // Thunk region appended to the `sdk` module image:
 //   [0x0000, 0x8000) 2048 slots of 16 bytes (RX), written once at load
 //   [0x8000, 0xC000) 2048 x 8-byte target pointers (RW)
+//   [0xC000, 0x2C000) bounded binding queues for open command buffers (RW)
 inline constexpr u32 SlotCount = 2048;
 inline constexpr u32 SlotBytes = 16;
 inline constexpr u32 CodeBytes = SlotCount * SlotBytes;
 inline constexpr u32 TableOffset = CodeBytes;
 inline constexpr u32 TableBytes = SlotCount * 8;
-inline constexpr u32 RegionBytes = TableOffset + TableBytes;
+inline constexpr u32 BindingOffset = TableOffset + TableBytes;
+inline constexpr u32 BindingBytes = 256 * 512;
+inline constexpr u32 RegionBytes = BindingOffset + BindingBytes;
 inline constexpr u32 ReturnSlot = SlotCount - 1;
 /// SVC immediate of slot i is SvcBase + i.
 inline constexpr u32 SvcBase = 0x8000;

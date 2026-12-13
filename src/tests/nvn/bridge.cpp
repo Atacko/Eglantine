@@ -320,7 +320,8 @@ TEST_CASE("NVN bridge: AAPCS64 return values", "[nvn][bridge]") {
 
 TEST_CASE("NVN bridge: thunk slot words", "[nvn][bridge]") {
     static_assert(Thunk::CodeBytes == 0x8000);
-    static_assert(Thunk::RegionBytes == 0xC000);
+    static_assert(Thunk::BindingOffset == 0xC000);
+    static_assert(Thunk::RegionBytes == 0x2C000);
     const auto first = Thunk::SlotWords(0);
     REQUIRE(first[0] == 0xD4100001u); // svc #0x8000
     REQUIRE(first[1] == 0x5803FFF0u); // ldr x16, +0x7ffc
@@ -1239,6 +1240,10 @@ constexpr HaltReason PendingInterrupt = HaltReason::UserDefined3;
 class ScalarMemory final : public GuestMemory {
 public:
     u8* Pointer(u64 va) override {
+        const u64 binding = va - (RegionBase + Thunk::BindingOffset);
+        if (binding < sizeof(BindingQueue)) {
+            va = ScalarBuffer + 2048 + binding;
+        }
         return va >= ScalarBuffer && va - ScalarBuffer < bytes.size()
                    ? bytes.data() + (va - ScalarBuffer)
                    : nullptr;
@@ -1315,12 +1320,19 @@ TEST_CASE("NVN scalar buffer queries re-read guest offsets and check both serial
     const u64 get = address("nvnBufferGetAddress");
     const u64 map = address("nvnBufferMap");
     const u64 query = address("nvnMemoryPoolGetFlags");
-    const auto invoke = [&](u64 thunk, u64& x0) {
+    const auto invoke = [&](u64 thunk, u64& x0, u32 core = 0) {
         const u32 slot = static_cast<u32>((thunk - RegionBase) / Thunk::SlotBytes);
         return fx.bridge->TryDispatchScalar(&fx.owner, Thunk::SvcBase + slot, thunk + sizeof(u32),
-                                            recorder, x0, {});
+                                             recorder, x0, {}, core);
     };
+    for (u32 core = 0; core < Core::Hardware::NUM_CPU_CORES; ++core) {
+        u64 address_out = ScalarBuffer;
+        REQUIRE(invoke(get, address_out, core));
+        CHECK(address_out == storage + 0x100);
+    }
     u64 x0 = pool;
+    CHECK_FALSE(invoke(query, x0, Core::Hardware::NUM_CPU_CORES));
+    CHECK(x0 == pool);
     REQUIRE(invoke(query, x0));
     CHECK(x0 == flags);
     x0 = ScalarBuffer;
@@ -1580,15 +1592,20 @@ public:
         REQUIRE(memory.Read(address, &word, size));
         return word;
     }
-    Dynarmic::A64::Vector MemoryRead128(u64) override {
-        return {};
+    Dynarmic::A64::Vector MemoryRead128(u64 address) override {
+        Dynarmic::A64::Vector value{};
+        REQUIRE(memory.Read(address, &value, sizeof(value)));
+        return value;
     }
     void MemoryWrite(u64 address, u64 word, size_t size) override {
         REQUIRE(size <= sizeof(word));
         REQUIRE(memory.Write(address, &word, size));
         ++stores;
     }
-    void MemoryWrite128(u64, Dynarmic::A64::Vector) override {}
+    void MemoryWrite128(u64 address, Dynarmic::A64::Vector value) override {
+        REQUIRE(memory.Write(address, &value, sizeof(value)));
+        ++stores;
+    }
     void AddTicks(u64) override {}
     u64 GetTicksRemaining() override {
         return 0;
@@ -1655,10 +1672,200 @@ TEST_CASE("NVN arithmetic texture thunk sign-extends both ids without leaving gu
     CHECK(f.fast_calls == 0);
 }
 
+TEST_CASE("NVN guest binding queues preserve order, sizes and the direct SVC fallback",
+          "[nvn][nvn-scalar]") {
+    const auto* name = GENERATE(
+        "nvnCommandBufferBindTexture", "nvnCommandBufferBindVertexBuffer",
+        "nvnCommandBufferBindUniformBuffer", "nvnCommandBufferBindStorageBuffer",
+        "nvnCommandBufferCallCommands", "nvnCommandBufferBindBlendState",
+        "nvnCommandBufferBindColorState", "nvnCommandBufferBindChannelMaskState",
+        "nvnCommandBufferBindPolygonState", "nvnCommandBufferBindDepthStencilState",
+        "nvnCommandBufferDrawElementsInstanced");
+    CAPTURE(name);
+    const bool census = GENERATE(false, true);
+    ScalarJit f{ScalarCommand::Viewport, census};
+    auto& fx = f.fx;
+    fx.bridge->SetFunctionNames(Core::NvnHle::FunctionNames());
+    Core::NvnHle::Hle::Registry registry{fx.bridge.get()};
+    Core::NvnHle::Hle::RegisterCommandBufferFunctions(registry);
+    Core::NvnHle::Hle::RegisterCommandBufferBindFunctions(registry);
+    const auto handler = registry.Find(name);
+    REQUIRE(handler);
+    fx.image = MakeSdkImage(BridgeFixture::DefaultSymbols());
+    fx.bridge->PrepareSdk({fx.image, SyntheticRegionOffset, LoadBase, "synthetic"});
+    fx.bridge->Activate(&fx.owner, RegionBase, TitleId);
+    fx.port.PutString(NamePointer, name);
+    fx.port.ctx.r[0] = NamePointer;
+    REQUIRE(fx.Call(FindSlot(*fx.bridge, "nvnBootstrapLoader")));
+    f.thunk = fx.port.ctx.r[0];
+    REQUIRE(f.thunk >= RegionBase);
+    const auto slot = static_cast<u32>((f.thunk - RegionBase) / Thunk::SlotBytes);
+    REQUIRE(slot < Thunk::ReturnSlot);
+    const u32 count = fx.bridge->SlotSpan(slot);
+    if (census) {
+        CHECK(fx.bridge->BindingQueues() == 0);
+        CHECK(count == 1);
+        CHECK(fx.bridge->SlotCode(slot) == Thunk::SlotWords(slot));
+        return;
+    }
+    const u64 queue = fx.bridge->BindingQueues();
+    REQUIRE(queue == RegionBase + Thunk::BindingOffset);
+    REQUIRE(count > 1);
+    REQUIRE(slot + count < Thunk::ReturnSlot);
+    for (u32 i = 0; i <= count; ++i) {
+        const auto code = fx.bridge->SlotCode(slot + i);
+        REQUIRE(std::memcmp(fx.image.data() + SyntheticRegionOffset + Thunk::SlotOffset(slot + i),
+                            code.data(), sizeof(code)) == 0);
+        f.guest_code.insert(f.guest_code.end(), code.begin(), code.end());
+    }
+    REQUIRE(fx.bridge->SlotCode(slot + count) == Thunk::DirectSlotWords(slot + count));
+    ScalarJit stock;
+    const bool call = std::string_view{name} == "nvnCommandBufferCallCommands";
+    const bool state = std::string_view{name}.ends_with("State");
+    const bool indexed = std::string_view{name} == "nvnCommandBufferDrawElementsInstanced";
+    std::array<u64, 2> leaves{};
+    if (call) {
+        for (auto* item : {&f, &stock}) {
+            for (u32 i = 0; i < leaves.size(); ++i) {
+                item->Reserve(8);
+                const s32 coord = static_cast<s32>(i);
+                item->recorder.RecordScalar(ScalarCommand::Scissor, ScalarBuffer,
+                                            {coord, coord, 16, 16});
+                const auto handle = item->recorder.EndRecording(ScalarBuffer);
+                REQUIRE(handle != 0);
+                REQUIRE((!leaves[i] || leaves[i] == handle));
+                leaves[i] = handle;
+            }
+        }
+        REQUIRE(leaves[0] != leaves[1]);
+    }
+    stock.Reserve(128);
+    f.recorder.SetBindingQueues(queue);
+    f.Reserve(128);
+    constexpr u64 alias = ScalarBuffer + 0x320;
+    GuestTag tag{};
+    REQUIRE(f.memory.Read(ScalarBuffer, &tag, sizeof(tag)));
+    REQUIRE(f.memory.Write(alias, &tag, sizeof(tag)));
+    constexpr u32 capacity = BindingQueue::Capacity;
+    const auto queued = [&] {
+        BindingQueue q{};
+        REQUIRE(f.memory.Read(queue, &q, sizeof(q)));
+        return q;
+    };
+    constexpr u64 argument = ScalarBuffer + 0x400;
+    if (call || state) {
+        f.Start(1, f.thunk);
+        f.jit.SetRegister(1, call ? 1 : argument + 1);
+        f.jit.SetRegister(2, argument + 1);
+        CHECK(f.jit.Run() == StockExit);
+        if (call) {
+            f.Start(1, f.thunk);
+            f.jit.SetRegister(1, 2);
+            f.jit.SetRegister(2, argument);
+            CHECK(f.jit.Run() == StockExit);
+        }
+        CHECK(queued().count == 0);
+    }
+    if (indexed) {
+        for (const u32 reg : {1u, 2u}) {
+            f.Start(1, f.thunk);
+            f.jit.SetRegister(1, 2);
+            f.jit.SetRegister(2, 1);
+            f.jit.SetRegister(reg, 0x10000);
+            CHECK(f.jit.Run() == StockExit);
+            CHECK(queued().count == 0);
+        }
+    }
+    const auto invoke = [&](u32 i) {
+        const bool vertex = std::string_view{name} == "nvnCommandBufferBindVertexBuffer";
+        Context ctx{};
+        ctx.r[0] = ScalarBuffer;
+        ctx.r[1] = 0xABCD123400000000ULL | (vertex ? i % 16 : 2);
+        ctx.r[2] = vertex ? 0x1230000000ULL + 0x100 * i : (i % 16);
+        ctx.r[3] = vertex ? 0x381 : 0xABC0000000ULL + 0x200 * i;
+        ctx.r[4] = 0x1FF + i;
+        if (indexed) {
+            ctx.r[1] = 0x12340000'00000000ULL | (i ? i : 0xffff);
+            ctx.r[2] = 0x56780000'00000000ULL | (i ? i % 3 : 0xffff);
+            ctx.r[3] = i ? 300 + i : 0xffffffffu;
+            ctx.r[4] = 0x12345678'9abcdef0ULL + 16 * i;
+            ctx.r[5] = 0x80000000u + i;
+            ctx.r[6] = 0x80000000u - i;
+            ctx.r[7] = i;
+        }
+        if (call || state) {
+            // Overwrite one argument slot on every call before the host drains the queue.
+            const u64 value = call ? leaves[i % leaves.size()] : 0x5a5a8888'10203040ULL + i;
+            ctx.r[1] = call ? 0x12340000'00000001ULL : argument;
+            ctx.r[2] = argument;
+            for (auto* item : {&f, &stock}) {
+                REQUIRE(item->memory.Write(argument, &value, sizeof(value)));
+            }
+        }
+        f.Start(1, f.thunk, i & 1 ? alias : ScalarBuffer);
+        for (u32 r = 1; r <= 7; ++r) {
+            f.jit.SetRegister(r, ctx.r[r]);
+        }
+        REQUIRE(f.jit.Run() == FinishExit);
+        Core::NvnHle::Hle::Runtime::Instance().Run(ctx, stock.memory, stock.recorder, handler);
+    };
+    for (u32 i = 0; i < capacity; ++i) {
+        invoke(i);
+    }
+    CHECK(queued().count == capacity);
+    f.Start(1, f.thunk);
+    f.jit.SetRegister(1, 0);
+    REQUIRE(f.jit.Run() == StockExit);
+    CHECK(f.last_svc == Thunk::SvcBase + slot + count);
+    CHECK(f.jit.GetPC() == f.thunk + count * Thunk::SlotBytes + sizeof(u32));
+    CHECK(f.recorder.GetCommandMemoryUsed(ScalarBuffer) == stock.recorder.GetCommandMemoryUsed(ScalarBuffer));
+    CHECK(queued().count == 0);
+    invoke(0);
+    invoke(1);
+    for (auto* item : {&stock, &f}) {
+        REQUIRE(item->recorder.TryRecordScalar(ScalarCommand::Scissor, ScalarBuffer, {0, 0, 3, 4}));
+    }
+    CHECK(queued().count == 0);
+    invoke(3);
+    for (auto* item : {&stock, &f}) {
+        item->recorder.RecordScalar(ScalarCommand::Viewport, ScalarBuffer, {2, 5, 8, 7});
+    }
+    invoke(4);
+    for (auto* item : {&stock, &f}) {
+        const u64 handle = item->recorder.EndRecording(ScalarBuffer);
+        REQUIRE(handle);
+        REQUIRE(item->recorder.QueueSubmitCommands(ScalarQueue, std::array{handle}) == 1);
+        REQUIRE(item->sink.submitted.lists.size() == 1);
+    }
+    CHECK(queued().serial == 0);
+    CHECK(f.sink.submitted.lists[0] == stock.sink.submitted.lists[0]);
+    CHECK(f.recorder.GetCommandMemoryUsed(ScalarBuffer) == stock.recorder.GetCommandMemoryUsed(ScalarBuffer));
+    f.Start(1, f.thunk);
+    f.jit.SetRegister(1, 1);
+    REQUIRE(f.jit.Run() == StockExit);
+    CHECK(queued().count == 0);
+}
+
 TEST_CASE("NVN packed state guest code matches its HLE setter", "[nvn][nvn-scalar]") {
-    const auto* name = GENERATE("nvnBlendStateSetBlendTarget", "nvnBlendStateSetBlendFunc",
-                                "nvnBlendStateSetBlendEquation", "nvnColorStateSetBlendEnable",
-                                "nvnChannelMaskStateSetChannelMask");
+    const auto* name = GENERATE(
+        "nvnBlendStateSetDefaults",
+        "nvnColorStateSetDefaults",
+        "nvnColorStateSetLogicOp",
+        "nvnPolygonStateSetCullFace",
+        "nvnPolygonStateSetFrontFace",
+        "nvnPolygonStateSetPolygonMode",
+        "nvnPolygonStateSetPolygonOffsetEnables",
+        "nvnDepthStencilStateSetDepthTestEnable",
+        "nvnDepthStencilStateSetDepthWriteEnable",
+        "nvnDepthStencilStateSetDepthFunc",
+        "nvnDepthStencilStateSetStencilTestEnable",
+        "nvnDepthStencilStateSetStencilFunc",
+        "nvnDepthStencilStateSetStencilOp",
+        "nvnBlendStateSetBlendTarget",
+        "nvnBlendStateSetBlendFunc",
+        "nvnBlendStateSetBlendEquation",
+        "nvnColorStateSetBlendEnable",
+        "nvnChannelMaskStateSetChannelMask");
     const bool census = GENERATE(false, true);
     ScalarJit f{ScalarCommand::Viewport, census};
     auto& fx = f.fx;
@@ -1695,7 +1902,7 @@ TEST_CASE("NVN packed state guest code matches its HLE setter", "[nvn][nvn-scala
         CAPTURE(name, i);
         Context ctx{};
         ctx.r[0] = ScalarBuffer;
-        ctx.r[1] = i == 31 ? ~u64{0} : i;
+        ctx.r[1] = i == 31 ? ~u64{0} : (i == 30 ? 0x100 : i);
         for (u32 j = 2; j <= 5; ++j) {
             ctx.r[j] = 0xABCD123456780000 | (((i >> (j - 2)) & 1) ? i + 125 * j : 0);
         }

@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <span>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -342,7 +343,7 @@ private:
 struct List {
     std::vector<u64> words;
     std::vector<u64> refs; ///< sorted, unique serials referenced by the records
-    size_t record_end{};   ///< word index of the end marker
+    size_t record_end{}; ///< word index of the end marker
     std::vector<size_t> expansion_offsets; ///< calls and deferred records in word order
     std::vector<Action> actions;
     std::vector<u64> callees; ///< sorted, unique synthetic handles its CallList records call
@@ -355,6 +356,13 @@ struct List {
            list.expansion_offsets.size() * sizeof(size_t);
 }
 
+// A call with no deferred work, references or side effects can copy its payload directly.
+// The ordered map owns the immutable list. Its word span excludes the end marker.
+struct ListLookup {
+    const List* list{};
+    std::span<const u64> plain;
+};
+
 struct ListEntry {
     u64 end = 0; ///< end of the first command memory piece
     u64 stamp = 0; ///< synthetic lists: position in Impl::synthetic_lru (last submit/insert)
@@ -365,6 +373,7 @@ struct ListEntry {
 };
 
 struct CommandBufferObject : Object {
+    u64 bindings_va{};
     u64 callback = 0;
     u64 callback_data = 0;
     u64 cur = 0; ///< virtual write cursor in the current segment
@@ -408,11 +417,11 @@ public:
     [[nodiscard]] std::vector<u64> ClearIf(Predicate&& predicate) {
         std::lock_guard lock{mutex};
         std::vector<u64> removed;
-        for (u64& entry : entries) {
-            if (entry != 0 && predicate(entry)) {
-                removed.push_back(entry);
-                entry = 0;
-                dirty = true;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            if (entries[i] != 0 && predicate(entries[i])) {
+                removed.push_back(entries[i]);
+                entries[i] = 0;
+                MarkDirty(i);
             }
         }
         return removed;
@@ -429,10 +438,22 @@ private:
     std::mutex mutex;
     std::vector<u64> entries;
     std::vector<Range> ranges;
+    // A retired table can be several submissions behind if the replay thread held it.
+    // Remember the last change to each block so even that table can be brought up to date.
+    static constexpr size_t EntriesPerBlock = 256;
+    std::vector<u64> block_revisions;
+    u64 revision = 0;
+
+    void MarkDirty(size_t index) {
+        block_revisions[index / EntriesPerBlock] = revision + 1;
+        dirty = true;
+    }
+
     // Submissions can outlive the table and release their last reference on the replay thread.
     struct Spare {
         std::mutex mutex;
         std::unique_ptr<std::vector<u64>> table;
+        u64 revision = 0;
     };
     std::shared_ptr<Spare> spare{std::make_shared<Spare>()};
     std::shared_ptr<const std::vector<u64>> snapshot;
@@ -549,6 +570,7 @@ struct Recorder::Impl {
     // under sink_mutex.
     std::atomic<UniformSnapshotMode> uniform_snapshot{UniformSnapshotMode::Off};
     std::atomic<bool> batch_command_copies{false};
+    u64 binding_queues{};
     UniformSnapshotPools snapshot_pools;
     UniformSnapshotCpuPages snapshot_cpu;
     UniformSnapshotScratch snapshot_scratch;
@@ -579,7 +601,7 @@ struct Recorder::Impl {
     std::map<u64, ListEntry> lists;
     // The ordered map owns the lists. Ordinary command memory needs no LRU updates, so
     // expansion can go straight to the immutable recording without touching the map node.
-    Common::unordered_map<u64, const List*> lists_by_handle;
+    Common::unordered_map<u64, ListLookup> lists_by_handle;
     const std::shared_ptr<RecordedWordPool> recorded_word_pool;
     /// Synthetic lists by last use (stamp -> handle): the least recently submitted goes first when
     /// the cap is reached.
@@ -641,7 +663,7 @@ struct Recorder::Impl {
     u64 AnonymousSamplerSerial(const SamplerDesc& desc);
 
     // ---- submission -----------------------------------------------------------------------------
-    [[nodiscard]] const List* FindListLocked(u64 handle, u64 presents);
+    [[nodiscard]] ListLookup FindListLocked(u64 handle, u64 presents);
     bool ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
                       std::vector<u64>& refs, u32 depth, u64 presents);
     void ResolveDeferred(u64* record);
@@ -690,6 +712,8 @@ struct Recorder::Impl {
     }
     /// Drops the references of a recording that never ended and clears its state.
     void AbandonRecording(CommandBufferObject& cb);
+    void FinishBindings(CommandBufferObject& cb);
+    bool DrainBindings(CommandBufferObject& cb, bool fast = false);
 
     /// Reads a texture view from the guest (view_va == 0: default view).
     bool ReadView(u64 view_va, TextureViewDesc& view);

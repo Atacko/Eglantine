@@ -331,6 +331,38 @@ TEST_CASE("nvn recorder: only idle descriptor snapshots are recycled", "[nvn][re
     CHECK(retained[1000] == 11);
 }
 
+TEST_CASE("nvn recorder: an older descriptor snapshot catches up across blocks", "[nvn][recorder]") {
+    DescriptorTable table;
+    const u32 base = table.Allocate(1024);
+    const u32 tail = table.Allocate(1024);
+    u64 previous{};
+    REQUIRE(table.Set(base, 1, 11, previous));
+    REQUIRE(table.Set(base, 512, 12, previous));
+    REQUIRE(table.Set(tail, 300, 22, previous));
+    REQUIRE(table.Set(tail, 900, 66, previous));
+    auto first = table.Snapshot();
+    const u64* const idle = first.Values().data();
+    REQUIRE(table.ReplaceSerial(11, 33) == 1);
+    const auto second = table.Snapshot();
+    REQUIRE(table.ClearIf([](u64 entry) { return entry == 12; }) == std::vector<u64>{12});
+    const auto third = table.Snapshot();
+    REQUIRE(table.Release(tail) == std::vector<u64>{22, 66});
+    const auto small = table.Snapshot();
+    REQUIRE(small.size() == 2);
+    REQUIRE(table.Allocate(1024) == tail);
+    first = {};
+    REQUIRE(table.Set(tail, 600, 44, previous));
+    const auto latest = table.Snapshot();
+    REQUIRE(latest.size() == tail + 601);
+    CHECK(latest.Values().data() == idle);
+    CHECK(latest[1] == 33);
+    CHECK(latest[512] == 0);
+    CHECK(latest[tail + 300] == 0);
+    CHECK(latest[tail + 600] == 44);
+    CHECK(second[512] == 12);
+    CHECK(third[tail + 300] == 22);
+}
+
 TEST_CASE("nvn recorder: descriptor pool bases and snapshots", "[nvn]") {
     Fixture f;
     REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));
@@ -655,6 +687,32 @@ TEST_CASE("nvn recorder: queue order and nested call expansion", "[nvn]") {
     CHECK(f.recorder.QueueSubmitCommands(queue_a, std::array<u64, 1>{0x12345678}) ==
           f.recorder.QueueLastSeq(queue_a));
     CHECK(f.recorder.Stats().unknown_call_handle > 0);
+}
+
+TEST_CASE("nvn recorder: nested plain lists honor replacements and preserve submitted data",
+          "[nvn][recorder]") {
+    Fixture f;
+    f.recorder.SetCommandListBatching(GENERATE(false, true));
+    const auto replace = [&](u32 n) {
+        return f.Record(0, [&] { f.recorder.DrawArrays(Fixture::CMD, 4, 0, n, 1, 0); });
+    };
+    const u64 leaf = replace(5);
+    const u64 parent = f.Record(0x1000, [&] {
+        f.recorder.CallCommands(Fixture::CMD, std::array{leaf, leaf});
+    });
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{parent}) == 1);
+    REQUIRE(replace(15) == leaf);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{parent}) == 2);
+    REQUIRE(f.sink.submissions.size() == 2);
+    for (size_t i = 0; i < 2; ++i) {
+        const auto& records = f.sink.submissions[i].lists.at(0);
+        REQUIRE(Ops(records) == std::vector<Op>{Op::Draw, Op::Draw});
+        for (size_t j = 0; j < 2; ++j) {
+            const auto* header = FindRecord(records, Op::Draw, j);
+            REQUIRE(header);
+            CHECK(RecordPayload<DrawPayload>(header)->count == (i == 0 ? 5 : 15));
+        }
+    }
 }
 
 TEST_CASE("nvn recorder: re-recording the same memory keeps old submissions intact", "[nvn]") {

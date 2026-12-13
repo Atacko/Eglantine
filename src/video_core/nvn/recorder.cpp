@@ -45,9 +45,9 @@ std::vector<u64> DescriptorTable::Release(u32 base) {
                 if (entries[i] != 0) {
                     removed.push_back(entries[i]);
                     entries[i] = 0;
+                    MarkDirty(i);
                 }
             }
-            dirty = true;
             return removed;
         }
     }
@@ -58,6 +58,7 @@ bool DescriptorTable::Set(u32 base, u32 id, u64 serial, u64& previous) {
     std::lock_guard lock{mutex};
     const size_t index = static_cast<size_t>(base) + id;
     if (index >= entries.size()) {
+        block_revisions.resize(index / EntriesPerBlock + 1);
         entries.resize(index + 1, 0);
     }
     previous = entries[index];
@@ -65,7 +66,7 @@ bool DescriptorTable::Set(u32 base, u32 id, u64 serial, u64& previous) {
         return false;
     }
     entries[index] = serial;
-    dirty = true;
+    MarkDirty(index);
     return true;
 }
 
@@ -75,10 +76,10 @@ u32 DescriptorTable::ReplaceSerial(u64 old_serial, u64 new_serial) {
     }
     std::lock_guard lock{mutex};
     u32 replaced = 0;
-    for (u64& serial : entries) {
-        if (serial == old_serial) {
-            serial = new_serial;
-            dirty = true;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i] == old_serial) {
+            entries[i] = new_serial;
+            MarkDirty(i);
             ++replaced;
         }
     }
@@ -96,18 +97,28 @@ IdSnapshot DescriptorTable::Snapshot() {
         // Drop our reference first so an idle snapshot is available for this very copy.
         snapshot.reset();
         std::unique_ptr<std::vector<u64>> next;
+        u64 previous{};
         {
             std::lock_guard guard{spare->mutex};
             next = std::move(spare->table);
+            previous = spare->revision;
         }
         if (!next) {
-            next = std::make_unique<std::vector<u64>>();
+            next = std::make_unique<std::vector<u64>>(entries.begin(), entries.begin() + size);
+        } else {
+            next->resize(size);
+            for (size_t i = 0; i < size; i += EntriesPerBlock) {
+                if (block_revisions[i / EntriesPerBlock] > previous) {
+                    std::copy_n(entries.data() + i, std::min(EntriesPerBlock, size - i),
+                                next->data() + i);
+                }
+            }
         }
-        next->assign(entries.begin(), entries.begin() + size);
-        snapshot = {next.release(), [slot = spare](std::vector<u64>* old) {
+        snapshot = {next.release(), [slot = spare, current = ++revision](std::vector<u64>* old) {
                         std::unique_ptr<std::vector<u64>> retired{old};
                         std::lock_guard guard{slot->mutex};
                         slot->table.swap(retired);
+                        slot->revision = current;
                     }};
         dirty = false;
     }
@@ -326,6 +337,10 @@ void Recorder::Impl::AbandonRecording(CommandBufferObject& cb) {
     if (cb.recording == 0 && cb.refs.empty()) {
         return;
     }
+    if (cb.bindings_va) {
+        DrainBindings(cb);
+        FinishBindings(cb);
+    }
     ReleaseRefs(cb.refs);
     cb.words.clear();
     cb.refs.clear();
@@ -533,14 +548,14 @@ u64 Recorder::Impl::AnonymousSamplerSerial(const SamplerDesc& desc) {
 
 // ---- Handle -> list map -----------------------------------------------------------------------------
 
-const List* Recorder::Impl::FindListLocked(u64 handle, u64 presents) {
+ListLookup Recorder::Impl::FindListLocked(u64 handle, u64 presents) {
     if (handle < SYNTHETIC_BASE) {
         const auto it = lists_by_handle.find(handle);
-        return it == lists_by_handle.end() ? nullptr : it->second;
+        return it == lists_by_handle.end() ? ListLookup{} : it->second;
     }
     const auto it = lists.find(handle);
     if (it == lists.end()) {
-        return nullptr;
+        return {};
     }
     ListEntry& entry = it->second;
     entry.last_used_present = presents;
@@ -549,7 +564,7 @@ const List* Recorder::Impl::FindListLocked(u64 handle, u64 presents) {
         entry.stamp = ++lru_clock;
         synthetic_lru.emplace(entry.stamp, handle);
     }
-    return entry.list.get();
+    return {entry.list.get(), {}};
 }
 
 void Recorder::Impl::NoteCalleesLocked(const List& list, bool add) {
@@ -644,7 +659,12 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
         auto [inserted_it, inserted_ok] = lists.try_emplace(handle);
         ListEntry& entry = inserted_it->second;
         if (handle < SYNTHETIC_BASE) {
-            lists_by_handle[handle] = &inserted;
+            ListLookup lookup{&inserted, {}};
+            if (inserted.expansion_offsets.empty() && inserted.refs.empty() &&
+                inserted.actions.empty()) {
+                lookup.plain = {inserted.words.data(), inserted.record_end};
+            }
+            lists_by_handle[handle] = lookup;
         }
         entry.end = ranges.front().second;
         entry.bytes = ListBytes(inserted);
@@ -753,7 +773,12 @@ void Recorder::Impl::ResolveDeferred(u64* record) {
 
 bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
                                   std::vector<u64>& refs, u32 depth, u64 presents) {
-    const List* const list = FindListLocked(handle, presents);
+    const ListLookup lookup = FindListLocked(handle, presents);
+    const List* const list = lookup.list;
+    if (depth && !lookup.plain.empty() && batch_command_copies.load(std::memory_order_relaxed)) {
+        out.insert(out.end(), lookup.plain.begin(), lookup.plain.end());
+        return true;
+    }
     if (list == nullptr) {
         return false;
     }
@@ -2089,12 +2114,11 @@ std::optional<BufferInfo> Recorder::TryGetBuffer(u64 buffer_va) {
     }
     std::optional<BufferInfo> result;
     impl->buffers.TryWithLive(fields.tag.serial, [&](const BufferObject& buffer) {
-        return impl->memory_pools.TryWithLive(
-            buffer.pool_serial, [&](const MemoryPoolObject& pool) {
-                result = BufferInfo{buffer.serial, pool.serial, pool.address + fields.offset,
-                                    fields.offset, fields.size, pool.flags};
-                return true;
-            });
+        return impl->memory_pools.TryWithLive(buffer.pool_serial, [&](const MemoryPoolObject& pool) {
+            result = BufferInfo{buffer.serial, pool.serial, pool.address + fields.offset,
+                                fields.offset, fields.size, pool.flags};
+            return true;
+        });
     });
     return result;
 }

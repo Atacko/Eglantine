@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "core/hardware_properties.h"
 #include "core/hle/kernel/svc_types.h"
 #include "core/hle/nvn/config.h"
 #include "core/hle/nvn/thunk_encoding.h"
@@ -135,7 +136,7 @@ public:
     /// Completes slot and boot checks on a callback whose thunk words have been validated.
     [[nodiscard]] bool TryDispatchScalar(const void* process, u32 svc, u64 pc,
                                          VideoCommon::Nvn::Recorder& recorder, u64& x0,
-                                         const std::array<u64, 4>& values);
+                                         const std::array<u64, 4>& values, u32 core = 0);
 
     /// System shutdown hook: stops the reporter and writes the final reports. Idempotent.
     static void Shutdown();
@@ -233,6 +234,9 @@ public:
     [[nodiscard]] u32 AllocatedSlots() const {
         return next_slot.load(std::memory_order_acquire);
     }
+    [[nodiscard]] u64 BindingQueues() const {
+        return binding_queues ? region_base + Thunk::BindingOffset : 0;
+    }
     [[nodiscard]] u64 RegionBase() const {
         return region_base;
     }
@@ -305,9 +309,17 @@ private:
     std::map<std::string, u32, std::less<>> name_ids;
     std::array<HleFn, MaxFunctions> hle_bodies{};
     std::array<ScalarFn, MaxFunctions> scalar_bodies{};
-    std::map<u32, std::vector<u32>> guest_bodies;
-    std::shared_mutex scalar_mutex;
+    std::map<u32, std::span<const u32>> guest_bodies;
+    // A reader on one emulated core need not modify another core's lock on every
+    // command. Publication and shutdown take all the locks in core order.
+    struct alignas(64) ScalarCore {
+        std::shared_mutex mutex;
+    };
+    using ScalarLocks = std::array<std::unique_lock<std::shared_mutex>, Hardware::NUM_CPU_CORES>;
+    [[nodiscard]] ScalarLocks LockScalarCores();
+    std::array<ScalarCore, Hardware::NUM_CPU_CORES> scalar_cores;
     bool scalar_active{};
+    bool binding_queues{};
     std::map<std::string, HleFn, std::less<>> nv_hooks;
     std::map<std::string, HleFn, std::less<>> nv_observers;
     std::array<std::atomic<u64>, MaxFunctions> unimplemented_calls{};

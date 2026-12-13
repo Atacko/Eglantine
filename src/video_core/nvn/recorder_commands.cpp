@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 
 #include "common/boot_counter.h"
@@ -97,6 +98,9 @@ CommandBufferObject* Recorder::Impl::Recording(u64 cmd_va, const char* function)
                          function);
         ++stats.records_dropped;
         return nullptr;
+    }
+    if (cb->bindings_va) {
+        DrainBindings(*cb);
     }
     return cb;
 }
@@ -266,6 +270,9 @@ void Recorder::AddCommandMemory(u64 cmd_va, u64 memory_pool_va, s64 offset, u64 
     if (!cb) {
         return;
     }
+    if (cb->bindings_va) {
+        impl->DrainBindings(*cb);
+    }
     const MemoryPoolObject* pool =
         memory_pool_va
             ? impl->Lookup(impl->memory_pools, ObjectKind::MemoryPool, memory_pool_va, __func__)
@@ -293,14 +300,20 @@ void Recorder::AddControlMemory(u64 cmd_va, u64 size) {
 }
 
 u64 Recorder::GetCommandMemoryUsed(u64 cmd_va) {
-    const CommandBufferObject* cb =
+    CommandBufferObject* cb =
         impl->Lookup(impl->command_buffers, ObjectKind::CommandBuffer, cmd_va, __func__);
+    if (cb && cb->bindings_va) {
+        impl->DrainBindings(*cb);
+    }
     return cb ? cb->used : 0;
 }
 
 u64 Recorder::GetCommandMemoryFree(u64 cmd_va) {
-    const CommandBufferObject* cb =
+    CommandBufferObject* cb =
         impl->Lookup(impl->command_buffers, ObjectKind::CommandBuffer, cmd_va, __func__);
+    if (cb && cb->bindings_va) {
+        impl->DrainBindings(*cb);
+    }
     return cb && cb->end > cb->cur ? cb->end - cb->cur : 0;
 }
 
@@ -318,6 +331,10 @@ u64 Recorder::GetControlMemorySize(u64 cmd_va) {
     return GetControlMemoryFree(cmd_va);
 }
 
+void Recorder::SetBindingQueues(u64 address) {
+    impl->binding_queues = address;
+}
+
 void Recorder::BeginRecording(u64 cmd_va) {
     CommandBufferObject* cb =
         impl->Lookup(impl->command_buffers, ObjectKind::CommandBuffer, cmd_va, __func__);
@@ -329,6 +346,14 @@ void Recorder::BeginRecording(u64 cmd_va) {
     }
     impl->AbandonRecording(*cb); // drops the references of a recording that never ended
     cb->recording = 2; // the first record is the handle: there is no BEGIN record
+    const u32 slot = static_cast<u32>(cb->serial);
+    if (impl->binding_queues && slot < BindingQueue::Slots) {
+        const u64 address = impl->binding_queues + slot * sizeof(BindingQueue);
+        const u64 header[]{cb->serial, 0};
+        if (impl->memory.Write(address, header, sizeof(header))) {
+            cb->bindings_va = address;
+        }
+    }
 }
 
 u64 Recorder::EndRecording(u64 cmd_va) {
@@ -387,6 +412,7 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     cb->actions.clear();
     cb->pieces.clear();
     cb->ref_cache.fill(0);
+    impl->FinishBindings(*cb);
     cb->recording = 0;
     impl->InsertList(handle, ranges, std::move(list));
     return handle;
@@ -528,6 +554,20 @@ void EmitHandle(Recorder::Impl& impl, CommandBufferObject& cb, Op kind, u32 stag
     *const_cast<u64*>(TrailingArray<u64>(payload)) = rebased;
 }
 
+void EmitIndexedDraw(Recorder::Impl& impl, CommandBufferObject& cb, u32 mode, u32 index_type,
+                     u32 count, u64 index_address, s32 base_vertex, u32 base_instance,
+                     u32 instance_count) {
+    auto* payload = impl.Emit<DrawIndexedPayload>(cb, Op::DrawIndexed);
+    payload->mode = mode;
+    payload->index_type = index_type;
+    payload->count = count;
+    payload->base_vertex = base_vertex;
+    payload->base_instance = base_instance;
+    payload->instance_count = instance_count;
+    payload->index_address = index_address;
+    payload->max_draws = 1;
+}
+
 void EmitState(Recorder::Impl& impl, CommandBufferObject& cb, u32 index, const u8* bytes) {
     const u32 size = STATE_OBJECT_SIZES[index];
     auto* payload = impl.Emit<BindStatePayload>(cb, Op::BindState, 0, size);
@@ -538,10 +578,8 @@ void EmitState(Recorder::Impl& impl, CommandBufferObject& cb, u32 index, const u
 
 u32 ProgramStages(u32 stages, u32 program_stages) {
     constexpr u32 compute_bit = 1U << 5;
-    if ((stages & program_stages & compute_bit) != 0) {
-        return stages;
-    }
-    return stages | (program_stages & ~compute_bit);
+    return (stages & program_stages & compute_bit) != 0 ? stages
+                                                        : stages | (program_stages & ~compute_bit);
 }
 
 bool HasRoom(const CommandBufferObject& cb, size_t payload_bytes) {
@@ -551,6 +589,107 @@ bool HasRoom(const CommandBufferObject& cb, size_t payload_bytes) {
 }
 
 } // namespace
+
+void Recorder::Impl::FinishBindings(CommandBufferObject& cb) {
+    if (cb.bindings_va) {
+        constexpr u64 inactive = 0;
+        memory.Write(cb.bindings_va, &inactive, sizeof(inactive));
+        cb.bindings_va = 0;
+    }
+}
+
+bool Recorder::Impl::DrainBindings(CommandBufferObject& cb, bool fast) {
+    BindingQueue queue;
+    if (fast ? !memory.TryReadNormalPage(cb.bindings_va, &queue, sizeof(queue))
+             : !memory.Read(cb.bindings_va, &queue, sizeof(queue))) {
+        if (!fast) {
+            FinishBindings(cb);
+            ++stats.bad_guest_read;
+        }
+        return false;
+    }
+    if (queue.serial != cb.serial || queue.count > BindingQueue::Capacity) {
+        if (!fast) {
+            FinishBindings(cb);
+            ++stats.bad_argument;
+        }
+        return false;
+    }
+    if (queue.count == 0) {
+        return true;
+    }
+
+    // A direct callback may neither allocate nor cross a segment boundary. Leave the
+    // entire queue for the ordinary HLE handler if the worst-case expansion cannot fit.
+    constexpr size_t largest = sizeof(RecordHeader) +
+        (std::max)({sizeof(BindHandlesPayload) + sizeof(u64),
+                    sizeof(BindBuffersPayload) + sizeof(BufferRange),
+                    sizeof(BindVertexBuffersPayload) + sizeof(BufferRange),
+                    sizeof(CallListPayload), sizeof(BindStatePayload) + sizeof(u64),
+                    sizeof(DrawIndexedPayload)});
+    if (fast && !HasRoom(cb, largest * queue.count - sizeof(RecordHeader))) {
+        return false;
+    }
+    constexpr u32 empty = 0;
+    if (!memory.Write(cb.bindings_va + offsetof(BindingQueue, count), &empty, sizeof(empty))) {
+        if (!fast) {
+            FinishBindings(cb);
+            ++stats.bad_guest_read;
+        }
+        return false;
+    }
+    for (u32 i = 0; i < queue.count; ++i) {
+        const auto& entry = queue.entries[i];
+        if (entry.command == static_cast<u32>(ScalarCommand::DrawElementsInstanced)) {
+            const auto draw = std::bit_cast<BindingQueue::IndexedDraw>(entry);
+            EmitIndexedDraw(*this, cb, draw.mode_and_type & 0xffff, draw.mode_and_type >> 16,
+                            draw.count, draw.index_address, draw.base_vertex, draw.base_instance,
+                            draw.instance_count);
+            continue;
+        }
+        if (entry.stage >= 8 || entry.index < 0) {
+            ++stats.bad_argument;
+            continue;
+        }
+        switch (entry.command) {
+        case static_cast<u32>(ScalarCommand::BindTexture):
+            EmitHandle(*this, cb, Op::BindTextures, entry.stage, entry.index, entry.value);
+            break;
+        case static_cast<u32>(ScalarCommand::BindUniformBuffer):
+            EmitBuffer(*this, cb, Op::BindUniformBuffers, entry.stage, entry.index, entry.value,
+                       (entry.size + 0xff) & ~u64{0xff});
+            break;
+        case static_cast<u32>(ScalarCommand::BindStorageBuffer):
+            EmitBuffer(*this, cb, Op::BindStorageBuffers, entry.stage, entry.index, entry.value,
+                       entry.size);
+            break;
+        case static_cast<u32>(ScalarCommand::BindVertexBuffer):
+            if (entry.index < 16) {
+                EmitVertexBuffer(*this, cb, entry.index, entry.value, entry.size);
+            } else {
+                ++stats.bad_argument;
+            }
+            break;
+        case static_cast<u32>(ScalarCommand::CallCommands):
+            Emit<CallListPayload>(cb, Op::CallList)->handle = entry.value;
+            break;
+        case static_cast<u32>(ScalarCommand::BindState): {
+            const auto kind = static_cast<u32>(entry.index);
+            if (kind >= std::size(STATE_OBJECT_SIZES) ||
+                STATE_OBJECT_SIZES[kind] > sizeof(entry.value)) {
+                ++stats.bad_argument;
+                break;
+            }
+            EmitState(*this, cb, kind, reinterpret_cast<const u8*>(&entry.value));
+            break;
+        }
+        default:
+            ++stats.bad_argument;
+            break;
+        }
+    }
+    return true;
+}
 
 bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::array<u64, 4>& args) {
     if (command == ScalarCommand::None || cmd_va == 0) {
@@ -563,7 +702,7 @@ bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::arr
     }
     // Keep the slab generation live. All failure paths precede the first write to it.
     return impl->command_buffers.TryWithLive(tag.serial, [&](CommandBufferObject& cb) {
-        if (!cb.recording) {
+        if (!cb.recording || (cb.bindings_va && !impl->DrainBindings(cb, true))) {
             return false;
         }
         const u32 stage = static_cast<u32>(args[0]);
@@ -1123,7 +1262,7 @@ void Recorder::BindProgram(u64 cmd_va, u64 program_va, u32 stages) {
 void Recorder::BindState(u64 cmd_va, StateKind kind, u64 state_va) {
     RECORDING(cb)
     const u32 index = static_cast<u32>(kind);
-    if (index >= std::size(STATE_OBJECT_SIZES)) {
+    if (index >= 6) {
         BAD_ARGUMENT();
     }
     const u32 size = STATE_OBJECT_SIZES[index];
@@ -1525,15 +1664,8 @@ void Recorder::MultiDrawArraysIndirectCount(u64 cmd_va, u32 mode, u64 indirect,
 void Recorder::DrawElements(u64 cmd_va, u32 mode, u32 index_type, u32 count, u64 index_address,
                             s32 base_vertex, u32 base_instance, u32 instance_count) {
     RECORDING(cb)
-    auto* payload = impl->Emit<DrawIndexedPayload>(*cb, Op::DrawIndexed);
-    payload->mode = mode;
-    payload->index_type = index_type;
-    payload->count = count;
-    payload->base_vertex = base_vertex;
-    payload->base_instance = base_instance;
-    payload->instance_count = instance_count;
-    payload->index_address = index_address;
-    payload->max_draws = 1;
+    EmitIndexedDraw(*impl, *cb, mode, index_type, count, index_address, base_vertex, base_instance,
+                    instance_count);
 }
 
 void Recorder::DrawElementsIndirect(u64 cmd_va, u32 mode, u32 index_type, u64 index_address,

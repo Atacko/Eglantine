@@ -34,6 +34,7 @@
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/k_thread_queue.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/memory.h"
@@ -348,6 +349,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
     }
     gate->SetFailureCallback(
         [this, &system](std::string reason) { OnSinkFailure(system, std::move(reason)); });
+    recorder->SetBindingQueues(Bridge::Instance().BindingQueues());
     recorder->SetCommandListBatching(true);
     LOG_INFO(Core, "[nvn] batching command-list copies at submit");
     {

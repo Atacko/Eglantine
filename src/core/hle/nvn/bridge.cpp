@@ -36,6 +36,136 @@
 namespace Core::NvnHle {
 namespace {
 
+using VideoCommon::Nvn::BindingQueue;
+using VideoCommon::Nvn::ScalarCommand;
+using VideoCommon::Nvn::StateKind;
+
+struct BindingSpec {
+    ScalarCommand command{};
+    StateKind state{};
+};
+
+constexpr BindingSpec QueuedBinding(std::string_view name) {
+    if (name == "nvnCommandBufferBindTexture") {
+        return {ScalarCommand::BindTexture};
+    }
+    if (name == "nvnCommandBufferBindUniformBuffer") {
+        return {ScalarCommand::BindUniformBuffer};
+    }
+    if (name == "nvnCommandBufferBindStorageBuffer") {
+        return {ScalarCommand::BindStorageBuffer};
+    }
+    if (name == "nvnCommandBufferBindVertexBuffer") {
+        return {ScalarCommand::BindVertexBuffer};
+    }
+    if (name == "nvnCommandBufferDrawElementsInstanced") {
+        return {ScalarCommand::DrawElementsInstanced};
+    }
+    if (name == "nvnCommandBufferCallCommands") {
+        return {ScalarCommand::CallCommands};
+    }
+    if (name == "nvnCommandBufferBindBlendState") {
+        return {ScalarCommand::BindState, StateKind::Blend};
+    }
+    if (name == "nvnCommandBufferBindColorState") {
+        return {ScalarCommand::BindState, StateKind::Color};
+    }
+    if (name == "nvnCommandBufferBindChannelMaskState") {
+        return {ScalarCommand::BindState, StateKind::ChannelMask};
+    }
+    if (name == "nvnCommandBufferBindPolygonState") {
+        return {ScalarCommand::BindState, StateKind::Polygon};
+    }
+    if (name == "nvnCommandBufferBindDepthStencilState") {
+        return {ScalarCommand::BindState, StateKind::DepthStencil};
+    }
+    return {ScalarCommand::None};
+}
+
+// The last slot stays a complete direct SVC entry, including its usual PC and code
+// checks. Only the first slots execute in the guest. X9-X14 are AAPCS64 temporaries.
+constexpr u32 BindingSlots = 8;
+constexpr auto BindingWords(u32 slot, BindingSpec spec) {
+    const auto command = spec.command;
+    using namespace VideoCommon::Nvn;
+    static_assert(GUEST_TAG_MAGIC == 0x564E4445 && static_cast<u32>(ObjectKind::CommandBuffer) == 3);
+    static_assert(BindingQueue::Slots == 256 && BindingQueue::Capacity == 15);
+    static_assert(offsetof(BindingQueue, count) == 8 && offsetof(BindingQueue, entries) == 32);
+    static_assert(offsetof(BindingQueue::Entry, value) == 16);
+    static_assert(Thunk::BindingBytes == BindingQueue::Slots * sizeof(BindingQueue));
+    const u32 distance = Thunk::BindingOffset - Thunk::SlotOffset(slot) - 9 * sizeof(u32);
+    const bool vertex = command == ScalarCommand::BindVertexBuffer;
+    const u32 nop = 0xD503201F;
+    std::array<u32, BindingSlots * 4> code{
+        0xB4000400, // cbz x0, fallback
+        0xA9402809, // ldp x9, x10, [x0]        tag, serial
+        0xD28888AB, // mov x11, #0x4445
+        0xF2AAC9CB, // movk x11, #0x564e, lsl #16
+        0xF2C0006B, // movk x11, #3, lsl #32
+        0xEB0B013F, // cmp x9, x11
+        0x54000341, // b.ne fallback
+        0x7104015F, // cmp w10, #256
+        0x54000302, // b.hs fallback
+        0x1000000C | ((distance >> 2) << 5), // adr x12, queues
+        0x2A0A03EB, // mov w11, w10
+        0x8B0B258C, // add x12, x12, x11, lsl #9
+        0xF9400189, // ldr x9, [x12]            recording serial, including generation
+        0xEB0A013F, // cmp x9, x10
+        0x54000241, // b.ne fallback
+        0xB400022A, // cbz x10, fallback
+        0xB940098B, // ldr w11, [x12, #8]
+        0x71003D7F, // cmp w11, #15
+        0x540001C2, // b.hs fallback
+        0x8B0B158D, // add x13, x12, x11, lsl #5
+        0x5280000E | (static_cast<u32>(command) << 5), // mov w14, command
+    };
+    // Copy pointed-to arguments while they are valid. The ordinary entry handles arrays,
+    // null pointers and unaligned reads. Neither the pointer nor a deferred read is queued.
+    auto emit = code.begin() + 21;
+    if (command == ScalarCommand::DrawElementsInstanced) {
+        static_assert(offsetof(BindingQueue::IndexedDraw, index_address) == 16);
+        *emit++ = 0x2A020029; // orr w9, w1, w2
+        *emit++ = 0x72103D3F; // tst w9, #0xffff0000
+        *emit++ = 0x54000121; // b.ne fallback
+        *emit++ = 0x2A02402A; // orr w10, w1, w2, lsl #16
+        *emit++ = 0x290429AE; // stp w14, w10, [x13, #32]
+        *emit++ = 0x290515A3; // stp w3, w5, [x13, #40]
+        *emit++ = 0xF90019A4; // str x4, [x13, #48]
+        *emit++ = 0x29071DA6; // stp w6, w7, [x13, #56]
+    } else if (command == ScalarCommand::CallCommands) {
+        *emit++ = 0x7100043F; // cmp w1, #1
+        *emit++ = 0x54000141; // b.ne fallback
+        *emit++ = 0xB4000122; // cbz x2, fallback
+        *emit++ = 0xF240085F; // tst x2, #7
+        *emit++ = 0x540000E1; // b.ne fallback
+        *emit++ = 0xF9400049; // ldr x9, [x2]
+        *emit++ = 0xA9027DAE; // stp x14, xzr, [x13, #32]
+        *emit++ = 0xA9037DA9; // stp x9, xzr, [x13, #48]
+    } else if (command == ScalarCommand::BindState) {
+        const u32 kind = static_cast<u32>(spec.state);
+        const bool wide = STATE_OBJECT_SIZES[kind] == 8;
+        *emit++ = 0xB4000161; // cbz x1, fallback
+        *emit++ = wide ? 0xF240083F : 0xF240043F; // tst x1, #7 or #3
+        *emit++ = 0x54000121; // b.ne fallback
+        *emit++ = wide ? 0xF9400029 : 0xB9400029; // ldr x9/w9, [x1]
+        *emit++ = 0x5280000A | (kind << 5); // mov w10, kind
+        *emit++ = 0xA90229AE; // stp x14, x10, [x13, #32]
+        *emit++ = 0xA9037DA9; // stp x9, xzr, [x13, #48]
+    } else {
+        *emit++ = vertex ? 0x7100403Fu : 0x7100203Fu; // cmp w1, #16 or #8
+        *emit++ = 0x54000142; // b.hs fallback
+        *emit++ = vertex ? nop : 0x37F80122; // tbnz w2, #31, fallback
+        *emit++ = vertex ? 0x29047DAEu : 0x290405AEu; // stp w14, wzr/w1, [x13, #32]
+        *emit++ = vertex ? 0xB90029A1u : 0xB90029A2u; // str w1/w2, [x13, #40]
+        *emit++ = vertex ? 0xA9030DA2u : 0xA90311A3u; // stp x2,x3 or x3,x4, [x13, #48]
+    }
+    *emit++ = 0x1100056B; // add w11, w11, #1
+    *emit++ = 0xB900098B; // str w11, [x12, #8]
+    *emit++ = 0xD65F03C0; // ret
+    std::fill(emit, code.end(), Thunk::Brk0);
+    return code;
+}
+
 constexpr size_t MaxProcNameLength = 256;
 constexpr std::string_view BootstrapName = "nvnBootstrapLoader";
 constexpr std::string_view ProcAddressName = "nvnDeviceGetProcAddress";
@@ -403,18 +533,26 @@ void Bridge::SetFunctionNames(std::span<const std::string_view> function_names) 
     }
 }
 
+Bridge::ScalarLocks Bridge::LockScalarCores() {
+    ScalarLocks locks;
+    for (size_t i = 0; i < locks.size(); ++i) {
+        locks[i] = std::unique_lock{scalar_cores[i].mutex};
+    }
+    return locks;
+}
+
 void Bridge::RegisterHle(u32 function_id, HleFn fn, ScalarFn scalar,
                          std::span<const u32> guest_code) {
     if (function_id >= MaxFunctions) {
         LOG_ERROR(Core, "[nvn] RegisterHle: function id {} out of range", function_id);
         return;
     }
-    std::scoped_lock lock{scalar_mutex};
+    const auto locks = LockScalarCores();
     hle_bodies[function_id] = fn;
     scalar_bodies[function_id] = scalar;
     if (!guest_code.empty() && guest_code.size_bytes() % Thunk::SlotBytes == 0 &&
         guest_code.size_bytes() <= Thunk::CodeBytes) {
-        guest_bodies[function_id].assign(guest_code.begin(), guest_code.end());
+        guest_bodies[function_id] = guest_code;
     } else {
         guest_bodies.erase(function_id);
     }
@@ -443,7 +581,7 @@ std::string_view Bridge::FunctionName(u32 function_id) const {
 s32 Bridge::AllocateSlot(u32 count) {
     std::scoped_lock lock{alloc_mutex};
     const u32 index = next_slot.load(std::memory_order_relaxed);
-    if (!count || count > Thunk::ReturnSlot - index) {
+    if (count > Thunk::ReturnSlot - index) {
         return -1;
     }
     next_slot.store(index + count, std::memory_order_release);
@@ -479,6 +617,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
     next_slot.store(0, std::memory_order_relaxed);
     count_thunks.clear();
     hle_slots.assign(names.size(), -1);
+    binding_queues = false;
     shadow_frames.clear();
     for (auto& counter : unimplemented_calls) {
         counter.store(0, std::memory_order_relaxed);
@@ -643,19 +782,41 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
             std::span<const u32> guest_code;
             if (const auto it = guest_bodies.find(id); it != guest_bodies.end()) {
                 guest_code = it->second;
-            } else if (!scalar_bodies[id]) {
-                continue;
-            } else if (plain_texture_handle && names[id] == "nvnDeviceGetTextureHandle") {
+            } else if (plain_texture_handle && scalar_bodies[id] &&
+                       names[id] == "nvnDeviceGetTextureHandle") {
                 guest_code = Thunk::TextureHandleWords;
             }
-            const u32 count = guest_code.empty()
-                                  ? 1
-                                  : static_cast<u32>(guest_code.size_bytes() / Thunk::SlotBytes);
-            HleThunkFor(id, count);
+            const u32 count = guest_code.empty() ? 1 : static_cast<u32>(guest_code.size_bytes() /
+                                                                       Thunk::SlotBytes);
+            const auto binding = guest_code.empty() ? QueuedBinding(names[id]) : BindingSpec{};
+            if (guest_code.empty() && !scalar_bodies[id] && binding.command == ScalarCommand::None) {
+                continue;
+            }
+            HleThunkFor(id, binding.command == ScalarCommand::None ? count : BindingSlots + 1);
             if (hle_slots[id] < 0) {
                 continue;
             }
             const auto index = static_cast<u32>(hle_slots[id]);
+            if (binding.command != ScalarCommand::None) {
+                const u32 fallback = index + BindingSlots;
+                const auto entry = BindingWords(index, binding);
+                slots[index].span = BindingSlots;
+                slots[index].scalar_candidate.store(false, std::memory_order_release);
+                for (u32 i = 0; i < BindingSlots; ++i) {
+                    auto& words = slots[index + i].code;
+                    std::copy_n(entry.begin() + i * words.size(), words.size(), words.begin());
+                }
+                std::memcpy(region.data() + Thunk::SlotOffset(index), entry.data(), sizeof(entry));
+                Publish(fallback, SlotKind::Hle, std::string{names[id]}, id, 0, nullptr);
+                slots[fallback].code = Thunk::DirectSlotWords(fallback);
+                // The fallback for calls with more than four operands uses the full HLE ABI.
+                slots[fallback].scalar_candidate.store(scalar_bodies[id] != nullptr,
+                                                        std::memory_order_release);
+                std::memcpy(region.data() + Thunk::SlotOffset(fallback), slots[fallback].code.data(),
+                            Thunk::SlotBytes);
+                binding_queues = true;
+                continue;
+            }
             const auto direct = Thunk::DirectSlotWords(index);
             if (guest_code.empty()) {
                 guest_code = direct;
@@ -681,7 +842,7 @@ size_t Bridge::PrepareSdk(const SdkImage& sdk) {
 
 void Bridge::Activate(const void* owner_, u64 base, u64 title) {
     {
-        std::scoped_lock lock{scalar_mutex};
+        const auto locks = LockScalarCores();
         owner = owner_;
         region_base = base;
         scalar_active = config.hle && !count_calls;
@@ -756,17 +917,18 @@ Bridge* Bridge::ScalarCandidate(u32 svc) {
 bool Bridge::TryHandleScalar(Core::System& system, const void* process, u32 svc, u64 pc,
                              u64& x0, const std::array<u64, 4>& values) {
     auto* const recorder = Hle::Runtime::Instance().ReadyScalarRecorder(system);
-    return recorder && TryDispatchScalar(process, svc, pc, *recorder, x0, values);
+    return recorder && TryDispatchScalar(process, svc, pc, *recorder, x0, values,
+                                          system.Kernel().GetCurrentHostThreadID());
 }
 
 bool Bridge::TryDispatchScalar(const void* process, u32 svc, u64 pc,
                                VideoCommon::Nvn::Recorder& recorder, u64& x0,
-                               const std::array<u64, 4>& values) {
-    if (svc < Thunk::SvcBase || svc >= Thunk::SvcBase + Thunk::SlotCount ||
-        hle_state.load(std::memory_order_acquire) != 1) {
+                               const std::array<u64, 4>& values, u32 core) {
+    if (core >= scalar_cores.size() || svc < Thunk::SvcBase ||
+        svc >= Thunk::SvcBase + Thunk::SlotCount || hle_state.load(std::memory_order_acquire) != 1) {
         return false;
     }
-    const std::shared_lock lock{scalar_mutex, std::try_to_lock};
+    const std::shared_lock lock{scalar_cores[core].mutex, std::try_to_lock};
     if (!lock.owns_lock() || !scalar_active || !IsActive() || process != owner) {
         return false;
     }
@@ -937,7 +1099,7 @@ u64 Bridge::HleThunkFor(u32 function_id, u32 count) {
         }
         Publish(static_cast<u32>(slot), kind, std::string{name}, function_id, name_arg, nullptr);
         if (kind == SlotKind::Hle && function_id < MaxFunctions) {
-            const std::shared_lock scalar_lock{scalar_mutex};
+            const std::shared_lock scalar_lock{scalar_cores.front().mutex};
             if (scalar_bodies[function_id] != nullptr) {
                 slots[slot].scalar_candidate.store(true, std::memory_order_release);
             }
@@ -1163,7 +1325,7 @@ void Bridge::ReporterLoop(std::stop_token token) {
 
 void Bridge::Stop() {
     {
-        std::scoped_lock lock{scalar_mutex};
+        const auto locks = LockScalarCores();
         scalar_active = false;
     }
     {

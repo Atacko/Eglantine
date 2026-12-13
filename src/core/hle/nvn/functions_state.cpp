@@ -26,31 +26,114 @@ using namespace VideoCommon::Nvn;
 // These setters only update packed guest words. Keep those loads, bit operations and stores
 // in the guest CPU so each call avoids an SVC. X9-X12 are caller-saved. Boolean arguments use
 // only their low byte. See the corresponding handlers and state_layouts.h for field widths.
+constexpr u32 Return = 0xD65F03C0;
+constexpr u32 Load32 = 0xB9400009;  // ldr w9, [x0]
+constexpr u32 Store32 = 0xB9000009; // str w9, [x0]
+constexpr u32 Load64 = 0xF9400009;  // ldr x9, [x0]
+constexpr u32 Store64 = 0xF9000009; // str x9, [x0]
+
+/// bfi x9, x<source>, #shift, #width. W loads zero-extend, so this also works on 32-bit words.
+constexpr u32 InsertField(u32 source, u32 shift, u32 width) {
+    return 0xB3400009u | ((-shift & 63u) << 16) | ((width - 1) << 10) | (source << 5);
+}
+
+constexpr std::array<u32, 4> SetField32(u32 shift, u32 width) {
+    return {Load32, InsertField(1, shift, width), Store32, Return};
+}
+
+constexpr std::array<u32, 8> SetEnable64(u32 shift) {
+    return {
+        Load64,
+        0x72001C3F, // tst w1, #0xff
+        0x1A9F07EA, // cset w10, ne
+        InsertField(10, shift, 1),
+        Store64,
+        Return,
+        Thunk::Brk0,
+        Thunk::Brk0,
+    };
+}
+
+/// Load the default word into X9 using movz followed by movk for any nonzero upper parts.
+template <typename State>
+constexpr auto DefaultState() {
+    constexpr u64 value = State::Defaults();
+    std::array<u32, State::SIZE == 4 ? 4 : 8> code{};
+    code.fill(Thunk::Brk0);
+    size_t n = 0;
+    for (u32 i = 0; i < State::SIZE / 2; ++i) {
+        const u32 part = static_cast<u32>((value >> (16 * i)) & 0xFFFFu);
+        if (i == 0 || part) {
+            code[n++] = (i == 0 ? 0xD2800009u : 0xF2800009u) | (i << 21) | (part << 5);
+        }
+    }
+    code[n++] = State::SIZE == 4 ? Store32 : Store64;
+    code[n] = Return;
+    return code;
+}
+
+constexpr auto BlendDefaultsCode = DefaultState<BlendState>();
+constexpr auto ColorDefaultsCode = DefaultState<ColorState>();
+constexpr auto LogicOpCode = SetField32(ColorState::LogicOp_SHIFT, ColorState::LogicOp_WIDTH);
+
 constexpr std::array<u32, 4> BlendTargetCode{
-    0xF9400009, // ldr x9, [x0]
-    0xB3400829, // bfi x9, x1, #0, #3
-    0xF9000009, // str x9, [x0]
-    0xD65F03C0, // ret
+    Load64, InsertField(1, BlendState::TargetIndex_SHIFT, BlendState::TargetIndex_WIDTH),
+    Store64, Return,
 };
 
 constexpr std::array<u32, 8> BlendFuncCode{
-    0xF9400009, // ldr x9, [x0]
-    0xB37D1829, // bfi x9, x1, #3, #7
-    0xB3761849, // bfi x9, x2, #10, #7
-    0xB36F1869, // bfi x9, x3, #17, #7
-    0xB3681889, // bfi x9, x4, #24, #7
-    0xF9000009, // str x9, [x0]
-    0xD65F03C0, // ret
-    Thunk::Brk0,
+    Load64,
+    InsertField(1, BlendState::SrcRgbFunc_SHIFT, BlendState::SrcRgbFunc_WIDTH),
+    InsertField(2, BlendState::DstRgbFunc_SHIFT, BlendState::DstRgbFunc_WIDTH),
+    InsertField(3, BlendState::SrcAlphaFunc_SHIFT, BlendState::SrcAlphaFunc_WIDTH),
+    InsertField(4, BlendState::DstAlphaFunc_SHIFT, BlendState::DstAlphaFunc_WIDTH),
+    Store64, Return, Thunk::Brk0,
 };
 
 constexpr std::array<u32, 8> BlendEquationCode{
-    0xF9400009, // ldr x9, [x0]
-    0xB3610829, // bfi x9, x1, #31, #3
-    0xB35E0849, // bfi x9, x2, #34, #3
-    0xF9000009, // str x9, [x0]
-    0xD65F03C0, // ret
-    Thunk::Brk0, Thunk::Brk0, Thunk::Brk0,
+    Load64,
+    InsertField(1, BlendState::RgbEquation_SHIFT, BlendState::RgbEquation_WIDTH),
+    InsertField(2, BlendState::AlphaEquation_SHIFT, BlendState::AlphaEquation_WIDTH),
+    Store64, Return, Thunk::Brk0, Thunk::Brk0, Thunk::Brk0,
+};
+
+constexpr auto CullFaceCode =
+    SetField32(PolygonState::CullFace_SHIFT, PolygonState::CullFace_WIDTH);
+constexpr auto FrontFaceCode =
+    SetField32(PolygonState::FrontFace_SHIFT, PolygonState::FrontFace_WIDTH);
+constexpr auto PolygonModeCode =
+    SetField32(PolygonState::PolygonMode_SHIFT, PolygonState::PolygonMode_WIDTH);
+constexpr auto OffsetEnablesCode =
+    SetField32(PolygonState::OffsetEnables_SHIFT, PolygonState::OffsetEnables_WIDTH);
+
+using Depth = DepthStencilState;
+constexpr auto DepthTestCode = SetEnable64(Depth::DepthTestEnable_SHIFT);
+constexpr auto DepthWriteCode = SetEnable64(Depth::DepthWriteEnable_SHIFT);
+constexpr auto StencilTestCode = SetEnable64(Depth::StencilTestEnable_SHIFT);
+constexpr std::array<u32, 4> DepthFuncCode{
+    Load64, InsertField(1, Depth::DepthFunc_SHIFT, Depth::DepthFunc_WIDTH), Store64, Return,
+};
+
+// W1 is a mask. Apply front and back independently and keep the store even when both are off.
+constexpr std::array<u32, 8> StencilFuncCode{
+    Load64,
+    0x36000041, // tbz w1, #0, +8
+    InsertField(2, Depth::FrontStencilFunc_SHIFT, Depth::FrontStencilFunc_WIDTH),
+    0x36080041, // tbz w1, #1, +8
+    InsertField(2, Depth::BackStencilFunc_SHIFT, Depth::BackStencilFunc_WIDTH),
+    Store64, Return, Thunk::Brk0,
+};
+constexpr std::array<u32, 12> StencilOpCode{
+    Load64,
+    0x36000081, // tbz w1, #0, +16
+    InsertField(2, Depth::FrontFailOp_SHIFT, Depth::FrontFailOp_WIDTH),
+    InsertField(3, Depth::FrontDepthFailOp_SHIFT, Depth::FrontDepthFailOp_WIDTH),
+    InsertField(4, Depth::FrontDepthPassOp_SHIFT, Depth::FrontDepthPassOp_WIDTH),
+    0x36080081, // tbz w1, #1, +16
+    InsertField(2, Depth::BackFailOp_SHIFT, Depth::BackFailOp_WIDTH),
+    InsertField(3, Depth::BackDepthFailOp_SHIFT, Depth::BackDepthFailOp_WIDTH),
+    InsertField(4, Depth::BackDepthPassOp_SHIFT, Depth::BackDepthPassOp_WIDTH),
+    Store64, Return, Thunk::Brk0,
 };
 
 constexpr std::array<u32, 12> BlendEnableCode{
@@ -721,9 +804,12 @@ void nvnVertexStreamStateGetDivisor(Call& c) {
 } // namespace
 
 void RegisterStateFunctions(Registry& registry) {
-    NVN_HLE(registry, nvnBlendStateSetDefaults);
-    registry.AddGuest<&nvnBlendStateSetBlendTarget, BlendTargetCode>("nvnBlendStateSetBlendTarget");
-    registry.AddGuest<&nvnBlendStateSetBlendFunc, BlendFuncCode>("nvnBlendStateSetBlendFunc");
+    registry.AddGuest<&nvnBlendStateSetDefaults, BlendDefaultsCode>(
+        "nvnBlendStateSetDefaults");
+    registry.AddGuest<&nvnBlendStateSetBlendTarget, BlendTargetCode>(
+        "nvnBlendStateSetBlendTarget");
+    registry.AddGuest<&nvnBlendStateSetBlendFunc, BlendFuncCode>(
+        "nvnBlendStateSetBlendFunc");
     registry.AddGuest<&nvnBlendStateSetBlendEquation, BlendEquationCode>(
         "nvnBlendStateSetBlendEquation");
     NVN_HLE(registry, nvnBlendStateSetAdvancedMode);
@@ -738,9 +824,12 @@ void RegisterStateFunctions(Registry& registry) {
     NVN_HLE(registry, nvnBlendStateGetAdvancedPremultipliedSrc);
     NVN_HLE(registry, nvnBlendStateGetAdvancedNormalizedDst);
 
-    NVN_HLE(registry, nvnColorStateSetDefaults);
-    registry.AddGuest<&nvnColorStateSetBlendEnable, BlendEnableCode>("nvnColorStateSetBlendEnable");
-    NVN_HLE(registry, nvnColorStateSetLogicOp);
+    registry.AddGuest<&nvnColorStateSetDefaults, ColorDefaultsCode>(
+        "nvnColorStateSetDefaults");
+    registry.AddGuest<&nvnColorStateSetBlendEnable, BlendEnableCode>(
+        "nvnColorStateSetBlendEnable");
+    registry.AddGuest<&nvnColorStateSetLogicOp, LogicOpCode>(
+        "nvnColorStateSetLogicOp");
     NVN_HLE(registry, nvnColorStateSetAlphaTest);
     NVN_HLE(registry, nvnColorStateGetBlendEnable);
     NVN_HLE(registry, nvnColorStateGetLogicOp);
@@ -779,22 +868,32 @@ void RegisterStateFunctions(Registry& registry) {
     NVN_HLE(registry, nvnMultisampleStateGetCoverageTruncationEnable);
 
     NVN_HLE(registry, nvnPolygonStateSetDefaults);
-    NVN_HLE(registry, nvnPolygonStateSetCullFace);
-    NVN_HLE(registry, nvnPolygonStateSetFrontFace);
-    NVN_HLE(registry, nvnPolygonStateSetPolygonMode);
-    NVN_HLE(registry, nvnPolygonStateSetPolygonOffsetEnables);
+    registry.AddGuest<&nvnPolygonStateSetCullFace, CullFaceCode>(
+        "nvnPolygonStateSetCullFace");
+    registry.AddGuest<&nvnPolygonStateSetFrontFace, FrontFaceCode>(
+        "nvnPolygonStateSetFrontFace");
+    registry.AddGuest<&nvnPolygonStateSetPolygonMode, PolygonModeCode>(
+        "nvnPolygonStateSetPolygonMode");
+    registry.AddGuest<&nvnPolygonStateSetPolygonOffsetEnables, OffsetEnablesCode>(
+        "nvnPolygonStateSetPolygonOffsetEnables");
     NVN_HLE(registry, nvnPolygonStateGetCullFace);
     NVN_HLE(registry, nvnPolygonStateGetFrontFace);
     NVN_HLE(registry, nvnPolygonStateGetPolygonMode);
     NVN_HLE(registry, nvnPolygonStateGetPolygonOffsetEnables);
 
     NVN_HLE(registry, nvnDepthStencilStateSetDefaults);
-    NVN_HLE(registry, nvnDepthStencilStateSetDepthTestEnable);
-    NVN_HLE(registry, nvnDepthStencilStateSetDepthWriteEnable);
-    NVN_HLE(registry, nvnDepthStencilStateSetDepthFunc);
-    NVN_HLE(registry, nvnDepthStencilStateSetStencilTestEnable);
-    NVN_HLE(registry, nvnDepthStencilStateSetStencilFunc);
-    NVN_HLE(registry, nvnDepthStencilStateSetStencilOp);
+    registry.AddGuest<&nvnDepthStencilStateSetDepthTestEnable, DepthTestCode>(
+        "nvnDepthStencilStateSetDepthTestEnable");
+    registry.AddGuest<&nvnDepthStencilStateSetDepthWriteEnable, DepthWriteCode>(
+        "nvnDepthStencilStateSetDepthWriteEnable");
+    registry.AddGuest<&nvnDepthStencilStateSetDepthFunc, DepthFuncCode>(
+        "nvnDepthStencilStateSetDepthFunc");
+    registry.AddGuest<&nvnDepthStencilStateSetStencilTestEnable, StencilTestCode>(
+        "nvnDepthStencilStateSetStencilTestEnable");
+    registry.AddGuest<&nvnDepthStencilStateSetStencilFunc, StencilFuncCode>(
+        "nvnDepthStencilStateSetStencilFunc");
+    registry.AddGuest<&nvnDepthStencilStateSetStencilOp, StencilOpCode>(
+        "nvnDepthStencilStateSetStencilOp");
     NVN_HLE(registry, nvnDepthStencilStateGetDepthTestEnable);
     NVN_HLE(registry, nvnDepthStencilStateGetDepthWriteEnable);
     NVN_HLE(registry, nvnDepthStencilStateGetDepthFunc);
