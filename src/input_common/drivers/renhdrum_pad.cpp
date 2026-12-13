@@ -131,6 +131,27 @@ std::vector<InputCommon::RenHDrumOption> FallbackRenHDrumOptions() {
 
 namespace InputCommon {
 
+// Declared in renhdrum_pad.h: external linkage on purpose -- the HD Rumble dialog renders
+// this same list, so behavior and display are one claim. Literal IDs: the vendor constants
+// live in the file-local helper namespace below.
+const std::vector<RenHDrumDevice>& RenHDrumDeviceList() {
+    static const std::vector<RenHDrumDevice> devices = {
+        {0x057E, 0x2009, "Nintendo Switch Pro Controller *",
+         "HD Rumble (wired and Bluetooth)", RenHDrumDevice::Kind::Switch},
+        {0x057E, 0x2006, "Nintendo Switch Joy-Con (L) *", "HD Rumble (Bluetooth)",
+         RenHDrumDevice::Kind::Switch},
+        {0x057E, 0x2007, "Nintendo Switch Joy-Con (R) *", "HD Rumble (Bluetooth)",
+         RenHDrumDevice::Kind::Switch},
+        {0x054C, 0x0CE6, "Sony DualSense",
+         "Haptic voice coils, speaker and trigger kick (HD Haptics)",
+         RenHDrumDevice::Kind::DualSense},
+        {0x054C, 0x0DF2, "Sony DualSense Edge",
+         "Haptic voice coils, speaker and trigger kick (HD Haptics)",
+         RenHDrumDevice::Kind::DualSense},
+    };
+    return devices;
+}
+
 namespace {
 
 // The RenHDrum C ABI, resolved from the shared library at runtime: nothing to link, and a build
@@ -310,7 +331,11 @@ Ds5Block HdTriggerBlock(bool is_right, const std::array<Uint8, 11>* effect) {
 }
 
 bool IsSwitchHdController(Uint16 vid, Uint16 pid) {
-    return vid == NintendoVendorId && (pid == 0x2009 || pid == 0x2006 || pid == 0x2007);
+    return std::any_of(RenHDrumDeviceList().begin(), RenHDrumDeviceList().end(),
+                       [&](const RenHDrumDevice& device) {
+                           return device.kind == RenHDrumDevice::Kind::Switch &&
+                                  device.vendor_id == vid && device.product_id == pid;
+                       });
 }
 
 /// Xbox One / Series and Xbox 360 style pads, Microsoft's or not (GameSir, 8BitDo, PowerA...).
@@ -337,7 +362,11 @@ bool IsXboxStyle(SDL_Joystick* joystick, SDL_Gamepad* gamepad) {
 }
 
 bool IsDualSense(Uint16 vid, Uint16 pid) {
-    return vid == SonyVendorId && (pid == 0x0CE6 || pid == 0x0DF2);
+    return std::any_of(RenHDrumDeviceList().begin(), RenHDrumDeviceList().end(),
+                       [&](const RenHDrumDevice& device) {
+                           return device.kind == RenHDrumDevice::Kind::DualSense &&
+                                  device.vendor_id == vid && device.product_id == pid;
+                       });
 }
 
 struct UserSettings {
@@ -430,6 +459,7 @@ constexpr std::size_t ConnectedCountIndex(int kind) {
     return static_cast<std::size_t>(kind);
 }
 std::atomic<int> last_connected_kind{-1};
+std::atomic<int> last_connected_transport{-1};
 // Connected Xbox-style controllers that expose trigger motors
 std::atomic<int> xbox_trigger_pads{};
 // Connected official (Microsoft) Xbox controllers whose trigger motors SDL does not expose
@@ -1322,7 +1352,15 @@ std::shared_ptr<RenHDrumPad> RenHDrumPad::Create(SDL_Joystick* joystick, SDL_Gam
         ++xbox_official_no_triggers;
     }
     last_connected_kind = state->kind;
+    last_connected_transport = state->is_bluetooth ? 1 : 0;
     return std::shared_ptr<RenHDrumPad>(new RenHDrumPad(std::move(state)));
+}
+
+int GetRenHDrumConnectedTransport() {
+    if (GetRenHDrumConnectedKind() < 0) {
+        return -1;
+    }
+    return last_connected_transport.load();
 }
 
 int GetRenHDrumConnectedKind() {
@@ -1755,6 +1793,10 @@ bool IsRenHDrumLoaded() {
     return false;
 }
 
+int GetRenHDrumConnectedTransport() {
+    return -1;
+}
+
 int GetRenHDrumConnectedKind() {
     return -1;
 }
@@ -1767,8 +1809,16 @@ bool GetRenHDrumXboxNeedsRawInput() {
     return false;
 }
 
+const std::vector<RenHDrumDevice>& RenHDrumDeviceList() {
+    static const std::vector<RenHDrumDevice> no_devices = {};
+    return no_devices;
+}
+
 std::vector<RenHDrumOption> GetRenHDrumOptions() {
-    return FallbackRenHDrumOptions();
+    // The engine half's fallback table is not compiled in here; with the support off the
+    // dialog is unreachable anyway (the Vibration tab hides its button), so an empty table
+    // is honest.
+    return {};
 }
 
 struct RenHDrumPad::Impl {};

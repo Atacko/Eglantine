@@ -6,6 +6,7 @@
 #include <memory>
 #include <QScrollArea>
 
+class QPushButton;
 class QSpinBox;
 
 namespace Core {
@@ -28,10 +29,13 @@ public:
 private:
     void changeEvent(QEvent* event) override;
 
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
     void RetranslateUI();
     void SetConfiguration();
 
     std::unique_ptr<Ui::ConfigureDebug> ui;
+    QPushButton* reset_renhdrum_warning{};
 
     const Core::System& system;
 
