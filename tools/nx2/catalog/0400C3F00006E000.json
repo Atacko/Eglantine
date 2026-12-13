@@ -1,0 +1,10 @@
+{
+ "title": "0400C3F00006E000",
+ "game": "",
+ "notes": "",
+ "programs": [
+  {"key": "9dc552a63fdde0ac", "hash": "cc8138355ccbca33", "stage": "pixel", "object": "Dirt road surface near the industrial ramp", "how": "Live Vulkan shader reject removed the dirt road and rectangular dark patch together. Both returned after restoring the shader.", "updated": "2026-11-30T01:18:03Z"},
+  {"key": "6ed7738064883598", "hash": "725429987567a2bc", "stage": "pixel", "object": "Looping movie conversion to the 640x360 color target", "how": "Vulkan emulated GPU frame capture identifies the movie output in pass 1 while the decoder is active. The program was absent from the capture after the decoder stopped.", "updated": "2026-12-03T17:52:16Z"},
+  {"key": "508ee90bc58baa35", "stage": "pixel", "object": "Lotus leaf surface", "how": "Live shader lab: hiding this pixel shader turned the lotus leaf black; restored after test", "updated": "2026-11-25T18:50:41Z"}
+ ]
+}
