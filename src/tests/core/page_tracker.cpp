@@ -497,6 +497,31 @@ TEST_CASE("PageTracker: access traps call back once and survive a re-arm during 
     CHECK(calls.size() == 1);
 }
 
+TEST_CASE("PageTracker: access traps and device claims share an overlap", "[core][page_tracker]") {
+    FakeSink sink;
+    PageTrackerState state{sink};
+    const u64 a = state.Register(1, 4, true);
+    const u64 b = state.Register(3, 5, true);
+    state.ArmAccess(a, 2, 4);
+    state.SetDeviceCached(3, 4, true);
+    std::vector<PageTrackerState::AccessHit> hits;
+    CHECK_FALSE(state.CollectAccessHits(2, 3, hits));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits.front().owner == a);
+    hits.clear();
+    CHECK(state.CollectAccessHits(3, 4, hits));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits.front().owner == a);
+    hits.clear();
+    CHECK_FALSE(state.CollectAccessHits(4, 5, hits));
+    CHECK(state.CollectAccessHits(5, 6, hits));
+    CHECK(hits.empty());
+    state.Unregister(a);
+    CHECK(state.CollectAccessHits(3, 4, hits));
+    CHECK(hits.empty());
+    state.Unregister(b);
+}
+
 TEST_CASE("PageTracker: a guest remap makes tracked pages dirty", "[core][page_tracker]") {
     FakeSink sink;
     PageTrackerState state{sink};
@@ -808,6 +833,36 @@ TEST_CASE("PageTracker: an access trap calls back before the guest's read or wri
         REQUIRE(memory.ReadBlock(RIG_BASE + 3 * PAGE + 4, &value, sizeof(value)));
         CHECK(value == 0x600d);
         CHECK(calls.size() == 3);
+    });
+}
+
+TEST_CASE("PageTracker: a retrying store runs access callbacks before publishing writes",
+          "[core][page_tracker]") {
+    WithProcessMemory(2, [](Core::Memory::Memory& memory, Common::PageTable& table, u8*) {
+        auto& tracker = memory.PageTracker();
+        const u64 id = tracker.Register(RIG_BASE, 2 * PAGE);
+        SCOPE_EXIT {
+            tracker.Unregister(id);
+        };
+        u32 calls = 0;
+        tracker.SetAccessCallback(id, [&](u64 va, u64 size) {
+            CHECK(va == RIG_BASE + PAGE);
+            CHECK(size == PAGE);
+            CHECK_FALSE(tracker.AnyDirty(id, RIG_BASE, 2 * PAGE));
+            ++calls;
+        });
+        tracker.ArmAccessTrap(id, RIG_BASE + PAGE, PAGE);
+        REQUIRE(memory.InvalidateNCE(RIG_BASE, 2 * PAGE));
+        CHECK(calls == 1);
+        CHECK(TypeOf(table, RIG_BASE) == Common::PageType::Memory);
+        CHECK(TypeOf(table, RIG_BASE + PAGE) == Common::PageType::Memory);
+        Runs runs;
+        tracker.CollectDirty(id, RIG_BASE, 2 * PAGE, runs);
+        CHECK(runs == Runs{{RIG_BASE, RIG_BASE + 2 * PAGE}});
+        REQUIRE(memory.InvalidateNCE(RIG_BASE, sizeof(u32)));
+        CHECK(calls == 1);
+        CHECK(tracker.AnyDirty(id, RIG_BASE, PAGE));
+        CHECK_FALSE(tracker.AnyDirty(id, RIG_BASE + PAGE, PAGE));
     });
 }
 

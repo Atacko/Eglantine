@@ -421,7 +421,15 @@ void PageTrackerState::DisarmAccess(u64 id, u64 page_begin, u64 page_end) {
 
 bool PageTrackerState::CollectAccessHits(u64 page_begin, u64 page_end,
                                          std::vector<AccessHit>& hits) const {
+    const bool single = page_end == page_begin + 1;
+    bool tracked = false;
+    bool device = false;
     ForEachOwner(page_begin, page_end, [&](const Owner& owner) {
+        // A single-page access can test the device bit while collecting access traps.
+        if (single) {
+            tracked = true;
+            device |= TestBit(owner.device, page_begin - owner.page_begin);
+        }
         if (owner.access.Empty()) {
             return;
         }
@@ -442,7 +450,7 @@ bool PageTrackerState::CollectAccessHits(u64 page_begin, u64 page_end,
                                  });
                              });
     });
-    return NeedsDevicePath(page_begin, page_end);
+    return single ? (!tracked || device) : NeedsDevicePath(page_begin, page_end);
 }
 
 void PageTrackerState::FinishAccess(std::span<const AccessHit> hits) {
@@ -478,9 +486,14 @@ bool PageTrackerState::OnWrite(u64 page_begin, u64 page_end) {
     for (u64 page = page_begin; page != page_end; ++page) {
         bool tracked = false;
         bool changed = false;
+        // After this write every armed owner is dirty, so no write trap remains.
+        // Collect the device and access claims on the same walk over the owners.
+        PageClaim claim{};
         ForEachOwner(page, page + 1, [&](Owner& owner) {
             tracked = true;
             const u64 index = page - owner.page_begin;
+            claim.device |= TestBit(owner.device, index);
+            claim.access |= owner.access.Armed(page, page + 1);
             if (TestBit(owner.armed, index) && !TestBit(owner.dirty, index)) {
                 SetBit(owner.dirty, index);
                 owner.NoteWrite();
@@ -491,7 +504,6 @@ bool PageTrackerState::OnWrite(u64 page_begin, u64 page_end) {
             device_path = true;
             continue;
         }
-        const PageClaim claim = ClaimOf(page, tracked);
         device_path = device_path || claim.device;
         if (changed) {
             emitter.Add(page, claim);
