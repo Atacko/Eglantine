@@ -579,11 +579,7 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
 
 bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 seq,
                                          bool scaled_ok) {
-    if (!will_overwrite && !s.sparse && s.image && s.contents_valid && !s.force_upload &&
-        s.checked_seq == seq && s.scale_owner == nullptr &&
-        (scaled_ok || !Rescale::NativeIsStale(s.scale_state)) && s.linear_writeback_seq == 0 &&
-        s.pool_index != nullptr && s.pool_index_epoch == storage_index_epoch &&
-        static_cast<const PoolIndex*>(s.pool_index)->write_gen == s.pool_gen_seen) {
+    if (!will_overwrite && StorageCurrent(s, seq, scaled_ok)) {
         return false;
     }
     if (s.sparse && s.image && !will_overwrite && s.checked_seq == seq && !s.sparse->HasWork()) {

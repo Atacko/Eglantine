@@ -687,6 +687,9 @@ std::vector<vk::ImageView> DrawResources::TakeStorageViews(const Storage& storag
         }
         views.views.clear();
     }
+    if (!taken.empty()) {
+        ++views_epoch;
+    }
     if (any_framebuffer) {
         ++framebuffer_views_epoch;
     }

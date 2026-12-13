@@ -41,19 +41,6 @@ struct ShadowChunk {
     u64 used{};
 };
 
-/// What an image view is created for.
-struct ViewKey {
-    VkFormat format{};
-    VkImageViewType type{};
-    VkImageAspectFlags aspect{};
-    u32 base_level{};
-    u32 levels{};
-    u32 base_layer{};
-    u32 layers{};
-    u32 swizzle{}; ///< 4 x VkComponentSwizzle (r,g,b,a), 4 bits each
-    bool operator==(const ViewKey&) const = default;
-};
-
 /// The views of one Texture object. Holds the storage so the image outlives the views.
 struct TextureViews {
     std::shared_ptr<Storage> storage;
@@ -440,7 +427,7 @@ struct DrawResources {
 
     // --- views ---
     std::unordered_map<u64, TextureViews> texture_views;
-    u64 views_epoch{1}; ///< Bumped when a texture_views node is erased (Texture::view_slot dies).
+    u64 views_epoch{1}; ///< Invalidates borrowed view handles and texture_views node pointers.
     u64 framebuffer_views_epoch{1}; ///< Bumped when any cached image view is destroyed or detached.
     u64 samplers_epoch{1}; ///< Bumped when a sampler is released (DrawContext::sampler_slots).
     /// Image view of a texture object for `key`, created on first use. Null on failure.

@@ -2941,14 +2941,27 @@ TEST_CASE("MKW buffer lookup cache follows pool replacement and virtual remaps",
     };
     resolve(0x10120, 64, 1, 0x120);
     resolve(0x10120, 64, 1, 0x120);
-    CHECK(impl->mkw_resolve_hits == 1u);
+    resolve(0x10140, 128, 1, 0x140);
+    CHECK(impl->mkw_resolve_hits == 2u);
     impl->CreatePoolNow({.serial = 4, .guest_address = 0x10100, .size = 0x100});
+    // The starting address selects the pool, even when the range crosses another pool start.
+    resolve(0x100c0, 128, 1, 0xc0);
     resolve(0x10120, 64, 4, 0x20);
     impl->DestroyNow(4);
     resolve(0x10120, 64, 1, 0x120);
     impl->MapVirtualNow(3, {{0, 1, 0x200, 0x1000}});
     resolve(0x50040, 64, 1, 0x240);
     resolve(0x50040, 64, 1, 0x240);
+    const u64 hits = impl->mkw_resolve_hits;
+    resolve(0x50050, 32, 1, 0x250);
+    CHECK(impl->mkw_resolve_hits == hits + 1);
+    // A different mapping starts immediately after the known contiguous span.
+    impl->MapVirtualNow(3, {{0x1000, 2, 0, 0x1000}});
+    resolve(0x50fc0, 64, 1, 0x11c0);
+    Nvn::Pool* crossing = nullptr;
+    u64 at = 0;
+    CHECK_FALSE(impl->ResolveBuffer(0x50ff0, 32, crossing, at));
+    resolve(0x51000, 32, 2, 0);
     impl->MapVirtualNow(3, {{0, 2, 0x400, 0x1000}});
     resolve(0x50040, 64, 2, 0x440);
     impl->MapVirtualNow(3, {{0, 0, 0, 0x1000}});

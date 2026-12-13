@@ -1482,6 +1482,9 @@ void Recorder::PrepareImagesSpan(std::span<const std::pair<Storage*, VkImageLayo
             },
         });
         storage->current_layout = layout;
+        if (storage->flip_layout) {
+            *storage->flip_layout = layout;
+        }
         impl.NoteBindlessLayoutDirty(*storage);
         impl.stats.image_transitions.fetch_add(1, std::memory_order_relaxed);
     }

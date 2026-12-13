@@ -774,16 +774,14 @@ void DrawContext::LogUnboundStorage(bool graphics, const PipelineBase& pipe,
              compute.storage_count, compute.storage_offset);
 }
 
-bool DrawContext::ViewKeyOf(const Texture& texture, const Storage& s, Shader::TextureType type,
+bool DrawContext::ViewKeyOf(Texture& texture, const Storage& s, Shader::TextureType type,
                             bool is_image, ViewKey& key) {
     // Everything below is a function of the texture object, its storage and the binding kind,
     // none of which changes while the texture lives: remember the answer.
     const u32 kind = static_cast<u32>(type) << 1 | (is_image ? 1u : 0u);
-    const size_t hash = (reinterpret_cast<uintptr_t>(&texture) >> 4) * 31 + kind;
-    ViewSlot& slot = view_slots[hash % view_slots.size()];
+    DescriptorView& slot = texture.descriptor;
     // A smart BC stand-in's storage can change format (Recorder::RefitStandin): it is in the key.
-    if (slot.texture == &texture && slot.serial == texture.serial && slot.storage == &s &&
-        slot.kind == kind && slot.storage_format == s.host.format) {
+    if (slot.storage == &s && slot.kind == kind && slot.storage_format == s.host.format) {
         key = slot.key;
         return slot.compatible;
     }
@@ -888,8 +886,7 @@ bool DrawContext::ViewKeyOf(const Texture& texture, const Storage& s, Shader::Te
         compatible = compatible && !is_image && key.format == VK_FORMAT_UNDEFINED &&
                      s.standin_srgb_view;
     }
-    slot.texture = &texture;
-    slot.serial = texture.serial;
+    slot.view = VK_NULL_HANDLE;
     slot.storage = &s;
     slot.storage_format = s.host.format;
     slot.kind = kind;
@@ -2200,8 +2197,18 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
     }
     // Every storage the draw uses gets its image (lazily created) and the question "would loading
     // its contents record commands" answered BEFORE the pass is begun or continued.
+    const u64 seq = host->HostFlight().seq;
     for (DrawPlan::ImageUse& use : plan.images) {
         Storage& s = *use.owner;
+        // Repeated sampled descriptors in this submission already have an image and
+        // need no barriers while the storage is current and the view is permitted.
+        if (use.sample_only && !use.is_storage_image && s.current_layout == use.layout &&
+            !s.pending_unrestricted_formats && !use.view_format_needs_unrestricted &&
+            (use.view_format == VK_FORMAT_UNDEFINED || s.FormatListAllows(use.view_format)) &&
+            s.last_used_seq == seq && impl.StorageCurrent(s, seq)) {
+            s.last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
+            continue;
+        }
         bool overwrite = false;
         if (!plan.graphics && use.write_only && s.levels == 1 && s.layers == 1 &&
             s.type == VK_IMAGE_TYPE_2D && !s.sparse && !host->HostIsCpuReadablePool(s)) {
@@ -2231,10 +2238,7 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             layout_only_ready ? false : host->HostNeedsCommands(s, use.will_overwrite);
         use.skip = !s.image;
         if (!use.skip && s.current_layout != use.layout &&
-            (s.current_layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
-             s.current_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ||
-             s.current_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ||
-             s.current_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) &&
+            IsFlipTargetLayout(s.current_layout) &&
             (use.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
              use.layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)) {
             NoteFlipTarget(use.owner, use.layout);
@@ -2403,7 +2407,7 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         }
     } else {
         for (const DrawPlan::ImageUse& use : plan.images) {
-            if (!use.skip) {
+            if (!use.skip && use.owner->touched_seq != seq) {
                 host->HostNoteTouched(use.owner);
             }
         }
@@ -2471,9 +2475,22 @@ void DrawContext::FinishImages(DrawPlan& plan) {
             key.swizzle = PackSwizzle(ComposeStandinSwizzle(TextureSwizzle(*binding.texture),
                                                           BcStandinOf(storage.host)));
         }
-        const VkImageView view = storage.image && key.format != VK_FORMAT_UNDEFINED
-                                     ? resources.GetView(*binding.texture, key)
-                                     : VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        if (storage.image && key.format != VK_FORMAT_UNDEFINED) {
+            // A second binding in this draw may have selected another view. Feedback copies
+            // and refitted stand-ins must use their own storage and final key.
+            auto& cached = binding.texture->descriptor;
+            if (cached.storage == &storage && cached.storage_format == storage.host.format &&
+                cached.key == key) {
+                if (!cached.view || cached.epoch != resources.views_epoch) {
+                    cached.view = resources.GetView(*binding.texture, key);
+                    cached.epoch = resources.views_epoch;
+                }
+                view = cached.view;
+            } else {
+                view = resources.GetView(*binding.texture, key);
+            }
+        }
         if (view) {
             info.imageView = view;
             // Two uses of one image in different layouts merge to GENERAL (DrawPlan::UseImage):

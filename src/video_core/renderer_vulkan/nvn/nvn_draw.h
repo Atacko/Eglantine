@@ -32,6 +32,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "common/container/unordered_map.h"
 #include "shader_recompiler/bindless_table.h"
 #include "video_core/renderer_vulkan/nvn/nvn_barrier_track.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
@@ -1149,7 +1150,7 @@ private:
         u64 pool_offset;
         bool mirror{}; ///< `buffer` is the pool's VRAM mirror (TRY_VTX_MIRROR)
     };
-    std::unordered_map<u64, StagedRange> staged_vertex;
+    Common::unordered_map<u64, StagedRange> staged_vertex;
     /// EDEN_NX2_NVN_VTXCOV_DIAG: what the last staging scan did with each range it found (by
     /// address; a served reason: it went into staged_vertex), and why a range it did not find is
     /// not staged (the op that ended the scan, or the byte cap).
@@ -1209,20 +1210,9 @@ private:
     u32 feedback_logged{0};
     std::vector<PassBoundState::ImageSig> scratch_image_sigs;
     std::shared_ptr<GraphicsPipeline> pipeline;
-    /// BuildDescriptors: the view key a texture object gets for a binding kind (`ViewKeyOf`).
-    struct ViewSlot {
-        const Texture* texture{};
-        u64 serial{};
-        const Storage* storage{};
-        VkFormat storage_format{};
-        u32 kind{~0u};
-        bool compatible{};
-        ViewKey key{};
-    };
-    std::array<ViewSlot, 1024> view_slots;
     /// The view `texture` (on `s`) is bound with for a shader of `type`; false when the storage
     /// cannot be bound as that type. `key` is always filled.
-    bool ViewKeyOf(const Texture& texture, const Storage& s, Shader::TextureType type, bool is_image,
+    bool ViewKeyOf(Texture& texture, const Storage& s, Shader::TextureType type, bool is_image,
                    ViewKey& key);
     /// Samplers by descriptor id, valid while `DrawResources::samplers_epoch` is unchanged:
     /// `plain` is the guest's own sampler, `boosted` the one with the Anisotropic Filtering

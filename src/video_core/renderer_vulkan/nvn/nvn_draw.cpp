@@ -1106,7 +1106,10 @@ bool DrawContext::ShapeOf(const TargetBinding& target, bool is_depth, Attachment
 
 void DrawContext::NoteFlipTarget(const std::shared_ptr<Storage>& storage,
                                  VkImageLayout sampled_layout) {
-    if (flip_targets.Note(storage, sampled_layout)) {
+    if (!storage->flip_layout) {
+        storage->flip_layout = std::make_shared<VkImageLayout>(storage->current_layout);
+    }
+    if (flip_targets.Note(storage, sampled_layout, storage->flip_layout)) {
         ++counters.flip_targets_replaced;
     }
 }
@@ -1271,18 +1274,19 @@ bool DrawContext::BeginPass(bool read_only_depth) {
     // Storages that flip between attachment and sampled use go to their sampled layout now, in
     // the same barrier: a later draw of this pass that samples one finds it in place.
     for (size_t i = 0; i < flip_targets.Size();) {
+        // Transitions into an attachment or transfer layout always go through
+        // TransitionMany. Resets to UNDEFINED or GENERAL can only leave a positive hint.
+        if (!flip_targets[i].MayNeedFlip() && !flip_targets[i].target.expired()) {
+            ++i;
+            continue;
+        }
         const std::shared_ptr<Storage> flip = flip_targets[i].target.lock();
         if (!flip) {
             flip_targets.Erase(i);
             continue;
         }
         const size_t index = i++;
-        const bool needs_flip =
-            flip->current_layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
-            flip->current_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ||
-            flip->current_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ||
-            flip->current_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        if (!flip->image || !needs_flip) {
+        if (!flip->image || !IsFlipTargetLayout(flip->current_layout)) {
             continue;
         }
         // Rendered to since it was last sampled: still in use.
@@ -1643,7 +1647,7 @@ void DrawContext::OnPoolWrite(const Pool& pool, u64 offset, u64 size) {
     }
     const u64 end = offset + size;
     const size_t before = staged_vertex.size();
-    std::erase_if(staged_vertex, [&](const auto& entry) {
+    boost::unordered::erase_if(staged_vertex, [&](const auto& entry) {
         const StagedRange& staged = entry.second;
         return staged.pool == &pool && staged.pool_offset < end &&
                offset < staged.pool_offset + staged.size;

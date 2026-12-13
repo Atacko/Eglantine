@@ -45,6 +45,29 @@ struct Descriptors {
 
 } // namespace
 
+TEST_CASE("NVN flip layout hints are shared across queues without retaining the target",
+          "[nvn][pass_state]") {
+    Vulkan::Nvn::FlipTargetList<int> first;
+    Vulkan::Nvn::FlipTargetList<int> second;
+    auto image = std::make_shared<int>();
+    constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    auto hint = std::make_shared<VkImageLayout>(sampled);
+    first.Note(image, sampled, hint);
+    second.Note(image, sampled, hint);
+    CHECK_FALSE(first[0].MayNeedFlip());
+    *hint = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    CHECK(first[0].MayNeedFlip());
+    CHECK(second[0].MayNeedFlip());
+    *hint = VK_IMAGE_LAYOUT_GENERAL;
+    CHECK_FALSE(second[0].MayNeedFlip());
+    *hint = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    CHECK(first[0].MayNeedFlip());
+    image.reset();
+    hint.reset();
+    CHECK(first[0].target.expired());
+    CHECK(second[0].target.expired());
+}
+
 TEST_CASE("NVN uniform lookup rechecks the live snapshot after drops and collisions",
           "[nvn][pass_state][nvn-uniform]") {
     using Vulkan::Nvn::UniformSnapshotView;
