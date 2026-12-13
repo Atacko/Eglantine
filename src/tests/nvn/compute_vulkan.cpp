@@ -29,11 +29,13 @@
 #include "common/diag_request.h"
 #include "common/game_presets.h"
 #include "common/literals.h"
+#include "common/scope_exit.h"
 #include "common/settings.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
 #include "video_core/nvn/sink.h"
+#include "video_core/nvn/state_layouts.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
 #include "video_core/renderer_vulkan/nvn/nvn_counters.h"
@@ -3268,6 +3270,122 @@ TEST_CASE("NVN draw: without render targets a draw rasterizes over NVN's no-targ
     CHECK(StatRow(context, "render_pass_begins") == 1);
     CHECK(WordAt(data, REPORTS) == 1);
     CHECK(WordAt(data, REPORTS + 4) == 0);
+}
+
+TEST_CASE("NVN draw: a sampled depth target stays readable across clears and writable passes",
+          "[nvn][compute][pass_state]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const auto resolution = GENERATE(Settings::ResolutionSetup::Res1X,
+                                     Settings::ResolutionSetup::Res2X);
+    const auto saved = Settings::values.resolution_info;
+    SCOPE_EXIT {
+        Settings::values.resolution_info = saved;
+    };
+    Settings::TranslateResolutionInfo(resolution, Settings::values.resolution_info);
+    FakeMemory memory;
+    u8* data = memory.Add(POOL_VA, 64_KiB);
+    memory.Add(TEXTURE_POOL_VA, 2_MiB);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
+                        .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 2_MiB,
+                        .flags = 1 /* CPU_NO_ACCESS */});
+    VC::TextureDesc target{};
+    target.target = 1;
+    target.format = 0x35; // D24S8
+    target.width = target.height = 320;
+    target.depth = target.levels = 1;
+    target.serial = 10;
+    target.pool_serial = 2;
+    context.CreateTexture(target);
+    target.format = 0x25; // RGBA8
+    target.serial = 11;
+    target.pool_offset = 1_MiB;
+    context.CreateTexture(target);
+    VC::SamplerDesc sampler{};
+    sampler.serial = 20;
+    sampler.wrap_s = sampler.wrap_t = sampler.wrap_r = 7;
+    context.CreateSampler(sampler);
+
+    // The sampled depth sets the point's X position. Only a point in the expected
+    // column group passes the scissor, so a stale copy or dummy binding fails.
+    constexpr Inst position{{0xff007322, 0x00007000, 0x00000cff, 0x000fe200}};
+    const std::array<Inst, 9> point{{
+        AddImm(4, 255, 0x3f000000), AddImm(3, 255, 0x3f000000),
+        {{0x04047b60, 0x30800803, 0x049e01ff, 0x000f4800}}, // TEX via c2[0x20]
+        AddImm(0, 4, 0), AddImm(1, 255, 0x3c800000),
+        AddImm(2, 255, 0), AddImm(3, 255, 0x3f800000), position, Exit,
+    }};
+    auto vertex = MakeVertexProgram(VERTEX_PROGRAM, point);
+    vertex.control[0][0xb3] = 1;
+    context.CreateProgram(std::move(vertex));
+    std::vector<u64> list;
+    const std::array<VC::RenderTargetRef, 2> targets{{
+        {.texture = {.serial = 11}}, {.texture = {.serial = 10}},
+    }};
+    Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 1},
+         {reinterpret_cast<const u8*>(targets.data()), sizeof(targets)});
+    Push(list, VC::Op::BindProgram,
+         VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1u << 0});
+    const u64 handle = 1 | u64{1} << 20;
+    Push(list, VC::Op::BindTextures, VC::BindHandlesPayload{.stage = 0, .first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&handle), sizeof(handle)});
+    Push(list, VC::Op::SetPointSize, VC::F32Payload{.value = 1.0f});
+    const VC::ViewportRect viewport{0, 0, 320, 320};
+    Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{.first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&viewport), sizeof(viewport)});
+    // Make the generated point pass the LESS test in both clip-depth conventions.
+    const VC::DepthRange range{0.0f, 0.125f};
+    Push(list, VC::Op::SetDepthRanges, VC::SetDepthRangesPayload{.first = 0, .count = 1},
+         {reinterpret_cast<const u8*>(&range), sizeof(range)});
+    const auto scissor = [&](s32 x, s32 width) {
+        const VC::ScissorRect rect{x, 0, width, 320};
+        Push(list, VC::Op::SetScissors, VC::SetScissorsPayload{.first = 0, .count = 1},
+             {reinterpret_cast<const u8*>(&rect), sizeof(rect)});
+    };
+    using DS = VC::DepthStencilState;
+    for (u32 i = 0; i < 4; ++i) {
+        // Depth test off, read-only test, writable depth, and enabled stencil.
+        auto state = DS::WithDepthTestEnable(DS::Defaults(), i != 0);
+        state = DS::WithDepthWriteEnable(state, i == 0 || i == 2);
+        state = DS::WithStencilTestEnable(state, i == 3);
+        Push(list, VC::Op::BindState,
+             VC::BindStatePayload{static_cast<u32>(VC::StateKind::DepthStencil), sizeof(state)},
+             {reinterpret_cast<const u8*>(&state), sizeof(state)});
+        scissor(0, 320);
+        Push(list, VC::Op::ClearDepthStencil,
+             VC::ClearDepthStencilPayload{.depth = i == 1 ? 0.75f : 0.25f, .depth_mask = 1,
+                                          .stencil = 37, .stencil_mask = 255});
+        scissor(i == 1 ? 278 : 198, 4);
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        Push(list, VC::Op::Draw,
+             VC::DrawPayload{.mode = 0, .first = 0, .count = 1, .instance_count = 1});
+        Push(list, VC::Op::ReportCounter,
+             VC::ReportCounterPayload{.address = POOL_VA + i * 16, .counter_type = SAMPLES_PASSED});
+    }
+    PushEnd(list);
+    auto submission = MakeSubmission(1, std::move(list), {VERTEX_PROGRAM, 10, 11, 20, 1, 2});
+    submission.texture_pool_snapshot = VC::IdSnapshot{
+        std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 10})};
+    submission.sampler_pool_snapshot = VC::IdSnapshot{
+        std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 20})};
+    context.Submit(std::move(submission));
+    REQUIRE(context.Wait(1, 60s));
+    CHECK(context.Stats().ops_failed == 0);
+    CHECK(context.Stats().ops_unsupported == 0);
+    for (u32 i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        CHECK(WordAt(data, i * 16) == 1);
+    }
+    std::vector<VC::SinkStat> rows;
+    context.CollectStats(rows);
+    const auto row = std::ranges::find(rows, "feedback_copy", &VC::SinkStat::reason);
+    REQUIRE(row != rows.end());
+    CHECK(row->count == (vulkan->device->ApiVersion() >= VK_API_VERSION_1_3 ? 2 : 4));
 }
 
 TEST_CASE("NVN draw: unchanged dynamic state survives a masked clear",

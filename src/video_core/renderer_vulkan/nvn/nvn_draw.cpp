@@ -1403,7 +1403,7 @@ bool DrawContext::BeginPass(bool read_only_depth) {
         }
         const bool is_depth = raw_storage.host.depth || raw_storage.host.stencil;
         if (is_depth) {
-            pass_has_depth = pass_has_depth || !read_only_depth || raw_storage.host.stencil;
+            pass_has_depth = !read_only_depth;
         } else {
             pass_has_color = true;
         }
@@ -3224,9 +3224,10 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     const VkPipeline handle = active->Handle();
     if (bound_pipeline != handle) {
         cmd.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
-        if (bound_pipeline == VK_NULL_HANDLE) {
-            // A masked clear or another untracked graphics pipeline may have replaced dynamic
-            // values with static state. Restore all of them before this draw.
+        // Untracked pipelines can replace dynamic values with static ones. A discard
+        // pipeline has no fragment state, so the next rasterizing draw must restore it.
+        const bool reset_raster = bound_pipeline == VK_NULL_HANDLE || fixed.rasterizer_discard;
+        if (reset_raster) {
             dynamic_dirty = ~0u;
         }
         if (bound_pipeline == VK_NULL_HANDLE || active->mesh) {
@@ -3235,24 +3236,25 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             // leave the dynamic one undefined): the dynamic vertex input state is unknown.
             vertex_input_set = false;
         }
-        if (bound_pipeline == VK_NULL_HANDLE || !active->dynamic_fixed) {
+        if (reset_raster || !active->dynamic_fixed) {
             // Unknown predecessor, or static cull/depth/stencil state replaced the dynamic one.
             fixed_state_set = false;
         }
         if (bound_pipeline == VK_NULL_HANDLE || !active->dynamic_patch_control_points) {
             patch_control_points_set = false;
         }
-        if (bound_pipeline == VK_NULL_HANDLE || !active->dynamic_blend) {
+        if (reset_raster || !active->dynamic_blend) {
             blend_state_set = false;
         }
-        if (bound_pipeline == VK_NULL_HANDLE || !active->dynamic_alpha_to_coverage) {
+        if (reset_raster || !active->dynamic_alpha_to_coverage) {
             alpha_to_coverage_set = false;
         }
         bound_pipeline = handle;
         vertex_dirty = true;
         bound_state.OnPipelineBind(active->layout, active->descriptors.UsesPushConstants());
     }
-    if (active->dynamic_fixed) {
+    const bool rasterize = !fixed.rasterizer_discard;
+    if (rasterize && active->dynamic_fixed) {
         const DynamicFixedState v = MakeDynamicFixedState(fixed);
         if (!fixed_state_set || fixed_state != v) {
             const bool all = !fixed_state_set;
@@ -3316,7 +3318,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             patch_control_points_set = true;
         }
     }
-    if (active->dynamic_alpha_to_coverage) {
+    if (rasterize && active->dynamic_alpha_to_coverage) {
         const bool a2c = (active->color_outputs_written & 1u) != 0 &&
                          VC::MultisampleState::AlphaToCoverage(fixed.multisample.data());
         if (!alpha_to_coverage_set || bound_alpha_to_coverage != a2c) {
@@ -3325,7 +3327,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             alpha_to_coverage_set = true;
         }
     }
-    if (active->dynamic_blend && active->color_attachment_count > 0) {
+    if (rasterize && active->dynamic_blend && active->color_attachment_count > 0) {
         DynamicBlendState live_blend = MakeDynamicBlendState(fixed, MakePassKey());
         if (live_blend.attachment_count > 0 && (!blend_state_set || blend_state != live_blend)) {
             const bool all =
@@ -3374,7 +3376,9 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
                                                             vertex_input.attribute_count});
         vertex_input_set = true;
     }
-    ApplyDynamicState(*active);
+    if (rasterize) {
+        ApplyDynamicState(*active);
+    }
     if (cs_mode == CostSplit::Mode::NoRaster) [[unlikely]] {
         // Empty scissors: the vertex work and setup run, no fragment does.
         std::array<VkRect2D, MAX_VIEWPORTS> empty{};

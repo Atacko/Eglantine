@@ -932,25 +932,24 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         compute_thread_group = {};
     }
     const VC::DescriptorLayout& layout = pipe.descriptors;
-    static const bool read_only_depth_probe = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_READ_ONLY_DEPTH");
-        return value == nullptr || value[0] != '0';
-    }();
     const Storage* depth_attachment =
-        depth_target.texture ? depth_target.texture->storage.get() : nullptr;
-    const bool allow_read_only_depth =
-        graphics && read_only_depth_probe && impl.device.ApiVersion() >= VK_API_VERSION_1_3 &&
-        impl.device.GetDriverID() == VK_DRIVER_ID_MESA_RADV && !targets_scaled &&
-        !depth_target.alias && depth_attachment != nullptr &&
-        depth_attachment->host.format == VK_FORMAT_D32_SFLOAT &&
-        depth_attachment->aspect == VK_IMAGE_ASPECT_DEPTH_BIT &&
-        depth_attachment->samples == VK_SAMPLE_COUNT_1_BIT && depth_attachment->levels == 1 &&
-        depth_attachment->layers == 1 && !layout.stores_raw_global_memory &&
-        !MakeDynamicFixedState(fixed).depth_write_enable &&
-        std::ranges::none_of(layout.bindings, [](const VC::DescriptorBinding& binding) {
-            return binding.is_written;
-        });
-    if (pass_open && pass_read_only_depth && allow_read_only_depth) {
+        graphics && depth_target.texture ? depth_target.texture->storage.get() : nullptr;
+    const auto can_read_depth = [&] {
+        // Sampling an attachment is legal only while the whole pass is read-only,
+        // including stencil and the implicit stores at the end of the pass.
+        if (!depth_attachment || impl.device.ApiVersion() < VK_API_VERSION_1_3 ||
+            depth_target.alias || !depth_attachment->host.depth ||
+            depth_attachment->samples != VK_SAMPLE_COUNT_1_BIT || depth_attachment->levels != 1 ||
+            depth_attachment->layers != 1 || layout.stores_raw_global_memory) {
+            return false;
+        }
+        const auto state = MakeDynamicFixedState(fixed);
+        return !state.depth_write_enable && !state.stencil_test_enable &&
+               std::ranges::none_of(layout.bindings, [](const VC::DescriptorBinding& binding) {
+                   return binding.is_written;
+               });
+    };
+    if (pass_open && pass_read_only_depth && can_read_depth()) {
         plan.read_only_depth = true;
     }
     scratch_writes.clear();
@@ -1552,9 +1551,10 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         bool scratch = false;
                         u32 use_index{};
                         bound = true;
-                        if (allow_read_only_depth && &s == depth_attachment && !is_image &&
-                            !twin && key.format == VK_FORMAT_D32_SFLOAT &&
-                            wanted == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) {
+                        if (&s == depth_attachment && !is_image && key.format == s.host.format &&
+                            key.aspect == VK_IMAGE_ASPECT_DEPTH_BIT &&
+                            wanted == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL &&
+                            (plan.read_only_depth || can_read_depth())) {
                             plan.read_only_depth = true;
                             use_index = plan.UseImage(texture->storage, wanted, true, false, false,
                                                       false, key.format);

@@ -138,8 +138,9 @@ VkRenderPass PipelineCache::Impl::GetRenderPass(const RenderPassKey& key,
             .stencilLoadOp = !stencil      ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
                              : clear_stencil ? VK_ATTACHMENT_LOAD_OP_CLEAR
                                              : VK_ATTACHMENT_LOAD_OP_LOAD,
-            .stencilStoreOp =
-                stencil ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .stencilStoreOp = read_only_depth ? VK_ATTACHMENT_STORE_OP_NONE
+                              : stencil ? VK_ATTACHMENT_STORE_OP_STORE
+                                        : VK_ATTACHMENT_STORE_OP_DONT_CARE,
             .initialLayout = depth_layout,
             .finalLayout = depth_layout,
         });

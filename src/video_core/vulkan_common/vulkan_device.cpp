@@ -1199,6 +1199,12 @@ bool Device::GetSuitability(bool requires_swapchain) {
     FOR_EACH_VK_FEATURE_EXT(FEATURE_EXTENSION);
     FOR_EACH_VK_EXTENSION(EXTENSION);
 
+    if (!requires_swapchain) {
+        // Headless instances do not enable the VK_KHR_surface dependency.
+        RemoveExtension(extensions.swapchain_mutable_format, VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
+        RemoveExtension(extensions.swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    }
+
     // VK_EXT_external_memory_host serves VTX-HLE only (it imports the game's memory pools): the
     // emulated GPU creates exactly the device it always did. With a pre-1.1 instance its
     // dependency VK_KHR_external_memory is not core and has to be enabled as well.
@@ -1528,6 +1534,11 @@ bool Device::GetSuitability(bool requires_swapchain) {
 }
 
 void Device::RemoveUnsuitableExtensions() {
+    // The extension alone does not enable conditional draws or their pipeline stage.
+    extensions.conditional_rendering = features.conditional_rendering.conditionalRendering;
+    RemoveExtensionFeatureIfUnsuitable(extensions.conditional_rendering, features.conditional_rendering,
+                                       VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
+
     // VK_EXT_color_write_enable
     extensions.color_write_enable = features.color_write_enable.colorWriteEnable;
     RemoveExtensionFeatureIfUnsuitable(extensions.color_write_enable, features.color_write_enable,

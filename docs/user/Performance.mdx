@@ -71,6 +71,9 @@ NVN textures over the same Vulkan image can share matching views. Draws can reus
 pipeline when only dynamic settings change, such as vertex offsets on devices with
 dynamic vertex input. Replay still binds the current values for each draw.
 
+On supported Vulkan devices, a draw can sample its depth attachment while the pass
+keeps depth and stencil read-only. A subsequent write ends that read-only pass.
+
 With early submission enabled, long NVN command lists in Mario Kart World can continue
 feeding the GPU after the first two batches. The default policy spaces later batches at
 least 3.5 ms apart and allows more time when the GPU is already busy.
