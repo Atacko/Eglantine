@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <string_view>
@@ -203,7 +204,7 @@ void ArmScarletNx64::Breakpoint(CPU* cpu, u64 pc, u32 imm) {
 
 void ArmScarletNx64::Poll(CPU* cpu) {
     auto& self = From(cpu);
-    __atomic_store_n(&cpu->poll, 0, __ATOMIC_RELAXED);
+    std::atomic_ref{cpu->poll}.store(0, std::memory_order_relaxed);
     if (self.m_interrupt.exchange(false))
         self.YieldToHost(HaltReason::BreakLoop, true, false);
 }
@@ -445,7 +446,7 @@ u32 ArmScarletNx64::GetSvcNumber() const {
 void ArmScarletNx64::SignalInterrupt(Kernel::KThread*) {
     // Generated code reads poll on backward branches and calls Poll, which yields.
     m_interrupt.store(true);
-    __atomic_store_n(&m_cpu.poll, 1, __ATOMIC_RELAXED);
+    std::atomic_ref{m_cpu.poll}.store(1, std::memory_order_relaxed);
 }
 
 void ArmScarletNx64::ClearInstructionCache() {

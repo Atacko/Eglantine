@@ -22,7 +22,9 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ```
 
-For the optional [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backend), add `-DENABLE_SCARLETNX=ON` to the configure command for a native build. The experimental targets are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, FreeBSD on x86-64, and macOS on ARM64. Put Clang, Clang++ and GNU `patch` (or `gpatch`) on PATH. The build verifies the archive pinned in `CMakeModules/ScarletNX.cmake` and builds only the recompiler. Run `build/bin/tests "[scarletnx],[cpu-backend]"` in a test build.
+For the optional [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backend), add `-DENABLE_SCARLETNX=ON` to the configure command for a native build. Windows and Linux daily packages enable it by default. An explicit `-DENABLE_SCARLETNX=OFF` overrides this default.
+
+The experimental targets are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, Windows (MSVC) and FreeBSD on x86-64, and macOS on ARM64. Put Clang, Clang++ and GNU `patch` (or `gpatch`) on PATH. For MSVC builds, use Ninja in a Visual Studio developer shell with LLVM's `clang.exe` and `clang++.exe` available. Eglantine still uses MSVC. Clang builds the pinned C recompiler for the MSVC ABI. Run `build/bin/tests "[scarletnx],[cpu-backend]"` in a test build.
 
 Read the [Dependencies](./Deps) guide for platform requirements. Android has a [separate build process](./build/Android).
 

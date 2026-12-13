@@ -5,7 +5,7 @@ recompiler library. It does not use ScarletNX's kernel, services or graphics run
 The dependency is GPL-3.0-or-later and pinned in `CMakeModules/ScarletNX.cmake`.
 
 Enable it at configure time with `-DENABLE_SCARLETNX=ON`. Native build targets
-are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, FreeBSD on x86-64
+are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, Windows (MSVC) and FreeBSD on x86-64
 and macOS on ARM64. Use Clang and GNU `patch` (`gpatch` on BSD or macOS).
 Only native, single-architecture builds are configured. Look for
 `Using ScarletNX for process ? (native Sail)` in the log.
@@ -32,7 +32,7 @@ use_reactive_flushing=false
 use_reactive_flushing\default=false
 ```
 
-Enabling the build option preserves the platform?s default CPU backend. Only AArch64
+Enabling the build option preserves the platform's default CPU backend. Only AArch64
 applications with multicore CPU emulation and fastmem enabled can use it.
 A32, single-core, debugger, no-fastmem, and reactive-flushing sessions fall back
 to Dynarmic without changing any settings. With reactive flushing disabled,
@@ -49,6 +49,9 @@ Instructions Sail cannot lower raise an undefined-instruction exception.
 On ARM64, `sail-arm64.patch` applies the same address confinement to ordinary
 and atomic accesses. Store-exclusive checks compare the original guest address
 with the exclusive monitor before writing through the confined offset.
+
+On Windows x86-64, `sail-msvc.patch` lets MSVC read the C++ embedding interface.
+Clang still builds the recompiler archive with the matching runtime and ABI.
 
 On Windows, `sail-win64.patch` uses ScarletNX's Win64 COFF loader. Modules
 share the runtime helpers in a process-local code arena and keep their own

@@ -795,7 +795,21 @@ if (MSVC AND CXX_CLANG)
     link_libraries(llvm-mingw-runtime)
 endif()
 
-option(ENABLE_SCARLETNX "Build the experimental ScarletNX AArch64 CPU backend" OFF)
+# Daily workflows run from the default branch, but setup-build writes the release
+# tag into the source checkout. Keep local and branch builds opt-in.
+set(SCARLETNX_DEFAULT OFF)
+if (NIGHTLY_BUILD AND NOT CMAKE_CROSSCOMPILING AND
+    ((LINUX AND EGLANTINE_RELEASE_PLATFORM MATCHES "^linux-(x86_64|aarch64)(-pgo)?$") OR
+     (WIN32 AND ARCHITECTURE_x86_64 AND EGLANTINE_RELEASE_PLATFORM MATCHES "^windows-x86_64(-pgo)?$")) AND
+    EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/GIT-TAG")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/GIT-TAG" scarletnx_daily_tag
+         LIMIT_COUNT 1 REGEX "^daily-[0-9]+$")
+    if (scarletnx_daily_tag)
+        set(SCARLETNX_DEFAULT ON)
+    endif()
+endif()
+option(ENABLE_SCARLETNX "Build the experimental ScarletNX AArch64 CPU backend" ${SCARLETNX_DEFAULT})
+message(STATUS "ScarletNX CPU backend: ${ENABLE_SCARLETNX}")
 if (ENABLE_SCARLETNX)
     include(ScarletNX)
 endif()

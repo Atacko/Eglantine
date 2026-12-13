@@ -5,17 +5,24 @@
 # signal/exception adapter and a confined Sail memory emitter for that machine.
 if (ANDROID OR CMAKE_CROSSCOMPILING OR
     NOT ((LINUX OR (WIN32 AND MINGW)) AND (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64)
+         OR (WIN32 AND MSVC AND ARCHITECTURE_x86_64)
          OR (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND ARCHITECTURE_x86_64)
          OR (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND ARCHITECTURE_arm64)))
-    message(FATAL_ERROR "ScarletNX requires native Linux or MinGW (x86-64/ARM64), FreeBSD x86-64 or macOS ARM64")
+    message(FATAL_ERROR "ScarletNX requires native Linux or MinGW (x86-64/ARM64), MSVC or FreeBSD x86-64, or macOS ARM64")
 endif()
 
 include(ExternalProject)
 include(GNUInstallDirs)
 find_package(Threads REQUIRED)
-find_program(SCARLETNX_CLANG NAMES clang REQUIRED)
-find_program(SCARLETNX_CLANGXX NAMES clang++ REQUIRED)
-find_program(SCARLETNX_PATCH NAMES gpatch patch REQUIRED)
+# The Linux PGO job installs versioned binaries alongside the runner's system Clang.
+if (NOT MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set(SCARLETNX_CLANG "${CMAKE_C_COMPILER}" CACHE FILEPATH "ScarletNX C compiler")
+    set(SCARLETNX_CLANGXX "${CMAKE_CXX_COMPILER}" CACHE FILEPATH "ScarletNX C++ compiler")
+else()
+    find_program(SCARLETNX_CLANG NAMES clang REQUIRED)
+    find_program(SCARLETNX_CLANGXX NAMES clang++ REQUIRED)
+endif()
+find_program(SCARLETNX_PATCH NAMES gpatch patch PATHS "$ENV{ProgramFiles}/Git/usr/bin" REQUIRED)
 set(snx_prefix "${PROJECT_BINARY_DIR}/scarletnx")
 set(snx_build "${snx_prefix}/build")
 set(snx_source "${snx_prefix}/source")
@@ -32,6 +39,14 @@ if (ARCHITECTURE_arm64)
 endif()
 if (WIN32)
     list(APPEND snx_patches sail-win64.patch)
+endif()
+if (MSVC)
+    list(APPEND snx_patches sail-msvc.patch)
+    # Compile the C archive with Clang's GNU driver and the same ABI as the MSVC frontend.
+    list(APPEND snx_platform_args
+        -DCMAKE_C_COMPILER_TARGET=x86_64-pc-windows-msvc
+        -DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc
+        "-DCMAKE_C_FLAGS=-D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_WARNINGS")
 endif()
 list(TRANSFORM snx_patches PREPEND "${PROJECT_SOURCE_DIR}/externals/scarletnx/")
 set(snx_patch_commands)
