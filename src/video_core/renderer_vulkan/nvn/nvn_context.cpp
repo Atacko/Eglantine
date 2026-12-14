@@ -1525,6 +1525,9 @@ void Context::Impl::CompleteMain() {
         if (Debug::Timeline()) {
             Debug::TimelineEvent("gpu_done", flight->seq);
         }
+        // The GPU can no longer write guarded lines. Do not hold guest accesses behind
+        // unrelated counter readback, profiling, screenshots, or resource recycling.
+        flight->line_merges.clear();
 
         // Mirror write-back: GPU-written ranges go back to guest memory before anyone is told the
         // work is done.

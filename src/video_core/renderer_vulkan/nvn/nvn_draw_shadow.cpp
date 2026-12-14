@@ -92,7 +92,7 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
         return decision;
     }
     for (const DrawPlan::RangeUse& use : plan.ranges) {
-        if (use.pool->backing != Pool::Backing::Imported) {
+        if (use.pool->backing != Pool::Backing::Imported || !MayHaveShadow(*use.pool)) {
             continue;
         }
         const u64 use_end = use.offset + use.size;
@@ -134,6 +134,9 @@ void DrawContext::ApplyShadows(DrawPlan& plan, bool allow_create) {
     // Outside a pass, image and buffer preparation may have changed the live shadows.
     if (allow_create) {
         const ShadowDecision decision = ClassifyShadows(plan);
+        if (!decision.any) {
+            return;
+        }
         if (decision.flush_needed) {
             const auto cause = plan.raw_global ? &DrawCounters::shadow_flush_raw
                                                : &DrawCounters::shadow_flush_conflict;
@@ -195,17 +198,19 @@ void DrawContext::ApplyShadows(DrawPlan& plan, bool allow_create) {
 }
 
 void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
+    u32 served_bindings = 0;
+    bool snapshots_pending = false;
     const auto serve = [&](DrawPlan::RangeUse& use, VkBuffer buffer) {
         scratch_buffers[use.info_index] = {buffer, use.offset, use.size};
         use.redirected = true;
-        impl.stats.vram_bindings.fetch_add(1, std::memory_order_relaxed);
+        ++served_bindings;
     };
     // A mirror entry's buffer holds the pool at its own offsets, a copy shadow's slot does not.
     const auto serve_entry = [&](DrawPlan::RangeUse& use, const Shadow& entry) {
         scratch_buffers[use.info_index] = {entry.buffer, entry.offset + (use.offset - entry.begin),
                                            use.size};
         use.redirected = true;
-        impl.stats.vram_bindings.fetch_add(1, std::memory_order_relaxed);
+        ++served_bindings;
     };
     // A raw pointer can address any byte of a mirrored pool. Bring every stale page in before
     // dispatch, and snapshot the complete pool when the shader may write through that pointer.
@@ -250,7 +255,8 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
                 ++counters.shadow_skipped_no_room;
                 continue;
             }
-            shadows.push_back({pool, 0, pool->size, *mirror->buffer, 0, true, snapshot,
+            snapshots_pending = true;
+            AddShadow({pool, 0, pool->size, *mirror->buffer, 0, true, snapshot,
                                snapshot_offset, true});
             ++counters.shadow_creates;
             counters.shadow_bytes_in += pool->size;
@@ -350,7 +356,8 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         for (const auto& [begin, end] : mirror_runs) {
             mirror_copies.push_back({use.pool, begin, end});
         }
-        shadows.push_back({use.pool, use.offset, use_end, *mirror->buffer, use.offset, true,
+        snapshots_pending = true;
+        AddShadow({use.pool, use.offset, use_end, *mirror->buffer, use.offset, true,
                            snapshot, snapshot_offset, true});
         ++counters.shadow_creates;
         counters.shadow_bytes_in += use.size;
@@ -377,7 +384,7 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             serve_entry(use, shadows[index]);
             continue;
         }
-        if (host_write_overlaps(use)) {
+        if (plan.buffer_writes && host_write_overlaps(use)) {
             continue;
         }
         PoolMirror* const mirror =
@@ -442,9 +449,11 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         }
         serve(use, *mirror->buffer);
     }
+    if (served_bindings) {
+        impl.stats.vram_bindings.fetch_add(served_bindings, std::memory_order_relaxed);
+    }
     RecordMirrorCopies();
-    const auto pending = [](const Shadow& entry) { return entry.snapshot_pending; };
-    if (std::ranges::none_of(shadows, pending)) {
+    if (!snapshots_pending) {
         return;
     }
     // The snapshots: the mirror's bytes (copied in above) before the GPU writes them.
@@ -585,6 +594,9 @@ void DrawContext::PrefetchMirrors() {
 }
 
 size_t DrawContext::FindShadow(const Pool& pool, u64 begin, u64 end) const {
+    if (!MayHaveShadow(pool)) {
+        return shadows.size();
+    }
     for (size_t i = 0; i < shadows.size(); ++i) {
         if (shadows[i].pool == &pool && begin >= shadows[i].begin && end <= shadows[i].end) {
             return i;
@@ -654,7 +666,7 @@ bool DrawContext::CreateShadow(DrawPlan& plan, const DrawPlan::RangeUse& use) {
     const VkBufferCopy region{.srcOffset = use.offset, .dstOffset = offset, .size = use.size};
     host->HostCmd().CopyBuffer(use.pool->Handle(), buffer, region);
     EndShadowCopy();
-    shadows.push_back({use.pool, use.offset, use.offset + use.size, buffer, offset});
+    AddShadow({use.pool, use.offset, use.offset + use.size, buffer, offset});
     ++counters.shadow_creates;
     counters.shadow_bytes_in += use.size;
     if (Debug::Get().shadow_log && shadow_logged.size() < MAX_LOGGED_SHADOWS &&
@@ -674,11 +686,7 @@ void DrawContext::OnCpuWrite(Pool& pool, u64 offset, u64 size) {
         return;
     }
     const u64 end = offset + (std::min)(size, pool.size - offset);
-    bool overlaps = false;
-    for (const Shadow& shadow : shadows) {
-        overlaps |= shadow.pool == &pool && shadow.begin < end && offset < shadow.end;
-    }
-    if (!overlaps) {
+    if (!HasOverlappingShadow(pool, offset, end)) {
         return;
     }
 
@@ -817,7 +825,8 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
                 continue;
             }
             // Line runs only on pages with an access trap and no touch since (nvn_line_guard.h).
-            MirrorLineGuard::Recording plan = mirror.line_guard->Record(entry.begin, entry.end);
+            auto& plan = host->HostFlight().line_merges[mirror.line_guard.get()];
+            mirror.line_guard->RecordInto(plan, entry.begin, entry.end);
             if (plan.disarm_all) {
                 memory->DisarmAccessTrap(mirror.track_id, entry.pool->address, entry.pool->size);
             }
@@ -829,10 +838,6 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
                                                           std::memory_order_relaxed);
                     mirror.monitor->armed_runs.fetch_add(1, std::memory_order_relaxed);
                 }
-            }
-            if (plan.token) {
-                // The GPU may store into these pages until the submission completes.
-                host->HostFlight().keepalive.push_back(std::move(plan.token));
             }
             for (const MirrorLineGuard::Run& run : plan.runs) {
                 add_range(run.begin, run.end, run.lines);
@@ -900,7 +905,7 @@ void DrawContext::FlushShadows() {
 }
 
 void DrawContext::FlushShadowsOverlapping(const Pool& pool, u64 offset, u64 size) {
-    if (pool.backing != Pool::Backing::Imported) {
+    if (pool.backing != Pool::Backing::Imported || !MayHaveShadow(pool)) {
         return;
     }
     const u64 end = offset + size;
@@ -917,6 +922,9 @@ void DrawContext::FlushShadowsOverlapping(const Pool& pool, u64 offset, u64 size
 }
 
 bool DrawContext::HasOverlappingShadow(const Pool& pool, u64 begin, u64 end) const noexcept {
+    if (!MayHaveShadow(pool)) {
+        return false;
+    }
     for (const Shadow& shadow : shadows) {
         if (shadow.pool == &pool && Overlaps(begin, end, shadow.begin, shadow.end)) {
             return true;

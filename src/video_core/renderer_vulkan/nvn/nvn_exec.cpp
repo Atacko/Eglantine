@@ -478,6 +478,9 @@ public:
                               std::string_view op) override {
         return ResolvePoolRange(address, size, pool, offset, op, false, false);
     }
+    bool HostHasLinearWritebacks() const override {
+        return !linear_writebacks.empty();
+    }
     std::span<const u64> HostRecordsAhead() override {
         return next_record < current_list.size() ? current_list.subspan(next_record)
                                                  : std::span<const u64>{};

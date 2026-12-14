@@ -181,6 +181,10 @@ public:
     virtual void HostMakeNativeCurrent(Storage& storage) = 0;
     virtual bool HostResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
                                       std::string_view op) = 0;
+    /// A cached pool resolution must not bypass a pending linear image write-back.
+    [[nodiscard]] virtual bool HostHasLinearWritebacks() const {
+        return true;
+    }
     /// Mirror pools: copies the guest pages of the range that changed since the mirror last saw
     /// them (nothing when none did) into the mirror, before the GPU reads them (outside a pass).
     virtual void HostUploadRange(Pool& pool, u64 offset, u64 size) = 0;
@@ -631,6 +635,18 @@ private:
     /// when available) and forgets the entries. Outside a pass only.
     void WriteBackMirrorEntries(std::span<const Shadow> entries, std::atomic<u64> DrawCounters::*cause);
     std::vector<Shadow> shadows;
+    /// Negative lookup filter. Collisions and stale bits only cause an extra full scan.
+    u64 shadow_pools{};
+    void AddShadow(const Shadow& shadow) {
+        if (shadows.empty()) {
+            shadow_pools = 0;
+        }
+        shadow_pools |= u64{1} << (shadow.pool->serial & 63);
+        shadows.push_back(shadow);
+    }
+    [[nodiscard]] bool MayHaveShadow(const Pool& pool) const {
+        return !shadows.empty() && (shadow_pools & (u64{1} << (pool.serial & 63))) != 0;
+    }
     /// Ranges the next draw or dispatch reads outside its descriptors (NoteExtraRead).
     std::vector<DrawPlan::RangeUse> extra_uses;
     std::set<std::tuple<u64, u64, u64>> shadow_logged; ///< EDEN_NX2_NVN_SHADOW_LOG only

@@ -1465,6 +1465,7 @@ void DrawContext::EndPass(BreakCause cause) {
         const bool had_shader = pass_shader_writes;
         pass_open = false;
         pass_buffer_writes = false;
+        draw_plan.images_resolved = false;
         pass_shader_writes = false;
         pass_has_color = false;
         pass_has_depth = false;

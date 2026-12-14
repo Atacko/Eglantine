@@ -65,9 +65,11 @@ struct DrawPlan {
         VkImageViewType dummy_type;
         bool is_image;
         bool scratch; ///< a feedback copy: not a texture object of the game
-        /// Filled only while a `textures` diag request is capturing (DrawContext::diag_bindings):
-        /// the texture the game bound (`texture` is its feedback copy when `scratch`), the
-        /// shader stage and texture slot, and the sampler.
+    };
+    /// Extra source and sampler data for the optional texture capture. Keep the ordinary
+    /// per-draw binding list independent of shared ownership and diagnostic metadata.
+    struct ImageDiagnostic {
+        size_t binding;
         std::shared_ptr<Texture> game_texture{};
         u32 stage{};
         u32 slot{};
@@ -107,6 +109,7 @@ struct DrawPlan {
     u64 image_mask{};
     std::vector<RangeUse> ranges;
     std::vector<ImageBinding> bindings;
+    std::vector<ImageDiagnostic> diagnostics;
     std::vector<FeedbackCopy> feedback;
     std::vector<UniformCopy> uniform_copies;
     /// Allocated descriptor set (pipelines that cannot push), filled by PushPlan.
@@ -128,8 +131,13 @@ struct DrawPlan {
     bool raw_stores_written_through{false};
     /// The pipeline writes a bound storage image.
     bool image_writes{false};
+    /// At least one explicit buffer binding writes its range. Extra indirect uses are reads.
+    bool buffer_writes{};
     /// An overlapping inline uniform update must flush to the GPU pool before the draw.
     bool flush_inline{false};
+    /// The descriptors already name views in the active pass. A pass break or a
+    /// merged layout switches the whole plan back to the ordinary late resolution.
+    bool images_resolved{};
     /// Resolution scaling: which texture and storage image descriptors (in the order of the
     /// pipeline's stages) the draw binds the scaled twin of (Rescale::Words).
     Rescale::Words rescale_words;
@@ -142,6 +150,7 @@ struct DrawPlan {
         image_mask = 0;
         ranges.clear();
         bindings.clear();
+        diagnostics.clear();
         feedback.clear();
         uniform_copies.clear();
         set = VK_NULL_HANDLE;
@@ -151,7 +160,9 @@ struct DrawPlan {
         raw_global = false;
         shadow_candidates = false;
         image_writes = false;
+        buffer_writes = false;
         flush_inline = false;
+        images_resolved = false;
         rescale_words.Clear();
     }
     u32 UseImage(const std::shared_ptr<Storage>& storage, VkImageLayout layout,
@@ -167,6 +178,7 @@ struct DrawPlan {
                 ImageUse& use = images[i];
                 if (use.storage == storage.get()) {
                     if (use.layout != layout) {
+                        images_resolved = false;
                         use.layout = VK_IMAGE_LAYOUT_GENERAL;
                     }
                     use.sample_only = use.sample_only && sample_only;
@@ -209,6 +221,7 @@ struct DrawPlan {
     void UseRange(Pool* pool, u64 offset, u64 size, bool write, u32 info_index = RangeUse::NO_INFO,
                   bool shadowable = false, bool creates_mirror = false) {
         if (pool != nullptr) {
+            buffer_writes |= write;
             ranges.push_back({pool, offset, size, write, shadowable, info_index, false,
                               creates_mirror});
         }

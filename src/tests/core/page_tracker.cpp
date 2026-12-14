@@ -1191,6 +1191,11 @@ TEST_CASE("PageTracker + NVN line guard: a CPU write during a line merge survive
                     tracker.ArmAccessTrap(id, RIG_BASE + first * PAGE, (last - first + 1) * PAGE);
                 }
             }
+            // Finish the initial exact merge. Only now may a line store be in flight.
+            plan.token.reset();
+            plan = guard->Record(0, 4 * PAGE);
+            REQUIRE(plan.token);
+            REQUIRE(plan.runs.front().lines);
             u32* const unit = reinterpret_cast<u32*>(host) + 8; // words 8..15 of page 0
             // Control: the merge stores after the guest's store completed. Guarded: after the
             // guest's store reached the guard (the page went hot) and waits for the merge.

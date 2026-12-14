@@ -927,6 +927,7 @@ std::shared_ptr<Texture> DrawContext::ScaledTextureFor(Texture& texture, bool gr
 bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool graphics) {
     plan.graphics = graphics;
     plan.flight = &host->HostFlight();
+    plan.images_resolved = pass_open;
     if (graphics) {
         compute_groups = {};
         compute_thread_group = {};
@@ -1043,6 +1044,9 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         u32 stage;
         u32 slot;
     };
+    // Pool lookup outside a render pass may flush a pending linear write-back. Otherwise
+    // the same generation and backing checks used inside a pass are sufficient.
+    const bool can_reuse_buffers = pass_open || !host->HostHasLinearWritebacks();
     const auto buffer_info = [&](const BufferBinding& binding, bool write, bool uniform,
                                  const SinkSite* sink = nullptr,
                                  CachedBuffer* slot_cache = nullptr) {
@@ -1081,7 +1085,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         u64 size = 0;
         BufferRef ref;
         bool resolved = false;
-        if (slot_cache != nullptr && bound_size != 0 && pass_open) {
+        if (slot_cache != nullptr && bound_size != 0 && can_reuse_buffers) {
             const u64 pool_gen = impl.pool_generation.load(std::memory_order_acquire);
             if (slot_cache->address == binding.address && slot_cache->binding_size == bound_size &&
                 slot_cache->pool_gen == pool_gen &&
@@ -1497,10 +1501,13 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const VC::HandleRef sampler_ref = VC::HandleElement(binding.sampler, i);
                 const u32 texture_word =
-                    ReadBindingHandleWord(layout, binding, texture_ref,
-                                          is_image ? VC::HandleWordKind::Image
-                                                   : VC::HandleWordKind::Texture)
-                        .value_or(0);
+                    texture_ref.source == VC::HandleSource::Combined && stage < BIND_STAGES &&
+                            texture_ref.slot < stages[stage].combined.size()
+                        ? static_cast<u32>(stages[stage].combined[texture_ref.slot])
+                        : ReadBindingHandleWord(layout, binding, texture_ref,
+                                                is_image ? VC::HandleWordKind::Image
+                                                         : VC::HandleWordKind::Texture)
+                              .value_or(0);
                 const u32 sampler_word =
                     sampler_ref.source != VC::HandleSource::None
                         ? ReadHandleWord(stage, sampler_ref, VC::HandleWordKind::SeparateSampler)
@@ -1650,6 +1657,18 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 ++impl.stats.rescale_twin_samples;
                             }
                             info.imageLayout = wanted;
+                            // A live pass can't upload, replace or transition an image.
+                            // Resolve a cached view here while its texture is still hot.
+                            if (plan.images_resolved) {
+                                if (!scratch && desc.view && desc.epoch == s.view_epoch) {
+                                    info.imageView = desc.view;
+                                    if (!s.scale_owner) {
+                                        impl.NoteUse(*texture, plan.flight->seq);
+                                    }
+                                } else {
+                                    plan.images_resolved = false;
+                                }
+                            }
                             plan.bindings.push_back({static_cast<u32>(scratch_images.size()),
                                                      use_index, view_texture, key,
                                                      DummyViewType(binding.type), is_image,
@@ -1735,6 +1754,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
                                 const u32 use_index = plan.UseImage(made->storage, typed_layout);
                                 info.imageLayout = typed_layout;
+                                plan.images_resolved = false;
                                 plan.bindings.push_back({static_cast<u32>(scratch_images.size()),
                                                          use_index, made->texture.get(), typed_key,
                                                          DummyViewType(binding.type), is_image,
@@ -1823,11 +1843,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 }
                 if (diag_bindings && !plan.bindings.empty() &&
                     plan.bindings.back().index == scratch_images.size()) {
-                    DrawPlan::ImageBinding& noted = plan.bindings.back();
-                    noted.game_texture = game_texture;
-                    noted.stage = stage;
-                    noted.slot = texture_ref.slot;
-                    noted.sampler_serial = noted_sampler;
+                    plan.diagnostics.push_back({plan.bindings.size() - 1, game_texture, stage,
+                                                texture_ref.slot, noted_sampler});
                 }
                 scratch_images.push_back(info);
             }
@@ -2311,7 +2328,10 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
     // Storage shadows: a use of the plan that the live shadows cannot serve ends the pass (the
     // shadow is copied back outside it).
     ShadowDecision shadow;
-    if (plan.shadow_candidates || !shadows.empty()) {
+    if ((!pass_open || need) && (plan.shadow_candidates || !shadows.empty())) {
+        // ApplyShadows must classify after the intervening uploads and flushes anyway.
+        shadow.any = true;
+    } else if (plan.shadow_candidates || !shadows.empty()) {
         shadow = ClassifyShadows(plan);
         if (shadow.flush_needed || shadow.need_outside_pass) {
             if (!need) {
@@ -2427,8 +2447,11 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             ApplyShadows(plan, false);
         }
     }
-    for (const DrawPlan::RangeUse& use : plan.ranges) {
-        if (use.write) {
+    if (plan.buffer_writes) {
+        for (const DrawPlan::RangeUse& use : plan.ranges) {
+            if (!use.write) {
+                continue;
+            }
             pass_buffer_writes = true;
             pass_shader_writes = true;
             if (use.redirected) {
@@ -2521,7 +2544,9 @@ void DrawContext::FinishImages(DrawPlan& plan) {
 }
 
 bool DrawContext::PushPlan(PipelineBase& pipe, DrawPlan& plan, VkPipelineBindPoint bind_point) {
-    FinishImages(plan);
+    if (!plan.images_resolved) {
+        FinishImages(plan);
+    }
     vk::CommandBuffer cmd = host->HostCmd();
     if (pipe.descriptors.uses_bindless_table) {
         BindlessBind(pipe, bind_point);

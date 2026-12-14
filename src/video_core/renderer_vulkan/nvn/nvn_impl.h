@@ -627,6 +627,8 @@ struct InFlight {
     std::vector<std::shared_ptr<Pool>> dirty_pools;
     std::vector<VkCommandBuffer> command_buffers;
     std::vector<std::shared_ptr<void>> keepalive;
+    /// One lifetime token for every pool with guarded write-backs in this submission.
+    std::unordered_map<MirrorLineGuard*, MirrorLineGuard::Recording> line_merges;
     /// Includes overlap sources without a live texture. A recorded batch can outlive
     /// its recorder and must keep these images alive until the GPU finishes it.
     std::vector<std::shared_ptr<Storage>> touched;
