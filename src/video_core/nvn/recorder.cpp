@@ -343,6 +343,7 @@ void Recorder::Impl::AbandonRecording(CommandBufferObject& cb) {
     }
     ReleaseRefs(cb.refs);
     cb.words.clear();
+    cb.index = {};
     cb.refs.clear();
     cb.actions.clear();
     cb.pieces.clear();
@@ -660,9 +661,9 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
         ListEntry& entry = inserted_it->second;
         if (handle < SYNTHETIC_BASE) {
             ListLookup lookup{&inserted, {}};
-            if (inserted.expansion_offsets.empty() && inserted.refs.empty() &&
+            if (inserted.index.expand.empty() && inserted.refs.empty() &&
                 inserted.actions.empty()) {
-                lookup.plain = {inserted.words.data(), inserted.record_end};
+                lookup.plain = {inserted.words.data(), inserted.index.end};
             }
             lists_by_handle[handle] = lookup;
         }
@@ -772,9 +773,17 @@ void Recorder::Impl::ResolveDeferred(u64* record) {
 }
 
 bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
-                                  std::vector<u64>& refs, u32 depth, u64 presents) {
+                                  std::vector<u64>& refs, u32 depth, u64 presents,
+                                  UniformBindingCollector* uniforms) {
     const ListLookup lookup = FindListLocked(handle, presents);
     const List* const list = lookup.list;
+    if (uniforms && list) {
+        // These payloads never change. Only copy addresses here; the snapshot still
+        // reads the guest bytes once all lists have been expanded.
+        for (size_t offset : list->index.uniforms) {
+            uniforms->Add(reinterpret_cast<const RecordHeader*>(&list->words[offset]));
+        }
+    }
     if (depth && !lookup.plain.empty() && batch_command_copies.load(std::memory_order_relaxed)) {
         out.insert(out.end(), lookup.plain.begin(), lookup.plain.end());
         return true;
@@ -788,14 +797,14 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
     const std::vector<u64>& words = list->words;
     if (depth == 0) {
         // A leaf already has its final size. Only lists with calls can need the extra room.
-        const size_t required = list->expansion_offsets.empty()
+        const size_t required = list->index.expand.empty()
                                     ? words.size()
                                     : (std::max)(words.size(), last_expanded_words);
         size_t reserve = required;
         if (recorded_word_pool && RecordedWordPool::Fits(required)) {
             // A nested list's output varies with its callees. Reuse vectors grown by the
             // normal doubling policy and leave some headroom on a new allocation.
-            const bool nested = !list->expansion_offsets.empty();
+            const bool nested = !list->index.expand.empty();
             const size_t limit = nested ? required * 2 : required + required / 2;
             out = recorded_word_pool->TryTake(required, limit);
             if (nested && out.capacity() == 0 && RecordedWordPool::Fits(required + required / 8)) {
@@ -821,7 +830,7 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
             const u64 callee = RecordPayload<CallListPayload>(header)->handle;
             if (depth + 1 > MAX_CALL_DEPTH) {
                 ++stats.call_depth_exceeded;
-            } else if (!ExpandLocked(callee, out, actions, refs, depth + 1, presents)) {
+            } else if (!ExpandLocked(callee, out, actions, refs, depth + 1, presents, uniforms)) {
                 NVN_WARN_LIMITED(stats.unknown_call_handle,
                                  "[nvn] CallList of unknown command handle {:#x}", callee);
             }
@@ -830,19 +839,22 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
             copy(offset, next);
             if ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op)) {
                 ResolveDeferred(&out[start]);
+                if (uniforms && op == Op::BindUniformBuffers) {
+                    uniforms->Add(reinterpret_cast<const RecordHeader*>(&out[start]));
+                }
             }
         }
         return next;
     };
     if (batch_command_copies.load(std::memory_order_relaxed)) {
         size_t begin = 0;
-        for (size_t offset : list->expansion_offsets) {
+        for (size_t offset : list->index.expand) {
             copy(begin, offset);
             begin = expand_record(offset);
         }
-        copy(begin, list->record_end);
+        copy(begin, list->index.end);
     } else {
-        for (size_t offset = 0; offset < list->record_end;) {
+        for (size_t offset = 0; offset < list->index.end;) {
             offset = expand_record(offset);
         }
     }
@@ -866,7 +878,6 @@ u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submissi
     submission.retained_serials = std::move(refs);
     submission.texture_pool_snapshot = texture_table.Snapshot();
     submission.sampler_pool_snapshot = sampler_table.Snapshot();
-    CaptureUniformsLocked(submission);
     const u64 seq = ++next_seq;
     submission.seq = seq;
     submission.queue = queue.index;
@@ -898,14 +909,11 @@ u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submissi
 }
 
 void Recorder::Impl::CaptureUniformsLocked(Submission& submission) {
-    if (uniform_snapshot.load(std::memory_order_relaxed) == UniformSnapshotMode::Off) {
-        return;
-    }
     const auto start = std::chrono::steady_clock::now();
     // Read before the bytes: a submission completing meanwhile only makes the replay drop more.
     const u64 completed = completed_seq.load(std::memory_order_acquire);
     submission.uniform_snapshot = CaptureUniformSnapshot(
-        submission.lists, snapshot_pools, snapshot_cpu, SharedUniformSnapshot(), memory,
+        snapshot_pools, snapshot_cpu, SharedUniformSnapshot(), memory,
         completed, snapshot_scratch, snapshot_totals);
     const auto now = std::chrono::steady_clock::now();
     snapshot_ns += static_cast<u64>(
@@ -1245,12 +1253,17 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     std::vector<u64> refs;
     actions.reserve(64);
     refs.reserve(256);
+    std::optional<UniformBindingCollector> uniforms;
+    if (UniformSnapshotEnabled() && !impl->snapshot_pools.empty()) {
+        uniforms.emplace(impl->snapshot_scratch, impl->snapshot_totals);
+    }
     {
         std::lock_guard lists_lock{impl->lists_mutex};
         const u64 presents = impl->stats.presents.load(std::memory_order_relaxed);
         for (const u64 handle : handles) {
             std::vector<u64> words;
-            if (!impl->ExpandLocked(handle, words, actions, refs, 0, presents)) {
+            if (!impl->ExpandLocked(handle, words, actions, refs, 0, presents,
+                                     uniforms ? &*uniforms : nullptr)) {
                 NVN_WARN_LIMITED(impl->stats.unknown_call_handle,
                                  "[nvn] QueueSubmitCommands of unknown command handle {:#x}",
                                  handle);
@@ -1271,6 +1284,9 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     }
     if (submission.lists.empty()) {
         return queue->last_seq.load();
+    }
+    if (uniforms) {
+        impl->CaptureUniformsLocked(submission);
     }
     return impl->FinishSubmitLocked(*queue, std::move(submission), std::move(actions),
                                     std::move(refs));

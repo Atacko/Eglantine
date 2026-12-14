@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <mutex>
 
 #include "video_core/nvn/record.h"
@@ -34,7 +33,8 @@ public:
             object = std::make_unique<UniformSnapshot>();
         }
         object->ranges.clear();
-        object->bytes.clear();
+        // Keep the byte vector sized. Capture overwrites every successful range and shrinks
+        // to the bytes it actually read before handing off the snapshot.
         object->completed_seq = 0;
         return {object.release(), [this](UniformSnapshot* returned) { Release(returned); }};
     }
@@ -58,48 +58,6 @@ SnapshotRecycler& Recycler() {
     // Never destroyed: a submission may outlive static destruction order at exit.
     static auto* const recycler = new SnapshotRecycler;
     return *recycler;
-}
-
-/// The uniform ranges the lists bind (usnap_collect). Bindings without an address or a size read
-/// zero and need no copy.
-void Collect(const std::vector<std::vector<u64>>& lists, std::vector<Range>& out, u64& bindings) {
-    // Repeated bindings in adjacent draws are common. Store indices plus one (zero means
-    // empty) across vector growth. A collision only costs an extra range in the sort.
-    std::array<size_t, 128> recent{};
-    for (const std::vector<u64>& list : lists) {
-        RecordReader reader{list.data(), list.size()};
-        while (const RecordHeader* header = reader.Next()) {
-            if (RecordOp(header) != Op::BindUniformBuffers ||
-                RecordPayloadSize(header) < sizeof(BindBuffersPayload)) {
-                continue;
-            }
-            const auto* payload = RecordPayload<BindBuffersPayload>(header);
-            const u32 available = static_cast<u32>(
-                (RecordPayloadSize(header) - sizeof(BindBuffersPayload)) / sizeof(BufferRange));
-            const BufferRange* ranges = TrailingArray<BufferRange>(payload);
-            const u32 count = (std::min)(payload->count, available);
-            bindings += count;
-            for (u32 i = 0; i < count; ++i) {
-                const u64 size = (std::min)(ranges[i].size, UNIFORM_SNAPSHOT_MAX_BINDING);
-                const u64 begin = ranges[i].address;
-                if (begin == 0 || size == 0) {
-                    continue;
-                }
-                const u64 end = begin + size;
-                const u64 block = begin >> 8; // uniform buffer alignment
-                auto& slot = recent[(block ^ (block >> 9) ^ (block >> 18)) & (recent.size() - 1)];
-                if (slot != 0) {
-                    Range& previous = out[slot - 1];
-                    if (previous.begin == begin && previous.end == end) {
-                        ++previous.bindings;
-                        continue;
-                    }
-                }
-                out.push_back({begin, end});
-                slot = out.size();
-            }
-        }
-    }
 }
 
 /// Sorts by start (rng_sort): LSD radix sort on the 64-bit start, 8 bits per pass, skipping the
@@ -138,7 +96,7 @@ void SortRanges(std::vector<Range>& ranges, std::vector<Range>& tmp) {
         std::swap(src, dst);
     }
     if (src != ranges.data()) {
-        std::memcpy(ranges.data(), src, n * sizeof(Range));
+        ranges.swap(tmp);
     }
 }
 
@@ -292,24 +250,35 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
     size_t kept = 0;
     u64 last_pool_begin = ~u64{0};
     bool last_tracked = false;
+    u64 checked_end = 0;
+    bool blocked = false;
     u64 dropped = 0;
     for (const Range& range : ranges) {
         if (range.pool_begin != last_pool_begin) {
             last_pool_begin = range.pool_begin;
             last_tracked = pools.find(last_pool_begin)->second.track_id != 0;
+            checked_end = 0;
+            blocked = false;
         }
         if (last_tracked) {
-            bool written = true;
-            for (u64 page = range.begin >> PAGE_BITS; page <= (range.end - 1) >> PAGE_BITS;
-                 ++page) {
-                const auto it = cpu.written.find(page);
+            // Sorted starts let overlapping bindings reuse the written prefix. Stop at
+            // the first missing page. A shorter binding at the same start may still fit.
+            const u64 first = range.begin >> PAGE_BITS;
+            const u64 last = (range.end - 1) >> PAGE_BITS;
+            if (first > checked_end) {
+                checked_end = first;
+                blocked = false;
+            }
+            while (!blocked && checked_end <= last) {
+                const auto it = cpu.written.find(checked_end);
                 if (it == cpu.written.end() || it->second.written == 0 ||
                     it->second.written < recent) {
-                    written = false;
+                    blocked = true;
                     break;
                 }
+                ++checked_end;
             }
-            if (!written) {
+            if (checked_end <= last) {
                 dropped += range.bindings;
                 continue;
             }
@@ -445,13 +414,66 @@ UniformSnapshotShared& SharedUniformSnapshot() {
 
 // ---- Capture ---------------------------------------------------------------------------------
 
+UniformBindingCollector::UniformBindingCollector(UniformSnapshotScratch& scratch,
+                                                 UniformSnapshotTotals& totals)
+    : ranges{scratch.ranges}, bindings{totals.bindings} {
+    ranges.clear();
+}
+
+void UniformBindingCollector::Add(const RecordHeader* header) {
+    if (RecordPayloadSize(header) < sizeof(BindBuffersPayload)) {
+        return;
+    }
+    // Adjacent draws often bind the same ranges. Indices plus one survive vector
+    // growth and a collision only costs an extra range in the sort.
+    const auto* payload = RecordPayload<BindBuffersPayload>(header);
+    const u32 available = static_cast<u32>(
+        (RecordPayloadSize(header) - sizeof(BindBuffersPayload)) / sizeof(BufferRange));
+    const BufferRange* bound = TrailingArray<BufferRange>(payload);
+    const u32 count = (std::min)(payload->count, available);
+    bindings += count;
+    for (u32 i = 0; i < count; ++i) {
+        const u64 size = (std::min)(bound[i].size, UNIFORM_SNAPSHOT_MAX_BINDING);
+        const u64 begin = bound[i].address;
+        if (begin == 0 || size == 0) {
+            continue;
+        }
+        const u64 end = begin + size;
+        const u64 block = begin >> 8; // uniform buffer alignment
+        auto& slot = recent[(block ^ (block >> 9) ^ (block >> 18)) & (recent.size() - 1)];
+        if (slot != 0) {
+            Range& previous = ranges[slot - 1];
+            if (previous.begin == begin && previous.end == end) {
+                ++previous.bindings;
+                continue;
+            }
+        }
+        ranges.push_back({begin, end});
+        slot = ranges.size();
+    }
+}
+
 std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
     const std::vector<std::vector<u64>>& lists, UniformSnapshotPools& pools,
     UniformSnapshotCpuPages& cpu, const UniformSnapshotShared& shared, GuestMemory& memory,
     u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals) {
-    std::vector<Range>& ranges = scratch.ranges;
-    ranges.clear();
-    Collect(lists, ranges, totals.bindings);
+    UniformBindingCollector collector{scratch, totals};
+    for (const auto& list : lists) {
+        RecordReader reader{list.data(), list.size()};
+        while (const auto* header = reader.Next()) {
+            if (RecordOp(header) == Op::BindUniformBuffers) {
+                collector.Add(header);
+            }
+        }
+    }
+    return CaptureUniformSnapshot(pools, cpu, shared, memory, completed_seq, scratch, totals);
+}
+
+std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
+    UniformSnapshotPools& pools, UniformSnapshotCpuPages& cpu, const UniformSnapshotShared& shared,
+    GuestMemory& memory, u64 completed_seq, UniformSnapshotScratch& scratch,
+    UniformSnapshotTotals& totals) {
+    auto& ranges = scratch.ranges;
     if (ranges.empty() || pools.empty()) {
         return nullptr;
     }

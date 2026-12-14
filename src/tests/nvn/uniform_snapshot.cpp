@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <initializer_list>
@@ -111,6 +112,49 @@ TEST_CASE("nvn uniform snapshot: the bytes of the submit call, merged per pool",
     }
     for (size_t i = 0; i < 0x100; ++i) {
         CHECK(snapshot.bytes[snapshot.ranges[1].offset + i] == static_cast<u8>(2 + i * 7));
+    }
+}
+
+TEST_CASE("nvn uniform snapshot: nested lists collect direct and deferred ranges on each submit",
+          "[nvn][nvn-uniform]") {
+    for (bool batch : {false, true}) {
+        CAPTURE(batch);
+        SnapshotRig f{true};
+        auto& recorder = f.rig.recorder;
+        recorder.SetCommandListBatching(batch);
+        constexpr u64 cmd = SnapshotRig::CMD;
+        f.Fill(UBO, 0x200, 1);
+        f.Bind(0, UBO, 0x100);
+        f.Bind(1, UBO + 0x100, 0x100);
+        const u64 child = recorder.EndRecording(cmd);
+
+        recorder.BeginRecording(cmd);
+        recorder.CallCommands(cmd, std::array{child});
+        recorder.BindUniformBuffers(cmd, 0, 2, 1, Rig::SCRATCH, true);
+        recorder.CallCommands(cmd, std::array{child});
+        const u64 parent = recorder.EndRecording(cmd);
+        for (u64 address : {FAR_UBO, FAR_UBO + 0x2000}) {
+            const u8 value = address == FAR_UBO ? 56 : 84;
+            f.rig.memory.Put(Rig::SCRATCH, BufferRange{address, 16});
+            f.Fill(address, 0x100, value);
+            REQUIRE(recorder.QueueSubmitCommands(SnapshotRig::QUEUE, std::array{parent}) != 0);
+            const auto& snapshot = f.rig.sink.submissions.back().uniform_snapshot;
+            REQUIRE(snapshot);
+            REQUIRE(snapshot->ranges.size() == 2);
+            CHECK(snapshot->ranges[0].begin == UBO);
+            CHECK(snapshot->ranges[0].end == UBO + 0x200);
+            CHECK(snapshot->ranges[1].begin == address);
+            CHECK(snapshot->ranges[1].end == address + 0x100);
+            REQUIRE(snapshot->bytes.size() == 0x300);
+            CHECK(snapshot->bytes[0] == 1);
+            CHECK(snapshot->bytes[0x200] == value);
+        }
+
+        // Discarding a partial recording must discard its offsets as well.
+        recorder.BeginRecording(cmd);
+        f.Bind(0, UBO, 0x100);
+        recorder.BeginRecording(cmd);
+        CHECK(f.Submit().uniform_snapshot == nullptr);
     }
 }
 
@@ -281,6 +325,48 @@ TEST_CASE("nvn uniform snapshot: duplicate bindings keep distinct lengths and li
     CHECK(totals.bindings == 8);
     CHECK(totals.not_cpu == 3);
     CHECK(totals.gpu_written == 3);
+}
+
+TEST_CASE("nvn uniform snapshot: reuse a written prefix across shorter bindings and recycled copies",
+          "[nvn]") {
+    constexpr u64 B = TrackingMemory::BASE;
+    TrackingMemory memory;
+    UniformSnapshotPools pools{{B, UniformSnapshotPool{B + 0x10000}}};
+    UniformSnapshotCpuPages cpu;
+    UniformSnapshotShared shared;
+    shared.Reset(UniformSnapshotMode::Strict);
+    UniformSnapshotScratch scratch;
+    UniformSnapshotTotals totals;
+
+    // One varying byte in reverse order exercises a single radix pass. The long binding
+    // hits an unwritten page, but the shorter bindings on either side still qualify.
+    std::vector<std::vector<u64>> lists;
+    for (u64 i = 8; i > 0; --i) {
+        const u64 base = B + (i - 1) * 0x2000;
+        lists.push_back(BindList({{base, 0x1100}, {base, 0x100}, {base + 0x100, 0x100},
+                                  {base + 0x200, 0x100}, {base + 0x1000, 0x100}}).front());
+    }
+    const auto capture = [&] {
+        totals = {};
+        return CaptureUniformSnapshot(lists, pools, cpu, shared, memory, 0, scratch, totals);
+    };
+    CHECK(capture() == nullptr);
+    for (u8 value : {0x33, 0x55}) {
+        for (u64 i = 0; i < 8; ++i) {
+            memory.Fill(B + i * 0x2000, 0x300, value);
+        }
+        const auto snapshot = capture();
+        REQUIRE(snapshot);
+        CHECK(totals.not_cpu == 16);
+        REQUIRE(snapshot->ranges.size() == 8);
+        REQUIRE(snapshot->bytes.size() == 8 * 0x300);
+        for (u64 i = 0; i < 8; ++i) {
+            CHECK(snapshot->ranges[i].begin == B + i * 0x2000);
+            CHECK(snapshot->ranges[i].end == B + i * 0x2000 + 0x300);
+            CHECK(snapshot->ranges[i].offset == i * 0x300);
+        }
+        CHECK(std::ranges::all_of(snapshot->bytes, [value](u8 byte) { return byte == value; }));
+    }
 }
 
 TEST_CASE("nvn uniform snapshot: only pages the CPU wrote lately and the GPU never", "[nvn]") {

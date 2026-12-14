@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -126,6 +127,21 @@ struct UniformSnapshotTotals {
     u64 bytes{};
 };
 
+struct RecordHeader;
+
+/// Gather immutable and resolved uniform records as command lists are expanded.
+/// The scratch and counters belong to the caller and outlive one submission.
+class UniformBindingCollector {
+public:
+    UniformBindingCollector(UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals);
+    void Add(const RecordHeader* header);
+
+private:
+    std::vector<UniformBindingRange>& ranges;
+    u64& bindings;
+    std::array<size_t, 512> recent{};
+};
+
 /// Two bindings of one pool at most this far apart are copied as one range...
 inline constexpr u64 UNIFORM_SNAPSHOT_MERGE_GAP = 256;
 /// ...unless the merged range would grow past this (overlapping bindings are always merged, so a
@@ -139,6 +155,12 @@ inline constexpr u64 UNIFORM_SNAPSHOT_MAX_BINDING = 64 * 1024;
 void RearmUniformSnapshotPools(UniformSnapshotPools& pools, UniformSnapshotCpuPages& cpu,
                                GuestMemory& memory, std::vector<std::pair<u64, u64>>& runs,
                                u64 stamp_presents);
+
+/// Capture bindings already gathered into scratch by UniformBindingCollector.
+[[nodiscard]] std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
+    UniformSnapshotPools& pools, UniformSnapshotCpuPages& cpu, const UniformSnapshotShared& shared,
+    GuestMemory& memory, u64 completed_seq, UniformSnapshotScratch& scratch,
+    UniformSnapshotTotals& totals);
 
 /// Copies the uniform ranges `lists` bind (BindUniformBuffers records with their deferred arrays
 /// already resolved) that lie in `pools`, whose pages the CPU wrote recently and the GPU never.

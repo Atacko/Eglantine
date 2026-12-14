@@ -339,12 +339,20 @@ private:
     size_t idle_words = 0;
 };
 
+/// Offsets into the host stream. Recorded once as headers are allocated; appending
+/// contiguous bindings can grow the last record but never changes its starting word.
+struct RecordIndex {
+    size_t end{~size_t{0}};
+    std::vector<size_t> expand;   ///< calls and deferred arrays, in stream order
+    std::vector<size_t> uniforms; ///< direct uniform bindings (deferred ones are in expand)
+    bool has_calls{};
+};
+
 /// An ended recording: immutable.
 struct List {
     std::vector<u64> words;
     std::vector<u64> refs; ///< sorted, unique serials referenced by the records
-    size_t record_end{}; ///< word index of the end marker
-    std::vector<size_t> expansion_offsets; ///< calls and deferred records in word order
+    RecordIndex index;
     std::vector<Action> actions;
     std::vector<u64> callees; ///< sorted, unique synthetic handles its CallList records call
 };
@@ -353,7 +361,7 @@ struct List {
 [[nodiscard]] inline u64 ListBytes(const List& list) {
     return sizeof(List) + list.words.size() * sizeof(u64) + list.refs.size() * sizeof(u64) +
            list.actions.size() * sizeof(Action) + list.callees.size() * sizeof(u64) +
-           list.expansion_offsets.size() * sizeof(size_t);
+           (list.index.expand.size() + list.index.uniforms.size()) * sizeof(size_t);
 }
 
 // A call with no deferred work, references or side effects can copy its payload directly.
@@ -384,6 +392,7 @@ struct CommandBufferObject : Object {
     u8 recording = 0; ///< 0 none, 1 recording, 2 recording without a record yet
     std::vector<std::pair<u64, u64>> pieces;
     std::vector<u64> words;
+    RecordIndex index;
     size_t last_record{}; ///< word index of the last record when words is nonempty
     std::vector<u64> refs; ///< references taken on this open recording (may hold duplicates)
     std::array<u64, 256> ref_cache{};
@@ -665,7 +674,8 @@ struct Recorder::Impl {
     // ---- submission -----------------------------------------------------------------------------
     [[nodiscard]] ListLookup FindListLocked(u64 handle, u64 presents);
     bool ExpandLocked(u64 handle, std::vector<u64>& out, std::vector<Action>& actions,
-                      std::vector<u64>& refs, u32 depth, u64 presents);
+                      std::vector<u64>& refs, u32 depth, u64 presents,
+                      UniformBindingCollector* uniforms);
     void ResolveDeferred(u64* record);
     u64 FinishSubmitLocked(QueueObject& queue, Submission&& submission,
                            std::vector<Action>&& actions, std::vector<u64>&& refs);

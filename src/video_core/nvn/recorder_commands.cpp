@@ -155,6 +155,16 @@ u64* Recorder::Impl::AllocRecord(CommandBufferObject& cb, Op op, u16 flags, u32 
     }
     cb.words.resize(end);
     cb.last_record = index;
+    if (op == Op::CallList || ((flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op))) {
+        if (index < cb.index.end) {
+            cb.index.expand.push_back(index);
+            cb.index.has_calls |= op == Op::CallList;
+        }
+    } else if (op == Op::BindUniformBuffers && index < cb.index.end) {
+        cb.index.uniforms.push_back(index);
+    } else if (op == Op::End) {
+        cb.index.end = (std::min)(index, cb.index.end);
+    }
     *reinterpret_cast<RecordHeader*>(&cb.words[index]) =
         RecordHeader{static_cast<u16>(op), flags, size};
     ++stats.records_recorded;
@@ -383,27 +393,23 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     }
     impl->ReleaseRefs(extra);
     list->refs.erase(std::unique(list->refs.begin(), list->refs.end()), list->refs.end());
-    // Index the records that need work at submit and retain synthetic callees.
-    const u64* const words = list->words.data();
-    RecordReader reader{words, list->words.size()};
-    size_t offset = 0;
-    while (const RecordHeader* header = reader.Next()) {
-        const Op op = RecordOp(header);
-        if (op == Op::CallList) {
-            const u64 callee = RecordPayload<CallListPayload>(header)->handle;
-            if (callee >= SYNTHETIC_BASE) {
-                list->callees.push_back(callee);
+    list->index = std::move(cb->index);
+    cb->index = {};
+    if (list->index.has_calls) {
+        // Only calls to synthetic lists need to be retained. Payloads are complete now.
+        for (size_t offset : list->index.expand) {
+            const auto* header = reinterpret_cast<const RecordHeader*>(&list->words[offset]);
+            if (RecordOp(header) == Op::CallList) {
+                const u64 callee = RecordPayload<CallListPayload>(header)->handle;
+                if (callee >= SYNTHETIC_BASE) {
+                    list->callees.push_back(callee);
+                }
             }
-            list->expansion_offsets.push_back(offset);
-        } else if ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op)) {
-            list->expansion_offsets.push_back(offset);
         }
-        offset = static_cast<size_t>(reader.Cursor() - words);
+        std::sort(list->callees.begin(), list->callees.end());
+        list->callees.erase(std::unique(list->callees.begin(), list->callees.end()),
+                            list->callees.end());
     }
-    list->record_end = offset;
-    std::sort(list->callees.begin(), list->callees.end());
-    list->callees.erase(std::unique(list->callees.begin(), list->callees.end()),
-                        list->callees.end());
 
     const u64 handle = cb->begin;
     std::vector<std::pair<u64, u64>> ranges = std::move(cb->pieces);
