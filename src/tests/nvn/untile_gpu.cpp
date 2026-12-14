@@ -21,6 +21,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_gpu.h"
+#include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -140,6 +141,77 @@ const std::vector<Shape>& Shapes() {
 }
 
 } // Anonymous namespace
+
+TEST_CASE("NVN untile and BC scratch waits only on wrap", "[nvn][untile-staging]") {
+    using Nvn::PlanUntileSlice;
+    constexpr u64 bytes = 8 * 1024 * 1024;
+    CHECK(PlanUntileSlice(31, bytes, 512, 256).offset == 256);
+    CHECK_FALSE(PlanUntileSlice(bytes - 256, bytes, 256, 256).reuse);
+    CHECK(PlanUntileSlice(bytes - 255, bytes, 16, 256).reuse);
+    CHECK(PlanUntileSlice(bytes, bytes, 16, 256).offset == 0);
+    u64 used = 0;
+    u64 barriers = 0;
+    for (size_t i = 0; i < 1024; ++i) {
+        constexpr u64 size = 64 * 1024;
+        const auto slice = PlanUntileSlice(used, bytes, size, 256);
+        REQUIRE((slice.offset >= used || (slice.reuse && slice.offset == 0)));
+        used = slice.offset + size;
+        REQUIRE(used <= bytes);
+        barriers += slice.reuse;
+    }
+    CHECK(barriers == 7);
+}
+
+TEST_CASE("NVN untile bounds large allocations per flight", "[nvn][untile-staging]") {
+    constexpr u64 MiB = u64{1} << 20;
+    Nvn::UntileFlightBudget flight;
+    CHECK_FALSE(flight.Reserve(97 * MiB, 64 * MiB));
+    CHECK_FALSE(flight.Reserve(64 * MiB, 97 * MiB));
+    REQUIRE(flight.Reserve(70 * MiB, 0));
+    CHECK_FALSE(flight.Reserve(60 * MiB, 60 * MiB));
+    REQUIRE(flight.Reserve(0, 85 * MiB));
+    CHECK(flight.Reserve(0, 85 * MiB));
+    CHECK(flight.Reserve(0, 60 * MiB));
+    CHECK_FALSE(flight.Reserve(0, 86 * MiB));
+    CHECK(flight.Reserve(32 * MiB, 32 * MiB));
+    Nvn::UntileFlightBudget next;
+    CHECK(next.Reserve(96 * MiB, 96 * MiB));
+}
+
+TEST_CASE("NVN untile checks every guest page including partial edges", "[nvn][untile-staging]") {
+    constexpr u64 start = 4095;
+    constexpr u64 length = 4098;
+    for (u64 missing : {0, 1, 2, 3}) {
+        CAPTURE(missing);
+        const auto mapped = [missing](u64 address) { return address / 4096 != missing; };
+        CHECK(Nvn::UntileRangeMapped(start, length, mapped) == (missing == 3));
+    }
+    CHECK_FALSE(Nvn::UntileRangeMapped(11, 41, [](u64 address) { return address < 51; }));
+}
+
+TEST_CASE("NVN untile gathers mip bytes once and pads the final GOB", "[nvn][untile-staging]") {
+    constexpr size_t size = 835;
+    Nvn::UntileGuestSpan span{size};
+    REQUIRE(span.Include(0, 512, 64));
+    REQUIRE(span.Include(512, 512, 64));
+    CHECK_FALSE(span.Include(513, 512, 64));
+    CHECK_FALSE(span.Include(512, ~u64{0}, 64));
+    REQUIRE(span.bytes == 1024);
+    std::vector<u8> staging(span.bytes + 2, 0xCD);
+    const std::span<u8> target{staging.data() + 1, static_cast<size_t>(span.bytes)};
+    size_t calls = 0;
+    REQUIRE(Nvn::GatherUntileInput(target, size, [&](u8* out, size_t count) {
+        ++calls;
+        std::memset(out, 0x53, count);
+        return count == size;
+    }));
+    CHECK(calls == 1);
+    CHECK(staging.front() == 0xCD);
+    CHECK(staging.back() == 0xCD);
+    CHECK(std::ranges::all_of(target.first(size), [](u8 b) { return b == 0x53; }));
+    CHECK(std::ranges::all_of(target.subspan(size), [](u8 b) { return b == 0; }));
+    CHECK_FALSE(Nvn::GatherUntileInput(target, size, [](u8*, size_t) { return false; }));
+}
 
 TEST_CASE("NVN staging copies unaligned inputs, whole slices and tails", "[nvn]") {
     constexpr size_t mib = 1 << 20;

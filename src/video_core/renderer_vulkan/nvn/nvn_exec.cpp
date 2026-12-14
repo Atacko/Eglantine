@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_settings_notice.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
 #include "video_core/renderer_vulkan/nvn/nvn_submit_policy.h"
+#include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/renderer_vulkan/present/filters.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
@@ -946,6 +947,8 @@ private:
     BcUploadTimes* BcTimes();
     BcUploadTimes* BeginBcUpload(const Storage& s);
     void EndBcUpload(BcUploadTimes* times);
+    bool RecordAstcBc(Storage& s, const AstcBcTranscoder& transcoder, VkDescriptorBufferInfo input,
+                      std::span<const AstcGpuDecoder::Level> levels, std::span<const BcChunk> chunks);
     bool RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool guest_contents,
                         const std::function<void(const BcChunk&, BcScratch&)>& fill);
     /// A whole upload of smart stand-in `s` (nvn_format.h SmartBc) from guest bytes `data`: their
@@ -992,7 +995,7 @@ private:
     /// Returns a reusable device-local scratch buffer of at least `total` bytes for GPU untiles.
     /// When `needs_reuse_barrier` is set, the caller must emit a TRANSFER_READ ->
     /// COMPUTE_SHADER_WRITE barrier before writing into the buffer.
-    VkBuffer AcquireUntileScratch(u64 total, bool& needs_reuse_barrier);
+    VkBuffer AcquireUntileScratch(u64 total);
     /// CopyBufferToTexture into a decoded stand-in (ASTC/BCn): decodes the source blocks on the
     /// CPU.
     bool DecodeBufferToTexture(Storage& s, u32 level, u32 layer,
@@ -1046,6 +1049,9 @@ private:
     [[nodiscard]] bool CounterOpKeepsPass(VC::Op op, const void* payload, size_t payload_size);
     /// Submits the segments recorded so far and waits for them (CPU render conditions).
     void FlushAndWait();
+    /// Submit the current segment. Its timeline value protects resources read by that submission.
+    [[nodiscard]] u64 SubmitForWait();
+    void WaitForSegment(u64 value);
     /// Submits segments[submitted_segments..]; `binary_signals` go on the last one.
     void SubmitSegments(std::span<const VkSemaphore> binary_signals);
     bool RecordWindowFilter(Texture& texture, VkFormat source_format, const Frame& frame,
@@ -1172,7 +1178,7 @@ private:
     std::shared_ptr<ShadowChunk> alias_scratch;
     bool alias_scratch_used{false};
     std::shared_ptr<ShadowChunk> untile_scratch;
-    bool untile_scratch_used{false};
+    UntileFlightBudget untile_budget;
     bool in_segment_end{false};
     const char* current_overlap_caller{nullptr};
 };
@@ -2932,9 +2938,13 @@ void Recorder::UploadStorage(Storage& s) {
             scratch.swap(impl.upload_scratch);
         }
     };
-    const u8* data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
+    const bool defer_guest = !cpu_visible && !s.sparse && !s.astc_gpu && !s.host.bc_standin &&
+                             !s.host.needs_transcode && impl.untile_gpu_enabled &&
+                             size > UntileFlightBudget::Chunk && size <= UntileFlightBudget::Limit &&
+                             !IsLinearStorage(s.desc) && !untile_budget.large_input;
+    const u8* data = defer_guest ? nullptr : impl.GuestBytes(pool, s.pool_offset, size, scratch);
     const auto log_guest = std::chrono::steady_clock::now();
-    if (!data) {
+    if (!defer_guest && !data) {
         return;
     }
     const UploadPlan plan = PlanStorageUpload(s, size);
@@ -3013,6 +3023,15 @@ void Recorder::UploadStorage(Storage& s) {
     } else if (untiled_on_gpu) {
         log_staged = log_filled = std::chrono::steady_clock::now();
     } else {
+        if (defer_guest) {
+            VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
+            scratch.resize_destructive(static_cast<size_t>(size));
+            if (!memory || !ReadUploadBytes(*memory, pool.address + s.pool_offset, scratch.data(),
+                                            static_cast<size_t>(size))) {
+                return;
+            }
+            data = scratch.data();
+        }
         try {
             staging = AllocStaging(plan.staging_size, 64);
         } catch (const vk::Exception& exception) {
@@ -3167,26 +3186,64 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
     }
     const Pool& pool = *pool_it->second;
     const SparseLayout& layout = sparse.Layout();
-    const u64 tile_bytes = SparseTileStagingBytes(s, layout);
+    // A full sparse tile is itself a block-linear texture. On the fused path
+    // upload its original ASTC blocks once, without decoding through an RGBA
+    // staging buffer. Clipped tiles and the irregular mip tail use the general path.
+    const u64 alignment = (std::max)(u64{64}, impl.device.GetStorageBufferAlignment());
+    const bool full_tiles = !uploads.tiles.empty() && s.host.bc_standin &&
+                            BcStandinOf(s.host) != AstcStandin::Bc7 &&
+                            VideoCore::Surface::IsPixelFormatASTC(s.host.pixel_format) &&
+                            SPARSE_TILE_BYTES % alignment == 0 && layout.tile_width % 4 == 0 &&
+                            layout.tile_height % 4 == 0 &&
+                            std::ranges::all_of(layout.level, [&](const SparseLevel& level) {
+                                return level.width % layout.tile_width == 0 &&
+                                       level.height % layout.tile_height == 0;
+                            });
+    const AstcBcTranscoder* direct = full_tiles ? impl.AstcBc() : nullptr;
+    const u64 decoded_bytes = SparseTileStagingBytes(s, layout);
     const UploadPlan& tail_plan = sparse.TailPlan();
     const u64 tail_bytes = layout.TailSize();
     const auto align = [](u64 value) { return (value + 63) / 64 * 64; };
-    // One staging buffer per chunk of at most 32 MiB; bulk multi-chunk uploads reuse a single
-    // local upload buffer and flush between chunks so staging never piles up on host-visible heaps.
-    constexpr u64 CHUNK_BYTES = u64{32} << 20;
-    const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(tile_bytes) +
+    // Fill the next batch while the GPU consumes the previous one, within the same 32 MiB
+    // staging budget. Keep oversized, indivisible mip tails on the single-buffer path.
+    constexpr u64 STAGING_BUDGET = u64{32} << 20;
+    const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(decoded_bytes) +
                           static_cast<u64>(uploads.tails.size()) * align(tail_plan.staging_size);
-    const bool bulk_upload = est_bytes > CHUNK_BYTES && !draw.PassOpen() && !condition_open;
-    vk::Buffer local_staging;
-    u64 local_staging_size = 0;
+    const bool bulk_upload = est_bytes > STAGING_BUDGET && !draw.PassOpen() && !condition_open;
+    const bool overlap = bulk_upload && decoded_bytes <= STAGING_BUDGET / 2 &&
+                         tail_plan.staging_size <= STAGING_BUDGET / 2;
+    const u64 chunk_bytes = overlap ? STAGING_BUDGET / 2 : STAGING_BUDGET;
+    struct UploadSlot {
+        vk::Buffer buffer;
+        u64 capacity{};
+        u64 in_use_until{};
+    };
+    std::shared_ptr<std::array<UploadSlot, 2>> slots;
+    if (bulk_upload) {
+        // Even on a failed recording, every submitted buffer must live until its flight retires.
+        slots = std::make_shared<std::array<UploadSlot, 2>>();
+        flight.keepalive.push_back(slots);
+    }
+    const auto drain = [&](UploadSlot& slot) {
+        if (slot.in_use_until) {
+            WaitForSegment(slot.in_use_until);
+            slot.in_use_until = 0;
+        }
+    };
+    size_t slot_index = 0;
     size_t next_tile = 0;
     size_t next_tail = 0;
     while (next_tile < uploads.tiles.size() || next_tail < uploads.tails.size()) {
+        const bool compressed = direct && next_tile < uploads.tiles.size();
+        const u64 tile_bytes = compressed ? SPARSE_TILE_BYTES : decoded_bytes;
+        if (bulk_upload) {
+            drain((*slots)[slot_index]);
+        }
         u64 total = 0;
         const size_t first_tile = next_tile;
         std::vector<u64> tile_offsets;
         while (next_tile < uploads.tiles.size() &&
-               (total == 0 || total + tile_bytes <= CHUNK_BYTES)) {
+               (total == 0 || total + tile_bytes <= chunk_bytes)) {
             total = align(total);
             tile_offsets.push_back(total);
             total += tile_bytes;
@@ -3194,8 +3251,8 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
         const size_t first_tail = next_tail;
         std::vector<u64> tail_offsets;
-        while (next_tail < uploads.tails.size() &&
-               (total == 0 || total + tail_plan.staging_size <= CHUNK_BYTES)) {
+        while (!compressed && next_tail < uploads.tails.size() &&
+               (total == 0 || total + tail_plan.staging_size <= chunk_bytes)) {
             total = align(total);
             tail_offsets.push_back(total);
             total += tail_plan.staging_size;
@@ -3203,34 +3260,64 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
         StagingRange staging{};
         if (bulk_upload) {
-            if (!local_staging || local_staging_size < total) {
-                const u64 alloc_size = (std::max)(total, CHUNK_BYTES);
-                local_staging = impl.CreateHostBuffer(alloc_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                      MemoryUsage::Upload, AllocationKind::Staging);
-                local_staging_size = alloc_size;
+            auto& slot = (*slots)[slot_index];
+            if (!slot.buffer || slot.capacity < total) {
+                slot.capacity = (std::max)(total, chunk_bytes);
+                const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                                  (direct ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0);
+                slot.buffer = impl.CreateHostBuffer(slot.capacity, usage, MemoryUsage::Upload,
+                                                    AllocationKind::Staging);
             }
-            staging.buffer = *local_staging;
+            staging.buffer = *slot.buffer;
             staging.offset = 0;
-            staging.pointer = local_staging.Mapped().data();
+            staging.pointer = slot.buffer.Mapped().data();
         } else {
-            staging = AllocStaging(total, 64);
+            staging = AllocStaging(total, compressed ? alignment : 64);
         }
-        std::vector<u64> tile_pools(tile_offsets.size(), 0);
-        std::vector<u32> tile_gens(tile_offsets.size(), 0);
+        struct TileSource {
+            Pool* physical{};
+            u64 offset{};
+            u32 generation{};
+        };
+        std::vector<TileSource> sources(tile_offsets.size());
         if (impl.tex_hash_tracked) {
-            for (size_t i = 0; i < tile_offsets.size(); ++i) {
+            for (size_t i = 0; i < sources.size(); ++i) {
                 const u32 id = uploads.tiles[first_tile + i];
-                Pool* phys = nullptr;
-                u64 phys_offset = 0;
-                if (impl.ResolveVirtualRange(pool, s.pool_offset + layout.TileOffset(id),
-                                             SPARSE_TILE_BYTES, phys, phys_offset) &&
-                    phys != nullptr && (phys->flags & PoolFlag::CpuNoAccess) == 0 &&
-                    impl.TakePoolCpuWrites(*phys)) {
-                    const u64 first_page = phys_offset / Pool::MIRROR_PAGE;
-                    const u64 last_page = (phys_offset + SPARSE_TILE_BYTES - 1) / Pool::MIRROR_PAGE;
-                    impl.ArmPoolMirrorPages(*phys, first_page, last_page);
-                    tile_pools[i] = phys->serial;
-                    tile_gens[i] = phys->cpu_write_gen;
+                auto& source = sources[i];
+                if (!impl.ResolveVirtualRange(pool, s.pool_offset + layout.TileOffset(id),
+                                              SPARSE_TILE_BYTES, source.physical, source.offset) ||
+                    !source.physical || (source.physical->flags & PoolFlag::CpuNoAccess) != 0 ||
+                    source.offset > source.physical->size ||
+                    SPARSE_TILE_BYTES > source.physical->size - source.offset) {
+                    source.physical = nullptr;
+                }
+            }
+            // Arm contiguous mapped pages together. Do not span holes, remaps, or pool
+            // boundaries. The hash and generation still describe exactly one guest tile.
+            for (size_t i = 0; i < sources.size();) {
+                const auto& first = sources[i];
+                Pool* const physical = first.physical;
+                if (!physical) {
+                    ++i;
+                    continue;
+                }
+                size_t end = i + 1;
+                while (end < sources.size() && sources[end].physical == physical &&
+                       sources[end].offset == sources[end - 1].offset + SPARSE_TILE_BYTES) {
+                    ++end;
+                }
+                const bool tracked = impl.TakePoolCpuWrites(*physical);
+                if (tracked) {
+                    const u64 last = sources[end - 1].offset + SPARSE_TILE_BYTES - 1;
+                    impl.ArmPoolMirrorPages(*physical, first.offset / Pool::MIRROR_PAGE,
+                                            last / Pool::MIRROR_PAGE);
+                }
+                for (; i < end; ++i) {
+                    if (tracked) {
+                        sources[i].generation = physical->cpu_write_gen;
+                    } else {
+                        sources[i].physical = nullptr;
+                    }
                 }
             }
         }
@@ -3238,14 +3325,26 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         const auto log_begin = std::chrono::steady_clock::now();
         RunParallel(tile_offsets.size(), [&](size_t i) {
             const u32 id = uploads.tiles[first_tile + i];
-            std::vector<u8> bytes(static_cast<size_t>(SPARSE_TILE_BYTES), 0);
-            impl.GatherVirtual(pool, s.pool_offset + layout.TileOffset(id), SPARSE_TILE_BYTES,
-                               bytes.data());
+            // Hash cached host memory before copying to potentially write-combined staging.
+            thread_local std::vector<u8> bytes;
+            const auto& source = sources[i];
+            if (source.physical && source.physical->host) {
+                // Snapshot once before hashing so concurrent guest writes cannot change the copy.
+                const u8* const begin = source.physical->host + source.offset;
+                bytes.assign(begin, begin + SPARSE_TILE_BYTES);
+            } else {
+                bytes.assign(static_cast<size_t>(SPARSE_TILE_BYTES), 0);
+                impl.GatherVirtual(pool, s.pool_offset + layout.TileOffset(id), SPARSE_TILE_BYTES,
+                                   bytes.data());
+            }
             hashes[i] =
                 Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            DecodeSparseTile(
-                s, layout, bytes,
-                std::span<u8>{staging.pointer + tile_offsets[i], static_cast<size_t>(tile_bytes)});
+            u8* const destination = staging.pointer + tile_offsets[i];
+            if (compressed) {
+                std::memcpy(destination, bytes.data(), bytes.size());
+            } else {
+                DecodeSparseTile(s, layout, bytes, {destination, static_cast<size_t>(tile_bytes)});
+            }
         });
         std::vector<VkBufferImageCopy> regions;
         regions.reserve(tile_offsets.size() + tail_offsets.size() * tail_plan.pieces.size());
@@ -3267,7 +3366,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 .imageExtent = {rect.width, rect.height, 1},
             });
             sparse.SetTileHash(id, hashes[i]);
-            sparse.SetTileVerifiedGen(id, tile_pools[i], tile_gens[i]);
+            const auto& source = sources[i];
+            sparse.SetTileVerifiedGen(id, source.physical ? source.physical->serial : 0,
+                                      source.generation);
         }
         for (size_t i = 0; i < tail_offsets.size(); ++i) {
             const u32 layer = uploads.tails[first_tail + i];
@@ -3284,9 +3385,6 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 regions.push_back(region);
             }
         }
-        impl.stats.uploads.fetch_add(tile_offsets.size() + tail_offsets.size(),
-                                     std::memory_order_relaxed);
-        impl.stats.upload_bytes.fetch_add(total, std::memory_order_relaxed);
         if (Debug::Get().upload_log) {
             LOG_INFO(Render_Vulkan,
                      "[nvn] sparse upload: {}x{}x{} fmt {:#x}: {} tiles, {} tails, {:.2f} MB "
@@ -3299,16 +3397,13 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                      sparse.MappedTiles(), sparse.BoundBytes() / 1048576.0);
         }
         if (bulk_upload) {
-            local_staging.Flush();
+            (*slots)[slot_index].buffer.Flush();
         }
         if (regions.empty()) {
             continue;
         }
-        const bool saved = track_writes;
-        track_writes = false;
-        PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
-        track_writes = saved;
         if (s.host.bc_standin) {
+            // Both BC upload paths prepare the destination image themselves.
             std::vector<BcChunk> chunks;
             chunks.reserve(regions.size());
             for (const auto& region : regions) {
@@ -3318,33 +3413,71 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                                   static_cast<u32>(region.imageOffset.x),
                                   static_cast<u32>(region.imageOffset.y)});
             }
-            size_t next = 0;
-            if (!RecordBcUpload(s, chunks, true, [&](const BcChunk&, BcScratch& scratch) {
-                    VkBufferImageCopy region = regions[next++];
-                    region.imageSubresource.mipLevel = 0;
-                    region.imageSubresource.baseArrayLayer = 0;
-                    region.imageOffset = {0, 0, 0};
-                    Cmd().CopyBufferToImage(staging.buffer, *scratch.image, VK_IMAGE_LAYOUT_GENERAL,
-                                            region);
-                })) {
-                // Prepare cleared the dirty flags; failed uploads must be retried.
-                sparse.MarkAllDirty();
-                if (std::exchange(s.contents_valid, false)) {
-                    impl.NoteBindlessStorageChanged(s);
+            if (compressed) {
+                std::vector<AstcGpuDecoder::Level> levels;
+                levels.reserve(chunks.size());
+                for (u64 offset : tile_offsets) {
+                    levels.push_back({
+                        .columns = layout.shape.tile_cols,
+                        .rows = layout.shape.tile_rows,
+                        .offset = offset,
+                        .layer_stride = SPARSE_TILE_BYTES,
+                        .block_width = layout.block.width,
+                        .block_height = layout.block.height,
+                        .tile_height = layout.shape.tile_h,
+                        .srgb = VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format),
+                    });
                 }
-                if (bulk_upload && local_staging) {
-                    flight.keepalive.push_back(std::make_shared<vk::Buffer>(std::move(local_staging)));
+                const VkDescriptorBufferInfo input{staging.buffer, staging.offset, total};
+                if (!RecordAstcBc(s, *direct, input, levels, chunks)) {
+                    // No copy was issued. Restage this batch and the remainder in RGBA.
+                    direct = nullptr;
+                    next_tile = first_tile;
+                    continue;
                 }
-                return;
+            } else {
+                size_t next = 0;
+                if (!RecordBcUpload(s, chunks, true, [&](const BcChunk&, BcScratch& scratch) {
+                        VkBufferImageCopy region = regions[next++];
+                        region.imageSubresource.mipLevel = 0;
+                        region.imageSubresource.baseArrayLayer = 0;
+                        region.imageOffset = {0, 0, 0};
+                        Cmd().CopyBufferToImage(staging.buffer, *scratch.image,
+                                                VK_IMAGE_LAYOUT_GENERAL, region);
+                    })) {
+                    // Prepare cleared the dirty flags. Failed uploads must be retried.
+                    sparse.MarkAllDirty();
+                    if (std::exchange(s.contents_valid, false)) {
+                        impl.NoteBindlessStorageChanged(s);
+                    }
+                    return;
+                }
             }
         } else {
+            const bool saved = track_writes;
+            track_writes = false;
+            PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+            track_writes = saved;
             Cmd().CopyBufferToImage(staging.buffer, *s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                     regions);
         }
+        impl.stats.uploads.fetch_add(tile_offsets.size() + tail_offsets.size(),
+                                     std::memory_order_relaxed);
+        impl.stats.upload_bytes.fetch_add(total, std::memory_order_relaxed);
         MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         if (bulk_upload) {
-            FlushAndWait();
+            auto& slot = (*slots)[slot_index];
+            slot.in_use_until = SubmitForWait();
+            BeginSegment();
+            if (overlap) {
+                slot_index ^= 1;
+            }
         }
+    }
+    if (bulk_upload) {
+        // The last timeline signal also covers the preceding batch on this queue.
+        drain((*slots)[overlap ? slot_index ^ 1 : slot_index]);
+        *slots = {};
     }
     // From here on the contents are the guest's bytes (a texture the GPU wrote keeps its origin).
     if (s.origin == StorageOrigin::None) {
@@ -3540,30 +3673,10 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     // the general upload path.
     if (!stage_per_chunk && BcStandinOf(s.host) != AstcStandin::Bc7) {
         if (const auto* direct = impl.AstcBc()) {
-            const u32 block_bytes = BcStandinBlockBytes(s.host);
-            const u64 capacity = direct->ScratchBytes(chunks, block_bytes);
-            bool reuse = false;
-            const VkBuffer scratch =
-                capacity ? AcquireUntileScratch(capacity, reuse) : VK_NULL_HANDLE;
-            if (scratch) {
-                const bool saved = track_writes;
-                track_writes = false;
-                PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
-                track_writes = saved;
-                BcUploadTimes* const times = BeginBcUpload(s);
-                const bool encoded = direct->Record(
-                    Cmd(), {input, input_offset, input_size}, scratch, capacity, reuse, *s.image,
-                    BcBlocksOf(BcStandinOf(s.host), s.smart_standin), block_bytes, chunk_levels,
-                    chunks);
-                if (times && encoded) {
-                    times->uploads.back().bytes = s.vram_bytes;
-                }
-                EndBcUpload(times);
-                if (encoded) {
-                    MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-                    impl.stats.astc_bc_encodes.fetch_add(1, std::memory_order_relaxed);
-                    return true;
-                }
+            const VkDescriptorBufferInfo source{input, input_offset, input_size};
+            if (RecordAstcBc(s, *direct, source, chunk_levels, chunks)) {
+                MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                return true;
             }
         }
     }
@@ -3778,6 +3891,40 @@ bool Recorder::PinStandin(Storage& s, std::string_view op) {
     }
     // Only uploads wrote it: the caller's EnsureContents uploads the guest bytes again.
     return Restandin(s, AstcStandin::Bc3);
+}
+
+bool Recorder::RecordAstcBc(Storage& s, const AstcBcTranscoder& transcoder,
+                            VkDescriptorBufferInfo input,
+                            std::span<const AstcGpuDecoder::Level> levels,
+                            std::span<const BcChunk> chunks) {
+    const u32 block_bytes = BcStandinBlockBytes(s.host);
+    const u64 capacity = transcoder.ScratchBytes(chunks, block_bytes);
+    const VkBuffer scratch = capacity ? AcquireUntileScratch(capacity) : VK_NULL_HANDLE;
+    if (!scratch) {
+        return false;
+    }
+    const u64 alignment = (std::max)(u64{16}, impl.device.GetStorageBufferAlignment());
+    const auto slice = PlanUntileSlice(untile_scratch->used, untile_scratch->size, capacity, alignment);
+    const bool saved = track_writes;
+    track_writes = false;
+    PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+    track_writes = saved;
+    BcUploadTimes* const times = BeginBcUpload(s);
+    const bool encoded = transcoder.Record(
+        Cmd(), input, scratch, capacity, slice.reuse, *s.image,
+        BcBlocksOf(BcStandinOf(s.host), s.smart_standin), block_bytes, levels, chunks, slice.offset);
+    if (times && encoded) {
+        for (const auto& chunk : chunks) {
+            times->uploads.back().bytes +=
+                BcBlocksSize(chunk.width, chunk.height, chunk.layers, block_bytes);
+        }
+    }
+    EndBcUpload(times);
+    if (encoded) {
+        untile_scratch->used = slice.offset + capacity;
+        impl.stats.astc_bc_encodes.fetch_add(1, std::memory_order_relaxed);
+    }
+    return encoded;
 }
 
 bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool guest_contents,
@@ -4054,7 +4201,48 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     if (pieces.empty()) {
         return false;
     }
-    constexpr u64 CHUNK_LIMIT = u64{32} << 20;
+    StagingRange gathered{};
+    if (!data) {
+        VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
+        if (!memory) {
+            return false;
+        }
+        const u64 address = pool.address + s.pool_offset;
+        if (direct) {
+            if (!UntileRangeMapped(address, size, [&](u64 va) { return memory->Pointer(va); })) {
+                return false;
+            }
+        } else {
+            UntileGuestSpan span{size};
+            for (size_t i = 0; i < pieces.size(); ++i) {
+                if (!span.Include(linear.pieces[i].guest_offset, UntileGpu::InputSize(pieces[i]),
+                                  untile->OffsetAlignment())) {
+                    return false;
+                }
+            }
+            if (!untile_budget.Reserve(span.bytes, 0)) {
+                return false;
+            }
+            try {
+                gathered = AllocStaging(span.bytes, alignment);
+            } catch (const vk::Exception& exception) {
+                if (exception.GetResult() == VK_ERROR_DEVICE_LOST) {
+                    throw;
+                }
+                LogOnce(fmt::format("GPU untile staging allocation ({} bytes) failed: {}",
+                                    span.bytes, exception.what()));
+                return false;
+            }
+            if (!GatherUntileInput({gathered.pointer, static_cast<size_t>(span.bytes)},
+                                   static_cast<size_t>(size), [&](u8* target, size_t count) {
+                                       return ReadUploadBytes(*memory, address, target, count);
+                                   })) {
+                return false;
+            }
+        }
+    }
+    const bool shared_input = direct || gathered.buffer != VK_NULL_HANDLE;
+    constexpr u64 CHUNK_LIMIT = UntileFlightBudget::Chunk;
     struct UntileChunk {
         size_t begin{};
         size_t end{};
@@ -4067,7 +4255,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         const u64 in_bytes = UntileGpu::InputSize(pieces[i]);
         const bool need_new =
             chunks.empty() || align(chunks.back().output_size) + out_bytes > CHUNK_LIMIT ||
-            (!direct && align(chunks.back().input_size) + in_bytes > CHUNK_LIMIT);
+            (!shared_input && align(chunks.back().input_size) + in_bytes > CHUNK_LIMIT);
         if (need_new) {
             chunks.push_back(UntileChunk{.begin = i, .end = i});
         }
@@ -4076,12 +4264,13 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         linear.pieces[i].staging_offset = cur.output_size;
         pieces[i].output_offset = cur.output_size;
         cur.output_size += out_bytes;
-        if (!direct) {
+        if (!shared_input) {
             cur.input_size = align(cur.input_size);
             pieces[i].input_offset = cur.input_size;
             cur.input_size += in_bytes;
         } else {
-            pieces[i].input_offset = s.pool_offset + linear.pieces[i].guest_offset;
+            pieces[i].input_offset =
+                (direct ? s.pool_offset : gathered.offset) + linear.pieces[i].guest_offset;
         }
         cur.end = i + 1;
     }
@@ -4090,7 +4279,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         // (FlushPending below orders their copies before the dispatches).
         draw.FlushShadowsOverlapping(pool, s.pool_offset, size);
     }
-    const std::vector<VkBufferImageCopy> all_regions = MakeUploadRegions(s, linear, 0);
+    std::vector<VkBufferImageCopy> all_regions = MakeUploadRegions(s, linear, 0);
     u64 max_small_out = 0;
     for (const UntileChunk& chunk : chunks) {
         const u64 out_alloc = (chunk.output_size + 3) & ~u64{3};
@@ -4101,17 +4290,25 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     for (const UntileChunk& chunk : chunks) {
         const u64 out_alloc_size = (chunk.output_size + 3) & ~u64{3};
         const bool giant_output = out_alloc_size > CHUNK_LIMIT;
-        const bool giant_input = !direct && chunk.input_size > CHUNK_LIMIT;
+        const bool giant_input = chunk.input_size > CHUNK_LIMIT;
         const bool can_flush = !draw.PassOpen() && !condition_open && !in_segment_end;
-        const bool flush_giant = (giant_output || giant_input) && can_flush;
+        const bool retain = (giant_output || giant_input) &&
+                            untile_budget.Reserve(chunk.input_size, out_alloc_size);
+        const bool flush_giant = (giant_output || giant_input) && !retain && can_flush;
 
         VkBuffer output_handle = VK_NULL_HANDLE;
         std::shared_ptr<vk::Buffer> local_output;
-        bool needs_reuse_barrier = false;
-        if (!giant_output) {
-            output_handle = AcquireUntileScratch(max_small_out, needs_reuse_barrier);
+        UntileScratchSlice slice;
+        if (!giant_output || retain) {
+            output_handle = AcquireUntileScratch((std::max)(max_small_out, out_alloc_size));
             if (output_handle == VK_NULL_HANDLE) {
                 return false;
+            }
+            slice = PlanUntileSlice(untile_scratch->used, untile_scratch->size, out_alloc_size,
+                                    alignment);
+            for (size_t i = chunk.begin; i < chunk.end; ++i) {
+                pieces[i].output_offset += slice.offset;
+                all_regions[i].bufferOffset += slice.offset;
             }
         } else {
             try {
@@ -4132,8 +4329,8 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
 
         VkBuffer input = VK_NULL_HANDLE;
         vk::Buffer local_staging;
-        if (direct) {
-            input = pool.Handle();
+        if (shared_input) {
+            input = direct ? pool.Handle() : gathered.buffer;
         } else {
             // The tiled bytes as they are (a copy, not an untile), zero-padded to whole GOBs, in
             // 1 MiB slices over the decode workers: one thread fills fresh upload memory slower
@@ -4195,13 +4392,13 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
                 pieces[i].input_offset += staging_offset;
             }
             const auto fill = [&slices](size_t index) {
-                const Slice& slice = slices[index];
-                if (slice.copy != 0) {
-                    std::memcpy(slice.destination, slice.source, static_cast<size_t>(slice.copy));
+                const Slice& part = slices[index];
+                if (part.copy != 0) {
+                    std::memcpy(part.destination, part.source, static_cast<size_t>(part.copy));
                 }
-                if (slice.zero != 0) {
-                    std::memset(slice.destination + slice.copy, 0,
-                                static_cast<size_t>(slice.zero));
+                if (part.zero != 0) {
+                    std::memset(part.destination + part.copy, 0,
+                                static_cast<size_t>(part.zero));
                 }
             };
             if (chunk.input_size >= COPY_SLICE) {
@@ -4217,7 +4414,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         }
 
         FlushPending(); // earlier writes of the pool's bytes before the shader reads them
-        if (needs_reuse_barrier) {
+        if (slice.reuse) {
             const VkMemoryBarrier reuse_barrier{
                 .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                 .pNext = nullptr,
@@ -4242,9 +4439,13 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         if (flush_giant) {
             FlushAndWait();
-            untile_scratch_used = false;
+            if (untile_scratch) {
+                untile_scratch->used = 0;
+            }
         } else if (local_output) {
             flight.keepalive.push_back(std::move(local_output));
+        } else {
+            untile_scratch->used = slice.offset + out_alloc_size;
         }
     }
     impl.stats.untile_gpu_uploads.fetch_add(1, std::memory_order_relaxed);
@@ -4668,24 +4869,19 @@ VkBuffer Recorder::AcquireAliasScratch(u64 total, bool& needs_reuse_barrier) {
     return *alias_scratch->buffer;
 }
 
-VkBuffer Recorder::AcquireUntileScratch(u64 total, bool& needs_reuse_barrier) {
-    needs_reuse_barrier = false;
+VkBuffer Recorder::AcquireUntileScratch(u64 total) {
     if (!impl.draw_resources) {
         return VK_NULL_HANDLE;
     }
     if (!untile_scratch || untile_scratch->size < total) {
-        std::shared_ptr<ShadowChunk> chunk = impl.draw_resources->AcquireShadow(total);
+        auto chunk = impl.draw_resources->AcquireShadow(total);
         if (!chunk) {
             return VK_NULL_HANDLE;
         }
-        chunk->used = chunk->size;
+        chunk->used = 0;
         untile_scratch = std::move(chunk);
         flight.scratch_shadows.push_back(untile_scratch);
-        untile_scratch_used = false;
-    } else if (untile_scratch_used) {
-        needs_reuse_barrier = true;
     }
-    untile_scratch_used = true;
     return *untile_scratch->buffer;
 }
 
@@ -8524,11 +8720,19 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
 }
 
 void Recorder::FlushAndWait() {
+    WaitForSegment(SubmitForWait());
+    BeginSegment();
+}
+
+u64 Recorder::SubmitForWait() {
     EndSegment();
     SubmitSegments({});
     impl.FlushSubmitBatch();
+    return segments.back().signal_value;
+}
+
+void Recorder::WaitForSegment(u64 value) {
     const VkSemaphore semaphore = *queue.timeline;
-    const u64 value = segments.back().signal_value;
     const VkSemaphoreWaitInfo wait_info{
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
         .pNext = nullptr,
@@ -8545,7 +8749,6 @@ void Recorder::FlushAndWait() {
         vk::Check(result);
         break;
     }
-    BeginSegment();
 }
 
 void Recorder::MaybeSubmitEarly() {

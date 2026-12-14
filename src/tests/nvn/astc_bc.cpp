@@ -779,7 +779,110 @@ TEST_CASE("NVN ASTC stand-in: oversized layers keep tile and BC block boundaries
     }
 }
 
-TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC image", "[nvn]") {
+TEST_CASE("NVN ASTC stand-in packs only compatible, bounded mip tails", "[nvn][nvn-bc-mips]") {
+    std::array<AstcGpuDecoder::Level, 7> levels{};
+    std::array<BcChunk, 7> chunks{};
+    constexpr u32 stride = 8192;
+    constexpr u32 layers = 3;
+    u64 packed = 0;
+    u64 input = 512;
+    for (u32 i = 0; i < chunks.size(); ++i) {
+        const u32 w = (std::max)(1U, 63U >> i);
+        const u32 h = (std::max)(1U, 59U >> i);
+        chunks[i] = {.level = 3 + i, .layers = layers, .width = w, .height = h};
+        levels[i] = {.layers = layers, .columns = (w + 7) / 8, .rows = (h + 7) / 8,
+                     .offset = input, .layer_stride = stride, .block_width = 8, .block_height = 8};
+        input += levels[i].TileRowBytes();
+        packed += BcBlocksSize(w, h, layers, 16);
+    }
+    const u64 available = input - levels[0].offset + (layers - 1) * stride;
+    const auto plan = [&](u64 bytes, u64 capacity) {
+        return AstcBcTranscoder::PlanMips(levels, chunks, bytes, capacity, 16);
+    };
+    const auto batch = plan(available, packed);
+    REQUIRE(batch.levels == chunks.size());
+    u64 output = 0;
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        if (i) {
+            CHECK(batch.offsets[i - 1][0] * 16 == levels[i].offset - levels[0].offset);
+            CHECK(batch.offsets[i - 1][1] * 8 == output);
+        }
+        output += BcBlocksSize(chunks[i].width, chunks[i].height, layers, 16);
+    }
+    CHECK(plan(available - 1, packed).levels == 6);
+    CHECK(plan(available, packed - 1).levels == 6);
+    CHECK(plan(available, 0).levels == 1);
+    CHECK(AstcBcTranscoder::PlanMips(levels, std::span{chunks}.first(2), available, packed, 8)
+              .levels == 2);
+    SECTION("an independent layer, crop or layout ends the batch") {
+        chunks[2].first_layer = 1;
+        CHECK(plan(available, packed).levels == 2);
+        chunks[1].y = 64;
+        CHECK(plan(available, packed).levels == 1);
+        chunks[1].y = 0;
+        levels[1].tile_height = 1;
+        CHECK(plan(available, packed).levels == 1);
+        levels[1].tile_height = 0;
+        ++levels[1].offset;
+        CHECK(plan(available, packed).levels == 1);
+    }
+    SECTION("more than one workgroup remains an ordinary dispatch") {
+        levels[0].columns = 9;
+        CHECK(plan(available, packed).levels == 1);
+        levels[0].columns = 8;
+        levels[0].rows = 9;
+        CHECK(plan(available, packed).levels == 1);
+    }
+    SECTION("non-integral footprints use the BC block count") {
+        for (size_t i = 0; i < levels.size(); ++i) {
+            levels[i].block_width = 6;
+            levels[i].block_height = 6;
+            levels[i].columns = (chunks[i].width + 5) / 6;
+            levels[i].rows = (chunks[i].height + 5) / 6;
+        }
+        CHECK(plan(available, packed).levels == 1);
+        CHECK(AstcBcTranscoder::PlanMips(std::span{levels}.subspan(1),
+                                          std::span{chunks}.subspan(1), available, packed, 8)
+                  .levels == 6);
+    }
+}
+
+TEST_CASE("NVN sparse ASTC batches consecutive tile inputs with independent copies",
+          "[nvn][nvn-bc-mips]") {
+    constexpr u32 tile_bytes = 65536;
+    constexpr u32 bc_bytes = 512 * 512;
+    std::array<AstcGpuDecoder::Level, 32> levels{};
+    std::array<BcChunk, 32> copies{};
+    for (u32 i = 0; i < levels.size(); ++i) {
+        levels[i] = {.columns = 64, .rows = 64, .offset = 512 + i * tile_bytes,
+                     .layer_stride = tile_bytes, .block_width = 8, .block_height = 8,
+                     .tile_height = 3};
+        copies[i] = {.level = i % 3, .first_layer = i / 3, .width = 512, .height = 512,
+                     .x = 512 * (i % 4), .y = 512 * (i / 4)};
+    }
+    REQUIRE(levels[0].InputBytes() == tile_bytes);
+    const auto plan = [&](u64 input, u64 output) {
+        return AstcBcTranscoder::PlanLayers(levels, copies, input, output, 16);
+    };
+    constexpr u64 all = tile_bytes * 32;
+    constexpr u64 capacity = bc_bytes * 32;
+    CHECK(plan(all, capacity) == 32);
+    CHECK(plan(all - 1, capacity) == 31);
+    CHECK(plan(all, capacity - 1) == 31);
+    CHECK(plan(all, bc_bytes) == 1);
+    levels[21].tile_height = 2;
+    CHECK(plan(all, capacity) == 21);
+    copies[19].height = 224;
+    CHECK(plan(all, capacity) == 19);
+    levels[16].srgb = true;
+    CHECK(plan(all, capacity) == 16);
+    ++levels[15].offset;
+    CHECK(plan(all, capacity) == 15);
+    levels[1].layers = 3;
+    CHECK(plan(all, capacity) == 1);
+}
+
+TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC image", "[nvn][nvn-bc-mips]") {
     using namespace Vulkan;
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -878,8 +981,9 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
     std::vector<BcChunk> chunks;
     const u32 step = levels[0].TileRowTexels();
     REQUIRE(step == 64);
-    for (u32 layer = 0; layer < LAYERS; ++layer) {
-        for (u32 y = 0; y < HEIGHT; y += step) {
+    // Adjacent input layers can also be scattered to separate destination regions.
+    for (u32 y = 0; y < HEIGHT; y += step) {
+        for (u32 layer = 0; layer < LAYERS; ++layer) {
             chunks.push_back({0, layer, 1, WIDTH, (std::min)(step, HEIGHT - y), 0, y});
         }
     }
@@ -1014,6 +1118,8 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                 // and mip levels at nonzero buffer offsets.
                 const u64 capacity = BcBlocksSize(WIDTH, step, 2, block_bytes);
                 REQUIRE(direct->ScratchBytes(chunks, block_bytes) > capacity);
+                REQUIRE(AstcBcTranscoder::PlanLayers(parts, chunks, guest.size(), capacity,
+                                                       block_bytes) == 2);
                 const auto record = [&](u64 size) {
                     return direct->Record(cmd, {*input, 0, guest.size()}, *scratch->blocks, size,
                                           false, *image, bc3 ? BcBlocks::Bc3 : BcBlocks::Bc1,

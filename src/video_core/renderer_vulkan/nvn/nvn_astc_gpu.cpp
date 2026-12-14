@@ -34,8 +34,10 @@ static_assert(sizeof(PushConstants) == 36);
 struct DirectBcConstants {
     AstcBcPushConstants geometry;
     BcBlocks mode;
+    AstcBcTranscoder::MipBatch mips;
 };
-static_assert(sizeof(DirectBcConstants) == 76);
+static_assert(sizeof(DirectBcConstants) == 128);
+static_assert(offsetof(DirectBcConstants, mips) == 76);
 
 constexpr u32 BINDING_INPUT = 0;
 constexpr u32 BINDING_OUTPUT = 1;
@@ -309,6 +311,98 @@ AstcBcTranscoder::AstcBcTranscoder(const Device& device)
         VK_NULL_HANDLE);
 }
 
+AstcBcTranscoder::MipBatch AstcBcTranscoder::PlanMips(
+    std::span<const AstcGpuDecoder::Level> levels, std::span<const BcChunk> chunks,
+    u64 input_bytes, u64 capacity, u32 block_bytes) {
+    MipBatch batch;
+    if (levels.empty() || chunks.empty()) {
+        return batch;
+    }
+    const auto& base = levels.front();
+    const auto& first = chunks.front();
+    const auto matches = [](const AstcGpuDecoder::Level& level, const BcChunk& chunk) {
+        return level.block_width && level.block_height &&
+               (chunk.width + level.block_width - 1) / level.block_width == level.columns &&
+               (chunk.height + level.block_height - 1) / level.block_height == level.rows;
+    };
+    const bool whole = ((base.block_width | base.block_height) & 3U) == 0;
+    // All input blocks are in the first GOB row, so the row stride can differ.
+    // The other address parameters must agree. Leave bands, split layers and
+    // irregular chains on their original independent dispatches.
+    const u64 work = whole ? u64{base.columns} * base.rows
+                           : BcBlocksSize(first.width, first.height, 1, 1);
+    if (work > 64 || base.rows > 8 || !work || first.x || first.y ||
+        !matches(base, first) || base.InputBytes() > input_bytes ||
+        first.first_layer || first.layers != base.layers) {
+        return batch;
+    }
+    const size_t limit = (std::min)({levels.size(), chunks.size(), 1 + batch.offsets.size()});
+    u64 packed = BcBlocksSize(first.width, first.height, first.layers, block_bytes);
+    for (size_t i = 1; i < limit; ++i) {
+        const auto& level = levels[i];
+        const auto& chunk = chunks[i];
+        if (chunk.level != first.level + i || !matches(level, chunk) ||
+            chunk.x || chunk.y || chunk.first_layer ||
+            chunk.layers != first.layers || level.layers != base.layers ||
+            chunk.width != (std::max)(1U, first.width >> i) ||
+            chunk.height != (std::max)(1U, first.height >> i) ||
+            level.block_width != base.block_width || level.block_height != base.block_height ||
+            level.layer_stride != base.layer_stride || level.srgb != base.srgb ||
+            level.tile_height != base.tile_height || level.tile_depth != base.tile_depth ||
+            level.rows > 8 || level.offset < base.offset || (level.offset - base.offset) % 16) {
+            break;
+        }
+        const u64 start = level.offset - base.offset;
+        const u64 size = BcBlocksSize(chunk.width, chunk.height, chunk.layers, block_bytes);
+        const u64 limit_bytes = (std::min)(input_bytes, u64{1} << 32);
+        if (start >= limit_bytes || level.InputBytes() > limit_bytes - start ||
+            packed > capacity || size > capacity - packed) {
+            break;
+        }
+        batch.offsets[i - 1] = {static_cast<u32>(start / 16), static_cast<u32>(packed / 8)};
+        packed += size;
+        ++batch.levels;
+    }
+    return batch;
+}
+
+u32 AstcBcTranscoder::PlanLayers(std::span<const AstcGpuDecoder::Level> levels,
+                                   std::span<const BcChunk> chunks, u64 input_bytes,
+                                   u64 capacity, u32 block_bytes) {
+    const size_t count = (std::min)(levels.size(), chunks.size());
+    if (count < 2) {
+        return 1;
+    }
+    const auto& base = levels.front();
+    const auto& region = chunks.front();
+    if (base.layers != 1 || region.layers != 1 || !base.layer_stride ||
+        levels[1].offset != base.offset + base.layer_stride) {
+        return 1;
+    }
+    const u64 bytes = BcBlocksSize(region.width, region.height, 1, block_bytes);
+    const u64 extent = base.InputBytes();
+    if (!bytes || !extent || extent > base.layer_stride) {
+        return 1;
+    }
+    const u64 limit = (std::min)(input_bytes, u64{1} << 32);
+    u32 n = 1;
+    while (n < count && n < 65535 && (n + 1) * bytes <= capacity) {
+        const auto& next = levels[n];
+        const u64 delta = u64{n} * base.layer_stride;
+        if (delta + extent > limit || next.offset != base.offset + delta ||
+            next.layers != 1 || chunks[n].layers != 1 ||
+            next.columns != base.columns || next.rows != base.rows ||
+            next.block_width != base.block_width || next.block_height != base.block_height ||
+            next.tile_height != base.tile_height || next.tile_depth != base.tile_depth ||
+            next.srgb != base.srgb || chunks[n].width != region.width ||
+            chunks[n].height != region.height) {
+            break;
+        }
+        ++n;
+    }
+    return n;
+}
+
 u64 AstcBcTranscoder::ScratchBytes(std::span<const BcChunk> chunks, u32 block_bytes) const {
     // Match the untile scratch limit so the buffer can return to the same free list.
     const u64 limit = (std::min)(max_range, u64{32} << 20);
@@ -327,7 +421,7 @@ bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo inpu
                               VkBuffer scratch, u64 capacity, bool reuse, VkImage destination,
                               BcBlocks mode, u32 block_bytes,
                               std::span<const AstcGpuDecoder::Level> levels,
-                              std::span<const BcChunk> chunks) const {
+                              std::span<const BcChunk> chunks, u64 scratch_offset) const {
     if (levels.size() != chunks.size() || chunks.empty() || !capacity || capacity > max_range) {
         return false;
     }
@@ -339,7 +433,7 @@ bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo inpu
         }
     }
     cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
-    const VkDescriptorBufferInfo output{scratch, 0, capacity};
+    const VkDescriptorBufferInfo output{scratch, scratch_offset, capacity};
     std::array<VkBufferImageCopy, 32> regions;
     for (size_t i = 0; i < chunks.size();) {
         if (reuse) {
@@ -371,6 +465,14 @@ bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo inpu
             cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, writes);
             const u32 bw = part.block_width;
             const u32 bh = part.block_height;
+            const size_t limit = (std::min)(regions.size() - count, chunks.size() - i);
+            const auto remaining = levels.subspan(i, limit);
+            const auto copies = chunks.subspan(i, limit);
+            const auto mips = PlanMips(remaining, copies, source.range, capacity - offset, block_bytes);
+            const u32 slices = mips.levels == 1
+                                   ? PlanLayers(remaining, copies, source.range,
+                                                capacity - offset, block_bytes)
+                                   : 1;
             const DirectBcConstants constants{
                 .geometry = {
                     .width = chunk.width,
@@ -393,21 +495,29 @@ bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo inpu
                     .out_offset = static_cast<u32>(offset / 8),
                 },
                 .mode = mode,
+                .mips = mips,
             };
             cmd.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
-            const bool whole_blocks = ((bw | bh) & 3U) == 0;
-            const u32 columns = whole_blocks ? part.columns : (chunk.width + 3) / 4;
-            const u32 rows = whole_blocks ? part.rows : (chunk.height + 3) / 4;
-            cmd.Dispatch((columns + 63) / 64, rows, part.layers);
-            regions[count++] = {
-                .bufferOffset = offset,
-                .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, chunk.level, chunk.first_layer,
-                                     chunk.layers},
-                .imageOffset = {static_cast<s32>(chunk.x), static_cast<s32>(chunk.y), 0},
-                .imageExtent = {chunk.width, chunk.height, 1},
-            };
-            offset += size;
-            ++i;
+            if (mips.levels > 1) {
+                cmd.Dispatch(1, mips.levels, part.layers);
+            } else {
+                const bool whole_blocks = ((bw | bh) & 3U) == 0;
+                const u32 columns = whole_blocks ? part.columns : (chunk.width + 3) / 4;
+                const u32 rows = whole_blocks ? part.rows : (chunk.height + 3) / 4;
+                cmd.Dispatch((columns + 63) / 64, rows, part.layers * slices);
+            }
+            const u32 copy_count = (std::max)(slices, mips.levels);
+            for (u32 j = 0; j < copy_count; ++j) {
+                const auto& region = chunks[i++];
+                regions[count++] = {
+                    .bufferOffset = scratch_offset + offset,
+                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, region.level,
+                                         region.first_layer, region.layers},
+                    .imageOffset = {static_cast<s32>(region.x), static_cast<s32>(region.y), 0},
+                    .imageExtent = {region.width, region.height, 1},
+                };
+                offset += BcBlocksSize(region.width, region.height, region.layers, block_bytes);
+            }
         }
         DEBUG_ASSERT(count != 0);
         cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,

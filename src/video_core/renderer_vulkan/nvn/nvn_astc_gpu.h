@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <memory>
 #include <span>
 #include <vector>
@@ -96,6 +97,23 @@ public:
     [[nodiscard]] static bool Supported(const Device& device);
     explicit AstcBcTranscoder(const Device& device);
 
+    // A single 64-thread workgroup per level of a small mip chain. The first level
+    // uses the descriptor base and the ordinary output offset. Each subsequent pair
+    // is relative to those bases, in 16-byte ASTC and 8-byte BC units respectively.
+    struct MipBatch {
+        u32 levels{1};
+        std::array<std::array<u32, 2>, 6> offsets{};
+    };
+    [[nodiscard]] static MipBatch PlanMips(std::span<const AstcGpuDecoder::Level> levels,
+                                           std::span<const BcChunk> chunks, u64 input_bytes,
+                                           u64 capacity, u32 block_bytes);
+
+    /// Consecutive single-layer inputs can share a dispatch even when their copies
+    /// land in different tiles, layers or levels of the destination.
+    [[nodiscard]] static u32 PlanLayers(std::span<const AstcGpuDecoder::Level> levels,
+                                       std::span<const BcChunk> chunks, u64 input_bytes,
+                                       u64 capacity, u32 block_bytes);
+
     /// The required size of the reusable storage buffer, or zero for an oversized chunk.
     [[nodiscard]] u64 ScratchBytes(std::span<const BcChunk> chunks, u32 block_bytes) const;
     /// The destination must already be in TRANSFER_DST_OPTIMAL. The final consumer of the
@@ -104,7 +122,7 @@ public:
     [[nodiscard]] bool Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo input, VkBuffer scratch,
                               u64 capacity, bool reuse, VkImage destination, BcBlocks mode,
                               u32 block_bytes, std::span<const AstcGpuDecoder::Level> levels,
-                              std::span<const BcChunk> chunks) const;
+                              std::span<const BcChunk> chunks, u64 scratch_offset = 0) const;
 
 private:
     vk::DescriptorSetLayout set_layout;

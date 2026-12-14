@@ -11,10 +11,17 @@
 layout (local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 layout (push_constant) uniform PushConstants {
+#ifdef NVN_ASTC
+    uint base_width;
+    uint base_height;
+    uint base_blocks_x;
+    uint base_blocks_y;
+#else
     uint width;            /* texels in a row of this level */
     uint height;
     uint blocks_x;         /* ASTC blocks in a row of this level */
     uint blocks_y;
+#endif
     uint srgb;             /* nonzero: sRGB data, for void extents */
     uint block_w;          /* the ASTC footprint */
     uint block_h;
@@ -28,11 +35,20 @@ layout (push_constant) uniform PushConstants {
     uint block_height;
     uint block_height_mask;
     uint native_tiling;    /* nonzero: Switch 2 GOBs, which swap offset bits 5 and 6 */
-    uint out_offset;       /* the level's first output word, in 8-byte units */
 #ifdef NVN_ASTC
+    uint base_out_offset;
     uint bc_mode;          /* one pipeline handles all smart BC choices */
+    uint mip_count;
+    uvec2 mip_offsets[6];  /* relative input (16-byte) and output (8-byte) offsets */
+#else
+    uint out_offset;       /* the level's first output word, in 8-byte units */
 #endif
 };
+
+#ifdef NVN_ASTC
+uint width, height, blocks_x, blocks_y, out_offset, in_offset;
+uvec2 block_position;
+#endif
 
 /* the ASTC blocks of this level, 16 bytes each, as they sit in the upload's staging buffer */
 layout (binding = 0, std430) readonly restrict buffer InputBlocks {

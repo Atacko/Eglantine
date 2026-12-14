@@ -44,6 +44,9 @@ uvec4 AstcBlock(uint ax, uint ay, uint z) {
     offset += (block_y & block_height_mask) << 9u;
     offset += (pos.x >> 6u) << x_shift;
     offset += swizzle;
+#ifdef NVN_ASTC
+    offset += in_offset * 16u;
+#endif
     return astc_data[offset / 16u];
 }
 
@@ -167,8 +170,13 @@ void LoadBlock(uint bx, uint by, uint z) {
    dispatches an invocation an ASTC block for these, which is the common case: the titles here
    ship 8x8. */
 void PerAstcBlock(uint cx, uint cy) {
+#ifdef NVN_ASTC
+    const uint ax = block_position.x;
+    const uint ay = block_position.y;
+#else
     const uint ax = gl_GlobalInvocationID.x;
     const uint ay = gl_GlobalInvocationID.y;
+#endif
     const uint z = gl_WorkGroupID.z;
     if (ax >= blocks_x || ay >= blocks_y) {
         return;
@@ -201,14 +209,45 @@ void PerAstcBlock(uint cx, uint cy) {
 }
 
 void main() {
+#ifdef NVN_ASTC
+    block_position = gl_GlobalInvocationID.xy;
+    width = base_width;
+    height = base_height;
+    blocks_x = base_blocks_x;
+    blocks_y = base_blocks_y;
+    in_offset = 0u;
+    out_offset = base_out_offset;
+    if (mip_count > 1u) {
+        // A whole small mip fits in one workgroup. All lanes use the same
+        // descriptor pair, level geometry and block-linear tiling parameters.
+        const uint mip = gl_WorkGroupID.y;
+        if (mip != 0u) {
+            width = max(1u, base_width >> mip);
+            height = max(1u, base_height >> mip);
+            blocks_x = (width + block_w - 1u) / block_w;
+            blocks_y = (height + block_h - 1u) / block_h;
+            const uvec2 offsets = mip_offsets[mip - 1u];
+            in_offset = offsets.x;
+            out_offset += offsets.y;
+        }
+        const bool whole = ((block_w | block_h) & 3u) == 0u;
+        const uint columns = whole ? blocks_x : ((width + 3u) >> 2u);
+        block_position = uvec2(gl_LocalInvocationIndex % columns, gl_LocalInvocationIndex / columns);
+    }
+#endif
     const uint cx = (width + 3u) >> 2u;
     const uint cy = (height + 3u) >> 2u;
     if (((block_w | block_h) & 3u) == 0u) {
         PerAstcBlock(cx, cy);
         return;
     }
+#ifdef NVN_ASTC
+    const uint bx = block_position.x;
+    const uint by = block_position.y;
+#else
     const uint bx = gl_GlobalInvocationID.x;
     const uint by = gl_GlobalInvocationID.y;
+#endif
     const uint z = gl_WorkGroupID.z;
     if (bx >= cx || by >= cy) {
         return;
