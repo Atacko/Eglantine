@@ -1828,7 +1828,7 @@ void Device::RemoveUnsuitableExtensions() {
     // in every matrix, as a subgroup operation of compute shaders whose subgroups are the guest's
     // 32-lane warp. The matrices hold 16-bit floats, so the device needs shaderFloat16. Shaders
     // with them use the Vulkan memory model and run with full subgroups.
-    {
+    if (extensions.cooperative_matrix) {
         const bool has_shape = std::ranges::any_of(
             physical.GetCooperativeMatrixPropertiesKHR(),
             [](const VkCooperativeMatrixPropertiesKHR& shape) {
@@ -1841,8 +1841,7 @@ void Device::RemoveUnsuitableExtensions() {
                        shape.scope == VK_SCOPE_SUBGROUP_KHR;
             });
         extensions.cooperative_matrix =
-            extensions.cooperative_matrix && features.cooperative_matrix.cooperativeMatrix &&
-            has_shape &&
+            features.cooperative_matrix.cooperativeMatrix && has_shape &&
             (properties.cooperative_matrix.cooperativeMatrixSupportedStages &
              VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
             (properties.subgroup_properties.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
