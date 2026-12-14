@@ -629,7 +629,7 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
     const u64 scan_from = index.ScanFrom(begin);
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
+    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
          ++it) {
         const Storage& other = *it->second;
         if (&other != &s && (other.image || Rescale::NativeIsStale(other.scale_state)) &&
@@ -801,11 +801,15 @@ void Context::Impl::RecycleImage(Storage& s, u64 capacity) {
 }
 
 void Context::Impl::TrimRecycledImages(u64 capacity, u64 presents) {
-    constexpr size_t MAX_SPARES = 512;
+    // Asset pools are often replaced seconds apart. Retain small working sets
+    // across that interval only while the full spare budget is available.
+    const bool roomy = capacity >= StorageTrimPlan::FULL_RECYCLE_BUDGET;
+    const size_t max_spares = roomy ? 1024 : 512;
+    const u64 max_age = roomy ? 3600 : StorageTrimPlan::BUDGET_IDLE;
     while (!recycled_images.empty()) {
         const auto& oldest = recycled_images.front();
-        if (image_recycle_bytes <= capacity && recycled_images.size() <= MAX_SPARES &&
-            (presents < oldest.present || presents - oldest.present < StorageTrimPlan::BUDGET_IDLE)) {
+        if (image_recycle_bytes <= capacity && recycled_images.size() <= max_spares &&
+            (presents < oldest.present || presents - oldest.present < max_age)) {
             break;
         }
         auto it = image_recycle_pool.find(oldest.key);
@@ -881,6 +885,9 @@ bool Context::Impl::EnsureImage(Storage& s) {
                         "backed: {}; it is an ordinary image",
                         s.extent.width, s.extent.height, s.layers, s.levels, s.desc.format, reason);
             s.image = vk::Image{};
+            if (s.cached) {
+                storage_index.at(s.pool_serial).RemoveImage(s);
+            }
             s.sparse.reset();
             // The whole-storage paths start from scratch.
             s.contents_valid = false;
@@ -1126,7 +1133,9 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
         }
         const u64 begin = mapping.virtual_offset;
         const u64 end = begin + mapping.size;
-        mkw_sparse_users_dirty = true;
+        if (sparse_virtual_pools.contains(pool_serial)) {
+            sparse_users_dirty = true;
+        }
         auto& runs = pool.virtual_runs;
         // As on the emulated GPU path, mapping the same backing through another pool
         // object must not replace a lightmap tile with an upload of older guest bytes.
@@ -1335,27 +1344,28 @@ bool Context::Impl::SparseShareEnabled() {
     return *sparse_share_enabled;
 }
 
-std::span<const u64> Context::Impl::MkwSparseVirtualUsers(u64 physical_serial) {
-    if (mkw_sparse_users_dirty) {
-        mkw_sparse_physical_users.clear();
+std::span<Context::Impl::SparseUser> Context::Impl::SparseVirtualUsers(u64 physical_serial) {
+    if (sparse_users_dirty) {
+        sparse_physical_users.clear();
         for (const u64 serial : sparse_virtual_pools) {
             const auto found = pools.find(serial);
             if (found == pools.end()) {
                 continue;
             }
             for (const auto& [offset, run] : found->second->virtual_runs) {
-                auto& users = mkw_sparse_physical_users[run.physical_serial];
+                auto& users = sparse_physical_users[run.physical_serial];
                 // sparse_virtual_pools is ordered: append each virtual pool only once.
-                if (users.empty() || users.back() != serial) {
-                    users.push_back(serial);
+                if (users.empty() || users.back().serial != serial) {
+                    users.push_back({serial, {}});
                 }
+                users.back().ranges.Add(run.physical_offset, run.size, offset);
             }
         }
-        mkw_sparse_users_dirty = false;
+        sparse_users_dirty = false;
     }
-    const auto found = mkw_sparse_physical_users.find(physical_serial);
-    return found != mkw_sparse_physical_users.end() ? std::span<const u64>{found->second}
-                                                   : std::span<const u64>{};
+    const auto found = sparse_physical_users.find(physical_serial);
+    return found != sparse_physical_users.end() ? std::span<SparseUser>{found->second}
+                                                 : std::span<SparseUser>{};
 }
 
 void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
@@ -1434,44 +1444,24 @@ void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
     }
     if (!sparse_virtual_pools.empty() && !pool.IsVirtual()) {
         // The sparse textures that map these bytes through a virtual pool read them again.
-        const auto notify_virtual = [&](u64 serial) {
+        for (auto& user : SparseVirtualUsers(pool.serial)) {
             stats.sparse_write_pool_checks.fetch_add(1, std::memory_order_relaxed);
-            const auto virtual_it = pools.find(serial);
-            const auto index_it = storage_index.find(serial);
-            if (virtual_it == pools.end() || index_it == storage_index.end()) {
-                return;
+            const auto index_it = storage_index.find(user.serial);
+            if (index_it == storage_index.end()) {
+                continue;
             }
-            for (const auto& [run_begin, run] : virtual_it->second->virtual_runs) {
-                if (run.physical_serial != pool.serial || run.physical_offset >= end ||
-                    run.physical_offset + run.size <= begin) {
-                    continue;
-                }
-                const u64 from = (std::max)(run.physical_offset, begin) - run.physical_offset;
-                const u64 to = (std::min)(run.physical_offset + run.size, end) - run.physical_offset;
-                const u64 virtual_from = run_begin + from;
-                const u64 virtual_to = run_begin + to;
-                const PoolIndex& virtual_index = index_it->second;
-                const u64 scan_from = virtual_index.ScanFrom(virtual_from);
-                for (auto it = virtual_index.spans.lower_bound(scan_from);
-                     it != virtual_index.spans.end() && it->first < virtual_to; ++it) {
+            const PoolIndex& index = index_it->second;
+            user.ranges.ForEachOverlap(begin, end, [&](u64 from, u64 to) {
+                auto it = index.images.lower_bound(index.ScanFrom(from));
+                for (; it != index.images.end() && it->first < to; ++it) {
                     Storage& storage = *it->second;
-                    if (!storage.sparse || it->first + storage.layout.size <= virtual_from) {
-                        continue;
+                    const u64 image_end = it->first + storage.layout.size;
+                    if (storage.sparse && image_end > from) {
+                        storage.sparse->ContentChanged((std::max)(from, it->first) - it->first,
+                                                        (std::min)(to, image_end) - it->first);
                     }
-                    storage.sparse->ContentChanged(
-                        (std::max)(virtual_from, it->first) - it->first,
-                        (std::min)(virtual_to, it->first + storage.layout.size) - it->first);
                 }
-            }
-        };
-        if (mario_kart_world) {
-            for (const u64 serial : MkwSparseVirtualUsers(pool.serial)) {
-                notify_virtual(serial);
-            }
-        } else {
-            for (const u64 serial : sparse_virtual_pools) {
-                notify_virtual(serial);
-            }
+            });
         }
     }
     const auto index_it = storage_index.find(pool.serial);
@@ -1480,7 +1470,7 @@ void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
     }
     const PoolIndex& index = index_it->second;
     const u64 scan_from = index.ScanFrom(begin);
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
+    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
          ++it) {
         Storage& storage = *it->second;
         if (it->first + storage.layout.size <= begin) {
@@ -1795,13 +1785,29 @@ void Context::Impl::PoolIndex::Insert(Storage& storage) {
     }
 }
 
+void Context::Impl::PoolIndex::AddImage(Storage& storage) {
+    images.emplace(storage.pool_offset, &storage);
+}
+
+void Context::Impl::PoolIndex::RemoveImage(Storage& storage) {
+    const auto [first, last] = images.equal_range(storage.pool_offset);
+    const auto it = std::find_if(first, last, [&](const auto& span) {
+        return span.second == &storage;
+    });
+    if (it != last) {
+        images.erase(it);
+    }
+}
+
 void Context::Impl::CacheStorage(const StorageKey& key, const std::shared_ptr<Storage>& storage) {
     const auto [entry, inserted] = storage_cache.emplace(key, storage);
     ASSERT(inserted);
     storage->cached = true;
     storage->cache_slot = storage_entries.size();
     storage_entries.push_back(entry);
-    if (storage->image && !storage->sparse) {
+    if (storage->sparse) {
+        storage_index[storage->pool_serial].AddImage(*storage);
+    } else if (storage->image) {
         AccountImage(*storage);
     }
 }
@@ -1816,6 +1822,7 @@ void Context::Impl::AccountImage(Storage& storage) {
     DEBUG_ASSERT(storage.cached && storage.image && !storage.sparse);
     // A downscale can reinstate the native image of a resident scaled target.
     if (storage.cache_slot >= resident_count) {
+        storage_index[storage.pool_serial].AddImage(storage);
         SwapStorageSlots(storage.cache_slot, resident_count++);
     }
     storage_cache_bytes += storage.vram_bytes;
@@ -1825,16 +1832,24 @@ void Context::Impl::UnaccountImage(Storage& storage) {
         return;
     }
     if (!storage.HasNewerTwin()) {
-        SwapStorageSlots(storage.cache_slot, --resident_count);
+        DropResident(storage);
     }
     storage_cache_bytes -= (std::min)(storage_cache_bytes, storage.vram_bytes);
 }
+void Context::Impl::DropResident(Storage& storage) {
+    // Pool teardown already removed the complete index.
+    if (const auto index = storage_index.find(storage.pool_serial); index != storage_index.end()) {
+        index->second.RemoveImage(storage);
+    }
+    SwapStorageSlots(storage.cache_slot, --resident_count);
+}
+
 void Context::Impl::UncacheStorage(Storage& storage) {
     if (storage.image) {
         UnaccountImage(storage);
     }
     if (storage.cache_slot < resident_count) {
-        SwapStorageSlots(storage.cache_slot, --resident_count);
+        DropResident(storage);
     }
     SwapStorageSlots(storage.cache_slot, storage_entries.size() - 1);
     storage_entries.pop_back();
@@ -1847,17 +1862,29 @@ void Context::Impl::EvictPoolStorages(u64 pool_serial) {
     }
     storage_index.erase(index_it);
     if (sparse_virtual_pools.erase(pool_serial) != 0) {
-        mkw_sparse_users_dirty = true;
+        sparse_users_dirty = true;
     }
     ++storage_index_epoch;
     // StorageKey orders the cache by pool, then by offset and size.
     StorageKey first{};
     first.pool_serial = pool_serial;
+    const u64 done = completed_seq.load(std::memory_order_acquire);
+    const u64 presents = stats.presents.load(std::memory_order_relaxed);
+    const bool retain = !trim_legacy && !trim_device_excess &&
+                        presents >= trim_slack_credit_resume_present && storage_cache_budget != 0;
     auto it = storage_cache.lower_bound(first);
     while (it != storage_cache.end() && it->first.pool_serial == pool_serial) {
         Storage& storage = *it->second;
         UncacheStorage(storage);
         stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
+        // Reuse only the allocation. A new pool always uploads its own bytes,
+        // and no surviving texture, view or in-flight submission can see the image.
+        if (retain && storage.image && storage.device_local && !storage.sparse &&
+            storage.vram_bytes <= (u64{4} << 20) && !storage.InUseAfter(done) &&
+            storage.views.expired() && it->second.use_count() == 1) {
+            RecycleImage(storage, (std::min)(storage_cache_budget / 16,
+                                             StorageTrimPlan::FULL_RECYCLE_BUDGET));
+        }
         it = storage_cache.erase(it);
     }
     stats.storage_cache_bytes.store(storage_cache_bytes, std::memory_order_relaxed);
@@ -1880,7 +1907,7 @@ bool Context::Impl::StorageSuperseded(const Storage& s) const {
     const u64 scan_from = index.ScanFrom(begin);
     thread_local std::vector<std::pair<u64, u64>> covers;
     covers.clear();
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
+    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
          ++it) {
         const Storage& other = *it->second;
         const u64 other_end = it->first + other.layout.size;
@@ -2059,6 +2086,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     std::vector<Candidate> from_guest;
     std::vector<Candidate> demotable;
     std::vector<Candidate> live_gpu_demotable;
+    std::vector<Candidate> rebuilt_targets;
     std::vector<Candidate> cold_scaled;
     const auto idle_target = [&](const Storage& s) {
         return !s.InUseAfter(done_seq) && s.bindless_active_count == 0 &&
@@ -2104,7 +2132,11 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                     demotable.push_back({storage->last_used_seq, it, keep_below});
                 }
             } else if (gpu && idle >= DEMOTE_KEEP_GPU_PRESENTS) {
-                live_gpu_demotable.push_back({storage->last_used_seq, it});
+                auto& candidates = plan.DeferRebuiltTarget(presents, storage->last_demoted_present,
+                                                            idle)
+                                       ? rebuilt_targets
+                                       : live_gpu_demotable;
+                candidates.push_back({storage->last_used_seq, it});
             }
             continue;
         }
@@ -2144,7 +2176,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
         }
         if (!plan.pressure && !storage.sparse && storage.image &&
             it->second.use_count() == 1 &&
-            storage.last_used_seq <= completed_seq.load(std::memory_order_acquire)) {
+            !storage.InUseAfter(completed_seq.load(std::memory_order_acquire))) {
             RecycleImage(storage, plan.recycle_budget);
         }
         storage_cache.erase(it);
@@ -2250,6 +2282,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                 s.origin = StorageOrigin::None;
             }
             if (reason == Release::Superseded) {
+                s.last_demoted_present = presents;
                 s.gpu_write_gen = s.sync_gen = 0;
                 s.pool_gen_seen = ~u64{0};
                 s.gpu_guest_sig_valid = s.gpu_takeover_armed = false;
@@ -2263,7 +2296,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             if (native) {
                 UnaccountImage(s);
             } else {
-                SwapStorageSlots(s.cache_slot, --resident_count);
+                DropResident(s);
             }
             stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
             ++pressure_ops;
@@ -2285,18 +2318,23 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                 demote_storage(*storage, Release::StaleNative);
             }
         }
-        std::sort(live_gpu_demotable.begin(), live_gpu_demotable.end(), by_age);
-        for (const Candidate& candidate : live_gpu_demotable) {
-            if (storage_cache_bytes <= target || tests >= MAX_SUPERSEDED_TESTS ||
-                pressure_ops >= max_ops ||
-                demote_ops >= demote_limit) {
-                break;
+        const auto reclaim_targets = [&](std::vector<Candidate>& candidates) {
+            if (storage_cache_bytes <= target || pressure_ops >= max_ops) {
+                return;
             }
-            Storage& storage = *candidate.entry->second;
-            if (superseded(storage).value_or(false)) {
-                demote_storage(storage, Release::Superseded);
+            std::sort(candidates.begin(), candidates.end(), by_age);
+            for (const Candidate& candidate : candidates) {
+                if (storage_cache_bytes <= target || tests >= MAX_SUPERSEDED_TESTS ||
+                    pressure_ops >= max_ops || demote_ops >= demote_limit) {
+                    break;
+                }
+                Storage& storage = *candidate.entry->second;
+                if (superseded(storage).value_or(false)) {
+                    demote_storage(storage, Release::Superseded);
+                }
             }
-        }
+        };
+        reclaim_targets(live_gpu_demotable);
         std::sort(demotable.begin(), demotable.end(), by_age);
         for (const Candidate& candidate : demotable) {
             if (storage_cache_bytes <= candidate.keep_below ||
@@ -2306,6 +2344,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             }
             demote_storage(*candidate.entry->second, Release::Guest);
         }
+        reclaim_targets(rebuilt_targets);
         if (at_present && demote_ops >= demote_limit && storage_cache_bytes > storage_cache_budget) {
             trim_demote_present = presents + DEMOTE_INTERVAL_PRESENTS;
         }

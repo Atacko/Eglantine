@@ -152,10 +152,18 @@ public:
 
     void HintCold(u64 va, u64 size) override {
         constexpr u64 kPageSize = 4096;
+        const auto mode = Common::ColdHintModeInEffect();
         if (size < kPageSize || stopped.load(std::memory_order_acquire) ||
-            Common::ColdHintModeInEffect() == Settings::ColdHintMode::Off) {
+            mode == Settings::ColdHintMode::Off) {
             return;
         }
+#ifdef _WIN32
+        // HostMemory has no cheap cold mark on Windows. Avoid walking a texture
+        // page by page and queuing an empty job when the host has ample RAM.
+        if (mode != Settings::ColdHintMode::Always && !Common::MemoryIsLow()) {
+            return;
+        }
+#endif
         const u8* const backing_base = host_memory.BackingBasePointer();
         const size_t backing_size = host_memory.BackingSize();
         if (!backing_base || backing_size < kPageSize) {

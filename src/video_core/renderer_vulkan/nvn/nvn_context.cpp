@@ -900,7 +900,7 @@ void Context::Impl::Dispatch(Command& command) {
             impl.mario_kart_world = c.title_id == Settings::MarioKartWorldProgramId;
             if (impl.mario_kart_world) {
                 LOG_INFO(Render_Vulkan,
-                         "[nvn] Mario Kart World: sparse CPU writes use physical-pool lookup; "
+                         "[nvn] Mario Kart World: "
                          "exact buffer lookup cache and lazy raw mirror invalidation active");
             }
             impl.mkw_coalesce_early_submit =
@@ -1016,9 +1016,16 @@ void Context::Impl::RetireCompleted() {
         return;
     }
     const u64 done = completed_seq.load(std::memory_order_acquire);
+    // Destruction commands often arrive by the thousand between two completions.
+    // Entries already checked against this fence cannot be ready yet. A new entry
+    // can have an older fence, so always check the appended suffix.
+    const size_t first = retired_checked_seq == done ? retired_checked_count : 0;
+    if (first == retired.size()) {
+        return;
+    }
     std::vector<Retired> release;
-    size_t kept = 0;
-    for (size_t i = 0; i < retired.size(); ++i) {
+    size_t kept = first;
+    for (size_t i = first; i < retired.size(); ++i) {
         if (retired[i].after_seq <= done) {
             release.push_back(std::move(retired[i]));
         } else {
@@ -1029,6 +1036,8 @@ void Context::Impl::RetireCompleted() {
         }
     }
     retired.resize(kept);
+    retired_checked_seq = done;
+    retired_checked_count = kept;
     for (Retired& entry : release) {
         entry.release();
     }

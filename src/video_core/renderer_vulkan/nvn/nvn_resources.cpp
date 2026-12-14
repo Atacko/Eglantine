@@ -1229,7 +1229,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
             });
             storage->sparse = std::move(sparse);
             if (sparse_virtual_pools.insert(d.pool_serial).second) {
-                mkw_sparse_users_dirty = true;
+                sparse_users_dirty = true;
             }
         } else if (layout.size >= (u64{4} << 20) && virtual_storages_logged++ < 24) {
             LOG_INFO(Render_Vulkan,

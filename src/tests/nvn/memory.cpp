@@ -71,6 +71,49 @@ constexpr u32 POOL_CPU_CACHED = 4;
 constexpr u32 POOL_VIRTUAL = 0x200;
 constexpr u32 POOL_CPU_NO_ACCESS = 1;
 
+TEST_CASE("NVN physical writes find every sparse alias and clip to the written bytes",
+          "[nvn][nvn-storage-pressure]") {
+    Nvn::SparseWriteRanges ranges;
+    struct Mapping {
+        u64 offset, size, address;
+    };
+    std::vector<Mapping> all;
+    const auto add = [&](u64 offset, u64 size, u64 address) {
+        all.push_back({offset, size, address});
+        ranges.Add(offset, size, address);
+    };
+    add(64, 192, 0);
+    add(128, 8, 800);
+    add(64, 4, 1024);
+    const auto compare = [&](u64 begin, u64 end) {
+        std::vector<std::pair<u64, u64>> expected, actual;
+        for (const auto& [offset, size, address] : all) {
+            const u64 low = (std::max)(offset, begin);
+            const u64 high = (std::min)(offset + size, end);
+            if (low < high) {
+                expected.emplace_back(address + low - offset, address + high - offset);
+            }
+        }
+        ranges.ForEachOverlap(begin, end, [&](u64 low, u64 high) {
+            actual.emplace_back(low, high);
+        });
+        std::ranges::sort(actual);
+        std::ranges::sort(expected);
+        REQUIRE(actual == expected);
+    };
+    compare(0, 64);
+    compare(135, 137);
+    compare(136, 257);
+    compare(256, 257);
+    compare(127, 127);
+    for (u64 i = 0; i < 512; ++i) {
+        add(((i * 73) % 512) * 8, i % 65, 2048 + i * 128);
+    }
+    for (u64 i = 0; i < 4200; i += 7) {
+        compare(i, i + (i % 200));
+    }
+}
+
 TEST_CASE("NVN storage overlap search preserves crossing spans and bounds sparse offsets",
           "[nvn][nvn-storage-pressure]") {
     using Index = Nvn::Context::Impl::PoolIndex;
@@ -111,6 +154,37 @@ TEST_CASE("NVN storage overlap search preserves crossing spans and bounds sparse
     CHECK(index.ScanFrom(PAGE) <= PAGE - 4);
     CHECK(index.ScanFrom(LIMIT) <= LIMIT - PAGE / 2);
     CHECK(index.lookback.size() <= Index::MAX_PAGES);
+}
+
+TEST_CASE("NVN image lookup excludes dormant layouts and keeps equal-offset aliases",
+          "[nvn][nvn-storage-pressure]") {
+    using Index = Nvn::Context::Impl::PoolIndex;
+    Index index;
+    std::vector<Nvn::Storage> layouts(2048);
+    for (size_t i = 0; i < layouts.size(); ++i) {
+        auto& s = layouts[i];
+        s.pool_offset = (i / 4) * 4096;
+        s.layout.size = 8192 + i;
+        index.Insert(s);
+        if (i % 8 < 2) {
+            index.AddImage(s);
+        }
+    }
+    REQUIRE(index.images.size() == 512);
+    for (size_t i = 0; i < layouts.size(); i += 8) {
+        index.RemoveImage(layouts[i]);
+    }
+    CHECK(index.spans.size() == layouts.size());
+    REQUIRE(index.images.size() == 256);
+    for (size_t i = 1; i < layouts.size(); i += 8) {
+        const auto& s = layouts[i];
+        const u64 offset = s.pool_offset + s.layout.size - 1;
+        const auto from = index.images.lower_bound(index.ScanFrom(offset));
+        const auto to = index.images.upper_bound(offset);
+        CHECK(std::any_of(from, to, [&](const auto& pair) { return pair.second == &s; }));
+        index.AddImage(layouts[i - 1]);
+    }
+    CHECK(index.images.size() == 512);
 }
 
 TEST_CASE("NVN storage trim separates allocator slack from hard device pressure",
@@ -1686,11 +1760,11 @@ TEST_CASE("nvn memory: a large sparse texture is bound and uploaded tile by tile
     CHECK(stats.uploads == 2);
     CHECK(stats.upload_bytes == 2 * TILE);
 
-    // An unrelated buffer flush need not search the sparse atlas mappings on MKW.
+    // An unrelated buffer flush need not search the sparse atlas mappings.
     u64 checks = stats.sparse_write_pool_checks;
     rig.context.NotifyCpuWrite(Rig::BUFFER_POOL_VA, TILE);
     Run(rig.context, rig.seq, {});
-    CHECK(rig.context.Stats().sparse_write_pool_checks == checks + (mario_kart_world ? 0 : 1));
+    CHECK(rig.context.Stats().sparse_write_pool_checks == checks);
 
     // Mapping the same bytes again changes nothing: nothing is uploaded.
     rig.context.MapVirtual(VIRTUAL_POOL, {{0, PHYSICAL_POOL, 0x10000, TILE}});
@@ -1735,7 +1809,7 @@ TEST_CASE("nvn memory: a large sparse texture is bound and uploaded tile by tile
     checks = rig.context.Stats().sparse_write_pool_checks;
     rig.context.NotifyCpuWrite(PHYSICAL_VA + 0x10000, TILE);
     Run(rig.context, rig.seq, {});
-    CHECK(rig.context.Stats().sparse_write_pool_checks == checks + (mario_kart_world ? 0 : 1));
+    CHECK(rig.context.Stats().sparse_write_pool_checks == checks);
 
     // Add a sparse texture after its pool is mapped and the lookup is already populated.
     constexpr u64 SECOND_VIRTUAL_POOL = 8;
@@ -1853,7 +1927,8 @@ TEST_CASE("MKW sparse row binds preserve distinct neighboring tiles", "[nvn][mkw
 TEST_CASE("NVN sparse residency hands pending binds and page ownership to the GPU",
           "[nvn][sparse][nvn-sparse-bind-async]") {
     auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan || !vulkan->device->CanUseUnbackedSparseImages()) {
+    if (!vulkan || !vulkan->device->IsSparseBindingSupported() ||
+        !vulkan->device->CanUseUnbackedSparseImages()) {
         SKIP("requires a sparse graphics queue");
     }
     auto& device = *vulkan->device;
@@ -1925,7 +2000,8 @@ TEST_CASE("NVN sparse residency hands pending binds and page ownership to the GP
 TEST_CASE("NVN sparse bind rejection publishes no timeline dependency",
           "[nvn][sparse][nvn-sparse-bind-async]") {
     auto vulkan = MakeHeadlessVulkan();
-    if (!vulkan || !vulkan->device->CanUseUnbackedSparseImages()) {
+    if (!vulkan || !vulkan->device->IsSparseBindingSupported() ||
+        !vulkan->device->CanUseUnbackedSparseImages()) {
         SKIP("requires a sparse graphics queue");
     }
     struct RejectSparseBind {
@@ -3073,6 +3149,40 @@ TEST_CASE("MKW buffer lookup cache follows pool replacement and virtual remaps",
     resolve(0x3fff0, 16, 2, 0xfff0);
 }
 
+TEST_CASE("NVN resource retirement checks new entries even with unchanged completion",
+          "[nvn][nvn-views]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    std::vector<u32> freed;
+    const auto defer = [&](u32 id, u64 seq) {
+        impl.retired.push_back({seq, [&, id] { freed.push_back(id); }});
+        impl.RetireCompleted();
+    };
+    impl.completed_seq = 4;
+    defer(1, 6);
+    defer(2, 5);
+    defer(3, 4);
+    defer(4, 8);
+    defer(5, 0);
+    CHECK(freed == std::vector<u32>{3, 5});
+    CHECK(impl.retired.size() == 3);
+    impl.completed_seq = 5;
+    impl.RetireCompleted();
+    CHECK(freed == std::vector<u32>{3, 5, 2});
+    defer(6, 4);
+    impl.completed_seq = 8;
+    impl.RetireCompleted();
+    CHECK(freed == std::vector<u32>{3, 5, 2, 6, 1, 4});
+    CHECK(impl.retired.empty());
+    defer(7, 8);
+    CHECK(freed.back() == 7);
+    CHECK(impl.retired.empty());
+}
+
 TEST_CASE("NVN storage trim drops exactly the destroyed pool's range", "[nvn][nvn-views]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -3206,6 +3316,20 @@ TEST_CASE("NVN image views share exact keys until the image or last texture reti
     CHECK_FALSE(primary.storage->views.expired());
     last_alias.reset();
     CHECK(primary.storage->views.expired());
+}
+
+TEST_CASE("NVN storage trim prioritizes cold images over recently restored targets",
+          "[nvn][nvn-storage-pressure]") {
+    constexpr Nvn::StorageTrimPlan ordinary{};
+    constexpr Nvn::StorageTrimPlan soft{.pressure = true};
+    constexpr Nvn::StorageTrimPlan hard{.hard = true, .pressure = true};
+    CHECK_FALSE(ordinary.DeferRebuiltTarget(300, ~u64{0}, 80));
+    CHECK(ordinary.DeferRebuiltTarget(300, 100, 80));
+    CHECK(soft.DeferRebuiltTarget(300, 100, 80));
+    CHECK_FALSE(hard.DeferRebuiltTarget(300, 100, 80));
+    CHECK_FALSE(ordinary.DeferRebuiltTarget(500, 100, 360));
+    CHECK_FALSE(ordinary.DeferRebuiltTarget(820, 100, 80));
+    CHECK_FALSE(soft.DeferRebuiltTarget(100, 300, 60));
 }
 
 TEST_CASE("NVN storage trim still demotes idle images during sustained allocation",
@@ -3421,6 +3545,64 @@ TEST_CASE("NVN storage trim recycles only idle compatible images and retires the
     CHECK(impl.image_recycle_bytes == 0);
 }
 
+TEST_CASE("NVN pool teardown reuses only completed unowned allocations",
+          "[nvn][nvn-storage-pressure][nvn-pool-reuse]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Impl = Nvn::Context::Impl;
+    Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {.background_backing = false});
+    impl.storage_cache_budget = 4_GiB;
+    impl.stats.presents.store(100);
+    impl.completed_seq.store(4);
+    const auto add = [&](u64 pool, u64 index) {
+        auto s = std::make_shared<Nvn::Storage>();
+        s->pool_serial = pool;
+        s->host.format = VK_FORMAT_R8G8B8A8_UNORM;
+        s->extent = {128, 128, 1};
+        s->usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+        s->vram_bytes = 128 * 128 * 4;
+        s->pool_offset = index * s->vram_bytes;
+        Impl::StorageKey key{};
+        key.pool_serial = pool;
+        key.offset = s->pool_offset;
+        key.size = s->vram_bytes;
+        impl.CacheStorage(key, s);
+        REQUIRE(impl.EnsureImage(*s));
+        return s;
+    };
+    const auto held = add(1, 0);
+    auto pending = add(1, 1);
+    pending->last_used_seq = 2;
+    pending->touched_seq = 5;
+    pending.reset();
+    auto finished = add(1, 2);
+    finished->last_used_seq = 4;
+    finished->contents_valid = true;
+    const auto old = *finished->image;
+    finished.reset();
+    impl.EvictPoolStorages(1);
+    CHECK(held->image);
+    REQUIRE(impl.recycled_images.size() == 1);
+    impl.TrimRecycledImages(Nvn::StorageTrimPlan::FULL_RECYCLE_BUDGET, 900);
+    auto fresh = add(2, 0);
+    REQUIRE(*fresh->image == old);
+    CHECK_FALSE(fresh->contents_valid);
+    CHECK(fresh->current_layout == VK_IMAGE_LAYOUT_UNDEFINED);
+    CHECK(impl.recycled_images.empty());
+    fresh.reset();
+    impl.trim_device_excess = 1;
+    impl.EvictPoolStorages(2);
+    CHECK(impl.recycled_images.empty());
+    impl.trim_device_excess = 0;
+    add(3, 0);
+    impl.EvictPoolStorages(3);
+    REQUIRE(impl.recycled_images.size() == 1);
+    impl.TrimRecycledImages(Nvn::StorageTrimPlan::FULL_RECYCLE_BUDGET, 3700);
+    CHECK(impl.recycled_images.empty());
+}
+
 TEST_CASE("NVN storage trim keeps the current scaled image through a native readback",
           "[nvn][nvn-storage-pressure][rescale]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -3613,6 +3795,7 @@ TEST_CASE("NVN storage trim revisits a scaled-only target when its texels are re
     REQUIRE(impl.resident_count == 1);
 
     SECTION("restoring the native does not evict borrowed overlap sources") {
+        CHECK(index.images.size() == 1);
         auto other = target(32, 3);
         other->origin = Nvn::StorageOrigin::Cpu;
         std::weak_ptr<Nvn::Storage> borrowed = other;
@@ -3623,8 +3806,10 @@ TEST_CASE("NVN storage trim revisits a scaled-only target when its texels are re
         REQUIRE(impl.EnsureImage(*old));
         REQUIRE_FALSE(borrowed.expired());
         CHECK(impl.resident_count == 2);
+        CHECK(index.images.size() == 2);
         impl.TrimStorageCache(true, 12);
         CHECK(borrowed.expired());
+        CHECK(index.images.size() == 1);
     }
     SECTION("a newer target covers all guest texels") {
         const auto partial = target(63, 1);
@@ -3653,9 +3838,11 @@ TEST_CASE("NVN storage trim revisits a scaled-only target when its texels are re
             CHECK(old->scale_state == Nvn::Rescale::State::Native);
             CHECK(impl.storage_cache_bytes == remaining);
             CHECK(impl.resident_count == 2);
+            CHECK(index.images.size() == 2);
             CHECK(impl.StorageNeedsCommands(*old, false, 13, true));
             REQUIRE(old->image);
             CHECK(impl.storage_cache_bytes == remaining + old->vram_bytes);
+            CHECK(index.images.size() == 3);
             CHECK(impl.resident_count == 3);
         }
         SECTION("the game released the last texture") {
@@ -3664,6 +3851,7 @@ TEST_CASE("NVN storage trim revisits a scaled-only target when its texels are re
             CHECK(impl.storage_cache.size() == 2);
             CHECK(impl.storage_cache_bytes == remaining);
             CHECK(impl.resident_count == 2);
+            CHECK(index.images.size() == 2);
             CHECK(index.spans.size() == 2);
         }
     }

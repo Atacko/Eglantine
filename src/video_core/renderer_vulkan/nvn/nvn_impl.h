@@ -57,6 +57,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
+#include "video_core/renderer_vulkan/nvn/nvn_sparse_writes.h"
 #include "video_core/renderer_vulkan/nvn/nvn_storage_pressure.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
@@ -402,6 +403,8 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 last_used_seq{0};
     /// Context::Impl::stats.presents at the last use (the trim's age clock).
     u64 last_used_present{0};
+    /// Last live demotion. Rebuilding soon afterwards marks a rotating working set.
+    u64 last_demoted_present{~u64{0}};
     u64 checked_seq{~u64{0}};
     /// PoolIndex::write_gen seen at the last overlap resolution.
     u64 pool_gen_seen{~u64{0}};
@@ -1412,11 +1415,15 @@ struct Context::Impl {
     mutable u64 mkw_resolve_hits{};
     mutable u64 mkw_resolve_misses{};
     std::vector<Retired> retired;
+    u64 retired_checked_seq{};
+    size_t retired_checked_count{};
     /// Stand-ins whose format change waits for the next submission (Storage::pending_standin).
     std::vector<std::weak_ptr<Storage>> pending_standins;
     /// Storages of one pool, for overlap resolution.
     struct PoolIndex {
         void Insert(Storage& storage);
+        void AddImage(Storage& storage);
+        void RemoveImage(Storage& storage);
 
         // Any overlapping storage either starts in/after this page or crosses its lower
         // boundary. Deletion can leave a conservative earlier start, never a dangling pointer.
@@ -1435,6 +1442,9 @@ struct Context::Impl {
         static constexpr u64 MAX_PAGES = 1 << 17;
         std::vector<u64> lookback;
         std::multimap<u64, Storage*> spans; ///< begin offset -> cached storage
+        // CPU writes and alias copies only need images with contents, including
+        // scaled targets with a discarded native image and sparse tile owners.
+        std::multimap<u64, Storage*> images;
         u64 max_size{};
         /// Bumped at every GPU write to a storage of the pool (see Storage::pool_gen_seen).
         u64 write_gen{};
@@ -1540,10 +1550,13 @@ struct Context::Impl {
     /// pools that hold one. Replay thread (the pool is shared with the threads releasing storages).
     std::shared_ptr<SparsePagePool> sparse_pages;
     std::set<u64> sparse_virtual_pools;
-    // MKW CPU flushes visit only virtual pools that map the physical pool being flushed.
-    std::unordered_map<u64, std::vector<u64>> mkw_sparse_physical_users;
-    bool mkw_sparse_users_dirty{true};
-    [[nodiscard]] std::span<const u64> MkwSparseVirtualUsers(u64 physical_serial);
+    struct SparseUser {
+        u64 serial;
+        SparseWriteRanges ranges;
+    };
+    std::unordered_map<u64, std::vector<SparseUser>> sparse_physical_users;
+    bool sparse_users_dirty{true};
+    [[nodiscard]] std::span<SparseUser> SparseVirtualUsers(u64 physical_serial);
     /// Sparse tiles compared with their guest bytes in the present `sparse_verify_tick`.
     u64 sparse_verify_tick{~u64{0}};
     u32 sparse_verify_count{0};
@@ -2152,6 +2165,7 @@ struct Context::Impl {
     void SwapStorageSlots(size_t a, size_t b);
     void AccountImage(Storage& storage);
     void UnaccountImage(Storage& storage);
+    void DropResident(Storage& storage);
     void UncacheStorage(Storage& storage);
     void TrimStorageCache(bool at_present = false, u64 retire_seq = 0);
     /// Apply one measured pressure snapshot on the replay thread.

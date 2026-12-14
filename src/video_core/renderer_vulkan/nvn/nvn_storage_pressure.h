@@ -46,6 +46,14 @@ struct StorageTrimPlan {
     static constexpr u64 PRESSURE_IDLE = 60;
     static constexpr u64 BUDGET_IDLE = 180;
 
+    // A live target that returned soon after eviction competes with one-use assets.
+    // Give it a second pass behind cold images. Still reclaim it when those do not
+    // suffice, and never change the eviction order during hard device pressure.
+    [[nodiscard]] constexpr bool DeferRebuiltTarget(u64 now, u64 demoted, u64 idle) const {
+        return !hard && demoted <= now && now - demoted < BUDGET_IDLE * 4 &&
+               idle < BUDGET_IDLE * 2;
+    }
+
     // Return the cache size below which an image should be kept. A spill does not release
     // device memory, and restoring a stand-in requires both decoding and re-encoding.
     [[nodiscard]] constexpr u64 GuestImageTarget(u64 idle, bool device_local, bool standin) const {
