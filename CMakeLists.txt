@@ -484,6 +484,10 @@ endif()
 
 if (OpenSSL_ADDED)
     add_compile_definitions(YUZU_BUNDLED_OPENSSL)
+elseif (APPLE)
+    get_target_property(openssl_headers OpenSSL::SSL INTERFACE_INCLUDE_DIRECTORIES)
+    set_target_properties(OpenSSL::SSL OpenSSL::Crypto PROPERTIES SYSTEM FALSE)
+    include_directories(BEFORE "${openssl_headers}")
 endif()
 
 message(STATUS "Fetching needed dependencies with CPM")
