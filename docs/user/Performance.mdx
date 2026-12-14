@@ -27,7 +27,8 @@ Enabling ScarletNX at build time preserves the platform?s default CPU backend. S
 When a game starts using NVN HLE, ScarletNX shares compiled entry points across emulated CPU cores.
 The lookup table covers up to 128 MiB of guest code and uses up to 256 MiB of host memory.
 If that range is too large or the allocation fails, ScarletNX continues using per-module lookup.
-The on-disk cache format stays the same.
+ScarletNX links direct calls within the same compilation batch and checks for invalidated code.
+Linked batches use a different cache key, so some code may compile again after the update.
 
 ## First-run stutter and caches
 

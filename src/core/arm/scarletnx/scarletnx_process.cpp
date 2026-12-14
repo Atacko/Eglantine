@@ -547,7 +547,10 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
     const char* unit_cache = std::getenv("EDEN_SCARLETNX_UNIT_CACHE");
     snx_recompiler_set_unit_cache(m_recompiler, unit_cache && std::string_view{unit_cache} == "1");
     snx_recompiler_set_jobs(m_recompiler, 2);
+    // Fixed targets in one snapshot can link through Sail's stale checks. Indirect
+    // calls, including guest function pointers, still consult the dispatch table.
     snx_recompiler_set_hook_direct_calls(m_recompiler, 1);
+    snx_recompiler_set_local_links(m_recompiler, 1);
     if (process.IsSwitch2()) {
         snx_recompiler_set_a64_target(m_recompiler, SNX_RECOMPILER_A64_MAX);
     }
@@ -676,12 +679,37 @@ void ScarletNxSharedDispatch::Bind(CPU& cpu) const {
     cpu.code_hi = m_end;
 }
 
+void ScarletNxSharedDispatch::PublishModule(const snx_recompiled* module) {
+    if (!m_slots) {
+        return;
+    }
+    size_t count{};
+    const auto* entries = snx_recompiled_entries(module, &count);
+    for (size_t i = 0; i < count; ++i) {
+        const u64 pc = entries[i];
+        if (Contains(pc) &&
+            !std::atomic_ref{m_slots[(pc - m_begin) / 4]}.load(std::memory_order_relaxed)) {
+            Publish(pc, snx_recompiled_function(module, pc));
+        }
+    }
+}
+
 const ScarletNxSharedDispatch* ScarletNxProcess::EnableNvnDispatch() {
     const auto& bridge = NvnHle::Bridge::Instance();
     const u64 begin = GetInteger(m_process.GetEntryPoint());
     const u64 end = bridge.RegionBase() + NvnHle::Thunk::CodeBytes;
     std::scoped_lock lk{m_mutex};
-    return m_nvn_dispatch.Initialize(begin, end) ? &m_nvn_dispatch : nullptr;
+    if (!m_nvn_dispatch.Initialized()) {
+        if (!m_nvn_dispatch.Initialize(begin, end)) {
+            return nullptr;
+        }
+        for (const auto& [_, modules] : m_windows) {
+            for (const auto& module : modules) {
+                m_nvn_dispatch.PublishModule(module.mod);
+            }
+        }
+    }
+    return &m_nvn_dispatch;
 }
 
 ScarletNxProcess::Function ScarletNxProcess::FindFunction(u64 pc, u64* generation) {
@@ -780,6 +808,7 @@ void ScarletNxProcess::Resolve(u64 pc) {
             if (module && snx_recompiled_function(module, pc)) {
                 auto& mod = m_windows[CodeWindow(pc)].emplace_back(Module{*range, 0, 0, module});
                 snx_recompiled_range(module, &mod.lo, &mod.hi);
+                m_nvn_dispatch.PublishModule(module);
                 sample.Record(Profile::Publish);
                 sample.outcome = Profile::Published;
                 return;
@@ -816,6 +845,11 @@ void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
             m_retired_modules.push_back(mod.mod);
             return true;
         });
+        if (cleared && m_nvn_dispatch.Initialized()) {
+            for (const auto& module : modules) {
+                m_nvn_dispatch.PublishModule(module.mod);
+            }
+        }
     }
     std::erase_if(m_failed_entries, [&](u64 pc) { return pc >= addr && pc - addr < size; });
     m_code_generation.fetch_add(1, std::memory_order_release);

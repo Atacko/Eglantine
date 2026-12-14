@@ -36,7 +36,8 @@ set(snx_patches
     sail-fastmem.patch
     sail-loader.patch
     sail-prune-helpers.patch
-    sail-unit-cache.patch)
+    sail-unit-cache.patch
+    sail-local-links.patch)
 if (ARCHITECTURE_arm64)
     list(APPEND snx_patches sail-arm64.patch)
 endif()

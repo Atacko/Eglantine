@@ -42,6 +42,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/cpu_features.h"
 #include "common/scope_exit.h"
@@ -747,6 +748,7 @@ TEST_CASE("ScarletNX shares NVN entries across modules and drops invalidated win
     REQUIRE(compiler);
     snx_recompiler_set_jobs(compiler.get(), 1);
     snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    snx_recompiler_set_local_links(compiler.get(), 1);
     const auto compile = [&](u64 pc, std::span<const u32> words) {
         const snx_code_range range{pc, words.data(), words.size_bytes()};
         Module module{
@@ -792,6 +794,89 @@ TEST_CASE("ScarletNX shares NVN entries across modules and drops invalidated win
     CHECK(cpu.x[0] == 1);
     table.ClearWindow(0, callee);
     CHECK(snx_lookup(&cpu, entry) == rt.miss);
+}
+
+TEST_CASE("ScarletNX links direct calls within a batch and retires a changed callee",
+          "[scarletnx][local-links]") {
+    constexpr u64 entry = 0x104000;
+    constexpr u64 callee = entry + 20;
+    constexpr u64 return_pc = 0x1240000;
+    constexpr std::array<u32, 7> code{
+        0xaa1e03e9, // mov x9, x30
+        0x94000004, // bl callee
+        0x91000400, // add x0, x0, #1
+        0xaa0903fe, // mov x30, x9
+        0xd65f03c0, // ret
+        0x91000800, // add x0, x0, #2
+        0xd65f03c0, // ret
+    };
+    const snx_code_range range{entry, code.data(), sizeof(code)};
+    std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
+        snx_recompiler_new(SNX_RECOMPILER_FLAG_NATIVE), &snx_recompiler_free};
+    REQUIRE(compiler);
+    snx_recompiler_set_jobs(compiler.get(), 1);
+    snx_recompiler_set_hook_direct_calls(compiler.get(), 1);
+    const bool linked = GENERATE(false, true);
+    snx_recompiler_set_local_links(compiler.get(), linked);
+    using Module = std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)>;
+    const auto compile = [&] {
+        Module module{
+            snx_recompile_from(compiler.get(), &range, 1, &entry, 1, code.size(), nullptr, nullptr),
+            &snx_recompiled_free};
+        INFO(snx_recompiler_error(compiler.get()));
+        REQUIRE(module);
+        return module;
+    };
+    const auto module = compile();
+    const auto caller = snx_recompiled_function(module.get(), entry);
+    REQUIRE(caller);
+    REQUIRE(snx_recompiled_function(module.get(), callee));
+
+    RtAPI rt{};
+    snx_runtime_defaults(&rt);
+    rt.miss = +[](CPU* cpu, u64) {
+        ++cpu->x[1];
+        cpu->pc = cpu->x[30];
+    };
+    CPU cpu{};
+    cpu.rt = &rt;
+    cpu.x[30] = return_pc;
+    // No table. Only a direct link can reach the second function.
+    caller(&cpu, entry);
+    CHECK(cpu.pc == return_pc);
+    CHECK(cpu.x[0] == (linked ? 3 : 1));
+    CHECK(cpu.x[1] == (linked ? 0 : 1));
+
+    Core::ScarletNxSharedDispatch table;
+    REQUIRE(table.Initialize(entry, entry + 0x1000));
+    table.Bind(cpu);
+    table.PublishModule(module.get());
+    REQUIRE(snx_lookup(&cpu, entry) == caller);
+    REQUIRE(snx_lookup(&cpu, callee) == snx_recompiled_function(module.get(), callee));
+    const auto other = compile();
+    table.PublishModule(other.get());
+    CHECK(snx_lookup(&cpu, entry) == caller);
+    cpu.x[0] = 0;
+    caller(&cpu, entry);
+    CHECK(cpu.x[0] == 3);
+
+    REQUIRE(snx_recompiled_invalidate(module.get(), callee, sizeof(u32), nullptr, nullptr) == 1);
+    table.ClearWindow(entry, entry + 0x1000);
+    table.PublishModule(module.get());
+    REQUIRE(snx_lookup(&cpu, callee) == rt.miss);
+    REQUIRE(snx_lookup(&cpu, entry) == caller);
+    cpu.x[0] = 7;
+    caller(&cpu, entry);
+    if (linked) {
+        // The guard exits to the outer dispatch loop with the exact continuation PC.
+        CHECK(cpu.pc == callee);
+        CHECK(cpu.x[0] == 7);
+    } else {
+        CHECK(cpu.pc == return_pc);
+        CHECK(cpu.x[0] == 8);
+    }
+    table.PublishModule(other.get());
+    CHECK(snx_lookup(&cpu, callee) == snx_recompiled_function(other.get(), callee));
 }
 
 TEST_CASE("ScarletNX requires fastmem without reactive flushing", "[scarletnx][cpu-backend]") {

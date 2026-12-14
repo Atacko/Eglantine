@@ -104,11 +104,18 @@ public:
         return true;
     }
 
+    [[nodiscard]] bool Initialized() const {
+        return m_slots != nullptr;
+    }
+
     [[nodiscard]] bool Contains(u64 pc) const {
         return pc - m_begin < m_end - m_begin && (pc & 3) == 0;
     }
 
     void Bind(CPU& cpu) const;
+
+    /// Seed every valid leader in one pass, keeping the earliest module on overlap.
+    void PublishModule(const snx_recompiled* module);
 
     // Only the process writes slots, serialized with code invalidation. Generated code reads
     // the function pointers atomically using the same ABI as a recompiler-owned table.
