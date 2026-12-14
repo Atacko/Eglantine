@@ -817,6 +817,33 @@ struct AmpereBranchTableInfo {
     return std::nullopt;
 }
 
+/// Whether every path to the instructions after `first`, up to the BRX at `last`, runs `first`: no
+/// branch or call from elsewhere lands between them. Another BRX could land anywhere, so it fails
+/// the check. BSYNC falls through, as the translator converges regions.
+[[nodiscard]] bool OnlyEnteredThrough(std::span<const Instruction> code, u32 first,
+                                      u32 last) noexcept {
+    for (u32 i = 0; i < code.size(); ++i) {
+        const Instruction& insn = code[i];
+        if ((i > first && i <= last) || insn.Bits(12, 4) == 15U) {
+            continue;
+        }
+        const u32 op = insn.Bits(0, 12);
+        if (op == 0x949 || op == 0x958) {
+            return false;
+        }
+        const bool is_branch = op == 0x947 && insn.Bits(32, 2) != 2U; // BRA.DIV is a no-op
+        if (!is_branch && op != 0x944) {
+            continue;
+        }
+        const u64 raw = (insn.words[1] & ~3U) | (u64{insn.words[2] & 0x3ffff} << 32);
+        const s64 target = s64{i} + 1 + SignExtend50(raw) / 16;
+        if (target > s64{first} && target <= s64{last}) {
+            return false;
+        }
+    }
+    return true;
+}
+
 [[nodiscard]] std::optional<AmpereBranchTableInfo> TrackAmpereIndirectBranchTable(
     std::span<const Instruction> code, u32 brx_index) noexcept {
     const Instruction& brx = code[brx_index];
@@ -827,9 +854,15 @@ struct AmpereBranchTableInfo {
     if (!is_uniform) {
         std::optional<u32> ldc_idx;
         u32 ldc_reg = 255;
+        bool crossed_branch = false;
         for (u32 i = brx_index; i-- > 0;) {
             const Instruction& insn = code[i];
             if (StopsJumpTableScan(insn)) {
+                // Xenoblade Chronicles 3's geometry shaders load the target before an if/else.
+                if (const u32 op = insn.Bits(0, 12); op == 0x947 || op == 0x941) {
+                    crossed_branch = true;
+                    continue;
+                }
                 break;
             }
             if (!InstructionWritesGpr(insn, src)) {
@@ -849,7 +882,8 @@ struct AmpereBranchTableInfo {
             }
             break;
         }
-        if (!ldc_idx || ldc_reg >= 255) {
+        if (!ldc_idx || ldc_reg >= 255 ||
+            (crossed_branch && !OnlyEnteredThrough(code, *ldc_idx, brx_index))) {
             return std::nullopt;
         }
         const Instruction& ldc = code[*ldc_idx];
@@ -1846,8 +1880,12 @@ struct AmpereBranchTableInfo {
         const u32 channels = insn.Bits(72, 4);
         const u32 dimension = insn.Bits(61, 3);
         const u32 dest = insn.Bits(16, 8);
+        // Bits 77-80 are the memory order: 0 constant, 4 weak, 5/7/10 strong CTA/GPU/system.
+        const u32 order = insn.Bits(77, 4);
+        const bool known_order =
+            order == 0U || order == 4U || order == 5U || order == 7U || order == 10U;
         // The eviction hint does not affect the formatted load result.
-        if ((insn.words[2] & ~0x00100f00U) != 0x000e0000U || channels == 0U ||
+        if ((insn.words[2] & ~0x0011ef00U) != 0x000e0000U || !known_order || channels == 0U ||
             dimension == 2U || dimension > 5U || binding >= 18U ||
             offset > 0x1fffU || insn.Bits(59, 2) || dest == 255U ||
             coordinate > (dimension >= 4U ? 252U : dimension <= 1U ? 254U : 253U)) {

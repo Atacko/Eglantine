@@ -13,6 +13,7 @@
 #include <list>
 #include <map>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -34,6 +35,7 @@
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/string_util.h"
 #include "common/swap.h"
 #include "core/file_sys/vfs/vfs_offset.h"
 #include "core/file_sys/common_funcs.h"
@@ -684,6 +686,7 @@ bool NupContainer::Parse() {
         return false;
     }
 
+    ResolveSiblingRomFS();
     for (auto& package : packages) {
         if (!ParseMeta(package)) {
             status = Loader::ResultStatus::ErrorNUPBadFormat;
@@ -742,6 +745,33 @@ bool NupContainer::ValidateDirTree() const {
         }
     }
     return true;
+}
+
+void NupContainer::ResolveSiblingRomFS() {
+    // Some packers record program/<index>/exefs of a Switch 2 Edition but not the romfs next to it.
+    const auto child_dirs = [this](u32 index) {
+        return std::span{children}.subspan(dirs[index].first_child, dirs[index].child_count) |
+               std::views::filter([this](u32 child) { return child < dirs.size(); });
+    };
+    for (auto& package : packages) {
+        if (package.kind == PackageKind::Addon || package.exefs_dir == NoDir ||
+            package.romfs_dir != NoDir) {
+            continue;
+        }
+        for (u32 parent = 0; parent < dirs.size(); ++parent) {
+            auto siblings = child_dirs(parent);
+            if (std::ranges::find(siblings, package.exefs_dir) == siblings.end()) {
+                continue;
+            }
+            const auto romfs = std::ranges::find_if(siblings, [this](u32 child) {
+                return Common::ToLower(dirs[child].name) == "romfs";
+            });
+            if (romfs != siblings.end()) {
+                package.romfs_dir = *romfs;
+            }
+            break;
+        }
+    }
 }
 
 bool NupContainer::ParseMeta(PackageInfo& package) {

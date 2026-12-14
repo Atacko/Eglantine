@@ -241,6 +241,8 @@ private:
     bool Parse();
     bool ParseMeta(PackageInfo& package);
     bool ValidateDirTree() const;
+    /// Gives a program package without a RomFS record the romfs folder beside its ExeFS.
+    void ResolveSiblingRomFS();
     /// Package index of the newest usable add-on for each matching DLC title.
     [[nodiscard]] std::map<u64, std::size_t> SelectAddonPackages(u64 program_id,
                                                                 u64 alternate_id) const;

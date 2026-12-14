@@ -1473,15 +1473,21 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
             // coordinate register: 17 of OoT's compute programs stopped here (1D_BUFFER and
             // 1D_ARRAY, 1 and 2, stay refused).
             const u32 dimension = insn.Bits(61, 3);
-            if ((insn.words[2] & ~0xf00U) != 0x001e0000 || channels == 0 || (dimension != 0 && dimension < 3) ||
+            // Bits 77-80 are the memory order: 0 constant, 4 weak, 5/7/10 strong CTA/GPU/system.
+            const u32 order = insn.Bits(77, 4);
+            const bool strong = order == 5 || order == 7 || order == 10;
+            if ((insn.words[2] & ~0x1ef00U) != 0x001e0000 || (order != 0 && order != 4 && !strong) ||
+                channels == 0 || (dimension != 0 && dimension < 3) ||
                 dimension > 5 || binding >= 18 || offset > 0x1fff || insn.Bits(59, 2) || dest == 255 ||
                 coordinate > (dimension >= 4 ? 252U : dimension == 0 ? 254U : 253U))
                 return fail(index, "native formatted surface load mode");
             if (result.required_texture_buffer != ~0U && result.required_texture_buffer != binding)
                 return fail(index, "native surface descriptor buffer conflict");
             result.required_texture_buffer = binding;
+            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8)); // MEMBAR.GL
             emit(base(0xeb00000000000000ULL) | (u64{coordinate} << 8) |
                 (u64{channels} << 20) | (u64{dimension} << 33) | (u64{offset} << 36) | (u64{1} << 51));
+            if (strong) emit(0xef98000000000000ULL | predicate | (u64{1} << 8));
             break;
         }
         case 0xb9b: { // SUST.P.2D/3D.IGN, direct descriptor, channel mask at 72-75.

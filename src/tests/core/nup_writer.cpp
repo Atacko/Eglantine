@@ -1240,6 +1240,39 @@ TEST_CASE("NUP packs a dump with program/<index> folders", "[nup]") {
             "addon v2");
 }
 
+TEST_CASE("NUP mounts the romfs beside a program folder's ExeFS", "[nup]") {
+    // Xenoblade Chronicles 3 - Switch 2 Edition dumps: the record names program/1/exefs only.
+    constexpr u64 Edition = 0x0400ABCD00010001ULL;
+    TempDir t;
+    const auto root = t.path / "Game";
+    const auto program = root / "updates/786432/program/1";
+    Put(program / "exefs/main", "edition main");
+    Put(program / "exefs/main.npdm", Npdm(Edition));
+    Put(program / "romfs/dlcver.bin", "version");
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    auto nup = ReadAll(archive);
+    const u64 toc = Le(nup, 0x08, 8);
+    REQUIRE(Le(nup, toc + 0x04, 4) == 1);
+    SetLe(nup, toc + 0x30 + 0x10, 0xFFFFFFFF, 4);
+    const auto hash = Sha256(std::string_view{nup}.substr(toc, Le(nup, 0x10, 8)));
+    std::copy(hash.begin(), hash.end(), nup.begin() + 0x18);
+    const auto file = std::make_shared<FileSys::VectorVfsFile>(
+        std::vector<u8>(nup.begin(), nup.end()), "Game.nup");
+
+    NupContainer container{file};
+    REQUIRE(container.GetStatus() == Loader::ResultStatus::Success);
+    const auto romfs = container.GetProgramRomFSDir(Edition);
+    REQUIRE(romfs != nullptr);
+    REQUIRE(Read(romfs->GetFile("dlcver.bin")) == "version");
+
+    Loader::AppLoader_NUP loader{file};
+    FileSys::VirtualFile image;
+    REQUIRE(loader.ReadRomFS(image) == Loader::ResultStatus::Success);
+    REQUIRE(Read(FileSys::ExtractRomFS(image)->GetFile("dlcver.bin")) == "version");
+}
+
 TEST_CASE("NUP serves legacy edition DLC under the native data ID", "[nup]") {
     constexpr u64 Edition = 0x040015100B514001ULL;
     constexpr u64 LegacyBase = 0x010015100B514000ULL;

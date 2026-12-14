@@ -76,6 +76,8 @@ Extraction checks every file against the SHA-256 recorded in the archive. If a f
 
 A dump that uses `program/<index>/` folders packs with the same commands: the programs are grouped by NPDM program ID, the Switch 2 program gets the launch flag and names the application, and add-ons pack only their newest tree. This needs a build newer than `daily-20261130`.
 
+If a package in a NUP records its `exefs/` folder but no RomFS, Eglantine uses the `romfs/` folder next to that `exefs/`, as in `program/<index>/`. Such archives open directly and don't need to be packed again.
+
 When a Switch 2 Edition requests an add-on from the same application's Switch 1 or Switch 2 title ID, Eglantine can use the matching bundled RomFS from either ID. If both packages are present, it serves the exact ID requested. Existing NUP archives containing the add-on can be opened directly.
 
 NUP metadata is application-facing information, not game content: name, icon, display version and publisher. Metadata is written from the dump when packing and can be edited separately. It does not replace or change the title IDs or the underlying game packages. The name, icon and publisher stay on the base package, so they still appear in the game list when the base has no executable and the game boots from the bundled update.
