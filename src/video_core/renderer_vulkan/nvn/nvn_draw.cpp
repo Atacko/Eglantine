@@ -134,6 +134,28 @@ void DrawContext::BeginSubmission(DrawHost& host_, const VC::Submission& submiss
     last_framebuffer.handle = VK_NULL_HANDLE;
     pass_key_valid = false;
     resources.RefreshSamplerSetting();
+
+    // Start work on a new program before replay reaches the pass that uses it. The
+    // regular lookahead handles later state variants. Nothing to scan on a warm frame.
+    auto& fresh = resources.unsubmitted_programs;
+    if (!fresh.empty()) {
+        const auto& retained = submission_.retained_serials;
+        const auto count = std::count_if(retained.begin(), retained.end(),
+                                         [&](u64 serial) { return fresh.contains(serial); });
+        if (count != 0) {
+            if (resources.Cache().CanPrefetch()) {
+                try {
+                    PrefetchUpcomingGraphics(last_mode, 0, 0, static_cast<size_t>(count));
+                } catch (const std::exception& error) {
+                    LOG_WARNING(Render_Vulkan, "[nvn] program lookahead: {}", error.what());
+                }
+            }
+            // The scan is bounded. Don't retry the same submission if it hit its limit.
+            for (u64 serial : retained) {
+                fresh.erase(serial);
+            }
+        }
+    }
 }
 
 void DrawContext::EndSubmission() {
@@ -2248,27 +2270,6 @@ void DrawContext::ClearDepthStencil(const VC::ClearDepthStencilPayload& p) {
 // Pipeline and dynamic state
 // ---------------------------------------------------------------------------------------------
 
-namespace {
-
-class DrawOracle final : public TextureOracle, public InputsProvider {
-public:
-    explicit DrawOracle(const DrawContext& context_) : context{context_} {}
-    [[nodiscard]] TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
-        return context.QueryTexture(stage, record);
-    }
-    [[nodiscard]] std::string DescribeInputs(const PipelineBase* pipeline) const override {
-        return context.DescribeInputs(pipeline, false);
-    }
-    [[nodiscard]] std::unique_ptr<TextureOracle> Freeze(u32 stage_mask) const override {
-        return context.FreezeOracle(stage_mask);
-    }
-
-private:
-    const DrawContext& context;
-};
-
-} // namespace
-
 RenderPassKey DrawContext::MakePassKey() const {
     if (pass_key_valid) {
         return cached_pass_key;
@@ -2377,7 +2378,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     if (!lookahead && shader_generation != generation) {
         ResetPipelineCache(generation);
     }
-    const DrawOracle oracle{*this};
+    const DrawOracle oracle{*this, {}, lookahead ? TextureSource::BindingsOnly : TextureSource::Live};
     const u64 sub_seq = submission != nullptr ? submission->seq : ~u64{0};
     const u64 tex_epoch = impl.texture_change_epoch;
     const auto queries_ok = [&](const GraphicsPipeline& candidate,
@@ -2386,7 +2387,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         if (QueriesValidFor(candidate, cached_gen, cached_sub_seq, cached_tex_epoch)) {
             return true;
         }
-        if (!candidate.QueriesMatch(oracle)) {
+        if (!MatchesTextures(candidate, oracle)) {
             return false;
         }
         if (!lookahead) {
@@ -2591,14 +2592,16 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
 }
 
 void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
-                                           u64 skip_compute_hash) {
-    auto records = host->HostRecordsAhead();
-    if (records.empty() || VideoCommon::ShaderLog::Enabled()) {
+                                           u64 skip_compute_hash, size_t new_programs) {
+    const bool first_bind = new_programs != 0;
+    auto records = first_bind ? std::span<const u64>{} : host->HostRecordsAhead();
+    auto following = first_bind ? std::span{submission->lists} : host->HostFollowingLists();
+    if ((records.empty() && following.empty()) || VideoCommon::ShaderLog::Enabled()) {
         return;
     }
 
-    // Reuse the same state decoding as replay. Only the binding and fixed-state commands below
-    // may run in the scan; every other command is a boundary.
+    // Only decode fixed state and submitted handle tables. A binding-only oracle
+    // cannot read guest memory, so even a wait or buffer write can be passed safely.
     const auto saved_fixed = fixed;
     const auto saved_stages = stages;
     const auto saved_handles = handle_gen;
@@ -2614,15 +2617,30 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         vertex_layout_dirty = saved_layout_dirty;
     };
 
-    constexpr size_t MAX_COMMANDS = 512;
-    constexpr size_t MAX_DRAWS = 24;
+    // The first-bind scan only asks the cache about draws using new programs,
+    // so it can cover longer sequences without rechecking every warm draw.
+    const size_t max_commands = first_bind ? 8192 : 1024;
+    constexpr size_t MAX_DRAWS = 48;
     size_t draws = 0;
+    u32 fresh_stages = 0;
+    constexpr u32 COMPUTE_BIT = 1u << STAGE_COMPUTE;
+    bool targets_known = true;
     u32 previous_mode = current_mode;
     bool changed = false;
     PipelineLookahead lookahead{current_key, MakePassKey()};
-    auto following = host->HostFollowingLists();
     using VC::Op;
-    for (size_t i = 0; i < MAX_COMMANDS && draws < MAX_DRAWS && !records.empty(); ++i) {
+    for (size_t i = 0; i < max_commands && draws < MAX_DRAWS; ++i) {
+        if (first_bind && new_programs == 0 && fresh_stages == 0) {
+            return;
+        }
+        if (records.empty()) {
+            if (following.empty()) {
+                return;
+            }
+            records = following.front();
+            following = following.subspan(1);
+            continue;
+        }
         const auto* header = reinterpret_cast<const VC::RecordHeader*>(records.data());
         const size_t words = header->size / sizeof(u64);
         if (header->size < sizeof(*header) || header->size % sizeof(u64) != 0 ||
@@ -2634,26 +2652,37 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         u32 mode{};
         switch (static_cast<Op>(header->op)) {
         case Op::End:
-            if (following.empty()) {
-                return;
-            }
-            records = following.front();
-            following = following.subspan(1);
+            records = {};
             continue;
         case Op::SetRenderTargets: {
             const auto targets = LookaheadPassKey(header);
-            if (!targets) {
-                return;
+            targets_known = targets.has_value();
+            if (!targets_known) {
+                continue;
             }
             changed |= lookahead.targets != *targets;
             lookahead.targets = *targets;
             continue;
         }
-        case Op::BindProgram:
+        case Op::BindProgram: {
+            if (bytes < sizeof(VC::BindProgramPayload)) {
+                return;
+            }
+            const auto& p = *VC::RecordPayload<VC::BindProgramPayload>(header);
+            if (first_bind) {
+                fresh_stages &= ~p.stages;
+                if (new_programs != 0 && resources.unsubmitted_programs.erase(p.program_serial)) {
+                    --new_programs;
+                    fresh_stages |= p.stages;
+                }
+            }
+            SetProgram(p);
+            changed = true;
+            continue;
+        }
         case Op::BindState:
         case Op::BindVertexAttribs:
         case Op::BindVertexStreams:
-        case Op::BindUniformBuffers:
         case Op::BindTextures:
         case Op::BindSeparateTextures:
         case Op::BindSeparateSamplers:
@@ -2668,6 +2697,24 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             Handle(header);
             changed = true;
             continue;
+        case Op::SetTexturePool:
+        case Op::SetSamplerPool:
+        case Op::BindUniformBuffers:
+        case Op::UpdateUniformBuffer:
+        case Op::WaitSync:
+        case Op::WaitEvent:
+        case Op::SignalEvent:
+        case Op::ClearBuffer:
+        case Op::CopyBufferToBuffer:
+        case Op::CopyTextureToBuffer:
+        case Op::ReportValue:
+        case Op::ReportCounter:
+        case Op::DrawTexture:
+        case Op::SetViewportSwizzles:
+        case Op::BindTransformFeedbackBuffer:
+        case Op::TransformFeedbackState:
+        case Op::DrawTransformFeedback:
+        case Op::EvaluateDlss:
         case Op::SetViewports:
         case Op::SetScissors:
         case Op::SetDepthRanges:
@@ -2681,6 +2728,11 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         case Op::ClearColor:
         case Op::ClearDepthStencil:
         case Op::Barrier:
+        case Op::ClearTexture:
+        case Op::CopyBufferToTexture:
+        case Op::CopyTextureToTexture:
+        case Op::ResetCounter:
+        case Op::FenceSync:
         case Op::SetRenderCondition:
             continue;
         case Op::Draw:
@@ -2705,16 +2757,30 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             if (bytes < sizeof(VC::DispatchPayload)) {
                 return;
             }
+            if (first_bind && !(fresh_stages & COMPUTE_BIT)) {
+                continue;
+            }
+            fresh_stages &= ~COMPUTE_BIT;
             PrefetchBoundCompute(skip_compute_hash);
+            if (!resources.Cache().CanPrefetch()) {
+                return;
+            }
             ++draws;
             continue;
         default:
             return;
         }
+        if (!targets_known || (first_bind && !(fresh_stages & ~COMPUTE_BIT))) {
+            continue;
+        }
+        fresh_stages &= COMPUTE_BIT;
         ++draws;
         if ((changed || mode != previous_mode) && mode != 14) {
             bool unused = false;
             (void)ResolvePipeline(mode, 0, unused, &lookahead);
+            if (!resources.Cache().CanPrefetch()) {
+                return;
+            }
             changed = false;
             previous_mode = mode;
         }

@@ -416,6 +416,10 @@ public:
         return counters;
     }
 
+    /// A command preview can see the submitted handles, but must never inspect a guest buffer
+    /// that an earlier command or another queue may still be writing.
+    enum class TextureSource { Live, BindingsOnly };
+
     /// What the replay binds behind a shader handle word right now (the pipeline cache oracle).
     /// `compute` (compute stage only) classifies handle words of the driver bank by the program's
     /// control-derived tables.
@@ -433,7 +437,7 @@ public:
     /// them are): it answers like QueryTexture does now, from any thread, after the replay state
     /// moved on. Used by the pipeline cache for asynchronous compiles.
     [[nodiscard]] std::unique_ptr<TextureOracle> FreezeOracle(
-        u32 stage_mask, const VC::ComputeHandleTables* compute = nullptr) const;
+        u32 stage_mask, const VC::ComputeHandleTables* compute, TextureSource source) const;
 
     /// Host buffer space for this submission (host visible; uniform/storage/index/vertex/transfer
     /// source). Valid until the submission completes.
@@ -828,7 +832,8 @@ private:
     std::shared_ptr<GraphicsPipeline> ResolvePipeline(u32 mode, u32 element_count,
                                                       bool& awaiting_async,
                                                       const PipelineLookahead* lookahead = nullptr);
-    void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key, u64 skip_compute_hash = 0);
+    void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key, u64 skip_compute_hash = 0,
+                                  size_t new_programs = 0);
     void ApplyDynamicState(const GraphicsPipeline& pipeline);
 
     // ---- descriptors (nvn_draw_descriptors.cpp) ----
@@ -1293,6 +1298,8 @@ private:
         u64 tex_epoch{~u64{0}};
         std::array<u64, BIND_STAGES> handle_gen{};
     } query_cache;
+    [[nodiscard]] bool MatchesTextures(const GraphicsPipeline& candidate,
+                                       const TextureOracle& oracle) const;
     [[nodiscard]] bool QueriesValidFor(const GraphicsPipeline& candidate,
                                        const std::array<u64, BIND_STAGES>& cached_gen,
                                        u64 cached_sub_seq, u64 cached_tex_epoch) const noexcept;
@@ -1635,6 +1642,35 @@ private:
         }
         return CostSplit::VertexCount(cs_draw_mode, count);
     }
+};
+
+/// Graphics and compute use the same binding snapshot. Compute also supplies its driver
+/// bank layout, which is owned here until the request has been frozen or compiled.
+class DrawOracle final : public TextureOracle, public InputsProvider {
+public:
+    using Source = DrawContext::TextureSource;
+    explicit DrawOracle(const DrawContext& context_,
+                        std::optional<VC::ComputeHandleTables> tables_ = {},
+                        Source source_ = Source::Live)
+        : context{context_}, tables{tables_}, source{source_} {}
+
+    [[nodiscard]] TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
+        if (source == Source::BindingsOnly && record.bank >= VC::FirstUniformBank) {
+            throw UncapturedTextureQuery{};
+        }
+        return context.QueryTexture(stage, record, tables ? &*tables : nullptr);
+    }
+    [[nodiscard]] std::string DescribeInputs(const PipelineBase* pipeline) const override {
+        return context.DescribeInputs(pipeline, tables.has_value());
+    }
+    [[nodiscard]] std::unique_ptr<TextureOracle> Freeze(u32 stage_mask) const override {
+        return context.FreezeOracle(stage_mask, tables ? &*tables : nullptr, source);
+    }
+
+private:
+    const DrawContext& context;
+    std::optional<VC::ComputeHandleTables> tables;
+    Source source;
 };
 
 } // namespace Vulkan::Nvn

@@ -111,8 +111,9 @@ exact variant, including its texture query results. Mario Kart World interleaves
 and compute work during startup so both are eligible as soon as the workers begin.
 
 The portable cache loader translates recipes while workers assemble earlier pipelines.
-It queues up to eight at a time within the existing preload time budget. Observations
-that share a key wait for pending variants before checking texture queries.
+It allows up to eight pending recipes for the first eight seconds and then limits new
+work to two pending recipes at a time. A draw or compute dispatch can take over a queued
+recipe. Observations sharing a key wait for pending variants before checking texture queries.
 
 On NVIDIA, Mario Kart World keeps fast-linked graphics pipelines during play to leave driver
 time for required builds. Set `EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional
@@ -124,7 +125,7 @@ until completion.
 
 With the NVN disk shader cache enabled, Eglantine can record portable observations for a title
 with a known game build ID. It validates and re-translates saved observations against the current
-Vulkan and translation profile. Startup preparation has a time and work limit. Set
+Vulkan and translation profile. Only a live draw or dispatch records a new observation. Set
 `EDEN_NX2_NVN_PORTABLE_DISCOVERY=read` to reuse saved observations without collecting new ones,
 or set it to `0` to disable observation loading and recording.
 

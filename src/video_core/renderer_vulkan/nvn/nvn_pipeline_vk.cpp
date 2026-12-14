@@ -380,6 +380,7 @@ void PipelineCache::Impl::FillStages(PipelineBase& pipeline,
     if (ShaderLog::Enabled()) {
         pipeline.log = std::make_shared<PipelineLogInfo>();
     }
+    pipeline.queries_combined_only = true;
     for (const StageArtifact* stage : stages) {
         if (stage == nullptr) {
             continue;
@@ -395,6 +396,7 @@ void PipelineCache::Impl::FillStages(PipelineBase& pipeline,
         out.workgroup_size = record.workgroup_size;
         out.shared_memory_size = record.shared_memory_size;
         for (const TextureQuery& q : record.queries) {
+            pipeline.queries_combined_only &= q.IsCombined();
             if (q.record.bank != VC::HandleBank || q.stage >= 8) {
                 pipeline.queries_handle_bank_only = false;
             }
@@ -410,7 +412,7 @@ void PipelineCache::Impl::FillStages(PipelineBase& pipeline,
 std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
     const GraphicsFixedState& state, const RenderPassKey& targets,
     const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages,
-    const std::shared_ptr<ShaderSet>& gpl_set, bool warm_parts) {
+    const std::shared_ptr<ShaderSet>& gpl_set, Assembly mode) {
     try {
         auto pipeline = std::make_shared<GraphicsPipeline>();
         pipeline->render_pass = GetRenderPass(targets);
@@ -434,7 +436,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         const std::shared_ptr<const SharedPipelineLayout> layout =
             CreateLayoutObjects(pipeline->descriptors, false, push_stages);
         if (gpl_set) {
-            CreateShaderSetObjects(*gpl_set, pipeline->descriptors, push_stages);
+            CreateShaderSetObjects(*gpl_set, layout);
         }
 
         u32 flags = 0;
@@ -458,7 +460,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
             VkShaderModule module = VK_NULL_HANDLE;
             if (gpl_set) {
                 // The set's modules: their handles are part of the library keys.
-                module = *gpl_set->modules[record.stage];
+                module = *gpl_set->modules[record.stage]->module;
             } else {
                 const VkResult status = BuildShader(device, record.spirv, modules.emplace_back());
                 if (status != VK_SUCCESS) {
@@ -553,20 +555,27 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         for (const std::string& issue : issues) {
             NoteIssue(issue);
         }
-        if (gpl_set && warm_parts) {
-            // Preload: compile the parts (on this background thread) and keep them in the
-            // library cache; the linked pipeline is not used.
-            pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set, false);
-            return pipeline->pipeline ? pipeline : nullptr;
+        // The layout cache interns complete layouts. Keep the shader set alive with
+        // the libraries, but key them by the actual layout and the modules of each part.
+        const std::shared_ptr<const void> library_owner{gpl_set,
+                                                        gpl_set ? gpl_set->layout.get() : nullptr};
+        if (gpl_set && mode == Assembly::WarmParts) {
+            // Preload already has the executable. Only the reusable parts are missing.
+            if (library_cache->WarmParts(description.ci, *vk_cache, library_owner)) {
+                ++stat_gpl_warmed;
+            }
+            return nullptr;
         }
         if (gpl_set) {
             try {
-                pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set, true);
-                if (pipeline->pipeline) {
+                bool cached = false;
+                // The loader already runs several pipelines in parallel. Leave the
+                // latency-sensitive part workers available to live requests.
+                auto* workers_for_parts = mode == Assembly::Live ? part_workers.get() : nullptr;
+                pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, library_owner,
+                                                         false, workers_for_parts, &cached);
+                if (pipeline->pipeline && cached) {
                     ++stat_gpl_cached_links;
-                } else {
-                    pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, gpl_set,
-                                                             false, part_workers.get());
                 }
             } catch (const vk::Exception& e) {
                 // A part or the link failed: compiled whole below.

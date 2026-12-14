@@ -388,12 +388,14 @@ struct DrawResources {
     // --- programs ---
     /// Content hash per stage of every program (0 = stage absent), by program serial.
     std::unordered_map<u64, std::array<u64, STAGE_COUNT>> program_hashes;
+    /// Programs that have not appeared in a submission yet. Empty in steady state.
+    std::unordered_set<u64> unsubmitted_programs;
     struct ParsedComputeControl {
         std::optional<VC::NvnControl> control;
         std::string error;
     };
     std::unordered_map<u64, ParsedComputeControl> compute_controls;
-    /// Records the stage hashes of a program the game created; on the GPL path the cache also
+    /// Records the stage hashes of a program the game created. The cache also
     /// lowers its stages now (PipelineCache::PrepareProgram), ahead of its first draw.
     void OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc>& program);
     void ReleaseProgram(u64 serial);

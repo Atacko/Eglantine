@@ -36,6 +36,7 @@
 #include "video_core/nvn/shader/nvn_program_map.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/nvn/state_layouts.h"
+#include "video_core/shader_notify.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
 #include "video_core/renderer_vulkan/nvn/nvn_counters.h"
@@ -1089,8 +1090,15 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     FakeMemory memory;
     u8* data = memory.Add(POOL_VA, 64_KiB);
     memory.Add(TEXTURE_POOL_VA, 1_MiB);
+    // A loader still indexing the disk cache deliberately postpones new compiles.
+    // Start with an empty in-memory cache so both requests must be built here.
+    auto& disk_cache = Settings::values.use_disk_shader_cache;
+    const bool previous = disk_cache.GetValue();
+    SCOPE_EXIT { disk_cache.SetValue(previous); };
+    disk_cache.SetValue(false);
+    VideoCore::ShaderNotify notify;
     Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
-                                 {.early_submit = false});
+                                 {.early_submit = false, .shader_notify = &notify});
     context.SetTitleId(Settings::MarioKartWorldProgramId);
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
@@ -1135,6 +1143,12 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     auto submission = MakeSubmission(1, std::move(first), {VERTEX_PROGRAM, 10, 11, 1, 2});
 
     auto& next = submission.lists.emplace_back();
+    // Lookahead can cross buffer writes because it only reads the submitted handles.
+    const u32 update = 0x4567;
+    Push(next, VC::Op::UpdateUniformBuffer, VC::UpdateUniformBufferPayload{POOL_VA + 0x3000, 4},
+         {reinterpret_cast<const u8*>(&update), sizeof(update)});
+    Push(next, VC::Op::SetTexturePool, VC::SetPoolPayload{.base = 48});
+    Push(next, VC::Op::SetSamplerPool, VC::SetPoolPayload{.base = 16});
     bind_target(next, 11);
     Push(next, VC::Op::ClearColor,
          VC::ClearColorPayload{.index = 0, .mask = 0xF, .is_integer = 1, .color = {0x1234}});
@@ -1151,6 +1165,8 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     REQUIRE(context.Wait(1, 60s));
     CHECK(context.Stats().ops_failed == 0);
     CHECK(context.Stats().ops_unsupported == 0);
+    // One job at first bind and one at the following attachment format change.
+    CHECK(notify.ShadersBuilding() == 2);
     CHECK(WordAt(data, 0x1000) == 0x1337);
     CHECK(WordAt(data, 0x2000) == 0x1234);
 }

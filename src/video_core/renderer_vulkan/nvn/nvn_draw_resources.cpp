@@ -430,6 +430,18 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
         }
     }
     program_hashes[desc.serial] = hashes;
+    if (!shader_refresh) {
+        unsubmitted_programs.insert(desc.serial);
+    }
+    if (!shader_refresh && cache_instance) {
+        std::array<StageProgram, STAGE_COUNT> stages{};
+        for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
+            if (hashes[stage] != 0) {
+                stages[stage] = {hashes[stage], &desc.control[stage], &desc.code[stage]};
+            }
+        }
+        cache_instance->PrepareProgram(stages, program);
+    }
     if (!desc.control[STAGE_COMPUTE].empty()) {
         ParsedComputeControl parsed;
         parsed.control = VC::ParseControl(desc.control[STAGE_COMPUTE], parsed.error);
@@ -439,6 +451,7 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
 
 void DrawResources::ReleaseProgram(u64 serial) {
     program_hashes.erase(serial);
+    unsubmitted_programs.erase(serial);
     compute_controls.erase(serial);
 }
 

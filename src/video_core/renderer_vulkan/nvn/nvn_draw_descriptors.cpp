@@ -433,7 +433,7 @@ public:
         std::array<u32, 64> combined{};
         std::array<u32, 128> separate_texture{};
         std::array<u32, 32> image{};
-        std::array<Uniform, 32> uniform;
+        std::vector<Uniform> uniform;
     };
 
     [[nodiscard]] TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
@@ -485,6 +485,9 @@ private:
             return slot < bound.image.size() ? std::optional<u32>{bound.image[slot]}
                                              : std::nullopt;
         case VC::HandleSource::UniformBuffer: {
+            if (bound.uniform.empty()) {
+                throw UncapturedTextureQuery{};
+            }
             if (slot >= bound.uniform.size()) {
                 return std::nullopt;
             }
@@ -519,7 +522,7 @@ private:
 } // namespace
 
 std::unique_ptr<TextureOracle> DrawContext::FreezeOracle(
-    u32 stage_mask, const VC::ComputeHandleTables* compute) const {
+    u32 stage_mask, const VC::ComputeHandleTables* compute, TextureSource source) const {
     auto frozen = std::make_unique<FrozenOracle>();
     frozen->texture_pool_base = texture_pool_base;
     frozen->sampler_pool_base = sampler_pool_base;
@@ -556,6 +559,10 @@ std::unique_ptr<TextureOracle> DrawContext::FreezeOracle(
             out.image[i] = static_cast<u32>(bound.image[i]);
             note_word(out.image[i]);
         }
+        if (source == TextureSource::BindingsOnly) {
+            continue;
+        }
+        out.uniform.resize(bound.uniform.size());
         for (size_t slot = 0; slot < out.uniform.size(); ++slot) {
             const BufferBinding& binding = bound.uniform[slot];
             FrozenOracle::Uniform& uniform = out.uniform[slot];
@@ -631,6 +638,25 @@ std::unique_ptr<TextureOracle> DrawContext::FreezeOracle(
         }
     }
     return frozen;
+}
+
+bool DrawContext::MatchesTextures(const GraphicsPipeline& candidate,
+                                  const TextureOracle& oracle) const {
+    if (!candidate.queries_combined_only) {
+        return candidate.QueriesMatch(oracle);
+    }
+    // Binding changes require fresh texture facts. The slot classification stays
+    // constant for this pipeline, including after a texture pool is replaced.
+    static_assert(STAGE_COUNT <= BIND_STAGES);
+    static_assert(VC::CombinedHandleSlots <= std::tuple_size_v<decltype(StageBindings::combined)>);
+    for (const auto& query : candidate.queries) {
+        const u32 slot = (query.record.offset - VC::CombinedHandleBase) / VC::HandleStride;
+        const u32 word = static_cast<u32>(stages[query.stage].combined[slot]);
+        if (!query.Matches(LookupTexture(VC::TextureIdOf(word)).info)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 TextureInfo DrawContext::QueryTexture(u32 stage, const VC::NvnHandleRecord& record,

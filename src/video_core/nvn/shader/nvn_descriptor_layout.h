@@ -122,6 +122,8 @@ struct LayoutOptions {
     /// aliasing, EmitSPIRV advances the binding counter once per constant buffer descriptor
     /// instead of by its `count`.
     bool descriptor_aliasing{};
+    /// Starting value of Bindings::unified when continuing from a prior stage.
+    u32 first_binding{};
 };
 
 struct DescriptorLayout {

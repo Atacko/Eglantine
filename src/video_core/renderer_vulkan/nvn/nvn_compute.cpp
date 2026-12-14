@@ -9,7 +9,7 @@
 //   * the driver bank (c0) is laid out per shader from the control section (push constants, the
 //     uniform and storage buffer entry tables, the handle tables): FillComputeBank;
 //   * the shader's texture handle words live in that bank, so the pipeline cache's texture oracle
-//     classifies them with the program's tables (ComputeOracle).
+//     classifies them with the program's tables (DrawOracle).
 
 #include <algorithm>
 #include <array>
@@ -40,27 +40,6 @@ namespace Vulkan::Nvn {
 
 namespace {
 
-
-/// Answers the pipeline cache's "what texture is behind this handle word" for a compute program.
-class ComputeOracle final : public TextureOracle, public InputsProvider {
-public:
-    ComputeOracle(const DrawContext& context_, const VC::ComputeHandleTables& tables_)
-        : context{context_}, tables{tables_} {}
-
-    [[nodiscard]] TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
-        return context.QueryTexture(stage, record, &tables);
-    }
-    [[nodiscard]] std::string DescribeInputs(const PipelineBase* pipeline) const override {
-        return context.DescribeInputs(pipeline, true);
-    }
-    [[nodiscard]] std::unique_ptr<TextureOracle> Freeze(u32 stage_mask) const override {
-        return context.FreezeOracle(stage_mask, &tables);
-    }
-
-private:
-    const DrawContext& context;
-    VC::ComputeHandleTables tables;
-};
 
 static_assert(sizeof(BufferBinding) == sizeof(VC::BufferRange));
 
@@ -113,7 +92,7 @@ void DrawContext::PrefetchBoundCompute(u64 skip_hash) {
                                      control->inst_bytes)) {
         return;
     }
-    const ComputeOracle oracle{*this, control->compute.HandleTables()};
+    const DrawOracle oracle{*this, control->compute.HandleTables(), TextureSource::BindingsOnly};
     ComputeRequest request;
     request.program = {program_hash, &program.control[STAGE_COMPUTE], &program.code[STAGE_COMPUTE]};
     request.oracle = &oracle;
@@ -456,7 +435,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                 if (VideoCommon::ShaderLog::Enabled()) {
                     // The game's own program is never translated or run: log its bytes and the
                     // inputs it would have read.
-                    const ComputeOracle log_oracle{*this, control->compute.HandleTables()};
+                    const DrawOracle log_oracle{*this, control->compute.HandleTables()};
                     ComputeRequest log_request;
                     log_request.program = {program_hash, &program.control[STAGE_COMPUTE],
                                            &program.code[STAGE_COMPUTE]};
@@ -477,7 +456,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         }
     }
 
-    const ComputeOracle oracle{*this, control->compute.HandleTables()};
+    const DrawOracle oracle{*this, control->compute.HandleTables()};
     const u64 generation = resources.Cache().ShaderGeneration();
     if (shader_generation != generation) {
         ResetPipelineCache(generation);
