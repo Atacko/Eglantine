@@ -10,6 +10,7 @@
 #include <memory>
 #include <QScreen>
 #include <QScrollArea>
+#include <QTabWidget>
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -94,11 +95,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     SetConfiguration();
     PopulateSelectionList();
 
-    connect(ui->tabWidget, &QTabWidget::currentChanged, this, [this](int index) {
-        if (index != -1) {
-            debug_tab_tab->SetCurrentIndex(0);
-        }
-    });
     connect(ui_tab.get(), &ConfigureUi::LanguageChanged, this, &ConfigureDialog::OnLanguageChanged);
     connect(general_tab.get(), &ConfigureGeneral::ExternalContentDirsChanged, this,
             &ConfigureDialog::ExternalContentDirsChanged);
@@ -111,8 +107,8 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
                 emit LaunchExperimentalBuildRequested(install_dir);
                 accept();
             });
-    connect(ui->selectorList, &QListWidget::itemSelectionChanged, this,
-            &ConfigureDialog::UpdateVisibleTabs);
+    connect(ui->selectorList, &QListWidget::currentRowChanged, ui->categoryStack,
+            &QStackedWidget::setCurrentIndex);
 
     if (system.IsPoweredOn()) {
         QPushButton* apply_button = ui->buttonBox->addButton(QDialogButtonBox::Apply);
@@ -132,11 +128,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     ui->buttonBox->setFocus();
 }
 
-ConfigureDialog::~ConfigureDialog() {
-    // Deleting the tab pages makes the tab widget switch tabs; don't run the handler on a
-    // half-destroyed dialog.
-    ui->tabWidget->blockSignals(true);
-}
+ConfigureDialog::~ConfigureDialog() = default;
 
 void ConfigureDialog::SetConfiguration() {}
 
@@ -174,25 +166,14 @@ void ConfigureDialog::changeEvent(QEvent* event) {
 }
 
 void ConfigureDialog::RetranslateUI() {
-    const int old_row = ui->selectorList->currentRow();
-    const int old_index = ui->tabWidget->currentIndex();
-
     ui->retranslateUi(this);
-
     PopulateSelectionList();
-    ui->selectorList->setCurrentRow(old_row);
-
-    UpdateVisibleTabs();
-    ui->tabWidget->setCurrentIndex(old_index);
 }
-
 
 void ConfigureDialog::HandleApplyButtonClicked() {
     UISettings::values.configuration_applied = true;
     ApplyConfiguration();
 }
-
-Q_DECLARE_METATYPE(QList<QWidget*>);
 
 void ConfigureDialog::PopulateSelectionList() {
     QList<QWidget*> general_tabs{general_tab.get()};
@@ -216,48 +197,49 @@ void ConfigureDialog::PopulateSelectionList() {
          {tr("Controls"), input_tab->GetSubTabs()}},
     };
 
-    [[maybe_unused]] const QSignalBlocker blocker(ui->selectorList);
+    int row = -1;
+    for (const auto& [name, pages] : items) {
+        ++row;
+        if (auto* item = ui->selectorList->item(row)) {
+            item->setText(name);
+            auto* tabs = static_cast<QTabWidget*>(ui->categoryStack->widget(row));
+            for (int i = 0; i < tabs->count(); ++i) {
+                tabs->setTabText(i, pages[i]->accessibleName());
+            }
+            continue;
+        }
 
-    ui->selectorList->clear();
-    for (const auto& entry : items) {
-        auto* const item = new QListWidgetItem(entry.first);
+        auto* item = new QListWidgetItem(name, ui->selectorList);
         item->setSizeHint(QSize{0, 32});
-        for (auto* page : entry.second) {
-            if (!page_containers.contains(page)) {
-                QWidget* container = page;
-                if (!qobject_cast<QScrollArea*>(page)) {
-                    auto* scroll = new QScrollArea(ui->tabWidget);
-                    scroll->setFrameShape(QFrame::NoFrame);
-                    scroll->setWidgetResizable(true);
-                    scroll->viewport()->setBackgroundRole(QPalette::Window);
-                    if (auto* layout = page->layout();
-                        layout && layout->sizeConstraint() == QLayout::SetDefaultConstraint) {
-                        layout->setSizeConstraint(QLayout::SetMinimumSize);
-                    }
-                    scroll->setWidget(page);
-                    container = scroll;
+        auto* tabs = new QTabWidget(ui->categoryStack);
+        ui->categoryStack->addWidget(tabs);
+        for (auto* page : pages) {
+            QWidget* container = page;
+            if (!qobject_cast<QScrollArea*>(page)) {
+                auto* scroll = new QScrollArea(tabs);
+                scroll->setFrameShape(QFrame::NoFrame);
+                scroll->setWidgetResizable(true);
+                scroll->viewport()->setBackgroundRole(QPalette::Window);
+                if (auto* layout = page->layout();
+                    layout && layout->sizeConstraint() == QLayout::SetDefaultConstraint) {
+                    layout->setSizeConstraint(QLayout::SetMinimumSize);
                 }
-                container->hide();
-                page_containers.insert(page, container);
+                scroll->setWidget(page);
+                container = scroll;
+            }
+            const int index = tabs->addTab(container, page->accessibleName());
+            if (page == profile_tab.get()) {
+                profiles_category = row;
+                profiles_index = index;
             }
         }
-        item->setData(Qt::UserRole, QVariant::fromValue(entry.second));
-
-        ui->selectorList->addItem(item);
     }
 }
 
 void ConfigureDialog::SelectProfilesTab() {
-    for (int row = 0; row < ui->selectorList->count(); ++row) {
-        const auto tabs = qvariant_cast<QList<QWidget*>>(
-            ui->selectorList->item(row)->data(Qt::UserRole));
-        if (tabs.contains(profile_tab.get())) {
-            ui->selectorList->setCurrentRow(row);
-            break;
-        }
-    }
-
-    ui->tabWidget->setCurrentWidget(page_containers.value(profile_tab.get()));
+    auto* tabs = static_cast<QTabWidget*>(ui->categoryStack->widget(profiles_category));
+    tabs->setCurrentIndex(profiles_index);
+    ui->selectorList->setCurrentRow(profiles_category);
 }
 
 void ConfigureDialog::OnLanguageChanged(const QString& locale) {
@@ -268,22 +250,4 @@ void ConfigureDialog::OnLanguageChanged(const QString& locale) {
     ApplyConfiguration();
     RetranslateUI();
     SetConfiguration();
-}
-
-void ConfigureDialog::UpdateVisibleTabs() {
-    const auto items = ui->selectorList->selectedItems();
-    if (items.isEmpty()) {
-        return;
-    }
-
-    [[maybe_unused]] const QSignalBlocker blocker(ui->tabWidget);
-
-    ui->tabWidget->clear();
-
-    const auto tabs = qvariant_cast<QList<QWidget*>>(items[0]->data(Qt::UserRole));
-
-    for (auto* const tab : tabs) {
-        LOG_DEBUG(Frontend, "{}", tab->accessibleName().toStdString());
-        ui->tabWidget->addTab(page_containers.value(tab), tab->accessibleName());
-    }
 }
