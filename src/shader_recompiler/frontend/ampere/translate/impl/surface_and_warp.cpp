@@ -142,7 +142,15 @@ void TranslatorVisitor::SULD(const Instruction& insn) {
     IR::TextureInstInfo info{};
     info.type.Assign(SurfaceDimensionToType(dimension));
     info.image_format.Assign(ImageFormat::Typeless);
+    const u32 order = insn.Bits(77, 4);
+    const bool strong = order == 5U || order == 7U || order == 10U;
+    if (strong) {
+        ir.DeviceMemoryBarrier();
+    }
     const IR::Value result = ir.ImageRead(handle, coords, info);
+    if (strong) {
+        ir.DeviceMemoryBarrier();
+    }
 
     u32 dest = insn.Bits(16, 8);
     for (u32 component = 0U; component < 4U; ++component) {

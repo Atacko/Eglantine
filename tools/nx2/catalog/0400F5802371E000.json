@@ -1,0 +1,12 @@
+{
+ "title": "0400F5802371E000",
+ "game": "ELDEN RING Tarnished Edition",
+ "notes": "",
+ "programs": [
+  {"key": "a99124f3b5a5ef5c", "hash": "d372ba9462bd30cc", "stage": "vertex", "object": "Shared vertex program of tessellated billboard particles in the effects pass (grace wisps and others); one patch vertex per particle, CPU-written 100-byte records", "group": "Particles", "how": "Frame capture: vertex program of every draw with a tessellation stage in the effects pass", "updated": "2026-12-11T09:28:27Z"},
+  {"key": "1b997c0eefae5023", "hash": "36dd3b36c0488a12", "stage": "pixel", "object": "Site of Grace wisps (fragment, tessellated billboard particles)", "group": "Site of Grace", "how": "Rejecting both fragment programs live (debug server) at the First Step grace removes the wisps", "updated": "2026-12-11T09:41:07Z"},
+  {"key": "5bacfcca0efc6461", "hash": "a5f0168ad5d6e55e", "stage": "pixel", "object": "Site of Grace wisps, second layer (fragment, tessellated billboard particles)", "group": "Site of Grace", "how": "Rejecting both fragment programs live (debug server) at the First Step grace removes the wisps", "updated": "2026-12-11T09:41:07Z"},
+  {"key": "cdc9e4fa6a0d2323", "hash": "4805cf5591a04ee5", "stage": "vertex", "object": "Cloth vertex program (player cloak, NPC robes): stream 0/1 float3 stride 20, vertices DMA-copied each frame from a CPU-written staging area", "how": "debug server reject_shaders bisect over G-buffer pass vertex programs; cloak vanishes and vertex explosions stop", "updated": "2026-12-10T19:30:43Z"},
+  {"key": "ebee6ab68017c8d6", "hash": "4926e0d82a0dd0c3", "stage": "vertex", "object": "Skinned armour vertex program (player helmet and armour)", "how": "debug server reject_shaders bisect; helmet disappears", "updated": "2026-12-12T10:50:21Z"}
+ ]
+}
