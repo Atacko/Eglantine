@@ -30,6 +30,16 @@ If that range is too large or the allocation fails, ScarletNX continues using pe
 ScarletNX links direct calls within the same compilation batch and checks for invalidated code.
 Linked batches use a different cache key, so some code may compile again after the update.
 
+## Movie playback and storage timing
+
+Switch 2 movie playback accounts for pauses and how long the game holds decoded images.
+The decoder limits queued input and lets the game retry when the queue fills.
+
+Switch 2 games normally read without an artificial delay. Hyrule Warriors: Age of Imprisonment
+uses a 100 MB/s delay on the full read for boot compatibility. Switch 1 keeps its 40 MB/s delay
+on up to 64 KiB per read. For testing, set `EDEN_NX2_FS_READ_MBPS` to a positive rate in MB/s
+to use the 64 KiB cap on either system, or to `0` to disable the delay.
+
 ## First-run stutter and caches
 
 The emulator and graphics driver compile shaders and pipelines as a game uses them. The first time an effect appears, compilation can cause a pause or uneven frame time. Later visits may be smoother when the persistent shader and pipeline caches are enabled. A game update, emulator update, driver change, or cleared cache can make compilation happen again.
