@@ -12,6 +12,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <functional>
 #include <optional>
 
@@ -209,10 +210,16 @@ public:
     void ReleaseStackSpace(BlockOfCode& code, const size_t stack_space);
 
     inline void EndOfAllocScope() noexcept {
-        // After every IR instruction: skip the locations it left alone.
-        for (auto& iter : hostloc_info)
-            if (!iter.IsReleased())
-                iter.ReleaseAll();
+        // Only locations accessed mutably can have pending references or locks. Include
+        // both ends of moves and exchanges, since the references move with the values.
+        for (size_t i = 0; i < touched.size(); ++i) {
+            for (u64 mask = touched[i]; mask != 0; mask &= mask - 1) {
+                hostloc_info[i * 64 + std::countr_zero(mask)].ReleaseAll();
+            }
+            touched[i] = 0;
+        }
+        DEBUG_ASSERT(std::all_of(hostloc_info.begin(), hostloc_info.end(),
+                                 [](const auto& loc) { return loc.IsReleased(); }));
     }
     inline void AssertNoMoreUses() noexcept {
         ASSERT(std::all_of(hostloc_info.begin(), hostloc_info.end(), [](const auto& i) noexcept { return i.IsEmpty(); }));
@@ -245,6 +252,7 @@ private:
 
     inline HostLocInfo& LocInfo(const HostLoc loc) noexcept {
         DEBUG_ASSERT(loc != HostLoc::RSP && loc != ABI_JIT_PTR);
+        touched[size_t(loc) / 64] |= u64{1} << (size_t(loc) % 64);
         return hostloc_info[size_t(loc)];
     }
     inline const HostLocInfo& LocInfo(const HostLoc loc) const noexcept {
@@ -257,6 +265,8 @@ private:
 
 //data
     alignas(64) std::array<HostLocInfo, NonSpillHostLocCount + SpillCount> hostloc_info;
+    std::array<u64, (NonSpillHostLocCount + SpillCount + 63) / 64> touched{};
+    std::array<HostLoc, 128> definition_locations{};
     std::bitset<32> gpr_order;
     std::bitset<32> xmm_order;
     size_t reserved_stack_space = 0;
