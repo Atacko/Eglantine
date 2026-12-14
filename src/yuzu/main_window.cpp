@@ -2547,8 +2547,8 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
                                   tr("This is usually caused by outdated GPU drivers. "
                                      "Please see the log for more details. See: "
                                      "<a "
-                                     "href='https://git.eden-emu.dev/eden-emu/eden/src/branch/"
-                                     "master/docs/user/HowToAccessLogs.md'>"
+                                     "href='https://docs.eglantine-emu.org/user/"
+                                     "HowToAccessLogs'>"
                                      "How to access log files</a>."));
             break;
         default:
@@ -2562,7 +2562,7 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
                     tr("Error while loading ROM! %1", "%1 signifies a numeric error code.")
                         .arg(QString::fromStdString(error_code));
                 const auto description =
-                    tr("%1<br>Please redump your files or ask on Discord/Stoat for help.",
+                    tr("%1<br>Please redump your files or ask on Discord for help.",
                        "%1 signifies an error string.")
                         .arg(QString::fromStdString(
                             GetResultStatusString(static_cast<Loader::ResultStatus>(error_id))));
@@ -4087,7 +4087,7 @@ void MainWindow::OnOpenModsPage() {
 
 void MainWindow::OnOpenUserHandbook() {
     OpenURL(QUrl(QStringLiteral(
-        "https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/README.md")));
+        "https://docs.eglantine-emu.org/user/")));
 }
 
 void MainWindow::ToggleFullscreen() {
