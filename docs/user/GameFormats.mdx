@@ -72,6 +72,8 @@ This is how a game that ships more than one program is laid out, and a Switch 2 
 
 NUP is Eglantine's container for a loose dump and its packages. A NUP can contain the base game, updates and DLC together; it can be opened as a game where supported, or extracted back to a loose dump.
 
+Extraction checks every file against the SHA-256 recorded in the archive. If a file does not match, extraction stops with an error that names the file, and the partial output is removed. A NUP that fails this check is damaged; get a fresh copy of it.
+
 A dump that uses `program/<index>/` folders packs with the same commands: the programs are grouped by NPDM program ID, the Switch 2 program gets the launch flag and names the application, and add-ons pack only their newest tree. This needs a build newer than `daily-20261130`.
 
 When a Switch 2 Edition requests an add-on from the same application's Switch 1 or Switch 2 title ID, Eglantine can use the matching bundled RomFS from either ID. If both packages are present, it serves the exact ID requested. Existing NUP archives containing the add-on can be opened directly.

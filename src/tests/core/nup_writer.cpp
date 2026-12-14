@@ -21,6 +21,7 @@
 #include <fmt/format.h>
 #include <openssl/evp.h>
 
+#include "common/fs/fs_util.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/file_sys/nup_container.h"
@@ -776,6 +777,35 @@ TEST_CASE("NUP extract cleans up after a progress callback fails", "[nup]") {
     CHECK(error == "progress failed");
     CHECK_FALSE(fs::exists(out));
     CHECK(FileSys::Nup::ExtractNup(archive, out) == FileSys::Nup::ExtractResult::Success);
+}
+
+TEST_CASE("NUP extract fails on a member whose contents do not match its SHA-256", "[nup]") {
+    TempDir t;
+    const auto root = t.path / "Game";
+    MakeDump(root);
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    // Zero one stored extent in place: sizes and the TOC stay valid, only the bytes change.
+    auto nup = ReadAll(archive);
+    const auto records = RawFiles(nup);
+    const auto it = std::ranges::find_if(
+        records, [](const RawFile& f) { return f.name == "random.bin" && f.codec == 0; });
+    REQUIRE(it != records.end());
+    std::fill_n(nup.begin() + static_cast<std::ptrdiff_t>(it->extent_offset), it->extent_size,
+                '\0');
+    Put(archive, nup);
+
+    const auto out = t.path / "Extracted";
+    std::string error;
+    REQUIRE(FileSys::Nup::ExtractNup(archive, out, {}, nullptr, &error) ==
+            FileSys::Nup::ExtractResult::InvalidSource);
+    INFO(error);
+    const auto label =
+        Common::FS::PathToUTF8String(fs::path{"base"} / "romfs" / "random.bin");
+    REQUIRE(error.find(label) != std::string::npos);
+    REQUIRE(error.find("SHA-256") != std::string::npos);
+    REQUIRE_FALSE(fs::exists(out));
 }
 
 TEST_CASE("NUP edit propagates display version to the newest update", "[nup]") {
