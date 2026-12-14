@@ -1098,8 +1098,12 @@ GPU writes: 614.4 MHz ticks (divided by `fast_gpu_time`) for a Switch 1 title, w
 Switch 2 title, whose library returns the field unchanged (chip multiplier and divisor 1).
 `real` reports hold the GPU time of the report's `vkCmdWriteTimestamp`, mapped onto the guest clock
 (`CoreTiming::GetGlobalTimeNs`, also the answer of `nvnDeviceGetCurrentTimestampInNanoseconds`), so
-the difference of two reports is the GPU time between them and a report is comparable with the
-title's own tick counter. `legacy` writes `GPU::GetTicks()` when the flight completes, the GPU
+at Normal the difference of two reports is the GPU time between them and a report is comparable
+with the title's own tick counter. For Switch 2, Boost and Overclock divide elapsed time since
+the first report of a frame by 4 and 16 respectively. The completion thread resets that origin
+when it retires a guest present, including headless presents. Splitting a frame across submissions
+or query blocks leaves the origin intact. The clock keeps boosted reports in order across offset
+corrections. `legacy` writes `GPU::GetTicks()` when the flight completes, the GPU
 emulation path's clock: every report of a submission is identical, so two reports of one frame
 differ by 0. The mode affects only TIMESTAMP/TIMESTAMP_TOP, not occlusion counters or render
 conditions.
@@ -1110,8 +1114,8 @@ its dynamic resolution reads the difference of two reports of the frame CB (agl:
 meter 0x793c0 | 0x79f0c: microseconds and percent of a 16.667 ms frame, smoothed over 3 and 5 frames)
 in the DRS controller (0x72654 | 0x87c8c), which integrates the headroom into a render scale
 (0x8e084). With `legacy` the load reads 0, so the scale stays at its maximum whatever the host GPU
-does (the town's native 2880x1620 target); with `real` the scale follows the host GPU time as on
-the console.
+does (the town's native 2880x1620 target). With `real` and the DK preset's Normal GPU clock,
+the scale follows the host GPU time as on the console.
 
 ## Counters and logs
 

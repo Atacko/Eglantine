@@ -3,12 +3,14 @@
 
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <string_view>
 
 #include "common/common_types.h"
 #include "common/settings_enums.h"
+#include "video_core/gpu_timestamp.h"
 
 // What the game sees in the second field of an NVNcounterData ({ u64 counter; u64 timestamp; })
 // and what nvnDeviceGetTimestampInNanoseconds / nvnDeviceGetCurrentTimestampInNanoseconds return.
@@ -22,7 +24,7 @@
 //       What the hardware reports for the GPU work that was executed: the GPU time of a
 //       vkCmdWriteTimestamp, mapped onto the guest clock (`GuestClockNanoseconds`, the clock
 //       nvnDeviceGetCurrentTimestampInNanoseconds answers and the title's tick counter runs on).
-//       The difference of two reports of one frame is the GPU time between them. DK's dynamic
+//       At Normal the difference of two reports is the GPU time between them. DK's dynamic
 //       resolution (agl::perf GPU-section meter: 1.0.0 sub_793c0, 3.2.0 0x79f0c, read by the DRS
 //       controller 1.0.0 sub_72654, 3.2.0 0x87c8c) computes its GPU load from exactly such a pair
 //       and lowers the render scale when it exceeds a 60 Hz frame; its frame-rate controller adds
@@ -42,6 +44,29 @@ enum class TimestampMode : u8 {
 };
 
 inline constexpr TimestampMode DefaultTimestampMode = TimestampMode::Real;
+
+class FrameReportClock {
+public:
+    [[nodiscard]] u64 Map(u64 guest_ns, Settings::GpuClock clock) {
+        if (clock == Settings::GpuClock::Normal) {
+            return guest_ns;
+        }
+        if (!origin) {
+            origin = guest_ns;
+        }
+        const u64 elapsed = (std::max)(guest_ns, *origin) - *origin;
+        last = (std::max)(last, *origin + elapsed / Tegra::AmpereClockDivisor(clock));
+        return last;
+    }
+
+    void EndFrame() {
+        origin.reset();
+    }
+
+private:
+    std::optional<u64> origin;
+    u64 last{};
+};
 
 /// `legacy` / `real` (case-insensitive); anything else: nullopt.
 [[nodiscard]] std::optional<TimestampMode> ParseTimestampMode(std::string_view text);

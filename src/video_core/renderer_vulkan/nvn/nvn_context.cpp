@@ -1408,6 +1408,7 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
 }
 
 void Context::Impl::CompleteMain() {
+    VC::FrameReportClock report_clock;
     for (;;) {
         std::shared_ptr<InFlight> flight;
         bool queue_finish_only = false;
@@ -1560,7 +1561,11 @@ void Context::Impl::CompleteMain() {
         if (flight->counters && counters_engine) {
             // Timestamp reports: the GPU ticks become the report's time (+8) before anyone is told
             // the work is done; the counter field was written by the GPU itself.
-            counters_engine->Complete(*flight->counters, guest.load(std::memory_order_acquire));
+            counters_engine->Complete(*flight->counters, guest.load(std::memory_order_acquire),
+                                      report_clock);
+        }
+        if (flight->is_present) {
+            report_clock.EndFrame();
         }
         if (flight->raw_writes) {
             const u64 next_epoch = split_raw_epoch.load(std::memory_order_relaxed) + 1;
@@ -1808,6 +1813,7 @@ void Context::Present(const VC::PresentRequest& request) {
     }
     auto flight = std::make_shared<InFlight>();
     flight->seq = request.seq;
+    flight->is_present = true;
     impl->Enqueue(CmdPresent{request, flight}, flight);
 }
 

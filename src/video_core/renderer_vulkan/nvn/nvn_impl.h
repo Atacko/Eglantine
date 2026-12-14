@@ -607,6 +607,7 @@ struct InFlight {
     u64 seq{};
     /// Set by the replay thread once the work is on the GPU; guarded by Impl::state_mutex.
     bool submitted{false};
+    bool is_present{};
     bool queue_finish_marker{};
     bool queue_finish_observed{};
     bool queue_finish_wait_error{};
