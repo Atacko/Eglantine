@@ -115,6 +115,11 @@ It allows up to eight pending recipes for the first eight seconds and then limit
 work to two pending recipes at a time. A draw or compute dispatch can take over a queued
 recipe. Observations sharing a key wait for pending variants before checking texture queries.
 
+With graphics pipeline libraries enabled, background workers can also warm reusable pipeline
+parts from the vertex and fragment interfaces the game has used. These hints only prepare
+translation and library parts; a real draw still validates the current state and texture queries.
+When a draw reaches work already queued by lookahead, it can take over the compile immediately.
+
 On NVIDIA, Mario Kart World keeps fast-linked graphics pipelines during play to leave driver
 time for required builds. Set `EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional
 whole-pipeline optimization during play.

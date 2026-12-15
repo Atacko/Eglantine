@@ -661,7 +661,7 @@ void PipelineCache::Impl::BuildObserved(const Key& key,
     std::array<StageProgram, STAGE_COUNT> programs{};
     DiscoveryOracle oracle{observation.queries};
     TranslateInput input;
-    input.speculative = true;
+    input.purpose = TranslateInput::Purpose::Prefetch;
     input.oracle = &oracle;
     for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
         const auto& source = observation.programs[stage];
@@ -780,6 +780,7 @@ void PipelineCache::Impl::PrepareObservedInputs(std::span<Discovery::Inputs> obs
             key.targets = *pass;
             key.state = request.state;
             key.Finalize();
+            ObserveProgram(request);
             enqueue(observation, key, graphics, pending_graphics);
         }
     }

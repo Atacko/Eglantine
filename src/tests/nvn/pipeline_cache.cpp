@@ -46,7 +46,9 @@
 #include "video_core/shader_notify.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
+#include "video_core/renderer_vulkan/nvn/nvn_discovery_writer.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
+#include "video_core/renderer_vulkan/nvn/nvn_program_warmup.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
@@ -2623,6 +2625,44 @@ TEST_CASE("Graphics lookahead builds the next pipeline without skipping a draw",
     CHECK(stats.async_not_ready == 0);
 }
 
+TEST_CASE("A draw claims a queued prefetch while all compile workers are busy",
+          "[nvn][pipeline-lookahead]") {
+    using namespace std::chrono_literals;
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    auto options = AsyncOptions(false);
+    options.prefetch_graphics = true;
+    PipelineCache cache{*vulkan->device, options};
+    const auto fragment = MakeTexturedFragment();
+    FreezableOracle blocked;
+    blocked.SetGate(false);
+    SCOPE_EXIT { blocked.SetGate(true); };
+
+    const auto workers = std::clamp(std::thread::hardware_concurrency() / 3, 2u, 4u);
+    for (u32 i = 0; i < workers; ++i) {
+        const auto vertex = MakeAddProgram(0, 12 + i);
+        cache.PrefetchGraphics(MakeGraphicsRequest(vertex, fragment, &blocked), 0);
+    }
+    FreezableOracle live;
+    const auto vertex = MakeAddProgram(0, 24);
+    const auto request = MakeGraphicsRequest(vertex, fragment, &live);
+    cache.PrefetchGraphics(request, 0);
+    REQUIRE(cache.Stats().prefetch_queued == workers + 1);
+
+    auto demand = std::async(std::launch::async, [&] { return cache.GetGraphics(request); });
+    const bool ready = demand.wait_for(5s) == std::future_status::ready;
+    blocked.SetGate(true);
+    REQUIRE(ready);
+    const auto result = demand.get();
+    REQUIRE(result);
+    cache.Flush();
+    CHECK(cache.GetGraphics(request) == result);
+    CHECK(cache.Stats().compiled_at_runtime == workers + 1);
+    CHECK(cache.Stats().prefetch_used == 1);
+}
+
 TEST_CASE("Lookahead defers an uncaptured texture query without rejecting the program",
           "[nvn][pipeline-lookahead]") {
     const auto vulkan = MakeHeadlessVulkan();
@@ -4078,6 +4118,120 @@ TEST_CASE("GPL: program preparation deduplicates stages and respects the setting
     }
 }
 
+TEST_CASE("NVN program hints distinguish fragment passes and retain the matching vertex types",
+          "[nvn][nvn-shader-parts][pipeline-lookahead]") {
+    Vulkan::Nvn::Detail::ProgramWarmup warmup;
+    const auto vertex = MakeAddProgram(0, 2);
+    const auto fragment = MakeTexturedFragment();
+    auto other_vertex = MakeAddProgram(0, 3);
+    auto other_fragment = MakeTexturedFragment();
+    // Change only the first generic input of each shader header.
+    other_vertex.code[24] = 0x0f;
+    other_fragment.code[24] = 0x55;
+    other_vertex.hash = Vulkan::Nvn::HashProgramStage(other_vertex.control, other_vertex.code);
+    other_fragment.hash =
+        Vulkan::Nvn::HashProgramStage(other_fragment.control, other_fragment.code);
+    auto mesh = MakeGraphicsRequest(vertex, fragment, nullptr);
+    mesh.state.vertex_types[0] = 1;
+    mesh.targets.color[0] = VK_FORMAT_R8G8B8A8_UNORM;
+    auto pass = MakeGraphicsRequest(other_vertex, other_fragment, nullptr);
+    pass.state.vertex_types[0] = 2;
+    pass.targets.color[0] = VK_FORMAT_R16G16B16A16_SFLOAT;
+    warmup.Observe(mesh);
+    warmup.Observe(pass);
+    const auto program = std::make_shared<std::array<TestProgram, 2>>(
+        std::array<TestProgram, 2>{vertex, other_fragment});
+    auto upcoming = MakeGraphicsRequest((*program)[0], (*program)[1], nullptr);
+    warmup.Enqueue(upcoming.stages, program);
+    warmup.Enqueue(upcoming.stages, program);
+    const auto work = warmup.Next();
+    REQUIRE(work);
+    CHECK(work->recipe.targets == pass.targets);
+    CHECK(work->recipe.state.vertex_types == mesh.state.vertex_types);
+    CHECK_FALSE(warmup.Next());
+}
+
+TEST_CASE("GPL: an interface hint warms reusable stages without bypassing live validation",
+          "[nvn][nvn-shader-parts][pipeline-lookahead]") {
+    const auto vulkan = MakeHeadlessVulkanWithGpl();
+    if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
+        SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
+    }
+
+    auto options = GplOptions();
+    options.prefetch_graphics = true;
+    options.gpl_optimize_after_presents = 30;
+    PipelineCache cache{*vulkan->device, options};
+    FreezableOracle oracle;
+    const auto previous = MakeAddProgram(0, 7);
+    auto program = std::make_shared<std::array<TestProgram, 2>>(
+        std::array<TestProgram, 2>{MakeAddProgram(0, 28), MakeTexturedFragment()});
+    auto request = MakeGraphicsRequest((*program)[0], (*program)[1], &oracle);
+    REQUIRE(cache.GetGraphics(MakeGraphicsRequest(previous, (*program)[1], &oracle)));
+    cache.PrepareProgram(request.stages, program);
+    cache.PrepareProgram(request.stages, program);
+    cache.OnPresent();
+    cache.Flush();
+    cache.OnPresent();
+    cache.Flush();
+    const auto warmed = cache.Stats();
+    CHECK(warmed.gpl_shader_sets_warmed == 1);
+    CHECK(warmed.graphics_pipelines == 1);
+    CHECK(warmed.compiled_at_runtime == 1);
+    CHECK(warmed.rejected_shaders == 0);
+
+    SECTION("Matching program is linked from cached parts") {
+        const auto result = cache.GetGraphics(request);
+        REQUIRE(result);
+        CHECK(result->fast_linked);
+        CHECK(cache.Stats().gpl_cached_links == warmed.gpl_cached_links + 1);
+        CHECK(cache.Stats().stages_reused == warmed.stages_reused + 2);
+        CHECK(cache.Stats().compiled_at_runtime == 2);
+    }
+
+    SECTION("Changing just the texture type invalidates the hinted fragment stage") {
+        FreezableOracle actual;
+        actual.answer.type = Shader::TextureType::ColorArray2D;
+        request.oracle = &actual;
+        const auto result = cache.GetGraphics(request);
+        REQUIRE(result);
+        CHECK(result->QueriesMatch(actual));
+        CHECK_FALSE(result->QueriesMatch(oracle));
+        CHECK(cache.Stats().stages_reused == warmed.stages_reused + 1);
+    }
+
+    SECTION("A different render target and texture type are respected") {
+        FreezableOracle actual;
+        actual.answer.type = Shader::TextureType::ColorArray2D;
+        request.oracle = &actual;
+        request.targets.color[0] = VK_FORMAT_R32_UINT;
+        const auto result = cache.GetGraphics(request);
+        REQUIRE(result);
+        CHECK(result->QueriesMatch(actual));
+        CHECK_FALSE(result->QueriesMatch(oracle));
+        CHECK(cache.Stats().gpl_cached_links == warmed.gpl_cached_links);
+        CHECK(cache.Stats().translation_failures == 0);
+    }
+
+    SECTION("Released, previously observed and cleared programs cost no new warmups") {
+        auto expired = std::make_shared<std::array<TestProgram, 2>>(
+            std::array<TestProgram, 2>{MakeAddProgram(0, 77), MakeTexturedFragment()});
+        cache.PrepareProgram(MakeGraphicsRequest((*expired)[0], (*expired)[1], &oracle).stages,
+                             expired);
+        cache.Flush();
+        expired.reset();
+        cache.OnPresent();
+        cache.Flush();
+        CHECK(cache.Stats().gpl_shader_sets_warmed == 1);
+        cache.ClearShaders();
+        cache.PrepareProgram(request.stages, program);
+        cache.OnPresent();
+        cache.Flush();
+        CHECK(cache.Stats().gpl_shader_sets_warmed == 1);
+        CHECK(cache.Stats().graphics_pipelines == 0);
+    }
+}
+
 TEST_CASE("GPL: the emulated GPU path ignores nvn_pipeline_library", "[nvn]") {
     // The extension costs memory (VK_EXT_graphics_pipeline_library, see vulkan_device.cpp) and
     // only the NVN HLE uses it for this setting: on the emulated GPU the device leaves it off.
@@ -4563,6 +4717,51 @@ TEST_CASE("Mandatory graphics waits only for its matching saved texture variant"
     CHECK(warm.Stats().compiled_at_runtime == 1);
     CHECK(warm.GetGraphics(saved) == saved_pipeline);
     CHECK(warm.GetGraphics(live) == live_pipeline);
+}
+
+TEST_CASE("NVN portable overflow retains its startup prefix and newest observations",
+          "[nvn][portable-discovery]") {
+    namespace Discovery = Vulkan::Nvn::Discovery;
+    using Writer = Discovery::RotatingWriter;
+    constexpr u64 title = 0x1234;
+    constexpr Discovery::BuildId build{1, 2, 3};
+    TempDirectory directory;
+    const auto path = directory.path / Discovery::FileName(title, build);
+    REQUIRE(Discovery::Save(path, title, build, {}));
+    const auto header = std::filesystem::file_size(path);
+    std::array<Discovery::Inputs, 9> inputs;
+    for (u32 i = 0; i < inputs.size(); ++i) {
+        auto program = MakeAddProgram(Vulkan::Nvn::STAGE_COMPUTE, i + 1);
+        inputs[i].programs[Vulkan::Nvn::STAGE_COMPUTE] = {
+            program.hash, std::move(program.control), std::move(program.code)};
+    }
+    const bool byte_limit = GENERATE(false, true);
+    const size_t bytes = header + 8 * Discovery::Encode(inputs.front()).size();
+    {
+        Writer writer{byte_limit ? 32u : 8u, byte_limit ? bytes : Discovery::MAX_FILE_BYTES, 2};
+        REQUIRE(writer.Lock(path));
+        REQUIRE(writer.Open(title, build, {}, false));
+        for (size_t i = 0; i < 8; ++i) {
+            REQUIRE(writer.Append(Discovery::Encode(inputs[i])) == Writer::Result::Written);
+        }
+        const auto next = Discovery::Encode(inputs.back());
+        CHECK(writer.Append(next, false) == Writer::Result::Full);
+        REQUIRE(writer.Append(next) == Writer::Result::Written);
+        CHECK(writer.Append(next) == Writer::Result::Duplicate);
+        CHECK(writer.Append(Discovery::Encode(inputs[1])) == Writer::Result::Duplicate);
+        bool found = true;
+        REQUIRE(writer.Contains(Discovery::Encode(inputs[2]), found));
+        CHECK_FALSE(found);
+    }
+    std::vector<Discovery::Inputs> reloaded;
+    const auto result = Discovery::Load(path, title, build, reloaded);
+    REQUIRE(result.status == Vulkan::Nvn::Disk::LoadStatus::Loaded);
+    REQUIRE_FALSE(result.HasBadTail());
+    REQUIRE(reloaded.size() == (byte_limit ? 5u : 6u));
+    for (size_t i = 0; i < reloaded.size(); ++i) {
+        const size_t expected = i < 2 ? i : inputs.size() - reloaded.size() + i;
+        CHECK(Discovery::Encode(reloaded[i]) == Discovery::Encode(inputs[expected]));
+    }
 }
 
 TEST_CASE("NVN records an observed prefetch or native hit exactly once on real use",

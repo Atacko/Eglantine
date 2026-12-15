@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_discovery_writer.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
+#include "video_core/renderer_vulkan/nvn/nvn_program_warmup.h"
 #include "video_core/renderer_vulkan/vk_pipeline_library.h"
 #include "video_core/shader_log.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -193,9 +194,26 @@ struct StageArtifact {
 };
 
 struct PendingKey {
+    using Build = std::function<void(const std::shared_ptr<PendingKey>&)>;
+
+    // A worker and a draw that has caught up to the lookahead can both reach
+    // this key. Only the first takes the job. Never compile under the lock.
+    static bool RunQueued(const std::shared_ptr<PendingKey>& key) {
+        Build build;
+        {
+            std::scoped_lock lock{key->mutex};
+            build.swap(key->queued);
+        }
+        if (!build) {
+            return false;
+        }
+        build(key);
+        return true;
+    }
+
     struct SavedRecipe {
         std::vector<TextureQuery> queries;
-        std::function<void(const std::shared_ptr<PendingKey>&)> build;
+        Build build;
         std::once_flag once;
         /// A loader, a real draw, or a lookahead worker has taken responsibility.
         std::atomic_flag claimed{};
@@ -205,6 +223,7 @@ struct PendingKey {
     bool speculative{};
     std::mutex mutex;
     std::condition_variable cv;
+    Build queued; ///< Guarded by mutex. The job does not own its key.
     std::atomic<int> outstanding{0};
     /// Native and portable recipes for this key, guarded by pipeline_mutex.
     std::vector<std::shared_ptr<SavedRecipe>> saved_recipes;
@@ -354,7 +373,8 @@ struct PipelineCache::Impl {
 
     // --- translation --------------------------------------------------------------------------
     struct TranslateInput {
-        bool speculative{};
+        enum class Purpose { Demand, Prefetch, ProgramHint };
+        Purpose purpose{Purpose::Demand};
         std::array<const StageProgram*, STAGE_COUNT> programs{};
         /// Graphics: everything the translation reads of the draw's state; null for compute.
         const TranslationState* translation{};
@@ -505,6 +525,9 @@ struct PipelineCache::Impl {
                        const GraphicsFixedState& state, const RenderPassKey& targets);
     void DeferOptimize(std::shared_ptr<GraphicsPipeline> pipeline, std::shared_ptr<ShaderSet> set,
                        const GraphicsFixedState& state, const RenderPassKey& targets);
+    void ObserveProgram(const GraphicsRequest& request);
+    void QueueProgramWarmup();
+    void WarmProgram(const ProgramWarmup::Work& work);
     void NoteGraphicsUsed(GraphicsPipeline& pipeline);
     void OnPresent();
     void PrepareProgram(const std::array<StageProgram, STAGE_COUNT>& stages,
@@ -533,7 +556,6 @@ struct PipelineCache::Impl {
         GraphicsKey key;
         bool had_variants{};
         bool speculative{};
-        std::shared_ptr<PendingKey> pending;
     };
     struct AsyncComputeJob {
         ComputeRequest request;
@@ -542,7 +564,6 @@ struct PipelineCache::Impl {
         ComputeKey key;
         bool had_variants{};
         bool speculative{};
-        std::shared_ptr<PendingKey> pending;
     };
     [[nodiscard]] bool AsyncEnabled(const bool* not_ready) const noexcept {
         return options.async_compile && not_ready != nullptr && async_workers != nullptr;
@@ -551,8 +572,9 @@ struct PipelineCache::Impl {
     void ScanAhead(const std::function<void(u64)>& look_ahead, u64 key_hash);
     /// Counts a "not ready" answer and logs the first few with the program hashes.
     void NoteNotReady(std::string_view what, std::span<const u64> hashes);
-    void RunAsyncGraphics(AsyncGraphicsJob& job);
-    void RunAsyncCompute(AsyncComputeJob& job);
+    void QueueAsync(const std::shared_ptr<PendingKey>& key, PendingKey::Build build);
+    void RunAsyncGraphics(AsyncGraphicsJob& job, const std::shared_ptr<PendingKey>& key);
+    void RunAsyncCompute(AsyncComputeJob& job, const std::shared_ptr<PendingKey>& key);
     /// Drops one claim on `pending` (and the map entry when it was the last), wakes waiters.
     template <typename Map, typename Key>
     void ReleasePending(Map& map, const Key& key, const std::shared_ptr<PendingKey>& pending) {
@@ -770,7 +792,7 @@ struct PipelineCache::Impl {
     std::atomic<bool> stopping{};
     std::mutex loader_mutex;
     std::condition_variable loader_cv;
-    bool loader_done{};
+    std::atomic<bool> loader_done{};
     std::atomic<bool>
         loader_queued{}; ///< every cached pipeline is registered in pending_* (or in the maps)
     /// Preload progress for the loading screen (options.load_progress): one step per cached
@@ -816,7 +838,7 @@ struct PipelineCache::Impl {
     std::atomic<u64> stat_gpl_modules_reused{};
     std::atomic<u64> stat_gpl_whole{};
     std::atomic<u64> stat_gpl_optimized{};
-    std::atomic<u64> stat_gpl_warmed{}; ///< shader sets whose parts the preload compiled
+    std::atomic<u64> stat_gpl_warmed{}; ///< shader sets warmed before demand
     std::atomic<u64> stat_gpl_optimize_failed{};
     std::atomic<u64> stat_gpl_optimize_ns{};
     std::atomic<u64> stat_gpl_optimize_slow{}; ///< optimized compiles over 50 ms (background)
@@ -831,6 +853,8 @@ struct PipelineCache::Impl {
     /// Optimize jobs and program preparations queued and not finished (guarded by gpl_mutex).
     std::mutex gpl_mutex;
     std::condition_variable gpl_cv;
+    ProgramWarmup program_warmup;
+    bool warming_program{};
     u64 gpl_outstanding{};
     std::unordered_map<const GraphicsPipeline*, DeferredOptimize> deferred_optimizes;
     /// Compiles the shader parts of one link side by side (the calling thread waits for them).
