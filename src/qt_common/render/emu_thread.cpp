@@ -64,6 +64,9 @@ void EmuThread::run() {
         std::unique_lock lk{m_should_run_mutex};
         if (m_should_run) {
             QtCommon::system->Run();
+            if (QtCommon::system->IsStopRequested()) {
+                break;
+            }
             m_stopped.Reset();
 
             m_should_run_cv.wait(lk, stop_token, [&] {
@@ -92,6 +95,11 @@ void EmuThread::run() {
     gpu.LoadProgress().Clear();
     QtCommon::system->DetachDebugger();
     QtCommon::system->ShutdownMainProcess();
+
+    // The core is torn down: wake a frontend that is waiting on the OS event instead of on
+    // QThread, which may never become usable if the worker had to be abandoned.
+    m_core_stopped.store(true, std::memory_order_release);
+    m_stopped_event.Set();
 }
 
 void EmuThread::ReloadDiskShaderCache(u64 program_id) {

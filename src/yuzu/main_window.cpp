@@ -12,6 +12,8 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
+
 #include <boost/algorithm/string/split.hpp>
 #include "common/driver_shader_cache.h"
 #include "common/fs/path_util.h"
@@ -382,6 +384,9 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 constexpr int default_mouse_hide_timeout = 2500;
 constexpr int default_input_update_timeout = 1;
 constexpr int EmuThreadStopTimeoutMs = 10'000;
+// A cooperative stop can still miss a worker stuck in host code. After this long the frontend
+// saves its state and exits instead of touching the QThread again.
+constexpr int EmuThreadAbandonWaitMs = 5'000;
 
 constexpr size_t CopyBufferSize = 1_MiB;
 
@@ -2794,7 +2799,10 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     game_list->setDisabled(true);
 
     // Create and start the emulation thread
+    emu_thread_abandoned = false;
     QtCommon::emu_thread = std::make_unique<EmuThread>();
+    connect(QtCommon::emu_thread.get(), &QThread::finished, this, &MainWindow::OnEmulationStopped,
+            Qt::QueuedConnection);
     emit EmulationStarting();
     QtCommon::emu_thread->start();
 
@@ -2927,8 +2935,6 @@ bool MainWindow::OnShutdownBegin() {
 
     if (QtCommon::system->IsShuttingDown()) {
         status_bar_update_timer.stop();
-        connect(QtCommon::emu_thread.get(), &QThread::finished, this,
-                &MainWindow::OnEmulationStopped, Qt::UniqueConnection);
         return false;
     }
 
@@ -2951,10 +2957,8 @@ bool MainWindow::OnShutdownBegin() {
     discord_rpc->Pause();
 
     RequestGameExit();
-    QtCommon::emu_thread->disconnect();
     QtCommon::emu_thread->SetRunning(true);
 
-    connect(QtCommon::emu_thread.get(), &QThread::finished, this, &MainWindow::OnEmulationStopped);
     emit EmulationStopping();
 
     int shutdown_time = 1000;
@@ -2996,23 +3000,82 @@ void MainWindow::OnEmulationStopTimeExpired() {
 }
 
 void MainWindow::OnEmulationStopTimeout() {
-    TerminateEmulationThread();
-    OnEmulationStopped();
+    // The worker survived the graceful stop and QThread::terminate() cannot be used: it can kill
+    // the thread while it holds Qt's thread mutex, which then deadlocks the next QThread call on
+    // the GUI thread (#1005). Ask the core and GPU to leave their loops instead, then wait on the
+    // worker's own event rather than on QThread.
+    if (!QtCommon::emu_thread || !emulation_running || emu_thread_abandoned) {
+        return;
+    }
+
+    LOG_WARNING(Frontend,
+                "Emulation thread still running {} ms after the stop request; requesting a "
+                "cooperative stop",
+                EmuThreadStopTimeoutMs);
+    QtCommon::system->RequestStop();
+    QtCommon::emu_thread->ForceStop();
+
+    if (QtCommon::emu_thread->WaitForStop(std::chrono::milliseconds(EmuThreadAbandonWaitMs))) {
+        OnEmulationStopped();
+        return;
+    }
+
+    AbandonEmulationThread();
 }
 
-void MainWindow::TerminateEmulationThread() {
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
-        LOG_ERROR(Frontend, "Emulation thread failed to stop, terminating it");
-        QtCommon::emu_thread->terminate();
-        QtCommon::emu_thread->wait();
+void MainWindow::AbandonEmulationThread() {
+    if (emu_thread_abandoned) {
+        return;
     }
+
+    // From here on, do not call any QThread method on this object: terminate() may already have
+    // left its internal mutex poisoned in older builds, and the worker still owns the core.
+    emu_thread_abandoned = true;
+    LOG_CRITICAL(Frontend, "Emulation thread still running {} ms after a cooperative stop; "
+                           "abandoning it",
+                 EmuThreadAbandonWaitMs);
+    FinishAbandonedShutdown();
+}
+
+void MainWindow::FinishAbandonedShutdown() {
+    // The worker owns the guest, GPU and system state that the normal teardown releases, so run
+    // only the frontend save here and let the OS reap the worker with the process.
+    shutdown_timer.stop();
+    emu_terminate_timer.stop();
+    status_bar_update_timer.stop();
+    emulation_running = false;
+
+    UpdateUISettings();
+    game_list->SaveInterfaceLayout();
+    UISettings::SaveWindowState();
+    hotkey_registry.SaveHotkeys();
+    if (config) {
+        config->SaveAllValues();
+    }
+
+    // _Exit skips destructors, so the abandoned QThread is never destroyed or queried.
+    if (QtCommon::emu_thread) {
+        QtCommon::emu_thread.release();
+    }
+
+    LOG_CRITICAL(Frontend,
+                 "Emulation thread abandoned; saved settings and exiting without emulation "
+                 "teardown");
+    Common::Log::Stop();
+    std::_Exit(EXIT_SUCCESS);
 }
 
 void MainWindow::OnEmulationStopped() {
     if (!emulation_running) {
         return;
     }
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
+    if (emu_thread_abandoned) {
+        FinishAbandonedShutdown();
+        return;
+    }
+    // run() sets this once ShutdownMainProcess has returned. Querying QThread::isRunning() is
+    // what blocked the GUI thread when the worker was abandoned, so use the worker's own flag.
+    if (!QtCommon::emu_thread || !QtCommon::emu_thread->HasStopped()) {
         return;
     }
     HideFullscreen();
@@ -3115,18 +3178,27 @@ void MainWindow::ShutdownGame() {
     // TODO(crueter): make this common as well (frontend_common?)
     play_time_manager->Stop();
     OnShutdownBegin();
-    OnEmulationStopTimeExpired();
-    emu_terminate_timer.stop();
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
-        QEventLoop loop;
-        QTimer timeout;
-        timeout.setSingleShot(true);
-        connect(QtCommon::emu_thread.get(), &QThread::finished, &loop, &QEventLoop::quit);
-        connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-        timeout.start(EmuThreadStopTimeoutMs);
-        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    if (!QtCommon::emu_thread || emu_thread_abandoned) {
+        return;
     }
-    TerminateEmulationThread();
+    emu_terminate_timer.stop();
+    QtCommon::emu_thread->ForceStop();
+
+    // Wait on the worker's event, not on QThread. A stopper stuck in host code would otherwise
+    // turn this into an unbounded wait (#1005).
+    if (!QtCommon::emu_thread->WaitForStop(std::chrono::milliseconds(EmuThreadStopTimeoutMs))) {
+        LOG_WARNING(Frontend,
+                    "Emulation thread still running {} ms after the stop request; requesting a "
+                    "cooperative stop",
+                    EmuThreadStopTimeoutMs);
+        QtCommon::system->RequestStop();
+        QtCommon::emu_thread->ForceStop();
+        if (!QtCommon::emu_thread->WaitForStop(
+                std::chrono::milliseconds(EmuThreadAbandonWaitMs))) {
+            AbandonEmulationThread();
+            return;
+        }
+    }
     OnEmulationStopped();
 }
 
@@ -6373,7 +6445,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     if (QtCommon::emu_thread && emulation_running) {
         event->ignore();
-        if (!QtCommon::emu_thread->isRunning()) {
+        if (emu_thread_abandoned) {
+            return;
+        }
+        if (QtCommon::emu_thread->HasStopped()) {
             OnEmulationStopped();
             return;
         }

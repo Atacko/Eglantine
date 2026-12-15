@@ -251,6 +251,9 @@ public:
     /// core timing events.
     void Start();
 
+    /// Requests that the GPU thread stop its loop, without joining it.
+    void RequestStop();
+
     /// Performs any additional necessary steps to shutdown GPU emulation.
     void NotifyShutdown();
 
