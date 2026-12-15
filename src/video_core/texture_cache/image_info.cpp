@@ -159,6 +159,7 @@ ImageInfo::ImageInfo(const TICEntry& config) noexcept {
 
 ImageInfo::ImageInfo(const Maxwell3D::Regs::RenderTargetConfig& ct,
                      Tegra::Texture::MsaaMode msaa_mode) noexcept {
+    is_color_target = true;
     forced_flushed =
         ct.tile_mode.is_pitch_linear && !Settings::values.use_reactive_flushing.GetValue();
     dma_downloaded = forced_flushed;

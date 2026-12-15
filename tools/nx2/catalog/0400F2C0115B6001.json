@@ -1,0 +1,10 @@
+{
+ "title": "0400F2C0115B6001",
+ "game": "The Legend of Zelda: Tears of the Kingdom – Nintendo Switch 2 Edition",
+ "notes": "",
+ "programs": [
+  {"key": "8dc5187498a62f5d", "hash": "e78525aa9efa637e", "stage": "pixel", "object": "Cloud composite", "how": "Great Sky Island frame capture, blends half-resolution cloud colour using full and half resolution depth.", "updated": "2026-12-13T06:26:27Z"},
+  {"key": "9a336969397121dc", "hash": "cd20fb8d37d63308", "stage": "pixel", "object": "Cloud horizon scene colour and depth", "how": "Great Sky Island frame capture, samples the preceding half-size B10G11R11 result and full-size R32 depth. Stale input showed old scenery below the horizon.", "updated": "2026-12-13T06:26:27Z"},
+  {"key": "f3101c1c66f1677f", "hash": "3863ca219f3504c9", "stage": "pixel", "object": "Half-resolution scene colour after clouds", "how": "Great Sky Island frame capture, samples the composited scene and draws into the padded half-size B10G11R11 target.", "updated": "2026-12-13T06:26:27Z"}
+ ]
+}
