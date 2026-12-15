@@ -50,6 +50,7 @@
 #include "updater/tester_build_monitor.h"
 #endif
 
+class QFileSystemWatcher;
 class QtConfig;
 class EmuThread;
 class GameList;
@@ -298,7 +299,8 @@ private:
                   bool allow_recommended_settings_prompt = true);
     void BootGameFromList(const QString& filename, StartGameType with_config);
     void ShutdownGame();
-    void TerminateEmulationThread();
+    void AbandonEmulationThread();
+    void FinishAbandonedShutdown();
 
     void SetDiscordEnabled(bool state);
     void LoadAmiibo(const QString& filename);
@@ -431,14 +433,17 @@ private slots:
 #endif
     void OnGameListRefresh();
     void InitializeHotkeys();
+    void WatchControlsReloadRequests();
+    void RetryControlsReloadLater();
+    void OnControlsReloadRequested();
     void ToggleFullscreen();
-    bool UsingExclusiveFullscreen();
     void ShowFullscreen();
     void HideFullscreen();
     void ToggleWindowMode();
     void ResetWindowSize(u32 width, u32 height);
+    void ResetWindowSizePhysical(u32 width, u32 height);
+    void FitWindowToDisplay();
     void ResetWindowSize720();
-    void ResetWindowSize900();
     void ResetWindowSize1080();
 
     void SetGameListMode(Settings::GameListMode mode);
@@ -547,10 +552,13 @@ private:
     std::set<u64> asked_recommended_settings;
 
     GRenderWindow* render_window = nullptr;
+    QWidget* fullscreen_window = nullptr;
+    std::optional<Qt::WindowFlags> fullscreen_window_flags;
     GameList* game_list = nullptr;
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     QTimer emu_terminate_timer;
+    bool emu_thread_abandoned = false;
     OverlayDialog* shutdown_dialog{};
     PerformanceOverlay* perf_overlay = nullptr;
     ShaderStatusOverlay* shader_status_overlay = nullptr;
@@ -593,6 +601,10 @@ private:
 
     UserDataMigrator user_data_migrator;
     std::unique_ptr<QtConfig> config;
+    QFileSystemWatcher* controls_reload_watcher = nullptr;
+    bool controls_reload_queued = false;
+    // Players that use the running game's own input profile
+    std::vector<std::size_t> game_input_profile_players;
 
     // Whether emulation is currently running in yuzu.
     bool emulation_running = false;

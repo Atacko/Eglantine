@@ -3,9 +3,11 @@ name: daily
 run-name: daily build of ${{ vars.DAILY_BRANCH || 'nx2-experimental' }}
 
 # GitHub only runs a schedule from the default branch's copy of a workflow, so this small
-# workflow lives here and starts ci.yml on the daily branch, which then builds with the
-# workflow files of that branch. Nothing is dispatched when the branch has not moved since the
-# last daily build.
+# workflow lives here and starts ci.yml there. The run is dispatched on the default branch but
+# builds the daily branch's tip: a run can only restore caches from its own ref or the default
+# branch, so the daily (the only frequent build) is what keeps the shared compiler cache warm for
+# releases, branch builds, and pull requests. Nothing is dispatched when the branch has not moved
+# since the last daily build.
 on:
   schedule:
     - cron: "0 3 * * *"
@@ -20,13 +22,14 @@ jobs:
     name: Start daily build
     runs-on: ubuntu-26.04
     steps:
-      - name: Dispatch ci.yml on the daily branch
+      - name: Dispatch ci.yml for the daily branch
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           DAILY_BRANCH: ${{ vars.DAILY_BRANCH || 'nx2-experimental' }}
         run: |
           set -euo pipefail
+          default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
           tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/$DAILY_BRANCH" --jq .sha)
           latest=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName \
             --jq 'first(.[] | .tagName | select(startswith("daily-"))) // ""')
@@ -35,5 +38,5 @@ jobs:
             echo "Skipping: $latest already has $tip"
             exit 0
           fi
-          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$DAILY_BRANCH" \
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$default_branch" \
             -f kind=daily -f pgo=both

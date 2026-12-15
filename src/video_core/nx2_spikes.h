@@ -52,6 +52,10 @@ enum class Event : u32 {
     JitFastmemRecompile, ///< Blocks recompiled after a fastmem fault (polled from the JIT)
     JitInvalidate,      ///< Guest code cache range invalidations (amount: bytes)
     JitClear,           ///< Whole guest code cache clears
+    JitCacheFull,       ///< Whole code cache dropped because it was full (polled from the JIT)
+    JitCompileOtherCore, ///< Compiles of code another core already compiled (polled, opt-in)
+    JitCompileSameCore, ///< Compiles of code this core already compiled (polled, opt-in)
+    JitCompileSameDescriptor, ///< Of those, with the same FPCR and mode: the block was dropped
     Svc,                ///< Every SVC (time: inside the call, blocked time included)
     SvcSleep,           ///< SleepThread, yields included
     SvcWaitSync,        ///< WaitSynchronization

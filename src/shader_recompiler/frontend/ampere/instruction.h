@@ -67,6 +67,7 @@ struct LoweringOptions {
     u64 native_code_address{};
     // Validation only. Translation gets the stage from the live or cached environment.
     TessellationStage tessellation_stage{};
+    bool register_copies{};
 };
 
 /// Non-owning view of a native Ampere program ready for direct translation.

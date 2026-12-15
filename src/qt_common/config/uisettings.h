@@ -16,6 +16,7 @@
 #include <vector>
 #include <QByteArray>
 #include <QMetaType>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -93,9 +94,11 @@ struct Values {
     QByteArray renderwindow_geometry;
 
     QByteArray gamelist_header_state;
+    QSize game_properties_size;
 
     Setting<bool> single_window_mode{linkage, true, "singleWindowMode", Category::Ui};
     Setting<bool> fullscreen{linkage, false, "fullscreen", Category::Ui};
+    Setting<bool> fill_display_in_fullscreen{linkage, true, "fillDisplayInFullscreen", Category::Ui};
     Setting<bool> show_filter_bar{linkage, true, "showFilterBar", Category::Ui};
     Setting<bool> show_status_bar{linkage, true, "showStatusBar", Category::Ui};
     Setting<bool> show_session_timer{linkage, true, "showSessionTimer", Category::Ui};
@@ -297,13 +300,17 @@ extern Values values;
 
 u32 CalculateWidth(u32 height, Settings::AspectRatio ratio);
 
-/// Game icon sizes run from MinGameIconSize to MaxGameIconSize in GameIconSizeStep steps.
+/// Game icon sizes use GameIconSizeStep steps, with a larger limit for the carousel.
 constexpr u32 MinGameIconSize = 64;
 constexpr u32 MaxGameIconSize = 256;
 constexpr u32 GameIconSizeStep = 32;
 
+constexpr u32 MaxGameIconSizeForMode(Settings::GameListMode mode) {
+    return mode == Settings::GameListMode::CarouselView ? 512 : MaxGameIconSize;
+}
+
 Settings::Setting<u32, true>& GameIconSizeSetting(Settings::GameListMode mode);
-/// The mode's icon size, snapped into the range above.
+/// The mode's icon size, snapped into its allowed range.
 u32 GameIconSize(Settings::GameListMode mode);
 /// The icon size of the current game list mode.
 u32 GameIconSize();

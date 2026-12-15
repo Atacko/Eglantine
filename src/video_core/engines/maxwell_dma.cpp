@@ -221,7 +221,10 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
     copy_info.length_x = regs.line_length_in;
     copy_info.length_y = regs.line_count;
     auto& accelerate = rasterizer->AccessAccelerateDMA();
-    if (!reverse_rows && regs.src_params.layer == 0 &&
+    // The accelerated copy writes, traps and tracks one run of device memory.
+    const bool contiguous_dst = memory_manager.IsContinuousRange(
+        dst_operand.address, size_t{dst_operand.pitch} * dst_operand.height);
+    if (!reverse_rows && regs.src_params.layer == 0 && contiguous_dst &&
         accelerate.ImageToBuffer(copy_info, src_operand, dst_operand)) {
         return;
     }

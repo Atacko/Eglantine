@@ -1,0 +1,65 @@
+--- a/tools/sailgen/arm64.h
++++ b/tools/sailgen/arm64.h
+@@ -54,6 +54,7 @@
+ /* a guest access's register offset takes no displacement with it: mach_a64.h makes the memory's base plus the
+    register once a region, each access of it then [that, #displacement] with no ADD of its own */
+ #define SGX_MEM_INDEX_OR_DISP 1
++#define SGX_FASTMEM 1
+ /* the state's address (X19, the callee's) plus SGX_BASE_BIAS: the A64 state's V registers (CPU.v) and the A32 one's
+    D registers (SnxArmCPU.d) start 8 past a multiple of 16, so a Q register's LDR or STR of them takes the scaled
+    offset (no ADD of the address first) only from 8 past the structure. sga_ldst and sga_fp_ldst take its fields'
+--- a/tools/sailgen/arm64_a64.h
++++ b/tools/sailgen/arm64_a64.h
+@@ -21,16 +21,18 @@
+ static inline void sg_GuestStoreExclusive(SgCtx* g, SgD address, long long size, SgD value) {
+-    SgD in[4];
++    SgD in[5];
+     in[0] = sgx_val(64, sgx_mem(g));
+-    in[1] = address;
++    in[1] = sgx_fastmem_offset(g, address);
+     if (size == 16) {
+-        static const signed char fix[4] = {2, 3, 4, 5};
++        static const signed char fix[5] = {2, 3, 4, 5, 6};
++        in[4] = address;
+         in[2] = sg_d_slice(g, value, 63, 0);
+         in[3] = sg_d_slice(g, value, 127, 64);
+-        g->status = sgx_mach(g, SGX_M_STXP, in, fix, 4, 3, SGA_M_CLOBBER, 1, 32).v;
++        g->status = sgx_mach(g, SGX_M_STXP, in, fix, 5, 3, SGA_M_CLOBBER, 1, 32).v;
+     } else {
+-        static const signed char fix[3] = {2, 3, 4};
++        static const signed char fix[4] = {2, 3, 4, 6};
++        in[3] = address;
+         in[2] = sg_d_zext(g, value, 64);
+-        g->status = sgx_mach(g, SGX_M_STX, in, fix, 3, sgx_log2(size), SGA_M_CLOBBER, 1, 32).v;
++        g->status = sgx_mach(g, SGX_M_STX, in, fix, 4, sgx_log2(size), SGA_M_CLOBBER, 1, 32).v;
+     }
+     sgx(g)->v[g->status].zab = 1;
+ }
+@@ -39,7 +41,7 @@
+     unsigned w = v.w;
+     SgD in[3];
+     in[0] = sgx_val(64, sgx_mem(g));
+-    in[1] = address;
++    in[1] = sgx_fastmem_offset(g, address);
+     in[2] = sg_d_zext(g, v, 64);
+     return sg_d_slice(g, sgx_mach(g, SGX_M_RMW, in, fix, 3, op << 2 | sgx_log2(w / 8), SGA_M_CLOBBER, 1, 64), w - 1, 0);
+ }
+@@ -56,7 +58,7 @@
+     unsigned w = expected.w;
+     SgD in[6];
+     in[0] = sgx_val(64, sgx_mem(g));
+-    in[1] = address;
++    in[1] = sgx_fastmem_offset(g, address);
+     if (w == 128) {
+         static const signed char fix[6] = {2, 3, 4, 5, 6, 7};
+         SgXIns* i;
+@@ -179,7 +181,8 @@
+     sga_state(b, 1, 4, 16, offsetof(CPU, excl_on));
+     fail[0] = b->n, sga_w(b, sge_a64_cbz(16, 0, 0));
+     sga_state(b, 1, 8, 16, offsetof(CPU, excl_addr));
+-    sga_w(b, sge_a64_subs_addsub_shift(SGA_ZR, 3, 0, 16, 0, 1)); /* CMP X3, X16 */
++    /* X6 still holds the original guest address. X3 is the confined host offset. */
++    sga_w(b, sge_a64_subs_addsub_shift(SGA_ZR, 6, 0, 16, 0, 1)); /* CMP X6, X16 */
+     fail[1] = b->n, sga_w(b, sge_a64_b_cond(1, 0));              /* B.NE */
+     sga_state(b, 1, 4, 16, offsetof(CPU, excl_size));
+     if (pair) {

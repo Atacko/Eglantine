@@ -206,6 +206,19 @@ void nvnDeviceGetSeparateSamplerHandle(Call& c) {
     c.ret.SetU64(static_cast<u64>(c.args.NextU32()) << 20);
 }
 
+u64 CombinedHandle(s32 texture_id, s32 sampler_id) {
+    return SignExtend(texture_id) | SignExtend(sampler_id) << 20;
+}
+
+bool TryTextureHandle(VideoCommon::Nvn::Recorder&, u64& result, const std::array<u64, 4>& args) {
+    const auto texture_id = static_cast<s32>(args[0]);
+    if (texture_id == 0) {
+        return false; // The ordinary handler checks the loaded SDK's convention.
+    }
+    result = CombinedHandle(texture_id, static_cast<s32>(args[1]));
+    return true;
+}
+
 /// Combined handle = texture id | sampler id << 20, both sign-extended as the SDK does. The SDKs
 /// whose function starts with a texture-id test (Ocarina of Time's, sdk+0x651c60) answer 0 for
 /// texture id 0; DeviceState::texture_zero_null_handle says which one the game has.
@@ -218,7 +231,7 @@ void nvnDeviceGetTextureHandle(Call& c) {
         c.ret.SetU64(0);
         return;
     }
-    c.ret.SetU64(SignExtend(texture_id) | SignExtend(sampler_id) << 20);
+    c.ret.SetU64(CombinedHandle(texture_id, sampler_id));
 }
 
 /// A texel fetch reads the texture descriptor and no sampler: the handle is the texture id.
@@ -460,7 +473,7 @@ void RegisterDeviceFunctions(Registry& registry) {
     NVN_HLE(registry, nvnDeviceGetInteger);
     NVN_HLE(registry, nvnDeviceGetCurrentTimestampInNanoseconds);
     NVN_HLE(registry, nvnDeviceSetIntermediateShaderCache);
-    NVN_HLE(registry, nvnDeviceGetTextureHandle);
+    registry.Add<&nvnDeviceGetTextureHandle>("nvnDeviceGetTextureHandle", &TryTextureHandle);
     NVN_HLE(registry, nvnDeviceGetTexelFetchHandle);
     NVN_HLE(registry, nvnDeviceGetImageHandle);
     NVN_HLE(registry, nvnDeviceInstallDebugCallback);

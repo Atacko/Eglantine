@@ -77,14 +77,31 @@ v1.9 remixes. It looks for `MKW/MKW1.8.0.nup` and, for the opt-in remixes,
 the suite's game paths. Rainbow Road requires a profile with Special Cup
 unlocked. The English course names are for the North American locale.
 
-Select the courses and variants you want to compare. For each trial, use the
-game window to open **Single Player → Time Trials**, pick the same character
-and kart, and select the requested course on the map. Leave **Solo Race**
-highlighted without confirming it. The runner checks the course name, confirms
-the race, waits for the race timer, then holds accelerate for 360 presents.
-Course selection requires a visible window, so this suite cannot run in
-background mode. These presets measure the opening of each standalone race;
-they do not replay full laps, connecting routes, rallies, or battle arenas.
+The suite is unattended, including in background mode. Each trial drives the
+menus to **Single Player → Time Trials**, confirms the default character and
+kart, then selects the requested course on the world map. Selection zooms the
+map out (`X`), moves the yellow selection brackets with the left stick, checks
+that the course card names the requested course, and confirms **Solo Race**
+before waiting for the race timer and holding accelerate for 360 presents.
+These presets measure the opening of each standalone race; they do not replay
+full laps, connecting routes, rallies, or battle arenas.
+
+Course screen positions live in
+`tools/nx2/benchmarks/mkw-course-map.json`. Regenerate the table if a game
+update moves the map, or when adding the v1.9 remixes:
+
+```sh
+python3 -I tools/nx2/benchmark.py tools/nx2/benchmarks/mkw-calibrate.json \
+  --games-dir "$HOME/Nextcloud/SwitchGames" --background \
+  --output "$HOME/benchmarks/mkw-calibration"
+```
+
+Against a game already sitting on the course map, `tools/nx2/mkw_courses.py`
+can calibrate (`--scan`) or test one course (`--select "Rainbow Road"`) over
+the debug server. Selection needs the debug server's screenshots and stick
+input; the benchmark runner starts and connects to it automatically. When a
+course cannot be selected the trial fails and writes `checkpoint-failed.png`
+with the screen at the timeout.
 
 ### Command line
 
@@ -189,10 +206,15 @@ menu order. Set the count to the number of populated entries for your profile.
 `{"wait_text": "Camera"}` to wait for text in a screenshot. The last three
 support `timeout_s`. A text checkpoint may also include `steps` to replay
 between unsuccessful checks, for example to advance tutorial dialogue.
-Use `{"wait_manual": ["Rainbow Road", "Solo Race"]}` to prompt the user and
-wait for those exact text lines on the same screen. `{"wait_race_timer": true}`
+`{"wait_menu": "Single Player"}` reads stylized menu panels with OCR and
+fuzzy matching, for screens `wait_text` cannot read.
+`{"select_course": "Rainbow Road"}` drives the Mario Kart World map to a
+calibrated course and verifies its card. `{"calibrate": true}` sweeps the map
+and rewrites the course table; the calibration suite uses it.
+`{"wait_manual": ["Rainbow Road", "Solo Race"]}` still prompts the user and
+waits for those exact text lines on the same screen. `{"wait_race_timer": true}`
 waits for a nonzero Mario Kart World Time Trial timer in the top-right HUD.
-Both accept `timeout_s`. A local suite can share `title`, `game`, `program_id`,
+These accept `timeout_s`. A local suite can share `title`, `game`, `program_id`,
 and `measure` across its cases with `case_defaults`; a case's own fields
 override those defaults.
 For dark scenes, tune `min_luma` per case using the saved

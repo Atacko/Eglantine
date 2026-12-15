@@ -174,10 +174,15 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Use to test black areas that appear after continued play. May cause brief stutters; "
               "draws wait for compilation. Existing disk caches are left untouched. VTX-HLE only. "
               "Takes effect at the next game start."));
-    INSERT(Settings, resolution_setup, tr("Resolution:"),
+    INSERT(Settings, resolution_setup, tr("Resolution multiplier:"),
            tr("Forces to render at a different resolution.\n"
               "Higher resolutions require more VRAM and bandwidth.\n"
               "Options lower than 1X can cause artifacts."));
+    INSERT(Settings, nx2_render_target, tr("Switch 2 render target:"),
+           tr("Nominal target for Switch 2 games. Eligible render targets scale relative to the "
+              "console's nominal 1440p docked or 1080p handheld image. Dynamic resolution and "
+              "lower-resolution effects remain proportional. Vulkan VTX-HLE only; the emulated "
+              "GPU uses the resolution multiplier. Takes effect at the next game start."));
     INSERT(Settings, scaling_filter, tr("Window Adapting Filter:"), QString());
     INSERT(Settings, fsr_sharpening_slider, tr("RCAS Sharpness:"),
            tr("Strength of RCAS (AMD's contrast-adaptive sharpening) on the upscaler used in place "
@@ -335,6 +340,12 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Experimental: the gain is limited to pipelines new to the driver's cache, and "
               "shader modules are kept in memory for reuse.\n"
               "Needs fast linking support from the driver. Takes effect when a game starts."));
+    INSERT(Settings, force_maxwell_vertex, tr("Force Maxwell lowering for vertex shaders"),
+           tr("Lowers native vertex programs from Ampere SASS to Maxwell before translating "
+              "them, instead of using the direct Ampere frontend.\n"
+              "The same lowering is used automatically for a vertex program whose direct "
+              "translation is rejected or whose pipeline fails to build.\n"
+              "Takes effect for shaders translated afterwards."));
     INSERT(Settings, use_vulkan_driver_pipeline_cache, tr("Use Vulkan pipeline cache"),
            tr("Enables GPU vendor-specific pipeline cache.\nThis option can improve shader loading "
               "time significantly in cases where the Vulkan driver does not store pipeline cache "
@@ -583,7 +594,12 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
     translations->insert({Settings::EnumMetadata<Settings::CpuBackend>::Index(),
                           {
                               PAIR(CpuBackend, Dynarmic, tr("Dynarmic")),
+#ifdef HAS_NCE
                               PAIR(CpuBackend, Nce, tr("NCE")),
+#endif
+#ifdef HAS_SCARLETNX
+                              PAIR(CpuBackend, ScarletNx, tr("ScarletNX (Experimental)")),
+#endif
                           }});
     translations->insert({Settings::EnumMetadata<Settings::FullscreenMode>::Index(),
                           {
@@ -613,6 +629,13 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
              PAIR(ResolutionSetup, Res7X, tr("7X (5040p/7560p)")),
              PAIR(ResolutionSetup, Res8X, tr("8X (5760p/8640p)")),
          }});
+    translations->insert({Settings::EnumMetadata<Settings::Nx2RenderTarget>::Index(),
+                          {
+                              PAIR(Nx2RenderTarget, Target720p, tr("720p")),
+                              PAIR(Nx2RenderTarget, Target1080p, tr("1080p")),
+                              PAIR(Nx2RenderTarget, Target1440p, tr("1440p")),
+                              PAIR(Nx2RenderTarget, Target2160p, tr("4K (2160p)")),
+                          }});
     translations->insert({Settings::EnumMetadata<Settings::GraphicsPath>::Index(),
                           {
                               PAIR(GraphicsPath, Hle, tr("VTX-HLE (NVN)")),

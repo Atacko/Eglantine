@@ -116,7 +116,8 @@ if(ENABLE_CUBEB)
             endif()
             set_target_properties(cubeb PROPERTIES COMPILE_OPTIONS "")
             target_compile_options(cubeb INTERFACE
-                $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-implicit-const-int-float-conversion>
+                $<$<COMPILE_LANG_AND_ID:C,Clang,AppleClang>:-Wno-implicit-const-int-float-conversion>
+                $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:-Wno-implicit-const-int-float-conversion>
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-shadow>
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-declarations>
                 $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-return-type>

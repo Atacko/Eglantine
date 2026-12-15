@@ -51,8 +51,8 @@ namespace Vulkan::Nvn {
 
 /// The same for the current settings (`Settings::values.max_anisotropy` and the resolution scale).
 [[nodiscard]] inline s32 CurrentAnisotropyBoostSteps() noexcept {
-    const u32 resolution_scale = Settings::values.resolution_info.up_scale >>
-                                 Settings::values.resolution_info.down_shift;
+    const auto& info = Settings::values.resolution_info;
+    const u32 resolution_scale = (info.up_scale >> info.down_shift) / info.down_divisor;
     return AnisotropyBoostSteps(Settings::values.max_anisotropy.GetValue(), resolution_scale);
 }
 

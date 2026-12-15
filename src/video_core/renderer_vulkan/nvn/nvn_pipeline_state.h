@@ -53,6 +53,7 @@ struct TranslationSwitches {
     bool resolution_scaling_active{};    ///< Settings resolution_info.active (RescalingPass runs)
     u32 resolution_up_scale{1};          ///< baked into the rescaled SPIR-V, only while active
     u32 resolution_down_shift{};
+    u32 resolution_down_divisor{1};
     u32 resolution_up_factor_bits{};     ///< float bits
     u32 resolution_down_factor_bits{};
     bool fp32_denorm_preserve{};         ///< EDEN_NX2_FP32_DENORM_PRESERVE=1

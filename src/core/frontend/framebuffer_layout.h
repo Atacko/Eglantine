@@ -39,6 +39,24 @@ struct FramebufferLayout {
 };
 
 FramebufferLayout DefaultFrameLayout(u32 width, u32 height) noexcept;
+FramebufferLayout DefaultFrameLayout(u32 width, u32 height, Settings::AspectRatio aspect) noexcept;
 float EmulationAspectRatio(Settings::AspectRatio aspect, float window_aspect_ratio) noexcept;
+
+struct DisplayWindowFit {
+    s32 x;
+    s32 y;
+    u32 width;
+    u32 height;
+};
+
+DisplayWindowFit FitWindowToDisplay(s32 x, s32 y, u32 width, u32 height, u32 frame_width,
+                                    u32 frame_height, u32 ui_height,
+                                    Settings::AspectRatio aspect) noexcept;
+
+// Requested physical picture dimensions, converted to logical client dimensions and fitted.
+DisplayWindowFit FitRequestedWindowSize(u32 picture_width, u32 picture_height, double pixel_ratio,
+                                        u32 available_width, u32 available_height, u32 frame_width,
+                                        u32 frame_height, u32 ui_height,
+                                        Settings::AspectRatio aspect) noexcept;
 
 } // namespace Layout

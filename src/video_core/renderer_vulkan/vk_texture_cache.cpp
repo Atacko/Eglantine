@@ -22,6 +22,7 @@
 #include "common/alignment.h"
 #include "common/bit_util.h"
 #include "common/div_ceil.h"
+#include "common/game_ids.h"
 #include "common/game_presets.h"
 #include "common/literals.h"
 #include "common/settings.h"
@@ -1819,6 +1820,14 @@ std::optional<VideoCore::GameDlssProbe> TextureCacheRuntime::ProbeGameDlssOutput
                                      output.Handle(Shader::TextureType::Color2D));
 }
 
+namespace {
+/// Xenoblade Chronicles 3 upscales its tonemapped frame and has standard depth (far is 1); the
+/// other titles that get here upscale HDR colour and have reversed depth.
+bool UpscalesLdrStandardDepth() {
+    return Settings::GetCurrentProgramID() == Common::GameIds::XenobladeChronicles3ProgramId;
+}
+} // Anonymous namespace
+
 bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageView& input_color,
                                           ImageView& motion_vectors, ImageView& depth,
                                           std::array<u32, 2> render_size,
@@ -1850,9 +1859,11 @@ bool TextureCacheRuntime::UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageVie
             return false;
         }
         try {
-            fsr3_upscaler = std::make_unique<Fsr3Upscaler>(device, scheduler, memory_allocator,
-                                                           staging_buffer_pool, descriptor_pool,
-                                                           compute_pass_descriptor_queue);
+            fsr3_upscaler = std::make_unique<Fsr3Upscaler>(
+                device, scheduler, memory_allocator, staging_buffer_pool, descriptor_pool,
+                compute_pass_descriptor_queue,
+                UpscalesLdrStandardDepth() ? Fsr3Upscaler::Profile::LdrStandardDepth
+                                           : Fsr3Upscaler::Profile::HdrReversedDepth);
         } catch (const vk::Exception& exception) {
             LOG_ERROR(Render_Vulkan, "FSR 3.1 failed to start ({}); using the temporal stand-in",
                       exception.what());
@@ -2006,6 +2017,8 @@ bool TextureCacheRuntime::UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageVie
         .motion_vector_scale = {motion_scale[0] * static_cast<f32>(render_size[0]),
                                 motion_scale[1] * static_cast<f32>(render_size[1])},
         .reset = reset,
+        .depth_inverted = !UpscalesLdrStandardDepth(),
+        .hdr = !UpscalesLdrStandardDepth(),
     });
     if (!upscaled) {
         dlss_unsupported = true;

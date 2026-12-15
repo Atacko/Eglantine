@@ -13,4 +13,7 @@ namespace Core::NvnHle {
 /// may ask at any time; false between programs and for Switch 1 programs.
 [[nodiscard]] bool HleRunning();
 
+/// The loader installed an HLE entry point for rendering. Safe to query before GPU creation.
+[[nodiscard]] bool HleRenderEntryReady();
+
 } // namespace Core::NvnHle

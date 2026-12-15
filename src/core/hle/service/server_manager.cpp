@@ -107,7 +107,6 @@ ServerManager::~ServerManager() {
 
     // Wait for processing to stop.
     m_stopped.Wait();
-    m_threads.clear();
 
     // Clean up ports.
     auto port_it = m_servers.begin();
@@ -258,7 +257,12 @@ void ServerManager::SetDeferralCancelHandler(DeferralCancelHandler&& handler) {
 }
 
 void ServerManager::StartAdditionalHostThreads(const char* name, size_t num_threads) {
-    for (size_t i = 0; i < num_threads; i++) {
+    // A service may request workers on first use, including concurrent session opens.
+    std::scoped_lock lock{m_deferred_list_mutex};
+    if (m_stop_source.stop_requested()) {
+        return;
+    }
+    for (size_t i = m_threads.size(); i < num_threads; ++i) {
         auto thread_name = fmt::format("{}:{}", name, i + 1);
         m_threads.emplace_back(m_system.Kernel().RunOnHostCoreThread(
             std::move(thread_name), [&] { this->LoopProcessImpl(); }));
@@ -267,6 +271,14 @@ void ServerManager::StartAdditionalHostThreads(const char* name, size_t num_thre
 
 Result ServerManager::LoopProcess() {
     SCOPE_EXIT {
+        // The caller can hold service state on its stack (AM's WindowSystem).
+        // Join all workers before returning to it, outside the deferred-list lock.
+        std::vector<std::jthread> workers;
+        {
+            std::scoped_lock lock{m_deferred_list_mutex};
+            workers.swap(m_threads);
+        }
+        workers.clear();
         m_stopped.Set();
     };
 

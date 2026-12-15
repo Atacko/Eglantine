@@ -43,6 +43,10 @@ std::optional<std::string> TryGetHostTimeZone() {
     return std::nullopt;
 }
 
+[[noreturn]] void ThrowUnicodeConversionError(const char* message) {
+    throw std::range_error{message};
+}
+
 void ReportUncaughtException(const std::exception_ptr& exception) {
     try {
         std::rethrow_exception(exception);

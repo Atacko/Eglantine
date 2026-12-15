@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstdlib>
 #include <mutex>
 #include <thread>
 #if defined(_M_X64) || defined(__x86_64__)
@@ -20,14 +19,29 @@
 #include "core/arm/dynarmic/arm_dynarmic.h"
 #include "core/arm/dynarmic/arm_dynarmic_64.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
+#include "core/arm/dynarmic/nvn_scalar_svc.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_process.h"
+#include "core/hle/kernel/k_thread.h"
+#include "core/hle/nvn/bridge.h"
 #include "dynarmic/interface/A64/config.h"
 #include "dynarmic/interface/jit_creation.h"
 #include "dynarmic/interface/jit_stats.h"
 #include "video_core/nx2_spikes.h"
 
 namespace Core {
+
+namespace {
+/// Debug > JIT compile diagnostics, or EDEN_JIT_COMPILE_ORIGIN=1: compile origin counts, per-core
+/// code cache use and guest code cache drops in the log. Read when a process's JITs are created.
+bool JitCompileDiagnostics() {
+    if (Settings::values.jit_compile_diagnostics.GetValue()) {
+        return true;
+    }
+    const char* const value = std::getenv("EDEN_JIT_COMPILE_ORIGIN");
+    return value != nullptr && value[0] != '\0' && value[0] != '0';
+}
+} // Anonymous namespace
 
 using namespace Common::Literals;
 
@@ -157,9 +171,36 @@ void DynarmicCallbacks64::ExceptionRaised(u64 pc, Dynarmic::A64::Exception excep
 }
 
 void DynarmicCallbacks64::CallSVC(u32 svc) {
+#if defined(ARCHITECTURE_x86_64)
+    if (m_parent.m_scalar_thread && svc >= NvnHle::Thunk::SvcBase &&
+        m_parent.TryScalarSvc(svc)) {
+        return;
+    }
+#endif
     m_parent.m_svc = svc;
     m_parent.m_jit->HaltExecution(SupervisorCall);
 }
+
+#if defined(ARCHITECTURE_x86_64)
+bool ArmDynarmic64::TryScalarSvc(u32 svc) {
+    auto* const bridge = NvnHle::Bridge::ScalarCandidate(svc);
+    if (!bridge) {
+        return false;
+    }
+    auto* const process = m_cb->m_process;
+    if (!NvnHle::Bridge::CanRunScalar(m_system, *this, m_scalar_thread, process, m_core_index)) {
+        return false;
+    }
+    return TryNvnScalarSvc(
+        *m_jit, svc,
+        [&](u64 pc, auto& words) {
+            return m_cb->m_memory.TryReadNormalPage(pc, words.data(), sizeof(words));
+        },
+        [&](u64 pc, u64& cmd_va, const auto& values) {
+            return bridge->TryHandleScalar(m_system, process, svc, pc, cmd_va, values);
+        });
+}
+#endif
 
 void DynarmicCallbacks64::AddTicks(u64 ticks) {
     ASSERT(!m_parent.m_uses_wall_clock && "Dynarmic ticking disabled");
@@ -312,23 +353,11 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     }
 #endif
 
-    // Code cache size
-#if defined(ARCHITECTURE_arm64) || defined(__sun__) || defined(__NetBSD__) || defined(__DragonFly__) || defined(__OpenBSD__)
-    config.code_cache_size = std::uint32_t(128_MiB);
-#else
-    config.code_cache_size = [] {
-        constexpr u64 default_mb = 128;
-        if (const char* env = std::getenv("EDEN_JIT_CODE_CACHE_MB"); env && *env != '\0') {
-            char* end = nullptr;
-            const unsigned long parsed = std::strtoul(env, &end, 10);
-            if (end != env && *end == '\0') {
-                return static_cast<std::uint32_t>(
-                    std::clamp<u64>(parsed, 32, 512) * 1024ULL * 1024ULL);
-            }
-        }
-        return static_cast<std::uint32_t>(default_mb * 1024ULL * 1024ULL);
-    }();
-#endif
+    config.code_cache_size = static_cast<u32>(
+        Settings::EffectiveJitCodeCacheSizeMiB(Settings::values.jit_code_cache_size.GetValue()) *
+        1_MiB);
+
+    config.compile_origin_diagnostics = JitCompileDiagnostics();
 
     // Allow memory fault handling to work
     if (m_system.DebuggerEnabled()) {
@@ -445,7 +474,17 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
 
 HaltReason ArmDynarmic64::RunThread(Kernel::KThread* thread) {
     m_jit->ClearExclusiveState();
+#if defined(ARCHITECTURE_x86_64)
+    // Repeated cycle-accounted Run boundaries and debugger steps use the ordinary exit.
+    const bool use_scalar_svc =
+        m_uses_wall_clock && !m_cb->m_debugger_enabled && m_cb->m_process->IsSwitch2();
+    m_scalar_thread = use_scalar_svc ? thread : nullptr;
+    const auto reason = m_jit->Run();
+    m_scalar_thread = nullptr;
+    return TranslateHaltReason(reason);
+#else
     return TranslateHaltReason(m_jit->Run());
+#endif
 }
 
 HaltReason ArmDynarmic64::StepThread(Kernel::KThread* thread) {
@@ -499,6 +538,22 @@ ArmDynarmic64::ArmDynarmic64(System& system, bool uses_wall_clock, Kernel::KProc
             Event::JitFastmemRecompile,
             [] { return u64{Dynarmic::g_jit_stats.fastmem_recompiles.load(std::memory_order_relaxed)}; },
             nullptr);
+        VideoCommon::Nx2Spikes::SetPolled(
+            Event::JitCacheFull,
+            [] { return u64{Dynarmic::g_jit_stats.code_cache_full.load(std::memory_order_relaxed)}; },
+            nullptr);
+        VideoCommon::Nx2Spikes::SetPolled(
+            Event::JitCompileOtherCore,
+            [] { return u64{Dynarmic::g_jit_stats.compiled_on_other_core.load(std::memory_order_relaxed)}; },
+            nullptr);
+        VideoCommon::Nx2Spikes::SetPolled(
+            Event::JitCompileSameCore,
+            [] { return u64{Dynarmic::g_jit_stats.compiled_again_same_core.load(std::memory_order_relaxed)}; },
+            nullptr);
+        VideoCommon::Nx2Spikes::SetPolled(
+            Event::JitCompileSameDescriptor,
+            [] { return u64{Dynarmic::g_jit_stats.compiled_again_same_descriptor.load(std::memory_order_relaxed)}; },
+            nullptr);
     });
 }
 
@@ -548,7 +603,14 @@ void ArmDynarmic64::SignalInterrupt(Kernel::KThread* thread) {
     m_jit->HaltExecution(BreakLoop);
 }
 
+namespace {
+std::atomic<u32> logged_code_cache_drops{};
+} // Anonymous namespace
+
 void ArmDynarmic64::ClearInstructionCache() {
+    if (JitCompileDiagnostics() && logged_code_cache_drops.fetch_add(1) < 400) {
+        LOG_INFO(Core_ARM, "JIT core {}: whole code cache cleared", m_core_index);
+    }
     m_cb->last_code_addr = u64(-1);
     m_jit->ClearCache();
     VideoCommon::Nx2Spikes::Note(VideoCommon::Nx2Spikes::Event::JitClear);
@@ -558,6 +620,10 @@ void ArmDynarmic64::InvalidateCacheRange(u64 addr, std::size_t size) {
     // Drop the cached code page too: blocks recompiled after the invalidation would
     // otherwise still decode the old instructions (e.g. a gdbstub breakpoint written
     // into or removed from that page).
+    if (JitCompileDiagnostics() && logged_code_cache_drops.fetch_add(1) < 400) {
+        LOG_INFO(Core_ARM, "JIT core {}: code cache range invalidated [{:#x}, {:#x})", m_core_index,
+                 addr, addr + size);
+    }
     m_cb->last_code_addr = u64(-1);
     m_jit->InvalidateCacheRange(addr, size);
     VideoCommon::Nx2Spikes::Note(VideoCommon::Nx2Spikes::Event::JitInvalidate, {}, size);

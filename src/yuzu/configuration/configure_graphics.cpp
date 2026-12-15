@@ -68,6 +68,21 @@ ConfigureGraphics::ConfigureGraphics(
 
     Setup(builder);
 
+    if (nx2_target_combobox && resolution_combobox) {
+        connect(resolution_combobox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                [this] {
+                    if (!nx2_target_combobox->property("nx2Legacy").toBool()) {
+                        return;
+                    }
+                    const auto setup = static_cast<Settings::ResolutionSetup>(
+                        resolution_combobox->currentData().toUInt());
+                    const auto match = Settings::MatchingNx2RenderTarget(setup, Settings::IsDockedMode());
+                    nx2_target_combobox->setPlaceholderText(tr("Existing multiplier"));
+                    nx2_target_combobox->setCurrentIndex(
+                        match ? nx2_target_combobox->findData(static_cast<u32>(*match)) : -1);
+                });
+    }
+
     for (const auto& device : vulkan_devices) {
         vulkan_device_combobox->addItem(device);
     }
@@ -253,6 +268,11 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         if (ConfigureFrameGeneration::IsFrameGenerationSetting(setting->Id())) {
             continue;
         }
+#ifdef _WIN32
+        if (setting->Id() == Settings::values.fullscreen_mode.Id()) {
+            continue;
+        }
+#endif
 #ifndef HAS_RESHADE
         if (setting->Id() == Settings::values.post_shader_enabled.Id()) {
             continue;
@@ -344,6 +364,9 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         } else if (setting->Id() == Settings::values.resolution_setup.Id()) {
             // Keep track of the resolution combobox to update other UI tabs that need it
             resolution_combobox = widget->combobox;
+            hold_graphics.emplace(setting->Id(), widget);
+        } else if (setting->Id() == Settings::values.nx2_render_target.Id()) {
+            nx2_target_combobox = widget->combobox;
             hold_graphics.emplace(setting->Id(), widget);
 #ifdef HAS_RESHADE
         } else if (setting->Id() == Settings::values.post_shader_enabled.Id()) {

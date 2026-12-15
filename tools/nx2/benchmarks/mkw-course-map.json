@@ -1,0 +1,13 @@
+{
+  "screen": [
+    1280,
+    720
+  ],
+  "grid": {
+    "cols": 30,
+    "rows": 18,
+    "step_ms": 110,
+    "down_ms": 100
+  },
+  "courses": {}
+}

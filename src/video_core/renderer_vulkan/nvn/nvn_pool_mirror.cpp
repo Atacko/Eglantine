@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstdlib>
+#include <string_view>
 
 #include "common/logging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
@@ -82,8 +84,8 @@ bool MirrorPages::Set(u64 offset, u64 length) {
     return changed;
 }
 
-void MirrorPages::TakeInvalidWithin(const MirrorPages& wanted,
-                                    std::vector<std::pair<u64, u64>>& out) {
+void MirrorPages::TakeInvalidWithin(MirrorPages& wanted, std::vector<std::pair<u64, u64>>& out,
+                                    bool consume) {
     const size_t words = (std::min)(valid.size(), wanted.valid.size());
     u64 run_begin = 0;
     bool in_run = false;
@@ -97,6 +99,9 @@ void MirrorPages::TakeInvalidWithin(const MirrorPages& wanted,
             continue;
         }
         valid[word] |= invalid;
+        if (consume) {
+            wanted.valid[word] &= ~invalid;
+        }
         const u64 base = word * 64;
         if (invalid == ~u64{0} && in_run) {
             continue;
@@ -369,12 +374,18 @@ void Context::Impl::MirrorCollectCpuWrites(Pool& pool, PoolMirror& mirror, u64 o
     // Pages the CPU wrote since they were copied in are copied again.
     thread_local std::vector<std::pair<u64, u64>> written;
     written.clear();
-    memory->TakeWritten(mirror.track_id, pool.address + offset, size, written);
+    // Invalid read-only pages have no contents to protect until MirrorArmRuns copies them
+    // again. Keep the storage mirror's write-back and access tracking unchanged.
+    if (mirror.storage) {
+        memory->TakeWritten(mirror.track_id, pool.address + offset, size, written);
+    } else {
+        memory->DisarmWritten(mirror.track_id, pool.address + offset, size, written);
+    }
     for (const auto& [begin, end] : written) {
         const u64 first = (std::max)(begin, pool.address);
         if (end > first) {
             mirror.pages.Invalidate(first - pool.address, end - first);
-            mirror.wanted_dirty = true;
+            mirror.InvalidateWanted();
         }
     }
     if (mirror.write_epoch) {
@@ -401,7 +412,28 @@ void Context::Impl::MirrorMarkPrefetch(Pool& pool, u64 offset, u64 size) {
         return;
     }
     if (!mirror->prefetch) {
-        vram_prefetch_mirrors.push_back({&pool, mirror, mirror->write_epoch.get()});
+        auto* const memory = guest.load(std::memory_order_acquire);
+        if (vram_prefetch_mirrors.empty() ||
+            vram_prefetch_mirrors.back()->tracker != memory ||
+            vram_prefetch_mirrors.back()->pending.next_slot == MirrorPrefetchMask::Capacity) {
+            auto group = std::make_unique<PrefetchMirrorGroup>();
+            group->tracker = memory;
+            vram_prefetch_mirrors.push_back(std::move(group));
+        }
+        auto& group = *vram_prefetch_mirrors.back();
+        static const bool watch_cohorts = [] {
+            const char* value = std::getenv("EDEN_NX2_NVN_MIRROR_PREFETCH_COHORTS");
+            return !value || std::string_view{value} != "0";
+        }();
+        const size_t slot = group.pending.next_slot;
+        const bool watching = watch_cohorts && memory && mirror->write_epoch &&
+                              memory->WriteEpoch(mirror->track_id) == mirror->write_epoch &&
+                              memory->WatchWriteMask(mirror->track_id, group.pending.guest,
+                                                     u64{1} << slot);
+        group.pools[slot] = &pool;
+        group.pending.Add(watching);
+        mirror->prefetch_mask = &group.pending;
+        mirror->prefetch_slot = slot;
     }
     mirror->MarkWanted(pool.size, offset, size);
 }
@@ -421,8 +453,7 @@ void Context::Impl::MirrorTakeStaleWanted(Pool& pool, std::vector<std::pair<u64,
         return;
     }
     const size_t first_new = runs.size();
-    mirror->pages.TakeInvalidWithin(*mirror->wanted, runs);
-    mirror->wanted_dirty = false;
+    mirror->pages.TakeInvalidWithin(*mirror->wanted, runs, !mirror->storage);
     MirrorArmRuns(pool, *mirror, memory, first_new, runs);
     mirror->wanted_dirty = false;
 }
@@ -448,7 +479,7 @@ void Context::Impl::MirrorArmRuns(Pool& pool, PoolMirror& mirror, VC::GuestMemor
 void Context::Impl::MirrorInvalidate(Pool& pool, u64 offset, u64 size) {
     if (pool.vram_mirror) {
         pool.vram_mirror->pages.Invalidate(offset, (std::max<u64>)(size, 1));
-        pool.vram_mirror->wanted_dirty = true;
+        pool.vram_mirror->InvalidateWanted();
     }
 }
 
@@ -467,7 +498,7 @@ void Context::Impl::MirrorInvalidateReadOnly(bool written_through) {
             through_read_only = true;
         } else {
             mirror.pages.InvalidateAll();
-            mirror.wanted_dirty = true;
+            mirror.InvalidateWanted();
             any = true;
         }
     }
@@ -485,7 +516,7 @@ void Context::Impl::MirrorInvalidateAll() {
     }
     for (Pool* const pool : vram_mirrored) {
         pool->vram_mirror->pages.InvalidateAll();
-        pool->vram_mirror->wanted_dirty = true;
+        pool->vram_mirror->InvalidateWanted();
     }
     stats.vram_invalidate_all.fetch_add(1, std::memory_order_relaxed);
 }
@@ -498,8 +529,19 @@ void Context::Impl::ReleaseVramMirror(Pool& pool) {
         memory->Untrack(pool.vram_mirror->track_id);
     }
     std::erase(vram_mirrored, &pool);
-    std::erase_if(vram_prefetch_mirrors,
-                  [&](const PrefetchMirrorEntry& e) { return e.pool == &pool; });
+    if (auto* pending = std::exchange(pool.vram_mirror->prefetch_mask, nullptr)) {
+        const auto group = std::ranges::find_if(vram_prefetch_mirrors, [&](const auto& candidate) {
+            return &candidate->pending == pending;
+        });
+        if (group != vram_prefetch_mirrors.end()) {
+            const size_t slot = pool.vram_mirror->prefetch_slot;
+            (*group)->pools[slot] = nullptr;
+            pending->Remove(slot);
+            if (pending->occupied == 0) {
+                vram_prefetch_mirrors.erase(group);
+            }
+        }
+    }
     ++ro_alias_generation; // the alias table loses this mirror
     vram_mirror_bytes -= pool.size;
     // The buffer goes with the pool, after the last submission that used it completed.

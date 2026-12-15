@@ -124,6 +124,11 @@ void TranslatorVisitor::SGXT(const Instruction& insn) {
     const u32 count = insn.words[1];
     const bool is_signed = insn.Bits(73, 1) != 0;
     const IR::U32 src = R(insn.Bits(24, 8));
+    if (insn.Bits(0, 12) == 0x21a) {
+        const IR::U32 bits = ir.UMin(R(insn.Bits(32, 8)), ir.Imm32(32U));
+        R(dest, ir.BitFieldExtract(src, ir.Imm32(0U), bits, is_signed));
+        return;
+    }
     if (count == 0U) {
         R(dest, ir.Imm32(0U));
     } else if (count >= 32U) {
@@ -131,6 +136,18 @@ void TranslatorVisitor::SGXT(const Instruction& insn) {
     } else {
         R(dest, ir.BitFieldExtract(src, ir.Imm32(0U), ir.Imm32(count), is_signed));
     }
+}
+
+void TranslatorVisitor::BMSK(const Instruction& insn) {
+    // Clamp mode: a width of 32 or more sets every bit from the start, a start of 32 or more
+    // gives zero, and bits shifted past bit 31 are dropped.
+    const IR::U32 start = R(insn.Bits(24, 8));
+    const IR::U32 width = R(insn.Bits(32, 8));
+    const IR::U32 low_bits{ir.Select(
+        ir.IGreaterThanEqual(width, ir.Imm32(32U), false), ir.Imm32(0xffffffffU),
+        ir.ISub(ir.ShiftLeftLogical(ir.Imm32(1U), width), ir.Imm32(1U)))};
+    R(insn.Bits(16, 8), IR::U32{ir.Select(ir.IGreaterThanEqual(start, ir.Imm32(32U), false),
+                                          ir.Imm32(0U), ir.ShiftLeftLogical(low_bits, start))});
 }
 
 void TranslatorVisitor::PRMT(const Instruction& insn) {

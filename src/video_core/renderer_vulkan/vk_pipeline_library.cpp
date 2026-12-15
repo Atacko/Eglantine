@@ -5,11 +5,11 @@
 #include <array>
 #include <atomic>
 #include <bit>
-#include <condition_variable>
 #include <cstring>
 #include <exception>
 #include <span>
 #include <type_traits>
+#include <utility>
 
 #include <boost/container/static_vector.hpp>
 
@@ -329,14 +329,10 @@ void DescribeDynamicState(KeyWriter& key, const VkPipelineDynamicStateCreateInfo
     }
 }
 
-// Writes everything the driver reads from the create info of one part. The pipeline layout is
-// written as the identity of the pipeline's whole shader module set, `shaders`:
-// - the shader parts are linked without VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT, so
-//   their layouts must be identically defined (VUID-VkGraphicsPipelineCreateInfo-pLibraries-06613);
-// - both renderers' layouts have one descriptor set with the bindings of all stages, built from
-//   the translation of all of them, and those travel with the module set.
-// So the vertex part of one pipeline can only be linked with the fragment part of a pipeline
-// with the same module set, never with another fragment program.
+// A shader part requires an identically defined pipeline layout. The caller
+// provides a stable layout identity and owns the modules in DescribeStages.
+// NVN can therefore reuse a vertex part with a different fragment shader
+// when the two programs have the exact same interned layout.
 bool DescribePart(KeyWriter& key, const VkGraphicsPipelineCreateInfo& part,
                   VkGraphicsPipelineLibraryFlagsEXT subset, const void* shaders) {
     key.Add(subset);
@@ -465,16 +461,63 @@ GraphicsPipelineLibraryCache::GraphicsPipelineLibraryCache(const Device& device_
 
 GraphicsPipelineLibraryCache::~GraphicsPipelineLibraryCache() = default;
 
-vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateInfo& ci,
-                                                VkPipelineCache pipeline_cache,
-                                                const std::shared_ptr<const void>& shaders,
-                                                bool cached_parts_only,
-                                                Common::ThreadWorker* part_workers) {
+void CompileLibraryParts(Common::ThreadWorker& workers, std::span<const size_t> missing,
+                         std::function<void(size_t)> compile) {
+    struct Batch {
+        std::array<std::once_flag, 4> once;
+        std::array<std::exception_ptr, 4> errors;
+        std::function<void(size_t)> work;
+
+        void Run(size_t index) {
+            std::call_once(once[index], [this, index] {
+                // Finish the once flag even on driver failure. A delayed worker must never
+                // retry with a create info whose owner has already returned.
+                try {
+                    work(index);
+                } catch (...) {
+                    errors[index] = std::current_exception();
+                }
+            });
+        }
+    };
+    if (missing.empty()) {
+        return;
+    }
+    auto batch = std::make_shared<Batch>();
+    batch->work = std::move(compile);
+    for (size_t index : missing.subspan(1)) {
+        try {
+            workers.QueueWork([batch, index] { batch->Run(index); });
+        } catch (...) {
+            break; // Use the caller for the rest, including any already queued work.
+        }
+    }
+    // Workers take the front of the queue. Start at the other end after the first part.
+    // call_once waits only for started parts. Pending jobs become no-ops, even after return.
+    batch->Run(missing.front());
+    for (size_t i = missing.size(); i > 1; --i) {
+        batch->Run(missing[i - 1]);
+    }
+    batch->work = nullptr;
+    for (size_t index : missing) {
+        if (batch->errors[index]) {
+            std::rethrow_exception(batch->errors[index]);
+        }
+    }
+}
+
+bool GraphicsPipelineLibraryCache::PrepareParts(
+    std::array<VkPipeline, 4>& handles, const VkGraphicsPipelineCreateInfo& ci,
+    VkPipelineCache pipeline_cache, const std::shared_ptr<const void>& shaders,
+    bool cached_parts_only, Common::ThreadWorker* part_workers, bool* all_cached) {
+    if (all_cached) {
+        *all_cached = false;
+    }
     // Descriptor buffers are the only creation flag the parts can share: every part of a
     // pipeline must have it when one has (VUID-VkPipelineLibraryCreateInfoKHR-pLibraries-08096).
     // Other flags (statistics capture with renderer_debug) are left to monolithic compiles.
     if (ci.pNext != nullptr || (ci.flags & ~VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT) != 0) {
-        return {};
+        return false;
     }
     boost::container::static_vector<VkPipelineShaderStageCreateInfo, 4> pre_rasterization_stages;
     const VkPipelineShaderStageCreateInfo* fragment_stage{};
@@ -490,11 +533,11 @@ vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateIn
     // (VUID-VkGraphicsPipelineCreateInfo-flags-08909). Both are rare: compile those whole.
     if (ci.pRasterizationState == nullptr || pre_rasterization_stages.empty() ||
         fragment_stage == nullptr) {
-        return {};
+        return false;
     }
     if (ci.pRasterizationState->rasterizerDiscardEnable == VK_TRUE &&
         !HasDynamicState(ci, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE)) {
-        return {};
+        return false;
     }
 
     struct Part {
@@ -523,68 +566,57 @@ vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateIn
         part.ci = MakeLibraryPartCreateInfo(ci, part.library_info, part.stages);
         KeyWriter writer{part.key.words};
         if (!DescribePart(writer, part.ci, part.library_info.flags, shaders.get())) {
-            return {};
+            return false;
         }
     }
-    std::array<VkPipeline, 4> handles{};
-    if (!cached_parts_only && part_workers != nullptr) {
-        // Parts not compiled yet: the first one is compiled here, the others on the workers at
-        // the same time. The tasks refer to `parts` and `join`, so this waits for all of them;
-        // GetLibrary below then finds every part compiled (or compiles again one that threw).
-        boost::container::static_vector<size_t, 4> missing;
-        for (size_t index = 0; index < parts.size(); ++index) {
-            if (FindLibrary(parts[index].key) == VK_NULL_HANDLE) {
-                missing.push_back(index);
-            }
-        }
-        if (missing.size() > 1) {
-            struct Join {
-                std::mutex mutex;
-                std::condition_variable cv;
-                size_t left{};
-            } join;
-            join.left = missing.size() - 1;
-            for (size_t i = 1; i < missing.size(); ++i) {
-                const Part& part = parts[missing[i]];
-                part_workers->QueueWork([this, &part, &join, pipeline_cache, &shaders] {
-                    try {
-                        (void)GetLibrary(part.key, part.ci, pipeline_cache, shaders);
-                    } catch (...) {
-                        // Left uncompiled: the calling thread compiles it again and reports.
-                    }
-                    std::scoped_lock lock{join.mutex};
-                    if (--join.left == 0) {
-                        join.cv.notify_all();
-                    }
-                });
-            }
-            // The caller compiles the first part, then the others no worker has started yet,
-            // from the back (workers take them from the front): with a busy pool this is the
-            // serial compile, with an idle one the parts compile side by side.
-            for (size_t i = missing.size(); i-- > 0;) {
-                const size_t index = missing[i == missing.size() - 1 ? 0 : i + 1];
-                try {
-                    (void)GetLibrary(parts[index].key, parts[index].ci, pipeline_cache, shaders);
-                } catch (...) {
-                    // As above: compiled again (and thrown) by the loop below.
-                }
-            }
-            std::unique_lock lock{join.mutex};
-            join.cv.wait(lock, [&join] { return join.left == 0; });
-        }
-    }
+    boost::container::static_vector<size_t, 4> missing;
     for (size_t index = 0; index < parts.size(); ++index) {
-        if (cached_parts_only) {
+        if (cached_parts_only || part_workers || all_cached) {
             handles[index] = FindLibrary(parts[index].key);
-            if (handles[index] == VK_NULL_HANDLE) {
-                return {};
+            if (handles[index] != VK_NULL_HANDLE) {
+                continue;
             }
-        } else {
-            handles[index] =
-                GetLibrary(std::move(parts[index].key), parts[index].ci, pipeline_cache, shaders);
+            if (cached_parts_only) {
+                return false;
+            }
+        }
+        missing.push_back(index);
+    }
+    if (all_cached) {
+        *all_cached = missing.empty();
+    }
+    const auto compile = [&](size_t index) {
+        handles[index] = GetLibrary(std::move(parts[index].key), parts[index].ci, pipeline_cache,
+                                    shaders);
+    };
+    if (part_workers && missing.size() > 1) {
+        CompileLibraryParts(*part_workers, missing, compile);
+    } else {
+        for (size_t index : missing) {
+            compile(index);
         }
     }
+    return true;
+}
 
+bool GraphicsPipelineLibraryCache::WarmParts(const VkGraphicsPipelineCreateInfo& ci,
+                                             VkPipelineCache pipeline_cache,
+                                             const std::shared_ptr<const void>& shaders) {
+    std::array<VkPipeline, 4> handles{};
+    return PrepareParts(handles, ci, pipeline_cache, shaders, false, nullptr, nullptr);
+}
+
+vk::Pipeline GraphicsPipelineLibraryCache::Link(const VkGraphicsPipelineCreateInfo& ci,
+                                                VkPipelineCache pipeline_cache,
+                                                const std::shared_ptr<const void>& shaders,
+                                                bool cached_parts_only,
+                                                Common::ThreadWorker* part_workers,
+                                                bool* all_cached) {
+    std::array<VkPipeline, 4> handles{};
+    if (!PrepareParts(handles, ci, pipeline_cache, shaders, cached_parts_only, part_workers,
+                      all_cached)) {
+        return {};
+    }
     const VkPipelineLibraryCreateInfoKHR libraries_info{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
         .pNext = nullptr,

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 
 #include "common/common_types.h"
 #include "video_core/nvn/sink.h"
@@ -590,6 +591,15 @@ private:
 
 [[nodiscard]] inline Op RecordOp(const RecordHeader* header) {
     return static_cast<Op>(header->op);
+}
+
+[[nodiscard]] inline bool IsEndOnlyList(std::span<const u64> words) {
+    if (words.size() != 1) {
+        return false;
+    }
+    const auto* header = reinterpret_cast<const RecordHeader*>(words.data());
+    return RecordOp(header) == Op::End && header->flags == 0 &&
+           header->size == sizeof(RecordHeader);
 }
 
 /// Ops whose payload arrays can be deferred (RECORD_FLAG_DEFERRED): BindUniformBuffers,

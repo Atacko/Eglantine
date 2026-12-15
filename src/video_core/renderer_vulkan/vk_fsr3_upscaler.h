@@ -25,13 +25,16 @@ class StagingBufferPool;
 /// AMD FidelityFX Super Resolution 3.1 (the FSR 3.1.4 upscaler from FidelityFX SDK v1.1.4, shaders
 /// in externals/FidelityFX-SDK) in place of a game's DLSS evaluation. The host side follows the
 /// SDK's ffx_fsr3upscaler.cpp: the same passes, internal images and constants, recorded through the
-/// scheduler. Inputs are taken as reversed depth, render-size motion vectors and HDR colour, and
-/// the exposure is computed by FSR itself.
+/// scheduler. Motion vectors are taken at the render size; the profile says the rest.
 class Fsr3Upscaler {
 public:
+    enum class Profile {
+        HdrReversedDepth, ///< HDR colour (FSR computes the exposure) and reversed depth.
+        LdrStandardDepth, ///< Tonemapped colour (unit exposure) and standard depth (far is 1).
+    };
     struct Inputs {
-        VkImageView color;          ///< Jittered linear colour at the render size.
-        VkImageView depth;          ///< Device depth (reversed) at the render size.
+        VkImageView color;          ///< Jittered colour at the render size.
+        VkImageView depth;          ///< Device depth at the render size.
         VkImageView motion_vectors; ///< Motion to the previous frame at the render size.
         VkExtent2D render_size;
         VkExtent2D upscale_size;
@@ -48,7 +51,8 @@ public:
     explicit Fsr3Upscaler(const Device& device, Scheduler& scheduler,
                           MemoryAllocator& memory_allocator, StagingBufferPool& staging_buffer_pool,
                           DescriptorPool& descriptor_pool,
-                          ComputePassDescriptorQueue& descriptor_queue);
+                          ComputePassDescriptorQueue& descriptor_queue,
+                          Profile profile = Profile::HdrReversedDepth);
     ~Fsr3Upscaler();
 
     /// Whether the device has what the passes need (formats, shader features).
@@ -83,6 +87,7 @@ private:
     MemoryAllocator& memory_allocator;
     StagingBufferPool& staging_buffer_pool;
     ComputePassDescriptorQueue& descriptor_queue;
+    const Profile profile;
 
     vk::Sampler point_sampler;
     vk::Sampler linear_sampler;
@@ -106,9 +111,12 @@ private:
     Texture spd_atomic;
     Texture lanczos_lut;
     Texture default_reactive;
+    Texture unit_exposure;
     Texture output;
 
     VkExtent2D render_extent{};
+    /// The size of the render-size images: dynamic resolution renders to part of them.
+    VkExtent2D render_capacity{};
     VkExtent2D upscale_extent{};
     std::array<s32, 2> previous_render_size{};
     std::array<s32, 2> previous_upscale_size{};

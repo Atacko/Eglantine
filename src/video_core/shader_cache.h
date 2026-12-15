@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <unordered_set>
 #include "video_core/page_filter.h"
 #include "common/container/unordered_map.h"
 #include <utility>
@@ -100,6 +101,18 @@ public:
 
     /// Native program key of the bound compute program, 0 when unknown, for the frame dump.
     [[nodiscard]] u64 ComputeNativeKey();
+
+    /// Whether this native vertex program's direct translation failed before, so it is lowered
+    /// to Maxwell instead of the direct Ampere frontend.
+    [[nodiscard]] bool LegacyVertexLowering(u64 unique_hash) const;
+
+    /// Asks for the Maxwell lowering of a native vertex program. Returns true when this is a
+    /// new request (false when it was already lowered that way).
+    bool RequestLegacyVertexLowering(u64 unique_hash);
+
+    /// Drops the cached shader with this unique hash so its next use is translated again.
+    /// Returns false when nothing was cached for it.
+    bool DropShader(u64 unique_hash);
 
 protected:
     struct GraphicsEnvironments {
@@ -211,6 +224,11 @@ private:
     /// Bounds of every address ever rejected (never shrinks): a quick test for invalidations.
     std::atomic<VAddr> rejected_lowest{~VAddr{}};
     std::atomic<VAddr> rejected_highest{};
+
+    /// Native vertex programs whose direct translation failed, by unique hash: they are lowered
+    /// to Maxwell on their next build instead of being rejected again.
+    mutable std::mutex legacy_vertex_mutex;
+    std::unordered_set<u64> legacy_vertex_hashes;
 
     static constexpr size_t ResolvedShaderCacheSize = 512;
     struct ResolvedShaderCacheEntry {

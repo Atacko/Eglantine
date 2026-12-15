@@ -29,6 +29,8 @@ std::unique_ptr<WindowAdaptPass> MakeLanczos(const Device& device, VkFormat fram
 std::unique_ptr<WindowAdaptPass> MakeScaleForce(const Device& device, VkFormat frame_format,
                                                 bool push_descriptor = false);
 std::unique_ptr<WindowAdaptPass> MakeArea(const Device& device, VkFormat frame_format, bool push_descriptor = false);
+std::unique_ptr<WindowAdaptPass> MakeAlignedArea(const Device& device, VkFormat frame_format,
+                                                bool push_descriptor);
 std::unique_ptr<WindowAdaptPass> MakeMmpx(const Device& device, VkFormat frame_format, bool push_descriptor = false);
 
 } // namespace Vulkan

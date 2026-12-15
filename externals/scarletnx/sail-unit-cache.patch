@@ -1,0 +1,74 @@
+diff --git a/src/common/cpu/recompiler/library.c b/src/common/cpu/recompiler/library.c
+index 7cfdbb7..42f7e32 100644
+--- a/src/common/cpu/recompiler/library.c
++++ b/src/common/cpu/recompiler/library.c
+@@ -23,6 +23,7 @@
+ #include "common/cpu/recompiler/loader/code_loader.h"
+ #include "common/cpu/recompiler/object/objects_pack.h"
+ #include "common/cpu/recompiler/mach/native.h"
++#include "common/cpu/recompiler/x64/x64_cache.h"
+ #include "common/cpu/recompiler/x64/x64_codegen.h"
+ #include "common/cpu/recompiler/worker_threads.h"
+ #include "common/cpu/recompiler/x64/x64_elf.h"
+@@ -93,6 +94,7 @@ struct snx_recompiler {
+     void* profile_context;
+     int inprocess_delta_loader;
+     int prune_rtlib;
++    int bypass_unit_cache;
+     int file_backed_rx;
+     /* PowerPC64: the code arena every module of the recompiler is loaded into, with the runtime library once, so all
+        of them share one TOC (code_loader.h): a guest's jump from one module's code into another's keeps r2. Made by
+@@ -109,6 +111,17 @@ void snx_recompiler_set_prune_rtlib(struct snx_recompiler* r, int enabled) {
+     r->prune_rtlib = enabled != 0;
+ }
+ 
++void snx_recompiler_set_unit_cache(struct snx_recompiler* r, int enabled) {
++    r->bypass_unit_cache = !enabled;
++}
++
++void snx_recompiler_unit_cache_stats(struct snx_unit_cache_stats* stats) {
++    SnxX64CacheStats cache;
++    snx_x64_cache_stats(&cache);
++    *stats = (struct snx_unit_cache_stats){cache.units, cache.bytes, cache.limit, cache.hits, cache.misses,
++                                           cache.evicted};
++}
++
+ void snx_recompiler_set_file_backed_rx(struct snx_recompiler* r, int enabled) {
+     r->file_backed_rx = enabled != 0;
+ }
+@@ -813,8 +826,13 @@ static int native_unit(Queue* q, size_t index, char* error, size_t error_size) {
+         return -1;
+     }
+     int reused = 0;
+-    if (snx_native_cached_object(q->codegen, u->first, u->last, &options, made, &u->x64, &u->x64_size, &reused, error,
+-                                 error_size)) {
++    int rc;
++    if (q->r->bypass_unit_cache)
++        rc = snx_native_object(q->codegen, u->first, u->last, &options, made, &u->x64, &u->x64_size, error, error_size);
++    else
++        rc = snx_native_cached_object(q->codegen, u->first, u->last, &options, made, &u->x64, &u->x64_size, &reused,
++                                      error, error_size);
++    if (rc) {
+         free(made);
+         return -1;
+     }
+diff --git a/src/common/cpu/recompiler/snx_recompiler.h b/src/common/cpu/recompiler/snx_recompiler.h
+index 0c62a8e..a01293e 100644
+--- a/src/common/cpu/recompiler/snx_recompiler.h
++++ b/src/common/cpu/recompiler/snx_recompiler.h
+@@ -110,6 +110,15 @@ SNX_RECOMPILER_API void snx_recompiler_set_verbose(struct snx_recompiler* r, int
+ SNX_RECOMPILER_API void snx_recompiler_set_inprocess_delta_loader(struct snx_recompiler* r, int enabled);
+ /* Keep only referenced helpers in newly linked Linux x86-64 in-process deltas. */
+ SNX_RECOMPILER_API void snx_recompiler_set_prune_rtlib(struct snx_recompiler* r, int enabled);
++/* Cache relocatable native objects in memory. Independent of the linked-module disk cache. */
++SNX_RECOMPILER_API void snx_recompiler_set_unit_cache(struct snx_recompiler* r, int enabled);
++struct snx_unit_cache_stats {
++    size_t units;
++    uint64_t bytes, limit;
++    size_t hits, misses, evicted;
++};
++/* Process-wide counters for the native x86-64 object cache. */
++SNX_RECOMPILER_API void snx_recompiler_unit_cache_stats(struct snx_unit_cache_stats* stats);
+ /* File-backed RX for the in-process loader only; requires a suitable directory from set_cache. */
+ SNX_RECOMPILER_API void snx_recompiler_set_file_backed_rx(struct snx_recompiler* r, int enabled);
+ /* Embedder timings: host wall nanoseconds and I/O bytes (zero for non-I/O stages,

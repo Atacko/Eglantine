@@ -15,6 +15,7 @@
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/frontend/emu_window.h"
+#include "video_core/renderer_vulkan/present/free_frame_queue.h"
 #ifdef HAS_LSFG
 #include "video_core/renderer_vulkan/present/lsfg_common.h"
 #endif
@@ -185,20 +186,10 @@ void PresentManager::EnablePresentThread() {
 }
 
 Frame* PresentManager::GetRenderFrame() {
-
-    // Wait for free presentation frames
-    std::unique_lock lock{free_mutex};
-    free_cv.wait(lock, [this] { return !free_queue.empty(); });
-
-    // Take the frame from the queue
-    Frame* frame = free_queue.front();
-    free_queue.pop_front();
-
-    // Wait for the presentation to be finished so all frame resources are free
-    CheckPresentationResult(frame->present_done.Wait(), "wait for frame fence", *frame);
-    CheckPresentationResult(frame->present_done.TryReset(), "reset frame fence", *frame);
-
-    return frame;
+    return AcquireFreeFrame(free_queue, free_mutex, free_cv, [this](Frame* frame) {
+        CheckPresentationResult(frame->present_done.Wait(), "wait for frame fence", *frame);
+        CheckPresentationResult(frame->present_done.TryReset(), "reset frame fence", *frame);
+    });
 }
 
 Frame* PresentManager::TryGetRenderFrame() {

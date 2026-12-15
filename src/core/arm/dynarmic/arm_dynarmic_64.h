@@ -122,6 +122,10 @@ private:
 
     // SVC callback
     u32 m_svc{};
+#if defined(ARCHITECTURE_x86_64)
+    [[nodiscard]] bool TryScalarSvc(u32 svc);
+    Kernel::KThread* m_scalar_thread{};
+#endif
 
     // Watchpoint info
     const Kernel::DebugWatchpoint* m_halted_watchpoint{};

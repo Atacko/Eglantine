@@ -35,6 +35,8 @@ The scaling filter controls how the rendered image is adapted to the window. Ava
 | Snapdragon Game Super Resolution (SGSR) | Snapdragon Game Super Resolution scaling filter. |
 | Snapdragon Game Super Resolution EdgeDir | SGSR variant with edge-direction handling. |
 
+On VTX-HLE, ScaleForce uses area sampling for reductions up to 2× on each axis and for integer ratios of 1:1, 2:1 or 4:1 on both axes. Area sampling averages source pixels inside the visible crop to reduce aliasing on fine details.
+
 :::note
 NVIDIA DLSS is a separate option that can replace a game's DLSS, anti-aliasing, or upscaling path. It needs NVIDIA's Streamline loader and DLSS files; Eglantine does not ship those files. The current UI describes support for The Legend of Zelda: Ocarina of Time. DLAA is one of its quality choices. Frame generation is separate and offers Lossless Scaling (LSFG) or built-in optical-flow interpolation.
 :::
@@ -42,6 +44,18 @@ NVIDIA DLSS is a separate option that can replace a game's DLSS, anti-aliasing, 
 ### Resolution and aspect ratio
 
 Resolution scaling ranges from 0.25x to 8x; the UI marks 0.25x, 0.5x, 0.75x, 1.25x, and 1.5x as experimental. Lower-than-native settings can cause artifacts, and higher settings need more VRAM and bandwidth. Aspect ratio choices are Default (16:9), Force 4:3, Force 21:9, Force 16:10, and Stretch to Window.
+
+VTX-HLE applies the resolution multiplier to compatible raster targets. At 1× the game uses its own render-target dimensions and can still adjust them dynamically. Compute outputs and incompatible targets stay at the dimensions the game requests.
+
+**GPU Clocks** affects how Switch 2 games measure GPU work on VTX-HLE. At **Normal**, the game sees the measured GPU time. **Boost** reports one quarter of the elapsed time between reports in a frame, and **Overclock** reports one sixteenth. This can reduce resolution drops in games that adjust detail based on GPU time. The game still chooses its render size, and keeping more detail can increase GPU load.
+
+**Switch 2 render target** offers 720p, 1080p, 1440p and 4K (2160p) for Vulkan VTX-HLE. Each preset scales eligible raster targets relative to the console's nominal 1440p docked or 1080p handheld image. Games keep the proportions of dynamic-resolution and lower-resolution effects. A target stays at guest size when its original dimensions cannot be recovered exactly from the scaled size. The preset applies at the next game start. Existing multipliers carry over until a preset is selected. The selector displays a matching preset where one exists and shows Existing multiplier otherwise. The emulated GPU path uses the resolution multiplier.
+
+The window's physical pixel dimensions determine the final output size. A Switch 2 game started in a normal window fits the current display's available area, with space for the window decorations and visible bars. Fullscreen and maximized windows keep their window mode. The View menu offers Reset Window Size commands for 720p, 900p, 1080p, 1440p and 4K, fitted to the available display area.
+
+On Windows, the desktop app goes fullscreen on the monitor containing the game window and covers that monitor's taskbar while the game window is active. Leaving fullscreen restores the previous window geometry and window state.
+
+**View → Fill Display in Fullscreen** is enabled by default. It scales the whole game picture to the display edges on both the emulated GPU and VTX-HLE paths. A display with a different aspect ratio can make the picture appear wider or taller. Turn the option off to use the configured aspect ratio in fullscreen.
 
 ### Anisotropy values
 

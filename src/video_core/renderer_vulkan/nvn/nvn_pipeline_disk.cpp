@@ -6,6 +6,7 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <random>
 #include <system_error>
 
 #include <fmt/format.h>
@@ -15,6 +16,7 @@
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
+#include "video_core/renderer_vulkan/nvn/nvn_pipeline_discovery.h"
 
 namespace Vulkan::Nvn::Disk {
 namespace {
@@ -289,9 +291,9 @@ void WriteQueries(Writer& w, std::span<const TextureQuery> queries) {
     }
 }
 
-bool ReadQueries(Reader& r, std::vector<TextureQuery>& out) {
+bool ReadQueries(Reader& r, std::vector<TextureQuery>& out, size_t limit = MAX_QUERIES) {
     const u32 count = r.U32();
-    if (!r.Ok() || count > MAX_QUERIES || size_t{count} * 22 > r.Remaining()) {
+    if (!r.Ok() || count > limit || size_t{count} * 22 > r.Remaining()) {
         return false;
     }
     out.reserve(count);
@@ -848,9 +850,15 @@ LoadResult LoadFile(const std::filesystem::path& path, const Header& expected,
     return Parse(bytes, expected, contents);
 }
 
-bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data) {
+bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data,
+                     std::stop_token stop) {
     auto temporary = path;
-    temporary += ".tmp";
+    if (stop.stop_possible()) {
+        std::random_device random;
+        temporary += fmt::format(".{:08x}{:08x}.tmp", random(), random());
+    } else {
+        temporary += ".tmp";
+    }
     {
         std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
         if (!file.is_open()) {
@@ -867,6 +875,10 @@ bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data
         }
     }
     std::error_code error;
+    if (stop.stop_requested()) {
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
     std::filesystem::rename(temporary, path, error);
     if (error) {
         std::filesystem::remove(temporary, error);
@@ -952,3 +964,313 @@ void PruneCacheFiles(const std::filesystem::path& directory,
 }
 
 } // namespace Vulkan::Nvn::Disk
+
+namespace Vulkan::Nvn::Discovery {
+namespace {
+
+constexpr std::array<u8, 8> MAGIC{'N', 'V', 'N', 'D', 'I', 'S', 'C', 0};
+constexpr u32 VERSION = 1;
+constexpr size_t HEADER_BYTES = MAGIC.size() + 3 * sizeof(u32) + sizeof(u64) + BuildId{}.size();
+constexpr size_t FRAME_BYTES = 2 * sizeof(u32);
+constexpr size_t MAX_CHECKPOINT_BYTES = 1024 * 1024;
+constexpr u32 CHECKPOINT_FLAG = 1U << 31;
+static_assert(sizeof(GraphicsFixedState) == 440, "update discovery schema for state layout");
+
+std::vector<u8> Header(u64 title, const BuildId& build, Source source) {
+    Disk::Writer writer;
+    writer.Raw(MAGIC.data(), MAGIC.size());
+    writer.U32(VERSION);
+    writer.U32(static_cast<u32>(source));
+    writer.U64(title);
+    writer.Raw(build.data(), build.size());
+    writer.U32(Disk::Crc32(writer.data));
+    return std::move(writer.data);
+}
+
+bool Validate(const Inputs& inputs) {
+    const bool compute = inputs.programs[STAGE_COMPUTE].hash != 0;
+    if (!compute && inputs.programs[0].hash == 0 &&
+        inputs.programs[STAGE_MESH].hash == 0) {
+        return false;
+    }
+    if (inputs.queries.size() > MAX_QUERIES ||
+        (!compute && (inputs.compute_local_memory_size || inputs.compute_shared_memory_size))) {
+        return false;
+    }
+    for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
+        const auto& program = inputs.programs[stage];
+        if (program.hash == 0) {
+            if (!program.control.empty() || !program.code.empty()) {
+                return false;
+            }
+        } else if ((compute && stage != STAGE_COMPUTE) ||
+                   program.control.empty() || program.control.size() > MAX_CONTROL_BYTES ||
+                   program.code.empty() || program.code.size() > MAX_CODE_BYTES) {
+            return false;
+        }
+    }
+    return std::ranges::all_of(inputs.queries, [&](const TextureQuery& query) {
+        return query.stage < STAGE_COUNT && inputs.programs[query.stage].hash != 0;
+    });
+}
+
+bool ReadBytes(Disk::Reader& reader, std::vector<u8>& out, size_t limit) {
+    const u32 size = reader.U32();
+    if (size == 0 || size > limit) {
+        return false;
+    }
+    const auto bytes = reader.View(size);
+    if (!reader.Ok()) {
+        return false;
+    }
+    out.assign(bytes.begin(), bytes.end());
+    return true;
+}
+
+u64 GuestProgramId(const Program& program) {
+    const u64 control = Common::CityHash64(reinterpret_cast<const char*>(program.control.data()),
+                                           program.control.size());
+    const u64 hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(program.code.data()),
+                                                program.code.size(), control);
+    return hash != 0 ? hash : 1;
+}
+
+bool Decode(std::span<const u8> bytes, Inputs& out) {
+    Disk::Reader reader{bytes};
+    for (auto& program : out.programs) {
+        const u64 guest_id = reader.U64();
+        if (guest_id == 0) {
+            continue;
+        }
+        if (!ReadBytes(reader, program.control, MAX_CONTROL_BYTES) ||
+            !ReadBytes(reader, program.code, MAX_CODE_BYTES) ||
+            GuestProgramId(program) != guest_id) {
+            return false;
+        }
+        program.hash = HashProgramStage(program.control, program.code);
+    }
+    if (out.programs[STAGE_COMPUTE].hash != 0) {
+        const u8 flags = reader.U8();
+        if (flags > 3) {
+            return false;
+        }
+        if ((flags & 1) != 0) {
+            out.compute_local_memory_size = reader.U32();
+        }
+        if ((flags & 2) != 0) {
+            out.compute_shared_memory_size = reader.U32();
+        }
+    } else {
+        reader.Raw(&out.state, sizeof(out.state));
+        for (auto& format : out.targets.color) {
+            format = static_cast<s32>(reader.U32());
+        }
+        out.targets.depth = static_cast<s32>(reader.U32());
+        out.targets.samples = reader.U32();
+        if (!std::has_single_bit(out.targets.samples) || out.targets.samples > 16) {
+            return false;
+        }
+    }
+    return Disk::ReadQueries(reader, out.queries, MAX_QUERIES) && reader.AtEnd() && Validate(out);
+}
+
+} // Anonymous namespace
+
+bool HasIdentity(u64 title, const BuildId& build) {
+    return title != 0 && std::ranges::any_of(build, [](u8 value) { return value != 0; });
+}
+
+std::string FileName(u64 title, const BuildId& build) {
+    std::string hex;
+    for (const u8 value : build) {
+        hex += fmt::format("{:02x}", value);
+    }
+    return fmt::format("nvn_discovery.v{}.{:016x}.{}.bin", VERSION, title, hex);
+}
+
+std::vector<u8> Encode(const Inputs& inputs) {
+    if (!Validate(inputs)) {
+        return {};
+    }
+    Disk::Writer payload;
+    for (const auto& program : inputs.programs) {
+        payload.U64(program.hash == 0 ? 0 : GuestProgramId(program));
+        if (program.hash == 0) {
+            continue;
+        }
+        payload.U32(static_cast<u32>(program.control.size()));
+        payload.Raw(program.control.data(), program.control.size());
+        payload.U32(static_cast<u32>(program.code.size()));
+        payload.Raw(program.code.data(), program.code.size());
+    }
+    if (inputs.programs[STAGE_COMPUTE].hash != 0) {
+        const u8 flags = static_cast<u8>(u32{inputs.compute_local_memory_size.has_value()} |
+                                        (u32{inputs.compute_shared_memory_size.has_value()} << 1));
+        payload.U8(flags);
+        if (inputs.compute_local_memory_size) {
+            payload.U32(*inputs.compute_local_memory_size);
+        }
+        if (inputs.compute_shared_memory_size) {
+            payload.U32(*inputs.compute_shared_memory_size);
+        }
+    } else {
+        payload.Raw(&inputs.state, sizeof(inputs.state));
+        for (const s32 format : inputs.targets.color) {
+            payload.U32(static_cast<u32>(format));
+        }
+        payload.U32(static_cast<u32>(inputs.targets.depth));
+        payload.U32(inputs.targets.samples);
+    }
+    Disk::WriteQueries(payload, inputs.queries);
+    if (payload.data.size() > MAX_RECORD_BYTES) {
+        return {};
+    }
+    Disk::Writer frame;
+    frame.data.reserve(FRAME_BYTES + payload.data.size());
+    frame.U32(static_cast<u32>(payload.data.size()));
+    frame.U32(Disk::Crc32(payload.data));
+    frame.Raw(payload.data.data(), payload.data.size());
+    return std::move(frame.data);
+}
+
+Disk::LoadResult Load(const std::filesystem::path& path, u64 title, const BuildId& build,
+                      std::vector<Inputs>& out, Source source, ReadSnapshot* snapshot,
+                      std::vector<u8>* checkpoint, bool validate_framing_only) {
+    out.clear();
+    if (checkpoint) {
+        checkpoint->clear();
+    }
+    if (!HasIdentity(title, build)) {
+        return {Disk::LoadStatus::Rejected, "missing title or game build identity"};
+    }
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) {
+        std::error_code error;
+        if (std::filesystem::exists(path, error) || error) {
+            return {Disk::LoadStatus::Rejected, "file could not be opened"};
+        }
+        return {};
+    }
+    const auto end = file.tellg();
+    if (end < static_cast<std::streamoff>(HEADER_BYTES) ||
+        !std::in_range<size_t>(static_cast<std::streamoff>(end))) {
+        return {Disk::LoadStatus::Rejected, "invalid file size"};
+    }
+    file.seekg(0);
+    std::array<u8, HEADER_BYTES> header{};
+    file.read(reinterpret_cast<char*>(header.data()), header.size());
+    if (!file || !std::ranges::equal(header, Header(title, build, source))) {
+        return {Disk::LoadStatus::Rejected, "schema, source, title or game build mismatch"};
+    }
+    size_t input_bytes = static_cast<size_t>(end);
+    if (snapshot && snapshot->limit) {
+        if (snapshot->limit < HEADER_BYTES || snapshot->limit > input_bytes) {
+            return {Disk::LoadStatus::Rejected, "snapshot prefix changed size"};
+        }
+        input_bytes = snapshot->limit;
+    }
+    Disk::LoadResult result{Disk::LoadStatus::Loaded, {}, HEADER_BYTES, input_bytes};
+    const size_t input_limit = std::min(result.input_bytes, MAX_FILE_BYTES);
+    if (snapshot) {
+        snapshot->fingerprint = Common::CityHash64(reinterpret_cast<const char*>(header.data()),
+                                                   header.size());
+    }
+    while (result.valid_bytes < input_limit) {
+        const size_t remaining = input_limit - result.valid_bytes;
+        if (remaining < FRAME_BYTES) {
+            break;
+        }
+        std::array<u8, FRAME_BYTES> frame{};
+        file.read(reinterpret_cast<char*>(frame.data()), frame.size());
+        Disk::Reader reader{frame};
+        const u32 length = reader.U32();
+        const u32 crc = reader.U32();
+        const bool is_checkpoint = source == Source::ArchiveCandidate && (length & CHECKPOINT_FLAG);
+        const u32 size = is_checkpoint ? length & ~CHECKPOINT_FLAG : length;
+        if (!file || size > remaining - FRAME_BYTES || size == 0 ||
+            (is_checkpoint ? size > MAX_CHECKPOINT_BYTES || size != remaining - FRAME_BYTES
+                           : size > MAX_RECORD_BYTES || result.records >= MAX_RECORDS)) {
+            break;
+        }
+        std::vector<u8> payload(size);
+        file.read(reinterpret_cast<char*>(payload.data()), size);
+        if (!file || Disk::Crc32(payload) != crc) {
+            break;
+        }
+        if (is_checkpoint) {
+            if (checkpoint) {
+                *checkpoint = std::move(payload);
+            }
+        } else {
+            if (!validate_framing_only) {
+                Inputs inputs;
+                if (!Decode(payload, inputs)) {
+                    break;
+                }
+                out.push_back(std::move(inputs));
+            }
+            ++result.records;
+            if (snapshot) {
+                snapshot->fingerprint = Common::CityHash64WithSeed(
+                    reinterpret_cast<const char*>(payload.data()), size, snapshot->fingerprint);
+            }
+        }
+        result.valid_bytes += FRAME_BYTES + size;
+    }
+    if (result.HasBadTail()) {
+        result.reason = "invalid or excess record data";
+    }
+    return result;
+}
+
+bool Save(const std::filesystem::path& path, u64 title, const BuildId& build,
+          std::span<const Inputs> inputs, Source source, std::span<const u8> checkpoint,
+          std::stop_token stop) {
+    if (!HasIdentity(title, build) || inputs.size() > MAX_RECORDS ||
+        checkpoint.size() > MAX_CHECKPOINT_BYTES ||
+        (!checkpoint.empty() && source != Source::ArchiveCandidate)) {
+        return false;
+    }
+    std::vector<u8> bytes = Header(title, build, source);
+    for (const auto& record : inputs) {
+        if (stop.stop_requested()) {
+            return false;
+        }
+        const auto encoded = Encode(record);
+        if (encoded.empty() || encoded.size() > MAX_FILE_BYTES - bytes.size()) {
+            return false;
+        }
+        bytes.insert(bytes.end(), encoded.begin(), encoded.end());
+    }
+    if (!checkpoint.empty()) {
+        if (FRAME_BYTES + checkpoint.size() > MAX_FILE_BYTES - bytes.size()) {
+            return false;
+        }
+        Disk::Writer frame;
+        frame.U32(static_cast<u32>(checkpoint.size()) | CHECKPOINT_FLAG);
+        frame.U32(Disk::Crc32(checkpoint));
+        frame.Raw(checkpoint.data(), checkpoint.size());
+        bytes.insert(bytes.end(), frame.data.begin(), frame.data.end());
+    }
+    return Disk::WriteFileAtomic(path, bytes, stop);
+}
+
+bool SaveFramed(const std::filesystem::path& path, u64 title, const BuildId& build,
+                std::span<const std::vector<u8>> frames) {
+    if (!HasIdentity(title, build) || frames.size() > MAX_RECORDS) return false;
+    auto bytes = Header(title, build, Source::Observed);
+    for (const auto& frame : frames) {
+        if (frame.size() < FRAME_BYTES || frame.size() > MAX_FILE_BYTES - bytes.size()) return false;
+        Disk::Reader reader{frame};
+        const u32 size = reader.U32();
+        const u32 crc = reader.U32();
+        if (size == 0 || size > MAX_RECORD_BYTES || size != frame.size() - FRAME_BYTES) return false;
+        const auto payload = reader.View(size);
+        Inputs decoded;
+        if (!reader.Ok() || !reader.AtEnd() || Disk::Crc32(payload) != crc || !Decode(payload, decoded)) return false;
+        bytes.insert(bytes.end(), frame.begin(), frame.end());
+    }
+    return Disk::WriteFileAtomic(path, bytes);
+}
+
+} // namespace Vulkan::Nvn::Discovery

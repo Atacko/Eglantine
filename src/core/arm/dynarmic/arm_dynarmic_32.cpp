@@ -8,7 +8,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
-#include <cstdlib>
 
 #include "common/settings.h"
 #include "core/arm/dynarmic/arm_dynarmic.h"
@@ -196,23 +195,9 @@ bool ArmDynarmic32::MakeJit(Common::PageTable* page_table) {
     config.wall_clock_cntpct = m_uses_wall_clock;
     config.enable_cycle_counting = !m_uses_wall_clock;
 
-    // Code cache size
-#if defined(ARCHITECTURE_arm64) || defined(__sun__) || defined(__NetBSD__) || defined(__DragonFly__) || defined(__OpenBSD__)
-    config.code_cache_size = std::uint32_t(128_MiB);
-#else
-    config.code_cache_size = [] {
-        constexpr u64 default_mb = 128;
-        if (const char* env = std::getenv("EDEN_JIT_CODE_CACHE_MB"); env && *env != '\0') {
-            char* end = nullptr;
-            const unsigned long parsed = std::strtoul(env, &end, 10);
-            if (end != env && *end == '\0') {
-                return static_cast<std::uint32_t>(
-                    std::clamp<u64>(parsed, 32, 512) * 1024ULL * 1024ULL);
-            }
-        }
-        return static_cast<std::uint32_t>(default_mb * 1024ULL * 1024ULL);
-    }();
-#endif
+    config.code_cache_size = static_cast<u32>(
+        Settings::EffectiveJitCodeCacheSizeMiB(Settings::values.jit_code_cache_size.GetValue()) *
+        1_MiB);
 
     // Allow memory fault handling to work
     if (m_system.DebuggerEnabled()) {

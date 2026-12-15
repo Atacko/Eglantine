@@ -20,6 +20,7 @@
 #include "video_core/host_shaders/present_bspline_frag_spv.h"
 #include "video_core/host_shaders/present_zero_tangent_frag_spv.h"
 #include "video_core/host_shaders/present_mmpx_frag_spv.h"
+#include "video_core/host_shaders/vulkan_present_area_aligned_frag_spv.h"
 #include "video_core/host_shaders/vulkan_present_frag_spv.h"
 #include "video_core/host_shaders/vulkan_present_scaleforce_fp16_frag_spv.h"
 #include "video_core/host_shaders/vulkan_present_scaleforce_fp32_frag_spv.h"
@@ -93,6 +94,13 @@ std::unique_ptr<WindowAdaptPass> MakeScaleForce(const Device& device, VkFormat f
 std::unique_ptr<WindowAdaptPass> MakeArea(const Device& device, VkFormat frame_format, bool push_descriptor) {
     return std::make_unique<WindowAdaptPass>(device, frame_format, CreateBilinearSampler(device),
         BuildShader(device, PRESENT_AREA_FRAG_SPV), push_descriptor);
+}
+
+std::unique_ptr<WindowAdaptPass> MakeAlignedArea(const Device& device, VkFormat frame_format,
+                                                bool push_descriptor) {
+    return std::make_unique<WindowAdaptPass>(
+        device, frame_format, CreateBilinearSampler(device),
+        BuildShader(device, VULKAN_PRESENT_AREA_ALIGNED_FRAG_SPV), push_descriptor);
 }
 
 std::unique_ptr<WindowAdaptPass> MakeMmpx(const Device& device, VkFormat frame_format, bool push_descriptor) {

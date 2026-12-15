@@ -15,7 +15,13 @@
 # without Zstandard is used, so the converter runs on Eglantine's own bundled zstd
 # and the executable holds a single copy of it.
 #
-# Defines nxformat::static_nozstd when the converter is built.
+# MinGW cannot link the Windows release, which is built with MSVC (__chkstk,
+# _fltused). MinGW builds load nxformat.dll at run time instead
+# (src/yuzu/nx_tools_loader.cpp): the DLL is copied next to the executable, and
+# Eglantine still starts without it.
+#
+# Defines the eglantine_nxformat target when the converter is built, and
+# EGLANTINE_NXFORMAT_DLL for MinGW builds.
 set(EGLANTINE_NXFORMAT_ROOT "" CACHE PATH "Unpacked nxformat release (empty: download the pinned one)")
 
 function(eglantine_find_nxformat)
@@ -24,16 +30,6 @@ function(eglantine_find_nxformat)
     set(root "${EGLANTINE_NXFORMAT_ROOT}")
     if (NOT root)
         if (WIN32 AND ARCHITECTURE_x86_64)
-            # The pinned Windows archive is built with MSVC. Its static Rust library needs the
-            # MSVC CRT and RTTI, which MinGW cannot link, so the frontend's converter is left out
-            # of MinGW builds. EGLANTINE_NXFORMAT_ROOT can point at a MinGW-compatible release.
-            if (MINGW)
-                message(WARNING "NX converter disabled: the pinned nxformat Windows library is "
-                                "MSVC-only and cannot be linked into a MinGW build. Loading .nx "
-                                "games is not affected. Set EGLANTINE_NXFORMAT_ROOT to an unpacked "
-                                "MinGW nxformat release to build it.")
-                return()
-            endif()
             set(platform windows-x64)
             set(sha256 198ec14d236d7219fcab0a46ebe1a118f945917e142b51c995da5d1f4809053f)
         elseif (APPLE)
@@ -85,12 +81,26 @@ function(eglantine_find_nxformat)
     endif()
 
     find_package(nxformat ${version} REQUIRED CONFIG PATHS "${root}/lib/cmake/nxformat" NO_DEFAULT_PATH)
-    set_target_properties(nxformat::static_nozstd PROPERTIES IMPORTED_GLOBAL TRUE)
-    set_property(TARGET nxformat::static_nozstd APPEND PROPERTY INTERFACE_LINK_LIBRARIES zstd::zstd)
-    if (MSVC)
-        # The library is built against the release DLL runtime (/MD); Debug builds use /MDd.
-        set_property(TARGET nxformat::static_nozstd APPEND PROPERTY INTERFACE_LINK_OPTIONS
-            "$<$<CONFIG:Debug>:/NODEFAULTLIB:msvcrt>")
+    add_library(eglantine_nxformat INTERFACE)
+    if (MINGW)
+        if (NOT NXFORMAT_RUNTIME)
+            message(FATAL_ERROR "nxformat at ${root} has no nxformat.dll to load at run time")
+        endif()
+        target_include_directories(eglantine_nxformat INTERFACE "${root}/include")
+        target_compile_definitions(eglantine_nxformat INTERFACE
+            NXFORMAT_STATIC
+            EGLANTINE_NXFORMAT_DYNAMIC)
+        set(EGLANTINE_NXFORMAT_DLL "${NXFORMAT_RUNTIME}"
+            CACHE INTERNAL "nxformat.dll loaded by MinGW builds")
+    else()
+        set_target_properties(nxformat::static_nozstd PROPERTIES IMPORTED_GLOBAL TRUE)
+        set_property(TARGET nxformat::static_nozstd APPEND PROPERTY INTERFACE_LINK_LIBRARIES zstd::zstd)
+        if (MSVC)
+            # The library is built against the release DLL runtime (/MD); Debug builds use /MDd.
+            set_property(TARGET nxformat::static_nozstd APPEND PROPERTY INTERFACE_LINK_OPTIONS
+                "$<$<CONFIG:Debug>:/NODEFAULTLIB:msvcrt>")
+        endif()
+        target_link_libraries(eglantine_nxformat INTERFACE nxformat::static_nozstd)
     endif()
     message(STATUS "nxformat ${nxformat_VERSION}: ${root}")
 endfunction()

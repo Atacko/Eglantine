@@ -268,11 +268,6 @@ if(ARCHITECTURE_x86_64)
 endif()
 
 if(MSVC)
-    target_compile_definitions(
-        common
-        PRIVATE # The standard library doesn't provide any replacement for codecvt
-        # yet so we can disable this deprecation warning for the time being.
-        _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)
     target_compile_options(
         common
         PRIVATE /we4242 # 'identifier': conversion from 'type1' to 'type2', possible

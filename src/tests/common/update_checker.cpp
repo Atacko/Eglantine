@@ -285,6 +285,36 @@ TEST_CASE("UpdateChecker: platform filtering", "[updater]") {
     }
 }
 
+TEST_CASE("UpdateChecker: assets with the release tag in the name", "[updater]") {
+    SECTION("the tagged asset is selected and keeps its download name") {
+        const auto release =
+            MakeRelease("v1.0.1", {"eglantine_v1.0.1_linux-x86_64.AppImage",
+                                   "eglantine_v1.0.1_windows-x86_64.zip"});
+        const auto windows = release.GetPlatformAssets("windows-x86_64");
+        REQUIRE(windows.size() == 1);
+        CHECK(windows[0].filename == "eglantine_v1.0.1_windows-x86_64.zip");
+        const auto appimage = release.GetPlatformAssets("linux-x86_64",
+                                                        Common::Net::LinuxPackage::AppImage);
+        REQUIRE(appimage.size() == 1);
+        CHECK(appimage[0].filename == "eglantine_v1.0.1_linux-x86_64.AppImage");
+        CHECK(Select({release}, "v1.0.0", Channel::Stable) == "v1.0.1");
+    }
+    SECTION("a PGO platform prefers the tagged PGO asset") {
+        const auto release = MakeRelease("v1.0.1", {"eglantine_v1.0.1_windows-x86_64.zip",
+                                                    "eglantine_v1.0.1_windows-x86_64-pgo.zip"});
+        const auto assets =
+            release.GetPlatformAssets("windows-x86_64-pgo", Common::Net::LinuxPackage::Any);
+        REQUIRE(assets.size() == 1);
+        CHECK(assets[0].filename == "eglantine_v1.0.1_windows-x86_64-pgo.zip");
+    }
+    SECTION("older untagged asset names still match") {
+        const auto release = MakeRelease("v0.1.0");
+        const auto assets = release.GetPlatformAssets("windows-x86_64");
+        REQUIRE(assets.size() == 1);
+        CHECK(assets[0].filename == "eglantine-windows-x86_64.zip");
+    }
+}
+
 TEST_CASE("UpdateChecker: failure classification", "[updater]") {
     CHECK(ClassifyFailure(0) == Failure::Network);
     CHECK(ClassifyFailure(200) == Failure::Network);

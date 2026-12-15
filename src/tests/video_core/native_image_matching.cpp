@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "video_core/gpu.h"
 #include "video_core/texture_cache/image_base.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/image_view_info.h"
@@ -140,6 +141,53 @@ TEST_CASE("A single-mip target is level 0 of a single-layer mip chain at the sam
         other.maxwell_gob_layout = !chain.maxwell_gob_layout;
         CHECK_FALSE(IsLayerStrideCompatible(chain, other));
     }
+}
+
+TEST_CASE("A padded native color target updates level zero after a texture gains mips",
+          "[video_core][native_image_matching]") {
+    Tegra::Engines::Maxwell3D::Regs::RenderTargetConfig rt{};
+    rt.format = Tegra::RenderTargetFormat::B10G11R11_FLOAT;
+    rt.width = 752;
+    rt.height = 416;
+    rt.depth.Assign(1);
+    rt.tile_mode.block_height.Assign(4);
+    rt.array_pitch = 1540096 / 4;
+    ImageInfo target{rt, Tegra::Texture::MsaaMode::Msaa1x1};
+    target.native_tiling = true;
+
+    auto chain = Surface();
+    chain.format = target.format;
+    chain.size = {740, 416, 1};
+    chain.block = target.block;
+    chain.maxwell_gob_layout = true;
+    chain.resources.levels = 3;
+    chain.layer_stride = CalculateLayerStride(chain);
+    chain.maybe_unaligned_layer_stride = CalculateLayerSize(chain);
+    ImageBase texture{chain, Address, 0x200000};
+    constexpr auto alias = RelaxedOptions::Size | RelaxedOptions::Format;
+    REQUIRE(texture.mip_level_offsets[1] == target.layer_stride);
+    CHECK_FALSE(FindSubresource(target, texture, Address, {}, false, false));
+    SECTION("Only the shared logical pixels are copied") {
+        REQUIRE(FindSubresource(target, texture, Address, alias, false, false));
+        ImageBase attachment{target, Address, 0x200000};
+        REQUIRE(AddImageAlias(texture, attachment, ImageId{1}, ImageId{2}));
+        REQUIRE(texture.aliased_images.size() == 1);
+        const auto& copies = texture.aliased_images.front().copies;
+        REQUIRE(copies.size() == 1);
+        CHECK(copies.front().dst_subresource.base_level == 0);
+        CHECK(copies.front().extent == chain.size);
+        return;
+    }
+    SECTION("Two sampled descriptors with different layouts stay separate") {
+        target.is_color_target = false;
+    }
+    SECTION("A different tiled pitch stays separate") {
+        target.size.width += 16;
+    }
+    SECTION("An array cannot use the single-level stride") {
+        target.resources.layers = 2;
+    }
+    CHECK_FALSE(FindSubresource(target, texture, Address, alias, false, false));
 }
 
 TEST_CASE("A single-layer color mip chain can grow without splitting its backing image",

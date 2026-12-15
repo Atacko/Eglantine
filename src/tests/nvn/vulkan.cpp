@@ -20,12 +20,15 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/host_memory.h"
 #include "common/literals.h"
+#include "common/scope_exit.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/record.h"
+#include "video_core/nvn/recorder.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
 #include "video_core/renderer_vulkan/present/pass_recorder.h"
@@ -1638,5 +1641,140 @@ TEST_CASE("NVN Vulkan: GPU writes to linear textures in CPU-readable pools write
     }
     SECTION("mirror pool") {
         RunLinearTextureWriteback(*vulkan, false);
+    }
+}
+
+TEST_CASE("NVN QueueFinish can retire an independent marker behind a parked event peer",
+          "[nvn][queue-finish-progress]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    namespace Nvn = Vulkan::Nvn;
+    constexpr u64 OBJECTS = 0x3600'0000;
+    constexpr u64 STORAGE = 0x3700'0000;
+    constexpr u64 POOL = OBJECTS + 0x0000;
+    constexpr u64 Q0 = OBJECTS + 0x1000;
+    constexpr u64 Q1 = OBJECTS + 0x2000;
+    constexpr u64 Q2 = OBJECTS + 0x3000;
+    constexpr u64 CMD = OBJECTS + 0x4000;
+    constexpr u64 READY = OBJECTS + 0x5000;
+    constexpr u64 PUBLISHED = OBJECTS + 0x6000;
+    const u64 peer_queue = GENERATE_COPY(Q0, Q2);
+    FakeMemory memory;
+    memory.Add(OBJECTS, 64_KiB);
+    memory.Add(STORAGE, 64_KiB);
+    std::atomic<u32> accepted_submits{0};
+    Nvn::ContextOptions options{.parked_timeout = 15s};
+    options.allow_host_import = false;
+    options.on_queue_submit = [&] { ++accepted_submits; };
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, options);
+    VC::Recorder recorder(memory, context);
+    REQUIRE(recorder.MemoryPoolInitialize(POOL, STORAGE, 64_KiB, POOL_CPU_CACHED));
+    for (const u64 queue : {Q0, Q1, Q2}) {
+        REQUIRE(recorder.QueueInitialize(queue));
+    }
+    REQUIRE(recorder.CommandBufferInitialize(CMD));
+    REQUIRE(recorder.EventInitialize(READY, POOL, 0));
+    REQUIRE(recorder.EventInitialize(PUBLISHED, POOL, 4));
+    const auto record = [&](const auto& emit) {
+        recorder.AddCommandMemory(CMD, 0, 0, 0);
+        recorder.BeginRecording(CMD);
+        emit();
+        const u64 handle = recorder.EndRecording(CMD);
+        REQUIRE(handle != 0);
+        return handle;
+    };
+    const u64 parked = record([&] {
+        recorder.WaitEvent(CMD, READY, VC::EVENT_WAIT_GEQUAL_WRAP, 1);
+        recorder.SignalEvent(CMD, PUBLISHED, VC::EVENT_SIGNAL_WRITE, 0, 0, 7);
+    });
+    const u64 marker = record([] {});
+    const u64 signal = record([&] {
+        recorder.SignalEvent(CMD, READY, VC::EVENT_SIGNAL_WRITE, 0, 0, 1);
+    });
+    const u64 publish = record([&] {
+        recorder.SignalEvent(CMD, PUBLISHED, VC::EVENT_SIGNAL_WRITE, 0, 0, 5);
+    });
+
+    REQUIRE(recorder.QueueSubmitCommands(Q1, std::array{parked}) == 1);
+    SECTION("a peer marker waits for the actual GPU timeline") {
+        auto& device = *vulkan->device;
+        const auto& dld = device.GetDispatchLoader();
+        const VkDevice logical = *device.GetLogical();
+        const auto signal_timeline = reinterpret_cast<PFN_vkSignalSemaphore>(
+            dld.vkGetDeviceProcAddr(logical, "vkSignalSemaphore"));
+        REQUIRE(signal_timeline);
+        const VkSemaphoreTypeCreateInfo timeline{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
+            .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
+        };
+        const auto gate = device.GetLogical().CreateSemaphore({
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+            .pNext = &timeline,
+        });
+        const VkSemaphore semaphore = *gate;
+        const u64 value = 1;
+        const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        const VkTimelineSemaphoreSubmitInfo timeline_wait{
+            .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+            .waitSemaphoreValueCount = 1,
+            .pWaitSemaphoreValues = &value,
+        };
+        const VkSubmitInfo wait{
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .pNext = &timeline_wait,
+            .waitSemaphoreCount = 1,
+            .pWaitSemaphores = &semaphore,
+            .pWaitDstStageMask = &stage,
+        };
+        const VkSemaphoreSignalInfo unblock{
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO,
+            .semaphore = semaphore,
+            .value = 1,
+        };
+        bool closed = false;
+        SCOPE_EXIT {
+            if (closed) {
+                static_cast<void>(signal_timeline(logical, &unblock));
+            }
+            std::scoped_lock lock{vulkan->submit_mutex};
+            static_cast<void>(device.GetLogical().WaitIdle());
+        };
+        {
+            std::scoped_lock lock{vulkan->submit_mutex};
+            REQUIRE(device.GetGraphicsQueue().Submit(wait) == VK_SUCCESS);
+            closed = true;
+        }
+        REQUIRE(recorder.QueueSubmitCommands(peer_queue, std::array{marker}) == 2);
+        const auto deadline = std::chrono::steady_clock::now() + 5s;
+        while (accepted_submits.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(1ms);
+        }
+        REQUIRE(accepted_submits.load() == 1);
+        CHECK_FALSE(recorder.QueueFinish(peer_queue, 25ms));
+        REQUIRE(signal_timeline(logical, &unblock) == VK_SUCCESS);
+        closed = false;
+        CHECK(recorder.QueueFinish(peer_queue, 3s));
+        CHECK(recorder.CompletedSeq() == 0);
+        CHECK_FALSE(recorder.WaitForSeq(2, 0ns));
+        CHECK(recorder.EventGetValue(PUBLISHED) == 0u);
+        CHECK_FALSE(recorder.QueueFinish(Q1, 0ns));
+        REQUIRE(recorder.QueueSubmitCommands(Q0, std::array{signal}) == 3);
+        REQUIRE(recorder.WaitForSeq(3, 5s));
+        CHECK(recorder.EventGetValue(PUBLISHED) == 7u);
+    }
+    SECTION("host actions on the marker or its predecessor stay ordered") {
+        const bool follow_with_marker = GENERATE(false, true);
+        REQUIRE(recorder.QueueSubmitCommands(peer_queue, std::array{publish}) == 2);
+        if (follow_with_marker) {
+            REQUIRE(recorder.QueueSubmitCommands(peer_queue, std::array{marker}) == 3);
+        }
+        CHECK_FALSE(recorder.QueueFinish(peer_queue, 25ms));
+        CHECK(recorder.EventGetValue(PUBLISHED) == 0u);
+        const u64 producer = recorder.QueueSubmitCommands(Q0, std::array{signal});
+        REQUIRE(producer != 0);
+        REQUIRE(recorder.WaitForSeq(producer, 5s));
+        CHECK(recorder.EventGetValue(PUBLISHED) == 5u);
     }
 }

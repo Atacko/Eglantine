@@ -9,14 +9,21 @@
 #include <array>
 #include <cmath>
 #include <initializer_list>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/hdr.h"
+#include "common/settings_enums.h"
+#include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
+#include "core/frontend/graphics_context.h"
 #include "video_core/renderer_base.h"
+#include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
+#include "video_core/renderer_vulkan/nvn/nvn_settings_notice.h"
 
 namespace {
 
@@ -89,6 +96,118 @@ TEST_CASE("NVN present rectangle follows the window layout's screen", "[nvn][scr
                         1080) == FitPresentRect(1280, 720, 1920, 1080));
 }
 
+TEST_CASE("NVN presentation uses the physical layout once", "[nvn][screenshot]") {
+    struct Case {
+        u32 width;
+        u32 height;
+        Settings::AspectRatio aspect;
+        PixelRect expected;
+    };
+    const std::array cases{
+        Case{1920, 1080, Settings::AspectRatio::R16_9, {0, 0, 1920, 1080}},
+        Case{1920, 1200, Settings::AspectRatio::R16_9, {0, 60, 1920, 1080}},
+        Case{2560, 1080, Settings::AspectRatio::R16_9, {320, 0, 1920, 1080}},
+        Case{1000, 1000, Settings::AspectRatio::R16_9, {0, 218, 1000, 563}},
+        Case{2560, 1080, Settings::AspectRatio::Stretch, {0, 0, 2560, 1080}},
+        Case{1920, 1080, Settings::AspectRatio::R4_3, {240, 0, 1440, 1080}},
+        Case{1920, 1200, Settings::AspectRatio::R16_10, {0, 0, 1920, 1200}},
+        Case{2520, 1080, Settings::AspectRatio::R21_9, {0, 0, 2520, 1080}},
+        Case{1440, 810, Settings::AspectRatio::R16_9, {0, 0, 1440, 810}},
+    };
+    for (const auto& item : cases) {
+        const auto layout = Layout::DefaultFrameLayout(item.width, item.height, item.aspect);
+        // The guest crop may have a different aspect; it must not cause a second fit.
+        CHECK(PresentRectOf(layout.screen, layout.width, layout.height, 640, 480, item.width,
+                            item.height) == item.expected);
+    }
+}
+
+TEST_CASE("Fullscreen fill follows the framebuffer through resize and refresh", "[nvn][screenshot]") {
+    class TestWindow final : public Core::Frontend::EmuWindow {
+    public:
+        using EmuWindow::MapToTouchScreen;
+
+        std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override {
+            return {};
+        }
+        bool IsShown() const override {
+            return true;
+        }
+    };
+
+    TestWindow window;
+    window.UpdateCurrentFramebufferLayout(3440, 1440);
+    window.SetFramebufferFill(true);
+    const auto ultrawide = window.GetFramebufferLayout();
+    CHECK(PresentRectOf(ultrawide.screen, ultrawide.width, ultrawide.height, 2560, 1440, 3440,
+                        1440) == PixelRect{0, 0, 3440, 1440});
+    CHECK(window.MapToTouchScreen(1720, 360) == std::pair{0.5f, 0.25f});
+
+    window.UpdateCurrentFramebufferLayout(1920, 1200);
+    window.RefreshFramebufferLayout();
+    CHECK(window.GetFramebufferLayout().screen == Common::Rectangle<u32>{0, 0, 1920, 1200});
+
+    window.SetFramebufferFill(false);
+    const auto configured = Layout::DefaultFrameLayout(1920, 1200);
+    CHECK(window.GetFramebufferLayout().screen == configured.screen);
+}
+
+TEST_CASE("Switch 2 startup window fits available monitor area", "[nvn][screenshot]") {
+    const auto fit = Layout::FitWindowToDisplay(2560, -120, 2560, 1400, 16, 39, 46,
+                                                 Settings::AspectRatio::R16_9);
+    CHECK(fit.x >= 2560);
+    CHECK(fit.y >= -120);
+    CHECK(fit.x + static_cast<s32>(fit.width) + 16 <= 5120);
+    CHECK(fit.y + static_cast<s32>(fit.height) + 39 <= 1280);
+    const auto layout = Layout::DefaultFrameLayout(fit.width, fit.height - 46,
+                                                    Settings::AspectRatio::R16_9);
+    const auto rect = PresentRectOf(layout.screen, layout.width, layout.height, 1280, 720,
+                                    layout.width, layout.height);
+    CHECK(rect.width >= 2300);
+    CHECK(rect.height >= 1300);
+    const auto stretch = Layout::FitWindowToDisplay(-1920, 0, 1920, 1200, 16, 39, 46,
+                                                     Settings::AspectRatio::Stretch);
+    CHECK(stretch.x == -1920);
+    CHECK(stretch.y == 0);
+    CHECK(stretch.width == 1904);
+    CHECK(stretch.height == 1161);
+    for (const auto& [width, height] : std::array{std::pair{1920U, 1200U},
+                                                  std::pair{3440U, 1440U},
+                                                  std::pair{1200U, 1200U},
+                                                  std::pair{1707U, 960U}}) {
+        const auto window = Layout::FitWindowToDisplay(0, 0, width, height, 16, 39, 46,
+                                                        Settings::AspectRatio::R16_9);
+        const auto picture = Layout::DefaultFrameLayout(window.width, window.height - 46,
+                                                         Settings::AspectRatio::R16_9);
+        const auto destination = PresentRectOf(picture.screen, picture.width, picture.height,
+                                               640, 480, picture.width, picture.height);
+        CHECK(destination.width >= picture.width - 1);
+        CHECK(destination.height >= picture.height - 1);
+        CHECK(window.width + 16 <= width);
+        CHECK(window.height + 39 <= height);
+    }
+}
+
+TEST_CASE("Requested picture size uses display DPI and fits the window", "[nvn][screenshot]") {
+    const auto at_one = Layout::FitRequestedWindowSize(1920, 1080, 1.0, 3000, 1800, 16, 39, 46,
+                                                       Settings::AspectRatio::R16_9);
+    CHECK(at_one.width == 1920);
+    CHECK(at_one.height == 1126);
+    const auto at_one_and_half = Layout::FitRequestedWindowSize(
+        1920, 1080, 1.5, 3000, 1800, 16, 39, 46, Settings::AspectRatio::R16_9);
+    CHECK(at_one_and_half.width == 1280);
+    CHECK(at_one_and_half.height == 766);
+    const auto clamped = Layout::FitRequestedWindowSize(3840, 2160, 2.0, 1400, 900, 16, 39, 46,
+                                                        Settings::AspectRatio::R16_9);
+    CHECK(clamped.width + 16 <= 1400);
+    CHECK(clamped.height + 39 <= 900);
+    CHECK(clamped.width == 1384);
+    const auto four_three = Layout::FitRequestedWindowSize(1920, 1080, 1.0, 3000, 1800, 16, 39, 0,
+                                                           Settings::AspectRatio::R4_3);
+    CHECK(four_three.width == 1440);
+    CHECK(four_three.height == 1080);
+}
+
 TEST_CASE("CropRectOf is the part of the texture nvnWindowSetCrop shows", "[nvn][screenshot]") {
     using Vulkan::Nvn::CropRectOf;
     // Dynamic resolution: a 2560x1440 render in a 3840x2160 texture.
@@ -101,6 +220,68 @@ TEST_CASE("CropRectOf is the part of the texture nvnWindowSetCrop shows", "[nvn]
     // Past the edge: cut there. Negative origin: cut at zero.
     CHECK(CropRectOf(3800, 2100, 200, 200, 3840, 2160) == PixelRect{3800, 2100, 40, 60});
     CHECK(CropRectOf(-10, -10, 100, 100, 3840, 2160) == PixelRect{0, 0, 90, 90});
+}
+
+TEST_CASE("NVN chooses area sampling for bounded reduction of the visible crop", "[nvn][screenshot]") {
+    using Settings::ScalingFilter;
+    using Vulkan::Nvn::WindowFilterFor;
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 2560, 1440, 1920, 1080) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 2560, 1440, 1280, 720) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 3840, 2160, 1920, 1080) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 5120, 2880, 1280, 720) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 5120, 1440, 1280, 720) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 5120, 1439, 1280, 720) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 1920, 1080, 1600, 1080) ==
+          ScalingFilter::Area);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 2561, 1440, 1280, 720) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 1920, 1080, 1920, 1080) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 1280, 720, 1920, 1080) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::ScaleForce, 3840, 2160, 1920, 2400) ==
+          ScalingFilter::ScaleForce);
+    CHECK(WindowFilterFor(ScalingFilter::NearestNeighbor, 2560, 1440, 1920, 1080) ==
+          ScalingFilter::NearestNeighbor);
+}
+
+TEST_CASE("NVN linear blit covers whole one or two texels on each axis", "[nvn][screenshot]") {
+    using Vulkan::Nvn::AreaBlitMatches;
+    using Vulkan::Nvn::AreaHasAlignedKernel;
+    CHECK(AreaBlitMatches(3, 5, 3, 5));
+    CHECK(AreaBlitMatches(6, 5, 3, 5));
+    CHECK(AreaBlitMatches(3, 10, 3, 5));
+    CHECK(AreaBlitMatches(6, 10, 3, 5));
+    CHECK_FALSE(AreaBlitMatches(5, 10, 3, 5));
+    CHECK_FALSE(AreaBlitMatches(7, 10, 3, 5));
+    CHECK_FALSE(AreaBlitMatches(0, 0, 0, 0));
+    CHECK_FALSE(AreaBlitMatches(12, 20, 3, 5));
+    CHECK(AreaHasAlignedKernel(12, 20, 3, 5));
+    CHECK(AreaHasAlignedKernel(12, 10, 3, 5));
+    CHECK(AreaHasAlignedKernel(3, 20, 3, 5));
+    CHECK_FALSE(AreaHasAlignedKernel(12, 19, 3, 5));
+    CHECK_FALSE(AreaHasAlignedKernel(0, 0, 0, 0));
+}
+
+TEST_CASE("NVN presented crop follows the actual sampled image", "[nvn][screenshot]") {
+    using Vulkan::Nvn::NormalizePresentCrop;
+    using Vulkan::Nvn::ScalePresentCrop;
+    const PixelRect crop{256, 144, 1536, 864};
+    const Common::Rectangle<f32> uv{0.1f, 0.1f, 0.7f, 0.7f};
+    CHECK(NormalizePresentCrop(crop, 2560, 1440) == uv);
+    auto twin_crop = ScalePresentCrop(crop, {2, 0}, 5120, 2880);
+    CHECK(twin_crop == PixelRect{512, 288, 3072, 1728});
+    CHECK(NormalizePresentCrop(twin_crop, 5120, 2880) == uv);
+    CHECK(ScalePresentCrop({1, 1, 2560, 1440}, {1, 1}, 1280, 720) ==
+          PixelRect{0, 0, 1280, 720});
+    CHECK(ScalePresentCrop({11, 7, 3, 5}, {3, 1}, 3840, 2160) ==
+          PixelRect{16, 10, 5, 8});
 }
 
 TEST_CASE("NVN screenshot: pixel conversion", "[nvn][screenshot]") {

@@ -114,6 +114,7 @@ private:
     QWidget* api_widget;
     QComboBox* aspect_ratio_combobox;
     QComboBox* resolution_combobox;
+    QComboBox* nx2_target_combobox{};
     QComboBox* path_combobox{};
     ConfigurationShared::VtxHleGrey* vtx_hle{};
 };

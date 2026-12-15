@@ -13,6 +13,7 @@
 
 class GameCard;
 class GameListModel;
+class FlatGameList;
 
 class GameGrid : public QListView {
     Q_OBJECT
@@ -20,8 +21,9 @@ class GameGrid : public QListView {
 public:
     explicit GameGrid(QWidget* parent = nullptr);
 
-    void SetModel(GameListModel* model);
-    void ApplyFilter(const QString& edit_filter_text, GameListModel* model);
+    void SetModel(GameListModel* source, FlatGameList* model);
+    void ApplyFilter(const QString& edit_filter_text, QAbstractItemModel* model,
+                     bool animate = false);
     void UpdateIconSize();
     void CaptureCardPositions();
     void AnimateCardPositions();
@@ -44,6 +46,7 @@ private:
     QTimer appearance_timer;
     QHash<QPersistentModelIndex, qint64> appearance_times;
     bool populating = false;
+    QString filter_text;
     int grid_columns = 0;
     GameCard* m_gameCard = nullptr;
 };

@@ -31,6 +31,8 @@ The Qt app binary is `eglantine`; the CLI build is `eden-cli`. The server accept
 | `EDEN_NX2_FRAME_DUMP_SAMPLED=1` | Includes sampled textures, bound uniform/storage buffers, and compute dispatch group counts in the startup dump. |
 | `EDEN_NX_FS_TRACE_MATCH=<substring>` | Logs up to 512 reads of files in an `.nx` archive whose filenames contain the substring. Each entry gives the file size, offset, requested bytes after end-of-file clamping, and returned bytes. |
 | `EDEN_FS_TRACE_READ_SIZE=<bytes>` | Logs up to 128 `IStorage` reads of this request size and up to 64 short reads of any size. Matching entries include a SHA-256 of the bytes returned by the storage backend before the IPC reply. Works with both NX and NUP. |
+| `EDEN_NX2_NVN_CAPTURE_PRESENT=1` | Reads the host window frame after VTX-HLE presentation filters. Each capture logs the guest texture, guest crop, sampled image and crop, destination rectangle, framebuffer extent, and effective filter. Request the exact window pixel dimensions for a one-to-one screenshot. |
+| `EDEN_NX2_NVN_AREA_MINIFICATION=0` | Uses the ScaleForce kernel for reductions when ScaleForce is selected in VTX-HLE, for comparison with the default area sampling. |
 | `EDEN_NX2_REJECT_HASH=<key-or-hash>,...` | Rejects native shader programs at startup by native program key or shader hash. |
 | `EDEN_NX2_DMA_FALLBACK_TRACE=1` | Logs pitch-to-block-linear DMA fallback reads and texture readback batches taking at least 10 ms, including copy sizes, image formats and GPU wait times. Intended for diagnostic runs; logs can contain guest addresses and add overhead. |
 | `EDEN_NX2_READBACK_SPLIT_TRACE=1` | Adds a GPU wait immediately before each texture readback batch, reporting its duration separately from the copy wait and logging a few host call stacks on Linux. This changes submission timing and can slow the game; use only for diagnosis. |
@@ -69,6 +71,15 @@ effect on VTX-HLE.
 
 ## Shader probes
 
+The emulated Vulkan renderer translates native vertex programs with the
+direct Ampere frontend. When a direct vertex program is rejected, or its
+Vulkan pipeline fails to build, that program is lowered to Maxwell instead
+and rebuilt once. Compute, fragment, task, and mesh programs always use the
+direct Ampere frontend. A GPU fault while executing a shader (such as NVIDIA
+Xid 13) cannot be caught and retried this way. Both packed Ampere and lowered
+Maxwell programs remain supported in shader caches, including native register
+remaps and indirect branch address translation.
+
 The emulated Vulkan renderer uses signed indexed constant-buffer offsets both
 when translating Ampere loads and when resolving indirect branch targets.
 
@@ -104,6 +115,16 @@ f6dd5c97f27de789 7e60 R13=uR253
 ```
 
 Start with `EDEN_NX2_STAGE_CACHE=0` so the program is translated rather than loaded from the stage cache.
+
+### Checking signed predicate masks
+
+Both VTX-HLE and Emulated GPU run constant propagation on translated Ampere shaders.
+When inspecting a vertex shader after a Vulkan device loss, check for `IAbs32` or
+`SMax32(x, -x)` on a merged predicate such as `select(p, -s, 1 - s)`, where `s` is
+zero or one. These patterns can trigger NVIDIA compiler issues. The optimizer
+uses the low bit for signed masks and removes the absolute value for nonnegative
+masks. It keeps the original operation whenever it cannot prove that all possible
+inputs are in `{-1, 0, 1}`. Run the `[predicate-mask]` test filter to check both cases.
 
 ## Frame dump contents
 

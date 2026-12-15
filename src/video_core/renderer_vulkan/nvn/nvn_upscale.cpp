@@ -27,12 +27,16 @@
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "video_core/host_shaders/blit_color_srgb_to_linear_frag_spv.h"
+#include "video_core/host_shaders/full_screen_triangle_vert_spv.h"
+#include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_format.h"
 #ifdef EGLANTINE_STREAMLINE
 #include "video_core/renderer_vulkan/nvn/nvn_game_dlss.h"
 #endif
 #include "video_core/renderer_vulkan/present/fsr.h"
+#include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/surface.h"
 #include "video_core/upscaler.h"
 #include "video_core/vulkan_common/cooperative_matrix.h"
@@ -55,14 +59,19 @@ void LogUpscaleStage(std::string_view what, const char* stage) {
 
 /// One line the first time a game's upscaling network is replaced by a stage at an input size.
 void LogNetworkReplacement(const char* stage, const VideoCore::Upscaler::Rect& input,
-                           const VideoCore::Upscaler::Rect& output, std::string_view basis) {
+                           const VideoCore::Upscaler::Rect& output, std::string_view basis,
+                           bool decodes_srgb) {
     static Common::BootCounter boot;
     static std::set<std::string> logged;
     if (boot.First()) {
         logged.clear();
     }
-    std::string line = fmt::format("NDSR upscale replaced by {} (input {}x{} -> {}x{} {})", stage,
+    std::string line = fmt::format("NDSR upscale replaced by {} (input {}x{} -> {}x{} {}", stage,
                                    input.width, input.height, output.width, output.height, basis);
+    if (decodes_srgb) {
+        line += ", sRGB decode";
+    }
+    line += ')';
     if (logged.insert(line).second) {
         LOG_INFO(Render_Vulkan, "[nvn] {}", line);
     }
@@ -109,7 +118,185 @@ void NoteUpscale(Context::Impl& impl, const auto& job, const char* stage) {
     return requested != VK_FORMAT_UNDEFINED ? requested : texture.host.format;
 }
 
+/// The push constants of full_screen_triangle.vert: the source rectangle within the source image,
+/// normalized to its extent.
+struct UpscaleDecodePushConstants {
+    std::array<f32, 2> tex_scale;
+    std::array<f32, 2> tex_offset;
+};
+static_assert(sizeof(UpscaleDecodePushConstants) == 16);
+
+/// The per-recording descriptor set of the decode pass, kept alive until its command buffer has
+/// completed.
+struct UpscaleDecodeDescriptors {
+    vk::DescriptorPool pool;
+    vk::DescriptorSets sets;
+};
+
 } // namespace
+
+UpscaleDecodePipelines::UpscaleDecodePipelines(const Device& device) {
+    vert = BuildShader(device, FULL_SCREEN_TRIANGLE_VERT_SPV);
+    frag = BuildShader(device, BLIT_COLOR_SRGB_TO_LINEAR_FRAG_SPV);
+    const VkDescriptorSetLayoutBinding binding{
+        .binding = 0,
+        .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+        .descriptorCount = 1,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+        .pImmutableSamplers = nullptr,
+    };
+    set_layout = device.GetLogical().CreateDescriptorSetLayout({
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .bindingCount = 1,
+        .pBindings = &binding,
+    });
+    const VkPushConstantRange range{
+        .stageFlags = VK_SHADER_STAGE_VERTEX_BIT,
+        .offset = 0,
+        .size = sizeof(UpscaleDecodePushConstants),
+    };
+    layout = device.GetLogical().CreatePipelineLayout({
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .setLayoutCount = 1,
+        .pSetLayouts = set_layout.address(),
+        .pushConstantRangeCount = 1,
+        .pPushConstantRanges = &range,
+    });
+}
+
+VkPipeline UpscaleDecodePipelines::Get(const Device& device, VkRenderPass render_pass) {
+    for (auto& [existing, pipeline] : pipelines) {
+        if (existing == render_pass) {
+            return *pipeline;
+        }
+    }
+    const std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .stage = VK_SHADER_STAGE_VERTEX_BIT,
+            .module = *vert,
+            .pName = "main",
+            .pSpecializationInfo = nullptr,
+        },
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+            .module = *frag,
+            .pName = "main",
+            .pSpecializationInfo = nullptr,
+        },
+    }};
+    const VkPipelineVertexInputStateCreateInfo vertex_input{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .vertexBindingDescriptionCount = 0,
+        .pVertexBindingDescriptions = nullptr,
+        .vertexAttributeDescriptionCount = 0,
+        .pVertexAttributeDescriptions = nullptr,
+    };
+    const VkPipelineInputAssemblyStateCreateInfo input_assembly{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+        .primitiveRestartEnable = VK_FALSE,
+    };
+    const VkPipelineViewportStateCreateInfo viewport{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .viewportCount = 1,
+        .pViewports = nullptr,
+        .scissorCount = 1,
+        .pScissors = nullptr,
+    };
+    const VkPipelineRasterizationStateCreateInfo rasterization{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .depthClampEnable = VK_FALSE,
+        .rasterizerDiscardEnable = VK_FALSE,
+        .polygonMode = VK_POLYGON_MODE_FILL,
+        .cullMode = VK_CULL_MODE_NONE,
+        .frontFace = VK_FRONT_FACE_CLOCKWISE,
+        .depthBiasEnable = VK_FALSE,
+        .depthBiasConstantFactor = 0.0f,
+        .depthBiasClamp = 0.0f,
+        .depthBiasSlopeFactor = 0.0f,
+        .lineWidth = 1.0f,
+    };
+    const VkPipelineMultisampleStateCreateInfo multisample{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        .sampleShadingEnable = VK_FALSE,
+        .minSampleShading = 0.0f,
+        .pSampleMask = nullptr,
+        .alphaToCoverageEnable = VK_FALSE,
+        .alphaToOneEnable = VK_FALSE,
+    };
+    const VkPipelineColorBlendAttachmentState attachment{
+        .blendEnable = VK_FALSE,
+        .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
+        .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO,
+        .colorBlendOp = VK_BLEND_OP_ADD,
+        .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+        .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+        .alphaBlendOp = VK_BLEND_OP_ADD,
+        .colorWriteMask = 0xf,
+    };
+    const VkPipelineColorBlendStateCreateInfo blend{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .logicOpEnable = VK_FALSE,
+        .logicOp = VK_LOGIC_OP_COPY,
+        .attachmentCount = 1,
+        .pAttachments = &attachment,
+        .blendConstants = {0.0f, 0.0f, 0.0f, 0.0f},
+    };
+    static constexpr std::array dynamic_states{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    const VkPipelineDynamicStateCreateInfo dynamic{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .dynamicStateCount = static_cast<u32>(dynamic_states.size()),
+        .pDynamicStates = dynamic_states.data(),
+    };
+    vk::Pipeline pipeline = device.GetLogical().CreateGraphicsPipeline({
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .stageCount = static_cast<u32>(stages.size()),
+        .pStages = stages.data(),
+        .pVertexInputState = &vertex_input,
+        .pInputAssemblyState = &input_assembly,
+        .pTessellationState = nullptr,
+        .pViewportState = &viewport,
+        .pRasterizationState = &rasterization,
+        .pMultisampleState = &multisample,
+        .pDepthStencilState = nullptr,
+        .pColorBlendState = &blend,
+        .pDynamicState = &dynamic,
+        .layout = *layout,
+        .renderPass = render_pass,
+        .subpass = 0,
+        .basePipelineHandle = VK_NULL_HANDLE,
+        .basePipelineIndex = 0,
+    });
+    pipelines.emplace_back(render_pass, std::move(pipeline));
+    return *pipelines.back().second;
+}
 
 bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
                                const VideoCore::Upscaler::Rect* input_rect_override) {
@@ -297,6 +484,7 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
     request.auto_exposure =
         job.auto_exposure || (job.hdr_color && request.exposure.image == VK_NULL_HANDLE);
     request.motion_vectors_jittered = job.motion_vectors_jittered;
+    CommandStream::Drain();
     const bool evaluated = GameDlss::Evaluate(*cmd, request);
     // DLSS bound its own pipelines and descriptors on the command buffer.
     bound_pipeline = VK_NULL_HANDLE;
@@ -337,6 +525,161 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
 #endif
 }
 
+bool DrawContext::UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_view,
+                                    const VideoCore::Upscaler::Rect& source_rect,
+                                    VkExtent2D source_extent) {
+    Texture& output = *job.output.texture;
+    Storage& storage = *output.storage;
+    if (source_view == VK_NULL_HANDLE || !output.host.attachable ||
+        storage.type != VK_IMAGE_TYPE_2D || source_extent.width == 0 ||
+        source_extent.height == 0) {
+        return false;
+    }
+    const VkFormat output_format = ViewFormat(output, job.output.format);
+    if (!storage.FormatListAllows(output_format) || storage.pending_unrestricted_formats) {
+        if (!host->HostUpgradeImageCaps(storage, false, true)) {
+            return false;
+        }
+    }
+    const u32 output_width = LevelSize(output.desc.width, job.output.level);
+    const u32 output_height = LevelSize(output.desc.height, job.output.level);
+    if (job.output_rect.x > output_width || job.output_rect.y > output_height ||
+        job.output_rect.width > output_width - job.output_rect.x ||
+        job.output_rect.height > output_height - job.output_rect.y) {
+        return false;
+    }
+    ViewKey output_key{
+        .format = output_format,
+        .type = VK_IMAGE_VIEW_TYPE_2D,
+        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
+        .base_level = job.output.level,
+        .levels = 1,
+        .base_layer = job.output.layer,
+        .layers = 1,
+    };
+    const VkImageView output_view = resources.GetView(output, output_key, true);
+    if (!output_view) {
+        return false;
+    }
+    RenderPassKey pass_key{};
+    pass_key.color[0] = static_cast<s32>(output_format);
+    pass_key.samples = static_cast<u32>(VK_SAMPLE_COUNT_1_BIT);
+    const VkRenderPass render_pass = resources.Cache().GetRenderPass(pass_key);
+    if (!render_pass) {
+        return false;
+    }
+    const VkPipeline pipeline = resources.upscale_decode.Get(impl.device, render_pass);
+    if (!pipeline) {
+        return false;
+    }
+    const VkPipelineLayout layout = *resources.upscale_decode.layout;
+    auto descriptors = std::make_shared<UpscaleDecodeDescriptors>();
+    auto framebuffer = std::make_shared<vk::Framebuffer>();
+    try {
+        const vk::Device& logical = impl.device.GetLogical();
+        const VkDescriptorPoolSize pool_size{
+            .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .descriptorCount = 1,
+        };
+        descriptors->pool = logical.CreateDescriptorPool({
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .maxSets = 1,
+            .poolSizeCount = 1,
+            .pPoolSizes = &pool_size,
+        });
+        const VkDescriptorSetLayout set_layout = *resources.upscale_decode.set_layout;
+        descriptors->sets = descriptors->pool.Allocate({
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .pNext = nullptr,
+            .descriptorPool = *descriptors->pool,
+            .descriptorSetCount = 1,
+            .pSetLayouts = &set_layout,
+        });
+        const VkDescriptorImageInfo source_info{
+            .sampler = *resources.fallback_sampler,
+            .imageView = source_view,
+            .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        };
+        const VkWriteDescriptorSet write{
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .pNext = nullptr,
+            .dstSet = descriptors->sets[0],
+            .dstBinding = 0,
+            .dstArrayElement = 0,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .pImageInfo = &source_info,
+            .pBufferInfo = nullptr,
+            .pTexelBufferView = nullptr,
+        };
+        logical.UpdateDescriptorSets(write, {});
+        *framebuffer = logical.CreateFramebuffer({
+            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .renderPass = render_pass,
+            .attachmentCount = 1,
+            .pAttachments = &output_view,
+            .width = output_width,
+            .height = output_height,
+            .layers = 1,
+        });
+    } catch (const vk::Exception& exception) {
+        LOG_ERROR(Render_Vulkan, "[nvn] sRGB decode pass setup failed: {}", exception.what());
+        return false;
+    }
+    host->HostTransition(storage, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    host->HostFlushBarrier();
+    const VkRect2D rect{
+        .offset = {static_cast<s32>(job.output_rect.x), static_cast<s32>(job.output_rect.y)},
+        .extent = {job.output_rect.width, job.output_rect.height},
+    };
+    const VkRenderPassBeginInfo begin{
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+        .pNext = nullptr,
+        .renderPass = render_pass,
+        .framebuffer = **framebuffer,
+        .renderArea = rect,
+        .clearValueCount = 0,
+        .pClearValues = nullptr,
+    };
+    // A render pass has no external dependency with the sync diet: order it after the commands
+    // that just wrote the source/output.
+    host->HostBarrierBeforePass();
+    vk::CommandBuffer cmd = host->HostCmd();
+    cmd.BeginRenderPass(begin, VK_SUBPASS_CONTENTS_INLINE);
+    cmd.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    const VkDescriptorSet descriptor_set = descriptors->sets[0];
+    cmd.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, descriptor_set, {});
+    const VkViewport viewport{
+        .x = static_cast<f32>(rect.offset.x),
+        .y = static_cast<f32>(rect.offset.y),
+        .width = static_cast<f32>(rect.extent.width),
+        .height = static_cast<f32>(rect.extent.height),
+        .minDepth = 0.0f,
+        .maxDepth = 1.0f,
+    };
+    cmd.SetViewport(0, std::span{&viewport, 1});
+    cmd.SetScissor(0, std::span{&rect, 1});
+    const UpscaleDecodePushConstants push{
+        .tex_scale = {static_cast<f32>(source_rect.width) / source_extent.width,
+                      static_cast<f32>(source_rect.height) / source_extent.height},
+        .tex_offset = {static_cast<f32>(source_rect.x) / source_extent.width,
+                       static_cast<f32>(source_rect.y) / source_extent.height},
+    };
+    cmd.PushConstants(layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(push), &push);
+    cmd.Draw(3, 1, 0, 0);
+    cmd.EndRenderPass();
+    host->HostFlight().keepalive.push_back(std::move(descriptors));
+    host->HostFlight().keepalive.push_back(std::move(framebuffer));
+    host->HostMarkWritten();
+    host->HostTransition(storage, VK_IMAGE_LAYOUT_GENERAL);
+    host->HostNoteTouched(job.output.texture->storage);
+    return true;
+}
+
 bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
     Texture& input = *job.input.texture;
     Texture& output = *job.output.texture;
@@ -352,16 +695,7 @@ bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
         job.input.format != input.storage->host.format) {
         use_fsr = true;
     }
-    if (use_fsr) {
-        const VkExtent2D extent{output_rect.width, output_rect.height};
-        if (!impl.upscaler_fsr || !impl.upscaler_fsr_extent ||
-            impl.upscaler_fsr_extent->width != extent.width ||
-            impl.upscaler_fsr_extent->height != extent.height) {
-            impl.upscaler_fsr =
-                std::make_shared<::Vulkan::FSR>(impl.device, *impl.allocator, 1, extent);
-            impl.upscaler_fsr_extent = extent;
-        }
-        host->HostFlight().keepalive.push_back(impl.upscaler_fsr);
+    const auto input_view_of = [&]() -> VkImageView {
         ViewKey key{
             .format = ViewFormat(input, job.input.format),
             .type = VK_IMAGE_VIEW_TYPE_2D,
@@ -375,7 +709,19 @@ bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
             input.storage->pending_unrestricted_formats) {
             host->HostUpgradeImageCaps(*input.storage, false, true);
         }
-        const VkImageView input_view = resources.GetView(input, key);
+        return resources.GetView(input, key);
+    };
+    if (use_fsr) {
+        const VkExtent2D extent{output_rect.width, output_rect.height};
+        if (!impl.upscaler_fsr || !impl.upscaler_fsr_extent ||
+            impl.upscaler_fsr_extent->width != extent.width ||
+            impl.upscaler_fsr_extent->height != extent.height) {
+            impl.upscaler_fsr =
+                std::make_shared<::Vulkan::FSR>(impl.device, *impl.allocator, 1, extent);
+            impl.upscaler_fsr_extent = extent;
+        }
+        host->HostFlight().keepalive.push_back(impl.upscaler_fsr);
+        const VkImageView input_view = input_view_of();
         if (!input_view) {
             return false;
         }
@@ -389,9 +735,15 @@ bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
             static_cast<f32>(input_rect.x + input_rect.width) / input_width,
             static_cast<f32>(input_rect.y + input_rect.height) / input_height,
         };
-        impl.upscaler_fsr->Record(impl.device, host->HostCmd(), 0, *input.storage->image,
-                                  input_view, {input_width, input_height}, crop);
+        const VkImageView result_view = impl.upscaler_fsr->Record(
+            impl.device, host->HostCmd(), 0, *input.storage->image, input_view,
+            {input_width, input_height}, crop);
         host->HostFlight().keepalive.push_back(impl.upscaler_fsr->TakeRecordResources());
+        if (job.decode_srgb &&
+            UpscaleDecodeSrgb(job, result_view,
+                              {0, 0, output_rect.width, output_rect.height}, extent)) {
+            return true;
+        }
         host->HostTransition(*output.storage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         host->HostFlushBarrier();
         const VkImageBlit region{
@@ -408,7 +760,19 @@ bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
                                   *output.storage->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                   region, VK_FILTER_LINEAR);
     } else {
+        VkImageView decode_view = VK_NULL_HANDLE;
+        if (job.decode_srgb) {
+            decode_view = input_view_of();
+        }
         host->HostTransition(*input.storage, VK_IMAGE_LAYOUT_GENERAL);
+        if (decode_view != VK_NULL_HANDLE) {
+            host->HostFlushBarrier();
+            const u32 input_width = LevelSize(input.desc.width, job.input.level);
+            const u32 input_height = LevelSize(input.desc.height, job.input.level);
+            if (UpscaleDecodeSrgb(job, decode_view, input_rect, {input_width, input_height})) {
+                return true;
+            }
+        }
         host->HostTransition(*output.storage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         host->HostFlushBarrier();
         const bool same_extent =
@@ -610,8 +974,19 @@ bool DrawContext::ComputeProgramUsesTensorMath(u64 hash, const std::vector<u8>& 
     return it->second;
 }
 
+bool DrawContext::ComputeProgramDecodesSrgb(u64 hash, const std::vector<u8>& code,
+                                            u32 instruction_bytes) {
+    const auto [it, inserted] = impl.program_decodes_srgb.try_emplace(hash, false);
+    if (inserted) {
+        const size_t bytes = (std::min<size_t>)(code.size(), instruction_bytes);
+        it->second = VideoCore::Upscaler::CodeDecodesSrgb({code.data(), bytes});
+    }
+    return it->second;
+}
+
 bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
-                                 const VideoCore::Upscaler::Rect& output_rect, u32 output_id) {
+                                 const VideoCore::Upscaler::Rect& output_rect, u32 output_id,
+                                 bool decodes_srgb) {
     const StageBindings& bound = stages[STAGE_COMPUTE];
     if (bound.combined.empty()) {
         return false;
@@ -619,17 +994,15 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
     const u32 input_id = VideoCommon::Nvn::TextureIdOf(static_cast<u32>(bound.combined[0]));
     const std::shared_ptr<Texture> network_input = TextureOfId(input_id);
     const std::shared_ptr<Texture> output = TextureOfId(output_id);
-    if (!network_input || !output || !network_input->storage || !output->storage ||
-        !network_input->storage->image || !output->storage->image) {
+    // Images are created lazily; HostEnsureContents below creates them after this check.
+    if (!network_input || !output || !network_input->storage || !output->storage) {
         static Common::BootCounter resource_logged;
         if (resource_logged.First()) {
             LOG_INFO(Render_Vulkan,
                      "[nvn] NDSR replacement skipped (resources): input={} output={} "
-                     "input storage={} output storage={} input image={} output image={}",
+                     "input storage={} output storage={}",
                      network_input != nullptr, output != nullptr,
-                     network_input && network_input->storage, output && output->storage,
-                     network_input && network_input->storage && network_input->storage->image,
-                     output && output->storage && output->storage->image);
+                     network_input && network_input->storage, output && output->storage);
         }
         return false;
     }
@@ -637,8 +1010,7 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
     // packed it from.
     const auto is_colour = [&](u64 serial) {
         const auto it = impl.textures.find(serial);
-        if (it == impl.textures.end() || !it->second || !it->second->storage ||
-            !it->second->storage->image) {
+        if (it == impl.textures.end() || !it->second || !it->second->storage) {
             return false;
         }
         const Texture& texture = *it->second;
@@ -676,7 +1048,7 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
         it != impl.pass_depth_of_color.end()) {
         if (const auto texture = impl.textures.find(it->second);
             texture != impl.textures.end() && texture->second && texture->second->storage &&
-            texture->second->storage->image && texture->second->host.depth &&
+            texture->second->host.depth &&
             (texture->second->storage->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 &&
             texture->second->storage->type == VK_IMAGE_TYPE_2D &&
             texture->second->storage->samples == VK_SAMPLE_COUNT_1_BIT &&
@@ -709,6 +1081,7 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
     job.input_rect = input_rect;
     job.output_rect = output_rect;
     job.host_inputs = true;
+    job.decode_srgb = decodes_srgb;
     // The Resolution setting: the scene was drawn at the scaled size, and the upscaler is fed the
     // twin (and the depth twin) with the rectangle in its pixels; anything the twins cannot serve
     // leaves the guest-sized images, and the log line says why. A twin the output's size or
@@ -762,7 +1135,7 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
         return false;
     }
     NoteUpscale(impl, job, stage);
-    LogNetworkReplacement(stage, job.input_rect, job.output_rect, basis);
+    LogNetworkReplacement(stage, job.input_rect, job.output_rect, basis, job.decode_srgb);
     return true;
 }
 

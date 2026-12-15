@@ -2,8 +2,9 @@
 
 Eglantine has lots of different ways that you can contribute to its efforts, even without knowing how to write code:
 
-- Join our [Discord](https://discord.gg/XkS5NVPTUY) community
-- Submit [bug reports or feature requests](https://github.com/Djihads80/Eglantine/issues)
+- Donate on [OpenCollective](https://opencollective.com/eglantine-community)
+- Join our [Discord](https://discord.gg/eglantine) community
+- Submit [bug reports or feature requests](https://github.com/Eglantine-Community/Eglantine/issues)
 - Improve documentation or share reproducible testing results
 - Contribute to our [translation efforts](./dist/languages/README.md)
 

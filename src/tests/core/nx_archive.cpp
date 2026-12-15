@@ -132,6 +132,7 @@ TEST_CASE("NX: catalog-only queries", "[core][nx]") {
 TEST_CASE("NX: tree snapshot loads the newest update", "[core][nx]") {
     ScopedSystemTestContext environment;
     Core::System system;
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
     Loader::AppLoader_NX loader{system, OpenFixture("lichii_synthetic.nx")};
     u64 program_id{};
     REQUIRE(loader.ReadProgramId(program_id) == Loader::ResultStatus::Success);
@@ -159,6 +160,7 @@ TEST_CASE("NX: tree snapshot loads the newest update", "[core][nx]") {
 TEST_CASE("NX: reads span blocks, codecs and the reader's read limit", "[core][nx]") {
     ScopedSystemTestContext environment;
     Core::System system;
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
     // Through the VFS (no host path) and through the pinned host file.
     const auto real = OpenFixture("lichii_synthetic.nx");
     for (const auto& file :
@@ -217,6 +219,7 @@ TEST_CASE("NX: reads span blocks, codecs and the reader's read limit", "[core][n
 TEST_CASE("NX: upstream conformance fixtures", "[core][nx]") {
     ScopedSystemTestContext environment;
     Core::System system;
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
     for (const auto name : InvalidFixtures) {
         INFO(name);
         Loader::AppLoader_NX loader{system, OpenFixture(name)};
@@ -243,6 +246,7 @@ TEST_CASE("NX: upstream conformance fixtures", "[core][nx]") {
 TEST_CASE("NX: the program index selects a secondary program", "[core][nx]") {
     ScopedSystemTestContext environment;
     Core::System system;
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
     constexpr u64 Main = 0x0100000000000001;
     for (const auto& [index, expected] :
          {std::pair<std::size_t, u64>{0, Main}, std::pair<std::size_t, u64>{1, Main + 1}}) {
@@ -257,6 +261,7 @@ TEST_CASE("NX: the program index selects a secondary program", "[core][nx]") {
 TEST_CASE("NX: a standalone update shows its version and can be disabled", "[core][nx]") {
     ScopedSystemTestContext environment;
     Core::System system;
+    system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
     const auto display_version = [&] {
         Loader::AppLoader_NX loader{system, OpenFixture("standalone_update.nx")};
         std::string version;

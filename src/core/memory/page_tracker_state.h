@@ -3,10 +3,12 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -47,7 +49,7 @@ public:
 /// GPU-to-guest write-back). The device memory manager's own cached state of each covered page
 /// is kept beside it, so neither side releases a page the other still needs.
 ///
-/// Not thread-safe: Memory serializes every member except Empty() and HasAccessTraps().
+/// Memory serializes all operations except Empty(), HasAccessTraps() and CanSkipAccess().
 class PageTrackerState {
 public:
     using AccessCallback = std::function<void(u64 va, u64 size)>;
@@ -77,6 +79,13 @@ public:
         return access_pages.load(std::memory_order_acquire) != 0;
     }
 
+    /// A recent lookup found this tracked page needs neither a device flush nor an access
+    /// callback. Writes must still go through OnWrite, even when this returns true.
+    [[nodiscard]] bool CanSkipAccess(u64 page) const {
+        const u64 tag = access_cache[page % access_cache.size()].load(std::memory_order_acquire);
+        return tag != 0 && tag - 1 == page;
+    }
+
     /// Registers the pages [page_begin, page_end). With `armed`, every page starts clean and
     /// write-armed; without, no page is tracked until Arm. Returns the owner id (never 0).
     u64 Register(u64 page_begin, u64 page_end, bool armed);
@@ -99,6 +108,9 @@ public:
     /// value read before a full CollectDirty of the owner, no page of the owner is dirty. Null for
     /// an unknown id.
     [[nodiscard]] std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) const;
+    /// Also advances a shared epoch when a page of this owner turns dirty. A registration can
+    /// join only one group, whose epoch remains alive until it is unregistered.
+    bool WatchWriteMask(u64 id, std::shared_ptr<std::atomic<u64>> mask, u64 bit);
 
     void SetAccessCallback(u64 id, AccessCallback callback);
     void ArmAccess(u64 id, u64 page_begin, u64 page_end);
@@ -134,6 +146,15 @@ private:
         size_t dirty_count{};
         /// Counts every page that turned dirty (WriteEpoch).
         std::shared_ptr<std::atomic<u64>> epoch{std::make_shared<std::atomic<u64>>(0)};
+        std::shared_ptr<std::atomic<u64>> watched_mask;
+        u64 watched_bit{};
+        void NoteWrite() {
+            ++dirty_count;
+            epoch->fetch_add(1, std::memory_order_release);
+            if (watched_mask) {
+                watched_mask->fetch_or(watched_bit, std::memory_order_release);
+            }
+        }
         ReadTraps access;
         std::shared_ptr<const AccessCallback> callback;
     };
@@ -159,20 +180,31 @@ private:
     Owner* Find(u64 id);
     const Owner* Find(u64 id) const;
     PageClaim ClaimOf(u64 page, bool& tracked) const;
-    void RecomputeMaxPages();
+    void RebuildOwnerBlockEnds(size_t first) noexcept;
+    void ForgetAccess(u64 page);
     /// Fills `spans` with the sorted, merged parts of [page_begin, page_end) some owner covers.
     void TrackedSpans(u64 page_begin, u64 page_end);
 
     template <typename Func>
     void ForEachOwner(u64 page_begin, u64 page_end, Func&& func) const;
 
+    static constexpr size_t OwnerBlockSize = 16;
+    struct OwnerBlockEnd {
+        u64 max_end{};
+        u64 prefix_max_end{};
+    };
+
     PageClaimSink& sink;
     std::vector<std::unique_ptr<Owner>> owners; ///< sorted by page_begin
-    u64 max_pages{};                            ///< longest owner range, bounds overlap lookups
+    std::unordered_map<u64, Owner*> owners_by_id; ///< same owners for ID-based lookups
+    std::vector<OwnerBlockEnd> owner_block_ends;
     u64 next_id{1};
     std::vector<std::pair<u64, u64>> spans; ///< TrackedSpans' result, reused
     std::atomic<size_t> owner_count{};
     std::atomic<size_t> access_pages{};
+    // Only the lock holder fills or invalidates an entry. Each slot holds the complete page
+    // number plus one (zero is empty), so readers need just one atomic load, even on eviction.
+    mutable std::array<std::atomic<u64>, 512> access_cache{};
 };
 
 } // namespace Core::Memory

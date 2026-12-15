@@ -15,6 +15,8 @@ Only the Intel proprietary Vulkan compute-driver range (0.405.0–0.405.285) is 
 
 ## Vulkan
 
+For draws with an identity color-target mapping, Eglantine omits write-disabled slots that duplicate an identical render target. It preserves output locations and keeps the original bindings for clears and blits. This is renderer behavior, not a driver-specific workaround.
+
 ### AMD
 
 | Backend / driver | OS | Version | Reported issue |

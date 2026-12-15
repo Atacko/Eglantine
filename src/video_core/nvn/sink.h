@@ -149,12 +149,23 @@ struct UniformSnapshot {
     u64 completed_seq{};
 };
 
+class RecordedWordPool;
+
 struct Submission {
-    u64 seq;   // global, monotonic, shared with PresentRequest
-    u32 queue; // recorder queue index
+    Submission() = default;
+    Submission(Submission&&) noexcept = default;
+    Submission& operator=(Submission&&) noexcept = default;
+    Submission(const Submission&) = default;
+    Submission& operator=(const Submission&) = default;
+    ~Submission();
+
+    u64 seq{};   // global, monotonic, shared with PresentRequest
+    u32 queue{}; // recorder queue index
     /// One entry per submitted command handle; CallList records are expanded inline and deferred
     /// handle arrays are resolved. Every list ends with an End record.
     std::vector<std::vector<u64>> lists;
+    /// Expanded words belong exclusively to this submission until the sink releases it.
+    std::weak_ptr<RecordedWordPool> word_pool;
     /// Serials of the objects the lists reference (textures, view objects, programs, syncs,
     /// events, samplers), deduplicated.
     std::vector<u64> retained_serials;
@@ -255,6 +266,9 @@ public:
     virtual bool Wait(u64 seq, std::chrono::nanoseconds timeout) = 0;
     /// The callback is called in seq order, once per Submit/Present seq, after the GPU finished it.
     virtual void SetCompletionCallback(std::function<void(u64 seq)>) = 0;
+    // A queue-local end-only marker may complete before the global retirement prefix.
+    virtual void RequestQueueFinish(u64, u64) {}
+    virtual void SetQueueFinishCallback(std::function<void(u64)>) {}
 
     /// Called once, from a sink thread, when the host GPU can no longer run the game's work (the
     /// Vulkan device was lost). The reason is for the log. From then on the sink completes every
@@ -281,8 +295,9 @@ public:
 
     /// The title's program id (before the first CreatePool): the replay opens its per-title
     /// pipeline cache.
-    virtual void SetTitleId(u64 title_id) {
+    virtual void SetTitleId(u64 title_id, const std::array<u8, 32>& build_id = {}) {
         static_cast<void>(title_id);
+        static_cast<void>(build_id);
     }
 
     /// Appends the counters of unsupported cases (every reason, zero counts included).

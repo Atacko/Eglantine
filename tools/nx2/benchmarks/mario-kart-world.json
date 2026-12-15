@@ -1,260 +1,6094 @@
 {
-  "baseline": "emulated",
-  "repeats": 1,
-  "case_defaults": {
-    "title": "Mario Kart World",
-    "game": "MKW/MKW1.8.0.nup",
-    "program_id": "0400C3F00006E000",
-    "measure": [{"frames": 360, "buttons": ["A"]}]
-  },
-  "cases": [
-    {
-      "id": "mkw-mario-bros-circuit", "expected_scene": "Mario Bros. Circuit",
-      "boot": [{"wait_manual": ["Mario Bros. Circuit", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-crown-city", "expected_scene": "Crown City",
-      "boot": [{"wait_manual": ["Crown City", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-whistlestop-summit", "expected_scene": "Whistlestop Summit",
-      "boot": [{"wait_manual": ["Whistlestop Summit", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-dk-spaceport", "expected_scene": "DK Spaceport",
-      "boot": [{"wait_manual": ["DK Spaceport", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-desert-hills", "expected_scene": "Desert Hills",
-      "boot": [{"wait_manual": ["Desert Hills", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-shy-guy-bazaar", "expected_scene": "Shy Guy Bazaar",
-      "boot": [{"wait_manual": ["Shy Guy Bazaar", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-wario-stadium", "expected_scene": "Wario Stadium",
-      "boot": [{"wait_manual": ["Wario Stadium", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-airship-fortress", "expected_scene": "Airship Fortress",
-      "boot": [{"wait_manual": ["Airship Fortress", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-dk-pass", "expected_scene": "DK Pass",
-      "boot": [{"wait_manual": ["DK Pass", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-starview-peak", "expected_scene": "Starview Peak",
-      "boot": [{"wait_manual": ["Starview Peak", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-sky-high-sundae", "expected_scene": "Sky-High Sundae",
-      "boot": [{"wait_manual": ["Sky-High Sundae", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-wario-shipyard", "expected_scene": "Wario Shipyard",
-      "boot": [{"wait_manual": ["Wario Shipyard", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-koopa-troopa-beach", "expected_scene": "Koopa Troopa Beach",
-      "boot": [{"wait_manual": ["Koopa Troopa Beach", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-faraway-oasis", "expected_scene": "Faraway Oasis",
-      "boot": [{"wait_manual": ["Faraway Oasis", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-peach-stadium", "expected_scene": "Peach Stadium",
-      "boot": [{"wait_manual": ["Peach Stadium", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-peach-beach", "expected_scene": "Peach Beach",
-      "boot": [{"wait_manual": ["Peach Beach", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-salty-salty-speedway", "expected_scene": "Salty Salty Speedway",
-      "boot": [{"wait_manual": ["Salty Salty Speedway", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-dino-dino-jungle", "expected_scene": "Dino Dino Jungle",
-      "boot": [{"wait_manual": ["Dino Dino Jungle", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-great-question-block-ruins", "expected_scene": "Great ? Block Ruins",
-      "boot": [{"wait_manual": ["Great ? Block Ruins", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-cheep-cheep-falls", "expected_scene": "Cheep Cheep Falls",
-      "boot": [{"wait_manual": ["Cheep Cheep Falls", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-dandelion-depths", "expected_scene": "Dandelion Depths",
-      "boot": [{"wait_manual": ["Dandelion Depths", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-boo-cinema", "expected_scene": "Boo Cinema",
-      "boot": [{"wait_manual": ["Boo Cinema", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-dry-bones-burnout", "expected_scene": "Dry Bones Burnout",
-      "boot": [{"wait_manual": ["Dry Bones Burnout", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-moo-moo-meadows", "expected_scene": "Moo Moo Meadows",
-      "boot": [{"wait_manual": ["Moo Moo Meadows", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-choco-mountain", "expected_scene": "Choco Mountain",
-      "boot": [{"wait_manual": ["Choco Mountain", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-toads-factory", "expected_scene": "Toad's Factory",
-      "boot": [{"wait_manual": ["Toad's Factory", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-bowsers-castle", "expected_scene": "Bowser's Castle",
-      "boot": [{"wait_manual": ["Bowser's Castle", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-acorn-heights", "expected_scene": "Acorn Heights",
-      "boot": [{"wait_manual": ["Acorn Heights", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-mario-circuit", "expected_scene": "Mario Circuit",
-      "boot": [{"wait_manual": ["Mario Circuit", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-rainbow-road", "expected_scene": "Rainbow Road",
-      "boot": [{"wait_manual": ["Rainbow Road", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-mario-circuit-1", "expected_scene": "SNES Mario Circuit 1",
-      "boot": [{"wait_manual": ["SNES Mario Circuit 1", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-mario-circuit-2", "expected_scene": "SNES Mario Circuit 2",
-      "boot": [{"wait_manual": ["SNES Mario Circuit 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-mario-circuit-3", "expected_scene": "SNES Mario Circuit 3",
-      "boot": [{"wait_manual": ["SNES Mario Circuit 3", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-ghost-valley-1", "expected_scene": "SNES Ghost Valley 1",
-      "boot": [{"wait_manual": ["SNES Ghost Valley 1", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-ghost-valley-2", "expected_scene": "SNES Ghost Valley 2",
-      "boot": [{"wait_manual": ["SNES Ghost Valley 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-ghost-valley-3", "expected_scene": "SNES Ghost Valley 3",
-      "boot": [{"wait_manual": ["SNES Ghost Valley 3", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-choco-island-1", "expected_scene": "SNES Choco Island 1",
-      "boot": [{"wait_manual": ["SNES Choco Island 1", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-choco-island-2", "expected_scene": "SNES Choco Island 2",
-      "boot": [{"wait_manual": ["SNES Choco Island 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-vanilla-lake-1", "expected_scene": "SNES Vanilla Lake 1",
-      "boot": [{"wait_manual": ["SNES Vanilla Lake 1", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-snes-koopa-beach-1", "expected_scene": "SNES Koopa Beach 1",
-      "boot": [{"wait_manual": ["SNES Koopa Beach 1", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-mario-bros-circuit-2", "expected_scene": "Mario Bros. Circuit 2",
-      "game": "MKW/MKW1.9.0.nup", "enabled": false,
-      "boot": [{"wait_manual": ["Mario Bros. Circuit 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-desert-hills-2", "expected_scene": "Desert Hills 2",
-      "game": "MKW/MKW1.9.0.nup", "enabled": false,
-      "boot": [{"wait_manual": ["Desert Hills 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-shy-guy-bazaar-2", "expected_scene": "Shy Guy Bazaar 2",
-      "game": "MKW/MKW1.9.0.nup", "enabled": false,
-      "boot": [{"wait_manual": ["Shy Guy Bazaar 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-wario-stadium-2", "expected_scene": "Wario Stadium 2",
-      "game": "MKW/MKW1.9.0.nup", "enabled": false,
-      "boot": [{"wait_manual": ["Wario Stadium 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-airship-fortress-2", "expected_scene": "Airship Fortress 2",
-      "game": "MKW/MKW1.9.0.nup", "enabled": false,
-      "boot": [{"wait_manual": ["Airship Fortress 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-dk-pass-2", "expected_scene": "DK Pass 2",
-      "game": "MKW/MKW1.9.0.nup", "enabled": false,
-      "boot": [{"wait_manual": ["DK Pass 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-koopa-troopa-beach-2", "expected_scene": "Koopa Troopa Beach 2",
-      "game": "MKW/MKW1.9.0.nup", "enabled": false,
-      "boot": [{"wait_manual": ["Koopa Troopa Beach 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    },
-    {
-      "id": "mkw-salty-salty-speedway-2", "expected_scene": "Salty Salty Speedway 2",
-      "game": "MKW/MKW1.9.0.nup", "enabled": false,
-      "boot": [{"wait_manual": ["Salty Salty Speedway 2", "Solo Race"], "timeout_s": 180},
-               {"steps": [{"frames": 18, "buttons": ["A"]}]}, {"wait_race_timer": true, "timeout_s": 75}]
-    }
+ "baseline": "emulated",
+ "repeats": 1,
+ "case_defaults": {
+  "title": "Mario Kart World",
+  "game": "MKW/MKW1.8.0.nup",
+  "program_id": "0400C3F00006E000",
+  "measure": [
+   {
+    "frames": 360,
+    "buttons": [
+     "A"
+    ]
+   }
   ]
+ },
+ "cases": [
+  {
+   "id": "mkw-mario-bros-circuit",
+   "expected_scene": "Mario Bros. Circuit",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Mario Bros. Circuit",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-crown-city",
+   "expected_scene": "Crown City",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Crown City",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-whistlestop-summit",
+   "expected_scene": "Whistlestop Summit",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Whistlestop Summit",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-dk-spaceport",
+   "expected_scene": "DK Spaceport",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "DK Spaceport",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-desert-hills",
+   "expected_scene": "Desert Hills",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Desert Hills",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-shy-guy-bazaar",
+   "expected_scene": "Shy Guy Bazaar",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Shy Guy Bazaar",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-wario-stadium",
+   "expected_scene": "Wario Stadium",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Wario Stadium",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-airship-fortress",
+   "expected_scene": "Airship Fortress",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Airship Fortress",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-dk-pass",
+   "expected_scene": "DK Pass",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "DK Pass",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-starview-peak",
+   "expected_scene": "Starview Peak",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Starview Peak",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-sky-high-sundae",
+   "expected_scene": "Sky-High Sundae",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Sky-High Sundae",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-wario-shipyard",
+   "expected_scene": "Wario Shipyard",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Wario Shipyard",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-koopa-troopa-beach",
+   "expected_scene": "Koopa Troopa Beach",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Koopa Troopa Beach",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-faraway-oasis",
+   "expected_scene": "Faraway Oasis",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Faraway Oasis",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-peach-stadium",
+   "expected_scene": "Peach Stadium",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Peach Stadium",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-peach-beach",
+   "expected_scene": "Peach Beach",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Peach Beach",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-salty-salty-speedway",
+   "expected_scene": "Salty Salty Speedway",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Salty Salty Speedway",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-dino-dino-jungle",
+   "expected_scene": "Dino Dino Jungle",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Dino Dino Jungle",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-great-question-block-ruins",
+   "expected_scene": "Great ? Block Ruins",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Great ? Block Ruins",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-cheep-cheep-falls",
+   "expected_scene": "Cheep Cheep Falls",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Cheep Cheep Falls",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-dandelion-depths",
+   "expected_scene": "Dandelion Depths",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Dandelion Depths",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-boo-cinema",
+   "expected_scene": "Boo Cinema",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Boo Cinema",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-dry-bones-burnout",
+   "expected_scene": "Dry Bones Burnout",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Dry Bones Burnout",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-moo-moo-meadows",
+   "expected_scene": "Moo Moo Meadows",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Moo Moo Meadows",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-choco-mountain",
+   "expected_scene": "Choco Mountain",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Choco Mountain",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-toads-factory",
+   "expected_scene": "Toad's Factory",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Toad's Factory",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-bowsers-castle",
+   "expected_scene": "Bowser's Castle",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Bowser's Castle",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-acorn-heights",
+   "expected_scene": "Acorn Heights",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Acorn Heights",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-mario-circuit",
+   "expected_scene": "Mario Circuit",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Mario Circuit",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-rainbow-road",
+   "expected_scene": "Rainbow Road",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Rainbow Road",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-mario-circuit-1",
+   "expected_scene": "SNES Mario Circuit 1",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Mario Circuit 1",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-mario-circuit-2",
+   "expected_scene": "SNES Mario Circuit 2",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Mario Circuit 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-mario-circuit-3",
+   "expected_scene": "SNES Mario Circuit 3",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Mario Circuit 3",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-ghost-valley-1",
+   "expected_scene": "SNES Ghost Valley 1",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Ghost Valley 1",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-ghost-valley-2",
+   "expected_scene": "SNES Ghost Valley 2",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Ghost Valley 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-ghost-valley-3",
+   "expected_scene": "SNES Ghost Valley 3",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Ghost Valley 3",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-choco-island-1",
+   "expected_scene": "SNES Choco Island 1",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Choco Island 1",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-choco-island-2",
+   "expected_scene": "SNES Choco Island 2",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Choco Island 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-vanilla-lake-1",
+   "expected_scene": "SNES Vanilla Lake 1",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Vanilla Lake 1",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-snes-koopa-beach-1",
+   "expected_scene": "SNES Koopa Beach 1",
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "SNES Koopa Beach 1",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-mario-bros-circuit-2",
+   "expected_scene": "Mario Bros. Circuit 2",
+   "game": "MKW/MKW1.9.0.nup",
+   "enabled": false,
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Mario Bros. Circuit 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-desert-hills-2",
+   "expected_scene": "Desert Hills 2",
+   "game": "MKW/MKW1.9.0.nup",
+   "enabled": false,
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Desert Hills 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-shy-guy-bazaar-2",
+   "expected_scene": "Shy Guy Bazaar 2",
+   "game": "MKW/MKW1.9.0.nup",
+   "enabled": false,
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Shy Guy Bazaar 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-wario-stadium-2",
+   "expected_scene": "Wario Stadium 2",
+   "game": "MKW/MKW1.9.0.nup",
+   "enabled": false,
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Wario Stadium 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-airship-fortress-2",
+   "expected_scene": "Airship Fortress 2",
+   "game": "MKW/MKW1.9.0.nup",
+   "enabled": false,
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Airship Fortress 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-dk-pass-2",
+   "expected_scene": "DK Pass 2",
+   "game": "MKW/MKW1.9.0.nup",
+   "enabled": false,
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "DK Pass 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-koopa-troopa-beach-2",
+   "expected_scene": "Koopa Troopa Beach 2",
+   "game": "MKW/MKW1.9.0.nup",
+   "enabled": false,
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Koopa Troopa Beach 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  },
+  {
+   "id": "mkw-salty-salty-speedway-2",
+   "expected_scene": "Salty Salty Speedway 2",
+   "game": "MKW/MKW1.9.0.nup",
+   "enabled": false,
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Time Trials"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Mario",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu": "Standard Kart",
+     "timeout_s": 40
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "select_course": "Salty Salty Speedway 2",
+     "timeout_s": 240
+    },
+    {
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_race_timer": true,
+     "timeout_s": 75
+    }
+   ]
+  }
+ ],
+ "course_map": "mkw-course-map.json",
+ "variants": {
+  "emulated": {
+   "gpu": "emulated",
+   "ini": {
+    "Renderer": {
+     "gpu_accuracy": 0
+    }
+   }
+  }
+ }
 }

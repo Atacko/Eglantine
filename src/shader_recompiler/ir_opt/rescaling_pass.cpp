@@ -105,6 +105,13 @@ void PatchPointSize(IR::Block& block, IR::Inst& inst) {
     if (const u32 down_shift = Settings::values.resolution_info.down_shift; down_shift != 0) {
         scaled_value = ir.ShiftRightArithmetic(scaled_value, ir.Imm32(down_shift));
     }
+    if (const u32 divisor = Settings::values.resolution_info.down_divisor; divisor != 1) {
+        const IR::U32 quotient{ir.IDiv(scaled_value, ir.Imm32(divisor), true)};
+        const IR::U1 negative{ir.ILessThan(scaled_value, ir.Imm32(0), true)};
+        const IR::U1 exact{ir.IEqual(ir.IMul(quotient, ir.Imm32(divisor)), scaled_value)};
+        const IR::U32 floor{ir.ISub(quotient, ir.Imm32(1))};
+        scaled_value = IR::U32{ir.Select(negative, ir.Select(exact, quotient, floor), quotient)};
+    }
     return IR::U32{ir.Select(is_scaled, scaled_value, value)};
 }
 
@@ -123,6 +130,9 @@ void PatchPointSize(IR::Block& block, IR::Inst& inst) {
     IR::U32 scaled_value{value};
     if (const u32 down_shift = Settings::values.resolution_info.down_shift; down_shift != 0) {
         scaled_value = ir.ShiftLeftLogical(scaled_value, ir.Imm32(down_shift));
+    }
+    if (const u32 divisor = Settings::values.resolution_info.down_divisor; divisor != 1) {
+        scaled_value = ir.IMul(scaled_value, ir.Imm32(divisor));
     }
     if (const u32 up_scale = Settings::values.resolution_info.up_scale; up_scale != 1) {
         scaled_value = ir.IDiv(scaled_value, ir.Imm32(up_scale));

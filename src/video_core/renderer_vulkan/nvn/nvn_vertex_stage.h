@@ -38,10 +38,10 @@
 
 #include <algorithm>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/container/unordered_map.h"
 #include "video_core/nvn/record.h"
 
 namespace Vulkan::Nvn {
@@ -83,7 +83,7 @@ struct VertexStageScan {
     /// Where the scan stopped: the first record it did not read (the op that ends the window, the
     /// list's End) or the end of the records; null for an empty list.
     const u64* end{};
-    std::unordered_map<u64, size_t> index; ///< address -> position in `ranges` (scratch)
+    Common::unordered_map<u64, size_t> index; ///< address -> position in `ranges` (scratch)
 
     void Clear() {
         ranges.clear();

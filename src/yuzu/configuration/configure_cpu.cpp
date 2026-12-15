@@ -37,7 +37,7 @@ ConfigureCpu::ConfigureCpu(const Core::System& system_,
     connect(backend_combobox, qOverload<int>(&QComboBox::currentIndexChanged), this,
             &ConfigureCpu::UpdateGroup);
 
-#ifdef HAS_NCE
+#if defined(HAS_NCE) || defined(HAS_SCARLETNX)
     ui->backend_group->setVisible(true);
 #endif
 }
@@ -62,6 +62,9 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
     push(Settings::Category::CpuUnsafe);
 
     for (const auto setting : settings) {
+        if (setting == &Settings::values.jit_code_cache_size) {
+            continue;
+        }
         auto* widget = builder.BuildWidget(setting, apply_funcs);
 
         if (widget == nullptr) {
@@ -97,10 +100,10 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
 
 void ConfigureCpu::UpdateGroup() {
     const u32 accuracy = accuracy_combobox->currentIndex();
-    const u32 backend = backend_combobox->currentIndex();
+    const auto backend = static_cast<Settings::CpuBackend>(backend_combobox->currentData().toUInt());
     // TODO(crueter): see if this works on NCE
     ui->unsafe_group->setVisible(accuracy == (u32)Settings::CpuAccuracy::Unsafe &&
-                                 backend == (u32)Settings::CpuBackend::Dynarmic);
+                                 backend == Settings::CpuBackend::Dynarmic);
 }
 
 void ConfigureCpu::ApplyConfiguration() {

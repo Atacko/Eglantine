@@ -459,12 +459,17 @@ HostLoc RegAlloc::SelectARegister(std::bitset<32> desired_locations) const noexc
 }
 
 std::optional<HostLoc> RegAlloc::ValueLocation(const IR::Inst* value) const noexcept {
-    for (size_t i = 0; i < hostloc_info.size(); i++)
+    // Most inputs still occupy their defining register. Treat the IR name only as
+    // a hint and verify the value, since registers can move and names can collide.
+    const auto hint = definition_locations[value->GetName() % definition_locations.size()];
+    if (hostloc_info[size_t(hint)].ContainsValue(value)) {
+        return hint;
+    }
+    for (size_t i = 0; i < hostloc_info.size(); ++i) {
         if (hostloc_info[i].ContainsValue(value)) {
-            //for (size_t j = 0; j < hostloc_info.size(); ++j)
-            //    ASSERT((i == j || !hostloc_info[j].ContainsValue(value)) && "duplicate defs");
             return HostLoc(i);
         }
+    }
     return std::nullopt;
 }
 
@@ -473,6 +478,7 @@ std::optional<HostLoc> RegAlloc::ValueLocation(const IR::Inst* value) const noex
 void RegAlloc::DefineValueImpl(BlockOfCode&, IR::Inst* def_inst, HostLoc host_loc) {
     DEBUG_ASSERT(!ValueLocation(def_inst) && "def_inst has already been defined");
     LocInfo(host_loc).AddValue(host_loc, def_inst);
+    definition_locations[def_inst->GetName() % definition_locations.size()] = host_loc;
     DEBUG_ASSERT(*ValueLocation(def_inst) == host_loc);
 }
 

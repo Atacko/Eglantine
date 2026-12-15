@@ -34,6 +34,12 @@ if (ENABLE_UPDATE_CHECKER)
     target_compile_definitions(yuzu-android PUBLIC ENABLE_UPDATE_CHECKER)
 endif()
 
+# The only code that reads NIGHTLY_BUILD as a definition. Keeping it off the global command line
+# lets nightly and release builds share compiler-cache objects (see src/CMakeLists.txt).
+if (NIGHTLY_BUILD)
+    target_compile_definitions(yuzu-android PRIVATE NIGHTLY_BUILD)
+endif()
+
 set(CPACK_PACKAGE_EXECUTABLES ${CPACK_PACKAGE_EXECUTABLES} yuzu-android)
 
 target_link_options(yuzu-android PRIVATE "-Wl,-Bsymbolic")

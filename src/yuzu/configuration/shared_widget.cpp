@@ -165,16 +165,43 @@ QWidget* Widget::CreateCombobox(std::function<std::string()>& serializer,
         return -1;
     };
 
+    const bool nx2_target = type == Settings::EnumMetadata<Settings::Nx2RenderTarget>::Index();
+    const auto legacy = static_cast<u32>(Settings::Nx2RenderTarget::Legacy);
+    const auto select_value = [this, find_index, nx2_target](u32 value) {
+        const bool use_multiplier = nx2_target && value == legacy;
+        if (nx2_target) {
+            combobox->setProperty("nx2Legacy", use_multiplier);
+        }
+        if (use_multiplier) {
+            const auto matching = Settings::MatchingNx2RenderTarget(
+                Settings::values.resolution_setup.GetValue(), Settings::IsDockedMode());
+            if (matching) {
+                combobox->setCurrentIndex(find_index(static_cast<u32>(*matching)));
+                return;
+            }
+            combobox->setCurrentIndex(-1);
+            combobox->setPlaceholderText(tr("Existing multiplier"));
+            return;
+        }
+        combobox->setCurrentIndex(find_index(value));
+    };
     const u32 setting_value = std::strtoul(setting.ToString().c_str(), nullptr, 0);
-    combobox->setCurrentIndex(find_index(setting_value));
+    select_value(setting_value);
+    if (nx2_target) {
+        combobox->connect(combobox, QOverload<int>::of(&QComboBox::activated),
+                          [this] { combobox->setProperty("nx2Legacy", false); });
+    }
 
-    serializer = [this]() {
+    serializer = [this, nx2_target]() {
+        if (nx2_target && combobox->property("nx2Legacy").toBool()) {
+            return std::to_string(legacy);
+        }
         return std::to_string(combobox->currentData().toUInt());
     };
 
-    restore_func = [this, find_index]() {
+    restore_func = [this, select_value]() {
         const u32 global_value = std::strtoul(RelevantDefault(setting).c_str(), nullptr, 0);
-        combobox->setCurrentIndex(find_index(global_value));
+        select_value(global_value);
     };
 
     if (!Settings::IsConfiguringGlobal()) {

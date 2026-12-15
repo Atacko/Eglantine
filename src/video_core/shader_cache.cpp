@@ -18,6 +18,7 @@
 
 #include "common/assert.h"
 #include "common/cityhash.h"
+#include "common/settings.h"
 #include "shader_recompiler/frontend/maxwell/control_flow.h"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/object_pool.h"
@@ -196,27 +197,51 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
         }
         if (!shader_info) {
             const u32 start_address{native ? 0 : shader_config.offset};
+            const GPUVAddr program_address{native ? shader_addr : base_addr};
+            const bool legacy{LegacyVertexLowering(unique_hashes[index])};
             try {
                 // Native programs are lowered while the environment is built (once: the
                 // ShaderInfo keeps the result for the pipeline's environments).
                 RethrowIfRejected(*cpu_shader_addr);
-                GraphicsEnvironment env{*maxwell3d, *gpu_memory, program, native ? shader_addr : base_addr, start_address};
+                GraphicsEnvironment env{*maxwell3d, *gpu_memory, program, program_address,
+                                        start_address, {}, legacy};
                 shader_info = MakeShaderInfo(env, *cpu_shader_addr);
                 CacheResolved(shader_addr, memory_id, map_serial, inv_serial, shader_info);
             } catch (const Shader::Exception&) {
-                RememberRejection(*cpu_shader_addr);
-                // Once per program: which stage slot it is bound to, its header and the slot's
-                // registers (to tell how a pipeline with task/mesh programs is set up).
-                static std::unordered_set<GPUVAddr> described;
-                if (native && described.insert(shader_addr).second) {
-                    std::array<u32, 5> header{};
-                    gpu_memory->ReadBlockUnsafe(shader_addr, header.data(), sizeof(header));
-                    std::array<u32, sizeof(shader_config) / sizeof(u32)> config{};
-                    std::memcpy(config.data(), &shader_config, sizeof(config));
-                    LOG_ERROR(HW_GPU, "Rejected program {:#x} is bound to stage {}: header {:08x}, slot {:08x}",
-                              shader_addr, index, fmt::join(header, " "), fmt::join(config, " "));
+                const bool vertex{
+                    program == Tegra::Engines::Maxwell3D::Regs::ShaderType::VertexB};
+                if (native && vertex && !legacy &&
+                    RequestLegacyVertexLowering(unique_hashes[index])) {
+                    // The direct Ampere frontend rejected this vertex program: retry it through
+                    // the Maxwell lowering instead of remembering the rejection.
+                    LOG_WARNING(HW_GPU,
+                                "Native vertex shader {:016x} rejected, retrying with Maxwell "
+                                "lowering",
+                                unique_hashes[index]);
+                    try {
+                        GraphicsEnvironment env{*maxwell3d, *gpu_memory, program,
+                                                program_address, start_address, {}, true};
+                        shader_info = MakeShaderInfo(env, *cpu_shader_addr);
+                        CacheResolved(shader_addr, memory_id, map_serial, inv_serial, shader_info);
+                    } catch (const Shader::Exception&) {
+                        RememberRejection(*cpu_shader_addr);
+                        throw;
+                    }
+                } else {
+                    RememberRejection(*cpu_shader_addr);
+                    // Once per program: which stage slot it is bound to, its header and the slot's
+                    // registers (to tell how a pipeline with task/mesh programs is set up).
+                    static std::unordered_set<GPUVAddr> described;
+                    if (native && described.insert(shader_addr).second) {
+                        std::array<u32, 5> header{};
+                        gpu_memory->ReadBlockUnsafe(shader_addr, header.data(), sizeof(header));
+                        std::array<u32, sizeof(shader_config) / sizeof(u32)> config{};
+                        std::memcpy(config.data(), &shader_config, sizeof(config));
+                        LOG_ERROR(HW_GPU, "Rejected program {:#x} is bound to stage {}: header {:08x}, slot {:08x}",
+                                  shader_addr, index, fmt::join(header, " "), fmt::join(config, " "));
+                    }
+                    throw;
                 }
-                throw;
             }
         }
         unique_hashes[index] = shader_info->unique_hash;
@@ -347,6 +372,43 @@ void ShaderCache::GetGraphicsEnvironments(GraphicsEnvironments& result,
         env.SetCachedSize(shader_infos[index]->size_bytes);
         result.env_ptrs[env_index++] = &env;
     }
+}
+
+bool ShaderCache::LegacyVertexLowering(u64 unique_hash) const {
+    if (Settings::values.force_maxwell_vertex.GetValue() ||
+        std::getenv("EDEN_TEST_FORCE_LEGACY_VERTEX")) {
+        return true;
+    }
+    std::scoped_lock lock{legacy_vertex_mutex};
+    return legacy_vertex_hashes.contains(unique_hash);
+}
+
+bool ShaderCache::RequestLegacyVertexLowering(u64 unique_hash) {
+    std::scoped_lock lock{legacy_vertex_mutex};
+    return legacy_vertex_hashes.insert(unique_hash).second;
+}
+
+bool ShaderCache::DropShader(u64 unique_hash) {
+    std::vector<std::pair<VAddr, VAddr>> ranges;
+    {
+        std::scoped_lock lock{lookup_mutex};
+        for (const auto& [addr, entry] : lookup_cache) {
+            // Only the direct code is dropped: once lowered to Maxwell, retrying it would loop.
+            if (entry->data->unique_hash == unique_hash && entry->data->lowered_native &&
+                !entry->data->lowered_native->native.empty()) {
+                ranges.emplace_back(entry->addr_start, entry->addr_end);
+            }
+        }
+    }
+    if (ranges.empty()) {
+        return false;
+    }
+    std::scoped_lock lock{invalidation_mutex};
+    for (const auto& [start, end] : ranges) {
+        InvalidatePagesInRegion(start, end - start);
+    }
+    RemovePendingShaders();
+    return true;
 }
 
 std::shared_ptr<const ShaderInfo> ShaderCache::TryGet(VAddr addr) const {

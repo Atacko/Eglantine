@@ -27,6 +27,7 @@
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/renderer_base.h"
 #include "video_core/upscaler.h"
+#include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/present/fsr3.h"
@@ -65,7 +66,7 @@ public:
 
     Frame* AcquireFrame() override {
         Frame* frame = present_manager.GetRenderFrame();
-        const auto& layout = window.GetFramebufferLayout();
+        const auto layout = window.GetFramebufferLayout();
         const VkFormat format = present_manager.FrameFormat();
         if (format != render_pass_format) {
             render_pass = CreatePresentRenderPass(device, format);
@@ -305,6 +306,12 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
                 Common::SetCurrentThreadName("NvnBcInit");
                 return std::make_unique<BcGpuEncoder>(device, bc7);
             });
+            if (!bc7 && !smart_bc.refine && astc_gpu_enabled && AstcBcTranscoder::Supported(device)) {
+                astc_bc_future = std::async(std::launch::async, [this] {
+                    Common::SetCurrentThreadName("NvnAstcBcInit");
+                    return std::make_unique<AstcBcTranscoder>(device);
+                });
+            }
             const auto families = device.GetPhysical().GetQueueFamilyProperties();
             const u32 valid_bits = device.GetGraphicsFamily() < families.size()
                                        ? families[device.GetGraphicsFamily()].timestampValidBits
@@ -374,6 +381,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     draw_resources = std::make_unique<DrawResources>(*this);
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
+        CommandStream stream{dld};
         ReplayMain();
     });
     if (options.background_backing) {
@@ -402,6 +410,19 @@ AstcGpuDecoder* Context::Impl::AstcDecoder() {
         }
     }
     return astc_decoder.get();
+}
+
+AstcBcTranscoder* Context::Impl::AstcBc() {
+    if (astc_bc_future.valid() &&
+        astc_bc_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            astc_bc = astc_bc_future.get();
+        } catch (const std::exception& exception) {
+            LOG_WARNING(Render_Vulkan, "[nvn] direct ASTC to BC unavailable, using two passes: {}",
+                        exception.what());
+        }
+    }
+    return astc_bc.get();
 }
 
 BcGpuEncoder* Context::Impl::BcEncoder() {
@@ -656,6 +677,9 @@ Context::Impl::~Impl() {
     if (bc_encoder_future.valid()) {
         bc_encoder_future.wait();
     }
+    if (astc_bc_future.valid()) {
+        astc_bc_future.wait();
+    }
     if (present_target) {
         present_target->Drain();
     }
@@ -663,6 +687,7 @@ Context::Impl::~Impl() {
         std::scoped_lock lock{submit_mutex};
         void(device.GetLogical().WaitIdle());
     }
+    RetireSparseBinds(true);
     complete_cv.notify_all();
     if (complete_thread.joinable()) {
         complete_thread.join();
@@ -699,6 +724,8 @@ Context::Impl::~Impl() {
     bindless_layout_dirty.clear();
     draw_resources.reset();
     storage_index.clear();
+    storage_entries.clear();
+    resident_count = 0;
     storage_cache.clear();
     ClearRecycledImages();
     textures.clear();
@@ -729,10 +756,9 @@ Context::Impl::~Impl() {
     // The frame generation chains record through the presentation passes' recorder.
     present_frame_gen.reset();
     present_scratch = {};
-    window_filter.reset();
-    window_fsr.reset();
-    window_fsr3.reset();
-    window_sgsr.reset();
+    window_filter = {};
+    area_filter = {};
+    aligned_area_filter = {};
 
     final_fsr.reset();
     upscaler_fsr.reset();
@@ -846,6 +872,7 @@ void Context::Impl::ReplayMain() {
 }
 
 void Context::Impl::Dispatch(Command& command) {
+    RetireSparseBinds();
     struct Visitor {
         Impl& impl;
         void operator()(CmdCreatePool& c) const {
@@ -873,7 +900,7 @@ void Context::Impl::Dispatch(Command& command) {
             impl.mario_kart_world = c.title_id == Settings::MarioKartWorldProgramId;
             if (impl.mario_kart_world) {
                 LOG_INFO(Render_Vulkan,
-                         "[nvn] Mario Kart World: sparse CPU writes use physical-pool lookup; "
+                         "[nvn] Mario Kart World: "
                          "exact buffer lookup cache and lazy raw mirror invalidation active");
             }
             impl.mkw_coalesce_early_submit =
@@ -942,7 +969,7 @@ void Context::Impl::Dispatch(Command& command) {
                              probe_error, static_cast<int>(probe_result));
                 }
             }
-            impl.draw_resources->OpenCache(c.title_id);
+            impl.draw_resources->OpenCache(c.title_id, c.build_id);
         }
         void operator()(CmdPresent& c) const {
             impl.ProcessPresent(std::move(c));
@@ -989,9 +1016,16 @@ void Context::Impl::RetireCompleted() {
         return;
     }
     const u64 done = completed_seq.load(std::memory_order_acquire);
+    // Destruction commands often arrive by the thousand between two completions.
+    // Entries already checked against this fence cannot be ready yet. A new entry
+    // can have an older fence, so always check the appended suffix.
+    const size_t first = retired_checked_seq == done ? retired_checked_count : 0;
+    if (first == retired.size()) {
+        return;
+    }
     std::vector<Retired> release;
-    size_t kept = 0;
-    for (size_t i = 0; i < retired.size(); ++i) {
+    size_t kept = first;
+    for (size_t i = first; i < retired.size(); ++i) {
         if (retired[i].after_seq <= done) {
             release.push_back(std::move(retired[i]));
         } else {
@@ -1002,6 +1036,8 @@ void Context::Impl::RetireCompleted() {
         }
     }
     retired.resize(kept);
+    retired_checked_seq = done;
+    retired_checked_count = kept;
     for (Retired& entry : release) {
         entry.release();
     }
@@ -1018,6 +1054,8 @@ void Context::Impl::MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 v
 }
 
 void Context::Impl::FailFlight(InFlight& flight) {
+    // Recorder construction itself may fail after the first commands are queued.
+    CommandStream::Drain();
     MarkSubmitted(flight, VK_NULL_HANDLE, 0);
 }
 
@@ -1307,6 +1345,8 @@ QueueState& Context::Impl::GetQueue(u32 index) {
 }
 
 VkCommandBuffer Context::Impl::AcquireCommandBuffer() {
+    // The pool is externally synchronized, including immediate submits during replay.
+    CommandStream::Drain();
     {
         std::scoped_lock lock{free_commands_mutex};
         if (!free_command_buffers.empty()) {
@@ -1377,18 +1417,50 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
 }
 
 void Context::Impl::CompleteMain() {
+    VC::FrameReportClock report_clock;
     for (;;) {
         std::shared_ptr<InFlight> flight;
+        bool queue_finish_only = false;
         {
             std::unique_lock lock{state_mutex};
-            complete_cv.wait(lock, [this] {
-                return (!inflight.empty() && inflight.front()->submitted) ||
-                       (stopping && inflight.empty());
+            complete_cv.wait(lock, [&] {
+                if (inflight.empty()) {
+                    return stopping;
+                }
+                if (inflight.front()->submitted) {
+                    flight = inflight.front();
+                    return true;
+                }
+                if (stopping || device_lost.load(std::memory_order_acquire)) {
+                    return false;
+                }
+                const u64 prefix = completed_seq.load(std::memory_order_acquire);
+                for (const auto& [seq, predecessor] : queue_finish_requests) {
+                    if (predecessor > prefix) {
+                        continue;
+                    }
+                    const auto it = std::ranges::lower_bound(inflight, seq, {}, &InFlight::seq);
+                    if (it == inflight.end() || (*it)->seq != seq) {
+                        continue;
+                    }
+                    const InFlight& marker = **it;
+                    if (!marker.submitted || !marker.queue_finish_marker ||
+                        marker.queue_finish_observed || marker.semaphore == VK_NULL_HANDLE ||
+                        marker.download || !marker.readbacks.empty() || marker.counters ||
+                        marker.raw_writes || !marker.dirty_pools.empty()) {
+                        continue;
+                    }
+                    // A submitted empty marker on the common Vulkan queue can precede the
+                    // parked front stream. Its observation does not retire any flight.
+                    flight = *it;
+                    queue_finish_only = true;
+                    return true;
+                }
+                return false;
             });
-            if (inflight.empty()) {
+            if (!flight) {
                 break;
             }
-            flight = inflight.front();
         }
         bool gpu_complete = false;
         // After a device loss nothing is waited for: every semaphore reports the loss at once.
@@ -1405,6 +1477,17 @@ void Context::Impl::CompleteMain() {
             };
             for (;;) {
                 const VkResult result = dld.vkWaitSemaphores(logical, &wait_info, 20'000'000);
+                if (queue_finish_only && result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
+                    if (result != VK_TIMEOUT) {
+                        if (!flight->queue_finish_wait_error) {
+                            LOG_ERROR(Render_Vulkan, "[nvn] queue finish wait for seq {} failed: {}",
+                                      flight->seq, static_cast<int>(result));
+                            flight->queue_finish_wait_error = true;
+                        }
+                        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+                    }
+                    break;
+                }
                 if (result == VK_TIMEOUT) {
                     std::scoped_lock lock{state_mutex};
                     if (stopping) {
@@ -1422,9 +1505,29 @@ void Context::Impl::CompleteMain() {
                 break;
             }
         }
+        if (queue_finish_only) {
+            if (!gpu_complete && !device_lost.load(std::memory_order_acquire)) {
+                continue;
+            }
+            std::scoped_lock callback_lock{callback_mutex};
+            bool notify;
+            {
+                std::scoped_lock lock{state_mutex};
+                queue_finish_requests.erase(flight->seq);
+                notify = gpu_complete && !stopping && !device_lost.load(std::memory_order_acquire);
+                flight->queue_finish_observed = notify;
+            }
+            if (notify && queue_finish_callback) {
+                queue_finish_callback(flight->seq);
+            }
+            continue;
+        }
         if (Debug::Timeline()) {
             Debug::TimelineEvent("gpu_done", flight->seq);
         }
+        // The GPU can no longer write guarded lines. Do not hold guest accesses behind
+        // unrelated counter readback, profiling, screenshots, or resource recycling.
+        flight->line_merges.clear();
 
         // Mirror write-back: GPU-written ranges go back to guest memory before anyone is told the
         // work is done.
@@ -1470,7 +1573,11 @@ void Context::Impl::CompleteMain() {
         if (flight->counters && counters_engine) {
             // Timestamp reports: the GPU ticks become the report's time (+8) before anyone is told
             // the work is done; the counter field was written by the GPU itself.
-            counters_engine->Complete(*flight->counters, guest.load(std::memory_order_acquire));
+            counters_engine->Complete(*flight->counters, guest.load(std::memory_order_acquire),
+                                      report_clock);
+        }
+        if (flight->is_present) {
+            report_clock.EndFrame();
         }
         if (flight->raw_writes) {
             const u64 next_epoch = split_raw_epoch.load(std::memory_order_relaxed) + 1;
@@ -1615,6 +1722,7 @@ void Context::Impl::CompleteMain() {
         }
         flight->download.reset();
         flight->keepalive.clear();
+        flight->touched.clear();
         {
             const u64 current = gpu_completed_seq.load(std::memory_order_relaxed);
             if (flight->seq > current) {
@@ -1648,6 +1756,7 @@ void Context::Impl::CompleteMain() {
         wait_cv.notify_all();
         {
             std::scoped_lock lock{state_mutex};
+            queue_finish_requests.erase(flight->seq);
             inflight.pop_front();
         }
     }
@@ -1705,6 +1814,8 @@ void Context::Submit(VC::Submission&& submission) {
     }
     auto flight = std::make_shared<InFlight>();
     flight->seq = submission.seq;
+    flight->queue_finish_marker = submission.lists.size() == 1 &&
+                                  VC::IsEndOnlyList(submission.lists.front());
     impl->Enqueue(CmdSubmit{std::move(submission), flight}, flight);
 }
 
@@ -1714,6 +1825,7 @@ void Context::Present(const VC::PresentRequest& request) {
     }
     auto flight = std::make_shared<InFlight>();
     flight->seq = request.seq;
+    flight->is_present = true;
     impl->Enqueue(CmdPresent{request, flight}, flight);
 }
 
@@ -1805,6 +1917,33 @@ void Context::SetCompletionCallback(std::function<void(u64 seq)> callback) {
     impl->completion_callback = std::move(callback);
 }
 
+void Context::RequestQueueFinish(u64 seq, u64 predecessor) {
+    static const bool enabled = [] {
+        const char* const value = std::getenv("EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS");
+        return value == nullptr || std::string_view{value} != "0";
+    }();
+    if (!enabled) {
+        return;
+    }
+    {
+        std::scoped_lock lock{impl->state_mutex};
+        if (impl->stopping || seq <= impl->completed_seq.load(std::memory_order_acquire)) {
+            return;
+        }
+        const auto it = std::ranges::lower_bound(impl->inflight, seq, {}, &InFlight::seq);
+        if (it == impl->inflight.end() || (*it)->seq != seq || (*it)->queue_finish_observed) {
+            return;
+        }
+        impl->queue_finish_requests.try_emplace(seq, predecessor);
+    }
+    impl->complete_cv.notify_all();
+}
+
+void Context::SetQueueFinishCallback(std::function<void(u64)> callback) {
+    std::scoped_lock lock{impl->callback_mutex};
+    impl->queue_finish_callback = std::move(callback);
+}
+
 void Context::SetFailureCallback(std::function<void(std::string reason)> callback) {
     std::scoped_lock lock{impl->failure_mutex};
     impl->failure_callback = std::move(callback);
@@ -1815,8 +1954,8 @@ void Context::SetDeviceModes(u32 window_origin, u32 depth_mode) {
     impl->device_depth_mode.store(depth_mode, std::memory_order_relaxed);
 }
 
-void Context::SetTitleId(u64 title_id) {
-    impl->Enqueue(CmdSetTitle{title_id}, nullptr);
+void Context::SetTitleId(u64 title_id, const std::array<u8, 32>& build_id) {
+    impl->Enqueue(CmdSetTitle{title_id, build_id}, nullptr);
 }
 
 void Context::SetGuestMemory(VC::GuestMemory* memory) {

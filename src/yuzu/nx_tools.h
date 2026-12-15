@@ -15,6 +15,13 @@
 class NupProgressDialog;
 class QWidget;
 
+#ifdef EGLANTINE_NXFORMAT_DYNAMIC
+namespace NxFormatDynamic {
+/// Loads nxformat.dll once; false, with the reason in error, when it is missing or unusable.
+bool Load(std::string& error);
+} // namespace NxFormatDynamic
+#endif
+
 /// NX archive tools of the game list, run in the process with nxformat:
 /// conversion to NX of an NSP, XCI, NUP or loose dump folder, and in-place editing of an
 /// NX archive (add an update folder, an NSP or an XCI; remove an update or DLC).
@@ -47,6 +54,8 @@ signals:
     void ArchiveWriteFinished();
 
 private:
+    /// True when the NX tools can run: nxformat is linked, or its DLL loaded.
+    bool Loaded() const;
     struct Job;
     void Start(std::shared_ptr<Job> job);
     void Finished(std::shared_ptr<Job> job, int code, QString error);

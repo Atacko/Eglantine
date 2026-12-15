@@ -301,7 +301,13 @@ MemoryAllocator::MemoryAllocator(const Device &device_, VmaAllocator allocator_)
     }
 }
 
-MemoryAllocator::~MemoryAllocator() = default;
+MemoryAllocator::~MemoryAllocator() {
+    for (VmaPool pool : transient_image_pools) {
+        if (pool != VK_NULL_HANDLE) {
+            vmaDestroyPool(allocator, pool);
+        }
+    }
+}
 
 bool MemoryAllocator::CreateImageInSeparatePool(const VkImageCreateInfo& ci,
                                                 const VmaAllocationCreateInfo& alloc_ci,
@@ -340,8 +346,24 @@ bool MemoryAllocator::CreateImageInSeparatePool(const VkImageCreateInfo& ci,
     if (!dedicated.requiresDedicatedAllocation && memory.size > Device::SeparatePoolBlockSize / 2 &&
         memory.size <= Device::TransientImageBlockSize / 2 &&
         vmaFindMemoryTypeIndex(allocator, memory.memoryTypeBits, &pool_ci, &memory_type) == VK_SUCCESS) {
-        pool_ci.pool = device.GetSeparatePool(Device::SeparatePool::TransientImages, memory_type,
-                                              allocator);
+        if (allocator == device.GetAllocator()) {
+            pool_ci.pool = device.GetSeparatePool(Device::SeparatePool::TransientImages, memory_type,
+                                                 allocator);
+        } else {
+            std::scoped_lock lock{image_pool_mutex};
+            VmaPool& pool = transient_image_pools[memory_type];
+            if (pool == VK_NULL_HANDLE) {
+                const VmaPoolCreateInfo pool_info{
+                    .memoryTypeIndex = memory_type,
+                    .blockSize = Device::TransientImageBlockSize,
+                    .maxBlockCount = 2,
+                };
+                if (vmaCreatePool(allocator, &pool_info, &pool) != VK_SUCCESS) {
+                    pool = VK_NULL_HANDLE;
+                }
+            }
+            pool_ci.pool = pool;
+        }
         if (pool_ci.pool != VK_NULL_HANDLE &&
             vmaAllocateMemoryForImage(allocator, handle, &pool_ci, &allocation, &info) == VK_SUCCESS) {
             if (vmaBindImageMemory(allocator, allocation, handle) == VK_SUCCESS) {

@@ -81,7 +81,6 @@
         <item>0</item>
         <item>7</item>
         <item>14</item>
-        <item>15</item>
         <item>9</item>
         <item>10</item>
         <item>15</item>
@@ -625,7 +624,7 @@
         <item>3</item>
         <item>4</item>
     </integer-array>
-    
+
     <string-array name="gpuSwizzleChunkEntries">
         <item>@string/gpu_swizzlechunk_verylow</item>
         <item>@string/gpu_swizzlechunk_low</item>

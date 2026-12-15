@@ -49,6 +49,20 @@ void OneTimeInit();
 void OneTimeInitLogFile();
 bool OneTimeInitBIO();
 
+bool SetVerificationHost(SSL* ssl, const char* hostname) {
+#if OPENSSL_VERSION_NUMBER >= 0x40000000L
+    if (!SSL_set1_dnsname(ssl, nullptr) || !SSL_set1_ipaddr(ssl, nullptr)) {
+        return false;
+    }
+    if (hostname == nullptr || *hostname == '\0') {
+        return true;
+    }
+    return SSL_set1_ipaddr(ssl, hostname) || SSL_set1_dnsname(ssl, hostname);
+#else
+    return SSL_set1_host(ssl, hostname) == 1;
+#endif
+}
+
 #ifdef YUZU_BUNDLED_OPENSSL
 // This is ported from httplib
 struct scope_exit {
@@ -163,8 +177,8 @@ public:
 
     Result SetHostName(const char* hostname) override {
         if (!skip_cert_verification) {
-            if (!SSL_set1_host(ssl, hostname)) {
-                LOG_ERROR(Service_SSL, "SSL_set1_host({}) failed", hostname);
+            if (!SetVerificationHost(ssl, hostname)) {
+                LOG_ERROR(Service_SSL, "Failed to set TLS verification host ({})", hostname);
                 return CheckOpenSSLErrors();
             }
         }
@@ -193,7 +207,7 @@ public:
                     skip_cert_verification);
         if (skip_cert_verification) {
             SSL_set_verify(ssl, SSL_VERIFY_NONE, nullptr);
-            SSL_set1_host(ssl, nullptr);
+            SetVerificationHost(ssl, nullptr);
             SSL_set_hostflags(ssl, 0);
         } else {
             SSL_set_verify(ssl, SSL_VERIFY_PEER, nullptr);

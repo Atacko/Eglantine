@@ -28,6 +28,7 @@
 #include "common/heap_tracker.h"
 #include "common/logging.h"
 #include "common/page_table.h"
+#include "common/progress_counter.h"
 #include "common/scope_exit.h"
 #include "common/settings.h"
 #include "common/swap.h"
@@ -1003,24 +1004,45 @@ struct Memory::Impl final : PageClaimSink {
         return true;
     }
 
+    /// Several guest cores often touch adjacent NVN buffer pages together. A protection change
+    /// usually finishes before a blocked thread could resume. Bound the spin for longer operations.
+    std::unique_lock<std::mutex> LockPageTracker() {
+        std::unique_lock lock{read_trap_mutex, std::try_to_lock};
+        if (!lock.owns_lock()) {
+            for (int spin = 0; spin < 1024; ++spin) {
+                Common::CpuRelax();
+                if (lock.try_lock()) {
+                    return lock;
+                }
+            }
+            lock.lock();
+        }
+        return lock;
+    }
+
     /// Runs the access-trap callbacks of tracked pages in [vaddr, vaddr + size) on this thread,
     /// before the access lands, without the trap lock. Returns whether the device caches still
-    /// have to see the access (a page there is untracked or device cached).
-    bool TrackerAccess(u64 vaddr, size_t size) {
+    /// have to see the access (a page there is untracked or device cached). A faulting store
+    /// will be retried, so publish its dirty state under the same lock before returning.
+    bool TrackerAccess(u64 vaddr, size_t size, bool retry_write = false) {
         if (size == 0) {
             return true;
         }
         vaddr &= 0xffffffffffffULL;
         const u64 page_begin = vaddr >> YUZU_PAGEBITS;
         const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
-        std::vector<PageTrackerState::AccessHit> hits;
-        bool device_path;
-        {
-            std::scoped_lock lk{read_trap_mutex};
-            device_path = page_tracker_state.CollectAccessHits(page_begin, page_end, hits);
+        if (!retry_write && page_end == page_begin + 1 &&
+            page_tracker_state.CanSkipAccess(page_begin)) {
+            return false;
         }
-        if (hits.empty()) {
-            return device_path;
+        std::vector<PageTrackerState::AccessHit> hits;
+        {
+            auto lk = LockPageTracker();
+            const bool device_path =
+                page_tracker_state.CollectAccessHits(page_begin, page_end, hits);
+            if (hits.empty()) {
+                return retry_write ? page_tracker_state.OnWrite(page_begin, page_end) : device_path;
+            }
         }
         for (const PageTrackerState::AccessHit& hit : hits) {
             if (hit.callback) {
@@ -1028,11 +1050,12 @@ struct Memory::Impl final : PageClaimSink {
                                 (hit.page_end - hit.page_begin) << YUZU_PAGEBITS);
             }
         }
-        std::scoped_lock lk{read_trap_mutex};
+        auto lk = LockPageTracker();
         page_tracker_state.FinishAccess(hits);
         // The callbacks ran without the lock and may have changed the tracking (untracked or
         // device-cached pages): decide on the state the access lands in.
-        return page_tracker_state.NeedsDevicePath(page_begin, page_end);
+        return retry_write ? page_tracker_state.OnWrite(page_begin, page_end)
+                           : page_tracker_state.NeedsDevicePath(page_begin, page_end);
     }
 
     /// A cached page is about to be written: access traps there call back first.
@@ -1049,31 +1072,17 @@ struct Memory::Impl final : PageClaimSink {
             return true;
         }
         vaddr &= 0xffffffffffffULL;
-        std::scoped_lock lk{read_trap_mutex};
+        auto lk = LockPageTracker();
         return page_tracker_state.OnWrite(vaddr >> YUZU_PAGEBITS,
                                           ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1);
-    }
-
-    /// Whether the device caches have to see an access to [vaddr, vaddr + size).
-    bool TrackerDevicePath(u64 vaddr, size_t size) {
-        if (page_tracker_state.Empty() || size == 0) {
-            return true;
-        }
-        vaddr &= 0xffffffffffffULL;
-        std::scoped_lock lk{read_trap_mutex};
-        return page_tracker_state.NeedsDevicePath(vaddr >> YUZU_PAGEBITS,
-                                                  ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1);
     }
 
     /// A store to cached pages is about to land: access traps call back first, and the device
     /// caches see it unless only the page tracker caches those pages. The page tracker counts the
     /// store once it landed (NotifyHostWrite), so a collect in between cannot miss it.
     void RasterizerPreWrite(VAddr v_address, size_t size) {
-        if (!page_tracker_state.Empty()) [[unlikely]] {
-            TrackerPreWrite(v_address, size);
-            if (!TrackerDevicePath(v_address, size)) {
-                return;
-            }
+        if (!page_tracker_state.Empty() && !TrackerAccess(v_address, size)) [[unlikely]] {
+            return;
         }
         HandleRasterizerWrite(v_address, size);
     }
@@ -1290,6 +1299,36 @@ u8* Memory::GetPointerSilent(Common::ProcessAddress vaddr) {
     return impl->GetPointerSilent(vaddr);
 }
 
+bool Memory::TryReadNormalPage(Common::ProcessAddress addr, void* dst, size_t size) const {
+    const u64 va = GetInteger(addr);
+    const auto* const table = impl->current_page_table;
+    if (!table || size == 0 || size > YUZU_PAGESIZE - (va & YUZU_PAGEMASK) ||
+        !AddressSpaceContains(*table, addr, size)) {
+        return false;
+    }
+    const auto& entry = table->entries[va >> YUZU_PAGEBITS];
+    const auto mapping = entry.Raw();
+    if (mapping.type != static_cast<u8>(Common::PageType::Memory) || mapping.marked ||
+        Common::PageTable::PageEntryData::ExtractBlock(mapping) ==
+            Common::PageTable::PageEntryData::INVALID_BLOCK_ID) {
+        return false;
+    }
+    const auto base = Common::PageTable::PageEntryData::ExtractPointer(mapping);
+    if (!base) {
+        return false;
+    }
+    const auto& buffer = impl->system.DeviceMemory().buffer;
+    const auto backing = reinterpret_cast<uintptr_t>(buffer.BackingBasePointer());
+    const auto address = base + va;
+    if (address < backing || size > buffer.BackingSize() ||
+        address - backing > buffer.BackingSize() - size) {
+        return false;
+    }
+    // The physical backing stays mapped for the lifetime of this process's device memory.
+    std::memcpy(dst, reinterpret_cast<const void*>(address), size);
+    return std::bit_cast<u64>(mapping) == std::bit_cast<u64>(entry.Raw());
+}
+
 const u8* Memory::GetPointer(Common::ProcessAddress vaddr) const {
     return impl->GetPointer(vaddr);
 }
@@ -1441,8 +1480,7 @@ bool Memory::InvalidateNCE(Common::ProcessAddress vaddr, size_t size) {
         if (!impl->page_tracker_state.Empty()) [[unlikely]] {
             // The store runs again after this returns: access traps call back before it, and a
             // tracked page turns dirty and writable.
-            impl->TrackerPreWrite(GetInteger(vaddr), size);
-            device_path = impl->TrackerWrite(GetInteger(vaddr), size);
+            device_path = impl->TrackerAccess(GetInteger(vaddr), size, true);
         }
         if (device_path) {
             impl->InvalidateGPUMemory(ptr, size);
@@ -1554,6 +1592,11 @@ bool PageTracker::AnyDirty(u64 id, u64 va, u64 size) {
 std::shared_ptr<const std::atomic<u64>> PageTracker::WriteEpoch(u64 id) {
     std::scoped_lock lk{impl.read_trap_mutex};
     return impl.page_tracker_state.WriteEpoch(id);
+}
+
+bool PageTracker::WatchWriteMask(u64 id, std::shared_ptr<std::atomic<u64>> mask, u64 bit) {
+    std::scoped_lock lk{impl.read_trap_mutex};
+    return impl.page_tracker_state.WatchWriteMask(id, std::move(mask), bit);
 }
 
 void PageTracker::SetAccessCallback(u64 id, AccessCallback callback) {

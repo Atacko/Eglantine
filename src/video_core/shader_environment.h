@@ -26,6 +26,7 @@
 #include "common/unique_function.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
+#include "shader_recompiler/frontend/ampere/program_address_map.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
@@ -33,10 +34,18 @@ namespace Tegra {
 class Memorymanager;
 }
 
+namespace Shader::Ampere {
+struct LoweredProgram;
+}
+
 namespace VideoCommon {
 
 /// The shader hash of native Ampere code (frame dump "shaders", pipeline cache keys).
 u64 NativeShaderHash(std::span<const u64> code);
+
+std::vector<u64> LayOutLoweredNativeCode(std::span<const u64> header,
+                                         std::span<const Shader::Ampere::Instruction> native,
+                                         Shader::Ampere::LoweredProgram& lowered);
 
 /// A native (Switch 2) program after capture and validation. The shader cache keeps it so the
 /// environments built for the program's pipelines don't capture and analyze it again.
@@ -44,9 +53,9 @@ struct LoweredNativeCode {
     u64 diagnostic_key{};
     /// Shader::Ampere::NativeProgramKey of the captured program (shader dump file names).
     u64 native_program_key{};
-    /// Shader header, captured native instructions, and NativeAmpereCode metadata footer.
+    /// Packed native instructions, or lowered Maxwell instructions with their address map.
     std::vector<u64> code;
-    /// Captured native Ampere instructions for direct translation.
+    /// Captured native instructions for direct translation; empty for Maxwell-lowered programs.
     std::vector<Shader::Ampere::Instruction> native;
     Shader::Ampere::LoweringOptions options{};
     bool uses_async_copy{};
@@ -76,8 +85,12 @@ public:
 
     [[nodiscard]] u64 ReadInstruction(u32 address) final;
 
+    [[nodiscard]] u32 TranslateProgramAddress(u32 address) const override;
+
     [[nodiscard]] bool IsNativeProgram() const override;
     [[nodiscard]] std::optional<Shader::Ampere::NativeAmpereView> NativeAmpereProgram()
+        const override;
+    [[nodiscard]] std::span<const Shader::Ampere::NativeRegisterRemap> NativeRegisterRemaps()
         const override;
 
     [[nodiscard]] bool IsCbufStorageBufferPointer(u32 index, u32 offset) override;
@@ -140,6 +153,7 @@ protected:
     bool native_tensor{};
     /// ... in the compact form (KeplerCompute::UsesCompactTensorPrograms).
     bool native_compact_tensor{};
+    bool legacy_ampere_vertex{};
     std::shared_ptr<const LoweredNativeCode> lowered_native;
 
     Tegra::Texture::TICEntry ReadTextureInfo(GPUVAddr tic_addr, u32 tic_limit,
@@ -149,6 +163,7 @@ protected:
     GPUVAddr program_base{};
 
     std::vector<u64> code;
+    mutable std::optional<std::vector<Shader::Ampere::NativeRegisterRemap>> register_remaps;
     ::Common::unordered_map<u32, Shader::TextureType> texture_types;
     ::Common::unordered_map<u32, Shader::TexturePixelFormat> texture_pixel_formats;
     ::Common::unordered_map<u64, u32> cbuf_values;
@@ -180,7 +195,8 @@ public:
                                  Tegra::MemoryManager& gpu_memory_,
                                  Tegra::Engines::Maxwell3D::Regs::ShaderType program,
                                  GPUVAddr program_base_, u32 start_address_,
-                                 std::shared_ptr<const LoweredNativeCode> lowered_native_ = {});
+                                 std::shared_ptr<const LoweredNativeCode> lowered_native_ = {},
+                                 bool legacy_vertex_ = false);
 
     ~GraphicsEnvironment() override = default;
 
@@ -327,8 +343,12 @@ public:
 
     [[nodiscard]] u64 ReadInstruction(u32 address) override;
 
+    [[nodiscard]] u32 TranslateProgramAddress(u32 address) const override;
+
     [[nodiscard]] bool IsNativeProgram() const override;
     [[nodiscard]] std::optional<Shader::Ampere::NativeAmpereView> NativeAmpereProgram()
+        const override;
+    [[nodiscard]] std::span<const Shader::Ampere::NativeRegisterRemap> NativeRegisterRemaps()
         const override;
 
     [[nodiscard]] bool IsCbufStorageBufferPointer(u32 index, u32 offset) override;
@@ -373,6 +393,7 @@ private:
     std::vector<u64> code;
     std::optional<Shader::Ampere::UnpackedNativeAmpere> unpacked_native;
     std::vector<u8> native_branch_targets;
+    mutable std::optional<std::vector<Shader::Ampere::NativeRegisterRemap>> register_remaps;
     ::Common::unordered_map<u32, Shader::TextureType> texture_types;
     ::Common::unordered_map<u32, Shader::TexturePixelFormat> texture_pixel_formats;
     ::Common::unordered_map<u64, u32> cbuf_values;

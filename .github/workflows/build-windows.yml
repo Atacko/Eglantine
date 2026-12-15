@@ -398,6 +398,12 @@ jobs:
           cd build/release/bin
           test -f eglantine.exe
           test -f eden-cli.exe
+          # The NX tools load nxformat.dll at run time, so it has to travel with the binary. The
+          # cache only records it when the converter was configured (a failed download leaves the
+          # NX tools out on purpose).
+          if grep -q 'EGLANTINE_NXFORMAT_DLL' ../CMakeCache.txt; then
+            test -f nxformat.dll
+          fi
           windeployqt6 --no-translations --no-compiler-runtime --no-opengl-sw \
             --no-system-dxc-compiler --no-system-d3d-compiler --exclude-plugins qglib eglantine.exe
           deps() {

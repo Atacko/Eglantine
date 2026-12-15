@@ -187,10 +187,9 @@ QString FormatProgramId(u64 program_id) {
     return QStringLiteral("%1").arg(program_id, 16, 16, QLatin1Char('0')).toUpper();
 }
 
-/// Where the title and metadata lines start inside a card's name segment.
-int NameTextLeft(const QRect& content) {
-    const int icon_size = static_cast<int>(UISettings::GameIconSize(Settings::GameListMode::TreeView));
-    return icon_size > 0 ? content.left() + icon_size + IconTextGap : content.left();
+/// Where the title and metadata lines start after a card's full-height icon.
+int NameTextLeft(const QRect& card) {
+    return card.left() + card.height() + IconTextGap;
 }
 
 /// The title, developer and version/title ID lines of a card's name segment; the first is bold.
@@ -238,7 +237,7 @@ QRect PathTextRect(const QRect& cell, const QModelIndex& index, const QFont& fon
         return {};
     }
     const QRect content = cell.adjusted(CardPadding, CardPadding, -CardPadding, -CardPadding);
-    const int left = NameTextLeft(content);
+    const int left = NameTextLeft(cell);
     const int width = content.right() - left - 2 * PillPadX;
     const QString path =
         QDir::toNativeSeparators(index.data(GameListItemPath::FullPathRole).toString());
@@ -356,10 +355,12 @@ public:
         // The path line sits in a pill, a few pixels taller than the text.
         const int text = bold_metrics.height() + extra_lines * (LineGap + metrics.height()) +
                          (UISettings::values.show_path ? 4 : 0);
-        const int height = std::max(icon, text) + 2 * (CardPadding + CardMarginY);
+        // The icon is a square as tall as the card, flush with its left edge.
+        const int card_height = std::max(icon, text) + 2 * CardPadding;
+        const int height = card_height + 2 * CardMarginY;
         const QString title = index.data().toString().section(QLatin1Char('\n'), 0, 0);
-        const int width = 2 * CardPadding + (icon > 0 ? icon + IconTextGap : 0) +
-                          bold_metrics.horizontalAdvance(title.trimmed());
+        const int width = card_height + IconTextGap +
+                          bold_metrics.horizontalAdvance(title.trimmed()) + CardPadding;
         return {width, height};
     }
 
@@ -370,27 +371,30 @@ private:
             option.rect.adjusted(CardPadding, CardPadding, -CardPadding, -CardPadding);
         const QFontMetrics metrics(option.font);
 
-        const int icon_size = static_cast<int>(UISettings::GameIconSize(Settings::GameListMode::TreeView));
+        const int icon_size = option.rect.height();
         if (icon_size > 0) {
-            const QRect icon_rect(content.left(), content.top() + (content.height() - icon_size) / 2,
-                                  icon_size, icon_size);
+            const QRectF icon_rect(option.rect.left(), option.rect.top(), icon_size, icon_size);
             const QPixmap icon = index.data(Qt::DecorationRole).value<QPixmap>();
             if (!icon.isNull()) {
+                // Rounded on the leading edge only, flush against the card's left corners.
                 QPainterPath clip;
-                const qreal radius = std::max(4.0, icon_size * 0.1);
-                clip.addRoundedRect(QRectF(icon_rect), radius, radius);
+                clip.addRoundedRect(icon_rect, CardRadius, CardRadius);
+                QPainterPath right_corners;
+                right_corners.addRect(QRectF(icon_rect.right() - CardRadius, icon_rect.top(),
+                                             CardRadius, icon_rect.height()));
+                clip = clip.united(right_corners);
                 painter->save();
                 painter->setClipPath(clip, Qt::IntersectClip);
                 painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
-                painter->drawPixmap(icon_rect, icon);
+                painter->drawPixmap(icon_rect.toRect(), icon);
                 painter->restore();
             }
 
             const u64 program_id = index.data(GameListItemPath::ProgramIdRole).toULongLong();
             if (UISettings::values.favorited_ids.contains(program_id)) {
                 const qreal radius = std::clamp(icon_size * 0.16, 6.0, 10.0);
-                const QPointF center(icon_rect.left() + radius * 0.6,
-                                     icon_rect.top() + radius * 0.6);
+                const QPointF center(icon_rect.left() + radius + 3,
+                                     icon_rect.top() + radius + 3);
                 painter->setPen(QPen(QColor(0, 0, 0, 110), 1.0, Qt::SolidLine, Qt::RoundCap,
                                      Qt::RoundJoin));
                 painter->setBrush(QColor(0xf5, 0xc5, 0x18));
@@ -398,7 +402,7 @@ private:
             }
         }
 
-        const int text_left = NameTextLeft(content);
+        const int text_left = NameTextLeft(option.rect);
         const int width = content.right() - text_left;
         if (width <= 0) {
             return;
@@ -488,6 +492,14 @@ void GameTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
         return;
     }
 
+    painter->save();
+    const auto appearance = appearance_times.constFind(index.sibling(index.row(), 0));
+    if (appearance != appearance_times.cend()) {
+        const qreal progress = std::clamp(qreal(appearance_clock.elapsed() - *appearance) / 220.0,
+                                          0.0, 1.0);
+        painter->setOpacity(painter->opacity() * (1.0 - (1.0 - progress) * (1.0 - progress)));
+    }
+
     const QRect card = row.adjusted(CardMarginX, CardMarginY, -CardMarginX, -CardMarginY);
     const bool selected = selectionModel() && selectionModel()->isRowSelected(index.row(),
                                                                                 index.parent());
@@ -508,8 +520,8 @@ void GameTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
     if (selected) {
         const qreal bar = std::min(card.height() - 2.0 * CardPadding, 28.0);
         painter->setBrush(accent);
-        painter->drawRoundedRect(QRectF(card.left() + 3.0, card.center().y() - bar / 2, 3.0, bar),
-                                 1.5, 1.5);
+        painter->drawRoundedRect(
+            QRectF(card.left() - 6.0, card.center().y() - bar / 2, 3.0, bar), 1.5, 1.5);
     }
     painter->restore();
 
@@ -538,6 +550,7 @@ void GameTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
                               QPointF(cell.right() + 0.5, cell.bottom() - CardPadding));
         }
     }
+    painter->restore();
 }
 
 int GameTree::LastVisibleColumn() const {
@@ -746,6 +759,54 @@ void GameTree::mouseDoubleClickEvent(QMouseEvent* event) {
 
 void GameTree::SetModel(GameListModel* model) {
     QTreeView::setModel(model);
+    appearance_timer.setInterval(16);
+    connect(&appearance_timer, &QTimer::timeout, this, [this] {
+        const qint64 now = appearance_clock.elapsed();
+        for (auto it = appearance_times.begin(); it != appearance_times.end();) {
+            if (!it.key().isValid() || now - it.value() >= 220) {
+                it = appearance_times.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        viewport()->update();
+        if (appearance_times.isEmpty()) {
+            appearance_timer.stop();
+        }
+    });
+    const auto clear = [this] {
+        appearance_timer.stop();
+        appearance_times.clear();
+    };
+    connect(model, &QAbstractItemModel::modelAboutToBeReset, this, clear);
+    connect(model, &QAbstractItemModel::rowsAboutToBeRemoved, this, clear);
+    connect(model, &GameListModel::PopulatingStarted, this, [this, clear] {
+        clear();
+        populating = true;
+        appearance_clock.start();
+    });
+    connect(model, &GameListModel::PopulatingCompleted, this, [this] { populating = false; });
+    connect(model, &QAbstractItemModel::rowsInserted, this,
+            [this, model](const QModelIndex& parent, int first, int last) {
+                if (!populating || !isVisible() || !parent.isValid()) {
+                    return;
+                }
+                const QVariant dir_role = parent.data(GameListDir::GameDirRole);
+                const int dir_index = dir_role.toInt();
+                if (first == 0 && dir_role.isValid() && dir_index >= 0 &&
+                    dir_index < UISettings::values.game_dirs.size() &&
+                    UISettings::values.game_dirs[dir_index].expanded) {
+                    setExpanded(parent, true);
+                }
+                const qint64 now = appearance_clock.elapsed();
+                for (int row = first; row <= last; ++row) {
+                    appearance_times.insert(model->index(row, 0, parent), now);
+                }
+                if (!appearance_timer.isActive()) {
+                    appearance_timer.start();
+                }
+                viewport()->update();
+            });
     LoadInterfaceLayout();
     UpdateColumnVisibility(model);
 }

@@ -120,9 +120,10 @@ public:
     /// Marks the pages [offset, offset + length) touches valid (clamped to the pool); true when
     /// any page changed from 0 to 1.
     bool Set(u64 offset, u64 length);
-    /// As TakeInvalid over the whole pool, for the pages `wanted` has set (a Set-only bitmap of
-    /// the same pool size) that are invalid here.
-    void TakeInvalidWithin(const MirrorPages& wanted, std::vector<std::pair<u64, u64>>& out);
+    /// As TakeInvalid over the whole pool for invalid pages selected by `wanted`. When
+    /// consuming requests, clear only the bits for pages actually being copied.
+    void TakeInvalidWithin(MirrorPages& wanted, std::vector<std::pair<u64, u64>>& out,
+                           bool consume = false);
     /// Appends the runs [begin, end) of invalid pages that [offset, offset + length) touches (pool
     /// offsets, page aligned; a run at the pool's end stops at the pool size) and marks them valid.
     void TakeInvalid(u64 offset, u64 length, std::vector<std::pair<u64, u64>>& out);
@@ -158,6 +159,49 @@ struct MirrorMonitor {
     std::atomic<u64> copy_in_runs{};
 };
 
+/// Only the guest mask is shared with guest writers. A cohort never reuses a slot.
+struct MirrorPrefetchMask {
+    static constexpr size_t Capacity = 64;
+
+    void Add(bool watching) {
+        const u64 bit = u64{1} << next_slot++;
+        occupied |= bit;
+        replay |= bit;
+        if (!watching) {
+            unwatched |= bit;
+        }
+    }
+
+    void Remove(size_t slot) {
+        const u64 bit = u64{1} << slot;
+        occupied &= ~bit;
+        replay &= ~bit;
+        unwatched &= ~bit;
+    }
+
+    void MarkReplayWrite(size_t slot) {
+        replay |= u64{1} << slot;
+    }
+
+    [[nodiscard]] u64 Drain(bool tracker_current) {
+        if (!tracker_current) {
+            return occupied;
+        }
+        // Avoid taking exclusive ownership of a clean cohort's cache line on every pass.
+        // The exchange leaves any writes published after it for the following pass.
+        const u64 reported = guest->load(std::memory_order_acquire) != 0
+                                 ? guest->exchange(0, std::memory_order_acquire)
+                                 : 0;
+        return occupied & (reported | std::exchange(replay, 0) | unwatched);
+    }
+
+    std::shared_ptr<std::atomic<u64>> guest{std::make_shared<std::atomic<u64>>(0)};
+    size_t next_slot{};
+    u64 occupied{};
+    u64 replay{};
+    u64 unwatched{};
+};
+
 /// The device-local copy of an imported pool (whole pool, same offsets) that storage bindings and
 /// indirect arguments read and write instead of the guest memory over PCIe.
 struct PoolMirror {
@@ -180,15 +224,24 @@ struct PoolMirror {
     /// a pass begin (DrawContext::PrefetchMirrors), so the draws of the pass find the pages earlier
     /// bindings used current instead of reading host memory.
     bool prefetch{false};
-    /// The pages those bindings used so far (bits set by DrawContext::ApplyMirrors and
-    /// VtxCovServeOrMiss): the prefetch's working set, which bounds its copies (null until the
-    /// first use).
+    /// Uniform and in-pass vertex bindings request pages here. A read-only mirror drops
+    /// fulfilled requests until another bind, so retired allocations stop being copied on
+    /// every guest write. Storage mirrors keep their working set across copies.
     std::unique_ptr<MirrorPages> wanted;
     bool wanted_dirty{true};
+    MirrorPrefetchMask* prefetch_mask{};
+    size_t prefetch_slot{};
     bool ubo_dynamic{false};
     u64 ubo_thrash_present{~u64{0}};
     u64 ubo_thrash_epoch{0};
     u32 ubo_thrash_streak{0};
+
+    void InvalidateWanted() {
+        wanted_dirty = true;
+        if (prefetch_mask) {
+            prefetch_mask->MarkReplayWrite(prefetch_slot);
+        }
+    }
 
     void MarkWanted(u64 pool_size, u64 offset, u64 size) {
         prefetch = true;
@@ -196,7 +249,7 @@ struct PoolMirror {
             wanted = std::make_unique<MirrorPages>(pool_size);
         }
         if (wanted->Set(offset, size) || !pages.AllValid(offset, size)) {
-            wanted_dirty = true;
+            InvalidateWanted();
         }
     }
     /// The tracker's write counter of the pool's registration (GuestMemory::WriteEpoch) and its

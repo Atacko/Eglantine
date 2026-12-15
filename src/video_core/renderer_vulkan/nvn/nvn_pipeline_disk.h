@@ -25,6 +25,7 @@
 #include <fstream>
 #include <functional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -220,6 +221,7 @@ class Appender {
 public:
     [[nodiscard]] bool Open(const std::filesystem::path& path);
     [[nodiscard]] bool Append(std::span<const u8> record);
+    void Close() { file.close(); file.clear(); }
     [[nodiscard]] bool IsOpen() const noexcept {
         return file.is_open();
     }
@@ -229,7 +231,8 @@ private:
 };
 
 /// Writes `data` beside `path` and renames it over `path`.
-[[nodiscard]] bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data);
+[[nodiscard]] bool WriteFileAtomic(const std::filesystem::path& path, std::span<const u8> data,
+                                   std::stop_token stop = {});
 
 /// Identity of the translation sources this binary was built from: SHA-256 (hex) over every file
 /// that decides translated SPIR-V (shader_recompiler, the NVN shader lowering, the pipeline

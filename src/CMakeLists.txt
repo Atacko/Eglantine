@@ -24,10 +24,10 @@ if(YUZU_STATIC_BUILD)
     add_compile_definitions(QT_STATICPLUGIN)
 endif()
 
-# Build identifiers
-if(NIGHTLY_BUILD)
-    add_compile_definitions(NIGHTLY_BUILD)
-endif()
+# Build identifiers. NIGHTLY_BUILD is deliberately not a global compile definition: the compiler
+# cache hashes the command line, and a nightly/release mismatch would make every object unusable to
+# the other configuration. Nightly builds read Common::g_is_nightly_build from the generated
+# scm_rev.cpp instead; only the Android JNI target needs the define (set in its own CMakeLists).
 
 # Legacy (android only)
 if(YUZU_LEGACY)

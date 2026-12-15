@@ -549,6 +549,22 @@ NxTools::~NxTools() {
     }
 }
 
+bool NxTools::Loaded() const {
+#ifdef EGLANTINE_NXFORMAT_DYNAMIC
+    std::string error;
+    if (NxFormatDynamic::Load(error)) {
+        return true;
+    }
+    QMessageBox::warning(parent_widget, tr("NX Archive"),
+                         tr("The NX tools need nxformat.dll next to the Eglantine "
+                            "executable.\n\n%1")
+                             .arg(QString::fromStdString(error)));
+    return false;
+#else
+    return true;
+#endif
+}
+
 bool NxTools::CanConvert(const std::string& game_path) {
     return KindOf(game_path) != Kind::None;
 }
@@ -558,7 +574,7 @@ bool NxTools::IsNxArchive(const std::string& game_path) {
 }
 
 void NxTools::ExtractNx(const std::string& archive_path) {
-    if (running) {
+    if (running || !Loaded()) {
         return;
     }
     const QString title = tr("Dump NX");
@@ -583,7 +599,7 @@ void NxTools::ExtractNx(const std::string& archive_path) {
 }
 
 void NxTools::ConvertToNx(const std::string& game_path) {
-    if (running) {
+    if (running || !Loaded()) {
         return;
     }
     const QString title = tr("Convert to NX");
@@ -738,7 +754,7 @@ void NxTools::ConvertToNx(const std::string& game_path) {
 }
 
 void NxTools::AddToNx(const std::string& archive_path) {
-    if (running) {
+    if (running || !Loaded()) {
         return;
     }
     const QString title = tr("Add to NX");
@@ -817,7 +833,7 @@ void NxTools::AddToNx(const std::string& archive_path) {
 }
 
 void NxTools::RemoveFromNx(const std::string& archive_path) {
-    if (running) {
+    if (running || !Loaded()) {
         return;
     }
     const QString title = tr("Remove from NX");
@@ -887,7 +903,7 @@ void NxTools::RemoveFromNx(const std::string& archive_path) {
 }
 
 void NxTools::EditNxMetadata(const std::string& archive_path) {
-    if (running) {
+    if (running || !Loaded()) {
         return;
     }
     const QString title = tr("Edit NX Metadata");

@@ -4,6 +4,9 @@
 #pragma once
 
 #include <QPersistentModelIndex>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QTimer>
 #include <QTreeView>
 
 class GameListModel;
@@ -52,4 +55,8 @@ private:
     void SetHoveredPath(const QModelIndex& index);
 
     QPersistentModelIndex hovered_path;
+    QElapsedTimer appearance_clock;
+    QTimer appearance_timer;
+    QHash<QPersistentModelIndex, qint64> appearance_times;
+    bool populating = false;
 };

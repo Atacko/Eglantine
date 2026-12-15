@@ -30,8 +30,7 @@ public:
         VkSurfaceKHR_T* surface,
         const Device& device,
         Scheduler& scheduler,
-        u32 width,
-        u32 height);
+        const Layout::FramebufferLayout& layout);
     ~Swapchain();
 
     /// Creates (or recreates) the swapchain with a given size.

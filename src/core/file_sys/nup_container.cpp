@@ -13,6 +13,7 @@
 #include <list>
 #include <map>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -34,6 +35,7 @@
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/string_util.h"
 #include "common/swap.h"
 #include "core/file_sys/vfs/vfs_offset.h"
 #include "core/file_sys/common_funcs.h"
@@ -317,8 +319,8 @@ public:
         }
 
         // Miss: decompress without holding the lock, then publish and copy.
-        std::vector<u8> scratch = Decompress();
-        if (scratch.empty()) {
+        auto scratch = Decompress();
+        if (scratch.size() == 0) {
             return 0;
         }
         {
@@ -394,8 +396,8 @@ private:
 
         std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{ZSTD_createDCtx(),
                                                                   &ZSTD_freeDCtx};
-        std::vector<u8> in_buffer(ZSTD_DStreamInSize());
-        std::vector<u8> out_buffer(ZSTD_DStreamOutSize());
+        Common::ScratchBuffer<u8> in_buffer(ZSTD_DStreamInSize());
+        Common::ScratchBuffer<u8> out_buffer(ZSTD_DStreamOutSize());
         u64 read = 0;
         u64 written = 0;
         bool frame_done = false;
@@ -431,16 +433,16 @@ private:
         }
     }
 
-    std::vector<u8> Decompress() const {
+    NupDecompressCache::Buffer Decompress() const {
         if (extent_size > backing->GetSize() || extent_offset > backing->GetSize() - extent_size) {
             return {};
         }
-        const auto compressed = backing->ReadBytes(static_cast<std::size_t>(extent_size),
-                                                   static_cast<std::size_t>(extent_offset));
-        if (compressed.size() != extent_size) {
+        Common::ScratchBuffer<u8> compressed(static_cast<std::size_t>(extent_size));
+        if (backing->Read(compressed.data(), compressed.size(),
+                          static_cast<std::size_t>(extent_offset)) != compressed.size()) {
             return {};
         }
-        std::vector<u8> out(static_cast<std::size_t>(uncompressed_size));
+        NupDecompressCache::Buffer out(static_cast<std::size_t>(uncompressed_size));
         const std::size_t result =
             ZSTD_decompress(out.data(), out.size(), compressed.data(), compressed.size());
         if (ZSTD_isError(result) || result != out.size()) {
@@ -684,6 +686,7 @@ bool NupContainer::Parse() {
         return false;
     }
 
+    ResolveSiblingRomFS();
     for (auto& package : packages) {
         if (!ParseMeta(package)) {
             status = Loader::ResultStatus::ErrorNUPBadFormat;
@@ -742,6 +745,33 @@ bool NupContainer::ValidateDirTree() const {
         }
     }
     return true;
+}
+
+void NupContainer::ResolveSiblingRomFS() {
+    // Some packers record program/<index>/exefs of a Switch 2 Edition but not the romfs next to it.
+    const auto child_dirs = [this](u32 index) {
+        return std::span{children}.subspan(dirs[index].first_child, dirs[index].child_count) |
+               std::views::filter([this](u32 child) { return child < dirs.size(); });
+    };
+    for (auto& package : packages) {
+        if (package.kind == PackageKind::Addon || package.exefs_dir == NoDir ||
+            package.romfs_dir != NoDir) {
+            continue;
+        }
+        for (u32 parent = 0; parent < dirs.size(); ++parent) {
+            auto siblings = child_dirs(parent);
+            if (std::ranges::find(siblings, package.exefs_dir) == siblings.end()) {
+                continue;
+            }
+            const auto romfs = std::ranges::find_if(siblings, [this](u32 child) {
+                return Common::ToLower(dirs[child].name) == "romfs";
+            });
+            if (romfs != siblings.end()) {
+                package.romfs_dir = *romfs;
+            }
+            break;
+        }
+    }
 }
 
 bool NupContainer::ParseMeta(PackageInfo& package) {
@@ -1065,6 +1095,37 @@ void NupContainer::BuildDirTree(u32 dir_index, VectorVfsDirectory& out, bool ser
                     files[index].name, files[*stand_in].name);
         out.AddFile(OpenFileAs(*stand_in, files[index].name));
     }
+}
+
+bool NupContainer::WalkPackageTree(std::size_t package_index, const TreeVisitor& visit) const {
+    if (package_index >= packages.size()) {
+        return true;
+    }
+    std::vector<std::string> path;
+    return WalkDir(packages[package_index].root_dir, path, visit);
+}
+
+bool NupContainer::WalkDir(u32 dir_index, std::vector<std::string>& path,
+                           const TreeVisitor& visit) const {
+    const DirNode& node = dirs[dir_index];
+    const u64 end = static_cast<u64>(node.first_child) + node.child_count;
+    for (u64 slot = node.first_child; slot < end; ++slot) {
+        const u32 child = children[slot];
+        bool keep_going;
+        if (child >= dirs.size()) {
+            const std::size_t index = child - static_cast<u32>(dirs.size());
+            path.push_back(files[index].name);
+            keep_going = visit(path, index);
+        } else {
+            path.push_back(dirs[child].name);
+            keep_going = visit(path, std::nullopt) && WalkDir(child, path, visit);
+        }
+        path.pop_back();
+        if (!keep_going) {
+            return false;
+        }
+    }
+    return true;
 }
 
 VirtualDir NupContainer::BuildPackageDir(u32 dir_index, bool serve_stand_ins) {

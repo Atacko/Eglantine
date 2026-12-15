@@ -193,7 +193,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
         auto& split = VideoCommon::GpuSplit::Get();
         const bool pending_wake = Tegra::Nx2PendingWake::On();
         PendingWakeStats pending_wake_stats;
-        while (!stop_token.stop_requested()) {
+        while (!stop_token.stop_requested() && !system.IsStopRequested()) {
             Profile::Report();
             split.MaybeStart(system);
             if (scheduler.HasPendingChannels()) {
@@ -252,7 +252,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                 Profile::Scope scope{Profile::Zone::Idle};
                 state.queue.PopWait(next, stop_token);
             }
-            if (stop_token.stop_requested()) {
+            if (stop_token.stop_requested() || system.IsStopRequested()) {
                 break;
             }
             if (!std::holds_alternative<GPUTickCommand>(next.data)) {
@@ -407,6 +407,10 @@ u64 ThreadManager::PushCommand(CommandData&& command_data, bool block, bool is_a
     }
 
     return fence;
+}
+
+void ThreadManager::RequestStop() {
+    thread.request_stop();
 }
 
 void ThreadManager::NotifyShutdown() {

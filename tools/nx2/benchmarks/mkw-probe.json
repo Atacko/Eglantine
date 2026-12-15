@@ -1,0 +1,125 @@
+{
+ "baseline": "emulated",
+ "repeats": 1,
+ "variants": {
+  "emulated": {
+   "gpu": "emulated",
+   "ini": {
+    "Renderer": {
+     "gpu_accuracy": 0
+    }
+   }
+  }
+ },
+ "cases": [
+  {
+   "id": "mkw-probe",
+   "title": "Mario Kart World",
+   "program_id": "0400C3F00006E000",
+   "game": "MKW/MKW1.8.0.nup",
+   "expected_scene": "probe",
+   "max_seconds": 300,
+   "boot": [
+    {
+     "wait_menu": "to start",
+     "timeout_s": 180
+    },
+    {
+     "wait_menu": "Single Player",
+     "timeout_s": 120,
+     "steps": [
+      {
+       "frames": 24,
+       "buttons": [
+        "L",
+        "R"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Single Player"
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_menu_optional": "Use the camera",
+     "timeout_s": 8,
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "A"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 3
+    },
+    {
+     "wait_menu": "Time Trials",
+     "timeout_s": 30
+    },
+    {
+     "wait_s": 2
+    },
+    {
+     "menu_select": "Grand Prix"
+    },
+    {
+     "wait_s": 1
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "Up"
+       ]
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "Up"
+       ]
+      }
+     ]
+    },
+    {
+     "steps": [
+      {
+       "frames": 18,
+       "buttons": [
+        "Up"
+       ]
+      }
+     ]
+    },
+    {
+     "wait_s": 2
+    }
+   ],
+   "measure": [
+    {
+     "frames": 30
+    }
+   ]
+  }
+ ]
+}

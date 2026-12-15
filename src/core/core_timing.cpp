@@ -70,6 +70,7 @@ CoreTiming::~CoreTiming() {
 
 void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
     Reset();
+    stop_requested.store(false, std::memory_order_release);
     on_thread_init = std::move(on_thread_init_);
     event_fifo_id = 0;
     cpu_ticks = 0;
@@ -110,6 +111,13 @@ void CoreTiming::ClearPendingEvents() {
     std::scoped_lock lock{advance_lock, basic_lock};
     event_queue.clear();
     event.Set();
+}
+
+void CoreTiming::RequestStop() {
+    stop_requested.store(true, std::memory_order_release);
+    // Wake both waits: the timing loop checks the flag after either of them.
+    event.Set();
+    pause_event.Set();
 }
 
 void CoreTiming::Pause(bool is_paused) {
@@ -247,6 +255,12 @@ u64 CoreTiming::GetGPUTicks() const {
 }
 
 std::optional<s64> CoreTiming::Advance() {
+    // A forced shutdown sets this before the frontend waits for the worker. Bail out before
+    // dispatching further events so a long event callback cannot keep the core alive.
+    if (IsStopRequested()) {
+        return std::nullopt;
+    }
+
     std::scoped_lock lock{advance_lock, basic_lock};
     global_timer = GetGlobalTimeNs().count();
 
@@ -286,8 +300,9 @@ std::optional<s64> CoreTiming::Advance() {
                 // If this event was scheduled into a pause, its time now is going to be way
                 // behind. Re-set this event to continue from the end of the pause.
                 auto next_time{evt.time + next_schedule_time};
-                if (evt.time < pause_end_time) {
-                    next_time = pause_end_time + next_schedule_time;
+                const s64 resumed = pause_end_time.load(std::memory_order_relaxed);
+                if (evt.time < resumed) {
+                    next_time = resumed + next_schedule_time;
                 }
 
                 event_queue.update(evt.handle, Event{next_time, event_fifo_id++, evt.type,
