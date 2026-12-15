@@ -55,21 +55,20 @@ public:
     explicit NvnWaitQueue(Kernel::KernelCore& kernel) : KThreadQueue(kernel) {}
 };
 
+bool DiagnosticEnabled(const char* name) {
+    const char* value = std::getenv(name);
+    return value != nullptr && *value != '\0' && std::strcmp(value, "0") != 0;
+}
+
 /// EDEN_NX2_NVN_GPU_PROFILE is set (read once): the heartbeat also reports where the guest blocked.
 bool GpuProfileOn() {
-    static const bool on = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_GPU_PROFILE");
-        return value != nullptr && *value != '\0' && std::strcmp(value, "0") != 0;
-    }();
+    static const bool on = DiagnosticEnabled("EDEN_NX2_NVN_GPU_PROFILE");
     return on;
 }
 
 /// EDEN_NX2_NVN_TIMELINE is set (read once), like the replay's Debug::Timeline().
 bool TimelineOn() {
-    static const bool on = [] {
-        const char* value = std::getenv("EDEN_NX2_NVN_TIMELINE");
-        return value != nullptr && *value != '\0' && std::strcmp(value, "0") != 0;
-    }();
+    static const bool on = DiagnosticEnabled("EDEN_NX2_NVN_TIMELINE");
     return on;
 }
 
@@ -512,6 +511,10 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
     // EDEN_NX2_NVN_MEMORY_LOG=0 turns the `[nvn] memory:` line off.
     const char* const memory_log_value = std::getenv("EDEN_NX2_NVN_MEMORY_LOG");
     const bool memory_log = memory_log_value == nullptr || std::strcmp(memory_log_value, "0") != 0;
+    // The ownership census walks every list here and every texture on the replay
+    // thread. Reserve it for explicit diagnostics, keeping the regular heap totals.
+    const bool report_holders = DiagnosticEnabled("EDEN_NX2_NVN_MEMORY_LOG") ||
+                                DiagnosticEnabled("EDEN_NX2_NVN_STORAGE_CENSUS");
     // What the previous status line saw: per heartbeat (per boot), never carried into the next one.
     std::map<std::string, std::pair<u64, u64>> last_waits;
     std::map<std::string, u64> last_calls;
@@ -597,20 +600,22 @@ void Runtime::HeartbeatLoop(std::stop_token token) {
             LOG_INFO(Core, "[nvn] {}", gate->DescribeState());
         }
         if (memory_log) {
-            // Where the memory is: the recorder's lists and the textures only they (or a
-            // re-initialised object) keep, then the replay's heaps, spills and holders.
-            const VideoCommon::Nvn::TextureHolderCounts holders = recorder->PublishTextureHolders();
+            std::string detail;
+            if (report_holders) {
+                const auto holders = recorder->PublishTextureHolders();
+                detail = fmt::format("finalized textures alive for synthetic lists {}, guest lists "
+                                     "{}, retiring {}; re-initialised textures alive {} ",
+                                     holders.synthetic_lists, holders.guest_lists, holders.retiring,
+                                     holders.reinitialized);
+            }
             LOG_INFO(Core,
                      "[nvn] memory: synthetic lists {} ({} MiB, cap {}, dropped by cap {} by "
-                     "count {}); finalized textures alive for synthetic lists {}, guest lists "
-                     "{}, retiring {}; re-initialised textures alive {} (reinitialized_objects "
-                     "{}); {}",
+                     "count {}); {}(reinitialized_objects {}); {}",
                      s.synthetic_lists, s.synthetic_list_bytes >> 20,
                      synth_list_cap_mib.load() != 0
                          ? fmt::format("{} MiB", synth_list_cap_mib.load())
                          : std::string{"none"},
-                     s.synthetic_cap_evictions, s.synthetic_evictions, holders.synthetic_lists,
-                     holders.guest_lists, holders.retiring, holders.reinitialized,
+                     s.synthetic_cap_evictions, s.synthetic_evictions, detail,
                      s.reinitialized_objects, gate != nullptr ? gate->DescribeMemory() : "");
         }
         last_presents = presents.load();

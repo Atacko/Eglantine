@@ -711,21 +711,20 @@ hold by who keeps those textures (below).
 
 ### Memory line, texture holders, synthetic lists, strict device-local memory
 
-**`[nvn] memory:`** (every heartbeat, 10 s; `EDEN_NX2_NVN_MEMORY_LOG=0` turns it off). Recorder
-part: the lists at synthetic command memory (count, MiB, the byte cap and how many it and the
-65,536 count cap dropped), the finalized textures that only lists keep (synthetic or guest command
-memory) or that wait for their submissions, the re-initialised textures still alive and
-`reinitialized_objects`. Replay part (`Sink::DescribeMemory`): process private bytes, private
+**`[nvn] memory:`** runs every ten seconds. Set `EDEN_NX2_NVN_MEMORY_LOG=0` to disable it.
+The recorder reports the count and size of synthetic lists, their byte cap, evictions by size
+and count, and `reinitialized_objects`. The replay (`Sink::DescribeMemory`) adds process private bytes, private
 working set and shared commit; every Vulkan heap (device or host) with the driver's budget and the
 process's usage (VK_EXT_memory_budget) and the replay allocator's blocks and allocations in it (the
 host heaps' usage is the Vulkan memory that sits in system RAM); the spills: allocations that asked
 for device-local memory (images, DeviceLocal and Stream buffers) and got a memory type without
 DEVICE_LOCAL, count and MiB per kind (storage images, pool buffers, shadows, mirrors, arenas,
 staging, other; cumulative, `MemoryAllocator::TrackSpills`); the strict mode's counters; the
-texture storages (and their scaled twins) by their strongest holder; the storage cache; the
-imported chunks (kept until the context goes); pipelines and lowered programs (never evicted).
+storage cache, imported chunks, pipelines and lowered programs.
 
-**Texture holders.** The heartbeat asks the recorder (`Recorder::PublishTextureHolders`) for every
+**Texture holders.** Set `EDEN_NX2_NVN_MEMORY_LOG=1` or enable the storage census to include the
+detailed breakdown of texture ownership. This walks the recorder's lists and the replay's textures
+and can stall a frame. The heartbeat asks the recorder (`Recorder::PublishTextureHolders`) for every
 texture the game no longer names and why it lives: *re-initialised* (the game initialized its
 object again without a finalize: nothing will finalize the old one, so it is never destroyed;
 this round only counts them), *synthetic lists* / *guest lists* (finalized, a recorded list
