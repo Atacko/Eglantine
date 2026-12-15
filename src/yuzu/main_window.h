@@ -455,7 +455,9 @@ private slots:
     void SyncIconSizeActions();
     void ToggleShowGameName();
 
-    void LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode);
+    bool LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode,
+                              bool report_errors = true);
+    void StartInHomeMenu();
     void OnCreateHomeMenuDesktopShortcut();
     void OnCreateHomeMenuApplicationMenuShortcut();
     void OnCaptureScreenshot();

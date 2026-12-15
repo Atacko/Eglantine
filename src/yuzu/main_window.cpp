@@ -579,6 +579,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     // to prevent the UI from blowing up.
     UpdateUITheme();
 
+    Core::LaunchParams lp{};
     if (QStringList args = QApplication::arguments(); args.size() >= 2) {
         QList<QByteArray> qba{};
         for (auto const& e : args)
@@ -587,35 +588,51 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         for (auto& e : qba)
             args_cstr.push_back(e.data());
 
-        auto const lp =
-            Core::ParseLaunchParams(*QtCommon::system, args_cstr.size(), args_cstr.data(), nullptr);
+        lp = Core::ParseLaunchParams(*QtCommon::system, args_cstr.size(), args_cstr.data(), nullptr);
+    }
 
-        // Before booting, so the server records the boot.
-        MaybeStartMcpServer(lp.mcp_enable, lp.mcp_port, lp.mcp_allow_writes);
+    // Before booting, so the server records the boot.
+    MaybeStartMcpServer(lp.mcp_enable, lp.mcp_port, lp.mcp_allow_writes);
 
-        // Override fullscreen setting if gamepath or argument is provided
-        if (!lp.filepath.empty() || lp.fullscreen) {
-            ui->action_Fullscreen->setChecked(lp.fullscreen);
-        }
+    // Override fullscreen setting if gamepath or argument is provided
+    if (!lp.filepath.empty() || lp.fullscreen) {
+        ui->action_Fullscreen->setChecked(lp.fullscreen);
+    }
 
-        if (!lp.filepath.empty()) {
-            // Frontend launches must be able to use saved settings without an interactive prompt.
-            BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters(),
-                     StartGameType::Normal, false);
-        } else if (lp.launch_setup) {
-            LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Starter), std::nullopt);
-        } else if (lp.launch_qlaunch) {
-            LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
-        } else if (lp.launch_hlaunch) {
-            std::filesystem::path const sd_dir =
-                Common::FS::GetEdenPathString(Common::FS::EdenPath::SDMCDir);
-            auto const hbl_path = (sd_dir / "atmosphere" / "hbl.nsp").string();
-            BootGame(
-                QString::fromStdString(hbl_path),
-                LibraryAppletParameters(0x010000000000100Dull, Service::AM::AppletId::QLaunch));
-        }
-    } else {
-        MaybeStartMcpServer(false, std::nullopt, false);
+    if (!lp.filepath.empty()) {
+        // Frontend launches must be able to use saved settings without an interactive prompt.
+        BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters(),
+                 StartGameType::Normal, false);
+    } else if (lp.launch_setup) {
+        LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Starter), std::nullopt);
+    } else if (lp.launch_qlaunch) {
+        LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
+    } else if (lp.launch_hlaunch) {
+        std::filesystem::path const sd_dir =
+            Common::FS::GetEdenPathString(Common::FS::EdenPath::SDMCDir);
+        auto const hbl_path = (sd_dir / "atmosphere" / "hbl.nsp").string();
+        BootGame(
+            QString::fromStdString(hbl_path),
+            LibraryAppletParameters(0x010000000000100Dull, Service::AM::AppletId::QLaunch));
+    } else if (UISettings::values.start_in_home_menu.GetValue()) {
+        StartInHomeMenu();
+    }
+}
+
+void MainWindow::StartInHomeMenu() {
+    if (!ContentManager::AreKeysPresent()) {
+        LOG_INFO(Frontend, "Start in Home Menu skipped: decryption keys are not installed");
+        return;
+    }
+    if (FirmwareManager::VerifyFirmware(*QtCommon::system) != FirmwareManager::FirmwareGood) {
+        LOG_INFO(Frontend, "Start in Home Menu skipped: firmware is missing or unreadable");
+        return;
+    }
+    const bool was_fullscreen = ui->action_Fullscreen->isChecked();
+    ui->action_Fullscreen->setChecked(true);
+    if (!LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt, false)) {
+        ui->action_Fullscreen->setChecked(was_fullscreen);
+        LOG_INFO(Frontend, "Start in Home Menu skipped: Home Menu applet unavailable");
     }
 }
 
@@ -5636,19 +5653,25 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
     }));
 }
 
-void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
-                                      std::optional<Service::NFP::CabinetMode> cabinet_mode) {
+bool MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
+                                      std::optional<Service::NFP::CabinetMode> cabinet_mode,
+                                      bool report_errors) {
     auto const program_id = Service::AM::AppletProgramId(raw_program_id);
     auto result = FirmwareManager::VerifyFirmware(*QtCommon::system.get());
     using namespace QtCommon::StringLookup;
     switch (result) {
     case FirmwareManager::ErrorFirmwareMissing:
-        QMessageBox::warning(this, tr("No firmware available"),
-                             Lookup(FwCheckErrorFirmwareMissing));
-        return;
+        if (report_errors) {
+            QMessageBox::warning(this, tr("No firmware available"),
+                                 Lookup(FwCheckErrorFirmwareMissing));
+        }
+        return false;
     case FirmwareManager::ErrorFirmwareCorrupted:
-        QMessageBox::warning(this, tr("Firmware Corrupted"), Lookup(FwCheckErrorFirmwareCorrupted));
-        return;
+        if (report_errors) {
+            QMessageBox::warning(this, tr("Firmware Corrupted"),
+                                 Lookup(FwCheckErrorFirmwareCorrupted));
+        }
+        return false;
     default:
         break;
     }
@@ -5712,14 +5735,20 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
             auto const filename = QString::fromStdString((applet_nca->GetFullPath()));
             UISettings::values.roms_path = QFileInfo(filename).path().toStdString();
             BootGame(filename, LibraryAppletParameters(u64(program_id), applet_id));
+            return true;
         } else {
-            QMessageBox::warning(this, tr("Unknown applet"),
-                                 tr("Applet doesn't map to a known value."));
+            if (report_errors) {
+                QMessageBox::warning(this, tr("Unknown applet"),
+                                     tr("Applet doesn't map to a known value."));
+            }
         }
     } else {
-        QMessageBox::warning(this, tr("Record not found"),
-                             tr("Applet not found. Please reinstall firmware."));
+        if (report_errors) {
+            QMessageBox::warning(this, tr("Record not found"),
+                                 tr("Applet not found. Please reinstall firmware."));
+        }
     }
+    return false;
 }
 
 void MainWindow::OnCreateHomeMenuDesktopShortcut() {

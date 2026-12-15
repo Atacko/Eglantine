@@ -459,6 +459,9 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     // Ui General
     INSERT(UISettings, select_user_on_boot, tr("Prompt for user profile on boot"),
            tr("Useful if multiple people use the same PC."));
+    INSERT(UISettings, start_in_home_menu, tr("Start in Home Menu"),
+           tr("Opens the firmware Home Menu in fullscreen when the emulator starts.\n"
+              "Needs installed firmware and keys; without them the game list opens instead."));
     INSERT(UISettings, pause_when_in_background, tr("Pause when not in focus"),
            tr("Pauses emulation when focusing on other windows."));
     INSERT(UISettings, confirm_before_stopping, tr("Confirm before stopping emulation"),

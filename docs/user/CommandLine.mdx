@@ -46,4 +46,8 @@ Options are:
 `--mcp-allow-writes` lets MCP clients send input and write emulated memory. Only enable it when you trust the connected client.
 :::
 
-The `-qlaunch`, `-hlaunch`, and `-setup` launch switches are Qt frontend shortcuts; they are not options for `eden-cli`.
+The `--qlaunch`, `--hlaunch`, and `--setup` launch switches are Qt frontend shortcuts; they are not options for `eden-cli`. The single-dash forms (`-qlaunch`, `-hlaunch`, `-setup`) are still accepted so shortcuts created by older versions keep working.
+
+:::note
+Shortcuts created before this fix stored `-qlaunch`, which the option parser split into the short options `-q -l -a -u nch`. Recreate the shortcut, or start the Qt app with `-f -- -qlaunch`, which passes the token through unchanged.
+:::

@@ -55,6 +55,11 @@ struct LaunchParams {
     bool launch_setup = false;
 };
 
+/// Maps the legacy single-dash launch shortcut tokens (-qlaunch, -hlaunch, -setup) to their
+/// long option spelling. Returns nullptr for other arguments. getopt reads "-qlaunch" as the
+/// short option cluster -q -l -a -u nch, so ParseLaunchParams rewrites exact tokens first.
+const char* LaunchShortcutLongOption(const char* arg) noexcept;
+
 LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept;
 void ApplyLaunchParams(LaunchParams const& lp) noexcept;
 

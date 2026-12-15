@@ -76,6 +76,7 @@ add_executable(tests
     core/ncz_decompressor.cpp
     core/firmware_manager.cpp
     core/capture_album.cpp
+    core/launch_params.cpp
     core/music_extract.cpp
     core/nup_zstd_read.cpp
     core/nx2_debug_server.cpp
