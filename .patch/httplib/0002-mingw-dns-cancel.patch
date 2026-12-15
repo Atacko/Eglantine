@@ -1,0 +1,47 @@
+From 21db13dbef6d304a6f9c07424af2fa9f2d8168fd Mon Sep 17 00:00:00 2001
+From: PastaLaPate <75879845+PastaLaPate@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 05:48:34 +0100
+Subject: [PATCH] Fix MinGW DNS timeout cancellation
+
+LoadLibraryW was given "ws2_32.lib", the import library name, so the load
+failed and GetProcAddress returned NULL. The result was called unguarded
+from the GetAddrInfoExW timeout path, crashing at address 0x0.
+
+Load Ws2_32.dll with a real wide literal, keep the resolved pointer local,
+and only call it when both the module and the symbol are present.
+---
+ httplib.h | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/httplib.h b/httplib.h
+index 8944752..fba755b 100644
+--- a/httplib.h
++++ b/httplib.h
+@@ -5763,11 +5763,19 @@ inline int getaddrinfo_with_timeout(const char *node, const char *service,
+     if (wait_result == WAIT_TIMEOUT) {
+ #ifdef __MINGW32__
+       typedef INT(WSAAPI * PFN_GETADDRINFOEXCANCEL)(HANDLE * CancelHandle);
+-      auto wsdll = LoadLibraryW((wchar_t *)"ws2_32.lib");
+-      PFN_GETADDRINFOEXCANCEL GetAddrInfoExCancel =
+-          (PFN_GETADDRINFOEXCANCEL)GetProcAddress(wsdll, "GetAddrInfoExCancel");
+-
+-      if (cancel_handle) { GetAddrInfoExCancel(&cancel_handle); }
++      // Ws2_32.dll is the module; "ws2_32.lib" is only the import library name
++      // and LoadLibraryW cannot open it. The symbol is optional: if the lookup
++      // fails, leave the pending request alone instead of calling null.
++      if (cancel_handle) {
++        if (auto *wsdll = ::LoadLibraryW(L"Ws2_32.dll")) {
++          auto getaddrinfoexcancel = reinterpret_cast<PFN_GETADDRINFOEXCANCEL>(
++              ::GetProcAddress(wsdll, "GetAddrInfoExCancel"));
++          if (getaddrinfoexcancel) {
++            getaddrinfoexcancel(&cancel_handle);
++          }
++          ::FreeLibrary(wsdll);
++        }
++      }
+ #else
+       if (cancel_handle) { ::GetAddrInfoExCancel(&cancel_handle); }
+ #endif
+-- 
+2.56.1
+
