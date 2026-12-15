@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <tuple>
 #include <utility>
 
+#include "common/cityhash.h"
 #include "common/logging.h"
 #include "video_core/nx2.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
@@ -164,6 +166,7 @@ u32 SparsePagePool::AllocateLocked(u32 memory_type_bits) {
                 --empty_blocks_;
             }
             used_ += PageBytes;
+            snapshots_[page] = {};
             refs_[page] = 1;
             stale_[page] = 0;
             return page;
@@ -195,10 +198,12 @@ u32 SparsePagePool::AllocateLocked(u32 memory_type_bits) {
         free_.push_back(first + i);
     }
     if (refs_.size() < blocks_.size() * PagesPerBlock) {
+        snapshots_.resize(blocks_.size() * PagesPerBlock);
         refs_.resize(blocks_.size() * PagesPerBlock, 0);
         epoch_.resize(blocks_.size() * PagesPerBlock, 0);
         stale_.resize(blocks_.size() * PagesPerBlock, 0);
     }
+    snapshots_[first] = {};
     refs_[first] = 1;
     stale_[first] = 0;
     used_ += PageBytes;
@@ -315,7 +320,6 @@ std::shared_ptr<SparseBacking> SparseBacking::FromLayout(SparseLayout layout) {
     backing->layout_ = std::move(layout);
     backing->tile_flags_.assign(backing->layout_.TileCount(), 0);
     backing->tail_flags_.assign(backing->layout_.layers, 0);
-    backing->tile_hash_.assign(backing->layout_.TileCount(), 0);
     return backing;
 }
 
@@ -443,8 +447,6 @@ bool SparseBacking::Attach(Context::Impl& impl, const Storage& s, const char*& r
     }
     tile_pages_.assign(static_cast<size_t>(layout_.TileCount()) * host_per_x_ * host_per_y_,
                        SparsePagePool::NoPage);
-    tile_verified_pool_.assign(layout_.TileCount(), 0);
-    tile_verified_gen_.assign(layout_.TileCount(), 0);
     tail_pages_.assign(layout_.layers, {});
     tail_plan_ = PlanSparseTail(s, layout_);
     if (tail_plan_.unsupported) {
@@ -494,10 +496,6 @@ void SparseBacking::Queue(u8& flags, u32 id, bool tail) {
 }
 
 void SparseBacking::SetMapped(u8& flags, u32 id, bool tail, bool mapped) {
-    if (!tail && id < tile_verified_gen_.size()) {
-        tile_verified_pool_[id] = 0;
-        tile_verified_gen_[id] = 0;
-    }
     const bool was = (flags & Mapped) != 0;
     if (mapped) {
         if (!was) {
@@ -537,10 +535,6 @@ void SparseBacking::ContentChanged(u64 begin, u64 end) {
     layout_.ForEachUnit(
         begin, end,
         [&](u32 id) {
-            if (id < tile_verified_gen_.size()) {
-                tile_verified_pool_[id] = 0;
-                tile_verified_gen_[id] = 0;
-            }
             if ((tile_flags_[id] & Mapped) != 0) {
                 tile_flags_[id] |= Dirty;
                 if ((tile_flags_[id] & Bound) != 0) {
@@ -562,10 +556,6 @@ void SparseBacking::MarkAllDirty() {
 }
 
 void SparseBacking::MarkTileDirty(u32 id) {
-    if (id < tile_verified_gen_.size()) {
-        tile_verified_pool_[id] = 0;
-        tile_verified_gen_[id] = 0;
-    }
     if ((tile_flags_[id] & Mapped) != 0) {
         tile_flags_[id] |= Dirty;
         if ((tile_flags_[id] & Bound) != 0) {
@@ -606,28 +596,108 @@ void SparseBacking::HostTilesOfTile(u32 id, std::vector<HostTile>& out) const {
     }
 }
 
-bool SparseBacking::TileSource(Context::Impl& impl, const Storage& s, u32 id,
+Pool* SparseBacking::TileSource(Context::Impl& impl, const Storage& s, u32 id,
                                u64& source) const {
     const auto virtual_it = impl.pools.find(s.pool_serial);
     if (virtual_it == impl.pools.end()) {
-        return false;
+        return nullptr;
     }
-    const auto& runs = virtual_it->second->virtual_runs;
-    const u64 offset = s.pool_offset + layout_.TileOffset(id);
-    auto run = runs.upper_bound(offset);
-    if (run == runs.begin()) {
-        return false;
+    Pool* physical = nullptr;
+    u64 offset = 0;
+    if (!impl.ResolveVirtualRange(*virtual_it->second, s.pool_offset + layout_.TileOffset(id),
+                                  SPARSE_TILE_BYTES, physical, offset) ||
+        !physical || offset > physical->size || SPARSE_TILE_BYTES > physical->size - offset) {
+        return nullptr;
     }
-    --run;
-    if (offset + SPARSE_TILE_BYTES > run->first + run->second.size) {
-        return false; // not one run: no single source to share by
+    source = physical->address + offset;
+    return physical;
+}
+
+void TrackSparseTiles(Context::Impl& impl, std::span<SparseTileSource> sources) {
+    // Arm contiguous mapped pages together. Do not span holes, remaps, or pool
+    // boundaries. Each generation still describes exactly one guest tile.
+    for (auto& source : sources) {
+        source.generation = 0;
+        const Pool* pool = source.physical;
+        if (!pool || (pool->flags & PoolFlag::CpuNoAccess) != 0 || source.offset > pool->size ||
+            SPARSE_TILE_BYTES > pool->size - source.offset) {
+            source = {};
+        }
     }
-    const auto physical_it = impl.pools.find(run->second.physical_serial);
-    if (physical_it == impl.pools.end()) {
-        return false;
+    if (!impl.tex_hash_tracked) {
+        return;
     }
-    source = physical_it->second->address + run->second.physical_offset + (offset - run->first);
-    return true;
+    for (size_t i = 0; i < sources.size();) {
+        const auto& first = sources[i];
+        Pool* const physical = first.physical;
+        if (!physical) {
+            ++i;
+            continue;
+        }
+        size_t end = i + 1;
+        while (end < sources.size() && sources[end].physical == physical &&
+               sources[end].offset == sources[end - 1].offset + SPARSE_TILE_BYTES) {
+            ++end;
+        }
+        if (impl.TakePoolCpuWrites(*physical)) {
+            const u64 last = sources[end - 1].offset + SPARSE_TILE_BYTES - 1;
+            impl.ArmPoolMirrorPages(*physical, first.offset / Pool::MIRROR_PAGE,
+                                    last / Pool::MIRROR_PAGE);
+            for (size_t j = i; j < end; ++j) {
+                sources[j].generation = physical->cpu_write_gen;
+            }
+        }
+        i = end;
+    }
+}
+
+void SparseGuestSnapshot::CaptureOverwrite(Context::Impl& impl, const SparseTileSource& source) {
+    *this = {};
+    if (!source.physical) {
+        return; // Host-service writes explicitly notify GPU-only tiles.
+    }
+    if (source.generation != 0) {
+        pool_serial = source.physical->serial;
+        tracked_offset = source.offset;
+        generation = source.generation;
+        return;
+    }
+    // Only untracked CPU-visible backing needs a hash. Never gather a whole virtual texture.
+    Common::ScratchBuffer<u8> scratch;
+    if (const u8* bytes =
+            impl.GuestBytes(*source.physical, source.offset, SPARSE_TILE_BYTES, scratch)) {
+        hash = Common::CityHash64(reinterpret_cast<const char*>(bytes), SPARSE_TILE_BYTES);
+        has_hash = true;
+    }
+}
+
+bool SparseGuestSnapshot::TrackedWrite(const Pool& pool) const {
+    return pool.serial != pool_serial || pool.raw_write_gen > generation ||
+           (pool.cpu_write_gen != generation &&
+            Context::Impl::PoolWrittenSince(pool, tracked_offset, SPARSE_TILE_BYTES, generation));
+}
+
+void SparseBacking::CaptureOverwrites(Context::Impl& impl, const Storage& s,
+                                      std::span<const u32> tiles) {
+    if (!share_ || tiles.empty()) {
+        return;
+    }
+    // This path skips staging and can cover thousands of tiles. Keep scratch
+    // bounded and use the same page tracking as an ordinary tile upload.
+    std::array<SparseTileSource, 64> batch;
+    while (!tiles.empty()) {
+        auto sources = std::span{batch}.first((std::min)(batch.size(), tiles.size()));
+        for (size_t i = 0; i < sources.size(); ++i) {
+            u64 address = 0;
+            Pool* physical = TileSource(impl, s, tiles[i], address);
+            sources[i] = {physical, physical ? address - physical->address : 0};
+        }
+        TrackSparseTiles(impl, sources);
+        for (size_t i = 0; i < sources.size(); ++i) {
+            GuestSnapshot(tiles[i]).CaptureOverwrite(impl, sources[i]);
+        }
+        tiles = tiles.subspan(sources.size());
+    }
 }
 
 bool SparseBacking::TilePagesCurrent(Context::Impl& impl, const Storage& s, u32 id) {
