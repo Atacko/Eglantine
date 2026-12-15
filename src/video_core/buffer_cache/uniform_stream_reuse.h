@@ -116,21 +116,25 @@ template <class Runtime, class DeviceMemory>
     }
     Reuse& reuse = UniformStreamReuseState<typename Runtime::StreamUniformRef>();
     typename Reuse::Slot& slot = reuse.slots[stage][index];
+    const auto direct_source = [&]() -> const u8* {
+        if constexpr (requires { device_memory.GetSpan(device_addr, size); }) {
+            return device_memory.GetSpan(device_addr, size);
+        }
+        return nullptr;
+    };
     const bool adaptive = AdaptiveUniformStreamEnabled();
     if (adaptive && slot.cooldown != 0) {
         --slot.cooldown;
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-        device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
+        if (const u8* data = direct_source()) {
+            std::memcpy(span.data(), data, size);
+        } else {
+            device_memory.ReadBlockUnsafe(device_addr, span.data(), size);
+        }
         return true;
     }
     u8* const scratch = reuse.scratch.data();
-    const u8* source = nullptr;
-    static constexpr bool direct_compare = true;
-    if constexpr (requires { device_memory.GetSpan(device_addr, size); }) {
-        if (direct_compare) {
-            source = device_memory.GetSpan(device_addr, size);
-        }
-    }
+    const u8* source = direct_source();
     const bool direct = source != nullptr;
     if (!direct) {
         device_memory.ReadBlockUnsafe(device_addr, scratch, size);

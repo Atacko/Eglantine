@@ -1240,6 +1240,7 @@ add_library(core STATIC
     memory/page_tracker.h
     memory/page_tracker_state.cpp
     memory/page_tracker_state.h
+    memory/rasterizer_read_traps.h
     memory/read_traps.h
     perf_stats.cpp
     perf_stats.h

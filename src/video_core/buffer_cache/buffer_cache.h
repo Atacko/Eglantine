@@ -229,9 +229,11 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size, bool keep_page_gpu
     Nx2NoteListHostWrite(device_addr, size);
     const DAddr page_begin = Common::AlignDown(device_addr, DEVICE_PAGESIZE);
     const DAddr page_end = Common::AlignUp(device_addr + size, DEVICE_PAGESIZE);
-    // [device_addr, device_addr + size) lies within [page_begin, page_end): one lookup answers
-    // whether the written range or its surrounding 4 KiB page holds any GPU-modified bytes.
-    if (gpu_modified_ranges.Intersects(page_begin, page_end - page_begin)) [[unlikely]] {
+    // Both paths that add GPU-written ranges mark their pages first. Most constant buffer
+    // writes never share a page with one, so they don't need a range lookup.
+    const bool check_ranges = size > DEVICE_PAGESIZE || !InlineLockFilterEnabled() ||
+                              inline_gpu_write_filter.Any(page_begin, page_end - page_begin);
+    if (check_ranges && gpu_modified_ranges.Intersects(page_begin, page_end - page_begin)) {
         if (IsRegionGpuModified(device_addr, size)) {
             VideoCommon::Nx2Hazard::NoteGpuModifiedWrite(
                 VideoCommon::Nx2Hazard::Site::WriteGpuModified, device_addr, size);
@@ -1467,8 +1469,9 @@ void BufferCache<P>::UpdateVertexBufferSlot(u32 index, const Binding& binding) {
 
 template <class P>
 void BufferCache<P>::MarkVertexBuffersStale(DAddr device_addr, u64 size) {
-    if constexpr (requires { runtime.IsVertexRepacked(u32{}); }) {
-        u32 mask = enabled_vertex_buffers_mask;
+    if constexpr (requires { runtime.VertexRepackBindings(); }) {
+        // A later repack layout change already dirties the affected bindings in PrepareDraw.
+        u32 mask = enabled_vertex_buffers_mask & runtime.VertexRepackBindings();
         while (mask != 0) {
             const u32 index = std::countr_zero(mask);
             mask &= mask - 1;
@@ -1707,7 +1710,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     // EDEN_NX2_HOST_IMPORT: a native 64 KiB bank nothing on the GPU writes is read
     // by the host GPU from the guest's own pages, with no copy and no re-upload. Debug knob 10
     // inverts it while the game runs.
-    if constexpr (requires { runtime.TryBindImportedUniformBuffer(static_cast<const u8*>(nullptr), u32{}); }) {
+    if constexpr (requires { runtime.CanImportHostMemory(); }) {
         // On by default for the NVIDIA proprietary driver on Linux; =1 / =0 force it on / off.
         static const bool import_start = [this] {
             const char* const value = std::getenv("EDEN_NX2_HOST_IMPORT");
@@ -1723,7 +1726,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             gpu_memory->UsesNativeTiling() &&
             (*channel_state->uniform_buffer_sizes)[stage][index] == 0x10000 &&
             VideoCommon::Nx2Knob::Live(import_start, VideoCommon::Nx2Knob::HostImport) &&
-            !Nx2Knob::FreshBuffersOn() && !is_gpu_modified()) {
+            runtime.CanImportHostMemory() && !Nx2Knob::FreshBuffersOn() && !is_gpu_modified()) {
             static std::atomic<u64> imported{0}, copied{0}, no_span{0}, no_import{0};
             const u8* const host_ptr = device_memory.GetSpan(device_addr, size);
             const bool bound = [&] {
@@ -3366,6 +3369,11 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
     if (Nx2Knob::FreshBuffersOn() && !memory_tracker.IsRegionGpuModified(device_addr, size)) {
         memory_tracker.MarkRegionAsCpuModified(device_addr, size);
     }
+    const bool check_clean = Nx2Perf::On(Nx2Perf::Opt::CleanWords);
+    const bool skip_clean = check_clean && !Nx2Perf::Verify();
+    if (!IS_OPENGL && skip_clean && memory_tracker.IsSingleWordUploadClean(device_addr, size)) {
+        return true;
+    }
     const DAddr range_end = device_addr + size;
     static constexpr bool reuse_clean = true;
     const bool can_reuse_clean = reuse_clean && !IS_OPENGL;
@@ -3421,10 +3429,11 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
     };
     // An upload over a clean word of the tracker (word_manager.h) finds and changes nothing:
     // walk only the dirty ones. Verify walks every word and checks the clean words.
-    const bool skip_clean = Nx2Perf::On(Nx2Perf::Opt::CleanWords) && !Nx2Perf::Verify();
-    if (Nx2Perf::On(Nx2Perf::Opt::CleanWords) && Nx2Perf::Verify()) {
+    if (check_clean && Nx2Perf::Verify()) {
         static std::atomic<u32> logged{};
-        if (!memory_tracker.CleanWordsHold(device_addr, size) &&
+        const bool false_hit = memory_tracker.IsSingleWordUploadClean(device_addr, size) &&
+                               !memory_tracker.IsRegionUploadClean(device_addr, size);
+        if ((false_hit || !memory_tracker.CleanWordsHold(device_addr, size)) &&
             logged.fetch_add(1, std::memory_order_relaxed) < 64) {
             LOG_ERROR(HW_GPU, "Nx2Perf draw-binds: clean tracker words wrong near {:#x}+{:#x}",
                       device_addr, size);
