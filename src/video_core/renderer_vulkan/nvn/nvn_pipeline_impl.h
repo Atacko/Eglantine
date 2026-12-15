@@ -612,7 +612,10 @@ struct PipelineCache::Impl {
     std::condition_variable_any portable_cv;
     size_t portable_pending{};
     Discovery::RotatingWriter discovery_primary;
-    Discovery::RotatingWriter discovery_appender{512, 12 * 1024 * 1024, 128};
+    // Once the primary fills, keep recent programs across translator updates.
+    // Limit the rotating file to half the size of the permanent archive.
+    Discovery::RotatingWriter discovery_appender{Discovery::MAX_RECORDS / 2,
+                                                Discovery::MAX_FILE_BYTES / 2};
     Discovery::RetryQueue discovery_retry;
     std::atomic<bool> discovery_recording{};
     std::atomic<u32> live_recipe_compiles{};
