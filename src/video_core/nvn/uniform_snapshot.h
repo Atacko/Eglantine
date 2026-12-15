@@ -115,6 +115,9 @@ struct UniformSnapshotCpuPages {
 struct UniformSnapshotScratch {
     std::vector<UniformBindingRange> ranges;
     std::vector<UniformBindingRange> sort_tmp;
+    // Indices into the current submission only. A slot is a hint and is
+    // validated against both range bounds before merging two bindings.
+    std::array<u32, 4096> recent{};
     std::vector<std::pair<u64, u64>> runs;
 };
 
@@ -139,7 +142,7 @@ public:
 private:
     std::vector<UniformBindingRange>& ranges;
     u64& bindings;
-    std::array<size_t, 512> recent{};
+    decltype(UniformSnapshotScratch::recent)& recent;
 };
 
 /// Two bindings of one pool at most this far apart are copied as one range...
