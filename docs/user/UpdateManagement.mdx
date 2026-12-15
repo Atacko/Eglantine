@@ -63,6 +63,7 @@ Should you want to update the release channel, you can visit your settings:
 :::info[First time configuration]
 When building a branch for the first time, this process might seem like it's stuck or as if it's taking longer than it should.
 That's fine! First-time setup downloads and installs the build prerequisites, including MSVC on Windows or the system compiler and Qt on Linux and macOS.
+On macOS, the builder uses the CMake and Ninja already on your `PATH` when they are installed, and otherwise downloads the macOS builds from the build recipe; it never runs Linux binaries.
 This is a one-time setup and does not have to be repeated.
 :::
 

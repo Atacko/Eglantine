@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -301,6 +302,45 @@ TEST_CASE("ParseRecipe resolves the platform", "[tester]") {
     CHECK_FALSE(linux_recipe->linux_packages.contains(PackageManager::Dnf));
 }
 
+TEST_CASE("Tool artifacts follow the host platform", "[tester]") {
+    CHECK(std::string_view{PlatformName(Platform::Windows)} == "Windows");
+    CHECK(std::string_view{PlatformName(Platform::Linux)} == "Linux");
+    CHECK(std::string_view{PlatformName(Platform::MacOS)} == "macOS");
+    CHECK(std::string_view{ToolArtifactKey(Platform::Windows)} == "windows-x86_64");
+    CHECK(std::string_view{ToolArtifactKey(Platform::Linux)} == "linux-x86_64");
+    CHECK(std::string_view{ToolArtifactKey(Platform::MacOS)} == "macos-arm64");
+}
+
+TEST_CASE("ParseRecipe uses the macOS tool artifacts and configure flags", "[tester]") {
+    const std::string text =
+        R"({"version": 1,
+  "tools": {
+    "cmake": {"version": "4.4.5",
+      "linux-x86_64": {"url": "https://example.com/cmake-linux.tgz", "sha256": ")" +
+        Hash + R"(", "bin": "cmake-l/bin"},
+      "macos-arm64": {"url": "https://example.com/cmake-mac.tgz", "sha256": ")" + Hash +
+        R"(", "bin": "CMake.app/Contents/bin"}},
+    "ninja": {"version": "1.13.2",
+      "linux-x86_64": {"url": "https://example.com/ninja-linux.zip", "sha256": ")" + Hash +
+        R"(", "bin": ""},
+      "macos-arm64": {"url": "https://example.com/ninja-mac.zip", "sha256": ")" + Hash +
+        R"(", "bin": ""}}
+  },
+  "configure": {"common": ["-DCMAKE_BUILD_TYPE=Release"], "linux": ["-DLIN=1"],
+                "macos": ["-DMAC=1"]},
+  "targets": ["yuzu"]})";
+
+    const auto recipe = ParseRecipe(text, Platform::MacOS);
+    REQUIRE(recipe.has_value());
+    REQUIRE(recipe->tools.size() == 2);
+    CHECK(recipe->tools[0].name == "cmake");
+    CHECK(recipe->tools[0].url == "https://example.com/cmake-mac.tgz");
+    CHECK(recipe->tools[0].bin == "CMake.app/Contents/bin");
+    CHECK(recipe->tools[1].name == "ninja");
+    CHECK(recipe->tools[1].url == "https://example.com/ninja-mac.zip");
+    CHECK(recipe->configure == Strings{"-DCMAKE_BUILD_TYPE=Release", "-DMAC=1"});
+}
+
 TEST_CASE("ParseRecipe checks the version and ignores unknown keys", "[tester]") {
     CHECK_FALSE(ParseRecipe(RecipeJson("2"), Platform::Linux).has_value());
     CHECK_FALSE(ParseRecipe(RecipeJson("0"), Platform::Linux).has_value());
@@ -374,14 +414,25 @@ TEST_CASE("ParseRecipe accepts mixed-case hashes and lowercases them", "[tester]
     CHECK(recipe->tools[0].sha256 == Hash);
 }
 
-TEST_CASE("The embedded recipe parses for both platforms", "[tester]") {
+TEST_CASE("The embedded recipe parses for every platform", "[tester]") {
     CHECK_FALSE(EmbeddedRecipe().empty());
-    for (const auto platform : {Platform::Windows, Platform::Linux}) {
+    for (const auto platform : {Platform::Windows, Platform::Linux, Platform::MacOS}) {
         const auto recipe = ParseRecipe(EmbeddedRecipe(), platform);
         REQUIRE(recipe.has_value());
         CHECK_FALSE(recipe->tools.empty());
         CHECK_FALSE(recipe->targets.empty());
     }
+    const auto macos = ParseRecipe(EmbeddedRecipe(), Platform::MacOS);
+    REQUIRE(macos.has_value());
+    const auto has_tool = [&](const char* name, const char* url_part) {
+        return std::ranges::any_of(macos->tools, [&](const ToolDownload& tool) {
+            return tool.name == name && tool.url.find(url_part) != std::string::npos;
+        });
+    };
+    const bool has_mac_cmake = has_tool("cmake", "cmake-4.4.5-macos-universal");
+    const bool has_mac_ninja = has_tool("ninja", "ninja-mac.zip");
+    CHECK(has_mac_cmake);
+    CHECK(has_mac_ninja);
 }
 
 TEST_CASE("LoadRecipe prefers the checkout and falls back to the embedded recipe", "[tester]") {

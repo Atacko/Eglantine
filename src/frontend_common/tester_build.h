@@ -109,9 +109,15 @@ bool MoveRoot(const Layout& from, const Layout& to, State& state, std::error_cod
 // Whether `exe` lies under root/installs. Compared lexically, ignoring case on Windows.
 bool IsTesterInstall(const std::filesystem::path& exe, const std::filesystem::path& root);
 
-enum class Platform { Windows, Linux };
+enum class Platform { Windows, Linux, MacOS };
 
 Platform CurrentPlatform();
+
+// "Windows", "Linux" or "macOS", for logs.
+const char* PlatformName(Platform platform);
+// The recipe key of this platform's tool artifacts: "windows-x86_64", "linux-x86_64" or
+// "macos-arm64".
+const char* ToolArtifactKey(Platform platform);
 
 struct ToolDownload {
     std::string name, version, url, sha256, bin;

@@ -443,12 +443,52 @@ bool IsTesterInstall(const fs::path& exe, const fs::path& root) {
 }
 
 Platform CurrentPlatform() {
-#ifdef _WIN32
+#if defined(_WIN32)
     return Platform::Windows;
+#elif defined(__APPLE__)
+    return Platform::MacOS;
 #else
     return Platform::Linux;
 #endif
 }
+
+const char* PlatformName(Platform platform) {
+    switch (platform) {
+    case Platform::Windows:
+        return "Windows";
+    case Platform::Linux:
+        return "Linux";
+    case Platform::MacOS:
+        return "macOS";
+    }
+    return "unknown";
+}
+
+const char* ToolArtifactKey(Platform platform) {
+    switch (platform) {
+    case Platform::Windows:
+        return "windows-x86_64";
+    case Platform::Linux:
+        return "linux-x86_64";
+    case Platform::MacOS:
+        return "macos-arm64";
+    }
+    return "linux-x86_64";
+}
+
+namespace {
+const char* ConfigureKey(Platform platform) {
+    switch (platform) {
+    case Platform::Windows:
+        return "windows";
+    case Platform::Linux:
+        return "linux";
+    case Platform::MacOS:
+        return "macos";
+    }
+    return "linux";
+}
+} // namespace
 
 namespace {
 
@@ -536,7 +576,7 @@ bool ParseTools(const json& tools, Platform platform, std::vector<ToolDownload>&
     if (!tools.is_object()) {
         return false;
     }
-    const char* key = platform == Platform::Windows ? "windows-x86_64" : "linux-x86_64";
+    const char* key = ToolArtifactKey(platform);
     for (const auto& [name, tool] : tools.items()) {
         if (!IsName(name, false) || !tool.is_object()) {
             return false;
@@ -662,8 +702,7 @@ std::optional<Recipe> ParseRecipe(std::string_view text, Platform platform) {
     if (const auto configure = root.find("configure"); configure != root.end()) {
         if (!configure->is_object() ||
             !ReadList(*configure, "common", IsConfigureFlag, recipe.configure) ||
-            !ReadList(*configure, platform == Platform::Windows ? "windows" : "linux",
-                      IsConfigureFlag, recipe.configure)) {
+            !ReadList(*configure, ConfigureKey(platform), IsConfigureFlag, recipe.configure)) {
             return std::nullopt;
         }
     }

@@ -410,25 +410,44 @@ bool TesterBuildRunner::Prepare() {
 }
 
 bool TesterBuildRunner::EnsureTools() {
+    const auto path = PathEnv(m_base_env);
+    // macOS ships neither CMake nor Ninja. Prefer the user's tools when present, and only download
+    // the recipe's Darwin builds when they are not.
+    if (m_platform == TesterBuild::Platform::MacOS) {
+        m_tools.cmake = TesterBuild::FindProgram("cmake", path);
+        m_tools.ninja = TesterBuild::FindProgram("ninja", path);
+    }
     for (const auto& tool : m_recipe.tools) {
+        if (m_platform == TesterBuild::Platform::MacOS &&
+            ((tool.name == "cmake" && !m_tools.cmake.empty()) ||
+             (tool.name == "ninja" && !m_tools.ninja.empty()))) {
+            continue;
+        }
         if (!EnsureTool(tool)) {
             return false;
         }
     }
     if (m_tools.cmake.empty()) {
-        m_tools.cmake = TesterBuild::FindProgram("cmake", PathEnv(m_base_env));
+        m_tools.cmake = TesterBuild::FindProgram("cmake", path);
     }
     if (m_tools.ninja.empty()) {
-        m_tools.ninja = TesterBuild::FindProgram("ninja", PathEnv(m_base_env));
+        m_tools.ninja = TesterBuild::FindProgram("ninja", path);
     }
     if (m_tools.cmake.empty() || m_tools.ninja.empty()) {
         return Fail(tr("The recipe does not provide CMake and Ninja."));
     }
+    Log(tr("Platform %1 (%2): cmake %3, ninja %4")
+            .arg(Q(TesterBuild::PlatformName(m_platform)),
+                 Q(TesterBuild::ToolArtifactKey(m_platform)), ToQ(m_tools.cmake),
+                 ToQ(m_tools.ninja)));
     return true;
 }
 
 bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
-    const auto dir = m_layout.tools / (tool.name + "-" + tool.version);
+    // The platform is part of the folder so a tool downloaded for another platform (an ELF from
+    // the old macOS fallback, for example) is never reused.
+    const auto dir = m_layout.tools / (tool.name + "-" + tool.version + "-" +
+                                       TesterBuild::ToolArtifactKey(m_platform));
     const auto bin = dir / TesterBuild::PathFromUtf8(tool.bin);
     const auto exe_name = m_platform == TesterBuild::Platform::Windows ? tool.name + ".exe"
                                                                          : tool.name;
@@ -766,8 +785,25 @@ bool TesterBuildRunner::Consent(const QStringList& items, const QString& text,
 }
 
 bool TesterBuildRunner::Install(const Missing& missing, bool& manual) {
-    return m_platform == TesterBuild::Platform::Windows ? InstallWindows(missing)
-                                                        : InstallLinux(missing, manual);
+    if (m_platform == TesterBuild::Platform::Windows) {
+        return InstallWindows(missing);
+    }
+    if (m_platform == TesterBuild::Platform::MacOS) {
+        // macOS has no package manager this build can drive; the Xcode command line tools and
+        // Homebrew are the user's choice.
+        manual = true;
+        QStringList items;
+        for (const auto& name : missing.provides) {
+            items << Q(name);
+        }
+        Consent(items,
+                tr("These tools are needed to build Eglantine and were not found. Install the "
+                   "Xcode command line tools and, for CMake, Ninja or glslang, Homebrew, then "
+                   "press Check again."),
+                {}, {});
+        return Fail(tr("Missing tools: %1").arg(items.join(QStringLiteral(", "))));
+    }
+    return InstallLinux(missing, manual);
 }
 
 bool TesterBuildRunner::InstallWindows(const Missing& missing) {

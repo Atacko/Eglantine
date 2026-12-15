@@ -12,6 +12,11 @@
         "url": "https://github.com/Kitware/CMake/releases/download/v4.4.5/cmake-4.4.5-linux-x86_64.tar.gz",
         "sha256": "ed85135c5a5135b45e50423cb406dea04ca3338da0b8ef3c9ede963559680be0",
         "bin": "cmake-4.4.5-linux-x86_64/bin"
+      },
+      "macos-arm64": {
+        "url": "https://github.com/Kitware/CMake/releases/download/v4.4.5/cmake-4.4.5-macos-universal.tar.gz",
+        "sha256": "679e77a96b9ef9484cc6c1445255fc4f84206b48a65420efbedf16bdab55fbff",
+        "bin": "cmake-4.4.5-macos-universal/CMake.app/Contents/bin"
       }
     },
     "ninja": {
@@ -24,6 +29,11 @@
       "linux-x86_64": {
         "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",
         "sha256": "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6",
+        "bin": "."
+      },
+      "macos-arm64": {
+        "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip",
+        "sha256": "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b",
         "bin": "."
       }
     },
