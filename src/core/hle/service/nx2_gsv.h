@@ -2369,6 +2369,17 @@ private:
         if (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
             // The game is blocked on the GPU, so it isn't writing what queued lists read.
             VideoCommon::Nx2GpuLatency::NoteGuestWait();
+            // In Mario Kart World the suspended channel needs the CPU to return from present.
+            // Waiting out the grace period here stalls every uncapped race frame. The caller
+            // still waits for the previous frame before releasing this one.
+            if (unless_gpu_waits && system.GPU().HasSuspendedChannels() &&
+                !Settings::IsGPULevelHigh() && Settings::IsGPUFenceBehaviorDefault()) {
+                const auto* const process = system.ApplicationProcess();
+                if (process != nullptr && process->IsMkwDynamicFpsPatchApplied() &&
+                    !Core::NvnHle::HleRunning()) {
+                    return false;
+                }
+            }
             // Title 1's channels resume and suspend again while they wait on this thread, so any
             // suspension counts, not only an unbroken one.
             bool gpu_waited = false;

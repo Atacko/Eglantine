@@ -21,6 +21,7 @@
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/kernel/svc.h"
 #include "core/hle/nvn/bridge.h"
+#include "core/hle/nvn/hle_running.h"
 
 namespace Kernel {
 
@@ -247,7 +248,7 @@ void PhysicalCore::LogBacktrace(KernelCore& kernel) {
 void PhysicalCore::Idle(KernelCore& kernel) {
     // Guest job systems hand work between cores many times per frame; blocking at once adds the
     // host's thread wake-up latency to every handoff. EDEN_NX2_IDLE_SPIN_US=<n>: poll for that
-    // many microseconds before blocking. Switch 2 titles poll 100 us by default outside Android
+    // many microseconds before blocking. Most Switch 2 titles poll 100 us outside Android
     // (title 1's frames: 42 ms without, 35 ms with 50 us, 34 ms with 100 us, 36 ms with 300 us).
     static const long long spin_setting = [] {
         const char* text = std::getenv("EDEN_NX2_IDLE_SPIN_US");
@@ -259,7 +260,11 @@ void PhysicalCore::Idle(KernelCore& kernel) {
         spin_us = 0;
 #else
         const KProcess* process = kernel.ApplicationProcess();
-        spin_us = process != nullptr && process->IsSwitch2() ? 100 : 0;
+        spin_us = 0;
+        if (process != nullptr && process->IsSwitch2()) {
+            // At high refresh, six spinning guest cores compete with the two GPU threads.
+            spin_us = process->IsMkwDynamicFpsPatchApplied() && !Core::NvnHle::HleRunning() ? 20 : 100;
+        }
 #endif
     }
     const auto spin = std::chrono::microseconds{spin_us};
