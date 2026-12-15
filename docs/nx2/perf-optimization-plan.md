@@ -159,6 +159,66 @@ and the emulated GPU path. The sampled median frame time dropped from 50.6 ms
 to 26.1 ms. The Mario Kart World preset recommends Mailbox; surfaces without
 Mailbox support use FIFO.
 
+### Mario Bros. Circuit at high refresh rates
+
+The 1.9.0 tests used a Ryzen 7 9800X3D and RTX 4070 SUPER on Linux. On the
+emulated Vulkan GPU, handheld mode at 1× produced 1920 × 1080 main passes.
+The separate render target selector belongs to VTX-HLE. Use Low GPU accuracy,
+Default fences, automatic frame queueing, Immediate VSync, Auto pacing and
+no frame generation. These runs used the split GPU thread, warm shader caches,
+the experimental dynamic FPS setting and the optional 1.9.0 High Refresh
+add-on. Keep the 30 FPS mode off.
+
+For throughput, set the standard speed limit to 400% and count guest presents
+over the first ten seconds of acceleration. Start at GO in Mushroom Cup,
+50cc Grand Prix. In Time Trial, let the stationary grid settle before starting.
+Compare the same route, save, inputs and compiler settings. The Clang 23 builds
+used native tuning, ThinLTO and the same profile for both revisions. GCC 16
+used Release without LTO. The baseline was `c2856fd730`.
+
+| Scene and compiler | Baseline FPS | Optimized FPS |
+| --- | ---: | ---: |
+| Grand Prix, GCC | 89.3, 84.1 | 113.3, 110.8 |
+| Grand Prix, Clang PGO | 96.3, 93.8 | 134.6, 134.6 |
+| Time Trial, GCC | 118.6 | 157.8 |
+| Time Trial, Clang PGO | 125.3, 123.2 | 184.8, 181.2 |
+
+At 275% the solo run averaged 165 real presents/s. The race timer advanced
+13.71 s over 13.64 s of driving. Check that timer whenever changing patches.
+The built-in dynamic FPS setting alone can speed up gameplay. An extended
+Grand Prix drive with Smart Steering averaged 136.4 presents/s over 92.57 s.
+
+At 165 FPS the budget is 6.06 ms. Two additional traces over the first eight
+seconds of the crowded start measured 5.75 and 5.87 ms per present in GPUBack
+replay, plus 0.67 ms each waiting on the Vulkan timeline outside replay.
+The reciprocal of these combined costs gives 156 and 153 FPS if every other
+gap disappears. These bounds depend on this scene and those costs staying
+fixed. Further gains require reducing or overlapping that work. The first
+second alone spent 6.29 and 6.39 ms in replay.
+
+For follow-up runs, check mapped buffer uploads against concurrent guest writes.
+Both builds reported overlaps, with more flagged in the optimized run.
+Split register comparisons matched in 35,521 baseline and 43,073 optimized
+checks. Those comparisons do not verify buffer contents.
+
+The Mushroom Cup intro spans 23.70 s of video timestamps. With both timing
+patches at 275%, the decoder completed it in 7.22 s before the movie pacing
+fix and 23.61 s afterward. The same movie took 10.37 s at 100% with neither
+patch before the fix. Compare the first and end-of-stream `nx2:vdecsvc` log
+timestamps for the 2560 × 1440 stream. The movie dimensions are independent
+of the gameplay render resolution.
+
+For the remaining input issue, press Plus during a race, navigate with the
+D-pad, open settings with X, go back with B and resume with A. Check each
+transition separately. With both patches the 60 FPS run accepted all 44
+presses. At the 165 FPS setting after the movie fix, all six directional
+presses worked, but only four of seven Plus presses opened pause, two of
+seven B presses returned from settings and four of six A presses resumed.
+The built-in patch alone accepted all 42 presses in a separate high-refresh
+run, with accelerated gameplay. Check shutdown separately after stopping
+and starting the game twice in Qt. One such run reached the forced thread
+termination timeout on the second stop.
+
 ## Tier 3: NVN hot paths (mostly MKW)
 
 - [ ] **Raw-global draws re-check whole mirror pools on every draw.**
