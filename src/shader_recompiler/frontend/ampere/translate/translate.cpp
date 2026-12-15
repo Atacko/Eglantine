@@ -157,6 +157,9 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         case 0x81a:
             visitor.SGXT(insn);
             break;
+        case 0x21b:
+            visitor.BMSK(insn);
+            break;
         case 0x816: case 0x896:
             visitor.PRMT(insn);
             break;

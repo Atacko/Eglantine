@@ -49,6 +49,7 @@ public:
     void LOP3(const Instruction& insn);
     void SHF(const Instruction& insn);
     void SGXT(const Instruction& insn);
+    void BMSK(const Instruction& insn);
     void PRMT(const Instruction& insn);
     void FLO(const Instruction& insn);
     void POPC(const Instruction& insn);

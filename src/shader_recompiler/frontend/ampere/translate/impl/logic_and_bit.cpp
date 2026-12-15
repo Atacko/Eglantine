@@ -133,6 +133,18 @@ void TranslatorVisitor::SGXT(const Instruction& insn) {
     }
 }
 
+void TranslatorVisitor::BMSK(const Instruction& insn) {
+    // Clamp mode: a width of 32 or more sets every bit from the start, a start of 32 or more
+    // gives zero, and bits shifted past bit 31 are dropped.
+    const IR::U32 start = R(insn.Bits(24, 8));
+    const IR::U32 width = R(insn.Bits(32, 8));
+    const IR::U32 low_bits{ir.Select(
+        ir.IGreaterThanEqual(width, ir.Imm32(32U), false), ir.Imm32(0xffffffffU),
+        ir.ISub(ir.ShiftLeftLogical(ir.Imm32(1U), width), ir.Imm32(1U)))};
+    R(insn.Bits(16, 8), IR::U32{ir.Select(ir.IGreaterThanEqual(start, ir.Imm32(32U), false),
+                                          ir.Imm32(0U), ir.ShiftLeftLogical(low_bits, start))});
+}
+
 void TranslatorVisitor::PRMT(const Instruction& insn) {
     const bool is_uniform = insn.Bits(0, 12) == 0x896;
     const u32 dest = insn.Bits(16, 8);

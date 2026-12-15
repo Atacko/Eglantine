@@ -779,6 +779,25 @@ TEST_CASE("Direct Ampere if-converts predicated Tier 1 integer and logic ALU",
     CHECK(CountSyntaxNodes(direct, Shader::IR::AbstractSyntaxNode::Type::Loop) == 0);
 }
 
+TEST_CASE("Direct Ampere translates BMSK in clamp mode", "[ampere_direct][video_core]") {
+    const std::array<Instruction, 3> code{{
+        // BMSK R16, R18, R25 (start, width; Elden Ring's boot compute behind the grace lights)
+        {{0x1210721bU, 0x19U, 0U, Sched}},
+        // STG.E [R6+0x8], R16
+        {{0x06007386U, (8U << 8) | 16U, 0x0010a900U, Sched}},
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    // The width and start clamps, and the two shifts.
+    CHECK(CountOpcode(program, Shader::IR::Opcode::SelectU32) == 2);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::ShiftLeftLogical32) == 2);
+
+    // Modes other than clamp stay rejected.
+    const std::array<Instruction, 2> other_mode{{{{0x1210721bU, 0x19U, 0x800U, Sched}}, EXIT}};
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(other_mode)));
+}
+
 TEST_CASE("Direct Ampere translates Batch B1 FP16, conversions, IPA.SC, and FSWZADD",
           "[ampere_direct][video_core]") {
     const std::array<Instruction, 18> code{{

@@ -379,6 +379,11 @@ void Split(Flow::Block* old_block, Flow::Block* new_block, Maxwell::Location pc)
         return (!(insn.words[2] & ~0x200U) && insn.words[1] <= 32 && dest < 255)
                    ? true
                    : fail("native sign extend mode");
+    case 0x21b:
+        // BMSK Rd, Ra (start), Rb (width), clamp mode only.
+        return (insn.words[2] == 0U && insn.words[1] <= 0xffU && dest < 255)
+                   ? true
+                   : fail("native bit mask mode");
     case 0x816: case 0x896: {
         const bool is_uniform = opcode == 0x896;
         if (is_uniform && (dest > 63 || insn.Bits(24, 8) > 63 || insn.Bits(64, 8) > 63)) {
@@ -2180,7 +2185,7 @@ bool IsDirectTier1Opcode(u32 opcode) noexcept {
     case 0x212: case 0x812: case 0xa12: case 0xc12: case 0x292: case 0x892:
     case 0x219: case 0x419: case 0x819: case 0xa19: case 0xc19:
     case 0x299: case 0x499: case 0x899:
-    case 0x81a:
+    case 0x81a: case 0x21b:
     case 0x816: case 0x896:
     case 0x300: case 0xd00: case 0x2bd:
     case 0x309: case 0xd09: case 0x2bf:
@@ -2291,7 +2296,7 @@ bool CanIfConvertPredicated(const Instruction& insn) noexcept {
     case 0x212: case 0x812: case 0xa12: case 0xc12: case 0x292: case 0x892:
     case 0x219: case 0x419: case 0x819: case 0xa19: case 0xc19:
     case 0x299: case 0x499: case 0x899:
-    case 0x81a:
+    case 0x81a: case 0x21b:
     case 0x816: case 0x896:
     case 0x300: case 0xd00: case 0x2bd:
     case 0x309: case 0xd09: case 0x2bf:
