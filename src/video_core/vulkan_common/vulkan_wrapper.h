@@ -710,6 +710,8 @@ public:
     Image() = default;
 
     /// True for an image created without memory (an unbacked sparse image).
+    [[nodiscard]] bool IsDeviceLocal() const noexcept;
+
     bool IsUnbacked() const noexcept {
         return handle != VK_NULL_HANDLE && allocation == VK_NULL_HANDLE;
     }

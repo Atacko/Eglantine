@@ -800,7 +800,8 @@ bool TextureCache<P>::PublishComputeCollisionImage(u32 index) {
     const auto copies = FullDownloadCopies(info);
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         if (image.unswizzled_size_bytes == static_cast<size_t>(info.pitch) * info.size.height) {
-            const BufferDownload new_buffer_download{image.gpu_addr, image.unswizzled_size_bytes};
+            const BufferDownload new_buffer_download{image.gpu_addr, image.unswizzled_size_bytes,
+                                                     image.cpu_addr};
             const auto slot = slot_buffer_downloads.insert(new_buffer_download);
             const PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
             uncommitted_downloads.emplace_back(new_download);
@@ -1449,11 +1450,13 @@ void TextureCache<P>::UpdateRenderTargets(bool is_clear) {
 }
 
 template <class P>
-typename P::Framebuffer* TextureCache<P>::GetFramebuffer() {
-    if (last_framebuffer_id && last_framebuffer_serial == render_targets_serial) {
+typename P::Framebuffer* TextureCache<P>::GetFramebuffer(u8 color_slots) {
+    if (last_framebuffer_id && last_framebuffer_serial == render_targets_serial &&
+        last_framebuffer_color_slots == color_slots) {
         return &slot_framebuffers[last_framebuffer_id];
     }
-    const FramebufferId framebuffer_id = GetFramebufferId(render_targets);
+    const FramebufferId framebuffer_id = GetFramebufferId(render_targets.WithColorSlots(color_slots));
+    last_framebuffer_color_slots = color_slots;
     last_framebuffer_id = framebuffer_id;
     last_framebuffer_serial = render_targets_serial;
     return &slot_framebuffers[framebuffer_id];
@@ -1939,6 +1942,17 @@ std::optional<VideoCore::RasterizerDownloadArea> TextureCache<P>::GetFlushArea(D
 }
 
 template <class P>
+bool TextureCache<P>::HasPendingBufferDownload(DAddr cpu_addr, size_t size) {
+    for (const auto [id, download] : slot_buffer_downloads) {
+        const DAddr begin = download->device_address;
+        if (begin < cpu_addr + size && cpu_addr < begin + download->size) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <class P>
 void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
     boost::container::small_vector<ImageId, 16> deleted_images;
     ForEachImageInRegion(cpu_addr, size, [&](ImageId id, Image&) { deleted_images.push_back(id); });
@@ -2321,7 +2335,8 @@ bool TextureCache<P>::TemporalUpscale(const Tegra::Engines::Fermi2D::Surface& ds
         if (depth_id) {
             PrepareImage(depth_id, false, false);
             if (slot_images[depth_id].info.num_samples != 1 ||
-                slot_images[depth_id].info.format != PixelFormat::D32_FLOAT) {
+                (slot_images[depth_id].info.format != PixelFormat::D32_FLOAT &&
+                 slot_images[depth_id].info.format != PixelFormat::D32_FLOAT_S8_UINT)) {
                 depth_id = {};
             }
         }
@@ -2379,7 +2394,8 @@ bool TextureCache<P>::TemporalUpscale(const Tegra::Engines::Fermi2D::Surface& ds
             if (const std::optional base = slot_images[depth_id].TryFindBase(depth->Address())) {
                 const SubresourceRange range{.base = *base, .extent = {1, 1}};
                 depth_view = FindOrEmplaceImageView(
-                    depth_id, ImageViewInfo(ImageViewType::e2D, PixelFormat::D32_FLOAT, range));
+                    depth_id,
+                    ImageViewInfo(ImageViewType::e2D, slot_images[depth_id].info.format, range));
             }
         }
         // After the views: creating them may reallocate the framebuffer slots.
@@ -2753,7 +2769,8 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
                                               std::span<const VideoCommon::BufferImageCopy> copies,
                                               GPUVAddr address, size_t size) {
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
-        const BufferDownload new_buffer_download{address, size};
+        const BufferDownload new_buffer_download{
+            address, size, gpu_memory->GpuToCpuAddress(address).value_or(0)};
         auto slot = slot_buffer_downloads.insert(new_buffer_download);
         const PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
         uncommitted_downloads.emplace_back(new_download);

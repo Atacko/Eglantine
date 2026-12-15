@@ -293,6 +293,13 @@ private:
     VkIndexType index_type_{VK_INDEX_TYPE_UINT16};
 };
 
+[[nodiscard]] constexpr bool IsFlipTargetLayout(VkImageLayout layout) {
+    return layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
+           layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ||
+           layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ||
+           layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+}
+
 /// Images that flip between attachment and sampled use, with the layout they are sampled in
 /// (DrawContext::flip_targets, moved to it when a pass begins). Learned from layout breaks, at
 /// most CAPACITY; a full list replaces the entry used longest ago, so it keeps learning the
@@ -305,27 +312,34 @@ public:
         std::weak_ptr<T> target;
         VkImageLayout sampled_layout;
         u64 used; ///< clock at the last Note or Touch
+        std::shared_ptr<const VkImageLayout> hint;
+
+        [[nodiscard]] bool MayNeedFlip() const {
+            return !hint || IsFlipTargetLayout(*hint);
+        }
     };
 
     /// A layout break of `target`, sampled in `layout`. True when a full list replaced an entry.
-    bool Note(const std::shared_ptr<T>& target, VkImageLayout layout) {
+    bool Note(const std::shared_ptr<T>& target, VkImageLayout layout,
+              const std::shared_ptr<const VkImageLayout>& hint = {}) {
         ++clock;
         for (Entry& entry : entries) {
             if (!entry.target.owner_before(target) && !target.owner_before(entry.target)) {
                 entry.sampled_layout = layout;
+                entry.hint = hint;
                 entry.used = clock;
                 return false;
             }
         }
         if (entries.size() < CAPACITY) {
-            entries.push_back({target, layout, clock});
+            entries.push_back({target, layout, clock, hint});
             return false;
         }
         Entry* oldest = &entries.front();
         for (Entry& entry : entries) {
             oldest = entry.used < oldest->used ? &entry : oldest;
         }
-        *oldest = {target, layout, clock};
+        *oldest = {target, layout, clock, hint};
         return true;
     }
     /// Entry `index` was found rendered to when a pass began: still in use.

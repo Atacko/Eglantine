@@ -50,6 +50,7 @@
 #include "updater/tester_build_monitor.h"
 #endif
 
+class QFileSystemWatcher;
 class QtConfig;
 class EmuThread;
 class GameList;
@@ -431,8 +432,10 @@ private slots:
 #endif
     void OnGameListRefresh();
     void InitializeHotkeys();
+    void WatchControlsReloadRequests();
+    void RetryControlsReloadLater();
+    void OnControlsReloadRequested();
     void ToggleFullscreen();
-    bool UsingExclusiveFullscreen();
     void ShowFullscreen();
     void HideFullscreen();
     void ToggleWindowMode();
@@ -548,6 +551,8 @@ private:
     std::set<u64> asked_recommended_settings;
 
     GRenderWindow* render_window = nullptr;
+    QWidget* fullscreen_window = nullptr;
+    std::optional<Qt::WindowFlags> fullscreen_window_flags;
     GameList* game_list = nullptr;
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
@@ -594,6 +599,10 @@ private:
 
     UserDataMigrator user_data_migrator;
     std::unique_ptr<QtConfig> config;
+    QFileSystemWatcher* controls_reload_watcher = nullptr;
+    bool controls_reload_queued = false;
+    // Players that use the running game's own input profile
+    std::vector<std::size_t> game_input_profile_players;
 
     // Whether emulation is currently running in yuzu.
     bool emulation_running = false;

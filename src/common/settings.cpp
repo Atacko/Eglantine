@@ -32,6 +32,27 @@
 
 namespace Settings {
 
+template <>
+void Setting<CpuBackend, true>::LoadString(const std::string& input) {
+    if (input == ToString(CpuBackend::Dynarmic)) {
+        SetValue(CpuBackend::Dynarmic);
+        return;
+    }
+#ifdef HAS_NCE
+    if (input == ToString(CpuBackend::Nce)) {
+        SetValue(CpuBackend::Nce);
+        return;
+    }
+#endif
+#ifdef HAS_SCARLETNX
+    if (input == ToString(CpuBackend::ScarletNx)) {
+        SetValue(CpuBackend::ScarletNx);
+        return;
+    }
+#endif
+    SetValue(GetDefault());
+}
+
 // Clang 14 and earlier have errors when explicitly instantiating these classes
 #ifndef CANNOT_EXPLICITLY_INSTANTIATE
 #define SETTING(TYPE, RANGED) template class Setting<TYPE, RANGED>
@@ -482,7 +503,7 @@ std::optional<Nx2RenderTarget> MatchingNx2RenderTarget(ResolutionSetup setup, bo
     TranslateResolutionInfo(setup, info);
     const u32 scaled = (docked ? 1440u : 1080u) * info.up_scale;
     const u32 denominator = 1u << info.down_shift;
-    for (const auto [height, target] : {
+    for (const auto& [height, target] : {
              std::pair{720u, Nx2RenderTarget::Target720p},
              std::pair{1080u, Nx2RenderTarget::Target1080p},
              std::pair{1440u, Nx2RenderTarget::Target1440p},

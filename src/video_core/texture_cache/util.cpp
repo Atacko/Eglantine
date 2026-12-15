@@ -1704,6 +1704,18 @@ std::optional<SubresourceBase> FindSubresource(const ImageInfo& candidate, const
         candidate.num_samples > 1 && CanShareAttachmentStorage(existing, candidate)) {
         return base;
     }
+    if (True(options & RelaxedOptions::Size) && candidate_addr == image.gpu_addr &&
+        candidate.is_color_target && candidate.native_tiling && candidate.num_samples == 1 &&
+        existing.maxwell_gob_layout && existing.resources.levels > 1 &&
+        candidate.layer_stride == image.mip_level_offsets[1]) {
+        ImageInfo level_zero = existing;
+        level_zero.resources.levels = 1;
+        ImageInfo attachment = candidate;
+        attachment.maxwell_gob_layout = existing.maxwell_gob_layout;
+        if (CanShareAttachmentStorage(attachment, level_zero)) {
+            return base;
+        }
+    }
     if (True(options & RelaxedOptions::Format)) {
         // Format checking is relaxed, but we still have to check for matching bytes per block.
         // This avoids creating a view for blits on UE4 titles where formats with different bytes

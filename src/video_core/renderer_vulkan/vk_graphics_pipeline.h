@@ -142,6 +142,8 @@ public:
     ~GraphicsPipeline();
 
     bool HasDynamicVertexInput() const noexcept { return key.state.dynamic_vertex_input; }
+
+    [[nodiscard]] const Framebuffer* DrawFramebuffer() const;
     const std::array<u64, 6>& ShaderHashes() const noexcept {
         return key.unique_hashes;
     }
@@ -413,6 +415,7 @@ private:
     u32 num_textures{};
     bool fragment_has_color0_output{};
     bool selects_viewport{};
+    u8 color_slots{};
     u32 color_output_mask{};
     bool writes_storage{};
     bool has_render_area_push_constants{};

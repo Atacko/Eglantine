@@ -921,6 +921,19 @@ constexpr u32 DLSS_NETWORK_BAD_CHECKS = 10;
 /// at most 0.2% on Fortune's Weave's title and Kunlun Base; frozen ones: 6-10%), or when any output
 /// sample is NaN or infinite.
 constexpr u32 DLSS_CHECK_MISMATCH_PERCENT = 3;
+
+/// Xenoblade Chronicles 3 evaluates DLSS with Fortune's Weave's constants but other images: RGBA16F
+/// motion vectors (NDC offsets), depth with stencil, and an RGBA8 output of its B10G11R11 frame.
+bool IsXenobladeDlss() {
+    return Settings::GetCurrentProgramID() == Common::GameIds::XenobladeChronicles3ProgramId;
+}
+
+/// Whether a DLSS evaluation may write `output` from `input`.
+bool IsDlssFormatPair(const Texture::TICEntry& input, const Texture::TICEntry& output) {
+    return input.format == output.format ||
+           (IsXenobladeDlss() && input.format == Texture::TextureFormat::B10G11R11 &&
+            output.format == Texture::TextureFormat::A8B8G8R8);
+}
 } // Anonymous namespace
 
 // The game's own DLSS network (its translated programs) is shown once every pass of an
@@ -933,7 +946,8 @@ constexpr u32 DLSS_CHECK_MISMATCH_PERCENT = 3;
 VideoCore::GameDlssReason KeplerCompute::GameDlssBlocker() const {
     using VideoCore::GameDlssReason;
     static const bool forced_replacement = std::getenv("EDEN_NX2_DLSS_REPLACEMENT") != nullptr;
-    if (forced_replacement) {
+    // Xenoblade Chronicles 3 always gets the replacement: its translated network is untested.
+    if (forced_replacement || IsXenobladeDlss()) {
         return GameDlssReason::TurnedOff;
     }
     // NVIDIA DLSS, when turned on and running, comes first.
@@ -1280,7 +1294,7 @@ bool KeplerCompute::IsDlssOutputPass() {
     };
     const auto input = image(0x328), output = image(0x348);
     return input && output && input->Address() == dlss_motion_color && output->Address() != 0 &&
-           input->format == output->format && output->Width() > input->Width();
+           IsDlssFormatPair(*input, *output) && output->Width() > input->Width();
 }
 
 // Logs the images a rejected program's handles (constant bank 0, bytes 0x80-0x11c) point to, so a
@@ -1326,14 +1340,19 @@ bool KeplerCompute::RememberDlssMotionVectors() {
     };
     const auto color = image(0x278), motion = image(0x290);
     if (!color || !motion || color->format != Texture::TextureFormat::B10G11R11 ||
-        motion->format != Texture::TextureFormat::R16G16 || motion->Address() == 0 ||
+        (motion->format != Texture::TextureFormat::R16G16 &&
+         !(IsXenobladeDlss() && motion->format == Texture::TextureFormat::R16G16B16A16)) ||
+        motion->Address() == 0 ||
         motion->Width() != color->Width() || motion->Height() != color->Height() ||
         !motion->IsBlockLinear())
         return false;
     dlss_motion_vectors = *motion;
     dlss_motion_color = color->Address();
     const auto depth = cbuf.size.Value() >= 0x29c ? image(0x298) : std::nullopt;
-    if (depth && depth->format == Texture::TextureFormat::Z32 && depth->Address() != 0 &&
+    if (depth &&
+        (depth->format == Texture::TextureFormat::Z32 ||
+         (IsXenobladeDlss() && depth->format == Texture::TextureFormat::Z32_X24S8)) &&
+        depth->Address() != 0 &&
         depth->Width() == color->Width() && depth->Height() == color->Height() &&
         depth->IsBlockLinear()) {
         dlss_depth = *depth;
@@ -1449,7 +1468,8 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
     if (!have_pair) {
         input = image(0x328);
         output = image(0x348);
-        fortunes_weave = upscale_pair(input, output);
+        fortunes_weave =
+            upscale_pair(input, output, !input || !output || !IsDlssFormatPair(*input, *output));
         have_pair = fortunes_weave;
     }
     bool has_program_handles = false;
@@ -1704,10 +1724,14 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
             dlss_motion_color != input->Address())
             return false;
         Fermi2D::Surface motion = surface(*dlss_motion_vectors);
-        motion.format = RTFormat::R16G16_FLOAT;
+        motion.format = dlss_motion_vectors->format == Texture::TextureFormat::R16G16
+                            ? RTFormat::R16G16_FLOAT
+                            : RTFormat::R16G16B16A16_FLOAT;
+        // NDC offsets are twice the UV ones.
+        const f32 motion_scale = IsXenobladeDlss() ? 0.5f : 1.0f;
         return rasterizer->AccelerateTemporalUpscale(source, surface(*output), motion,
                                                      dlss_depth ? &*dlss_depth : nullptr,
-                                                     dlss_jitter, {1.0f, 1.0f});
+                                                     dlss_jitter, {motion_scale, motion_scale});
     };
     if (shared_exponent_input) {
         VideoCommon::g_blit_source_format = VideoCore::Surface::PixelFormat::E5B9G9R9_FLOAT;

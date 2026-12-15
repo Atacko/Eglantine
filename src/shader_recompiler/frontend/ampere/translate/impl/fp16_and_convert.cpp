@@ -241,6 +241,23 @@ void TranslatorVisitor::F2F(const Instruction& insn) {
     R(dest, ir.PackFloat2x16(ir.CompositeConstruct(converted, zero)));
 }
 
+void TranslatorVisitor::F2F_64(const Instruction& insn) {
+    if (insn.Bits(75, 2) == 3U) { // F2F.F64.F32 is exact
+        const IR::F32 narrow{ir.FPAbsNeg(F(insn.Bits(32, 8)), insn.Bits(62, 1) != 0U,
+                                         insn.Bits(63, 1) != 0U)};
+        D(insn.Bits(16, 8), IR::F64{ir.FPConvert(64, narrow)});
+        return;
+    }
+    const IR::F64 src{ir.FPAbsNeg(D(insn.Bits(32, 8)), insn.Bits(62, 1) != 0U,
+                                  insn.Bits(63, 1) != 0U)};
+    const IR::FpControl control{
+        .no_contraction = false,
+        .rounding = IR::FpRounding::RN,
+        .fmz_mode = IR::FmzMode::None,
+    };
+    F(insn.Bits(16, 8), IR::F32{ir.FPConvert(32, src, control)});
+}
+
 void TranslatorVisitor::F2FP(const Instruction& insn) {
     const u32 dest = insn.Bits(16, 8);
     const bool merge = insn.Bits(78, 1) != 0U;

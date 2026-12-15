@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <array>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -26,6 +28,11 @@ class Device;
     const VkGraphicsPipelineCreateInfo& ci,
     const VkGraphicsPipelineLibraryCreateInfoEXT& library_info,
     std::span<const VkPipelineShaderStageCreateInfo> stages);
+
+/// Run the missing library part indices (0 through 3) exactly once, borrowing the caller's
+/// create infos only until return. The caller can take over work that has not started yet.
+void CompileLibraryParts(Common::ThreadWorker& workers, std::span<const size_t> missing,
+                         std::function<void(size_t)> compile);
 
 /// Builds graphics pipelines with VK_EXT_graphics_pipeline_library: from four parts compiled
 /// separately ("libraries") instead of one monolithic compile.
@@ -58,7 +65,7 @@ public:
     /// pipeline layout: its address is in the keys of the shader parts, and the cache keeps it
     /// alive with the parts compiled from it. With `part_workers`, parts that are not cached are
     /// compiled side by side on those threads and the calling thread (it returns once all are
-    /// done); the workers must not be busy with other long jobs.
+    /// done). If supplied, `all_cached` reports whether all four parts were already compiled.
     ///
     /// Returns a null pipeline, before compiling anything, when `ci` holds something the parts
     /// cannot express (the caller then compiles the pipeline whole) or, with
@@ -68,7 +75,13 @@ public:
                                     VkPipelineCache pipeline_cache,
                                     const std::shared_ptr<const void>& shaders,
                                     bool cached_parts_only,
-                                    Common::ThreadWorker* part_workers = nullptr);
+                                    Common::ThreadWorker* part_workers = nullptr,
+                                    bool* all_cached = nullptr);
+
+    /// Populate the cache for future links without creating an executable pipeline.
+    [[nodiscard]] bool WarmParts(const VkGraphicsPipelineCreateInfo& ci,
+                                 VkPipelineCache pipeline_cache,
+                                 const std::shared_ptr<const void>& shaders);
 
 private:
     /// Everything the driver reads from the create info of one part, as 32-bit words.
@@ -83,6 +96,13 @@ private:
         size_t operator()(const Key& key) const noexcept;
     };
     struct Library;
+
+    [[nodiscard]] bool PrepareParts(std::array<VkPipeline, 4>& handles,
+                                    const VkGraphicsPipelineCreateInfo& ci,
+                                    VkPipelineCache pipeline_cache,
+                                    const std::shared_ptr<const void>& shaders,
+                                    bool cached_parts_only, Common::ThreadWorker* part_workers,
+                                    bool* all_cached);
 
     /// Returns the part `part_ci` creates, compiling it if it is not cached.
     VkPipeline GetLibrary(Key key, const VkGraphicsPipelineCreateInfo& part_ci,

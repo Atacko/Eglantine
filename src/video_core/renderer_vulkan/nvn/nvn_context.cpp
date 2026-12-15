@@ -27,6 +27,7 @@
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/renderer_base.h"
 #include "video_core/upscaler.h"
+#include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/present/fsr3.h"
@@ -65,7 +66,7 @@ public:
 
     Frame* AcquireFrame() override {
         Frame* frame = present_manager.GetRenderFrame();
-        const auto& layout = window.GetFramebufferLayout();
+        const auto layout = window.GetFramebufferLayout();
         const VkFormat format = present_manager.FrameFormat();
         if (format != render_pass_format) {
             render_pass = CreatePresentRenderPass(device, format);
@@ -305,6 +306,12 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
                 Common::SetCurrentThreadName("NvnBcInit");
                 return std::make_unique<BcGpuEncoder>(device, bc7);
             });
+            if (!bc7 && !smart_bc.refine && astc_gpu_enabled && AstcBcTranscoder::Supported(device)) {
+                astc_bc_future = std::async(std::launch::async, [this] {
+                    Common::SetCurrentThreadName("NvnAstcBcInit");
+                    return std::make_unique<AstcBcTranscoder>(device);
+                });
+            }
             const auto families = device.GetPhysical().GetQueueFamilyProperties();
             const u32 valid_bits = device.GetGraphicsFamily() < families.size()
                                        ? families[device.GetGraphicsFamily()].timestampValidBits
@@ -374,6 +381,7 @@ Context::Impl::Impl(const Device& device_, std::mutex& submit_mutex_,
     draw_resources = std::make_unique<DrawResources>(*this);
     replay_thread = std::thread([this] {
         Common::SetCurrentThreadName("NvnReplay");
+        CommandStream stream{dld};
         ReplayMain();
     });
     if (options.background_backing) {
@@ -402,6 +410,19 @@ AstcGpuDecoder* Context::Impl::AstcDecoder() {
         }
     }
     return astc_decoder.get();
+}
+
+AstcBcTranscoder* Context::Impl::AstcBc() {
+    if (astc_bc_future.valid() &&
+        astc_bc_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            astc_bc = astc_bc_future.get();
+        } catch (const std::exception& exception) {
+            LOG_WARNING(Render_Vulkan, "[nvn] direct ASTC to BC unavailable, using two passes: {}",
+                        exception.what());
+        }
+    }
+    return astc_bc.get();
 }
 
 BcGpuEncoder* Context::Impl::BcEncoder() {
@@ -656,6 +677,9 @@ Context::Impl::~Impl() {
     if (bc_encoder_future.valid()) {
         bc_encoder_future.wait();
     }
+    if (astc_bc_future.valid()) {
+        astc_bc_future.wait();
+    }
     if (present_target) {
         present_target->Drain();
     }
@@ -700,6 +724,8 @@ Context::Impl::~Impl() {
     bindless_layout_dirty.clear();
     draw_resources.reset();
     storage_index.clear();
+    storage_entries.clear();
+    resident_count = 0;
     storage_cache.clear();
     ClearRecycledImages();
     textures.clear();
@@ -874,7 +900,7 @@ void Context::Impl::Dispatch(Command& command) {
             impl.mario_kart_world = c.title_id == Settings::MarioKartWorldProgramId;
             if (impl.mario_kart_world) {
                 LOG_INFO(Render_Vulkan,
-                         "[nvn] Mario Kart World: sparse CPU writes use physical-pool lookup; "
+                         "[nvn] Mario Kart World: "
                          "exact buffer lookup cache and lazy raw mirror invalidation active");
             }
             impl.mkw_coalesce_early_submit =
@@ -990,9 +1016,16 @@ void Context::Impl::RetireCompleted() {
         return;
     }
     const u64 done = completed_seq.load(std::memory_order_acquire);
+    // Destruction commands often arrive by the thousand between two completions.
+    // Entries already checked against this fence cannot be ready yet. A new entry
+    // can have an older fence, so always check the appended suffix.
+    const size_t first = retired_checked_seq == done ? retired_checked_count : 0;
+    if (first == retired.size()) {
+        return;
+    }
     std::vector<Retired> release;
-    size_t kept = 0;
-    for (size_t i = 0; i < retired.size(); ++i) {
+    size_t kept = first;
+    for (size_t i = first; i < retired.size(); ++i) {
         if (retired[i].after_seq <= done) {
             release.push_back(std::move(retired[i]));
         } else {
@@ -1003,6 +1036,8 @@ void Context::Impl::RetireCompleted() {
         }
     }
     retired.resize(kept);
+    retired_checked_seq = done;
+    retired_checked_count = kept;
     for (Retired& entry : release) {
         entry.release();
     }
@@ -1019,6 +1054,8 @@ void Context::Impl::MarkSubmitted(InFlight& flight, VkSemaphore semaphore, u64 v
 }
 
 void Context::Impl::FailFlight(InFlight& flight) {
+    // Recorder construction itself may fail after the first commands are queued.
+    CommandStream::Drain();
     MarkSubmitted(flight, VK_NULL_HANDLE, 0);
 }
 
@@ -1308,6 +1345,8 @@ QueueState& Context::Impl::GetQueue(u32 index) {
 }
 
 VkCommandBuffer Context::Impl::AcquireCommandBuffer() {
+    // The pool is externally synchronized, including immediate submits during replay.
+    CommandStream::Drain();
     {
         std::scoped_lock lock{free_commands_mutex};
         if (!free_command_buffers.empty()) {
@@ -1378,6 +1417,7 @@ vk::Buffer Context::Impl::AcquireDownload(u64 size) {
 }
 
 void Context::Impl::CompleteMain() {
+    VC::FrameReportClock report_clock;
     for (;;) {
         std::shared_ptr<InFlight> flight;
         bool queue_finish_only = false;
@@ -1485,6 +1525,9 @@ void Context::Impl::CompleteMain() {
         if (Debug::Timeline()) {
             Debug::TimelineEvent("gpu_done", flight->seq);
         }
+        // The GPU can no longer write guarded lines. Do not hold guest accesses behind
+        // unrelated counter readback, profiling, screenshots, or resource recycling.
+        flight->line_merges.clear();
 
         // Mirror write-back: GPU-written ranges go back to guest memory before anyone is told the
         // work is done.
@@ -1530,7 +1573,11 @@ void Context::Impl::CompleteMain() {
         if (flight->counters && counters_engine) {
             // Timestamp reports: the GPU ticks become the report's time (+8) before anyone is told
             // the work is done; the counter field was written by the GPU itself.
-            counters_engine->Complete(*flight->counters, guest.load(std::memory_order_acquire));
+            counters_engine->Complete(*flight->counters, guest.load(std::memory_order_acquire),
+                                      report_clock);
+        }
+        if (flight->is_present) {
+            report_clock.EndFrame();
         }
         if (flight->raw_writes) {
             const u64 next_epoch = split_raw_epoch.load(std::memory_order_relaxed) + 1;
@@ -1675,6 +1722,7 @@ void Context::Impl::CompleteMain() {
         }
         flight->download.reset();
         flight->keepalive.clear();
+        flight->touched.clear();
         {
             const u64 current = gpu_completed_seq.load(std::memory_order_relaxed);
             if (flight->seq > current) {
@@ -1777,6 +1825,7 @@ void Context::Present(const VC::PresentRequest& request) {
     }
     auto flight = std::make_shared<InFlight>();
     flight->seq = request.seq;
+    flight->is_present = true;
     impl->Enqueue(CmdPresent{request, flight}, flight);
 }
 

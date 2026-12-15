@@ -59,6 +59,7 @@ struct Nx2SysmixStream {
     bool open{};
     bool engaged{};
     double owed_frames{};
+    u32 output_prefill_ticks{};
     u32 data_mode{};      ///< command 7's mode; 0 leaves the data event alone
     s32 data_threshold{}; ///< free frames (output), filled frames (input) needed for the data event
     Kernel::KEvent* state_event{};
@@ -93,6 +94,19 @@ constexpr std::string_view RawInputDevice = "TrueRawAudioIn";
 /// The sink a stream records from (kind 1) or plays to (kind 0).
 inline AudioCore::Sink::Sink& SinkFor(Core::System& system, const Nx2SysmixStream& stream) {
     return stream.kind ? system.AudioCore().GetInputSink() : system.AudioCore().GetOutputSink();
+}
+
+inline void SetSysmixEngaged(Core::System& system, Nx2SysmixStream& stream, bool engaged) {
+    stream.engaged = engaged;
+    stream.owed_frames = 0;
+    if (!engaged && stream.sink && (!stream.sink->IsPaused() || stream.output_prefill_ticks != 0)) {
+        stream.sink->Stop();
+        stream.sink->ClearQueue();
+        stream.output_prefill_ticks = 0;
+    }
+    if (stream.state_event) {
+        stream.state_event->Signal(system.Kernel());
+    }
 }
 
 struct Nx2SysmixStreams {
@@ -246,11 +260,7 @@ private:
         const auto list = Nx2SysmixStreamList();
         std::scoped_lock lk{list->mutex};
         if (const auto it = list->streams.find(stream_id); it != list->streams.end()) {
-            it->second->engaged = engaged;
-            it->second->owed_frames = 0;
-            if (it->second->state_event) {
-                it->second->state_event->Signal(system.Kernel());
-            }
+            SetSysmixEngaged(system, *it->second, engaged);
         }
     }
 
@@ -392,6 +402,7 @@ private:
                             input ? "input" : "output", sample_type, channels, sample_rate);
             }
             stream->owed_frames = 0;
+            stream->output_prefill_ticks = 0;
             stream->open = true;
             stream->state_event->Signal(system.Kernel());
         }
@@ -532,13 +543,11 @@ public:
 
 private:
     static constexpr std::chrono::nanoseconds DrainInterval{std::chrono::milliseconds{5}};
+    static constexpr u32 OutputPrefillTicks = 4;
     static constexpr u64 ReadIndexOffset = 0x44;
     static constexpr u64 WriteIndexOffset = 0x1004;
 
-    // Takes up to one interval's worth of frames out of each engaged ring (frames owed while a ring
-    // is empty are dropped, as an underrun plays silence), and signals the data event of every open
-    // stream with at least its threshold of free frames, engaged or not: the game fills the ring
-    // before it engages the stream.
+    // Move up to one interval's audio and signal available space even before a stream engages.
     static void Drain(Core::System& system, Nx2SysmixStreams& state, u32 owner) {
         std::scoped_lock lk{state.mutex};
         auto& memory = system.ApplicationMemory();
@@ -553,10 +562,6 @@ private:
                 continue;
             }
             u32 filled = (write + capacity - read) % capacity;
-            if (!stream->engaged && stream->sink && !stream->sink->IsPaused()) {
-                stream->sink->Stop();
-                stream->sink->ClearQueue();
-            }
             if (stream->engaged) {
                 stream->owed_frames +=
                     stream->sample_rate * std::chrono::duration<double>(DrainInterval).count();
@@ -589,8 +594,16 @@ private:
                                  head[3], stream->report_peak);
                         stream->report_peak = 0;
                     }
-                } else if (!stream->sink || stream->sink->GetQueueSize() < 8) {
-                    filled = PlayFromRing(memory, state, *stream, read, filled, owed, capacity);
+                } else if (stream->sink && stream->sink->GetQueueSize() < 8) {
+                    const u32 remaining =
+                        PlayFromRing(memory, state, *stream, read, filled, owed, capacity);
+                    if (stream->output_prefill_ticks < OutputPrefillTicks &&
+                        (remaining != filled || stream->output_prefill_ticks != 0)) {
+                        if (++stream->output_prefill_ticks == OutputPrefillTicks) {
+                            stream->sink->Start();
+                        }
+                    }
+                    filled = remaining;
                 }
             }
             // An output stream wakes the game once it has room to write, an input stream once there
@@ -604,18 +617,17 @@ private:
         }
     }
 
-    // Takes up to one interval's worth of the game's frames out of an output ring and queues them to
-    // the sink. Frames owed while the ring is empty are dropped, as an underrun plays silence.
+    // Queue only frames the game wrote. The sink handles gaps in delivery.
     static u32 PlayFromRing(Core::Memory::Memory& memory, Nx2SysmixStreams& state,
                             Nx2SysmixStream& stream, u32 read, u32 filled, u32 owed,
                             u32 capacity) {
         const u32 taken = (std::min)(filled, owed);
-        if (!stream.sink || !owed) {
+        if (taken == 0) {
             return filled;
         }
         const u32 channels = stream.channels;
         const u32 output_channels = channels == 1 ? 2 : channels;
-        std::vector<s16> samples(u64{owed} * output_channels, 0);
+        std::vector<s16> samples(u64{taken} * output_channels);
         const u32 sample_bytes = stream.sample_type == 5 ? 4 : 2;
         std::vector<u8> input(u64{taken} * channels * sample_bytes);
         const u32 first = (std::min)(taken, capacity - read);
@@ -644,9 +656,8 @@ private:
                 peak = (std::max)(peak, std::abs(static_cast<s32>(sample)));
             }
         }
-        AudioCore::Sink::SinkBuffer buffer{owed, 0, 0, false};
+        AudioCore::Sink::SinkBuffer buffer{taken, 0, 0, false};
         stream.sink->AppendBuffer(buffer, samples);
-        stream.sink->Start();
         // Keep what was played for input streams that loop the virtual output device back.
         for (u32 frame = 0; frame < taken; ++frame) {
             s32 sum{};
@@ -663,11 +674,8 @@ private:
             LOG_INFO(Service_Audio, "sysmix stream {} output active: {} frames, PCM16 peak {}",
                      stream.id, taken, peak);
         }
-        if (taken != 0) {
-            memory.Write32(stream.buffer + ReadIndexOffset, (read + taken) % capacity);
-            filled -= taken;
-        }
-        return filled;
+        memory.Write32(stream.buffer + ReadIndexOffset, (read + taken) % capacity);
+        return filled - taken;
     }
 
     // Fills up to one interval's worth of frames into an input ring, which is what a title reading
@@ -809,11 +817,7 @@ private:
             std::scoped_lock lk{streams->mutex};
             for (const u32 id : ids) {
                 if (const auto it = streams->streams.find(id); it != streams->streams.end()) {
-                    it->second->engaged = engaged;
-                    it->second->owed_frames = 0;
-                    if (it->second->state_event) {
-                        it->second->state_event->Signal(system.Kernel());
-                    }
+                    SetSysmixEngaged(system, *it->second, engaged);
                 }
             }
         }

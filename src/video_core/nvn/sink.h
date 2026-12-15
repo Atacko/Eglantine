@@ -149,12 +149,23 @@ struct UniformSnapshot {
     u64 completed_seq{};
 };
 
+class RecordedWordPool;
+
 struct Submission {
-    u64 seq;   // global, monotonic, shared with PresentRequest
-    u32 queue; // recorder queue index
+    Submission() = default;
+    Submission(Submission&&) noexcept = default;
+    Submission& operator=(Submission&&) noexcept = default;
+    Submission(const Submission&) = default;
+    Submission& operator=(const Submission&) = default;
+    ~Submission();
+
+    u64 seq{};   // global, monotonic, shared with PresentRequest
+    u32 queue{}; // recorder queue index
     /// One entry per submitted command handle; CallList records are expanded inline and deferred
     /// handle arrays are resolved. Every list ends with an End record.
     std::vector<std::vector<u64>> lists;
+    /// Expanded words belong exclusively to this submission until the sink releases it.
+    std::weak_ptr<RecordedWordPool> word_pool;
     /// Serials of the objects the lists reference (textures, view objects, programs, syncs,
     /// events, samplers), deduplicated.
     std::vector<u64> retained_serials;

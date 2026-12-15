@@ -24,15 +24,16 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/container/unordered_map.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/sink.h"
 
@@ -48,6 +49,15 @@ enum class UniformSnapshotMode : u32 {
     CpuOnly = 2,
 };
 
+/// Scratch for one submit. Exact duplicates share the pool and page checks, but every
+/// binding still contributes to the counters when the range has to stay live.
+struct UniformBindingRange {
+    u64 begin;
+    u64 end;
+    u64 pool_begin{};
+    u64 bindings{1};
+};
+
 /// State the submit threads and the replay share: the mode, and the guest pages the GPU has
 /// written (sticky until their pool is finalized). Process-wide; the recorder resets it when it
 /// is created. Thread safe.
@@ -61,8 +71,8 @@ public:
     void NoteGpuWrite(u64 begin, u64 end);
     /// The pool [begin, end) is gone: its history goes with it.
     void Forget(u64 begin, u64 end);
-    /// Removes the ranges (sorted by begin) that touch a page with GPU history; returns how many.
-    u64 ExcludeGpuWritten(std::vector<UniformSnapshot::Range>& ranges) const;
+    /// Filters sorted ranges that touch GPU history. Returns the number of bindings removed.
+    u64 ExcludeGpuWritten(std::vector<UniformBindingRange>& ranges) const;
     [[nodiscard]] size_t Runs() const;
 
 private:
@@ -95,7 +105,7 @@ struct UniformSnapshotPageState {
 /// mutex.
 struct UniformSnapshotCpuPages {
     /// Page index -> written/checked timestamps. A page without an entry is not armed.
-    std::unordered_map<u64, UniformSnapshotPageState> written;
+    Common::unordered_map<u64, UniformSnapshotPageState> written;
     /// Presents so far (QueuePresentTexture).
     u64 presents{};
     u64 last_rearm_presents{};
@@ -103,8 +113,8 @@ struct UniformSnapshotCpuPages {
 
 /// Reusable scratch of the capture (the submit thread's; the recorder keeps one).
 struct UniformSnapshotScratch {
-    std::vector<UniformSnapshot::Range> ranges;
-    std::vector<UniformSnapshot::Range> sort_tmp;
+    std::vector<UniformBindingRange> ranges;
+    std::vector<UniformBindingRange> sort_tmp;
     std::vector<std::pair<u64, u64>> runs;
 };
 
@@ -115,6 +125,21 @@ struct UniformSnapshotTotals {
     u64 gpu_written{}; ///< left live: a page with GPU write history
     u64 ranges{};      ///< ranges copied after the merge
     u64 bytes{};
+};
+
+struct RecordHeader;
+
+/// Gather immutable and resolved uniform records as command lists are expanded.
+/// The scratch and counters belong to the caller and outlive one submission.
+class UniformBindingCollector {
+public:
+    UniformBindingCollector(UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals);
+    void Add(const RecordHeader* header);
+
+private:
+    std::vector<UniformBindingRange>& ranges;
+    u64& bindings;
+    std::array<size_t, 512> recent{};
 };
 
 /// Two bindings of one pool at most this far apart are copied as one range...
@@ -130,6 +155,12 @@ inline constexpr u64 UNIFORM_SNAPSHOT_MAX_BINDING = 64 * 1024;
 void RearmUniformSnapshotPools(UniformSnapshotPools& pools, UniformSnapshotCpuPages& cpu,
                                GuestMemory& memory, std::vector<std::pair<u64, u64>>& runs,
                                u64 stamp_presents);
+
+/// Capture bindings already gathered into scratch by UniformBindingCollector.
+[[nodiscard]] std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
+    UniformSnapshotPools& pools, UniformSnapshotCpuPages& cpu, const UniformSnapshotShared& shared,
+    GuestMemory& memory, u64 completed_seq, UniformSnapshotScratch& scratch,
+    UniformSnapshotTotals& totals);
 
 /// Copies the uniform ranges `lists` bind (BindUniformBuffers records with their deferred arrays
 /// already resolved) that lie in `pools`, whose pages the CPU wrote recently and the GPU never.

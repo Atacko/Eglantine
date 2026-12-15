@@ -979,7 +979,15 @@ void Device::LoadStaticPipelineCache() {
         create(0, nullptr);
         return;
     }
-    create(data.size(), data.empty() ? nullptr : data.data());
+    try {
+        create(data.size(), data.empty() ? nullptr : data.data());
+    } catch (const vk::Exception& e) {
+        LOG_WARNING(Render_Vulkan,
+                    "Driver rejected static pipeline cache {} ({}), deleting and creating empty cache",
+                    Common::FS::PathToUTF8String(filename), e.what());
+        Common::FS::RemoveFile(filename);
+        create(0, nullptr);
+    }
 }
 
 void Device::SaveStaticPipelineCache() const {
@@ -1198,6 +1206,12 @@ bool Device::GetSuitability(bool requires_swapchain) {
 
     FOR_EACH_VK_FEATURE_EXT(FEATURE_EXTENSION);
     FOR_EACH_VK_EXTENSION(EXTENSION);
+
+    if (!requires_swapchain) {
+        // Headless instances do not enable the VK_KHR_surface dependency.
+        RemoveExtension(extensions.swapchain_mutable_format, VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
+        RemoveExtension(extensions.swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    }
 
     // VK_EXT_external_memory_host serves VTX-HLE only (it imports the game's memory pools): the
     // emulated GPU creates exactly the device it always did. With a pre-1.1 instance its
@@ -1528,6 +1542,11 @@ bool Device::GetSuitability(bool requires_swapchain) {
 }
 
 void Device::RemoveUnsuitableExtensions() {
+    // The extension alone does not enable conditional draws or their pipeline stage.
+    extensions.conditional_rendering = features.conditional_rendering.conditionalRendering;
+    RemoveExtensionFeatureIfUnsuitable(extensions.conditional_rendering, features.conditional_rendering,
+                                       VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
+
     // VK_EXT_color_write_enable
     extensions.color_write_enable = features.color_write_enable.colorWriteEnable;
     RemoveExtensionFeatureIfUnsuitable(extensions.color_write_enable, features.color_write_enable,
@@ -1731,6 +1750,12 @@ void Device::RemoveUnsuitableExtensions() {
     features.mesh_shader.multiviewMeshShader = VK_FALSE;
     features.mesh_shader.primitiveFragmentShadingRateMeshShader = VK_FALSE;
     features.mesh_shader.meshShaderQueries = VK_FALSE;
+    LOG_INFO(Render_Vulkan,
+             "VK_EXT_mesh_shader: extension{} taskShader={} meshShader={} -> enabled={}",
+             loaded_extensions.contains(VK_EXT_MESH_SHADER_EXTENSION_NAME) ? "" : " NOT loaded",
+             static_cast<unsigned>(features.mesh_shader.taskShader),
+             static_cast<unsigned>(features.mesh_shader.meshShader),
+             features.mesh_shader.taskShader && features.mesh_shader.meshShader);
     extensions.mesh_shader = features.mesh_shader.taskShader && features.mesh_shader.meshShader;
     // The mesh_shader_mode setting: leave VK_EXT_mesh_shader disabled for the compute fallback a
     // device without it uses. AMD runs task shaders on a compute queue ganged with the graphics
@@ -1817,7 +1842,7 @@ void Device::RemoveUnsuitableExtensions() {
     // in every matrix, as a subgroup operation of compute shaders whose subgroups are the guest's
     // 32-lane warp. The matrices hold 16-bit floats, so the device needs shaderFloat16. Shaders
     // with them use the Vulkan memory model and run with full subgroups.
-    {
+    if (extensions.cooperative_matrix) {
         const bool has_shape = std::ranges::any_of(
             physical.GetCooperativeMatrixPropertiesKHR(),
             [](const VkCooperativeMatrixPropertiesKHR& shape) {
@@ -1830,8 +1855,7 @@ void Device::RemoveUnsuitableExtensions() {
                        shape.scope == VK_SCOPE_SUBGROUP_KHR;
             });
         extensions.cooperative_matrix =
-            extensions.cooperative_matrix && features.cooperative_matrix.cooperativeMatrix &&
-            has_shape &&
+            features.cooperative_matrix.cooperativeMatrix && has_shape &&
             (properties.cooperative_matrix.cooperativeMatrixSupportedStages &
              VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
             (properties.subgroup_properties.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&

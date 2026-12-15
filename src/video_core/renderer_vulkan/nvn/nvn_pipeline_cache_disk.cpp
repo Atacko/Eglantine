@@ -193,9 +193,13 @@ void PipelineCache::Impl::NotePreloadStep() {
 
 template <typename Map, typename Key>
 void PipelineCache::Impl::QueueSavedRecipe(Map& pending, const Key& key,
-                                           std::shared_ptr<PendingKey::SavedRecipe> saved) {
+                                           std::shared_ptr<PendingKey::SavedRecipe> saved, bool portable) {
     std::scoped_lock lock{pipeline_mutex};
     const auto it = pending.find(key);
+    if (portable && it != pending.end()) {
+        // A live lookup took the key while we checked the completed variants.
+        return;
+    }
     const auto group = it == pending.end() ? std::make_shared<PendingKey>() : it->second;
     group->saved_recipes.push_back(saved);
     if (it == pending.end()) {
@@ -203,7 +207,21 @@ void PipelineCache::Impl::QueueSavedRecipe(Map& pending, const Key& key,
     }
     ++group->outstanding;
     try {
-        workers->QueueWork([this, group, saved] { RunSavedRecipe(*saved, group); });
+        workers->QueueWork([this, group, saved, portable] {
+            SCOPE_EXIT {
+                if (portable) {
+                    {
+                        std::scoped_lock lock{pipeline_mutex};
+                        --portable_pending;
+                    }
+                    portable_cv.notify_one();
+                }
+            };
+            RunSavedRecipe(*saved, group);
+        });
+        if (portable) {
+            ++portable_pending;
+        }
     } catch (...) {
         group->saved_recipes.pop_back();
         if (--group->outstanding == 0) {
@@ -215,6 +233,7 @@ void PipelineCache::Impl::QueueSavedRecipe(Map& pending, const Key& key,
 
 bool PipelineCache::Impl::RunSavedRecipe(PendingKey::SavedRecipe& saved,
                                          const std::shared_ptr<PendingKey>& pending) {
+    saved.claimed.test_and_set(std::memory_order_relaxed);
     bool built_here = false;
     std::exception_ptr failure;
     std::call_once(saved.once, [&] {
@@ -240,8 +259,7 @@ bool PipelineCache::Impl::RunSavedRecipe(PendingKey::SavedRecipe& saved,
 
 void PipelineCache::Impl::PreloadGraphics(
     const Disk::GraphicsPipelineRecord& record,
-    const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders,
-    bool persist_derived) {
+    const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders) {
     GraphicsKey key;
     std::array<StageArtifact, GRAPHICS_STAGE_COUNT> artifacts;
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
@@ -251,7 +269,7 @@ void PipelineCache::Impl::PreloadGraphics(
         const auto it = shaders.find(record.shaders[stage]);
         if (it == shaders.end() || it->second.record->stage != stage) {
             NoteRow("disk cache: pipeline record refers to a missing shader record");
-            if (!persist_derived) NotePreloadStep();
+            NotePreloadStep();
             return;
         }
         artifacts[stage] = it->second;
@@ -268,57 +286,81 @@ void PipelineCache::Impl::PreloadGraphics(
                                   artifact.record->queries.end());
         }
     }
-    saved->build = [this, key, artifacts = std::move(artifacts), record, persist_derived](
+    saved->build = [this, key, artifacts = std::move(artifacts)](
                        const std::shared_ptr<PendingKey>& pending) {
         SCOPE_EXIT {
             ReleasePending(pending_graphics, key, pending);
+            NotePreloadStep();
         };
-        std::shared_ptr<GraphicsPipeline> pipeline;
-        if (!stopping.load()) {
-            std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT> stages{};
-            for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
-                if (artifacts[stage].record) {
-                    stages[stage] = &artifacts[stage];
-                }
-            }
-            pipeline = AssembleGraphics(record.state, record.targets, stages);
-        }
-        {
-            std::scoped_lock lock{pipeline_mutex};
-            if (pipeline) {
-                auto& variants = graphics[key];
-                if (pipeline->log) {
-                    pipeline->log->from_disk = true;
-                    pipeline->log->variant = static_cast<u32>(variants.size());
-                }
-                variants.push_back(pipeline);
-            }
-        }
-        if (pipeline) {
-            ++stat_loaded;
-            if (persist_derived) {
-                for (const auto& artifact : artifacts) {
-                    if (artifact.record) PostShader(artifact);
-                }
-                auto native = record;
-                native.push_constant_size = pipeline->push_constant_size;
-                native.viewport_count = pipeline->viewport_count;
-                PostGraphicsRecord(native);
-            }
-        }
-        if (!persist_derived) NotePreloadStep();
+        BuildSavedGraphics(key, artifacts, false);
     };
     QueueSavedRecipe(pending_graphics, key, std::move(saved));
 }
 
+void PipelineCache::Impl::BuildSavedGraphics(
+    const GraphicsKey& key, const std::array<StageArtifact, GRAPHICS_STAGE_COUNT>& artifacts,
+    bool persist_derived) {
+    if (stopping.load()) {
+        return;
+    }
+    std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT> stages{};
+    for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
+        if (artifacts[stage].record) {
+            stages[stage] = &artifacts[stage];
+        }
+    }
+    std::shared_ptr<ShaderSet> set;
+    if (LinkPreload()) {
+        TranslationKey translation_key;
+        translation_key.hashes = key.hashes;
+        translation_key.state = MakeTranslationState(key.state, key.targets, vertex_input_mode,
+                                                     must_emulate_scaled_formats);
+        translation_key.try_switch_hash = key.try_switch_hash;
+        translation_key.Finalize();
+        set = SavedShaderSet(translation_key, artifacts);
+    }
+    auto pipeline = AssembleGraphics(key.state, key.targets, stages, set, Assembly::Preload);
+    if (!pipeline) {
+        return;
+    }
+    if (pipeline->fast_linked) {
+        DeferOptimize(pipeline, set, key.state, key.targets);
+    }
+    {
+        std::scoped_lock lock{pipeline_mutex};
+        auto& variants = graphics[key];
+        if (pipeline->log) {
+            pipeline->log->from_disk = true;
+            pipeline->log->variant = static_cast<u32>(variants.size());
+        }
+        pipeline->arrival = PipelineBase::Arrival::Preloaded;
+        pipeline->observed.store(persist_derived, std::memory_order_relaxed);
+        variants.push_back(pipeline);
+    }
+    ++stat_loaded;
+    if (persist_derived) {
+        Disk::GraphicsPipelineRecord native;
+        for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
+            if (stages[stage]) {
+                PostShader(*stages[stage]);
+                native.shaders[stage] = stages[stage]->record->id;
+            }
+        }
+        native.state = key.state;
+        native.targets = key.targets;
+        native.push_constant_size = pipeline->push_constant_size;
+        native.viewport_count = pipeline->viewport_count;
+        PostGraphicsRecord(native);
+    }
+}
+
 void PipelineCache::Impl::PreloadCompute(
     const Disk::ComputePipelineRecord& record,
-    const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders,
-    bool persist_derived) {
+    const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders) {
     const auto it = shaders.find(record.shader);
     if (it == shaders.end() || it->second.record->stage != STAGE_COMPUTE) {
         NoteRow("disk cache: compute pipeline record refers to a missing shader record");
-        if (!persist_derived) NotePreloadStep();
+        NotePreloadStep();
         return;
     }
     ComputeKey key;
@@ -328,38 +370,50 @@ void PipelineCache::Impl::PreloadCompute(
     key.shared_memory_size = record.shared_memory_size;
     auto saved = std::make_shared<PendingKey::SavedRecipe>();
     saved->queries = it->second.record->queries;
-    saved->build = [this, key, artifact = it->second, record, persist_derived](
+    saved->build = [this, key, artifact = it->second, layout = record.compute_layout](
                        const std::shared_ptr<PendingKey>& pending) {
         SCOPE_EXIT {
             ReleasePending(pending_compute, key, pending);
+            NotePreloadStep();
         };
-        std::shared_ptr<ComputePipeline> pipeline;
-        if (!stopping.load()) {
-            pipeline = AssembleCompute(artifact, record.compute_layout);
-        }
-        {
-            std::scoped_lock lock{pipeline_mutex};
-            if (pipeline) {
-                auto& variants = compute[key];
-                if (pipeline->log) {
-                    pipeline->log->from_disk = true;
-                    pipeline->log->variant = static_cast<u32>(variants.size());
-                }
-                variants.push_back(pipeline);
-            }
-        }
-        if (pipeline) {
-            ++stat_loaded;
-            if (persist_derived) {
-                PostShader(artifact);
-                auto native = record;
-                native.push_constant_size = pipeline->push_constant_size;
-                PostComputeRecord(native);
-            }
-        }
-        if (!persist_derived) NotePreloadStep();
+        BuildSavedCompute(key, artifact, layout, false);
     };
     QueueSavedRecipe(pending_compute, key, std::move(saved));
+}
+
+void PipelineCache::Impl::BuildSavedCompute(const ComputeKey& key, const StageArtifact& artifact,
+                                            const VC::ComputeDriverLayout& layout,
+                                            bool persist_derived) {
+    if (stopping.load()) {
+        return;
+    }
+    auto pipeline = AssembleCompute(artifact, layout);
+    if (!pipeline) {
+        return;
+    }
+    {
+        std::scoped_lock lock{pipeline_mutex};
+        auto& variants = compute[key];
+        if (pipeline->log) {
+            pipeline->log->from_disk = true;
+            pipeline->log->variant = static_cast<u32>(variants.size());
+        }
+        pipeline->arrival = PipelineBase::Arrival::Preloaded;
+        pipeline->observed.store(persist_derived, std::memory_order_relaxed);
+        variants.push_back(pipeline);
+    }
+    ++stat_loaded;
+    if (persist_derived) {
+        PostShader(artifact);
+        Disk::ComputePipelineRecord native;
+        native.shader = artifact.record->id;
+        native.environment_flags = key.environment_flags;
+        native.local_memory_size = key.local_memory_size;
+        native.shared_memory_size = key.shared_memory_size;
+        native.compute_layout = layout;
+        native.push_constant_size = pipeline->push_constant_size;
+        PostComputeRecord(native);
+    }
 }
 
 namespace {
@@ -392,23 +446,17 @@ std::optional<RenderPassKey> ResolvePass(const Device& device, const GuestRender
     return resolve(guest.depth, true, pass.depth) ? std::optional{pass} : std::nullopt;
 }
 
-bool CopyObservation(Discovery::Inputs& inputs, u32 stage, const StageProgram& source,
-                     const StageArtifact& artifact) {
+bool CopyObservation(Discovery::Inputs& inputs, u32 stage, const StageProgram& source) {
     if (source.hash == 0) {
         return true;
     }
     if (!source.control || source.control->size() > Discovery::MAX_CONTROL_BYTES ||
-        !source.code || source.code->size() > Discovery::MAX_CODE_BYTES || !artifact.record ||
-        artifact.record->queries.size() > Discovery::MAX_QUERIES - inputs.queries.size()) {
+        !source.code || source.code->size() > Discovery::MAX_CODE_BYTES) {
         return false;
     }
     inputs.programs[stage] = {source.hash, *source.control, *source.code};
-    inputs.queries.insert(inputs.queries.end(), artifact.record->queries.begin(),
-                          artifact.record->queries.end());
     return true;
 }
-
-struct UncapturedTextureQuery {};
 
 class DiscoveryOracle final : public TextureOracle {
 public:
@@ -441,46 +489,48 @@ private:
 } // namespace
 
 void PipelineCache::Impl::ObserveGraphics(const GraphicsRequest& request,
-                                           const GraphicsFixedState& guest_state,
-                                           const std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT>& stages) try {
+                                         const GraphicsPipeline& pipeline) try {
     const auto pass = ResolvePass(device, *request.guest_targets);
-    if (!pass || *pass != request.targets) {
+    if (!pass || *pass != request.targets || pipeline.queries.size() > Discovery::MAX_QUERIES) {
         return;
     }
     Discovery::Inputs inputs;
-    inputs.state = guest_state;
+    inputs.state = request.state;
     inputs.targets = *request.guest_targets;
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
-        if (request.stages[stage].hash != 0 &&
-            (!stages[stage] || !CopyObservation(inputs, stage, request.stages[stage], *stages[stage]))) {
+        if (!CopyObservation(inputs, stage, request.stages[stage])) {
             return;
         }
     }
+    inputs.queries = pipeline.queries;
     PostDiscovery(std::move(inputs));
-} catch (const std::exception& e) {
+} catch (const std::exception& error) {
     discovery_recording = false;
-    LOG_WARNING(Render_Vulkan, "[nvn] portable discovery observation failed: {}", e.what());
+    LOG_WARNING(Render_Vulkan, "[nvn] portable discovery observation failed: {}", error.what());
 }
 
 void PipelineCache::Impl::ObserveCompute(const ComputeRequest& request,
-                                          const TranslateOutput& translation) try {
+                                        const ComputePipeline& pipeline) try {
     Discovery::Inputs inputs;
     inputs.compute_local_memory_size = request.environment.compute_local_memory_size;
     inputs.compute_shared_memory_size = request.environment.compute_shared_memory_size;
-    if (CopyObservation(inputs, STAGE_COMPUTE, request.program, translation.stages[STAGE_COMPUTE])) {
+    if (pipeline.queries.size() <= Discovery::MAX_QUERIES &&
+        CopyObservation(inputs, STAGE_COMPUTE, request.program)) {
+        inputs.queries = pipeline.queries;
         PostDiscovery(std::move(inputs));
     }
-} catch (const std::exception& e) {
+} catch (const std::exception& error) {
     discovery_recording = false;
-    LOG_WARNING(Render_Vulkan, "[nvn] portable discovery observation failed: {}", e.what());
+    LOG_WARNING(Render_Vulkan, "[nvn] portable discovery observation failed: {}", error.what());
 }
 
 void PipelineCache::Impl::PostDiscovery(Discovery::Inputs inputs) {
-    auto bytes = Discovery::Encode(inputs);
-    if (bytes.empty()) {
-        return;
+    // Bound the owned copies, including queries, before handing serialization and CRCs to
+    // the disk writer. The requesting thread never waits for the writer to catch up.
+    size_t size = sizeof(inputs) + inputs.queries.size() * sizeof(TextureQuery);
+    for (const auto& program : inputs.programs) {
+        size += program.control.size() + program.code.size();
     }
-    const size_t size = bytes.size();
     constexpr size_t MAX_QUEUED_BYTES = 8 * 1024 * 1024;
     if (discovery_queued_bytes.fetch_add(size) + size > MAX_QUEUED_BYTES) {
         discovery_queued_bytes.fetch_sub(size);
@@ -492,9 +542,20 @@ void PipelineCache::Impl::PostDiscovery(Discovery::Inputs inputs) {
         }
         return;
     }
-    writer.Post([this, encoded = std::move(bytes), size] {
+    writer.Post([this, inputs = std::move(inputs), size] {
         discovery_queued_bytes.fetch_sub(size);
         if (!discovery_recording.load()) {
+            return;
+        }
+        std::vector<u8> encoded;
+        try {
+            encoded = Discovery::Encode(inputs);
+        } catch (const std::exception& error) {
+            discovery_recording = false;
+            LOG_WARNING(Render_Vulkan, "[nvn] encoding a portable observation failed: {}", error.what());
+            return;
+        }
+        if (encoded.empty()) {
             return;
         }
         std::scoped_lock file_lock{discovery_file_mutex};
@@ -591,140 +652,138 @@ std::vector<Discovery::Inputs> PipelineCache::Impl::ReadObservedInputs(bool can_
     return {};
 }
 
-void PipelineCache::Impl::PrepareObservedInputs(std::span<const Discovery::Inputs> observations,
-                                               std::stop_token stop) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{8};
-    size_t attempted = 0;
-    const auto needed = [this](const auto& key, const auto& live, const auto& pending,
-                              const TextureOracle& oracle) {
+template <typename Key>
+void PipelineCache::Impl::BuildObserved(const Key& key,
+                                        const Discovery::Inputs& observation) {
+    if (stopping.load() || !DiskEnabled()) {
+        return;
+    }
+    std::array<StageProgram, STAGE_COUNT> programs{};
+    DiscoveryOracle oracle{observation.queries};
+    TranslateInput input;
+    input.speculative = true;
+    input.oracle = &oracle;
+    for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
+        const auto& source = observation.programs[stage];
+        if (source.hash != 0) {
+            programs[stage] = {source.hash, &source.control, &source.code};
+            input.programs[stage] = &programs[stage];
+        }
+    }
+    VC::NvnEnvironmentOptions environment;
+    TranslationState translation;
+    if constexpr (std::is_same_v<Key, ComputeKey>) {
+        environment.compute_local_memory_size = observation.compute_local_memory_size;
+        environment.compute_shared_memory_size = observation.compute_shared_memory_size;
+        input.environment = &environment;
+        input.extra_key = key.environment_flags | (u64{key.local_memory_size} << 8) |
+                          (u64{key.shared_memory_size} << 40);
+    } else {
+        translation = MakeTranslationState(key.state, key.targets, vertex_input_mode,
+                                           must_emulate_scaled_formats);
+        input.translation = &translation;
+    }
+    TranslateOutput translated;
+    try {
+        if (!Translate(input, translated) || !DiskEnabled()) {
+            return;
+        }
+    } catch (const UncapturedTextureQuery&) {
+        // Never invent a texture answer if a new translation needs more information.
+        return;
+    }
+    if constexpr (std::is_same_v<Key, ComputeKey>) {
+        BuildSavedCompute(key, translated.stages[STAGE_COMPUTE], translated.compute_layout, true);
+    } else {
+        BuildSavedGraphics(key, translated.stages, true);
+    }
+}
+
+void PipelineCache::Impl::PrepareObservedInputs(std::span<Discovery::Inputs> observations,
+                                                std::stop_token stop) {
+    // Keep the workers fed without waiting for the slowest pipeline in each batch. A live
+    // request can take over a queued recipe, including its translation, via RunSavedRecipe.
+    const auto burst_end = std::chrono::steady_clock::now() + std::chrono::seconds{8};
+    const auto enqueue = [&](Discovery::Inputs& observation, const auto& key, const auto& live,
+                             auto& pending) {
         using Variants = typename std::remove_reference_t<decltype(live)>::mapped_type;
         Variants variants;
         {
-            std::scoped_lock lock{pipeline_mutex};
-            if (pending.contains(key)) {
-                return false;
+            std::unique_lock lock{pipeline_mutex};
+            const size_t limit = std::chrono::steady_clock::now() < burst_end ? 8 : 2;
+            // A key may have multiple texture variants. Recheck completed variants when
+            // its previous recipe finishes, without waiting for unrelated work.
+            portable_cv.wait(lock, stop, [&] {
+                return portable_pending < limit &&
+                       (portable_pending == 0 || !pending.contains(key));
+            });
+            if (stop.stop_requested() || pending.contains(key)) {
+                return;
             }
             if (const auto it = live.find(key); it != live.end()) {
                 variants = it->second;
             }
         }
+        DiscoveryOracle oracle{observation.queries};
         for (const auto& pipeline : variants) {
             try {
                 if (pipeline->QueriesMatch(oracle)) {
-                    return false;
+                    return;
                 }
             } catch (const UncapturedTextureQuery&) {
             }
         }
-        return true;
+        auto saved = std::make_shared<PendingKey::SavedRecipe>();
+        saved->queries = observation.queries;
+        saved->build = [this, &pending, key, source = std::move(observation)](
+                           const std::shared_ptr<PendingKey>& group) {
+            SCOPE_EXIT {
+                ReleasePending(pending, key, group);
+            };
+            BuildObserved(key, source);
+        };
+        QueueSavedRecipe(pending, key, std::move(saved), true);
     };
     size_t first = 0;
     size_t last = observations.size();
     bool earlier = true;
-    while (first < last && attempted < 512 && !stop.stop_requested() &&
-           std::chrono::steady_clock::now() < deadline && DiskEnabled()) {
+    while (first < last && !stop.stop_requested() && DiskEnabled()) {
         if (live_recipe_compiles.load(std::memory_order_acquire) != 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds{8});
             continue;
         }
         // Prime startup material first, then visit recent observations alongside older ones.
         const bool use_earlier = first < 32 || earlier;
-        const auto& observation = observations[use_earlier ? first++ : --last];
+        auto& observation = observations[use_earlier ? first++ : --last];
         earlier = !earlier;
-        try {
-            std::array<StageProgram, STAGE_COUNT> programs{};
-            DiscoveryOracle oracle{observation.queries};
-            TranslateInput input;
-            input.speculative = true;
-            input.oracle = &oracle;
-            for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
+        if (const u64 hash = observation.programs[STAGE_COMPUTE].hash; hash != 0) {
+            ComputeKey key;
+            key.hash = hash;
+            key.environment_flags = (observation.compute_local_memory_size ? ENV_LOCAL_MEMORY : 0u) |
+                                    (observation.compute_shared_memory_size ? ENV_SHARED_MEMORY : 0u);
+            key.local_memory_size = observation.compute_local_memory_size.value_or(0);
+            key.shared_memory_size = observation.compute_shared_memory_size.value_or(0);
+            enqueue(observation, key, compute, pending_compute);
+        } else if (const auto pass = ResolvePass(device, observation.targets)) {
+            GraphicsRequest request;
+            GraphicsKey key;
+            for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
                 const auto& source = observation.programs[stage];
                 if (source.hash != 0) {
-                    programs[stage] = {source.hash, &source.control, &source.code};
-                    input.programs[stage] = &programs[stage];
+                    request.stages[stage] = {source.hash, &source.control, &source.code};
+                    key.hashes[stage] = source.hash;
                 }
             }
-            const bool is_compute = input.programs[STAGE_COMPUTE] != nullptr;
-            VC::NvnEnvironmentOptions environment;
-            TranslationState translation;
-            Disk::ComputePipelineRecord compute_record;
-            Disk::GraphicsPipelineRecord graphics_record;
-            if (is_compute) {
-                environment.compute_local_memory_size = observation.compute_local_memory_size;
-                environment.compute_shared_memory_size = observation.compute_shared_memory_size;
-                input.environment = &environment;
-                ComputeKey key;
-                key.hash = programs[STAGE_COMPUTE].hash;
-                key.environment_flags = (environment.compute_local_memory_size ? ENV_LOCAL_MEMORY : 0u) |
-                                        (environment.compute_shared_memory_size ? ENV_SHARED_MEMORY : 0u);
-                key.local_memory_size = environment.compute_local_memory_size.value_or(0);
-                key.shared_memory_size = environment.compute_shared_memory_size.value_or(0);
-                if (!needed(key, compute, pending_compute, oracle)) {
-                    continue;
-                }
-                compute_record.environment_flags = key.environment_flags;
-                compute_record.local_memory_size = key.local_memory_size;
-                compute_record.shared_memory_size = key.shared_memory_size;
-                input.extra_key = key.environment_flags | (u64{key.local_memory_size} << 8) |
-                                  (u64{key.shared_memory_size} << 40);
-            } else {
-                const auto pass = ResolvePass(device, observation.targets);
-                if (!pass) {
-                    continue;
-                }
-                GraphicsRequest request;
-                std::copy_n(programs.begin(), request.stages.size(), request.stages.begin());
-                request.targets = *pass;
-                request.state = observation.state;
-                SetGraphicsKeyState(request);
-                GraphicsKey key;
-                for (size_t stage = 0; stage < request.stages.size(); ++stage) {
-                    key.hashes[stage] = programs[stage].hash;
-                }
-                key.targets = *pass;
-                key.state = request.state;
-                key.Finalize();
-                if (!needed(key, graphics, pending_graphics, oracle)) {
-                    continue;
-                }
-                graphics_record.targets = *pass;
-                graphics_record.state = request.state;
-                translation = MakeTranslationState(request.state, *pass, vertex_input_mode,
-                                                   must_emulate_scaled_formats);
-                input.translation = &translation;
-            }
-            ++attempted;
-            TranslateOutput translated;
-            if (!Translate(input, translated) || stop.stop_requested()) {
-                continue;
-            }
-            std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash> shaders;
-            for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
-                const auto& artifact = translated.stages[stage];
-                if (!artifact.record) {
-                    continue;
-                }
-                shaders.emplace(artifact.record->id, artifact);
-                if (is_compute) {
-                    compute_record.shader = artifact.record->id;
-                } else {
-                    graphics_record.shaders[stage] = artifact.record->id;
-                }
-            }
-            if (is_compute) {
-                compute_record.compute_layout = translated.compute_layout;
-                PreloadCompute(compute_record, shaders, true);
-            } else {
-                PreloadGraphics(graphics_record, shaders, true);
-            }
-            workers->WaitForRequests(stop);
-        } catch (const UncapturedTextureQuery&) {
-            // Current translation requested a texture answer absent from this observation.
-        } catch (const std::exception& error) {
-            LOG_WARNING(Render_Vulkan, "[nvn] could not prepare portable observation: {}", error.what());
-            break;
+            request.targets = *pass;
+            request.state = observation.state;
+            SetGraphicsKeyState(request);
+            key.targets = *pass;
+            key.state = request.state;
+            key.Finalize();
+            enqueue(observation, key, graphics, pending_graphics);
         }
     }
+    workers->WaitForRequests(stop);
 }
 
 void PipelineCache::Impl::RunLoader(std::stop_token stop) {
@@ -779,7 +838,7 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
 
         std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash> shaders;
         shaders.reserve(contents.shaders.size());
-        const auto observations = ReadObservedInputs(prepared);
+        auto observations = ReadObservedInputs(prepared);
         for (Disk::ShaderRecord& record : contents.shaders) {
             StageArtifact artifact;
             if (record.has_program_constants) {
@@ -852,10 +911,6 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
             // Every cached key is now pending: draws that missed so far may look again.
             mark_queued();
             workers->WaitForRequests(stop);
-            if (GplEnabled() && !stop.stop_requested()) {
-                // Background: the loading screen and the loader's completion do not wait for it.
-                QueueWarmShaderParts(contents.graphics, shaders);
-            }
         } else {
             {
                 std::scoped_lock lock{written_mutex};
@@ -875,6 +930,10 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
         }
         if (options.preload && workers && !observations.empty()) {
             PrepareObservedInputs(observations, stop);
+        }
+        // Complete missing exact recipes before doing optional work on already loaded ones.
+        if (options.preload && workers && GplEnabled() && !LinkPreload() && !stop.stop_requested()) {
+            QueueWarmShaderParts(contents.graphics, shaders);
         }
         if (!stop.stop_requested()) {
             if (result.status == Disk::LoadStatus::Loaded) {

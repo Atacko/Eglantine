@@ -170,6 +170,31 @@ TEST_CASE("NVN vertex coverage: the vtxcov line is per present, vertex/index, re
     CHECK_FALSE(Vulkan::Nvn::VtxCovServed(VtxCov::StageOff));
 }
 
+TEST_CASE("NVN pool mirror: read-only prefetch consumes only copied pages",
+          "[nvn][pool_mirror][mirror-prefetch]") {
+    MirrorPages pages{70 * PAGE};
+    MirrorPages wanted{70 * PAGE};
+    pages.Set(63 * PAGE, PAGE);
+    wanted.Set(62 * PAGE, 4 * PAGE);
+    Runs runs;
+    pages.TakeInvalidWithin(wanted, runs, true);
+    REQUIRE(runs == Runs{{62 * PAGE, 63 * PAGE}, {64 * PAGE, 66 * PAGE}});
+    CHECK(pages.AllValid(62 * PAGE, 4 * PAGE));
+    CHECK(wanted.AllValid(63 * PAGE, PAGE));
+    CHECK_FALSE(wanted.AllValid(62 * PAGE, PAGE));
+    CHECK_FALSE(wanted.AllValid(64 * PAGE, PAGE));
+
+    // The next write affects all four pages. Only the unused request and a fresh bind
+    // need copies. A storage mirror leaves both requests active.
+    pages.InvalidateAll();
+    wanted.Set(65 * PAGE, PAGE);
+    runs.clear();
+    pages.TakeInvalidWithin(wanted, runs);
+    REQUIRE(runs == Runs{{63 * PAGE, 64 * PAGE}, {65 * PAGE, 66 * PAGE}});
+    CHECK(wanted.AllValid(63 * PAGE, PAGE));
+    CHECK(wanted.AllValid(65 * PAGE, PAGE));
+}
+
 TEST_CASE("NVN pool mirror: MarkWanted tracks wanted_dirty cleanly", "[nvn][pool_mirror]") {
     Vulkan::Nvn::PoolMirror mirror;
     mirror.pages = MirrorPages{16 * PAGE};

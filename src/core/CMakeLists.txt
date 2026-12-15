@@ -704,6 +704,7 @@ add_library(core STATIC
     hle/service/filesystem/fsp/fs_i_save_data_info_reader.h
     hle/service/filesystem/fsp/fs_i_storage.cpp
     hle/service/filesystem/fsp/fs_i_storage.h
+    hle/service/filesystem/fsp/fs_read_timing.h
     hle/service/filesystem/fsp/fsp_ldr.cpp
     hle/service/filesystem/fsp/fsp_ldr.h
     hle/service/filesystem/fsp/fsp_pr.cpp
@@ -886,6 +887,8 @@ add_library(core STATIC
     hle/service/ns/ns.h
     hle/service/ns/ns_results.h
     hle/service/ns/ns_types.h
+    hle/service/ns/font_merge.cpp
+    hle/service/ns/font_merge.h
     hle/service/ns/platform_service_manager.cpp
     hle/service/ns/platform_service_manager.h
     hle/service/ns/query_service.cpp
@@ -1102,6 +1105,8 @@ add_library(core STATIC
     hle/service/nx2_streamplay.h
     hle/service/nx2_stub_interface.h
     hle/service/nx2_gsv.h
+    hle/service/nx2_movie_pacing.h
+    hle/service/nx2_video_input_queue.h
     hle/service/nx2_native_image_directory.h
     hle/service/nx2_native_pool.h
     hle/service/nx2_frame_interval.h
@@ -1365,6 +1370,23 @@ if (HAS_NCE)
             loader/nso.cpp
             APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
     endif()
+endif()
+
+if (ENABLE_SCARLETNX)
+    target_sources(core PRIVATE
+        arm/scarletnx/arm_scarletnx_64.cpp
+        arm/scarletnx/arm_scarletnx_64.h
+        arm/scarletnx/scarletnx_api.h
+        arm/scarletnx/scarletnx_dispatch_cache.h
+        arm/scarletnx/scarletnx_fault.h
+        arm/scarletnx/scarletnx_jit_budget.h
+        arm/scarletnx/scarletnx_process.cpp
+        arm/scarletnx/scarletnx_process.h)
+    set_property(SOURCE hle/kernel/k_process.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
+    set_property(SOURCE hle/kernel/k_process.cpp arm/scarletnx/arm_scarletnx_64.cpp
+                 arm/scarletnx/scarletnx_process.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+                 ${SCARLETNX_INCLUDE_DIRS})
+    target_link_libraries(core PRIVATE ScarletNX::recompiler)
 endif()
 
 if (ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64 OR ARCHITECTURE_loongarch64)

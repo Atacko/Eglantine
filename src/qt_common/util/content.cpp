@@ -335,8 +335,8 @@ void FixProfiles() {
            "delete all orphaned profiles, and move your copied contents to the good "
            "profile.<br><br>"
            "Still confused? See the <a "
-           "href='https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/"
-           "Orphaned.md'>help page</a>.<br>")
+           "href='https://docs.eglantine-emu.org/user/"
+           "Orphaned'>help page</a>.<br>")
             .arg(qorphaned, qgood));
 
     QtCommon::Game::OpenSaveFolder();

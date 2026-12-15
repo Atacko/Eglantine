@@ -25,6 +25,7 @@ inline constexpr u64 YoshiProgramId = 0x0400245021D2C000ULL;
 inline constexpr u64 StarFoxProgramId = 0x0400E88025B1A000ULL;
 inline constexpr u64 SwitchSportsResortProgramId = 0x0400000000000849ULL;
 inline constexpr u64 XenobladeChronicles2ProgramId = 0x0400E95004038001ULL;
+inline constexpr u64 XenobladeChronicles3ProgramId = 0x040074F013262001ULL;
 /// The only title that keeps the per-entry DMA writer wait: it read its instanced draws' culling
 /// arguments again after the GPU had written them (see dma_pusher.cpp).
 inline constexpr u64 CullingArgumentsProgramId = 0x040041E0212AE000ULL;

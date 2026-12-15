@@ -84,8 +84,8 @@ bool MirrorPages::Set(u64 offset, u64 length) {
     return changed;
 }
 
-void MirrorPages::TakeInvalidWithin(const MirrorPages& wanted,
-                                    std::vector<std::pair<u64, u64>>& out) {
+void MirrorPages::TakeInvalidWithin(MirrorPages& wanted, std::vector<std::pair<u64, u64>>& out,
+                                    bool consume) {
     const size_t words = (std::min)(valid.size(), wanted.valid.size());
     u64 run_begin = 0;
     bool in_run = false;
@@ -99,6 +99,9 @@ void MirrorPages::TakeInvalidWithin(const MirrorPages& wanted,
             continue;
         }
         valid[word] |= invalid;
+        if (consume) {
+            wanted.valid[word] &= ~invalid;
+        }
         const u64 base = word * 64;
         if (invalid == ~u64{0} && in_run) {
             continue;
@@ -371,7 +374,13 @@ void Context::Impl::MirrorCollectCpuWrites(Pool& pool, PoolMirror& mirror, u64 o
     // Pages the CPU wrote since they were copied in are copied again.
     thread_local std::vector<std::pair<u64, u64>> written;
     written.clear();
-    memory->TakeWritten(mirror.track_id, pool.address + offset, size, written);
+    // Invalid read-only pages have no contents to protect until MirrorArmRuns copies them
+    // again. Keep the storage mirror's write-back and access tracking unchanged.
+    if (mirror.storage) {
+        memory->TakeWritten(mirror.track_id, pool.address + offset, size, written);
+    } else {
+        memory->DisarmWritten(mirror.track_id, pool.address + offset, size, written);
+    }
     for (const auto& [begin, end] : written) {
         const u64 first = (std::max)(begin, pool.address);
         if (end > first) {
@@ -444,8 +453,7 @@ void Context::Impl::MirrorTakeStaleWanted(Pool& pool, std::vector<std::pair<u64,
         return;
     }
     const size_t first_new = runs.size();
-    mirror->pages.TakeInvalidWithin(*mirror->wanted, runs);
-    mirror->wanted_dirty = false;
+    mirror->pages.TakeInvalidWithin(*mirror->wanted, runs, !mirror->storage);
     MirrorArmRuns(pool, *mirror, memory, first_new, runs);
     mirror->wanted_dirty = false;
 }

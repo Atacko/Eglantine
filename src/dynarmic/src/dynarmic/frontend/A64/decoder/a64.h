@@ -9,10 +9,12 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "dynarmic/mcl/bit.hpp"
@@ -28,7 +30,7 @@ using Matcher = Decoder::Matcher<Visitor, u32>;
 
 template<typename V, typename ReturnType>
 static std::optional<ReturnType> Decode(V& visitor, u32 instruction) noexcept {
-    auto const make_fast_index = [](u32 a) {
+    constexpr auto make_fast_index = [](u32 a) {
         return ((a >> 10) & 0x00F) | ((a >> 18) & 0xFF0);
     };
     struct Handler {
@@ -36,22 +38,33 @@ static std::optional<ReturnType> Decode(V& visitor, u32 instruction) noexcept {
         u32 mask;
         u32 expect;
     };
-    alignas(64) static const std::array<std::vector<Handler>, 0x1000> table = [&] {
-        std::array<std::vector<Handler>, 0x1000> t{};
-        for (size_t i = 0; i < t.size(); ++i) {
+    constexpr auto make_handler = [](bool (*fn)(V&, u32), std::tuple<u32, u32> bits) {
+        return Handler{fn, std::get<0>(bits), std::get<1>(bits)};
+    };
+    static constexpr Handler rules[] = {
 #define INST(fn, name, bitstring) \
-    do { \
-        auto const [mask, expect] = DYNARMIC_DECODER_GET_MATCHER(Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
-        if ((i & make_fast_index(mask)) == make_fast_index(expect)) { \
-            t[i].emplace_back([](V& visitor, u32 instruction) -> bool { \
-                return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
-            }, mask, expect); \
-        } \
-    } while (0);
+    make_handler([](V& visitor, u32 instruction) -> bool { \
+        return DYNARMIC_DECODER_GET_MATCHER_FUNCTION(Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring)); \
+    }, DYNARMIC_DECODER_GET_MATCHER(Matcher, fn, name, Decoder::detail::StringToArray<32>(bitstring))),
 #include "./a64.inc"
 #undef INST
+    };
+    alignas(64) static const auto table = [make_fast_index] {
+        std::array<std::vector<Handler>, 0x1000> buckets{};
+        // Insert each rule in source order, visiting only the combinations of index
+        // bits it leaves unconstrained. Overlapping encodings rely on this order.
+        for (const auto& rule : rules) {
+            const u32 base = make_fast_index(rule.expect);
+            const u32 wildcards = make_fast_index(~rule.mask);
+            u32 bits = wildcards;
+            for (;;) {
+                buckets[base | bits].push_back(rule);
+                if (bits == 0)
+                    break;
+                bits = (bits - 1) & wildcards;
+            }
         }
-        return t;
+        return buckets;
     }();
     for (auto const& e : table[make_fast_index(instruction)])
         if ((instruction & e.mask) == e.expect)

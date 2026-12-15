@@ -268,6 +268,11 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         if (ConfigureFrameGeneration::IsFrameGenerationSetting(setting->Id())) {
             continue;
         }
+#ifdef _WIN32
+        if (setting->Id() == Settings::values.fullscreen_mode.Id()) {
+            continue;
+        }
+#endif
 #ifndef HAS_RESHADE
         if (setting->Id() == Settings::values.post_shader_enabled.Id()) {
             continue;

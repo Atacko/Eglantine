@@ -101,6 +101,24 @@ void TranslatorVisitor::FADD(const Instruction& insn) {
     F(dest, result);
 }
 
+void TranslatorVisitor::DADD(const Instruction& insn) {
+    const IR::FpControl control = MakeFpControl(0U, false, strict_fp_contraction);
+    D(insn.Bits(16, 8),
+      IR::F64{ir.FPAdd(AluSourceF64(insn, 0U), AluSourceF64(insn, 2U), control)});
+}
+
+void TranslatorVisitor::DMUL(const Instruction& insn) {
+    const IR::FpControl control = MakeFpControl(0U, false, strict_fp_contraction);
+    D(insn.Bits(16, 8),
+      IR::F64{ir.FPMul(AluSourceF64(insn, 0U), AluSourceF64(insn, 1U), control)});
+}
+
+void TranslatorVisitor::DFMA(const Instruction& insn) {
+    const IR::FpControl control = MakeFpControl(0U, false, strict_fp_contraction);
+    D(insn.Bits(16, 8), IR::F64{ir.FPFma(AluSourceF64(insn, 0U), AluSourceF64(insn, 1U),
+                                         AluSourceF64(insn, 2U), control)});
+}
+
 void TranslatorVisitor::FMNMX(const Instruction& insn) {
     const u32 dest = insn.Bits(16, 8);
     const IR::F32 a = AluSourceF32(insn, 0U);

@@ -159,11 +159,7 @@ try
     , memory_allocator(device)
     , state_tracker()
     , scheduler(device, state_tracker)
-    , swapchain(*surface,
-                device,
-                scheduler,
-               render_window.GetFramebufferLayout().width,
-               render_window.GetFramebufferLayout().height)
+    , swapchain(*surface, device, scheduler, render_window.GetFramebufferLayout())
     , present_manager(instance,
                       render_window,
                       device,
@@ -290,9 +286,9 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     frame->generation_index = 0;
     frame->generation_count = 0;
 
+    const auto layout = render_window.GetFramebufferLayout();
     scheduler.RequestOutsideRenderPassOperationContext();
-    blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers,
-                               render_window.GetFramebufferLayout(),
+    blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers, layout,
                                present_manager.SwapchainImageCount(),
                                swapchain.GetImageViewFormat());
 
@@ -311,7 +307,7 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         generated->is_generated = true;
         generated->generation_index = static_cast<u32>(generation);
         generated->generation_count = static_cast<u32>(generated_frames);
-        blit_swapchain.PrepareFrame(device, generated, render_window.GetFramebufferLayout());
+        blit_swapchain.PrepareFrame(device, generated, layout);
         frame_gen.GenerateInto(device, generated, generation);
         scheduler.Flush(*generated->render_ready);
         present_manager.Present(generated);

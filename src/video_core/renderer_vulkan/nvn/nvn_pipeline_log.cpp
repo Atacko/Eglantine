@@ -327,7 +327,7 @@ void LogStageProgram(PipelineCache::Impl& impl, u32 stage, const StageProgram& p
     {
         std::scoped_lock lock{impl.lowered_mutex};
         if (const auto it = impl.lowered.find(program.hash); it != impl.lowered.end()) {
-            const auto& lowered = it->second.program;
+            const auto& lowered = it->second->result.program;
             if (lowered && !lowered->error.empty()) {
                 record.failed_instruction = lowered->failed_instruction;
                 if (reason.empty()) {

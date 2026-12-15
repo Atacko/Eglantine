@@ -117,6 +117,7 @@
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -471,6 +472,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     QtCommon::SetupHID();
     controller_dialog->refreshConfiguration();
+    WatchControlsReloadRequests();
 
     UpdateWindowTitle();
 
@@ -1157,7 +1159,7 @@ void MainWindow::SoftwareKeyboardShowNormal() {
         return;
     }
 
-    const auto& layout = render_window->GetFramebufferLayout();
+    const auto layout = render_window->GetFramebufferLayout();
 
     const auto x = layout.screen.left;
     const auto y = layout.screen.top;
@@ -1187,7 +1189,7 @@ void MainWindow::SoftwareKeyboardShowInline(
         return;
     }
 
-    const auto& layout = render_window->GetFramebufferLayout();
+    const auto layout = render_window->GetFramebufferLayout();
 
     const auto x =
         static_cast<int>(layout.screen.left + (0.5f * layout.screen.GetWidth() *
@@ -1282,7 +1284,7 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
             render_window->hide();
         }
 
-        const auto& layout = render_window->GetFramebufferLayout();
+        const auto layout = render_window->GetFramebufferLayout();
         const auto scale_ratio = devicePixelRatioF();
         web_applet->resize(layout.screen.GetWidth() / scale_ratio,
                            layout.screen.GetHeight() / scale_ratio);
@@ -1899,6 +1901,8 @@ void MainWindow::RestoreUIState() {
     ToggleWindowMode();
 
     ui->action_Fullscreen->setChecked(UISettings::values.fullscreen.GetValue());
+    ui->action_Fill_Display_In_Fullscreen->setChecked(
+        UISettings::values.fill_display_in_fullscreen.GetValue());
 
     ui->action_Enable_Overlay_Applet->setChecked(Settings::values.enable_overlay.GetValue());
 
@@ -2133,6 +2137,12 @@ void MainWindow::ConnectMenuEvents() {
 
     // View
     connect_menu(ui->action_Fullscreen, &MainWindow::ToggleFullscreen);
+    connect_menu(ui->action_Fill_Display_In_Fullscreen, [this](bool fill) {
+        UISettings::values.fill_display_in_fullscreen = fill;
+        if (fullscreen_window) {
+            render_window->SetFramebufferFill(fill);
+        }
+    });
     connect_menu(ui->action_Single_Window_Mode, &MainWindow::ToggleWindowMode);
     connect_menu(ui->action_Show_Filter_Bar, &MainWindow::OnToggleFilterBar);
     connect_menu(ui->action_Show_Status_Bar, &MainWindow::OnToggleStatusBar);
@@ -2539,8 +2549,8 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
                                   tr("This is usually caused by outdated GPU drivers. "
                                      "Please see the log for more details. See: "
                                      "<a "
-                                     "href='https://git.eden-emu.dev/eden-emu/eden/src/branch/"
-                                     "master/docs/user/HowToAccessLogs.md'>"
+                                     "href='https://docs.eglantine-emu.org/user/"
+                                     "HowToAccessLogs'>"
                                      "How to access log files</a>."));
             break;
         default:
@@ -2554,7 +2564,7 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
                     tr("Error while loading ROM! %1", "%1 signifies a numeric error code.")
                         .arg(QString::fromStdString(error_code));
                 const auto description =
-                    tr("%1<br>Please redump your files or ask on Discord/Stoat for help.",
+                    tr("%1<br>Please redump your files or ask on Discord for help.",
                        "%1 signifies an error string.")
                         .arg(QString::fromStdString(
                             GetResultStatusString(static_cast<Loader::ResultStatus>(error_id))));
@@ -2661,6 +2671,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         Loader::GetLoader(*QtCommon::system, v_file, params.program_id, params.program_index);
 
     std::optional<QtConfig> per_game_config;
+    game_input_profile_players.clear();
     if (loader != nullptr && loader->ReadProgramId(title_id) == Loader::ResultStatus::Success &&
         type == StartGameType::Normal) {
         // Load per game settings
@@ -2672,6 +2683,16 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         per_game_config.emplace(config_file_name, Config::ConfigType::PerGameConfig);
         QtCommon::system->HIDCore().ReloadInputDevices();
         QtCommon::system->ApplySettings();
+
+        const bool players_global = Settings::values.players.UsingGlobal();
+        Settings::values.players.SetGlobal(false);
+        const auto& players = Settings::values.players.GetValue();
+        for (std::size_t p = 0; p < players.size(); ++p) {
+            if (!players[p].profile_name.empty()) {
+                game_input_profile_players.push_back(p);
+            }
+        }
+        Settings::values.players.SetGlobal(players_global);
     }
 
     const auto* preset = Settings::FindGamePreset(title_id);
@@ -2896,9 +2917,7 @@ bool MainWindow::OnShutdownBegin() {
         return false;
     }
 
-    if (ui->action_Fullscreen->isChecked()) {
-        HideFullscreen();
-    }
+    HideFullscreen();
 
     AllowOSSleep();
 
@@ -2996,6 +3015,7 @@ void MainWindow::OnEmulationStopped() {
     if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
         return;
     }
+    HideFullscreen();
     shutdown_timer.stop();
     emu_terminate_timer.stop();
     if (QtCommon::emu_thread) {
@@ -3011,6 +3031,7 @@ void MainWindow::OnEmulationStopped() {
 
     emulation_running = false;
     ErrorDisplayRequestExit();
+    game_input_profile_players.clear();
 
     discord_rpc->Update();
     Common::FeralGamemode::Stop();
@@ -3994,6 +4015,75 @@ void MainWindow::OnExit() {
     ShutdownGame();
 }
 
+// Other programs, such as launchers that edit the controls, can have them applied without a
+// restart. They write the [Controls] keys of the players to change, in the same format as
+// qt-config.ini, to a temporary file in the config folder, then rename it to "reload-controls" so
+// that it is never read half written. Keys left out of the request keep their value. The emulator
+// applies the request, saves it in its configuration and removes the file, which tells the program
+// that it was handled. A request written before the emulator starts is applied when it starts.
+static std::filesystem::path ControlsReloadRequestPath() {
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "reload-controls";
+}
+
+static std::filesystem::path ControlsReloadApplyingPath() {
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "reload-controls.applying";
+}
+
+void MainWindow::WatchControlsReloadRequests() {
+    // Left by a run that stopped while applying a request.
+    Common::FS::RemoveFile(ControlsReloadApplyingPath());
+    controls_reload_watcher = new QFileSystemWatcher(this);
+    controls_reload_watcher->addPath(QString::fromStdString(
+        Common::FS::PathToUTF8String(ControlsReloadRequestPath().parent_path())));
+    connect(controls_reload_watcher, &QFileSystemWatcher::directoryChanged, this,
+            &MainWindow::OnControlsReloadRequested);
+    OnControlsReloadRequested();
+}
+
+void MainWindow::RetryControlsReloadLater() {
+    if (controls_reload_queued) {
+        return;
+    }
+    controls_reload_queued = true;
+    QTimer::singleShot(500, this, [this] {
+        controls_reload_queued = false;
+        OnControlsReloadRequested();
+    });
+}
+
+void MainWindow::OnControlsReloadRequested() {
+    if (!Common::FS::Exists(ControlsReloadRequestPath())) {
+        return;
+    }
+    // While a settings window is open, it owns the controls: try again once it is closed.
+    if (QApplication::activeModalWidget() != nullptr) {
+        RetryControlsReloadLater();
+        return;
+    }
+    // Take the request first, so the program that wrote it cannot change or remove it while it
+    // is read. On Windows this fails while that program still has the file open.
+    Common::FS::RemoveFile(ControlsReloadApplyingPath());
+    if (!Common::FS::RenameFile(ControlsReloadRequestPath(), ControlsReloadApplyingPath())) {
+        RetryControlsReloadLater();
+        return;
+    }
+    LOG_INFO(Frontend, "Applying the controls sent by another program");
+    const auto players = config->ApplyPlayerValuesFromFile(
+        Common::FS::PathToUTF8String(ControlsReloadApplyingPath()), game_input_profile_players);
+    Common::FS::RemoveFile(ControlsReloadApplyingPath());
+
+    // As when the configuration is loaded, a handheld player 1 puts the console in handheld mode.
+    const bool player_1_handheld = Settings::values.players.GetValue()[0].controller_type ==
+                                   Settings::ControllerType::Handheld;
+    if (std::find(players.begin(), players.end(), std::size_t{0}) != players.end() &&
+        player_1_handheld &&
+        Settings::IsDockedMode()) {
+        OnToggleDockedMode();
+    }
+    QtCommon::system->HIDCore().ReloadInputMappings(players);
+    controller_dialog->refreshConfiguration();
+}
+
 void MainWindow::OnSaveConfig() {
     QtCommon::system->ApplySettings();
     config->SaveAllValues();
@@ -4080,7 +4170,7 @@ void MainWindow::OnOpenModsPage() {
 
 void MainWindow::OnOpenUserHandbook() {
     OpenURL(QUrl(QStringLiteral(
-        "https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/README.md")));
+        "https://docs.eglantine-emu.org/user/")));
 }
 
 void MainWindow::ToggleFullscreen() {
@@ -4097,6 +4187,9 @@ void MainWindow::ToggleFullscreen() {
 // We're going to return the screen that the given window has the most pixels on
 static QScreen* GuessCurrentScreen(QWidget* window) {
     const QList<QScreen*> screens = QGuiApplication::screens();
+    if (screens.isEmpty()) {
+        return nullptr;
+    }
     return *std::max_element(
         screens.cbegin(), screens.cend(), [window](const QScreen* left, const QScreen* right) {
             const QSize left_size = left->geometry().intersected(window->geometry()).size();
@@ -4106,70 +4199,83 @@ static QScreen* GuessCurrentScreen(QWidget* window) {
         });
 }
 
-bool MainWindow::UsingExclusiveFullscreen() {
+static bool UsesQtFullscreenState() {
+#ifdef _WIN32
+    return true;
+#else
     return Settings::values.fullscreen_mode.GetValue() == Settings::FullscreenMode::Exclusive ||
            QGuiApplication::platformName() == QStringLiteral("wayland") ||
            QGuiApplication::platformName() == QStringLiteral("wayland-egl");
+#endif
 }
 
 void MainWindow::ShowFullscreen() {
-    const auto show_fullscreen = [this](QWidget* window) {
-        if (UsingExclusiveFullscreen()) {
-            window->showFullScreen();
-            return;
-        }
-        window->hide();
-        window->setWindowFlags(window->windowFlags() | Qt::FramelessWindowHint);
-        const auto screen_geometry = GuessCurrentScreen(window)->geometry();
-        window->setGeometry(screen_geometry.x(), screen_geometry.y(), screen_geometry.width(),
-                            screen_geometry.height() + 1);
-        window->raise();
-        window->showNormal();
-    };
+    if (fullscreen_window) {
+        return;
+    }
 
     if (ui->action_Single_Window_Mode->isChecked()) {
+        fullscreen_window = this;
         UISettings::values.geometry = saveGeometry();
-
         ui->menubar->hide();
         statusBar()->hide();
-
-        show_fullscreen(this);
     } else {
+        fullscreen_window = render_window;
         UISettings::values.renderwindow_geometry = render_window->saveGeometry();
-        show_fullscreen(render_window);
     }
+
+    render_window->SetFramebufferFill(ui->action_Fill_Display_In_Fullscreen->isChecked());
+    auto* const screen = UsesQtFullscreenState() ? nullptr : GuessCurrentScreen(fullscreen_window);
+    if (!screen) {
+        fullscreen_window->showFullScreen();
+        return;
+    }
+
+    const auto screen_geometry = screen->geometry();
+    fullscreen_window_flags = fullscreen_window->windowFlags();
+    fullscreen_window->hide();
+    fullscreen_window->setWindowFlag(Qt::FramelessWindowHint);
+    fullscreen_window->setGeometry(screen_geometry.x(), screen_geometry.y(), screen_geometry.width(),
+                                   screen_geometry.height() + 1);
+    fullscreen_window->raise();
+    fullscreen_window->showNormal();
 }
 
 void MainWindow::HideFullscreen() {
-    if (ui->action_Single_Window_Mode->isChecked()) {
-        if (UsingExclusiveFullscreen()) {
-            showNormal();
-            restoreGeometry(UISettings::values.geometry);
-        } else {
-            hide();
-            setWindowFlags(windowFlags() & ~Qt::FramelessWindowHint);
-            restoreGeometry(UISettings::values.geometry);
-            raise();
-            show();
-        }
+    auto* const window = std::exchange(fullscreen_window, nullptr);
+    if (!window) {
+        return;
+    }
 
+    render_window->SetFramebufferFill(false);
+    const auto flags = std::exchange(fullscreen_window_flags, std::nullopt);
+    if (flags) {
+        window->hide();
+        window->setWindowFlags(*flags);
+    } else {
+        window->showNormal();
+    }
+
+    if (window == this) {
+        restoreGeometry(UISettings::values.geometry);
         statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
         ui->menubar->show();
     } else {
-        if (UsingExclusiveFullscreen()) {
-            render_window->showNormal();
-            render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
-        } else {
-            render_window->hide();
-            render_window->setWindowFlags(windowFlags() & ~Qt::FramelessWindowHint);
-            render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
-            render_window->raise();
-            render_window->show();
-        }
+        render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
+    }
+
+    if (flags) {
+        window->raise();
+        window->show();
     }
 }
 
 void MainWindow::ToggleWindowMode() {
+    const bool was_fullscreen = fullscreen_window != nullptr;
+    if (was_fullscreen) {
+        HideFullscreen();
+    }
+
     if (ui->action_Single_Window_Mode->isChecked()) {
         // Render in the main window...
         render_window->BackupGeometry();
@@ -4192,6 +4298,10 @@ void MainWindow::ToggleWindowMode() {
             game_list->show();
         }
     }
+
+    if (was_fullscreen) {
+        ShowFullscreen();
+    }
 }
 
 void MainWindow::ResetWindowSize(u32 width, u32 height) {
@@ -4202,7 +4312,7 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
     // Wayland drops a window out of a compositor-managed fullscreen/maximized state when the
     // client resizes it. Such a window was not sized by us, so leave it alone.
     QWidget* const target = single_window ? static_cast<QWidget*>(this) : render_window;
-    if (target->isFullScreen() || target->isMaximized()) {
+    if (target == fullscreen_window || target->isFullScreen() || target->isMaximized()) {
         return;
     }
 
@@ -4241,7 +4351,7 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
 void MainWindow::ResetWindowSizePhysical(u32 width, u32 height) {
     const bool single_window = ui->action_Single_Window_Mode->isChecked();
     QWidget* const target = single_window ? static_cast<QWidget*>(this) : render_window;
-    if (target->isFullScreen() || target->isMaximized()) {
+    if (target == fullscreen_window || target->isFullScreen() || target->isMaximized()) {
         return;
     }
     QScreen* const screen = target->screen();
@@ -4271,7 +4381,7 @@ void MainWindow::ResetWindowSizePhysical(u32 width, u32 height) {
 void MainWindow::FitWindowToDisplay() {
     const bool single_window = ui->action_Single_Window_Mode->isChecked();
     QWidget* const target = single_window ? static_cast<QWidget*>(this) : render_window;
-    if (target->isFullScreen() || target->isMaximized()) {
+    if (target == fullscreen_window || target->isFullScreen() || target->isMaximized()) {
         return;
     }
     QScreen* const screen = target->screen();
@@ -4417,6 +4527,7 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
         // Cancel
         configure_dialog.ApplyConfiguration();
     } else if (UISettings::values.reset_to_defaults) {
+        HideFullscreen();
         LOG_INFO(Frontend, "Resetting all settings to defaults");
         if (!Common::FS::RemoveFile(config->GetConfigFilePath())) {
             LOG_WARNING(Frontend, "Failed to remove configuration file");
@@ -4901,7 +5012,7 @@ void MainWindow::OnToggleFilterBar() {
 }
 
 void MainWindow::OnToggleStatusBar() {
-    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
+    statusBar()->setVisible(fullscreen_window != this && ui->action_Show_Status_Bar->isChecked());
 }
 
 void MainWindow::OnTogglePerfOverlay() {

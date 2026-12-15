@@ -37,7 +37,8 @@ void SinkStream::AppendBuffer(SinkBuffer& buffer, std::span<s16> samples) {
     auto yuzu_volume = Settings::Volume();
     if (yuzu_volume > 1.0f)
         yuzu_volume = 0.6f + 20.0f * std::log10(yuzu_volume);
-    auto const volume = system_volume * device_volume * yuzu_volume;
+    auto const volume = GetSystemVolume() * GetDeviceVolume() * yuzu_volume;
+    output_muted.store(yuzu_volume == 0.0f, std::memory_order_relaxed);
 
     if (system_channels > device_channels) {
         static constexpr std::array<f32, 4> tcoeff{1.0f, 0.596f, 0.354f, 0.707f};
@@ -62,30 +63,55 @@ void SinkStream::AppendBuffer(SinkBuffer& buffer, std::span<s16> samples) {
             samples[w_offs + 1] = s16(std::clamp(s32(right * volume), min, max));
         }
 
-        queue.EmplaceWait(buffer);
-        samples_buffer.Push(samples.subspan(0, samples.size() / system_channels * device_channels));
+        QueueOutput(buffer, samples.first(samples.size() / system_channels * device_channels));
     } else if (system_channels < device_channels) {
         std::vector<s16> new_samples(samples.size() / system_channels * device_channels);
         for (u32 r_offs = 0, w_offs = 0; r_offs < samples.size(); r_offs += system_channels, w_offs += device_channels)
             for (u32 channel = 0; channel < system_channels; ++channel)
                 new_samples[w_offs + channel] = s16(std::clamp(s32(f32(samples[r_offs + channel]) * volume), min, max));
 
-        queue.EmplaceWait(buffer);
-        samples_buffer.Push(new_samples);
+        QueueOutput(buffer, new_samples);
     } else {
         if (volume != 1.0f) {
             for (u32 i = 0; i < samples.size(); ++i)
                 samples[i] = s16(std::clamp(s32(f32(samples[i]) * volume), min, max));
         }
 
-        queue.EmplaceWait(buffer);
-        samples_buffer.Push(samples);
+        QueueOutput(buffer, samples);
+    }
+}
+
+void SinkStream::QueueOutput(SinkBuffer buffer, std::span<const s16> samples) {
+    if (buffer.frames == 0) {
+        return;
     }
 
+    std::unique_lock lk{release_mutex};
+    release_cv.wait(lk, [this] {
+        return queued_buffers < BufferQueueCapacity || IsPaused() || system.IsShuttingDown();
+    });
+    if (queued_buffers == BufferQueueCapacity || system.IsShuttingDown()) {
+        return;
+    }
+
+    // The callback takes the same lock, so it sees the descriptor, PCM, and queue count together.
+    const auto free_frames = (SampleBufferCapacity - samples_buffer.Size()) / device_channels;
+    buffer.frames_stored = static_cast<u32>((std::min)(
+        {buffer.frames, static_cast<u64>(free_frames),
+         static_cast<u64>(samples.size() / device_channels)}));
+    if (!queue.TryEmplace(buffer)) {
+        return;
+    }
+    if (buffer.frames_stored != 0) {
+        samples_buffer.Push(samples.first(buffer.frames_stored * device_channels));
+    }
     ++queued_buffers;
 }
 
 std::vector<s16> SinkStream::PopSamples(u64 num_samples) {
+    if (type != StreamType::In) {
+        return std::vector<s16>(num_samples);
+    }
     auto samples{samples_buffer.Pop(num_samples)};
 
     if (samples.size() < num_samples)
@@ -103,7 +129,7 @@ std::vector<s16> SinkStream::ReleaseBuffer(u64 num_samples) {
     // TODO: Play with this and find something that works better.
     constexpr s32 min = (std::numeric_limits<s16>::min)();
     constexpr s32 max = (std::numeric_limits<s16>::max)();
-    auto volume{system_volume * device_volume * 8};
+    auto volume{GetSystemVolume() * GetDeviceVolume() * 8};
     for (u32 i = 0; i < samples.size(); i++)
         samples[i] = s16(std::clamp(s32(f32(samples[i]) * volume), min, max));
 
@@ -111,21 +137,24 @@ std::vector<s16> SinkStream::ReleaseBuffer(u64 num_samples) {
 }
 
 void SinkStream::ClearQueue() {
-    std::scoped_lock lk{release_mutex};
+    {
+        std::scoped_lock lk{release_mutex};
 
-    samples_buffer.Pop();
-    SinkBuffer tmp;
-    while (queue.TryPop(tmp));
+        reset_output_history.store(true, std::memory_order_relaxed);
+        samples_buffer.Pop();
+        SinkBuffer tmp;
+        while (queue.TryPop(tmp));
 
-    queued_buffers = 0;
-    playing_buffer = {};
-    playing_buffer.consumed = true;
+        queued_buffers = 0;
+        playing_buffer = {};
+        playing_buffer.consumed = true;
+    }
+    release_cv.notify_all();
 }
 
 void SinkStream::ProcessAudioIn(std::span<const s16> input_buffer, std::size_t num_frames) {
     const std::size_t num_channels = GetDeviceChannels();
     const std::size_t frame_size = num_channels;
-    const std::size_t frame_size_bytes = frame_size * sizeof(s16);
     size_t frames_written{0};
 
     // If we're paused or going to shut down, we don't want to consume buffers as coretiming is
@@ -162,10 +191,6 @@ void SinkStream::ProcessAudioIn(std::span<const s16> input_buffer, std::size_t n
             playing_buffer.consumed = true;
     }
 
-    if (frames_written > 0) {
-        std::memcpy(&last_frame[0], &input_buffer[(frames_written - 1) * frame_size], frame_size_bytes);
-    }
-
     // EDEN_NX2_AUDIO_IN_LEVEL: log the captured peak about every two seconds (is the mic heard?).
     if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_IN_LEVEL") != nullptr; meter) {
         for (size_t i = 0; i < frames_written * frame_size; ++i) {
@@ -190,57 +215,85 @@ void SinkStream::ProcessAudioIn(std::span<const s16> input_buffer, std::size_t n
 }
 
 void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::size_t num_frames) {
-    const std::size_t num_channels = GetDeviceChannels();
-    const std::size_t frame_size = num_channels;
-    const std::size_t frame_size_bytes = frame_size * sizeof(s16);
-    size_t frames_written{0};
-    size_t actual_frames_written{0};
-
-    if (system.IsPaused() || system.IsShuttingDown()) {
-        if (system.IsShuttingDown()) {
-            std::scoped_lock lk{release_mutex};
-            queued_buffers.store(0);
-            release_cv.notify_one();
-        }
-        for (size_t i = 0; i < num_frames; i++)
-            std::memset(&output_buffer[i * frame_size], 0, frame_size_bytes);
+    if (num_frames == 0) {
         return;
     }
 
-    while (frames_written < num_frames) {
-        if (playing_buffer.consumed || playing_buffer.frames == 0) {
-            std::unique_lock lk{release_mutex};
+    const std::size_t channels = GetDeviceChannels();
+    output_buffer = output_buffer.first(num_frames * channels);
+    std::size_t guest_frames_elapsed{};
 
-            if (!queue.TryPop(playing_buffer)) {
-                lk.unlock();
-                for (size_t i = frames_written; i < num_frames; i++)
-                    std::memcpy(&output_buffer[i * frame_size], last_frame.data(), frame_size_bytes);
-                frames_written = num_frames;
-                continue;
+    const bool shutting_down = system.IsShuttingDown();
+    if (IsPaused() || system.IsPaused() || shutting_down) {
+        output_underrun.Reset();
+        std::ranges::fill(output_buffer, s16{0});
+        if (shutting_down) {
+            {
+                std::scoped_lock lock{release_mutex};
+                queued_buffers.store(0);
             }
-
-            --queued_buffers;
-            lk.unlock();
-            release_cv.notify_one();
+            release_cv.notify_all();
         }
-
-        const size_t frames_available = std::min<u64>(playing_buffer.frames - playing_buffer.frames_played, num_frames - frames_written);
-
-        samples_buffer.Pop(&output_buffer[frames_written * frame_size], frames_available * frame_size);
-
-        frames_written += frames_available;
-        actual_frames_written += frames_available;
-        playing_buffer.frames_played += frames_available;
-
-        if (playing_buffer.frames_played >= playing_buffer.frames)
-            playing_buffer.consumed = true;
+        return;
     }
 
-    std::memcpy(last_frame.data(), &output_buffer[(frames_written - 1) * frame_size], frame_size_bytes);
+    const bool muted = output_muted.load(std::memory_order_relaxed) ||
+                       GetSystemVolume() == 0.0f || GetDeviceVolume() == 0.0f;
+    if (reset_output_history.exchange(false, std::memory_order_relaxed) || muted) {
+        output_underrun.Reset();
+    }
+
+    while (guest_frames_elapsed < num_frames) {
+        std::size_t available{};
+        std::size_t ready{};
+        bool dequeued{};
+        auto target = output_buffer.subspan(guest_frames_elapsed * channels);
+        {
+            std::scoped_lock lock{release_mutex};
+            if (playing_buffer.consumed || playing_buffer.frames == 0) {
+                if (!queue.TryPop(playing_buffer)) {
+                    break;
+                }
+                --queued_buffers;
+                dequeued = true;
+            }
+
+            available = (std::min<u64>)(
+                playing_buffer.frames - playing_buffer.frames_played,
+                num_frames - guest_frames_elapsed);
+            if (playing_buffer.frames_played < playing_buffer.frames_stored) {
+                const auto remaining = playing_buffer.frames_stored - playing_buffer.frames_played;
+                const auto samples = (std::min<u64>)(available, remaining) * channels;
+                ready = samples_buffer.Pop(target.data(), samples) / channels;
+            }
+            playing_buffer.frames_played += available;
+            playing_buffer.consumed = playing_buffer.frames_played == playing_buffer.frames;
+        }
+        if (dequeued) {
+            release_cv.notify_all();
+        }
+
+        if (ready != 0 && !muted) {
+            output_underrun.Play(target.first(ready * channels), channels);
+        }
+        if (ready < available && !muted) {
+            output_underrun.Fill(target.subspan(ready * channels, (available - ready) * channels),
+                                 channels);
+        }
+
+        // A truncated descriptor still occupies its guest playback time. An empty queue does not.
+        guest_frames_elapsed += available;
+    }
+
+    if (muted) {
+        std::ranges::fill(output_buffer, s16{0});
+    } else if (guest_frames_elapsed < num_frames) {
+        output_underrun.Fill(output_buffer.subspan(guest_frames_elapsed * channels), channels);
+    }
 
     // EDEN_NX2_AUDIO_LEVEL: log the output peak about every two seconds (is a game audible?).
     if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_LEVEL") != nullptr; meter) {
-        for (size_t i = 0; i < num_frames * frame_size; ++i) {
+        for (size_t i = 0; i < num_frames * channels; ++i) {
             level_peak = std::max<s32>(level_peak, std::abs(static_cast<s32>(output_buffer[i])));
         }
         level_frames += num_frames;
@@ -255,7 +308,7 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
         std::scoped_lock lk{sample_count_lock};
         last_sample_count_update_time = system.CoreTiming().GetGlobalTimeNs();
         min_played_sample_count = max_played_sample_count;
-        max_played_sample_count += actual_frames_written;
+        max_played_sample_count += guest_frames_elapsed;
     }
 }
 
@@ -287,8 +340,9 @@ void SinkStream::SignalPause() {
     {
         std::scoped_lock lk{release_mutex};
         paused = true;
+        reset_output_history.store(true, std::memory_order_relaxed);
     }
-    release_cv.notify_one();
+    release_cv.notify_all();
 }
 
 void SinkStream::StopSilentDevice() {

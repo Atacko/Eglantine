@@ -116,6 +116,16 @@ f6dd5c97f27de789 7e60 R13=uR253
 
 Start with `EDEN_NX2_STAGE_CACHE=0` so the program is translated rather than loaded from the stage cache.
 
+### Checking signed predicate masks
+
+Both VTX-HLE and Emulated GPU run constant propagation on translated Ampere shaders.
+When inspecting a vertex shader after a Vulkan device loss, check for `IAbs32` or
+`SMax32(x, -x)` on a merged predicate such as `select(p, -s, 1 - s)`, where `s` is
+zero or one. These patterns can trigger NVIDIA compiler issues. The optimizer
+uses the low bit for signed masks and removes the absolute value for nonnegative
+masks. It keeps the original operation whenever it cannot prove that all possible
+inputs are in `{-1, 0, 1}`. Run the `[predicate-mask]` test filter to check both cases.
+
 ## Frame dump contents
 
 A frame dump records color targets from each pass, storage images written by compute dispatches, and the presented image as `.raw.zst` files with PNG previews. `manifest.jsonl` records draw/dispatch indices, shader hashes and native program keys, formats, dimensions, GPU addresses, and per-channel statistics. Float previews are sRGB-encoded; NaN and Inf pixels appear magenta. Readbacks are encoded on a worker thread; staging is drained every 256 MiB, and captures stop at 2 GiB with `"truncated": true` in the summary.

@@ -9,6 +9,7 @@
 
 #include "common/logging.h"
 #include "common/settings.h"
+#include "core/frontend/framebuffer_layout.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -19,8 +20,7 @@ Swapchain::Swapchain(
     VkSurfaceKHR_T* surface_,
     const Device& device_,
     Scheduler& scheduler_,
-    u32 width_,
-    u32 height_)
+    const Layout::FramebufferLayout& layout)
     : surface(surface_)
     , device{device_}
     , scheduler{scheduler_}
@@ -39,10 +39,10 @@ Swapchain::Swapchain(
             .flags = 0,
         });
     }
-    const VkResult result = TryCreate(surface, width_, height_);
+    const VkResult result = TryCreate(surface, layout.width, layout.height);
     if (result != VK_SUCCESS) {
-        LOG_ERROR(Render_Vulkan, "Initial swapchain creation failed at {}x{}: {}", width_, height_,
-                  string_VkResult(result));
+        LOG_ERROR(Render_Vulkan, "Initial swapchain creation failed at {}x{}: {}", layout.width,
+                  layout.height, string_VkResult(result));
         vk::Check(result);
     }
 }

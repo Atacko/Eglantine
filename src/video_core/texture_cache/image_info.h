@@ -53,6 +53,7 @@ struct ImageInfo {
     u32 tile_width_spacing = 0;
     bool native_tiling = false;
     bool maxwell_gob_layout = false;
+    bool is_color_target = false;
     bool rescaleable = false;
     bool downscaleable = false;
     bool forced_flushed = false;

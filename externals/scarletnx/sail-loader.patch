@@ -1,0 +1,1066 @@
+diff --git a/src/common/cpu/recompiler/CMakeLists.txt b/src/common/cpu/recompiler/CMakeLists.txt
+index cd8c546..1559d17 100644
+--- a/src/common/cpu/recompiler/CMakeLists.txt
++++ b/src/common/cpu/recompiler/CMakeLists.txt
+@@ -104,11 +104,13 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/armlib_object.c"
+     DEPENDS "${snx_rtlib_gen}" "${CMAKE_CURRENT_BINARY_DIR}/armlib${CMAKE_C_OUTPUT_EXTENSION}" VERBATIM)
+ 
+ add_library(snx_recompiler_core STATIC object/link.c object/link_elf.c object/link_coff.c object/link_macho.c
+-    object/elf_object.c object/objects_pack.c loader/code_loader.c loader/code_loader_coff.c loader/gdb_jit.c
++    object/elf_object.c object/objects_pack.c object/fresh_image.c
++    loader/code_loader.c loader/code_loader_coff.c loader/gdb_jit.c
+     "${CMAKE_CURRENT_BINARY_DIR}/rtlib_object.c" "${CMAKE_CURRENT_BINARY_DIR}/armlib_object.c")
+ set_target_properties(snx_recompiler_core PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
+ # The object loader in strict ISO C23 (RFC #142), after the target's -std
+-set_source_files_properties(object/elf_object.c loader/code_loader.c loader/code_loader_coff.c loader/gdb_jit.c
++set_source_files_properties(object/elf_object.c object/fresh_image.c
++                            loader/code_loader.c loader/code_loader_coff.c loader/gdb_jit.c
+                             PROPERTIES COMPILE_OPTIONS "-std=c23;-pedantic-errors")
+ target_compile_options(snx_recompiler_core PRIVATE -Wall -Wextra -Werror=missing-prototypes)
+ target_compile_definitions(snx_recompiler_core PRIVATE _CRT_SECURE_NO_WARNINGS)
+diff --git a/src/common/cpu/recompiler/library.c b/src/common/cpu/recompiler/library.c
+index 0107027..9e44a75 100644
+--- a/src/common/cpu/recompiler/library.c
++++ b/src/common/cpu/recompiler/library.c
+@@ -19,6 +19,7 @@
+ #include "common/cpu/arm/simd.h"
+ #include "common/cpu/recompiler/jit/jit_service.h"
+ #include "common/cpu/recompiler/object/link.h"
++#include "common/cpu/recompiler/object/fresh_image.h"
+ #include "common/cpu/recompiler/loader/code_loader.h"
+ #include "common/cpu/recompiler/object/objects_pack.h"
+ #include "common/cpu/recompiler/mach/native.h"
+@@ -29,6 +30,7 @@
+ #include "common/utilities/endian.h"
+ #include "common/platform/time.h"
+ #include "common/platform/file.h"
++#include <errno.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -87,6 +89,10 @@ struct snx_recompiler {
+     const SnxU32* without; /* snx_native_without's */
+     size_t without_count;
+     char error[1024];
++    snx_profile_fn profile;
++    void* profile_context;
++    int inprocess_delta_loader;
++    int file_backed_rx;
+     /* PowerPC64: the code arena every module of the recompiler is loaded into, with the runtime library once, so all
+        of them share one TOC (code_loader.h): a guest's jump from one module's code into another's keeps r2. Made by
+        the first module, freed with the last (an execve frees them all) */
+@@ -94,6 +100,27 @@ struct snx_recompiler {
+     size_t arena_modules;
+ };
+ 
++void snx_recompiler_set_inprocess_delta_loader(struct snx_recompiler* r, int enabled) {
++    r->inprocess_delta_loader = enabled != 0;
++}
++
++void snx_recompiler_set_file_backed_rx(struct snx_recompiler* r, int enabled) {
++    r->file_backed_rx = enabled != 0;
++}
++
++void snx_recompiler_set_profile(struct snx_recompiler* r, snx_profile_fn fn, void* context) {
++    r->profile = fn;
++    r->profile_context = context;
++}
++
++static double profile_now(const struct snx_recompiler* r) { return r->profile ? snx_seconds() : 0; }
++
++static void profile_end(const struct snx_recompiler* r, enum snx_profile_stage stage, double start,
++                        size_t bytes, int success) {
++    if (r->profile)
++        r->profile(r->profile_context, stage, (uint64_t)((snx_seconds() - start) * 1000000000.0), bytes, success);
++}
++
+ typedef struct {
+     uint64_t start, end, prefix_max_end;
+     GuestFn code;
+@@ -115,6 +142,9 @@ struct snx_recompiled {
+     void* image;       /* dlopen/LoadLibrary handle */
+     char* image_file;  /* Windows: the DLL's file, deleted after FreeLibrary */
+     int image_fd;      /* Linux: the memfd the module was loaded from, kept open while it is (see load_image) */
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++    SnxFreshImage fresh_image;
++#endif
+     _Atomic GuestFn* dispatch; /* (pc - code_lo) >> 2 -> function, NULL for one the JIT compiles when reached */
+     /* snx_recompiled_set_fallback's: what a miss runs instead of the module's JIT, NULL for the JIT */
+     _Atomic GuestFn fallback;
+@@ -496,6 +526,7 @@ static void report(struct snx_recompiler* r, const char* fmt, ...) {
+ 
+ /* ---- loading the linked module into this process ---- */
+ 
++#if !defined(__powerpc64__)
+ #ifndef _WIN32
+ static void* open_image(const char* path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
+ #endif
+@@ -506,21 +537,27 @@ static void* open_image(const char* path) { return dlopen(path, RTLD_NOW | RTLD_
+    The memfd stays open as long as the module is loaded: dlopen looks a path up among the objects already loaded
+    before opening it, and a closed descriptor's number is the next one memfd_create hands out, so two modules
+    loaded through the same "/proc/self/fd/N" would be one */
+-static int load_image(struct snx_recompiler* r, struct snx_recompiled* m, const unsigned char* data, size_t size) {
++static int open_linked_image(struct snx_recompiler* r, struct snx_recompiled* m, const unsigned char* data, size_t size) {
+ #ifdef SNX_MEMFD
+-    {
++    /* snx_recompile_from deltas can live for the entire guest process. Do not hold an fd for each. */
++    if (m->view_count) {
+         int fd = memfd_create("scarletnx-recompiled", MFD_CLOEXEC);
+         if (fd >= 0) {
+             size_t done = 0;
+             char proc[64];
++            double start = profile_now(r);
+             while (done < size) {
+                 ssize_t n = write(fd, data + done, size - done);
++                if (n < 0 && errno == EINTR) continue;
+                 if (n <= 0) break;
+                 done += (size_t)n;
+             }
++            profile_end(r, SNX_PROFILE_IMAGE_WRITE, start, size, done == size);
+             if (done == size) {
+                 snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
++                start = profile_now(r);
+                 m->image = open_image(proc);
++                profile_end(r, SNX_PROFILE_DLOPEN, start, 0, m->image != NULL);
+             }
+             if (m->image) {
+                 m->image_fd = fd;
+@@ -545,15 +582,24 @@ static int load_image(struct snx_recompiler* r, struct snx_recompiled* m, const
+ #ifdef _WIN32
+     char* path = snx_path_join(dir, "recompiled.dll");
+ #else
+-    char* path = snx_path_join(dir, "recompiled.so");
++    static _Atomic unsigned long long serial;
++    char name[48];
++    /* A removed temp directory name may recur while dlopen still remembers the old path. */
++    snprintf(name, sizeof(name), "recompiled-%llu.so", atomic_fetch_add_explicit(&serial, 1, memory_order_relaxed));
++    char* path = snx_path_join(dir, name);
+ #endif
+-    if (snx_write_file(path, data, size)) {
+-        fail(r, "cannot write the recompiled module to %s", path);
++    double start = profile_now(r);
++    int write_failed = snx_write_file(path, data, size);
++    int write_errno = errno;
++    profile_end(r, SNX_PROFILE_IMAGE_WRITE, start, size, !write_failed);
++    if (write_failed) {
++        fail(r, "cannot write the recompiled module to %s: %s", path, strerror(write_errno));
+         snx_remove_tree(dir);
+         free(dir);
+         free(path);
+         return -1;
+     }
++    start = profile_now(r);
+ #ifdef _WIN32
+     {
+         int wide = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+@@ -562,15 +608,17 @@ static int load_image(struct snx_recompiler* r, struct snx_recompiled* m, const
+             m->image = (void*)LoadLibraryW(wpath);
+         free(wpath);
+     }
++    if (!m->image) fail(r, "cannot load the recompiled module (Windows error %lu)", (unsigned long)GetLastError());
++    profile_end(r, SNX_PROFILE_DLOPEN, start, 0, m->image != NULL);
+     if (m->image) {
+         m->image_file = dir; /* the folder, removed with the DLL when the module is freed */
+         free(path);
+         return 0;
+     }
+-    fail(r, "cannot load the recompiled module (Windows error %lu)", (unsigned long)GetLastError());
+ #else
+     m->image = open_image(path);
+     if (!m->image) fail(r, "cannot load the recompiled module: %s", dlerror());
++    profile_end(r, SNX_PROFILE_DLOPEN, start, 0, m->image != NULL);
+ #endif
+     snx_remove_tree(dir);
+     free(dir);
+@@ -585,8 +633,12 @@ static void* image_symbol(struct snx_recompiled* m, const char* name) {
+     return dlsym(m->image, name);
+ #endif
+ }
++#endif
+ 
+ static void unload_image(struct snx_recompiled* m) {
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++    if (m->fresh_image.size) snx_fresh_image_unload(&m->fresh_image);
++#endif
+     if (!m->image) return;
+ #ifdef _WIN32
+     FreeLibrary((HMODULE)m->image);
+@@ -597,19 +649,23 @@ static void unload_image(struct snx_recompiled* m) {
+ #else
+     dlclose(m->image);
+ #if defined(__linux__)
+-    if (m->image_fd >= 0) close(m->image_fd);
++    if (m->image_fd >= 0) {
++        close(m->image_fd);
++        m->image_fd = -1;
++    }
+ #endif
+ #endif
+     m->image = NULL;
+ }
+ 
+-/* the dispatch table from the descriptor; the interpreter entry comes from a lookup of a pc the table leaves empty */
++/* the dispatch table from the native data descriptor */
+ static int load_descriptor(struct snx_recompiler* r, struct snx_recompiled* m, const Descriptor* d) {
+-    if (!d || d->abi != SNX_ABI) {
+-        fail(r, "the recompiled module's descriptor is missing or of another ABI");
++    size_t slots = (size_t)((m->code_hi - m->code_lo + 3) / 4);
++    if (!d || d->abi != SNX_ABI || d->reserved || d->interp || d->count > slots ||
++        (d->count && (!d->addresses || !d->functions)) || (m->hook_direct_calls && !d->stale)) {
++        fail(r, "the recompiled module's descriptor is missing, incomplete or of another ABI");
+         return -1;
+     }
+-    size_t slots = (size_t)((m->code_hi - m->code_lo + 3) / 4);
+     /* one slot more, in front of the table: the module, for default_miss to find from cpu->disp. Generated code only
+        indexes the table from its start */
+     void** block = (void**)calloc(slots + 1, sizeof(void*));
+@@ -631,6 +687,89 @@ static int load_descriptor(struct snx_recompiler* r, struct snx_recompiled* m, c
+     return 0;
+ }
+ 
++#if !defined(__powerpc64__)
++static int load_image(struct snx_recompiler* r, struct snx_recompiled* m, const unsigned char* data,
++                      size_t size, enum snx_profile_stage stage) {
++    const double start = profile_now(r);
++    int rc = open_linked_image(r, m, data, size);
++    if (!rc) {
++        rc = load_descriptor(r, m, (const Descriptor*)image_symbol(m, DESCRIPTOR_SYMBOL));
++        if (rc) unload_image(m);
++    }
++    profile_end(r, stage, start, 0, !rc);
++    return rc;
++}
++#endif
++
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++static int contains_data(const SnxFreshImage* image, const SnxFreshLayout* layout, const void* address, size_t size) {
++    return snx_fresh_image_contains(image, address, size, 0, layout->r_size) ||
++           snx_fresh_image_contains(image, address, size, layout->rw_offset, layout->rw_reloc_size);
++}
++
++static int checked_descriptor(const SnxFreshImage* image, const SnxFreshLayout* layout,
++                              const struct snx_recompiled* m, const Descriptor* d) {
++    if ((uintptr_t)d % _Alignof(Descriptor) || !contains_data(image, layout, d, sizeof(*d)) ||
++        d->abi != SNX_ABI || d->reserved || d->interp || !d->count ||
++        d->count > (m->code_hi - m->code_lo) / 4 ||
++        d->count > SIZE_MAX / sizeof(*d->addresses) || d->count > SIZE_MAX / sizeof(*d->functions) ||
++        (uintptr_t)d->addresses % _Alignof(uint64_t) || (uintptr_t)d->functions % _Alignof(GuestFn) ||
++        !snx_fresh_image_contains(image, d->addresses, d->count * sizeof(*d->addresses), 0, layout->r_size) ||
++        !contains_data(image, layout, d->functions, d->count * sizeof(*d->functions)))
++        return 0;
++    if (m->hook_direct_calls) {
++        if (!snx_fresh_image_contains(image, d->stale, m->functions, layout->rw_offset + layout->rw_file_size,
++                                      layout->rw_mem_size - layout->rw_file_size))
++            return 0;
++    } else if (d->stale) {
++        return 0;
++    }
++    for (size_t i = 0; i < d->count; ++i) {
++        uint64_t address = d->addresses[i];
++        if (address < m->code_lo || address >= m->code_hi || (address & 3) ||
++            (i && address <= d->addresses[i - 1]) ||
++            !snx_fresh_image_contains(image, (const void*)(uintptr_t)d->functions[i], 1,
++                                      layout->rx_offset, layout->rx_size))
++            return 0;
++    }
++    return 1;
++}
++
++static void profile_rx_file(void* context, int mapping, uint64_t ns, size_t bytes, int success) {
++    const struct snx_recompiler* r = context;
++    r->profile(r->profile_context, mapping ? SNX_PROFILE_RX_FILE_MAP : SNX_PROFILE_RX_FILE_WRITE, ns, bytes, success);
++}
++
++static int load_fresh_image(struct snx_recompiler* r, struct snx_recompiled* m, const SnxLinkOutput* linked) {
++    SnxFreshImage image = {0};
++    const SnxFreshTextBacking backing = {
++        .directory = r->cache, .profile = r->profile ? profile_rx_file : NULL, .context = r,
++    };
++    double start = profile_now(r);
++    int rc = snx_fresh_image_load(linked, &image, r->file_backed_rx ? &backing : NULL);
++    profile_end(r, SNX_PROFILE_INPROCESS_MAP, start, image.size, !rc);
++    if (rc) {
++        fail(r, r->file_backed_rx ? "fresh incremental image failed disk RX mapping or protection validation"
++                                 : "fresh incremental image failed mapping or protection validation");
++        return -1;
++    }
++    start = profile_now(r);
++    const Descriptor* d = (const Descriptor*)(image.base + linked->fresh.descriptor);
++    if (!checked_descriptor(&image, &linked->fresh, m, d)) {
++        fail(r, "fresh incremental image has an invalid descriptor");
++        rc = -1;
++    } else {
++        rc = load_descriptor(r, m, d);
++    }
++    profile_end(r, SNX_PROFILE_INPROCESS_DESCRIPTOR, start, 0, !rc);
++    if (rc)
++        snx_fresh_image_unload(&image);
++    else
++        m->fresh_image = image;
++    return rc;
++}
++#endif
++
+ /* ---- the native back end's units ---- */
+ 
+ typedef struct {
+@@ -846,33 +985,32 @@ static char* cache_path(struct snx_recompiler* r, SnxCodegen* codegen) {
+ /* the cached module at path, loaded; nonzero when there is none or it can't be loaded (then it is made again) */
+ static int load_cached(struct snx_recompiler* r, struct snx_recompiled* m, const char* path) {
+     size_t size = 0;
++    const double start = profile_now(r);
+     unsigned char* data = snx_read_file(path, &size);
+-    int rc = -1;
++    profile_end(r, SNX_PROFILE_CACHE_READ, start, data ? size : 0, data != NULL);
+     if (!data) return -1;
+-    if (!load_image(r, m, data, size)) {
+-        const Descriptor* describe = (const Descriptor*)image_symbol(m, DESCRIPTOR_SYMBOL);
+-        rc = describe ? load_descriptor(r, m, describe) : -1;
+-        if (rc) {
+-            free(m->dispatch);
+-            m->dispatch = NULL;
+-            unload_image(m);
+-        }
+-    }
++    int rc = load_image(r, m, data, size, SNX_PROFILE_CACHE_IMAGE_LOAD);
+     free(data);
+     r->error[0] = 0;
+     return rc;
+ }
+ #endif
+ /* saved under a temporary name first and then renamed: another process may be loading the same module */
+-static void save_cached(const char* path, const unsigned char* data, size_t size) {
+-    static unsigned long serial;
+-    char* temporary = snx_format("%s.%lu.%lu.tmp", path, (unsigned long)(snx_seconds() * 1000000.0), ++serial);
+-    if (!snx_write_file(temporary, data, size) && !plat_replace_file(temporary, path)) {
+-        free(temporary);
+-        return;
+-    }
+-    snx_remove_tree(temporary);
++static void save_cached(struct snx_recompiler* r, const char* path, const unsigned char* data, size_t size) {
++    static _Atomic unsigned long serial;
++    const double start = profile_now(r);
++#ifdef _WIN32
++    const unsigned long pid = GetCurrentProcessId();
++#else
++    const unsigned long pid = (unsigned long)getpid();
++#endif
++    char* temporary = snx_format("%s.%lu.%llu.%lu.tmp", path, pid,
++                                 (unsigned long long)(snx_seconds() * 1000000.0),
++                                 atomic_fetch_add_explicit(&serial, 1, memory_order_relaxed));
++    int failed = snx_write_file(temporary, data, size) || plat_replace_file(temporary, path);
++    if (failed) snx_remove_tree(temporary);
+     free(temporary);
++    profile_end(r, SNX_PROFILE_CACHE_WRITE, start, size, !failed);
+ }
+ 
+ #if defined(__powerpc64__)
+@@ -897,24 +1035,24 @@ static int arena_load(struct snx_recompiler* r, struct snx_recompiled* m, const
+         fail(r, "loading the recompiled module failed: %s", error);
+         return -1;
+     }
++    if (load_descriptor(r, m, (const Descriptor*)(uintptr_t)address)) return -1;
+     m->arena_owner = r;
+     ++r->arena_modules;
+-    return load_descriptor(r, m, (const Descriptor*)(uintptr_t)address);
++    return 0;
+ }
+ 
+ /* the cached module's objects at path, loaded; nonzero when there are none or they can't be (then made again) */
+ static int load_cached_objects(struct snx_recompiler* r, struct snx_recompiled* m, const char* path) {
+     size_t size = 0, count = 0;
++    double start = profile_now(r);
+     unsigned char* data = snx_read_file(path, &size);
+-    SnxLinkInput* inputs = data ? snx_objects_unpack(data, size, "cached object", &count) : NULL;
++    profile_end(r, SNX_PROFILE_CACHE_READ, start, data ? size : 0, data != NULL);
++    if (!data) return -1;
++    start = profile_now(r);
++    SnxLinkInput* inputs = snx_objects_unpack(data, size, "cached object", &count);
+     int rc = -1;
+-    if (!inputs) goto done;
+-    rc = arena_load(r, m, inputs, count);
+-    if (rc) {
+-        free(m->dispatch);
+-        m->dispatch = NULL;
+-    }
+-done:
++    if (inputs) rc = arena_load(r, m, inputs, count);
++    profile_end(r, SNX_PROFILE_CACHE_IMAGE_LOAD, start, 0, !rc);
+     free(inputs);
+     free(data);
+     r->error[0] = 0;
+@@ -922,7 +1060,7 @@ done:
+ }
+ #endif
+ 
+-static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m, SnxCodegen* codegen) {
++static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m, SnxCodegen* codegen, int incremental) {
+     Queue q;
+     SnxLinkInput* inputs = NULL;
+     SnxLinkOutput linked = {0};
+@@ -931,6 +1069,7 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+     char error[1024];
+     int rc = -1;
+     char* cached = NULL;
++    double start;
+     memset(&q, 0, sizeof(q));
+     error[0] = 0;
+     if (!r->x64) {
+@@ -941,27 +1080,42 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+             snx_native_name());
+         return -1;
+     }
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++    const int fresh = incremental && r->inprocess_delta_loader;
++    /* Cached images also map writable data, so check before trying the disk cache. */
++    if (fresh && !snx_fresh_image_policy_safe()) {
++        fail(r, "incremental image loading requires a verified W^X personality");
++        return -1;
++    }
++#else
++    (void)incremental;
++#endif
+     if (r->cache) {
++        start = profile_now(r);
+         cached = cache_path(r, codegen);
+ #if defined(__powerpc64__)
+-        if (!load_cached_objects(r, m, cached)) {
++        int hit = !load_cached_objects(r, m, cached);
+ #else
+-        if (!load_cached(r, m, cached)) {
++        int hit = !load_cached(r, m, cached);
+ #endif
++        profile_end(r, SNX_PROFILE_CACHE_LOOKUP, start, 0, hit);
++        if (hit) {
+             free(cached);
+             return 0;
+         }
+     }
++    start = profile_now(r);
+     units = chunks(codegen, r->jobs, &count);
+     if (!units) {
++        profile_end(r, SNX_PROFILE_NATIVE_UNITS, start, 0, 0);
+         fail(r, "out of memory");
+-        return -1;
++        goto done;
+     }
+     q.units = (Unit*)calloc(count ? count : 1, sizeof(*q.units));
+     if (!q.units) {
++        profile_end(r, SNX_PROFILE_NATIVE_UNITS, start, 0, 0);
+         fail(r, "out of memory");
+-        free(units);
+-        return -1;
++        goto done;
+     }
+     for (i = 0; i < count; ++i) {
+         q.units[i].first = units[i];
+@@ -982,12 +1136,14 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+     report(r, "%s back end: %lu code unit%s and the descriptor\n", snx_native_name(), (unsigned long)count,
+            count == 1 ? "" : "s");
+     if (count) run_queue(&q, r->jobs);
++    profile_end(r, SNX_PROFILE_NATIVE_UNITS, start, 0, !q.failed);
+     if (q.failed) {
+         fail(r, "%s", q.error);
+         goto done;
+     }
+     {
+         /* the descriptor, of every entry */
++        start = profile_now(r);
+         size_t entry_count = 0;
+         Entry* e = entries(codegen, &entry_count);
+         uint64_t* addresses = (uint64_t*)calloc(entry_count ? entry_count : 1, sizeof *addresses);
+@@ -1001,6 +1157,7 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+         free(e);
+         free(addresses);
+         free(functions);
++        profile_end(r, SNX_PROFILE_NATIVE_METADATA, start, 0, !failed);
+         if (failed) {
+             fail(r, "%s", error);
+             goto done;
+@@ -1040,38 +1197,44 @@ static int recompile_native(struct snx_recompiler* r, struct snx_recompiled* m,
+ #if defined(__powerpc64__)
+     /* into the arena instead of a module file of its own (arena_load): the cache keeps the objects */
+     (void)exports;
+-    if (arena_load(r, m, inputs + 1, n - 1)) goto done;
++    start = profile_now(r);
++    int failed = arena_load(r, m, inputs + 1, n - 1);
++    profile_end(r, SNX_PROFILE_IMAGE_LOAD, start, 0, !failed);
++    if (failed) goto done;
+     if (cached) {
+         size_t packed_size;
+         unsigned char* packed = snx_objects_pack(inputs + 1, n - 1, &packed_size);
+-        if (packed) save_cached(cached, packed, packed_size);
++        if (packed) save_cached(r, cached, packed, packed_size);
+         free(packed);
+     }
+-    rc = 0;
+-    goto done;
+-#endif
++#else
++    start = profile_now(r);
+ #ifdef _WIN32
+-    if (snx_link(inputs, n, exports, 1, "recompiled.dll", &linked, error, sizeof(error))) {
++    int failed = snx_link(inputs, n, exports, 1, "recompiled.dll", &linked, error, sizeof(error));
+ #else
+-    if (snx_link(inputs, n, exports, 1, "recompiled.so", &linked, error, sizeof(error))) {
++    int failed = snx_link(inputs, n, exports, 1, "recompiled.so", &linked, error, sizeof(error));
+ #endif
++    profile_end(r, SNX_PROFILE_LINK, start, 0, !failed);
++    if (failed) {
+         fail(r, "linking the recompiled module failed: %s", error);
+         goto done;
+     }
+     report(r, "%s module: %.1f MB\n", snx_native_name(), (double)linked.size / 1000000.0);
+-    if (load_image(r, m, linked.data, linked.size)) goto done;
+-    if (cached) save_cached(cached, linked.data, linked.size);
+-    {
+-        const Descriptor* describe = (const Descriptor*)image_symbol(m, DESCRIPTOR_SYMBOL);
+-        if (!describe) {
+-            fail(r, "the recompiled module exports no descriptor");
+-            goto done;
+-        }
+-        if (load_descriptor(r, m, describe)) goto done;
+-    }
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++    if (fresh) {
++        start = profile_now(r);
++        failed = load_fresh_image(r, m, &linked);
++        profile_end(r, SNX_PROFILE_INPROCESS_LOAD, start, 0, !failed);
++        profile_end(r, SNX_PROFILE_IMAGE_LOAD, start, 0, !failed);
++    } else
++#endif
++        failed = load_image(r, m, linked.data, linked.size, SNX_PROFILE_IMAGE_LOAD);
++    if (failed) goto done;
++    if (cached) save_cached(r, cached, linked.data, linked.size);
++#endif
+     rc = 0;
+ done:
+-    for (i = 0; i < count; ++i) free(q.units[i].x64);
++    for (i = 0; q.units && i < count; ++i) free(q.units[i].x64);
+     free(q.units);
+     free(units);
+     free(inputs);
+@@ -1231,7 +1394,8 @@ static int keep_invalidation_map(struct snx_recompiler* r, struct snx_recompiled
+ }
+ 
+ /* the backend's half of snx_recompile_ranges and snx_recompile_from, for the functions codegen found; frees codegen */
+-static struct snx_recompiled* recompile(struct snx_recompiler* r, struct snx_recompiled* m, SnxCodegen* codegen) {
++static struct snx_recompiled* recompile(struct snx_recompiler* r, struct snx_recompiled* m, SnxCodegen* codegen,
++                                       int incremental) {
+     m->functions = codegen->function_count;
+     /* A module that keeps its code has a JIT, and its units go in one file of the cache folder that the modules and
+        processes using the folder share. Without the memory for the path there is no file, and the JIT still works */
+@@ -1239,7 +1403,7 @@ static struct snx_recompiled* recompile(struct snx_recompiler* r, struct snx_rec
+     m->hook_direct_calls = codegen->hook_direct_calls;
+     int rc;
+     r->x64_made = 0;
+-    rc = recompile_native(r, m, codegen);
++    rc = recompile_native(r, m, codegen, incremental);
+     m->x64_functions = r->x64_made;
+     if (!rc) rc = keep_invalidation_map(r, m, codegen);
+     snx_codegen_free(codegen);
+@@ -1294,7 +1458,7 @@ struct snx_recompiled* snx_recompile_ranges(struct snx_recompiler* r, const stru
+     free(views);
+     report(r, "%lu functions, %lu instructions\n", (unsigned long)codegen.function_count,
+            (unsigned long)codegen.instruction_count);
+-    return recompile(r, m, &codegen);
++    return recompile(r, m, &codegen, 0);
+ }
+ 
+ struct snx_recompiled* snx_recompile_from(struct snx_recompiler* r, const struct snx_code_range* ranges,
+@@ -1302,10 +1466,16 @@ struct snx_recompiled* snx_recompile_from(struct snx_recompiler* r, const struct
+                                           int (*skip)(void* context, uint64_t address), void* context) {
+     SnxCodegen codegen;
+     uint64_t lo, hi;
++    const double start = profile_now(r);
+     r->error[0] = 0;
+     SnxCodeImage* views = images(r, ranges, range_count, 1, &lo, &hi);
+-    if (!views) return NULL;
+-    if (snx_codegen_analyze_from(&codegen, views, range_count, hints, hint_count, limit, skip, context, r->features)) {
++    if (!views) {
++        profile_end(r, SNX_PROFILE_DISCOVERY, start, 0, 0);
++        return NULL;
++    }
++    int failed = snx_codegen_analyze_from(&codegen, views, range_count, hints, hint_count, limit, skip, context, r->features);
++    profile_end(r, SNX_PROFILE_DISCOVERY, start, 0, !failed);
++    if (failed) {
+         fail(r, "no code at the starting addresses");
+         snx_codegen_free(&codegen);
+         free(views);
+@@ -1333,7 +1503,7 @@ struct snx_recompiled* snx_recompile_from(struct snx_recompiler* r, const struct
+         if (first < m->code_lo) m->code_lo = first;
+         if (last > m->code_hi) m->code_hi = last;
+     }
+-    return recompile(r, m, &codegen);
++    return recompile(r, m, &codegen, 1);
+ }
+ 
+ void snx_recompiled_free(struct snx_recompiled* m) {
+diff --git a/src/common/cpu/recompiler/object/fresh_image.c b/src/common/cpu/recompiler/object/fresh_image.c
+new file mode 100644
+index 0000000..57bf14b
+--- /dev/null
++++ b/src/common/cpu/recompiler/object/fresh_image.c
+@@ -0,0 +1,209 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++   Copyright 2026 Eglantine Emulator Project */
++#if defined(__linux__) && !defined(_GNU_SOURCE)
++#define _GNU_SOURCE
++#endif
++#include "common/cpu/recompiler/object/fresh_image.h"
++
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++#include "common/cpu/recompiler/object/elf_defs.h"
++#include <errno.h>
++#include <fcntl.h>
++#include <linux/magic.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/mman.h>
++#include <sys/personality.h>
++#include <sys/stat.h>
++#include <sys/statfs.h>
++#include <time.h>
++#include <unistd.h>
++
++#define PAGE_SIZE_BYTES ((size_t)4096)
++#define MAX_IMAGE_BYTES ((size_t)64 << 20)
++
++static int fits(size_t offset, size_t size, size_t limit) {
++    return offset <= limit && size <= limit - offset;
++}
++
++static int within(size_t offset, size_t size, size_t start, size_t length) {
++    return offset >= start && fits(offset - start, size, length);
++}
++
++static size_t round_page(size_t size) {
++    return (size + PAGE_SIZE_BYTES - 1) & ~(PAGE_SIZE_BYTES - 1);
++}
++
++int snx_fresh_image_contains(const SnxFreshImage* image, const void* address, size_t size,
++                             size_t segment, size_t segment_size) {
++    uintptr_t base = (uintptr_t)image->base, ptr = (uintptr_t)address;
++    return image->base && size && fits(segment, segment_size, image->size) && ptr >= base &&
++           within(ptr - base, size, segment, segment_size);
++}
++
++static int valid_layout(const SnxLinkOutput* linked) {
++    const SnxFreshLayout* l = &linked->fresh;
++    /* Accept only three adjacent page ranges, R/RX/RW. */
++    return linked->data && l->r_size && l->rx_size && l->rw_file_size &&
++           l->r_size <= MAX_IMAGE_BYTES && l->r_size <= linked->size &&
++           fits(l->rx_offset, l->rx_size, MAX_IMAGE_BYTES) &&
++           fits(l->rx_offset, l->rx_size, linked->size) &&
++           fits(l->rw_offset, l->rw_mem_size, MAX_IMAGE_BYTES) &&
++           fits(l->rw_offset, l->rw_file_size, linked->size) &&
++           l->rx_offset == round_page(l->r_size) &&
++           l->rw_offset == round_page(l->rx_offset + l->rx_size) &&
++           l->rw_reloc_size <= l->rw_file_size && l->rw_file_size <= l->rw_mem_size &&
++           l->rela_offset <= l->r_size && l->rela_count <= (l->r_size - l->rela_offset) / sizeof(Elf64_Rela) &&
++           l->descriptor &&
++           (l->descriptor < l->r_size || within(l->descriptor, 1, l->rw_offset, l->rw_reloc_size));
++}
++
++static int relocate(const SnxLinkOutput* linked, unsigned char* base) {
++    const SnxFreshLayout* l = &linked->fresh;
++    size_t i;
++    for (i = 0; i < l->rela_count; ++i) {
++        Elf64_Rela r;
++        size_t target;
++        memcpy(&r, linked->data + l->rela_offset + i * sizeof(r), sizeof(r));
++        if (r.r_info != ELF64_R_INFO(0, R_X86_64_RELATIVE) || r.r_addend <= 0 ||
++            r.r_offset % sizeof(uint64_t) ||
++            !within(r.r_offset, sizeof(uint64_t), l->rw_offset, l->rw_reloc_size))
++            return -1;
++        target = (size_t)r.r_addend;
++        if (target >= l->r_size && !within(target, 1, l->rx_offset, l->rx_size) &&
++            !within(target, 1, l->rw_offset, l->rw_mem_size))
++            return -1;
++        snx_link_put64(base + r.r_offset, (uintptr_t)(base + target));
++    }
++    return 0;
++}
++
++int snx_fresh_image_policy_safe(void) {
++    const int flags = personality(0xffffffffUL);
++    return flags >= 0 && !(flags & READ_IMPLIES_EXEC);
++}
++
++static int local_disk_type(long type) {
++    return type == EXT4_SUPER_MAGIC || type == XFS_SUPER_MAGIC || type == BTRFS_SUPER_MAGIC ||
++           type == F2FS_SUPER_MAGIC;
++}
++
++/* The inode never has a name. O_EXCL also disallows linking it into the filesystem. */
++static int text_file(const char* directory, const unsigned char* data, size_t size) {
++    int dir, writer, reader = -1, result;
++    struct stat original, opened;
++    struct statfs fs;
++    char path[64];
++    size_t written = 0;
++    if (!directory) return -1;
++    dir = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
++    if (dir < 0) return -1;
++    if (fstat(dir, &original) || original.st_uid != geteuid() ||
++        (original.st_mode & (S_IWGRP | S_IWOTH)) || fstatfs(dir, &fs) || !local_disk_type(fs.f_type)) {
++        close(dir);
++        return -1;
++    }
++    writer = openat(dir, ".", O_TMPFILE | O_EXCL | O_WRONLY | O_CLOEXEC, S_IRUSR | S_IWUSR);
++    close(dir);
++    if (writer < 0) return -1;
++    while (written < size) {
++        ssize_t n = write(writer, data + written, size - written);
++        if (n < 0 && errno == EINTR) continue;
++        if (n <= 0) goto done;
++        written += (size_t)n;
++    }
++    /* Wait for data writeback so these ephemeral pages can be reclaimed without swap.
++       No inode or metadata durability is needed. */
++    do {
++        result = sync_file_range(writer, 0, size, SYNC_FILE_RANGE_WAIT_BEFORE |
++                                                SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER);
++    } while (result && errno == EINTR);
++    if (result || fchmod(writer, S_IRUSR) || fstat(writer, &original) ||
++        !S_ISREG(original.st_mode) || original.st_nlink || original.st_size != (off_t)size)
++        goto done;
++    snprintf(path, sizeof(path), "/proc/self/fd/%d", writer);
++    reader = open(path, O_RDONLY | O_CLOEXEC);
++    if (reader >= 0 &&
++        (fstat(reader, &opened) || opened.st_dev != original.st_dev || opened.st_ino != original.st_ino ||
++         opened.st_nlink || opened.st_size != original.st_size)) {
++        close(reader);
++        reader = -1;
++    }
++done:
++    if (close(writer) && reader >= 0) {
++        close(reader);
++        reader = -1;
++    }
++    return reader;
++}
++
++static uint64_t text_now(const SnxFreshTextBacking* backing) {
++    struct timespec now;
++    if (!backing->profile || clock_gettime(CLOCK_MONOTONIC, &now)) return 0;
++    return (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
++}
++
++static void text_profile(const SnxFreshTextBacking* backing, int mapping, uint64_t start,
++                          size_t bytes, int success) {
++    if (backing->profile) {
++        uint64_t end = text_now(backing);
++        backing->profile(backing->context, mapping, start && end >= start ? end - start : 0,
++                         bytes, success);
++    }
++}
++
++static int map_text(const SnxFreshTextBacking* backing, const SnxLinkOutput* linked, unsigned char* base) {
++    const SnxFreshLayout* l = &linked->fresh;
++    const size_t size = l->rw_offset - l->rx_offset;
++    unsigned char* address = base + l->rx_offset;
++    uint64_t start = text_now(backing);
++    int reader = text_file(backing->directory, linked->data + l->rx_offset, l->rx_size);
++    void* mapped;
++    text_profile(backing, 0, start, l->rx_size, reader >= 0);
++    if (reader < 0) return -1;
++    start = text_now(backing);
++    /* Only the page-aligned RX subrange of our own reservation is replaced. Read-only
++       MAP_SHARED cannot acquire write permission, and no writer or name still exists. */
++    mapped = mmap(address, size, PROT_READ | PROT_EXEC, MAP_FIXED | MAP_SHARED, reader, 0);
++    close(reader);
++    text_profile(backing, 1, start, size, mapped == address);
++    return mapped == address ? 0 : -1;
++}
++
++int snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* image,
++                         const SnxFreshTextBacking* backing) {
++    const SnxFreshLayout* l = &linked->fresh;
++    unsigned char* base;
++    size_t size;
++    if (image->base || image->size || !valid_layout(linked) ||
++        sysconf(_SC_PAGESIZE) != PAGE_SIZE_BYTES || !snx_fresh_image_policy_safe())
++        return -1;
++    size = round_page(l->rw_offset + l->rw_mem_size);
++    base = mmap(NULL, size, backing ? PROT_NONE : PROT_READ | PROT_WRITE,
++                MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    if (base == MAP_FAILED) return -1;
++    if (backing &&
++        (mprotect(base, l->rx_offset, PROT_READ | PROT_WRITE) ||
++         mprotect(base + l->rw_offset, size - l->rw_offset, PROT_READ | PROT_WRITE)))
++        goto failed;
++    memcpy(base, linked->data, l->r_size);
++    if (!backing) memcpy(base + l->rx_offset, linked->data + l->rx_offset, l->rx_size);
++    memcpy(base + l->rw_offset, linked->data + l->rw_offset, l->rw_file_size);
++    if (relocate(linked, base) ||
++        mprotect(base, l->rx_offset, PROT_READ) ||
++        (backing ? map_text(backing, linked, base)
++                 : mprotect(base + l->rx_offset, l->rw_offset - l->rx_offset, PROT_READ | PROT_EXEC)))
++        goto failed;
++    image->base = base;
++    image->size = size;
++    return 0;
++failed:
++    munmap(base, size);
++    return -1;
++}
++
++void snx_fresh_image_unload(SnxFreshImage* image) {
++    if (image->size) munmap(image->base, image->size);
++    memset(image, 0, sizeof(*image));
++}
++#endif
+diff --git a/src/common/cpu/recompiler/object/fresh_image.h b/src/common/cpu/recompiler/object/fresh_image.h
+new file mode 100644
+index 0000000..0297644
+--- /dev/null
++++ b/src/common/cpu/recompiler/object/fresh_image.h
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++   Copyright 2026 Eglantine Emulator Project */
++#ifndef SNX_FRESH_IMAGE_H
++#define SNX_FRESH_IMAGE_H
++
++#include "common/cpu/recompiler/object/link.h"
++
++#if defined(__linux__) && defined(__x86_64__) && !defined(__ILP32__) && !defined(__ANDROID__)
++#define SNX_FRESH_IMAGE_SUPPORTED 1
++
++typedef struct {
++    unsigned char* base;
++    size_t size;
++} SnxFreshImage;
++
++typedef struct {
++    const char* directory;
++    void (*profile)(void* context, int mapping, uint64_t ns, size_t bytes, int success);
++    void* context;
++} SnxFreshTextBacking;
++
++/* A failed personality query is not proof that readable pages are nonexecutable. */
++int snx_fresh_image_policy_safe(void);
++
++/* Only for the current call's linker output. No ELF headers, names or disk input are read.
++   image must be empty on entry and remains empty on failure. NULL backing uses anonymous RX.
++   Non-NULL backing requires a private, unnamed file on a supported local filesystem. */
++int snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* image,
++                         const SnxFreshTextBacking* backing);
++void snx_fresh_image_unload(SnxFreshImage* image);
++
++/* Check that a nonempty host range belongs to one of the image's logical segments. */
++int snx_fresh_image_contains(const SnxFreshImage* image, const void* address, size_t size,
++                             size_t segment, size_t segment_size);
++#endif
++#endif
+diff --git a/src/common/cpu/recompiler/object/link.h b/src/common/cpu/recompiler/object/link.h
+index 0624006..62a886f 100644
+--- a/src/common/cpu/recompiler/object/link.h
++++ b/src/common/cpu/recompiler/object/link.h
+@@ -16,12 +16,20 @@ typedef struct {
+     const char* name; /* for diagnostics */
+ } SnxLinkInput;
+ 
++typedef struct {
++    /* Fresh Linux x86-64 image with one data export. Offsets are also virtual addresses relative
++       to the image base. A zero descriptor means this layout is unavailable. */
++    size_t r_size, rx_offset, rx_size, rw_offset, rw_file_size, rw_mem_size;
++    size_t rw_reloc_size, rela_offset, rela_count, descriptor;
++} SnxFreshLayout;
++
+ typedef struct {
+     unsigned char* data; /* malloc'd */
+     size_t size;
++    SnxFreshLayout fresh;
+ } SnxLinkOutput;
+ 
+-/* Links by the format of the first input. exports name defined functions the shared library exports (by their C
++/* Links by the format of the first input. exports name defined symbols the shared library exports (by their C
+    names: Mach-O's carry an underscore). soname is the library's own file name (the PE export directory records it,
+    a dylib's install name and code signature are it). 0, or -1 with the reason in error */
+ int snx_link(const SnxLinkInput* inputs, size_t count, const char* const* exports, size_t export_count,
+diff --git a/src/common/cpu/recompiler/object/link_elf.c b/src/common/cpu/recompiler/object/link_elf.c
+index 4852fee..c48c2a0 100644
+--- a/src/common/cpu/recompiler/object/link_elf.c
++++ b/src/common/cpu/recompiler/object/link_elf.c
+@@ -18,6 +18,7 @@
+    tags), so only addresses in data take a dynamic relocation, R_MIPS_REL32 with R_MIPS_64. */
+ #include "common/cpu/recompiler/object/link_internal.h"
+ #include "common/cpu/recompiler/object/elf_hash.h"
++#include "common/cpu/recompiler/object/fresh_image.h"
+ #include "common/utilities/bits.h"
+ #include <stdint.h>
+ #include <stdio.h>
+@@ -489,8 +490,8 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
+     l.error_size = error_size;
+     l.nobjs = count;
+     l.objs = (SnxElfObject*)calloc(count, sizeof(SnxElfObject));
+-    uint64_t* export_address = (uint64_t*)calloc(export_count + 1, sizeof(uint64_t));
+-    if (!l.objs || !export_address) goto done;
++    Elf64_Sym* export_symbols = (Elf64_Sym*)calloc(export_count + 1, sizeof(*export_symbols));
++    if (!l.objs || !export_symbols) goto done;
+     for (size_t i = 0; i < count; ++i)
+         if (snx_elf_parse(&l.objs[i], &inputs[i], &l.machine, &l.abi, error, error_size)) goto done;
+     l.relative = snx_elf_relative_type(l.machine);
+@@ -831,7 +832,23 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
+             snprintf(error, error_size, "exported symbol %s is not defined", exports[i]);
+             goto done;
+         }
+-        export_address[i] = symbol_address(&l, found >> 32, found & 0xFFFFFFFFu, &absolute);
++        Elf64_Sym* exported = &export_symbols[i];
++        exported->st_value = symbol_address(&l, found >> 32, found & 0xFFFFFFFFu, &absolute);
++        exported->st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
++        exported->st_shndx = (uint16_t)text_section(&l, exported->st_value);
++        if (!absolute) {
++            const SnxElfObject* o = &l.objs[found >> 32];
++            const Elf64_Sym* symbol = &o->syms[found & 0xFFFFFFFFu];
++            const unsigned section = symbol->st_shndx;
++            if (ELF64_ST_TYPE(symbol->st_info) == STT_OBJECT && section < o->eh->e_shnum &&
++                (o->kind[section] == SNX_ELF_RODATA || o->kind[section] == SNX_ELF_DATA) &&
++                symbol->st_size && symbol->st_value <= o->sh[section].sh_size &&
++                symbol->st_size <= o->sh[section].sh_size - symbol->st_value) {
++                exported->st_info = ELF64_ST_INFO(STB_GLOBAL, STT_OBJECT);
++                exported->st_shndx = (uint16_t)kind_section[o->kind[section]];
++                exported->st_size = symbol->st_size;
++            }
++        }
+     }
+     /* .hash: nbucket, nchain, buckets, chains, words in the host's order as the dynamic loader reads them (a
+        big-endian host's too) */
+@@ -846,13 +863,9 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
+     }
+     /* .dynsym */
+     for (size_t i = 0, k = 1; i < export_count; ++i) {
+-        Elf64_Sym s;
+-        memset(&s, 0, sizeof(s));
++        Elf64_Sym s = export_symbols[i];
+         s.st_name = (uint32_t)k;
+         k += strlen(exports[i]) + 1;
+-        s.st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
+-        s.st_shndx = (uint16_t)text_section(&l, export_address[i]);
+-        s.st_value = export_address[i];
+         memcpy(out.data + dynsym_off + (i + 1) * sizeof(Elf64_Sym), &s, sizeof(s));
+     }
+     memcpy(out.data + dynstr_off, dynstr.data, dynstr.size);
+@@ -942,12 +955,8 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
+        global */
+     size_t symbol_count = symtab.size / sizeof(Elf64_Sym);
+     for (size_t i = 0; i < export_count; ++i) {
+-        Elf64_Sym s;
+-        memset(&s, 0, sizeof(s));
++        Elf64_Sym s = export_symbols[i];
+         s.st_name = (uint32_t)snx_link_append(&strtab, exports[i], strlen(exports[i]) + 1);
+-        s.st_info = ELF64_ST_INFO(STB_GLOBAL, STT_FUNC);
+-        s.st_shndx = (uint16_t)text_section(&l, export_address[i]);
+-        s.st_value = export_address[i];
+         snx_link_append(&symtab, &s, sizeof(s));
+     }
+     /* trailing, unloaded: symbol table, strings, section names, section headers */
+@@ -1043,6 +1052,18 @@ static int link_elf(const SnxLinkInput* inputs, size_t count, const char* const*
+         output->data = out.data;
+         output->size = out.size;
+         out.data = NULL;
++#ifdef SNX_FRESH_IMAGE_SUPPORTED
++        /* The in-process loader expects a single contiguous executable segment. */
++        if (l.machine == EM_X86_64 && !l.text_gap && export_count == 1 &&
++            ELF64_ST_TYPE(export_symbols[0].st_info) == STT_OBJECT) {
++            output->fresh = (SnxFreshLayout){
++                .r_size = end_r, .rx_offset = text_off, .rx_size = ph[1].p_memsz,
++                .rw_offset = data_off, .rw_file_size = ph[2].p_filesz, .rw_mem_size = ph[2].p_memsz,
++                .rw_reloc_size = dynamic_off - data_off, .rela_offset = rela_off,
++                .rela_count = rela.size / sizeof(Elf64_Rela), .descriptor = export_symbols[0].st_value,
++            };
++        }
++#endif
+     }
+     rc = 0;
+ done:
+@@ -1057,7 +1078,7 @@ done:
+     for (size_t i = 0; l.objs && i < count; ++i) snx_elf_free(&l.objs[i]);
+     free(l.objs);
+     free(text);
+-    free(export_address);
++    free(export_symbols);
+     snx_link_names_free(&l.globals);
+     snx_link_names_free(&l.got);
+     snx_link_names_free(&l.veneer);
+diff --git a/src/common/cpu/recompiler/snx_recompiler.h b/src/common/cpu/recompiler/snx_recompiler.h
+index 20c9818..3fe153f 100644
+--- a/src/common/cpu/recompiler/snx_recompiler.h
++++ b/src/common/cpu/recompiler/snx_recompiler.h
+@@ -104,6 +104,43 @@ SNX_RECOMPILER_API void snx_recompiler_set_live_code(struct snx_recompiler* r, i
+ SNX_RECOMPILER_API void snx_recompiler_set_hook_direct_calls(struct snx_recompiler* r, int enabled);
+ /* Progress lines on stdout, as the scarletnx command prints them; off by default */
+ SNX_RECOMPILER_API void snx_recompiler_set_verbose(struct snx_recompiler* r, int verbose);
++/* Optional Linux x86-64 loader for newly linked snx_recompile_from deltas only.
++   With it enabled, incremental compilation requires a verified W^X policy, including cache
++   hits. Cache hits still use the default loader; rejected fresh images fail compilation. */
++SNX_RECOMPILER_API void snx_recompiler_set_inprocess_delta_loader(struct snx_recompiler* r, int enabled);
++/* File-backed RX for the in-process loader only; requires a suitable directory from set_cache. */
++SNX_RECOMPILER_API void snx_recompiler_set_file_backed_rx(struct snx_recompiler* r, int enabled);
++/* Embedder timings: host wall nanoseconds and I/O bytes (zero for non-I/O stages,
++   except INPROCESS_MAP, which reports mapped bytes).
++   CACHE_LOOKUP includes CACHE_READ and any CACHE_IMAGE_LOAD. CACHE_IMAGE_LOAD and IMAGE_LOAD
++   include IMAGE_WRITE and DLOPEN when used. IMAGE_LOAD can also include INPROCESS_LOAD,
++   which includes INPROCESS_MAP and INPROCESS_DESCRIPTOR. RX_FILE_* are children of INPROCESS_MAP.
++   A successful CACHE_LOOKUP means the cached module was loaded and accepted. Writes report
++   requested bytes; reads report bytes returned. Discovery timings cover snx_recompile_from.
++   The callback runs on the caller's thread and must not reenter the recompiler. NULL disables it. */
++enum snx_profile_stage {
++    SNX_PROFILE_DISCOVERY,
++    SNX_PROFILE_CACHE_LOOKUP,
++    SNX_PROFILE_CACHE_READ,
++    SNX_PROFILE_CACHE_IMAGE_LOAD,
++    SNX_PROFILE_NATIVE_UNITS,
++    SNX_PROFILE_NATIVE_METADATA,
++    SNX_PROFILE_LINK,
++    SNX_PROFILE_IMAGE_LOAD,
++    SNX_PROFILE_IMAGE_WRITE,
++    SNX_PROFILE_DLOPEN,
++    SNX_PROFILE_CACHE_WRITE,
++    SNX_PROFILE_INPROCESS_LOAD,
++    SNX_PROFILE_INPROCESS_MAP,
++    SNX_PROFILE_INPROCESS_DESCRIPTOR,
++    SNX_PROFILE_RX_FILE_WRITE,
++    SNX_PROFILE_RX_FILE_MAP,
++    SNX_PROFILE_STAGE_COUNT,
++};
++typedef void (*snx_profile_fn)(void* context, enum snx_profile_stage stage, uint64_t ns,
++                               uint64_t bytes, int success);
++SNX_RECOMPILER_API void snx_recompiler_set_profile(struct snx_recompiler* r, snx_profile_fn fn,
++                                                   void* context);
+ /* A folder for the generated code's IR, which was LLVM's: refused (-1, the folder named in snx_recompiler_error), as the
+    library makes no IR; NULL, the default, is 0 */
+ SNX_RECOMPILER_API int snx_recompiler_set_keep_ir(struct snx_recompiler* r, const char* folder);
+diff --git a/src/common/cpu/recompiler/snx_recompiler.map b/src/common/cpu/recompiler/snx_recompiler.map
+index 2169af1..7626cca 100644
+--- a/src/common/cpu/recompiler/snx_recompiler.map
++++ b/src/common/cpu/recompiler/snx_recompiler.map
+@@ -6,6 +6,7 @@
+     snx_recompiler_*;
+     snx_recompile;
+     snx_recompile_ranges;
++    snx_recompile_from;
+     snx_recompile32;
+     snx_recompile32_ranges;
+     snx_recompiled_*;
+diff --git a/src/common/utilities/base.c b/src/common/utilities/base.c
+index f55c549..6d1becc 100644
+--- a/src/common/utilities/base.c
++++ b/src/common/utilities/base.c
+@@ -653,8 +653,13 @@ unsigned char* snx_read_file(const char* path, size_t* size) {
+ int snx_write_file(const char* path, const void* data, size_t size) {
+     FILE* f = snx_fopen(path, "wb");
+     if (!f) return 1;
+-    int result = fwrite(data, 1, size, f) != size;
+-    return fclose(f) != 0 || result;
++    if (fwrite(data, 1, size, f) != size) {
++        int saved_errno = errno;
++        fclose(f);
++        errno = saved_errno;
++        return 1;
++    }
++    return fclose(f) != 0;
+ }
+ char* snx_temp_root(void) {
+ #ifdef _WIN32

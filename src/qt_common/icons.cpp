@@ -17,7 +17,7 @@ namespace QtCommon::Icons {
 namespace {
 
 QString ResourcePath(const QString& name) {
-    return QStringLiteral(":/ui/icons/") + name + QStringLiteral(".svg");
+    return QStringLiteral(":/ui/icons/") + name + QStringLiteral(".png");
 }
 
 QColor ResolveColor(QIcon::Mode mode, const QColor& fixed) {
