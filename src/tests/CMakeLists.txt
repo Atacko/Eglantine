@@ -14,6 +14,7 @@ add_executable(tests
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
     video_core/texture_swizzle.cpp
+    video_core/disabled_color_aliases.cpp
     core/nx2_oot_time.cpp
     core/address_space.cpp
     video_core/unbacked_image_policy.cpp
