@@ -4929,6 +4929,14 @@ void MainWindow::OnToggleFilterBar() {
 }
 
 void MainWindow::OnToggleStatusBar() {
+    if (fullscreen_window == this) {
+        // Single-window fullscreen starts with the bar hidden whatever the windowed setting says.
+        // Show or hide it here without changing that setting, which HideFullscreen restores.
+        const QSignalBlocker blocker{ui->action_Show_Status_Bar};
+        ui->action_Show_Status_Bar->setChecked(!ui->action_Show_Status_Bar->isChecked());
+        statusBar()->setVisible(!statusBar()->isVisible());
+        return;
+    }
     statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
 }
 
