@@ -218,6 +218,44 @@ IR::F32 TranslatorVisitor::AluSourceF32(const Instruction& insn, u32 which) {
     return ir.FPAbsNeg(F(reg), abs, neg);
 }
 
+IR::F64 TranslatorVisitor::D(u32 reg) {
+    const IR::U32 low = R(reg);
+    const IR::U32 high = reg == 255U ? low : R(reg + 1U);
+    return IR::F64{ir.PackDouble2x32(ir.CompositeConstruct(low, high))};
+}
+
+void TranslatorVisitor::D(u32 reg, const IR::F64& value) {
+    if (reg == 255U) {
+        return;
+    }
+    const IR::Value parts = ir.UnpackDouble2x32(value);
+    R(reg, IR::U32{ir.CompositeExtract(parts, 0U)});
+    R(reg + 1U, IR::U32{ir.CompositeExtract(parts, 1U)});
+}
+
+IR::F64 TranslatorVisitor::AluSourceF64(const Instruction& insn, u32 which) {
+    if (which == 0U) {
+        return IR::F64{ir.FPAbsNeg(D(insn.Bits(24, 8)), insn.Bits(73, 1) != 0U,
+                                   insn.Bits(72, 1) != 0U)};
+    }
+    const u32 form = insn.Bits(9, 3);
+    if (form != 1U && form != 3U && form != 5U) {
+        throw RuntimeError("Invalid native double source form {}", form);
+    }
+    if (form == (which == 1U ? 5U : 3U)) {
+        const u32 bank = CbufBank(insn);
+        const u32 offset = ConstantOffset(insn);
+        const IR::U32 low = ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset));
+        const IR::U32 high = ir.GetCbuf(ir.Imm32(bank), MeshDriverOffset(bank, offset + 4U));
+        return IR::F64{ir.FPAbsNeg(ir.PackDouble2x32(ir.CompositeConstruct(low, high)),
+                                   insn.Bits(62, 1) != 0U, insn.Bits(63, 1) != 0U)};
+    }
+    const bool upper = which == 2U || form == 3U;
+    return IR::F64{ir.FPAbsNeg(D(insn.Bits(upper ? 64U : 32U, 8)),
+                               insn.Bits(upper ? 74U : 62U, 1) != 0U,
+                               insn.Bits(upper ? 75U : 63U, 1) != 0U)};
+}
+
 IR::Value TranslatorVisitor::TextureDescriptorHandle(u32 binding, u32 word_offset) {
     const u32 byte_offset = word_offset * 4U;
     if (binding == env.TextureBoundBuffer()) {
