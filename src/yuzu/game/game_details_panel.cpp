@@ -343,11 +343,21 @@ void GameDetailsHeader::SetBusy(bool busy_) {
 }
 
 void GameDetailsHeader::UpdateEditButtons() {
-    // Always visible while the artwork can be changed: a control that only exists once the
-    // pointer is already over the artwork is one nobody finds.
-    const bool show = editable && !busy;
+    const bool active = underMouse() || banner_edit->isDown() || icon_edit->isDown() ||
+                        banner_edit->hasFocus() || icon_edit->hasFocus();
+    const bool show = editable && !busy && active;
     banner_edit->setVisible(show);
     icon_edit->setVisible(show);
+}
+
+void GameDetailsHeader::enterEvent(QEnterEvent* event) {
+    UpdateEditButtons();
+    QWidget::enterEvent(event);
+}
+
+void GameDetailsHeader::leaveEvent(QEvent* event) {
+    UpdateEditButtons();
+    QWidget::leaveEvent(event);
 }
 
 int GameDetailsHeader::HeroHeight(int width) const {
@@ -663,6 +673,9 @@ GameDetailsPanel::GameDetailsPanel(QWidget* parent) : HomeSidePanel{parent} {
         connect(menu, &QMenu::aboutToShow, this, [this, menu, hero] {
             artwork->FillMenu(menu, hero, game.program_id, game.title);
         });
+        // The pointer may have left the header while the menu was open.
+        connect(menu, &QMenu::aboutToHide, header, &GameDetailsHeader::UpdateEditButtons,
+                Qt::QueuedConnection);
     }
     header->BannerEditButton()->setMenu(banner_menu);
     header->IconEditButton()->setMenu(icon_menu);
