@@ -1073,6 +1073,13 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     // Pool lookup outside a render pass may flush a pending linear write-back. Otherwise
     // the same generation and backing checks used inside a pass are sufficient.
     const bool can_reuse_buffers = pass_open || !host->HostHasLinearWritebacks();
+    const auto backing_matches = [&](const CachedBuffer& cached) {
+        return cached.pool_gen == impl.pool_generation.load(std::memory_order_acquire) &&
+               cached.mapping_gen == impl.mkw_mapping_generation &&
+               cached.alias_gen == impl.ro_alias_generation && cached.ref.pool &&
+               !cached.ref.pool->pending.load(std::memory_order_acquire) &&
+               !cached.ref.pool->upload_pending && cached.ref.pool->Handle() == cached.ref.buffer;
+    };
     const auto buffer_info = [&](const BufferBinding& binding, bool write, bool uniform,
                                  const SinkSite* sink = nullptr,
                                  CachedBuffer* slot_cache = nullptr) {
@@ -1111,30 +1118,12 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
         u64 size = 0;
         BufferRef ref;
         bool resolved = false;
-        if (slot_cache != nullptr && bound_size != 0 && can_reuse_buffers) {
-            const u64 pool_gen = impl.pool_generation.load(std::memory_order_acquire);
-            if (slot_cache->address == binding.address && slot_cache->binding_size == bound_size &&
-                slot_cache->pool_gen == pool_gen &&
-                slot_cache->mapping_gen == impl.mkw_mapping_generation &&
-                slot_cache->alias_gen == impl.ro_alias_generation &&
-                slot_cache->ref.pool != nullptr &&
-                !slot_cache->ref.pool->pending.load(std::memory_order_acquire) &&
-                !slot_cache->ref.pool->upload_pending &&
-                slot_cache->ref.pool->Handle() == slot_cache->ref.buffer) {
-                ref = slot_cache->ref;
-                size = ref.range;
-                resolved = true;
-                impl.NoteUse(*ref.pool, current_seq);
-                if (uniform && !write && inline_updates.empty() && ref.offset % 256 == 0 &&
-                    cs_mode == CostSplit::Mode::Count) {
-                    const auto info =
-                        usnap.Uploaded(slot_cache->snapshot_index, binding.address, size);
-                    if (info.buffer) {
-                        ++counters.uniform_snapshot_binds;
-                        return info;
-                    }
-                }
-            }
+        if (can_reuse_buffers && slot_cache && bound_size && slot_cache->address == binding.address &&
+            slot_cache->binding_size == bound_size && backing_matches(*slot_cache)) {
+            ref = slot_cache->ref;
+            size = ref.range;
+            resolved = true;
+            impl.NoteUse(*ref.pool, current_seq);
         }
         if (!resolved) {
             if (bound_size == 0) {
@@ -1332,6 +1321,26 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
 
     // Resolution scaling: a texture and an image descriptor each own a bit of the rescaling words
     // (the k-th one of the pipeline's stages in order, as the shader's `IsTextureScaled` counts).
+    // Object draws often advance within a uniform range uploaded earlier in the pass.
+    // Reuse a slice only if it still resolves to the same live pool. Inline updates,
+    // unaligned ranges, dropped snapshots and pending writebacks take the full path.
+    const bool snapshot_binds = can_reuse_buffers && usnap.Active() && inline_updates.empty() &&
+                                cs_mode == CostSplit::Mode::Count;
+    const auto uploaded_uniform = [&](const BufferBinding& range, const CachedBuffer& cached) {
+        const auto info = usnap.Uploaded(cached.snapshot_index, range.address,
+                                         (std::min)(range.size, MAX_UNIFORM_RANGE));
+        Pool* pool = nullptr;
+        u64 offset = 0;
+        if (!info.buffer || !backing_matches(cached) ||
+            !impl.ResolveBuffer(range.address, info.range, pool, offset) ||
+            pool != cached.ref.pool || offset % 256 != 0) {
+            return false;
+        }
+        impl.NoteUse(*pool, plan.flight->seq);
+        ++counters.uniform_snapshot_binds;
+        scratch_buffers.push_back(info);
+        return true;
+    };
     const bool rescaling = impl.RescaleFactor().Active();
     u32 texture_index = 0;
     u32 image_index = 0;
@@ -1488,10 +1497,13 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     const SinkSite site{stage, slot};
                     CachedBuffer* const slot_cache =
                         slot < uniform_cache[stage].size() ? &uniform_cache[stage][slot] : nullptr;
-                    scratch_buffers.push_back(buffer_info(
+                    const BufferBinding range =
                         slot < stages[stage].uniform.size() ? stages[stage].uniform[slot]
-                                                            : BufferBinding{},
-                        false, true, &site, slot_cache));
+                                                            : BufferBinding{};
+                    if (!snapshot_binds || !slot_cache || !range.address ||
+                        !uploaded_uniform(range, *slot_cache)) {
+                        scratch_buffers.push_back(buffer_info(range, false, true, &site, slot_cache));
+                    }
                     break;
                 }
                 }
