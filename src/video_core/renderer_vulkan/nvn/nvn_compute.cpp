@@ -430,7 +430,10 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                         program_hash, words[0], words[1], words[2], words[3], words[4], words[5],
                         words[6], words[7], input->desc.width, input->desc.height);
                 });
-            } else if (UpscaleNetwork(input_rect, output_rect, output_id)) {
+            } else if (UpscaleNetwork(input_rect, output_rect, output_id,
+                                      ComputeProgramDecodesSrgb(program_hash,
+                                                                program.code[STAGE_COMPUTE],
+                                                                control->inst_bytes))) {
                 host->HostCmd().ForgetComputePipeline();
                 if (VideoCommon::ShaderLog::Enabled()) {
                     // The game's own program is never translated or run: log its bytes and the
