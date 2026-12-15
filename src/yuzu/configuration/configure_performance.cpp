@@ -16,14 +16,17 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/hardware_properties.h"
 #include "yuzu/configuration/configure_performance.h"
 #include "yuzu/configuration/shared_widget.h"
 #include "yuzu/nx2_switches.h"
@@ -499,6 +502,8 @@ ConfigureRam::ConfigureRam(const Core::System& system_, const ConfigurationShare
     auto* const layout = new QVBoxLayout(this);
     auto* const general = new QGroupBox(tr("General"));
     auto* const general_layout = new QVBoxLayout(general);
+    int label_minimum_width = 0;
+    int field_minimum_width = 0;
     for (auto* const setting :
          Settings::values.linkage.by_category[Settings::Category::RendererMemory]) {
         ConfigurationShared::Widget* const widget = builder.BuildWidget(setting, apply_funcs);
@@ -510,8 +515,95 @@ ConfigureRam::ConfigureRam(const Core::System& system_, const ConfigurationShare
             continue;
         }
         general_layout->addWidget(widget);
+        if (setting == &Settings::values.cold_hint_mode) {
+            label_minimum_width = widget->findChild<QLabel*>()->minimumSizeHint().width();
+            field_minimum_width = widget->combobox->minimumSizeHint().width();
+        }
     }
     layout->addWidget(general);
+
+    if constexpr (Settings::JitCodeCacheSizeConfigurable) {
+        auto& setting = Settings::values.jit_code_cache_size;
+        constexpr u32 minimum_preset_mib = 128;
+        constexpr u32 custom_preset = 0;
+        auto* const cache = new QGroupBox(tr("Cache"));
+        auto* const cache_layout = new QVBoxLayout(cache);
+        const auto add_cache_row = [cache_layout, label_minimum_width,
+                                    field_minimum_width](QLabel* label, QWidget* field) {
+            auto* const row = new QHBoxLayout;
+            label->setBuddy(field);
+            label->setMinimumWidth(label_minimum_width);
+            field->setMinimumWidth(field_minimum_width);
+            label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+            field->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+            row->addWidget(label, 1);
+            row->addWidget(field, 1);
+            cache_layout->addLayout(row);
+        };
+
+        auto* const preset = new QComboBox;
+        preset->addItem(tr("Minimum (%L1 MiB)").arg(minimum_preset_mib), minimum_preset_mib);
+        preset->addItem(tr("Default (%L1 MiB)").arg(setting.GetDefault()), setting.GetDefault());
+        preset->addItem(tr("RAM Altman (%L1 MiB)").arg(Settings::JitCodeCacheMaxMiB),
+                        Settings::JitCodeCacheMaxMiB);
+        preset->addItem(tr("Custom"), custom_preset);
+        const int saved_preset = preset->findData(setting.GetValue());
+        preset->setCurrentIndex(saved_preset >= 0 ? saved_preset : preset->findData(custom_preset));
+        preset->setEnabled(!system.IsPoweredOn());
+        preset->setToolTip(tr("A larger cache can reduce stutter from recompiling CPU code. "
+                              "Changes take effect when a game starts."));
+        add_cache_row(new QLabel(tr("JIT code cache size per core")), preset);
+
+        auto* const custom_label = new QLabel(tr("Custom size per core"));
+        auto* const custom_size = new QSpinBox;
+        custom_size->setRange(Settings::JitCodeCacheMinMiB, Settings::JitCodeCacheMaxMiB);
+        custom_size->setSuffix(tr(" MiB"));
+        custom_size->setValue(setting.GetValue());
+        custom_size->setEnabled(!system.IsPoweredOn());
+        add_cache_row(custom_label, custom_size);
+
+        auto* const budget_label = new QLabel(tr("JIT code cache budget"));
+        auto* const budget = new QLineEdit;
+        budget->setEnabled(false);
+        add_cache_row(budget_label, budget);
+
+        const auto selected_size_mib = [preset, custom_size] {
+            const u32 preset_size_mib = preset->currentData().toUInt();
+            return preset_size_mib == custom_preset ? static_cast<u32>(custom_size->value())
+                                                    : preset_size_mib;
+        };
+        const auto update_preview = [preset, custom_label, custom_size, budget_label, budget,
+                                     selected_size_mib] {
+            const bool custom = preset->currentData().toUInt() == custom_preset;
+            custom_label->setVisible(custom);
+            custom_size->setVisible(custom);
+            const u32 selected_mib = selected_size_mib();
+            const u32 effective_mib = Settings::EffectiveJitCodeCacheSizeMiB(selected_mib);
+            constexpr u32 cores = Core::Hardware::NUM_CPU_CORES;
+            const u32 total_mib = effective_mib * cores;
+            const QString total = total_mib < 1024 ? tr("%L1 MiB").arg(total_mib)
+                                                  : tr("%L1 GiB").arg(total_mib / 1024.0, 0, 'g', 3);
+            budget->setText(tr("Up to %1 per process").arg(total));
+            QString tooltip = tr("Estimated RAM for JIT code if all %1 core caches fill. "
+                                 "RAM is used as code is compiled.")
+                                  .arg(cores);
+            if (effective_mib != selected_mib) {
+                tooltip += tr(" EDEN_JIT_CODE_CACHE_MB sets %L1 MiB per core for this launch.")
+                               .arg(effective_mib);
+            }
+            budget_label->setToolTip(tooltip);
+            budget->setToolTip(tooltip);
+        };
+        connect(preset, &QComboBox::currentIndexChanged, this, update_preview);
+        connect(custom_size, &QSpinBox::valueChanged, this, update_preview);
+        update_preview();
+        apply_funcs.push_back([selected_size_mib](bool powered_on) {
+            if (!powered_on) {
+                Settings::values.jit_code_cache_size.SetValue(selected_size_mib());
+            }
+        });
+        layout->addWidget(cache);
+    }
     layout->addStretch(1);
 }
 

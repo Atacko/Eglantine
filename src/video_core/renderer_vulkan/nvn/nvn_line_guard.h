@@ -36,10 +36,10 @@ struct LineGuardStats {
 /// guest read or write of a page calls Touched before it lands):
 ///
 ///  - Record (replay thread, when it records a merge of a pool range) splits the range into runs.
-///    Runs of untouched pages are `lines` runs: their pages get armed (once; `arm`) and the range
-///    counts as in flight until the returned token dies (InFlight::keepalive: the GPU is done).
-///    Touched ("hot") pages form runs of the exact word merge, which stores only the words the GPU
-///    changed and so never loses a CPU store to another word.
+///    Newly armed pages use the exact word merge until their first submission completes. A
+///    guest touch during that submission can therefore mark the page hot without waiting. Only
+///    pages that stayed untouched qualify for line merges. The submission owns one token for
+///    all such ranges of a pool until the GPU is done.
 ///  - Touched (the guest thread that hit the trap, before its access lands) marks the pages hot,
 ///    then waits until no line merge covering them is in flight: from then on every merge of those
 ///    pages is exact (Record sees them hot, both under the same mutex), and the ones recorded
@@ -62,10 +62,10 @@ public:
         friend bool operator==(const Run&, const Run&) = default;
     };
 
-    /// Held in InFlight::keepalive while the GPU may still be merging a line run.
+    /// Held by InFlight while the GPU may still be merging a line run or observing a new page.
     class Token {
     public:
-        Token(std::shared_ptr<MirrorLineGuard> guard_, std::vector<std::pair<u64, u64>> pages_);
+        explicit Token(std::shared_ptr<MirrorLineGuard> guard_);
         ~Token();
         Token(const Token&) = delete;
         Token& operator=(const Token&) = delete;
@@ -73,14 +73,15 @@ public:
     private:
         friend class MirrorLineGuard;
         std::shared_ptr<MirrorLineGuard> guard;
-        std::vector<std::pair<u64, u64>> pages; ///< [first, last] page runs
+        std::vector<std::pair<u64, u64>> pages;     ///< [first, last] line merges
+        std::vector<std::pair<u64, u64>> observing; ///< first exact merges
     };
 
     struct Recording {
         std::vector<Run> runs;
         /// Page runs [first, last] (pool offsets / PAGE) to arm an access trap on now.
         std::vector<std::pair<u64, u64>> arm;
-        /// Null when no run is a line run.
+        /// Retains all line runs and newly armed pages of this submission.
         std::shared_ptr<Token> token;
         /// The pool just went exact for good: drop every trap of it.
         bool disarm_all{false};
@@ -95,6 +96,9 @@ public:
     /// Plans the merge of pool bytes [begin, end). `lines` false: everything is an exact run (line
     /// mode is off for this call).
     Recording Record(u64 begin, u64 end, bool lines = true);
+
+    /// Reuse one recording per pool and flight. The run and arm lists describe only this call.
+    void RecordInto(Recording& recording, u64 begin, u64 end, bool lines = true);
 
     /// The guest touched the pool bytes [begin, end) (the access callback). Returns false when it
     /// gave up waiting for a merge in flight.
@@ -126,6 +130,7 @@ private:
     std::condition_variable idle;
     std::vector<u64> hot;   ///< one bit per page
     std::vector<u64> armed; ///< one bit per page: an access trap sits on it
+    std::vector<u64> ready; ///< armed and untouched through the first submission
     u32 hot_pages{0};
     bool exact_only{false};
     bool disarm_pending{false};

@@ -93,6 +93,15 @@ public:
         return nullptr;
     }
 
+    /// Sets the owner's bit in the shared mask on the same events as WriteEpoch(id).
+    /// The registration lasts until Untrack. False requires polling this owner directly.
+    virtual bool WatchWriteMask(u64 id, std::shared_ptr<std::atomic<u64>> mask, u64 bit) {
+        static_cast<void>(id);
+        static_cast<void>(mask);
+        static_cast<void>(bit);
+        return false;
+    }
+
     /// Whether SetAccessCallback/ArmAccessTrap/DisarmAccessTrap do anything (the guarded write-back
     /// merge needs them).
     [[nodiscard]] virtual bool SupportsAccessTraps() const {
@@ -122,6 +131,10 @@ public:
     virtual void HintCold(u64 va, u64 size) {
         static_cast<void>(va);
         static_cast<void>(size);
+    }
+    /// Optional bounded read for the JIT recorder path. No fault handling or diagnostics.
+    [[nodiscard]] virtual bool TryReadNormalPage(u64, void*, size_t) {
+        return false;
     }
 };
 

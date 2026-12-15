@@ -177,10 +177,10 @@ void TranslatorVisitor::TEX(const Instruction& insn) {
     const bool has_lod = lod == 2U || lod == 3U || lod == 6U || lod == 7U;
     const u32 count = coordinates + handle_slot + (has_lod ? 1U : 0U) + (offsets ? 1U : 0U) +
                       (depth_compare ? 1U : 0U);
-    const u32 in_a = opcode == 0x361U && !insn.Bits(60, 1) ? coordinates
-                     : count <= 4U                         ? (count + 1U) / 2U
-                     : opcode == 0x361U                    ? coordinates
-                                                           : 4U;
+    // Bit 60 packs up to four values evenly over Ra and Rb. Otherwise Ra holds only the coordinates
+    // and Rb the rest: ARRAY_2D.LL.DC is (layer, x, y | LOD, reference).
+    const bool packed = insn.Bits(60, 1) != 0U && count <= 4U;
+    const u32 in_a = packed ? (count + 1U) / 2U : coordinates;
     const auto reg_at = [&](u32 i) -> u32 {
         if (i < in_a) {
             return source_a == 255U ? 255U : source_a + i;

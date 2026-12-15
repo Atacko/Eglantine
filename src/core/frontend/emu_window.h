@@ -7,6 +7,7 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <utility>
 
 #include "common/common_types.h"
@@ -118,15 +119,15 @@ public:
      * Gets the framebuffer layout (width, height, and screen regions)
      * @note This method is thread-safe
      */
-    const Layout::FramebufferLayout& GetFramebufferLayout() const {
-        return framebuffer_layout;
-    }
+    Layout::FramebufferLayout GetFramebufferLayout() const;
 
     /**
      * Convenience method to update the current frame layout
      * Read from the current settings to determine which layout to use.
      */
     void UpdateCurrentFramebufferLayout(u32 width, u32 height);
+    void RefreshFramebufferLayout();
+    void SetFramebufferFill(bool fill);
 
 protected:
     explicit EmuWindow();
@@ -147,14 +148,6 @@ protected:
             OnMinimalClientAreaChangeRequest(config.min_client_area_size);
             config.min_client_area_size = active_config.min_client_area_size;
         }
-    }
-
-    /**
-     * Update framebuffer layout with the given parameter.
-     * @note EmuWindow implementations will usually use this in window resize event handlers.
-     */
-    void NotifyFramebufferLayoutChanged(const Layout::FramebufferLayout& layout) {
-        framebuffer_layout = layout;
     }
 
     /**
@@ -190,7 +183,11 @@ private:
         // By default, ignore this request and do nothing.
     }
 
-    Layout::FramebufferLayout framebuffer_layout; ///< Current framebuffer layout
+    void UpdateFramebufferLayoutLocked(u32 width, u32 height);
+
+    mutable std::mutex framebuffer_layout_mutex;
+    Layout::FramebufferLayout framebuffer_layout;
+    bool framebuffer_fill = false;
 
     u32 client_area_width;  ///< Current client width, should be set by window impl.
     u32 client_area_height; ///< Current client height, should be set by window impl.

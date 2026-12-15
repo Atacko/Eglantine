@@ -134,6 +134,22 @@
       <string>Reset Window Size to 900p</string>
      </property>
     </action>
+    <action name="action_Reset_Window_Size_1440">
+     <property name="text">
+      <string>Reset Window Size to &amp;1440p</string>
+     </property>
+     <property name="iconText">
+      <string>Reset Window Size to 1440p</string>
+     </property>
+    </action>
+    <action name="action_Reset_Window_Size_2160">
+     <property name="text">
+      <string>Reset Window Size to &amp;4K</string>
+     </property>
+     <property name="iconText">
+      <string>Reset Window Size to 4K</string>
+     </property>
+    </action>
     <action name="action_Reset_Window_Size_1080">
      <property name="text">
       <string>Reset Window Size to &amp;1080p</string>
@@ -143,6 +159,7 @@
      </property>
     </action>
     <addaction name="action_Fullscreen"/>
+    <addaction name="action_Fill_Display_In_Fullscreen"/>
     <addaction name="action_Single_Window_Mode"/>
     <addaction name="action_Enable_Overlay_Applet"/>
     <addaction name="action_Show_Filter_Bar"/>
@@ -234,7 +251,6 @@
     <property name="title">
      <string>&amp;Help</string>
     </property>
-    <addaction name="action_Report_Compatibility"/>
     <addaction name="action_Open_Mods_Page"/>
     <addaction name="action_Open_UserHandbook"/>
     <addaction name="separator"/>
@@ -310,7 +326,7 @@
   </action>
   <action name="action_Configure">
    <property name="text">
-    <string>Con&amp;figure...</string>
+    <string>&amp;Configure...</string>
    </property>
    <property name="shortcut">
     <string>Ctrl+,</string>
@@ -396,6 +412,14 @@
     <string>F&amp;ullscreen</string>
    </property>
   </action>
+  <action name="action_Fill_Display_In_Fullscreen">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Fill Display in Fullscreen</string>
+   </property>
+  </action>
   <action name="action_Restart">
    <property name="enabled">
     <bool>false</bool>
@@ -419,7 +443,7 @@
   </action>
   <action name="action_Check_For_Updates">
    <property name="text">
-    <string>Check for &amp;Updates</string>
+    <string>Check for U&amp;pdates</string>
    </property>
   </action>
   <action name="action_Version_Manager">
@@ -445,7 +469,7 @@
     <bool>false</bool>
    </property>
    <property name="text">
-    <string>&amp;Capture Screenshot</string>
+    <string>Capture &amp;Screenshot</string>
    </property>
   </action>
   <action name="action_Launch_PhotoViewer">
@@ -643,7 +667,7 @@
   </action>
   <action name="action_Post_Processing_Shaders">
    <property name="text">
-    <string>Post-Processing &amp;Shaders...</string>
+    <string>Post-Processing S&amp;haders...</string>
    </property>
   </action>
   <action name="action_Carousel_View">

@@ -314,7 +314,14 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
 QRect GameCard::getCardRect(const QStyleOptionViewItem& option, const QModelIndex& index) const {
     const int cell_width = option.rect.width();
 
-    const int card_width = cell_width - (m_columns >= 1 ? std::max(0, m_padding) : m_padding);
+    int card_width = cell_width - (m_columns >= 1 ? std::max(0, m_padding) : m_padding);
+    if (m_columns >= 1) {
+        const int icon_size = UISettings::GameIconSize(Settings::GameListMode::GridView);
+        const bool cartridge = UISettings::values.game_icon_borders.GetValue() &&
+                               UISettings::values.game_cartridge_kind.GetValue() == 1;
+        const int artwork_width = cartridge ? qRound(icon_size * CartridgeAspect) : icon_size;
+        card_width = std::min(card_width, std::max(120, artwork_width + 4 * cardMargin));
+    }
 
     int card_left, card_top, card_height;
 

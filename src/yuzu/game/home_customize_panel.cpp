@@ -681,6 +681,7 @@ void HomeCustomizePanel::SyncFromSettings() {
     gradient_row->setVisible(kind == HomeBackground::Kind::Gradient);
 
     // The size of the current mode: each mode keeps its own.
+    icon_size_slider->setMaximum(IconSizeToStep(UISettings::MaxGameIconSizeForMode(mode)));
     if (!icon_size_slider->isSliderDown()) {
         icon_size_slider->setValue(IconSizeToStep(UISettings::GameIconSize(mode)));
     }
@@ -822,7 +823,9 @@ void HomeCustomizePanel::UpdateIconSizeLabel() {
     const u32 size = IconSizeAt(icon_size_slider->value());
     const char* name = size == 64    ? QT_TR_NOOP("Standard")
                        : size == 128 ? QT_TR_NOOP("Large")
-                       : size == 256 ? QT_TR_NOOP("Full Size")
+                       : size == 256 && UISettings::values.game_list_mode.GetValue() !=
+                                            Settings::GameListMode::CarouselView
+                           ? QT_TR_NOOP("Full Size")
                                      : nullptr;
     icon_size_value->setText(name ? QStringLiteral("%1 (%2px)").arg(tr(name)).arg(size)
                                   : QStringLiteral("%1px").arg(size));

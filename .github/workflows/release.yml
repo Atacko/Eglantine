@@ -80,8 +80,10 @@ jobs:
           pattern: eglantine-*-${{ inputs.sha }}
           path: artifacts
 
-      # Asset names drop the commit sha: the tag already identifies the build, and stable names let
-      # the notes table link to them. (Not named dist/: the repository has one.)
+      # Asset names carry the release tag and drop the commit sha, so downloads from different
+      # releases never collide and the notes table can link to them:
+      # eglantine-<sha>-linux-x86_64.AppImage becomes eglantine_v1.0.1_linux-x86_64.AppImage.
+      # (Not named dist/: the repository has one.)
       - name: Package release files
         shell: bash
         run: |
@@ -89,7 +91,10 @@ jobs:
           rm -rf release-assets
           mkdir -p release-assets
           shopt -s nullglob
-          strip_sha() { sed "s/-${SHA}//" <<< "$1"; }
+          release_name() {
+            local name=${1//-${SHA}/}
+            printf 'eglantine_%s_%s' "$TAG" "${name#eglantine-}"
+          }
           artifacts=(artifacts/*/)
           ((${#artifacts[@]} > 0)) || { echo "No build artifacts were downloaded" >&2; exit 1; }
           for artifact in "${artifacts[@]}"; do
@@ -101,22 +106,23 @@ jobs:
               # Linux: ship the AppImage and tar.gz as they are.
               for file in "${appimages[@]}" "$artifact"*.tar.gz; do
                 [[ -f "$file" ]] || continue
-                cp "$file" "release-assets/$(strip_sha "$(basename "$file")")"
+                cp "$file" "release-assets/$(release_name "$(basename "$file")")"
               done
             elif ((${#apks[@]} > 0)); then
               # Android: the signed APK as it is.
               for file in "${apks[@]}"; do
-                cp "$file" "release-assets/$(strip_sha "$(basename "$file")")"
+                cp "$file" "release-assets/$(release_name "$(basename "$file")")"
               done
             elif ((${#mac_zips[@]} > 0)); then
               # macOS: the app bundle zip and the dmg.
               for file in "${mac_zips[@]}" "$artifact"*.dmg; do
                 [[ -f "$file" ]] || continue
-                cp "$file" "release-assets/$(strip_sha "$(basename "$file")")"
+                cp "$file" "release-assets/$(release_name "$(basename "$file")")"
               done
             else
               # Windows: upload-artifact stores the bin folder; zip it once for the release.
-              (cd "$artifact" && zip -qr "${GITHUB_WORKSPACE}/release-assets/$(strip_sha "$name").zip" .)
+              zip_name=$(release_name "$name").zip
+              (cd "$artifact" && zip -qr "${GITHUB_WORKSPACE}/release-assets/${zip_name}" .)
             fi
           done
           # Stable AppImages point update tools at <asset>.zsync on the latest release. Made here,

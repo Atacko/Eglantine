@@ -155,6 +155,8 @@ public:
      */
     u8* GetPointer(Common::ProcessAddress vaddr);
     u8* GetPointerSilent(Common::ProcessAddress vaddr);
+    /// Copies from one unmarked, ordinary backing page without accessing the guest fastmem arena.
+    [[nodiscard]] bool TryReadNormalPage(Common::ProcessAddress addr, void* dst, size_t size) const;
 
     template <typename T>
     T* GetPointer(Common::ProcessAddress vaddr) {

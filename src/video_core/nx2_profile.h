@@ -216,6 +216,10 @@ inline std::deque<PublishedTotals>& PublishedThreads() {
     return threads;
 }
 
+/// The name Report last published this thread under: zones that end publish under it too, so a
+/// long command list between two Report calls still shows its zones in the frame it ran in.
+inline thread_local const char* t_publish_name{};
+
 inline void Publish(const char* thread_name, u64 now) {
     // Report runs between commands, far more often than a frame needs.
     static thread_local u64 last_publish{};
@@ -255,7 +259,8 @@ public:
         if (!enabled) {
             return;
         }
-        const u64 elapsed = Now() - start;
+        const u64 now = Now();
+        const u64 elapsed = now - start;
         auto& data = t_data;
         const auto index = static_cast<size_t>(zone);
         data.exclusive_ns[index] += elapsed - data.child_ns;
@@ -263,6 +268,9 @@ public:
         t_totals.exclusive_ns[index] += elapsed - data.child_ns;
         ++t_totals.count[index];
         data.child_ns = parent_child_ns + elapsed;
+        if (t_publish_name != nullptr && g_publish.load(std::memory_order_relaxed)) {
+            Publish(t_publish_name, now);
+        }
     }
 
     Scope(const Scope&) = delete;
@@ -460,6 +468,7 @@ inline void Report(const char* thread_name = "GPU thread") {
     auto& data = t_data;
     const u64 now = Now();
     if (g_publish.load(std::memory_order_relaxed)) {
+        t_publish_name = thread_name;
         Publish(thread_name, now);
     }
     const u32 generation = g_generation.load(std::memory_order_relaxed);

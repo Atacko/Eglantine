@@ -184,6 +184,40 @@ TEST_CASE("NVN timestamps: a Switch 2 program's report and the current timestamp
     }
 }
 
+TEST_CASE("NVN timestamps: Switch 2 GPU clocks scale intervals within one presented frame",
+          "[nvn][timestamps]") {
+    using Settings::GpuClock;
+    constexpr u64 start = 5'000'000'000'000;
+    constexpr u64 elapsed = 20'000'000;
+    for (const auto clock : {GpuClock::Normal, GpuClock::Boost, GpuClock::Overclock}) {
+        FrameReportClock reports;
+        const u64 duration = clock == GpuClock::Normal  ? elapsed
+                             : clock == GpuClock::Boost ? 5'000'000
+                                                        : 1'250'000;
+        CHECK(reports.Map(start, clock) == start);
+        CHECK(reports.Map(start + elapsed / 2, clock) == start + duration / 2);
+        CHECK(reports.Map(start + elapsed, clock) == start + duration);
+        reports.EndFrame();
+        CHECK(reports.Map(start + 2 * elapsed, clock) == start + 2 * elapsed);
+        CHECK(reports.Map(start + 3 * elapsed, clock) == start + 2 * elapsed + duration);
+    }
+}
+
+TEST_CASE("NVN timestamps: boosted reports stay ordered across clock corrections and presents",
+          "[nvn][timestamps]") {
+    FrameReportClock reports;
+    constexpr auto clock = Settings::GpuClock::Boost;
+    CHECK(reports.Map(100, clock) == 100);
+    CHECK(reports.Map(180, clock) == 120);
+    CHECK(reports.Map(90, clock) == 120);
+    reports.EndFrame();
+    CHECK(reports.Map(115, clock) == 120);
+    CHECK(reports.Map(155, clock) == 125);
+    reports.EndFrame();
+    CHECK(reports.Map(~u64{0} - 40, clock) == ~u64{0} - 40);
+    CHECK(reports.Map(~u64{0}, clock) == ~u64{0} - 30);
+}
+
 TEST_CASE("NVN timestamps: the legacy tick source", "[nvn][timestamps]") {
     ModeGuard guard;
     struct ProgramGuard {

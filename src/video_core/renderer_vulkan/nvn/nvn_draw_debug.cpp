@@ -364,15 +364,16 @@ void DrawContext::DiagNoteTextures() {
         return;
     }
     diag_hold = diag_textures.size();
-    for (const DrawPlan::ImageBinding& b : draw_plan.bindings) {
-        Texture* game = b.game_texture ? b.game_texture.get() : b.texture;
+    for (const auto& note : draw_plan.diagnostics) {
+        const auto& b = draw_plan.bindings[note.binding];
+        Texture* game = note.game_texture ? note.game_texture.get() : b.texture;
         if (!game || !game->storage || !b.texture || !b.texture->storage) {
             continue;
         }
         const Storage& s = *game->storage;
         DiagTextures::Use use;
-        use.stage = static_cast<s32>(b.stage);
-        use.slot = static_cast<s32>(b.slot);
+        use.stage = static_cast<s32>(note.stage);
+        use.slot = static_cast<s32>(note.slot);
         use.nvn_format = s.desc.format;
         use.width = s.desc.width;
         use.height = s.desc.height;
@@ -382,8 +383,8 @@ void DrawContext::DiagNoteTextures() {
         if (const auto pool = impl.pools.find(s.pool_serial); pool != impl.pools.end()) {
             use.address = pool->second->address + s.pool_offset;
         }
-        if (b.sampler_serial != 0) {
-            if (const auto it = impl.samplers.find(b.sampler_serial); it != impl.samplers.end()) {
+        if (note.sampler_serial != 0) {
+            if (const auto it = impl.samplers.find(note.sampler_serial); it != impl.samplers.end()) {
                 use.sampler = &it->second;
             }
         }

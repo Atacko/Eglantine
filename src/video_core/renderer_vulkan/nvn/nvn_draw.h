@@ -20,6 +20,7 @@
 #include <array>
 #include <bitset>
 #include <chrono>
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <memory>
@@ -31,6 +32,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "common/container/unordered_map.h"
 #include "shader_recompiler/bindless_table.h"
 #include "video_core/renderer_vulkan/nvn/nvn_barrier_track.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
@@ -179,6 +181,10 @@ public:
     virtual void HostMakeNativeCurrent(Storage& storage) = 0;
     virtual bool HostResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
                                       std::string_view op) = 0;
+    /// A cached pool resolution must not bypass a pending linear image write-back.
+    [[nodiscard]] virtual bool HostHasLinearWritebacks() const {
+        return true;
+    }
     /// Mirror pools: copies the guest pages of the range that changed since the mirror last saw
     /// them (nothing when none did) into the mirror, before the GPU reads them (outside a pass).
     virtual void HostUploadRange(Pool& pool, u64 offset, u64 size) = 0;
@@ -360,7 +366,31 @@ public:
     /// of its draws now instead of at the next draw.
     void DebugEndFrame();
     /// True when `op` can be recorded while a render pass is open (draw-path ops).
-    [[nodiscard]] static bool OpKeepsPass(VC::Op op) noexcept;
+    [[nodiscard]] static constexpr bool OpKeepsPass(VC::Op op) noexcept {
+        using VC::Op;
+        switch (op) {
+        case Op::End:
+        case Op::CallList:
+        case Op::FenceSync:
+        case Op::SignalEvent:
+            return true;             // record nothing on the command buffer
+        case Op::SetRenderTargets:   // ends the pass itself, when it binds other targets
+        case Op::Barrier:            // ends the pass itself, when the pass wrote through shaders
+        case Op::SetRenderCondition: // the recorder ends the pass when a predicate must be computed
+            return true;
+        case Op::Dispatch:
+        case Op::EvaluateDlss: // outside a pass: DLSS and the fallbacks record their own passes
+        case Op::ReportValue:
+        case Op::ReportCounter:
+        case Op::ResetCounter:
+            return false;
+        default:
+            break;
+        }
+        const u16 value = static_cast<u16>(op);
+        return value >= static_cast<u16>(Op::SetRenderTargets) &&
+               value <= static_cast<u16>(Op::SetProvokingVertex);
+    }
 
     /// Binds pipeline, dynamic state, descriptors, vertex buffers (and the index buffer when
     /// `index` is given) for a draw and leaves the render pass open. False = the draw must be
@@ -386,6 +416,10 @@ public:
         return counters;
     }
 
+    /// A command preview can see the submitted handles, but must never inspect a guest buffer
+    /// that an earlier command or another queue may still be writing.
+    enum class TextureSource { Live, BindingsOnly };
+
     /// What the replay binds behind a shader handle word right now (the pipeline cache oracle).
     /// `compute` (compute stage only) classifies handle words of the driver bank by the program's
     /// control-derived tables.
@@ -403,7 +437,7 @@ public:
     /// them are): it answers like QueryTexture does now, from any thread, after the replay state
     /// moved on. Used by the pipeline cache for asynchronous compiles.
     [[nodiscard]] std::unique_ptr<TextureOracle> FreezeOracle(
-        u32 stage_mask, const VC::ComputeHandleTables* compute = nullptr) const;
+        u32 stage_mask, const VC::ComputeHandleTables* compute, TextureSource source) const;
 
     /// Host buffer space for this submission (host visible; uniform/storage/index/vertex/transfer
     /// source). Valid until the submission completes.
@@ -605,6 +639,18 @@ private:
     /// when available) and forgets the entries. Outside a pass only.
     void WriteBackMirrorEntries(std::span<const Shadow> entries, std::atomic<u64> DrawCounters::*cause);
     std::vector<Shadow> shadows;
+    /// Negative lookup filter. Collisions and stale bits only cause an extra full scan.
+    u64 shadow_pools{};
+    void AddShadow(const Shadow& shadow) {
+        if (shadows.empty()) {
+            shadow_pools = 0;
+        }
+        shadow_pools |= u64{1} << (shadow.pool->serial & 63);
+        shadows.push_back(shadow);
+    }
+    [[nodiscard]] bool MayHaveShadow(const Pool& pool) const {
+        return !shadows.empty() && (shadow_pools & (u64{1} << (pool.serial & 63))) != 0;
+    }
     /// Ranges the next draw or dispatch reads outside its descriptors (NoteExtraRead).
     std::vector<DrawPlan::RangeUse> extra_uses;
     std::set<std::tuple<u64, u64, u64>> shadow_logged; ///< EDEN_NX2_NVN_SHADOW_LOG only
@@ -676,6 +722,9 @@ private:
         u32 viewport{};
         u32 game_method{};
         u32 game_preset{};
+        /// The replaced program decodes its result from sRGB to linear before storing it, so the
+        /// replacement stage must decode its output the same way.
+        bool decode_srgb{};
     };
     /// Replaces a game's upscaling network dispatch (NDSR shape, tensor math, an output larger than
     /// the input: IsUpscaleNetworkDispatch) with the selected upscale stage. The caller has
@@ -685,9 +734,11 @@ private:
     /// and records the upscale in the active command buffer. False (nothing recorded, the game's
     /// own program runs) when the colour cannot be found or used.
     /// `output_id` is the storage image whose dimensions accepted output_rect; a network may bind
-    /// auxiliary images before its real output.
+    /// auxiliary images before its real output. `decodes_srgb` says the replaced program's code
+    /// carries the sRGB-decode pattern (CodeDecodesSrgb).
     bool UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
-                        const VideoCore::Upscaler::Rect& output_rect, u32 output_id);
+                        const VideoCore::Upscaler::Rect& output_rect, u32 output_id,
+                        bool decodes_srgb);
     /// Replaces a multi-dispatch movie tensor upscale chain (detected structurally in
     /// `Dispatch`) with the selected HLE upscale stage.
     bool UpscaleMovieNetwork(Texture& input, Texture& output);
@@ -704,6 +755,10 @@ private:
     /// Whether the bound compute program holds tensor-core math (cached by program hash).
     [[nodiscard]] bool ComputeProgramUsesTensorMath(u64 hash, const std::vector<u8>& code,
                                                     u32 instruction_bytes);
+    /// Whether the bound compute program decodes its result from sRGB to linear (cached by
+    /// program hash).
+    [[nodiscard]] bool ComputeProgramDecodesSrgb(u64 hash, const std::vector<u8>& code,
+                                                 u32 instruction_bytes);
     /// The current scaled twin of `texture` for an upscale (level 0, current, no guest update
     /// needed), created on demand; false when there is none, and then `why` (when given) names
     /// the reason as a static string.
@@ -725,6 +780,13 @@ private:
                       const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
     /// The non-DLSS stage of RunUpscale: FSR1 or bilinear.
     bool UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr);
+    /// Writes the job's output rectangle from a source view and source rectangle, decoding the
+    /// colour channels from sRGB to linear like a replaced program that does. `source_extent` is
+    /// the source image level's size. False (nothing recorded) when the output cannot be a render
+    /// target or the pass cannot be created.
+    bool UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_view,
+                           const VideoCore::Upscaler::Rect& source_rect,
+                           VkExtent2D source_extent);
     /// The compute driver bank (c0) of the current compute bindings, DRIVER_BANK_SIZE bytes.
     void FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out) const;
 
@@ -786,7 +848,8 @@ private:
     std::shared_ptr<GraphicsPipeline> ResolvePipeline(u32 mode, u32 element_count,
                                                       bool& awaiting_async,
                                                       const PipelineLookahead* lookahead = nullptr);
-    void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key, u64 skip_compute_hash = 0);
+    void PrefetchUpcomingGraphics(u32 current_mode, u64 current_key, u64 skip_compute_hash = 0,
+                                  size_t new_programs = 0);
     void ApplyDynamicState(const GraphicsPipeline& pipeline);
 
     // ---- descriptors (nvn_draw_descriptors.cpp) ----
@@ -944,12 +1007,14 @@ private:
                                                       u32 element) const;
     /// The texture behind a descriptor id of the submission's snapshot (null reference: none).
     /// The reference stays valid until a texture is destroyed.
-    [[nodiscard]] const std::shared_ptr<Texture>& TextureOfId(u32 id) const;
     struct TextureSlot {
         u32 id{~0u};
+        TextureInfo info{};
         u64 serial{};
         std::shared_ptr<Texture> texture;
     };
+    [[nodiscard]] const TextureSlot& LookupTexture(u32 id) const;
+    [[nodiscard]] const std::shared_ptr<Texture>& TextureOfId(u32 id) const;
     mutable std::array<TextureSlot, 4096> texture_slots{};
     u64 texture_slots_cleaned_epoch{0};
     [[nodiscard]] u64 SamplerSerialOfId(u32 id) const;
@@ -990,6 +1055,7 @@ private:
         u64 alias_gen{~u64{0}};
         u64 address{};
         u64 binding_size{};
+        size_t snapshot_index{UniformSnapshotView::npos};
     };
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> uniform_cache{};
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> storage_cache{};
@@ -1148,7 +1214,7 @@ private:
         u64 pool_offset;
         bool mirror{}; ///< `buffer` is the pool's VRAM mirror (TRY_VTX_MIRROR)
     };
-    std::unordered_map<u64, StagedRange> staged_vertex;
+    Common::unordered_map<u64, StagedRange> staged_vertex;
     /// EDEN_NX2_NVN_VTXCOV_DIAG: what the last staging scan did with each range it found (by
     /// address; a served reason: it went into staged_vertex), and why a range it did not find is
     /// not staged (the op that ended the scan, or the byte cap).
@@ -1208,21 +1274,9 @@ private:
     u32 feedback_logged{0};
     std::vector<PassBoundState::ImageSig> scratch_image_sigs;
     std::shared_ptr<GraphicsPipeline> pipeline;
-    /// BuildDescriptors: the view key a texture object gets for a binding kind (`ViewKeyOf`).
-    struct ViewSlot {
-        const Texture* texture{};
-        u64 serial{};
-        const Storage* storage{};
-        VkFormat storage_format{};
-        u32 kind{~0u};
-        bool compatible{};
-        ViewKey key{};
-    };
-    std::array<ViewSlot, 1024> view_slots;
-    /// The view `texture` (on `s`) is bound with for a shader of `type`; false when the storage
-    /// cannot be bound as that type. `key` is always filled.
-    bool ViewKeyOf(const Texture& texture, const Storage& s, Shader::TextureType type, bool is_image,
-                   ViewKey& key);
+    /// The texture's cached view description for this shader binding, including compatibility.
+    [[nodiscard]] const DescriptorView& ViewOf(Texture& texture, const Storage& s,
+                                                Shader::TextureType type, bool is_image);
     /// Samplers by descriptor id, valid while `DrawResources::samplers_epoch` is unchanged:
     /// `plain` is the guest's own sampler, `boosted` the one with the Anisotropic Filtering
     /// setting applied (for views ViewSupportsAnisotropy accepts); null until first asked for.
@@ -1235,11 +1289,9 @@ private:
     };
     std::array<SamplerSlot, 256> sampler_slots{};
     [[nodiscard]] VkSampler SamplerOf(u32 id, u64 serial, bool boosted);
-    /// ResolvePipeline's memo of recent requests (program serials, the draw's raw fixed state and
-    /// the pass formats): a draw whose state words are the ones of an earlier draw finds its
-    /// pipeline without canonicalizing and hashing the key again.
+    /// Recent requests keyed by program serials, fixed state and pass formats. Dynamic vertex
+    /// layouts can vary between hits. Texture queries still have to match the current draw.
     struct PipelineMemo {
-        u64 hash{};
         std::array<u64, GRAPHICS_STAGE_COUNT> programs{};
         GraphicsFixedState state{};
         RenderPassKey targets{};
@@ -1248,12 +1300,22 @@ private:
         u64 query_sub_seq{~u64{0}};
         u64 query_tex_epoch{~u64{0}};
     };
-    std::vector<PipelineMemo> pipeline_memo;
+    struct PipelineSet {
+        static constexpr size_t Ways = 4;
+        std::array<u64, Ways> tags{};
+        std::array<u64, Ways> used{};
+        std::array<PipelineMemo, Ways> entries;
+    };
+    std::vector<PipelineSet> pipeline_memo;
+    u64 memo_clock{};
+    void ResetPipelineCache(u64 generation);
     struct QueryCache {
         u64 sub_seq{~u64{0}};
         u64 tex_epoch{~u64{0}};
         std::array<u64, BIND_STAGES> handle_gen{};
     } query_cache;
+    [[nodiscard]] bool MatchesTextures(const GraphicsPipeline& candidate,
+                                       const TextureOracle& oracle) const;
     [[nodiscard]] bool QueriesValidFor(const GraphicsPipeline& candidate,
                                        const std::array<u64, BIND_STAGES>& cached_gen,
                                        u64 cached_sub_seq, u64 cached_tex_epoch) const noexcept;
@@ -1366,7 +1428,7 @@ private:
     std::vector<VkDescriptorBufferInfo> scratch_buffers;
     std::vector<VkDescriptorImageInfo> scratch_images;
     std::vector<VkBufferView> scratch_views;
-    std::vector<DescriptorTemplateEntry> scratch_template_entries;
+    std::vector<std::byte> scratch_template_data;
     std::vector<MirrorUploadSpan> mirror_upload_scratch;
     bool scratch_template_ok{false};
     /// Texture buffers bound in the current submission: a view over an arena copy of the guest
@@ -1596,6 +1658,35 @@ private:
         }
         return CostSplit::VertexCount(cs_draw_mode, count);
     }
+};
+
+/// Graphics and compute use the same binding snapshot. Compute also supplies its driver
+/// bank layout, which is owned here until the request has been frozen or compiled.
+class DrawOracle final : public TextureOracle, public InputsProvider {
+public:
+    using Source = DrawContext::TextureSource;
+    explicit DrawOracle(const DrawContext& context_,
+                        std::optional<VC::ComputeHandleTables> tables_ = {},
+                        Source source_ = Source::Live)
+        : context{context_}, tables{tables_}, source{source_} {}
+
+    [[nodiscard]] TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
+        if (source == Source::BindingsOnly && record.bank >= VC::FirstUniformBank) {
+            throw UncapturedTextureQuery{};
+        }
+        return context.QueryTexture(stage, record, tables ? &*tables : nullptr);
+    }
+    [[nodiscard]] std::string DescribeInputs(const PipelineBase* pipeline) const override {
+        return context.DescribeInputs(pipeline, tables.has_value());
+    }
+    [[nodiscard]] std::unique_ptr<TextureOracle> Freeze(u32 stage_mask) const override {
+        return context.FreezeOracle(stage_mask, tables ? &*tables : nullptr, source);
+    }
+
+private:
+    const DrawContext& context;
+    std::optional<VC::ComputeHandleTables> tables;
+    Source source;
 };
 
 } // namespace Vulkan::Nvn

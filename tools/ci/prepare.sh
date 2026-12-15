@@ -40,11 +40,14 @@ else
 fi
 
 daily_branch="${DAILY_BRANCH:-nx2-experimental}"
+default_branch="${DEFAULT_BRANCH:-$daily_branch}"
 if [[ "$mode" == workflow_dispatch && "${INPUT_KIND:-branch}" == daily ]]; then
-  [[ "${GITHUB_REF_NAME:-}" == "$daily_branch" ]] || {
-    echo "A manual daily build can only run from $daily_branch" >&2
+  # The daily is normally dispatched on the default branch so the compiler cache it writes is
+  # readable by every ref; the daily branch itself is still accepted for a manual run.
+  if [[ "${GITHUB_REF_NAME:-}" != "$daily_branch" && "${GITHUB_REF_NAME:-}" != "$default_branch" ]]; then
+    echo "A manual daily build can only run from $daily_branch or the default branch" >&2
     exit 1
-  }
+  fi
   mode=schedule
   force=true
 fi

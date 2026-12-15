@@ -28,6 +28,7 @@
 #include "dynarmic/frontend/A32/a32_location_descriptor.h"
 #include "dynarmic/frontend/A32/translate/a32_translate.h"
 #include "dynarmic/interface/A32/a32.h"
+#include "dynarmic/interface/jit_stats.h"
 #include "dynarmic/ir/basic_block.h"
 #include "dynarmic/ir/location_descriptor.h"
 #include "dynarmic/ir/opt_passes.h"
@@ -223,6 +224,7 @@ private:
 
         constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
         if (block_of_code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE) {
+            g_jit_stats.code_cache_full.fetch_add(1, std::memory_order_relaxed);
             invalidate_entire_cache = true;
             if (!PerformRequestedCacheInvalidation(HaltReason::CacheInvalidation)) {
                 return nullptr;

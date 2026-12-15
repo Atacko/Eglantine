@@ -1,14 +1,17 @@
 # UI glyphs
 
-The single source of small UI icons for the Qt frontend. Every file is a
-[Lucide](https://lucide.dev) 1.84.0 SVG (ISC, see `LICENSE`), normalised to a
-24x24 viewBox with `fill="none"` and a black stroke. `QtCommon::Icons` tints
-that stroke at runtime from the current palette, so there are no light/dark
+The single source of small UI icons for the Qt frontend. Every `.svg` is a
+[Lucide](https://lucide.dev) 1.84.0 source (ISC, see `LICENSE`), normalised to a
+24x24 viewBox with `fill="none"` and a black stroke. Each icon has a 512x512
+PNG rendered from that SVG, and `ui.qrc` bundles the PNG. `QtCommon::Icons`
+tints the PNG at runtime from the current palette, so there are no light/dark
 copies of a glyph.
 
 Do not hand-edit these files. To add or change one, copy the matching Lucide
-SVG, replace `currentColor` with `#000000`, and add it to `ui.qrc`. Keep the
-file name equal to the semantic name passed to `QtCommon::Icons::Get()`.
+SVG, replace `currentColor` with `#000000`, render it to a 512x512 PNG with
+`magick -background none -density 2048 name.svg -resize 512x512 -strip name.png`,
+and add the PNG to `ui.qrc`. Keep the file name equal to the semantic name
+passed to `QtCommon::Icons::Get()`.
 
 ## Files
 
@@ -97,7 +100,8 @@ file name equal to the semantic name passed to `QtCommon::Icons::Get()`.
 
 ## Control glyphs
 
-`control/` holds the six images that Qt style sheets cannot tint. They keep the
+`control/` holds the six PNGs that Qt style sheets cannot tint. They keep the
 existing `@check-ink@` substitution from `widgets.qss`: `check-dark`,
 `check-light`, `mixed-dark` and `mixed-light` carry the ink colour baked in, and
-the chevrons use the neutral `#8a9097` of the old PNGs.
+the chevrons use the neutral `#8a9097` of the old PNGs. They are rendered at
+64x64 from the matching SVG sources beside them.

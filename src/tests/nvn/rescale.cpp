@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -40,6 +41,8 @@ constexpr Factor X2{2, 0};
 constexpr Factor X3_2{3, 1};
 constexpr Factor X1_2{1, 1};
 constexpr Factor X3_4{3, 2};
+constexpr Factor X2_3{2, 0, 3};
+constexpr Factor X4_3{4, 0, 3};
 
 /// A 864x480 colour render target: what OoT's scene is at its dynamic resolution floor.
 Shape SceneColor() {
@@ -75,7 +78,7 @@ TEST_CASE("Rescale: scaled sizes are the emulated GPU's, for every Resolution se
           ResolutionSetup::Res8X}) {
         Settings::ResolutionScalingInfo info;
         Settings::TranslateResolutionInfo(setup, info);
-        const Factor factor{info.up_scale, info.down_shift};
+        const Factor factor{info.up_scale, info.down_shift, info.down_divisor};
         CHECK(factor.Active() == info.active);
         for (const u32 size : {0u, 1u, 3u, 480u, 853u, 854u, 864u, 1080u, 2560u}) {
             CHECK(factor.Scale(size) == info.ScaleUp(size));
@@ -94,6 +97,120 @@ TEST_CASE("Rescale: scaled sizes are the emulated GPU's, for every Resolution se
                                       Settings::values.resolution_info);
     CHECK(Rescale::CurrentFactor() == X3_2);
     Settings::values.resolution_info = saved;
+}
+
+TEST_CASE("Rescale: nominal handheld scales round texture dimensions and signed edges exactly",
+          "[nvn][rescale][nominal-scale]") {
+    CHECK(X2_3.Scale(1920) == 1280);
+    CHECK(X2_3.Scale(1080) == 720);
+    CHECK(X4_3.Scale(1920) == 2560);
+    CHECK(X4_3.Scale(1080) == 1440);
+    CHECK(X2_3.Scale(0) == 0);
+    CHECK(X2_3.Scale(1) == 1);
+    CHECK(X2_3.Scale(2048) == 1365);
+    CHECK(X2_3.ScaleEnd(2048) == 1366);
+    CHECK(X2_3.ScaleStart(-1) == -1);
+    CHECK(X2_3.ScaleEnd(-1) == 0);
+    CHECK(X2_3.ScaleStart(-5) == -4);
+    CHECK(X2_3.ScaleEnd(-5) == -3);
+    CHECK(X2_3.ScaleStart(std::numeric_limits<s32>::min()) == -1'431'655'766);
+    CHECK(X2_3.ScaleEnd(std::numeric_limits<s32>::min()) == -1'431'655'765);
+    CHECK(X2_3.ScaleStart(std::numeric_limits<s32>::max()) == 1'431'655'764);
+    CHECK(X2_3.ScaleEnd(std::numeric_limits<s32>::max()) == 1'431'655'765);
+    CHECK(X4_3.Scale(std::numeric_limits<u32>::max()) == std::numeric_limits<u32>::max());
+    CHECK(Rescale::ScaleRect(X2_3, {-4, -2, 5, 3}) == Rescale::Rect{-3, -2, 4, 3});
+    CHECK(Rescale::ScaleRect(X2_3, {std::numeric_limits<s32>::max() - 8, 0, 64, 1}) ==
+          Rescale::Rect{1'431'655'759, 0, 43, 1});
+    CHECK(Rescale::ScaleRect(X4_3, {0, 0, std::numeric_limits<u32>::max(), 1}).width ==
+          std::numeric_limits<u32>::max());
+
+    constexpr Factor INVERSE_720{3, 0, 2};
+    constexpr Factor INVERSE_1440{3, 0, 4};
+    CHECK(INVERSE_720.Scale(X2_3.Scale(1920)) == 1920);
+    CHECK(INVERSE_1440.Scale(X4_3.Scale(1080)) == 1080);
+    CHECK(INVERSE_1440.ScaleStart(2561) == 1920);
+    CHECK(INVERSE_1440.ScaleEnd(2561) == 1921);
+    CHECK(X2_3.DownFactor() == 1.5f);
+    CHECK(X4_3.DownFactor() == 0.75f);
+    constexpr Factor COMBINED{4, 1, 3};
+    CHECK(COMBINED.ScaleStart(-4) == X2_3.ScaleStart(-4));
+    CHECK(COMBINED.ScaleEnd(4) == X2_3.ScaleEnd(4));
+
+    const VkViewport viewport{-2.25f, 2.25f, 1920.0f, -1080.0f, 0.25f, 0.75f};
+    const VkViewport scaled_720 = Rescale::ScaleViewport(X2_3, viewport);
+    CHECK(scaled_720.x == -2.0f);
+    CHECK(scaled_720.y == 2.0f);
+    CHECK(scaled_720.width == 1280.0f);
+    CHECK(scaled_720.height == -720.0f);
+    CHECK(scaled_720.minDepth == viewport.minDepth);
+    CHECK(scaled_720.maxDepth == viewport.maxDepth);
+    const VkViewport scaled_1440 = Rescale::ScaleViewport(X4_3, viewport);
+    CHECK(scaled_1440.x == -3.0f);
+    CHECK(scaled_1440.y == 3.0f);
+    CHECK(scaled_1440.width == 2560.0f);
+    CHECK(scaled_1440.height == -1440.0f);
+    CHECK(Rescale::ScaleViewport(X2_3, {0, 0, 0.5f, 1, 0, 1}).width == 1.0f);
+    CHECK(Rescale::ScaleCopy(X2_3, {0, 0, 0, 0, 1920, 1080}, 1280, 720, 1280, 720) ==
+          Rescale::CopyRegion{0, 0, 0, 0, 1280, 720});
+
+    const auto saved = Settings::values.resolution_info;
+    Settings::values.resolution_info.up_scale = 4;
+    Settings::values.resolution_info.down_shift = 0;
+    Settings::values.resolution_info.down_divisor = 3;
+    Settings::values.resolution_info.preserve_guest_dimensions = false;
+    CHECK(Rescale::CurrentFactor() == X4_3);
+    Settings::values.resolution_info = saved;
+}
+
+TEST_CASE("Rescale: nominal targets preserve guest texture dimensions and boot ratios",
+          "[nvn][rescale][nominal-scale]") {
+    using Target = Settings::Nx2RenderTarget;
+    Settings::ResolutionScalingInfo info;
+    Settings::TranslateResolutionInfo(Settings::ResolutionSetup::Res3_2X, info);
+    Settings::TranslateNx2ResolutionInfo(Target::Legacy, false, info);
+    CHECK(info.up_scale == 3);
+    CHECK(info.down_shift == 1);
+    CHECK(info.down_divisor == 1);
+    CHECK_FALSE(info.preserve_guest_dimensions);
+
+    const auto boot_factor = [&](Target target, bool docked) {
+        Settings::TranslateNx2ResolutionInfo(target, docked, info);
+        const Factor factor{info.up_scale, info.down_shift, info.down_divisor,
+                            info.preserve_guest_dimensions};
+        const u32 native_height = docked ? 1440u : 1080u;
+        CHECK(factor.Scale(native_height) == info.ScaleUp(native_height));
+        return factor;
+    };
+    const Factor handheld_720 = boot_factor(Target::Target720p, false);
+    const Factor handheld_1440 = boot_factor(Target::Target1440p, false);
+    CHECK(handheld_720 == Factor{2, 0, 3, true});
+    CHECK(handheld_1440 == Factor{4, 0, 3, true});
+    CHECK(boot_factor(Target::Target1080p, false) == Factor{1, 0, 1, true});
+    CHECK(boot_factor(Target::Target2160p, false) == Factor{2, 0, 1, true});
+    CHECK(boot_factor(Target::Target720p, true) == Factor{1, 1, 1, true});
+    CHECK(boot_factor(Target::Target1080p, true) == Factor{3, 2, 1, true});
+    CHECK(boot_factor(Target::Target1440p, true) == Factor{1, 0, 1, true});
+    CHECK(boot_factor(Target::Target2160p, true) == Factor{3, 1, 1, true});
+
+    for (const Factor factor : {handheld_720, handheld_1440}) {
+        auto exact = SceneColor();
+        exact.width = 1920;
+        exact.height = 1080;
+        CHECK(Rescale::Classify(factor, exact) == Reason::Eligible);
+        CHECK(factor.KeepsGuestSize(720));
+        for (const u32 odd : {719u, 721u}) {
+            auto uneven = exact;
+            uneven.height = odd;
+            CHECK_FALSE(factor.KeepsGuestSize(odd));
+            CHECK(Rescale::Classify(factor, uneven) == Reason::GuestSize);
+            CHECK_FALSE(Rescale::PassScaled(factor, std::array{exact, uneven}, nullptr, {}));
+            const Factor legacy{factor.up, factor.shift, factor.denominator};
+            CHECK(Rescale::Classify(legacy, uneven) == Reason::Eligible);
+            uneven.height = exact.height;
+            uneven.width = odd;
+            CHECK(Rescale::Classify(factor, uneven) == Reason::GuestSize);
+        }
+    }
 }
 
 TEST_CASE("Rescale: eligibility mirrors the emulated texture cache", "[nvn][rescale]") {
@@ -377,11 +494,11 @@ struct IrFixture {
                           Shader::IR::TextureInstInfo info) {
         return &*block.PrependNewInst(block.end(), op, args, info.raw);
     }
-    Shader::IR::Inst* Fetch(Shader::TextureType type, u32 index) {
+    Shader::IR::Inst* Fetch(Shader::TextureType type, u32 index, u32 x = 3) {
         Shader::IR::IREmitter ir{block};
         coords = type == Shader::TextureType::ColorArray2D
-                     ? ir.CompositeConstruct(ir.Imm32(3u), ir.Imm32(4u), ir.Imm32(1u))
-                     : ir.CompositeConstruct(ir.Imm32(3u), ir.Imm32(4u));
+                     ? ir.CompositeConstruct(ir.Imm32(x), ir.Imm32(4u), ir.Imm32(1u))
+                     : ir.CompositeConstruct(ir.Imm32(x), ir.Imm32(4u));
         Shader::IR::TextureInstInfo info{};
         info.descriptor_index.Assign(index);
         info.type.Assign(type);
@@ -488,6 +605,46 @@ TEST_CASE("Rescale: the recompiler's pass keeps a compute shader's reads in gues
     CHECK(f.Count(Opcode::ResolutionDownFactor) == 0); // a compute shader has no down factor
     // A 1D texture is not a picture: untouched.
     CHECK(buffer_fetch->Arg(1).InstRecursive() == line_coords.InstRecursive());
+}
+
+TEST_CASE("Rescale: a 2/3 shader uses signed floor for fetches and inverse sizes for queries",
+          "[nvn][rescale][nominal-scale-shader]") {
+    using Shader::IR::Opcode;
+    const ScaledSetting setting;
+    Settings::TranslateNx2ResolutionInfo(Settings::Nx2RenderTarget::Target720p, false,
+                                         Settings::values.resolution_info);
+    IrFixture f{Shader::Stage::Compute};
+    const auto* fetch = f.Fetch(Shader::TextureType::Color2D, 2, static_cast<u32>(-5));
+    const auto* dimensions = f.Dimensions(Shader::TextureType::Color2D, 2);
+    Shader::Optimization::RescalingPass(f.program);
+
+    const auto* x = fetch->Arg(1).Inst()->Arg(0).Inst();
+    REQUIRE(x->GetOpcode() == Opcode::SelectU32);
+    CHECK(x->Arg(0).Inst()->GetOpcode() == Opcode::IsTextureScaled);
+    const auto* signed_floor = x->Arg(1).Inst();
+    REQUIRE(signed_floor->GetOpcode() == Opcode::SelectU32);
+    CHECK(signed_floor->Arg(0).Inst()->GetOpcode() == Opcode::SLessThan);
+    const auto* quotient = signed_floor->Arg(2).Inst();
+    REQUIRE(quotient->GetOpcode() == Opcode::SDiv32);
+    CHECK(quotient->Arg(1).U32() == 3);
+    const auto* fix_negative = signed_floor->Arg(1).Inst();
+    REQUIRE(fix_negative->GetOpcode() == Opcode::SelectU32);
+    CHECK(fix_negative->Arg(0).Inst()->GetOpcode() == Opcode::IEqual);
+    CHECK(fix_negative->Arg(1).Inst() == quotient);
+    const auto* minus_one = fix_negative->Arg(2).Inst();
+    REQUIRE(minus_one->GetOpcode() == Opcode::ISub32);
+    CHECK(minus_one->Arg(0).Inst() == quotient);
+    CHECK(minus_one->Arg(1).U32() == 1);
+
+    const auto* width = dimensions->Arg(0).Inst()->Arg(0).Inst();
+    REQUIRE(width->GetOpcode() == Opcode::SelectU32);
+    CHECK(width->Arg(0).Inst()->GetOpcode() == Opcode::IsTextureScaled);
+    const auto* inverse = width->Arg(1).Inst();
+    REQUIRE(inverse->GetOpcode() == Opcode::UDiv32);
+    CHECK(inverse->Arg(1).U32() == 2);
+    const auto* extent_times_three = inverse->Arg(0).Inst();
+    REQUIRE(extent_times_three->GetOpcode() == Opcode::IMul32);
+    CHECK(extent_times_three->Arg(1).U32() == 3);
 }
 
 TEST_CASE("Rescale: OoT's scene twin is taken by the upscaler at 2X and 3X", "[nvn][rescale][dlaa]") {

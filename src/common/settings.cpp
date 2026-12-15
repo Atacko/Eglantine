@@ -9,6 +9,7 @@
 
 #include <compare>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <string_view>
@@ -30,6 +31,27 @@
 #endif
 
 namespace Settings {
+
+template <>
+void Setting<CpuBackend, true>::LoadString(const std::string& input) {
+    if (input == ToString(CpuBackend::Dynarmic)) {
+        SetValue(CpuBackend::Dynarmic);
+        return;
+    }
+#ifdef HAS_NCE
+    if (input == ToString(CpuBackend::Nce)) {
+        SetValue(CpuBackend::Nce);
+        return;
+    }
+#endif
+#ifdef HAS_SCARLETNX
+    if (input == ToString(CpuBackend::ScarletNx)) {
+        SetValue(CpuBackend::ScarletNx);
+        return;
+    }
+#endif
+    SetValue(GetDefault());
+}
 
 // Clang 14 and earlier have errors when explicitly instantiating these classes
 #ifndef CANNOT_EXPLICITLY_INSTANTIATE
@@ -80,6 +102,21 @@ SWITCHABLE(ConfirmStop, true);
 #endif
 
 Values values;
+
+u32 EffectiveJitCodeCacheSizeMiB(u32 configured_size_mib) {
+    if constexpr (!JitCodeCacheSizeConfigurable) {
+        return 128;
+    }
+
+    if (const char* env = std::getenv("EDEN_JIT_CODE_CACHE_MB"); env && *env != '\0') {
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(env, &end, 10);
+        if (end != env && *end == '\0') {
+            return static_cast<u32>(std::clamp<u64>(parsed, JitCodeCacheMinMiB, JitCodeCacheMaxMiB));
+        }
+    }
+    return configured_size_mib;
+}
 
 std::string GetTimeZoneString(TimeZone time_zone) {
     const auto time_zone_index = static_cast<std::size_t>(time_zone);
@@ -357,6 +394,8 @@ const char* TranslateCategory(Category category) {
 
 void TranslateResolutionInfo(ResolutionSetup setup, ResolutionScalingInfo& info) {
     info.downscale = false;
+    info.down_divisor = 1;
+    info.preserve_guest_dimensions = false;
     switch (setup) {
     case ResolutionSetup::Res1_4X:
         info.up_scale = 1;
@@ -421,10 +460,63 @@ void TranslateResolutionInfo(ResolutionSetup setup, ResolutionScalingInfo& info)
     info.active = info.up_scale != 1 || info.down_shift != 0;
 }
 
-void UpdateRescalingInfo() {
-    const auto setup = values.resolution_setup.GetValue();
-    auto& info = values.resolution_info;
+void TranslateNx2ResolutionInfo(Nx2RenderTarget target, bool docked,
+                                ResolutionScalingInfo& info) {
+    if (target == Nx2RenderTarget::Legacy) {
+        return;
+    }
+    switch (target) {
+    case Nx2RenderTarget::Target720p:
+        info.up_scale = docked ? 1 : 2;
+        info.down_divisor = docked ? 2 : 3;
+        break;
+    case Nx2RenderTarget::Target1080p:
+        info.up_scale = docked ? 3 : 1;
+        info.down_divisor = docked ? 4 : 1;
+        break;
+    case Nx2RenderTarget::Target1440p:
+        info.up_scale = docked ? 1 : 4;
+        info.down_divisor = docked ? 1 : 3;
+        break;
+    case Nx2RenderTarget::Target2160p:
+        info.up_scale = docked ? 3 : 2;
+        info.down_divisor = docked ? 2 : 1;
+        break;
+    default:
+        return;
+    }
+    info.down_shift = 0;
+    while ((info.down_divisor & 1u) == 0) {
+        info.down_divisor >>= 1;
+        ++info.down_shift;
+    }
+    const u32 denominator = info.down_divisor << info.down_shift;
+    info.up_factor = static_cast<f32>(info.up_scale) / denominator;
+    info.down_factor = static_cast<f32>(denominator) / info.up_scale;
+    info.active = info.up_scale != denominator;
+    info.downscale = info.up_scale < denominator;
+    info.preserve_guest_dimensions = true;
+}
+
+std::optional<Nx2RenderTarget> MatchingNx2RenderTarget(ResolutionSetup setup, bool docked) {
+    ResolutionScalingInfo info{};
     TranslateResolutionInfo(setup, info);
+    const u32 scaled = (docked ? 1440u : 1080u) * info.up_scale;
+    const u32 denominator = 1u << info.down_shift;
+    for (const auto& [height, target] : {
+             std::pair{720u, Nx2RenderTarget::Target720p},
+             std::pair{1080u, Nx2RenderTarget::Target1080p},
+             std::pair{1440u, Nx2RenderTarget::Target1440p},
+             std::pair{2160u, Nx2RenderTarget::Target2160p}}) {
+        if (scaled == height * denominator) {
+            return target;
+        }
+    }
+    return std::nullopt;
+}
+
+void UpdateRescalingInfo() {
+    TranslateResolutionInfo(values.resolution_setup.GetValue(), values.resolution_info);
 }
 
 u32 FrameGenMultiplier() {

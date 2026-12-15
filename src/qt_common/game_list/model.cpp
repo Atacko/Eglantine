@@ -83,31 +83,21 @@ void GameListModel::WorkerEvent() {
 }
 
 void GameListModel::AddDirEntry(GameListDir* entry_items) {
-    if (m_flat) {
-        delete entry_items;
-        return;
-    }
     invisibleRootItem()->appendRow(entry_items);
 }
 
 void GameListModel::AddEntry(const QList<QStandardItem*>& entry_items, GameListDir* parent) {
-    if (m_flat) {
-        invisibleRootItem()->appendRow(entry_items);
-    } else {
-        parent->appendRow(entry_items);
-    }
+    parent->appendRow(entry_items);
 }
 
 void GameListModel::DonePopulating(const QStringList& watch_list) {
     emit ShowList(!IsEmpty());
 
-    if (!m_flat) {
-        invisibleRootItem()->appendRow(new GameListAddDir());
-        invisibleRootItem()->insertRow(0, new GameListFavorites());
+    invisibleRootItem()->appendRow(new GameListAddDir());
+    invisibleRootItem()->insertRow(0, new GameListFavorites());
 
-        for (const auto id : std::as_const(UISettings::values.favorited_ids)) {
-            AddFavorite(id);
-        }
+    for (const auto id : std::as_const(UISettings::values.favorited_ids)) {
+        AddFavorite(id);
     }
 
     emit PopulatingCompleted(watch_list);
@@ -238,8 +228,4 @@ void GameListModel::RetranslateUI() {
 
 QFileSystemWatcher* GameListModel::GetWatcher() const {
     return watcher;
-}
-
-void GameListModel::SetFlat(bool flat) {
-    m_flat = flat;
 }

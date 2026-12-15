@@ -360,7 +360,8 @@ public:
 
     /// Completion thread: stores the converted time of every timestamp report and recycles the
     /// query blocks.
-    void Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemory* memory);
+    void Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemory* memory,
+                  VideoCommon::Nvn::FrameReportClock& report_clock);
 
     /// Converts GPU ticks to nanoseconds on the guest clock (completion thread). Exposed for
     /// tests.

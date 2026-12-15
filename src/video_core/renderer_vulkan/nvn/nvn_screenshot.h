@@ -17,6 +17,10 @@
 
 namespace Vulkan::Nvn {
 
+namespace Rescale {
+struct Factor;
+}
+
 /// A rectangle of pixels (top-left origin, rows down).
 struct PixelRect {
     u32 x{};
@@ -32,6 +36,14 @@ struct PixelRect {
 /// lies outside it.
 [[nodiscard]] PixelRect CropRectOf(s32 x, s32 y, s32 width, s32 height, u32 source_width,
                                    u32 source_height);
+
+/// Projects the clipped guest crop into the scaled twin actually selected for presentation.
+[[nodiscard]] PixelRect ScalePresentCrop(const PixelRect& guest_crop, const Rescale::Factor& scale,
+                                        u32 source_width, u32 source_height);
+
+/// Texture coordinates of the crop's edges in the image actually sampled.
+[[nodiscard]] Common::Rectangle<f32> NormalizePresentCrop(const PixelRect& crop, u32 source_width,
+                                                         u32 source_height);
 
 /// Where a present draws a `source` sized picture in a `frame` sized image: scaled by the same
 /// factor on both axes to fit, centred; the rest of the frame is black. A zero extent gives the

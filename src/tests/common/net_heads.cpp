@@ -238,6 +238,26 @@ TEST_CASE("Net: FindReleaseForCommit", "[tester]") {
     CHECK_FALSE(FindReleaseForCommit({}, kSha, "windows-x86_64").has_value());
 }
 
+TEST_CASE("Net: release assets with the tag in the name", "[tester]") {
+    using Common::Net::FindReleaseForCommit;
+    const auto sha = std::string{kSha};
+    const auto versioned = MakeCommitRelease(
+        "branch-tagged", sha, "2026-09-01T00:00:00Z",
+        {"eglantine_branch-tagged_windows-x86_64.zip"});
+    const auto legacy = MakeCommitRelease("branch-legacy", sha, "2026-01-01T00:00:00Z",
+                                          {"eglantine-windows-x86_64.zip"});
+
+    const auto found = FindReleaseForCommit({versioned}, kSha, "windows-x86_64");
+    REQUIRE(found);
+    CHECK(found->tag == "branch-tagged");
+    const auto assets = found->GetPlatformAssets("windows-x86_64");
+    REQUIRE(assets.size() == 1);
+    CHECK(assets[0].filename == "eglantine_branch-tagged_windows-x86_64.zip");
+
+    // Releases published before the tag became part of the name are still recognised.
+    CHECK(FindReleaseForCommit({legacy}, kSha, "windows-x86_64").has_value());
+}
+
 TEST_CASE("Net: commits from JSON", "[tester]") {
     const auto json = fmt::format(
         R"([{{"sha":"{}","commit":{{"message":"Subject\n\nBody","author":{{"name":"Ann"}},)"

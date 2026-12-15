@@ -20,7 +20,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <set>
 #include <span>
 
@@ -31,13 +33,19 @@
 
 namespace Vulkan::Nvn::Rescale {
 
-/// `up` / 2^`shift`: the Resolution setting as Settings::ResolutionScalingInfo holds it.
+/// `up` divided by `denominator * 2^shift`, as held by Settings::ResolutionScalingInfo.
 struct Factor {
     u32 up{1};
     u32 shift{0};
+    u32 denominator{1};
+    bool preserve_guest_dimensions{};
+
+    [[nodiscard]] constexpr u64 Divisor() const noexcept {
+        return u64{denominator} << shift;
+    }
 
     [[nodiscard]] constexpr bool Active() const noexcept {
-        return up != 1 || shift != 0;
+        return up != Divisor();
     }
     /// ResolutionScalingInfo::ScaleUp: what the emulated GPU makes of a guest size (never 0 for a
     /// non-zero size). The scaled image extents and the shader's `Scale` use this same arithmetic.
@@ -45,30 +53,52 @@ struct Factor {
         if (value == 0) {
             return 0;
         }
-        return (std::max)(static_cast<u32>((static_cast<u64>(value) * up) >> shift), 1u);
+        u64 scaled = (u64{value} * up) >> shift;
+        if (denominator != 1) {
+            scaled /= denominator;
+        }
+        return static_cast<u32>(std::clamp(scaled, u64{1}, u64{std::numeric_limits<u32>::max()}));
     }
     /// The start of a range of pixels (rounds down) and the end of one (rounds up): a scaled range
     /// covers every pixel the guest range covers, and a non-empty range stays non-empty.
     [[nodiscard]] constexpr s32 ScaleStart(s32 value) const noexcept {
-        return static_cast<s32>((static_cast<s64>(value) * up) >> shift);
+        return ClampOffset(ScaleEdge(value, false));
     }
     [[nodiscard]] constexpr s32 ScaleEnd(s32 value) const noexcept {
-        return static_cast<s32>(
-            (static_cast<s64>(value) * up + ((s64{1} << shift) - 1)) >> shift);
+        return ClampOffset(ScaleEdge(value, true));
+    }
+    /// Rectangles can end beyond the signed range of their starting coordinates.
+    [[nodiscard]] constexpr s64 ScaleEdge(s64 value, bool ceil) const noexcept {
+        const s64 numerator = value * up;
+        if (denominator == 1) {
+            const s64 mask = (s64{1} << shift) - 1;
+            return (numerator >> shift) + (ceil && (numerator & mask) != 0);
+        }
+        const s64 divisor = static_cast<s64>(Divisor());
+        const s64 whole = numerator / divisor;
+        const s64 remainder = numerator % divisor;
+        return ceil ? whole + (remainder > 0) : whole - (remainder < 0);
+    }
+    [[nodiscard]] static constexpr s32 ClampOffset(s64 value) noexcept {
+        return static_cast<s32>(std::clamp(value, s64{std::numeric_limits<s32>::min()},
+                                           s64{std::numeric_limits<s32>::max()}));
     }
     [[nodiscard]] constexpr float UpFactor() const noexcept {
-        return static_cast<float>(up) / static_cast<float>(1u << shift);
+        return static_cast<float>(up) / static_cast<float>(Divisor());
     }
     /// The value of the shader's down factor push constant (guest pixels per scaled pixel).
     [[nodiscard]] constexpr float DownFactor() const noexcept {
-        return static_cast<float>(1u << shift) / static_cast<float>(up);
+        return static_cast<float>(Divisor()) / static_cast<float>(up);
+    }
+    [[nodiscard]] constexpr bool KeepsGuestSize(u32 size) const noexcept {
+        return (u64{Scale(size)} * Divisor()) / up == size;
     }
     [[nodiscard]] constexpr bool operator==(const Factor&) const noexcept = default;
 };
 
 [[nodiscard]] inline Factor CurrentFactor() noexcept {
     const Settings::ResolutionScalingInfo& info = Settings::values.resolution_info;
-    return {info.up_scale, info.down_shift};
+    return {info.up_scale, info.down_shift, info.down_divisor, info.preserve_guest_dimensions};
 }
 
 /// Which of a guest storage's two images holds the newest pixels.
@@ -133,6 +163,7 @@ enum class Reason : u8 {
     NoBlit,       ///< the device cannot blit the format: the emulated GPU would need a helper pass
     TooSmall,     ///< a colour image of at most HEIGHT_THRESHOLD rows
     TooLarge,     ///< the scaled size exceeds the device's limits
+    GuestSize,    ///< a shader cannot recover the original size from the twin's dimensions
 };
 
 [[nodiscard]] constexpr const char* ReasonName(Reason reason) noexcept {
@@ -161,6 +192,8 @@ enum class Reason : u8 {
         return "colour image not taller than 288 rows";
     case Reason::TooLarge:
         return "scaled size beyond the device limits";
+    case Reason::GuestSize:
+        return "scaled image dimensions would change the guest size query";
     }
     return "?";
 }
@@ -200,6 +233,10 @@ enum class Reason : u8 {
     if (factor.Scale(shape.width) > shape.max_dimension ||
         factor.Scale(shape.height) > shape.max_dimension) {
         return Reason::TooLarge;
+    }
+    if (factor.preserve_guest_dimensions &&
+        (!factor.KeepsGuestSize(shape.width) || !factor.KeepsGuestSize(shape.height))) {
+        return Reason::GuestSize;
     }
     return Reason::Eligible;
 }
@@ -266,25 +303,35 @@ struct Rect {
 /// A rectangle of guest pixels (a scissor, a clear rectangle, the area of a copy) in the scaled
 /// image: every scaled pixel the guest rectangle covers, so adjacent rectangles still tile.
 [[nodiscard]] constexpr Rect ScaleRect(const Factor& factor, const Rect& rect) noexcept {
-    const s32 x0 = factor.ScaleStart(rect.x);
-    const s32 y0 = factor.ScaleStart(rect.y);
+    const s64 x0 = factor.ScaleEdge(rect.x, false);
+    const s64 y0 = factor.ScaleEdge(rect.y, false);
     // An empty axis stays empty (rounding its end up would give it a pixel).
-    const s32 x1 = rect.width == 0 ? x0 : factor.ScaleEnd(rect.x + static_cast<s32>(rect.width));
-    const s32 y1 = rect.height == 0 ? y0 : factor.ScaleEnd(rect.y + static_cast<s32>(rect.height));
-    return {x0, y0, static_cast<u32>((std::max)(x1 - x0, 0)),
-            static_cast<u32>((std::max)(y1 - y0, 0))};
+    const s64 x1 = rect.width == 0 ? x0 : factor.ScaleEdge(s64{rect.x} + rect.width, true);
+    const s64 y1 = rect.height == 0 ? y0 : factor.ScaleEdge(s64{rect.y} + rect.height, true);
+    const auto extent = [](s64 length) {
+        return static_cast<u32>(std::clamp(length, s64{0}, s64{std::numeric_limits<u32>::max()}));
+    };
+    return {Factor::ClampOffset(x0), Factor::ClampOffset(y0), extent(x1 - x0), extent(y1 - y0)};
 }
 
 /// The viewport the guest set, in the scaled image (a downscale rounds to whole pixels).
 [[nodiscard]] inline VkViewport ScaleViewport(const Factor& factor, VkViewport viewport) {
     const float scale = factor.UpFactor();
-    viewport.x = ScaleViewportValue(viewport.x, scale);
-    viewport.y = ScaleViewportValue(viewport.y, scale);
+    const auto scale_coordinate = [&](float value) {
+        if (factor.denominator == 1) {
+            return ScaleViewportValue(value, scale);
+        }
+        const double transformed = static_cast<double>(value) * factor.up /
+                                   static_cast<double>(factor.Divisor());
+        return static_cast<float>(scale < 1.0f ? std::round(transformed) : transformed);
+    };
+    viewport.x = scale_coordinate(viewport.x);
+    viewport.y = scale_coordinate(viewport.y);
     if (viewport.width > 0.0f) {
         // Vulkan needs a positive width: a downscale must not round it to zero.
-        viewport.width = (std::max)(ScaleViewportValue(viewport.width, scale), 1.0f);
+        viewport.width = (std::max)(scale_coordinate(viewport.width), 1.0f);
     }
-    viewport.height = ScaleViewportValue(viewport.height, scale);
+    viewport.height = scale_coordinate(viewport.height);
     return viewport;
 }
 

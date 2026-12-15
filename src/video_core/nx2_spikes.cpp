@@ -65,6 +65,10 @@ constexpr std::array<const char*, NumEvents> event_names{
     "JIT fastmem recompiles",
     "JIT invalidations",
     "JIT cache clears",
+    "JIT code cache full (all code dropped)",
+    "JIT compiles already done on another core",
+    "JIT compiles already done on this core",
+    "JIT compiles of a dropped block (same FPCR)",
     "SVCs",
     "SVC sleep/yield",
     "SVC WaitSynchronization",
@@ -73,7 +77,8 @@ constexpr std::array<const char*, NumEvents> event_names{
     "SVC IPC"};
 constexpr std::array<const char*, NumEvents> event_units{
     nullptr, nullptr, nullptr, nullptr, "bytes", "bytes", nullptr, "pages", nullptr, nullptr,
-    nullptr, "bytes", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    nullptr, "bytes", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+    nullptr, nullptr, nullptr};
 constexpr size_t GuestThreadsPerSpike = 8;
 
 double Ms(Clock::duration d) {

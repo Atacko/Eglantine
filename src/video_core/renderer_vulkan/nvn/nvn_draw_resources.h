@@ -41,20 +41,7 @@ struct ShadowChunk {
     u64 used{};
 };
 
-/// What an image view is created for.
-struct ViewKey {
-    VkFormat format{};
-    VkImageViewType type{};
-    VkImageAspectFlags aspect{};
-    u32 base_level{};
-    u32 levels{};
-    u32 base_layer{};
-    u32 layers{};
-    u32 swizzle{}; ///< 4 x VkComponentSwizzle (r,g,b,a), 4 bits each
-    bool operator==(const ViewKey&) const = default;
-};
-
-/// The views of one Texture object. Holds the storage so the image outlives the views.
+/// All aliases of one storage share these views. The image outlives every view.
 struct TextureViews {
     std::shared_ptr<Storage> storage;
     std::vector<std::pair<ViewKey, vk::ImageView>> views;
@@ -86,6 +73,19 @@ struct ClearPipelines {
     vk::ShaderModule stencil_frag;
     vk::PipelineLayout layout;
     std::vector<std::pair<ClearPipelineKey, vk::Pipeline>> pipelines;
+};
+
+/// The sRGB-to-linear decode pass of a replaced game upscale network (nvn_upscale.cpp): the
+/// legacy blit fragment shader over a full-screen triangle, one pipeline per render pass.
+struct UpscaleDecodePipelines {
+    explicit UpscaleDecodePipelines(const Device& device);
+    VkPipeline Get(const Device& device, VkRenderPass render_pass);
+
+    vk::ShaderModule vert;
+    vk::ShaderModule frag;
+    vk::DescriptorSetLayout set_layout;
+    vk::PipelineLayout layout;
+    std::vector<std::pair<VkRenderPass, vk::Pipeline>> pipelines;
 };
 
 /// Why a draw bound a dummy resource instead of what the game bound.
@@ -367,7 +367,7 @@ struct DrawResources {
     /// Created by OpenCache (title known: disk cache on) or on first use (no disk cache).
     std::unique_ptr<PipelineCache> cache_instance;
     [[nodiscard]] PipelineCache& Cache();
-    void OpenCache(u64 title_id);
+    void OpenCache(u64 title_id, const std::array<u8, 32>& build_id);
     /// Thread-safe (the stats thread calls it): rows of the cache if it exists.
     void CollectCacheRows(std::vector<PipelineCache::Row>& rows);
     std::mutex cache_mutex;
@@ -378,6 +378,7 @@ struct DrawResources {
     /// Advances the pipeline cache present counter for deferred background optimization.
     void OnPresent();
     ClearPipelines clears;
+    UpscaleDecodePipelines upscale_decode;
     DrawCounters counters;
     /// Called once per present (replay thread): logs the draws skipped awaiting an asynchronous
     /// pipeline since the previous present and counts the frames that had any.
@@ -401,12 +402,14 @@ struct DrawResources {
     // --- programs ---
     /// Content hash per stage of every program (0 = stage absent), by program serial.
     std::unordered_map<u64, std::array<u64, STAGE_COUNT>> program_hashes;
+    /// Programs that have not appeared in a submission yet. Empty in steady state.
+    std::unordered_set<u64> unsubmitted_programs;
     struct ParsedComputeControl {
         std::optional<VC::NvnControl> control;
         std::string error;
     };
     std::unordered_map<u64, ParsedComputeControl> compute_controls;
-    /// Records the stage hashes of a program the game created; on the GPL path the cache also
+    /// Records the stage hashes of a program the game created. The cache also
     /// lowers its stages now (PipelineCache::PrepareProgram), ahead of its first draw.
     void OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc>& program);
     void ReleaseProgram(u64 serial);
@@ -439,17 +442,15 @@ struct DrawResources {
     void ReleaseSampler(u64 serial, u64 after_seq);
 
     // --- views ---
-    std::unordered_map<u64, TextureViews> texture_views;
-    u64 views_epoch{1}; ///< Bumped when a texture_views node is erased (Texture::view_slot dies).
     u64 framebuffer_views_epoch{1}; ///< Bumped when any cached image view is destroyed or detached.
     u64 samplers_epoch{1}; ///< Bumped when a sampler is released (DrawContext::sampler_slots).
-    /// Image view of a texture object for `key`, created on first use. Null on failure.
+    /// Image view of the backing image for `key`, created on first use. Null on failure.
     VkImageView GetView(const Texture& texture, const ViewKey& key, bool for_framebuffer = false);
     /// Detaches the views of a destroyed texture so they can be released after its last use.
-    std::shared_ptr<TextureViews> TakeViews(u64 serial);
+    std::shared_ptr<TextureViews> TakeViews(Texture& texture);
     /// Detaches the views of every texture over `storage`, whose image is being replaced, so they
     /// can be released after its last use (the textures make new ones on the new image).
-    std::vector<vk::ImageView> TakeStorageViews(const Storage& storage);
+    std::vector<vk::ImageView> TakeStorageViews(Storage& storage);
 
     // --- feedback copies (a texture sampled while it is a render target of the draw) ---
     struct Scratch {
@@ -463,7 +464,7 @@ struct DrawResources {
     std::vector<Scratch> scratch_images;
     u64 next_scratch_serial{0x8000'0000'0000'0000ull};
     /// A scratch image of the shape of `source`; `slot` tells apart the scratches of one draw.
-    /// Created lazily, kept for the context's lifetime. Null when it cannot be created.
+    /// Created lazily and kept while in use. Null when it cannot be created.
     Scratch* GetScratch(const Storage& source, u32 slot);
     /// The scratch whose image is `storage` (null when it is not one).
     Scratch* FindScratch(const Storage& storage);
@@ -474,6 +475,8 @@ struct DrawResources {
     /// (Row). `slot` tells apart the scratches of one draw. Created lazily and kept. Null on
     /// failure.
     Scratch* GetRetypedScratch(const Storage& source, u32 slot, RetypeTarget target);
+    /// Discard old feedback copies at presentation, after their last GPU use has completed.
+    void TrimScratchImages(u64 present, u64 max_age);
 
     // --- arena ---
     std::mutex arena_mutex;

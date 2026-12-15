@@ -15,6 +15,10 @@ First check whether a game works with the default settings. Change options only 
 | **Language** | Changes the emulator interface language, not the emulated game's language. |
 
 Hotkeys can be removed from the hotkey configuration by right-clicking the relevant binding.
+In the Emulation menu, **Configure** uses the C mnemonic; its keyboard shortcut is `Ctrl+,`. While the configuration window is open, each category in the sidebar remembers its selected tab.
+In the View, Tools, and Help menus, **Post-Processing Shaders**, **Capture Screenshot**, and **Check for Updates** use H, S, and P respectively.
+
+The status bar's anti-aliasing button cycles through the available modes; right-click it to choose one. **NO AA** uses the inactive button appearance.
 
 ## Debug
 
@@ -26,6 +30,9 @@ Hotkeys can be removed from the hotkey configuration by right-clicking the relev
 | **Show Log in Console** | Controls whether the log is shown in the console. |
 
 ## Theme
+
+In the home screen customization panel, **Show game banner as background** switches the carousel backdrop between the centered game's banner and the selected background immediately.
+The home screen view buttons use an accent outline for the active view and a small underline when reached by keyboard navigation.
 
 Open **Emulation → Configure → General → UI** and use **Theme** to select **System**, **Default Light**, **Default Dark**, **Eglantine Light**, or **Eglantine Dark**. System uses the light or dark palette and accent exposed by the desktop through Qt, with live updates when the platform reports a palette change. On Linux, if Qt supplies a palette that disagrees with the desktop portal’s light or dark preference, System uses the matching built-in palette. The default themes use a blue accent. The Eglantine themes use the documentation site’s rose palette. Eglantine Dark uses brighter text and clearer control outlines. The application menu bar and Qt widgets follow the selected theme. On KDE Plasma, the app also asks KWin to paint the title bar and window frame with the selected theme; this needs a palette-aware window decoration such as Breeze, Oxygen, or Plastik. SVG-based Aurorae decorations (for example Sweet or Layan) draw fixed artwork and ignore per-application palettes. On other Wayland desktops, the app refreshes Qt’s client-drawn title bar for every open window when the theme changes. Linux desktops that draw the title bar themselves choose its colors. When the home screen background is a solid colour, changing the theme replaces it with a colour that suits the new theme. The configuration window opens at up to 1150 × 780 logical pixels by default, depending on available screen space. Configuration pages scroll when space is tight. Checkboxes show a filled indicator when selected, and the settings footer and library panels follow the active theme. The status bar uses color to distinguish the renderer, GPU accuracy, and console mode controls, with compact spacing between its elements.
 

@@ -236,6 +236,25 @@ jobs:
         shell: bash
         run: bash tools/ci/annotate-build-errors.sh build.log
 
+      # The RenHDrum library is opened at runtime, so the build does not link it and the
+      # packagers below cannot see it either: build it from the pinned release (the same
+      # recipe nix/renhdrum.nix uses) and stage it next to the executables, where the loader
+      # looks for it (SDL_GetBasePath). Upstream publishes no Linux library of its own.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Build RenHDrum
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v0.5.0 \
+            https://github.com/trzz1214/RenHDrum "$RUNNER_TEMP/renhdrum"
+          cd "$RUNNER_TEMP/renhdrum"
+          cargo build --release --locked
+          built=$(find target -name 'librenhdrum.so' -path '*/release/*' -type f | head -1)
+          test -n "$built"
+          # absolute: the step has cd'd into the clone, a relative target would land there
+          install -Dm755 "$built" "$GITHUB_WORKSPACE/build/release/bin/librenhdrum.so" 
+
       # Plain tar.gz with the two programs. GitHub artifacts drop the executable bit, so a tar is
       # what keeps it. This one is not self-contained: it needs Qt 6 and the usual libraries
       # installed on the system.
@@ -246,8 +265,9 @@ jobs:
           test -x build/release/bin/eglantine
           test -x build/release/bin/eden-cli
           strip build/release/bin/eglantine build/release/bin/eden-cli
+          test -f build/release/bin/librenhdrum.so
           tar -czf "eglantine-${SHA}-${PLATFORM}.tar.gz" \
-            -C build/release/bin eglantine eden-cli
+            -C build/release/bin eglantine eden-cli librenhdrum.so
           ls -la "eglantine-${SHA}-${PLATFORM}.tar.gz"
 
       # A self-contained AppImage: linuxdeploy bundles every library the two programs need except
@@ -282,14 +302,20 @@ jobs:
           # Embedded in the AppImage metadata: the version label of this build.
           export LDAI_VERSION="$VERSION_LABEL"
           # Stable builds name their update feed (AppImageUpdate, Gear Lever, Shelly): the latest
-          # GitHub release, whose .zsync release.yml makes. Daily, branch and rc builds are all
-          # pre-releases with the same asset names, so no feed can tell them apart; they get none.
+          # GitHub release, whose .zsync release.yml makes. The release tag sits between the name
+          # and platform, so the wildcard matches whatever version is newest. Daily, branch and rc
+          # builds are pre-releases with the same asset names, so no feed can tell them apart; they
+          # get none.
           if [ "$RELEASE" = true ] && [[ "$TAG" != *-rc* ]]; then
-            export LDAI_UPDATE_INFORMATION="gh-releases-zsync|${GITHUB_REPOSITORY%%/*}|${GITHUB_REPOSITORY#*/}|latest|eglantine-${PLATFORM}.AppImage.zsync"
+            export LDAI_UPDATE_INFORMATION="gh-releases-zsync|${GITHUB_REPOSITORY%%/*}|${GITHUB_REPOSITORY#*/}|latest|eglantine_*-${PLATFORM}.AppImage.zsync"
           fi
           export LDAI_OUTPUT="eglantine-${SHA}-${PLATFORM}.AppImage"
           export OUTPUT="$LDAI_OUTPUT"
           export ARCH="$arch"
+          # RenHDrum is dlopen'd, so linuxdeploy cannot discover it as a dependency: staged
+          # beside the executables, where the loader's base-path search finds it
+          mkdir -p AppDir/usr/bin
+          cp build/release/bin/librenhdrum.so AppDir/usr/bin/
           "$tools/linuxdeploy-$arch.AppImage" --appdir AppDir \
             --executable build/release/bin/eglantine \
             --executable build/release/bin/eden-cli \

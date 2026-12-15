@@ -10,9 +10,20 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
   the CPU timing and GPU loops to stop cooperatively, waits on the worker's own event instead of
   `QThread::terminate()`, and exits after a bounded wait if the worker is stuck (#1005)
 
+## [1.0.1] - 2026-12-11
+
+### Downloads and updates
+
+- Release files now carry the release version in their names, for example
+  `eglantine_v1.0.1_windows-x86_64.zip` instead of `eglantine-windows-x86_64.zip`, so downloads
+  from different releases no longer share one name.
+- The built-in updater recognises both the versioned and the previous names. v1.0.1 also publishes
+  the previous names once, so builds released before this change can still update to it.
+- The Linux AppImage self-update feed follows the versioned `.zsync` file of the newest release.
+
 ## [0.1.0] - 2026-12-10
 
-The first stable release of Eglantine, the Switch 2 (NX2) emulator.
+The first stable release of Eglantine, a Switch 2 (NX2) emulator.
 
 ### Highlights
 

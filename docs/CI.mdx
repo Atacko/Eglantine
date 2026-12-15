@@ -12,8 +12,8 @@ The `ci` workflow builds Linux, Windows, macOS, and Android packages, optionally
 | Workflow/event | Build selection | Publish behavior |
 | --- | --- | --- |
 | `ci`: push to `nx2` changing `VERSION` or `CHANGELOG.md` | Release candidate or stable build, based on `VERSION` | Publishes unless the version tag/release already exists or the changelog section is empty |
-| `daily`: scheduled at `03:00 UTC`, or manually dispatched | Uses `vars.DAILY_BRANCH`, defaulting to `nx2-experimental`; skips if the latest daily release already points to its tip | Dispatches `ci` with `kind=daily` and `pgo=both` |
-| `ci`: Actions → Run workflow | Branch build, or daily build restricted to the configured daily branch | Publishes by default; `publish` can disable the release |
+| `daily`: scheduled at `03:00 UTC`, or manually dispatched | Uses `vars.DAILY_BRANCH`, defaulting to `nx2-experimental`; skips if the latest daily release already points to its tip | Dispatches `ci` on the default branch with `kind=daily` and `pgo=both`, building the daily branch's tip |
+| `ci`: Actions → Run workflow | Branch build, or daily build of the configured daily branch, dispatched from the daily branch or the default branch | Publishes by default; `publish` can disable the release |
 | `ci`: same-repository pull request labeled `ci:build`, synchronized, or reopened | Builds the PR head commit | Publishes a rolling branch pre-release |
 | `ci`: fork pull request | No build | No publication |
 
@@ -33,7 +33,7 @@ The `ci` manual dispatch offers these options:
 
 | Input | Values | Default and behavior |
 | --- | --- | --- |
-| `kind` | `branch`, `daily` | `branch`; daily is allowed only from the configured daily branch |
+| `kind` | `branch`, `daily` | `branch`; daily is allowed from the configured daily branch or the default branch |
 | `build_linux`, `build_windows`, `build_macos`, `build_android` | Boolean | All `true`; selects platform builds |
 | `linux_arch` | `both`, `x86_64`, `aarch64` | `both`; also selects Linux systems for the Nix job |
 | `build_nix` | `yes`, `no`, `only` | `yes`; `only` skips the regular platform builds |
@@ -45,7 +45,7 @@ Version pushes and scheduled builds request both PGO variants. Branch builds def
 
 ## Platform jobs and artifacts
 
-The reusable workflows upload artifacts named with the build commit SHA. The release workflow strips that SHA from downloadable release asset filenames.
+The reusable workflows upload artifacts named with the build commit SHA. The release workflow strips that SHA and puts the release tag in its place, so every published file names the release it came from: `eglantine-<sha>-linux-x86_64.AppImage` is published as `eglantine_v1.0.1_linux-x86_64.AppImage`, the Windows ZIP as `eglantine_v1.0.1_windows-x86_64.zip`, and a daily build as `eglantine_daily-20261211_windows-x86_64.zip`.
 
 | Platform | Jobs and outputs | Artifact name |
 | --- | --- | --- |
@@ -55,11 +55,21 @@ The reusable workflows upload artifacts named with the build commit SHA. The rel
 | Android arm64 | Release APK from the `mainline` flavor, built and signed the same way a local `assembleMainlineRelease` build is | `eglantine-android-arm64-<sha>` |
 | Nix | Optional Nix packages; this job does not gate release publication | No platform release artifact is uploaded by this job |
 
+The Windows and Linux daily packages include the experimental [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backend) in both standard and PGO builds. The checked-out source uses the daily tag written by `setup-build` and the release platform to select the CMake default. Check for `ScarletNX CPU backend: ON` in the configure log. The default CPU selection stays the same.
+
+In standard Linux dailies, `setup-build` installs the same Clang major version used by the PGO job for the ScarletNX archive. The main emulator keeps its usual compiler. macOS CI builds with ScarletNX disabled and uses the headers from the same OpenSSL installation as the linked libraries.
+
 :::note[Package requirements]
 
 Linux AppImages require glibc 2.39 or newer. Linux tarballs use system Qt. Windows packages include deployed runtime dependencies. macOS packages are ad-hoc signed, not notarized. Android APKs are signed with the debug key unless a release keystore is configured, so they install over previous builds but cannot be uploaded to the Play Store.
 
 :::
+
+## Build caches
+
+CPM downloads and compiler objects (ccache or sccache, whichever the job uses) are restored and saved by `.github/actions/setup-build`. GitHub only lets a run restore caches from its own ref or the default branch, so the daily build is dispatched **on the default branch** even though it builds the daily branch's tip: it is the only frequent build, and writing its cache in the default-branch scope is what keeps release builds, branch builds, and pull requests warm. Each daily replaces the previous snapshot, and `restore-keys` pick the newest matching entry, so a build that runs after a daily compiles only what changed since then.
+
+`NIGHTLY_BUILD` is deliberately not a global compile definition. The compiler cache hashes the command line, so a nightly build (dailies and branch builds) and a release build would otherwise never share objects. Nightly metadata lives in the generated `scm_rev.cpp` (`Common::g_is_nightly_build`); only the Android JNI target defines `NIGHTLY_BUILD`.
 
 ## Failure notifications
 

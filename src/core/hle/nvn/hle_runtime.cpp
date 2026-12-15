@@ -34,6 +34,7 @@
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/k_thread_queue.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/memory.h"
@@ -100,6 +101,11 @@ public:
         return stopped.load(std::memory_order_relaxed) ? nullptr : memory.GetPointerSilent(va);
     }
 
+    bool TryReadNormalPage(u64 va, void* dst, size_t size) override {
+        return !stopped.load(std::memory_order_acquire) &&
+               memory.TryReadNormalPage(va, dst, size);
+    }
+
     u64 Track(u64 va, u64 size) override {
         return stopped.load(std::memory_order_relaxed) ? 0
                                                        : memory.PageTracker().Register(va, size, false);
@@ -128,6 +134,9 @@ public:
     std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) override {
         return memory.PageTracker().WriteEpoch(id);
     }
+    bool WatchWriteMask(u64 id, std::shared_ptr<std::atomic<u64>> mask, u64 bit) override {
+        return memory.PageTracker().WatchWriteMask(id, std::move(mask), bit);
+    }
     bool SupportsAccessTraps() const override {
         return true;
     }
@@ -143,10 +152,18 @@ public:
 
     void HintCold(u64 va, u64 size) override {
         constexpr u64 kPageSize = 4096;
+        const auto mode = Common::ColdHintModeInEffect();
         if (size < kPageSize || stopped.load(std::memory_order_acquire) ||
-            Common::ColdHintModeInEffect() == Settings::ColdHintMode::Off) {
+            mode == Settings::ColdHintMode::Off) {
             return;
         }
+#ifdef _WIN32
+        // HostMemory has no cheap cold mark on Windows. Avoid walking a texture
+        // page by page and queuing an empty job when the host has ample RAM.
+        if (mode != Settings::ColdHintMode::Always && !Common::MemoryIsLow()) {
+            return;
+        }
+#endif
         const u8* const backing_base = host_memory.BackingBasePointer();
         const size_t backing_size = host_memory.BackingSize();
         if (!backing_base || backing_size < kPageSize) {
@@ -311,6 +328,7 @@ bool Runtime::Start(VideoCommon::Nvn::Sink& target,
     gate = std::make_unique<VideoCommon::Nvn::SinkGate>(target);
     recorder = std::make_unique<VideoCommon::Nvn::Recorder>(*memory, *gate);
     recorder->SetCompletionObserver([this](u64) { WakeWaiters(); });
+    recorder->SetQueueFinishObserver([this](u64 seq) { WakeQueueFinish(seq); });
     heartbeat = std::jthread{[this](std::stop_token token) { HeartbeatLoop(token); }};
     return true;
 }
@@ -329,7 +347,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
         created.store(true, std::memory_order_release);
         return false;
     }
-    sink->SetTitleId(system.GetApplicationProcessProgramID());
+    sink->SetTitleId(system.GetApplicationProcessProgramID(), system.GetApplicationProcessBuildID());
     if (!Start(*sink,
                std::make_unique<ProcessMemory>(system.ApplicationMemory(),
                                                system.DeviceMemory().buffer, stopped),
@@ -339,6 +357,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
     }
     gate->SetFailureCallback(
         [this, &system](std::string reason) { OnSinkFailure(system, std::move(reason)); });
+    recorder->SetBindingQueues(Bridge::Instance().BindingQueues());
     recorder->SetCommandListBatching(true);
     LOG_INFO(Core, "[nvn] batching command-list copies at submit");
     {
@@ -416,6 +435,15 @@ void Runtime::OnSinkFailure(Core::System& system, std::string reason) {
     system.Exit();
 }
 
+VideoCommon::Nvn::Recorder* Runtime::ReadyScalarRecorder(Core::System& system) {
+    // Release and reset run after the CPU threads have joined.
+    if (!created.load(std::memory_order_acquire) || IsStopped() || HasFailed() ||
+        kernel != &system.Kernel()) {
+        return nullptr;
+    }
+    return recorder.get();
+}
+
 void Runtime::Dispatch(Core::System& system, Kernel::Svc::ThreadContext& ctx, Handler handler,
                        bool observer) {
     if (stopped.load(std::memory_order_acquire) || !EnsureRecorder(system)) {
@@ -444,6 +472,7 @@ void Runtime::Shutdown() {
     Bridge::Instance().SetUnsupportedProvider({});
     if (recorder) {
         recorder->SetCompletionObserver({});
+        recorder->SetQueueFinishObserver({});
         recorder->FlushDestroys();
         const VideoCommon::Nvn::RecorderStats stats = recorder->Stats();
         LOG_INFO(Core,
@@ -638,10 +667,24 @@ void Runtime::WakeWaiters() {
         return;
     }
     Kernel::KScopedSchedulerLock lock{*kernel};
-    for (Kernel::KThread* thread : waiters) {
-        thread->EndWait(*kernel, ResultSuccess);
+    for (const Waiter& waiter : waiters) {
+        waiter.thread->EndWait(*kernel, ResultSuccess);
     }
     waiters.clear();
+}
+
+void Runtime::WakeQueueFinish(u64 seq) {
+    if (kernel == nullptr || waiter_count.load(std::memory_order_seq_cst) == 0) {
+        return;
+    }
+    Kernel::KScopedSchedulerLock lock{*kernel};
+    std::erase_if(waiters, [&](const Waiter& waiter) {
+        if (waiter.queue_finish_seq != seq) {
+            return false;
+        }
+        waiter.thread->EndWait(*kernel, ResultSuccess);
+        return true;
+    });
 }
 
 bool Runtime::GpuProfileEnabled() {
@@ -672,7 +715,8 @@ void Runtime::NoteSyncWait(u64 fence, u64 last, u64 completed, std::chrono::nano
 }
 
 bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready,
-                        std::chrono::nanoseconds timeout, const std::source_location& where) {
+                        std::chrono::nanoseconds timeout, const std::source_location& where,
+                        u64 queue_finish_seq) {
     if (wait_hook) {
         return wait_hook(ready, timeout);
     }
@@ -743,7 +787,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
                 satisfied = ready_now;
                 break;
             }
-            waiters.push_back(thread);
+            waiters.push_back({thread, queue_finish_seq});
             queue.SetHardwareTimer(timer);
             thread->BeginWait(kernel_ref, std::addressof(queue));
             thread->SetWaitReasonForDebugging(Kernel::ThreadWaitReasonForDebugging::Sleep);
@@ -752,7 +796,7 @@ bool Runtime::WaitUntil(Core::System* system, const std::function<bool()>& ready
         // was woken by a completion or by the timer.
         {
             Kernel::KScopedSchedulerLock lock{kernel_ref};
-            if (const auto it = std::ranges::find(waiters, thread); it != waiters.end()) {
+            if (const auto it = std::ranges::find(waiters, thread, &Waiter::thread); it != waiters.end()) {
                 waiters.erase(it);
             }
             waiter_count.fetch_sub(1, std::memory_order_seq_cst);
@@ -845,6 +889,11 @@ Handler Registry::Find(std::string_view name) {
 }
 
 void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn) {
+    AddImpl(name, handler, bridge_fn, nullptr);
+}
+
+void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
+                       ScalarFn scalar, std::span<const u32> guest_code) {
     const auto names = FunctionNames();
     const auto it = std::ranges::find(names, name);
     if (it == names.end() || handlers.contains(name)) {
@@ -856,7 +905,7 @@ void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn) 
     handlers.emplace(std::string{name}, handler);
     PublishHandler(name, handler);
     if (bridge != nullptr) {
-        bridge->RegisterHle(static_cast<u32>(it - names.begin()), bridge_fn);
+        bridge->RegisterHle(static_cast<u32>(it - names.begin()), bridge_fn, scalar, guest_code);
     }
 }
 

@@ -29,11 +29,9 @@ namespace Core::NvnHle::Hle {
 //
 // The Recorder identifies a pool by serial and answers its queries by guest VA of the NVNmemoryPool
 // object. A buffer, an event or a descriptor pool only knows the serial of its pool, yet NVN returns
-// the pool's guest pointer (`BufferGetMemoryPool`, ...) and `BufferMap` needs the pool flags. This
-// table maps serial -> {guest VA, address, flags}. It is written at MemoryPoolInitialize/Finalize
-// only; readers take the mutex briefly (the hot path of the game, MemoryPoolGetFlags, bypasses it).
-// [INFERENCE] Obsolete as soon as the Recorder's BufferInfo / DescriptorPoolInfo carry the pool's VA
-// and flags.
+// the pool's guest pointer (`BufferGetMemoryPool`, ...). The table maps a serial to its guest VA,
+// address and flags. Only MemoryPoolInitialize/Finalize write it. BufferMap and MemoryPoolGetFlags
+// get the flags from the recorder directly, without locking this table.
 namespace {
 
 struct PoolEntry {
@@ -506,7 +504,16 @@ void nvnMemoryPoolGetSize(Call& c) {
     c.ret.SetU64(info ? info->size : 0);
 }
 
-/// 854 calls per frame: one tag read and a lock-free slab lookup, no allocation.
+bool TryMemoryPoolGetFlags(VideoCommon::Nvn::Recorder& rec, u64& x0, const std::array<u64, 4>&) {
+    const auto flags = rec.TryMemoryPoolFlags(x0);
+    if (!flags) {
+        return false;
+    }
+    const bool older = Runtime::Instance().device.OlderSdk();
+    x0 = *flags & (older ? PoolGetFlagsMaskOlderSdk : PoolGetFlagsMask);
+    return true;
+}
+
 void nvnMemoryPoolGetFlags(Call& c) {
     const auto info = c.rec.QueryMemoryPool(c.args.NextPointer());
     const u32 mask = c.runtime.device.OlderSdk() ? PoolGetFlagsMaskOlderSdk : PoolGetFlagsMask;
@@ -736,7 +743,7 @@ void RegisterPoolFunctions(Registry& registry) {
     NVN_HLE(registry, nvnMemoryPoolMap);
     NVN_HLE(registry, nvnMemoryPoolGetBufferAddress);
     NVN_HLE(registry, nvnMemoryPoolGetSize);
-    NVN_HLE(registry, nvnMemoryPoolGetFlags);
+    registry.Add<&nvnMemoryPoolGetFlags>("nvnMemoryPoolGetFlags", &TryMemoryPoolGetFlags);
     NVN_HLE(registry, nvnMemoryPoolMapVirtual);
     NVN_HLE(registry, nvnMemoryPoolFlushMappedRange);
     NVN_HLE(registry, nvnMemoryPoolInvalidateMappedRange);

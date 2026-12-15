@@ -623,7 +623,11 @@ TEST_CASE("NVN layout reports unsupported handle words", "[nvn][shaders]") {
     CHECK(layout.bindings[6].texture.source == HandleSource::Image);
     CHECK_FALSE(layout.bindings[7].supported);
     CHECK(layout.unsupported_count == 4);
+    const auto continued = BuildDescriptorLayout(stages, {.first_binding = 5});
+    CHECK(continued.binding_count == layout.binding_count + 5);
+    REQUIRE(continued.bindings.size() == layout.bindings.size());
     for (u32 i = 0; i < layout.bindings.size(); ++i) {
+        CHECK(continued.bindings[i].binding == i + 5);
         CHECK(layout.bindings[i].binding == i); // arrays take one binding
     }
     CHECK(layout.binding_count == 8);

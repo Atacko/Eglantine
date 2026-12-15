@@ -139,6 +139,11 @@ public:
     [[nodiscard]] std::chrono::microseconds GetGlobalTimeUs() const noexcept;
     [[nodiscard]] std::chrono::nanoseconds GetGlobalTimeNs() const noexcept;
 
+    /// A new value indicates a resume, including pauses shorter than a video frame.
+    [[nodiscard]] u64 LastResumeTick() const noexcept {
+        return static_cast<u64>(pause_end_time.load(std::memory_order_relaxed));
+    }
+
     /// Checks for events manually and returns time in nanoseconds for next event, threadsafe.
     std::optional<s64> Advance();
 
@@ -157,7 +162,7 @@ public:
     s64 timer_resolution_ns;
 #endif
     u64 event_fifo_id = 0;
-    s64 pause_end_time{};
+    std::atomic<s64> pause_end_time{};
     /// Cycle timing
     u64 cpu_ticks{};
     s64 downcount{};

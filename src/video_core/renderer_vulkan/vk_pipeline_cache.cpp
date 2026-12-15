@@ -2452,7 +2452,11 @@ void PipelineCache::EvictUnusedPipelines() {
         cold.push_back(pipeline);
     }
 
-    const size_t evicted = built > keep_limit ? std::min(built - keep_limit, cold.size()) : 0;
+    // The target applies to the pipelines this session drew with: counting the kept preloaded ones
+    // too would hold the cache over target and evict every idle pipeline the game used.
+    const size_t evictable = built - kept;
+    const size_t evicted =
+        evictable > keep_limit ? std::min(evictable - keep_limit, cold.size()) : 0;
     if (keep_preloaded && VideoCommon::Nx2Perf::Verify()) {
         LOG_INFO(Render_Vulkan,
                  "Nx2Perf pipeline eviction: {} cold, {} kept preloaded, {} evicted (target {})",
@@ -4571,12 +4575,22 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
         file.read(cache_data.data(), cache_size);
 
         LOG_INFO(Render_Vulkan,
-                 "Loaded Vulkan driver pipeline cache: ", Common::FS::PathToUTF8String(filename));
+                 "Loaded Vulkan driver pipeline cache: {}", Common::FS::PathToUTF8String(filename));
 
         return create_pipeline_cache(cache_size, cache_data.data());
 
     } catch (const std::ios_base::failure& e) {
         LOG_ERROR(Common_Filesystem, "{}", e.what());
+        if (!Common::FS::RemoveFile(filename)) {
+            LOG_ERROR(Common_Filesystem, "Failed to delete Vulkan driver pipeline cache file {}",
+                      Common::FS::PathToUTF8String(filename));
+        }
+
+        return create_pipeline_cache(0, nullptr);
+    } catch (const vk::Exception& e) {
+        LOG_WARNING(Render_Vulkan,
+                    "Driver rejected Vulkan pipeline cache {} ({}), deleting and creating empty cache",
+                    Common::FS::PathToUTF8String(filename), e.what());
         if (!Common::FS::RemoveFile(filename)) {
             LOG_ERROR(Common_Filesystem, "Failed to delete Vulkan driver pipeline cache file {}",
                       Common::FS::PathToUTF8String(filename));

@@ -25,6 +25,7 @@
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/frontend/graphics_context.h"
+#include "core/hle/nvn/hle_running.h"
 #include "video_core/capture.h"
 #include "video_core/gpu.h"
 #include "video_core/present.h"
@@ -158,11 +159,7 @@ try
     , memory_allocator(device)
     , state_tracker()
     , scheduler(device, state_tracker)
-    , swapchain(*surface,
-                device,
-                scheduler,
-               render_window.GetFramebufferLayout().width,
-               render_window.GetFramebufferLayout().height)
+    , swapchain(*surface, device, scheduler, render_window.GetFramebufferLayout())
     , present_manager(instance,
                       render_window,
                       device,
@@ -213,6 +210,11 @@ try
                         "addresses or 64-bit shader integers, which the HLE needs)");
         } else {
             try {
+                if (Settings::CurrentProgramIsSwitch2() && Core::NvnHle::HleRenderEntryReady()) {
+                    Settings::TranslateNx2ResolutionInfo(Settings::values.nx2_render_target.GetValue(),
+                                                         Settings::IsDockedMode(),
+                                                         Settings::values.resolution_info);
+                }
                 // Force maximum clocks: the replay submits to the queue itself, so it feeds
                 // TurboMode (the scheduler's submit hook never fires for its work).
                 nvn_context.emplace(
@@ -245,6 +247,7 @@ try
                 }
             } catch (const std::exception& exception) {
                 nvn_context.reset();
+                Settings::UpdateRescalingInfo();
                 LOG_ERROR(Render_Vulkan,
                           "[nvn] graphics path: emulated GPU (the Vulkan replay context failed: {})",
                           exception.what());
@@ -283,9 +286,9 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     frame->generation_index = 0;
     frame->generation_count = 0;
 
+    const auto layout = render_window.GetFramebufferLayout();
     scheduler.RequestOutsideRenderPassOperationContext();
-    blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers,
-                               render_window.GetFramebufferLayout(),
+    blit_swapchain.DrawToFrame(device, rasterizer, frame, framebuffers, layout,
                                present_manager.SwapchainImageCount(),
                                swapchain.GetImageViewFormat());
 
@@ -304,7 +307,7 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         generated->is_generated = true;
         generated->generation_index = static_cast<u32>(generation);
         generated->generation_count = static_cast<u32>(generated_frames);
-        blit_swapchain.PrepareFrame(device, generated, render_window.GetFramebufferLayout());
+        blit_swapchain.PrepareFrame(device, generated, layout);
         frame_gen.GenerateInto(device, generated, generation);
         scheduler.Flush(*generated->render_ready);
         present_manager.Present(generated);

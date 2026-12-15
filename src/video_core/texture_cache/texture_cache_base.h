@@ -427,7 +427,7 @@ public:
 
     /// Find a framebuffer with the currently bound render targets
     /// UpdateRenderTargets should be called before this
-    Framebuffer* GetFramebuffer();
+    Framebuffer* GetFramebuffer(u8 color_slots = 0xff);
 
     /// True when the current draw's color target 0 already holds an earlier frame's output and
     /// was not fully cleared this frame (P2.1 stale_target_skip).
@@ -456,6 +456,9 @@ public:
     void DownloadMemory(DAddr cpu_addr, size_t size);
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr cpu_addr, u64 size);
+
+    /// Whether an image copy into a buffer in this region has not reached guest memory yet
+    [[nodiscard]] bool HasPendingBufferDownload(DAddr cpu_addr, size_t size);
 
     /// Remove images in a region
     void UnmapMemory(DAddr cpu_addr, size_t size);
@@ -734,6 +737,7 @@ private:
     bool last_feedback_loop_result = false;
     FramebufferId last_framebuffer_id{};
     u64 last_framebuffer_serial = 0;
+    u8 last_framebuffer_color_slots{};
 
     ::Common::unordered_map<RenderTargets, FramebufferId> framebuffers;
     ::Common::unordered_map<u64, std::vector<ImageMapId>, Common::IdentityHash<u64>> page_table;
@@ -764,6 +768,7 @@ private:
     struct BufferDownload {
         GPUVAddr address;
         size_t size;
+        DAddr device_address;
     };
 
     using PendingDownload = PendingImageDownload<Image>;

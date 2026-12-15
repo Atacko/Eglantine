@@ -28,6 +28,26 @@ std::vector<Asset> Release::GetPlatformAssets() const {
     return GetPlatformAssets(Common::g_build_release_platform, CurrentLinuxPackage());
 }
 
+namespace {
+// Whether `url` is this release's asset for one platform variant. Current releases put the tag in
+// the name (eglantine_v1.0.1_windows-x86_64.zip); older ones had none
+// (eglantine-windows-x86_64.zip). Both match, so an installed build can see newer releases.
+bool IsPlatformAsset(std::string_view url, std::string_view base_download_url,
+                     std::string_view platform, std::string_view variant,
+                     std::string_view extension) {
+    const auto slash = url.rfind('/');
+    if (slash == std::string_view::npos || !url.substr(0, slash).ends_with(base_download_url)) {
+        return false;
+    }
+    const auto filename = url.substr(slash + 1);
+    if (filename == fmt::format("eglantine-{}{}{}", platform, variant, extension)) {
+        return true;
+    }
+    return filename.starts_with("eglantine_") &&
+           filename.ends_with(fmt::format("_{}{}{}", platform, variant, extension));
+}
+} // namespace
+
 std::vector<Asset> Release::GetPlatformAssets(std::string_view platform,
                                               LinuxPackage package) const {
     const bool pgo = platform.ends_with("-pgo");
@@ -54,15 +74,16 @@ std::vector<Asset> Release::GetPlatformAssets(std::string_view platform,
     for (const std::string_view variant : pgo ? std::vector<std::string_view>{"-pgo", ""}
                                               : std::vector<std::string_view>{""}) {
         for (const auto extension : extensions) {
-            const auto filename = fmt::format("eglantine-{}{}{}", platform, variant, extension);
-            const auto suffix = fmt::format("{}/{}", base_download_url, filename);
             const auto it = std::ranges::find_if(
-                assets, [&suffix](const std::string& url) { return url.ends_with(suffix); });
+                assets, [&](const std::string& url) {
+                    return IsPlatformAsset(url, base_download_url, platform, variant, extension);
+                });
             if (it == assets.end()) {
                 continue;
             }
 
             // Split the download URL into the host and path an httplib client expects.
+            const auto filename = it->substr(it->rfind('/') + 1);
             const auto scheme_end = it->find("://");
             const auto path_start =
                 it->find('/', scheme_end == std::string::npos ? 0 : scheme_end + 3);

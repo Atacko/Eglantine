@@ -32,12 +32,14 @@
 #include "video_core/nvn_draw_probe.h"
 #include "video_core/nx2.h"
 #include "video_core/renderer_base.h"
+#include "video_core/renderer_vulkan/nvn/nvn_command_stream.h"
 #include "video_core/renderer_vulkan/nvn/nvn_condition_prefetch.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_settings_notice.h"
 #include "video_core/renderer_vulkan/nvn/nvn_sparse.h"
 #include "video_core/renderer_vulkan/nvn/nvn_submit_policy.h"
+#include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/renderer_vulkan/present/filters.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
@@ -232,7 +234,8 @@ class Recorder final : public DrawHost {
 public:
     Recorder(Context::Impl& impl_, u32 queue_index_, InFlight& flight_, bool present = false)
         : impl{impl_}, queue_index{queue_index_}, flight{flight_},
-          queue{impl_.GetQueue(queue_index_)}, draw{impl_.GetDrawContext(queue_index_)} {
+          queue{impl_.GetQueue(queue_index_)}, draw{impl_.GetDrawContext(queue_index_)},
+          command_dispatch{present ? impl_.dld : CommandStream::Dispatch(impl_.dld)} {
         if (impl.gpu_profiler && !flight.gpu_prof) {
             flight.gpu_prof = impl.gpu_profiler->NewFlight(present);
             if (flight.gpu_prof) {
@@ -475,6 +478,9 @@ public:
     bool HostResolvePoolRange(u64 address, u64 size, Pool*& pool, u64& offset,
                               std::string_view op) override {
         return ResolvePoolRange(address, size, pool, offset, op, false, false);
+    }
+    bool HostHasLinearWritebacks() const override {
+        return !linear_writebacks.empty();
     }
     std::span<const u64> HostRecordsAhead() override {
         return next_record < current_list.size() ? current_list.subspan(next_record)
@@ -920,7 +926,7 @@ private:
     /// A tile-backed sparse storage (nvn_sparse.h): binds device memory for the tiles the pool
     /// mapped since the last use, takes it back from the unmapped ones, and uploads the mapped
     /// tiles whose bytes changed. `will_overwrite`: binds only.
-    void SyncSparse(Storage& s, bool will_overwrite);
+    void SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight);
     /// Decodes ASTC on the GPU from imported guest memory or staged compressed bytes.
     /// Returns false when the CPU must decode it instead.
     bool UploadAstcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool, const u8* data, u64 size);
@@ -939,6 +945,10 @@ private:
     /// The flight's BcUploadTimes with room for one more upload (created on first use), null
     /// without timestamps or when it is full (counted untimed).
     BcUploadTimes* BcTimes();
+    BcUploadTimes* BeginBcUpload(const Storage& s);
+    void EndBcUpload(BcUploadTimes* times);
+    bool RecordAstcBc(Storage& s, const AstcBcTranscoder& transcoder, VkDescriptorBufferInfo input,
+                      std::span<const AstcGpuDecoder::Level> levels, std::span<const BcChunk> chunks);
     bool RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool guest_contents,
                         const std::function<void(const BcChunk&, BcScratch&)>& fill);
     /// A whole upload of smart stand-in `s` (nvn_format.h SmartBc) from guest bytes `data`: their
@@ -985,7 +995,7 @@ private:
     /// Returns a reusable device-local scratch buffer of at least `total` bytes for GPU untiles.
     /// When `needs_reuse_barrier` is set, the caller must emit a TRANSFER_READ ->
     /// COMPUTE_SHADER_WRITE barrier before writing into the buffer.
-    VkBuffer AcquireUntileScratch(u64 total, bool& needs_reuse_barrier);
+    VkBuffer AcquireUntileScratch(u64 total);
     /// CopyBufferToTexture into a decoded stand-in (ASTC/BCn): decodes the source blocks on the
     /// CPU.
     bool DecodeBufferToTexture(Storage& s, u32 level, u32 layer,
@@ -1039,10 +1049,14 @@ private:
     [[nodiscard]] bool CounterOpKeepsPass(VC::Op op, const void* payload, size_t payload_size);
     /// Submits the segments recorded so far and waits for them (CPU render conditions).
     void FlushAndWait();
+    /// Submit the current segment. Its timeline value protects resources read by that submission.
+    [[nodiscard]] u64 SubmitForWait();
+    void WaitForSegment(u64 value);
     /// Submits segments[submitted_segments..]; `binary_signals` go on the last one.
     void SubmitSegments(std::span<const VkSemaphore> binary_signals);
     bool RecordWindowFilter(Texture& texture, VkFormat source_format, const Frame& frame,
-                            const PixelRect& crop, const PixelRect& picture);
+                            const PixelRect& crop, const PixelRect& picture,
+                            Settings::ScalingFilter filter, bool aligned_area);
     void WarnUnsupportedPresentPasses(bool applied_filter);
     /// Acquires `count` more frames, records the generated frames into them and lists them in
     /// presentation order.
@@ -1064,6 +1078,7 @@ private:
     InFlight& flight;
     QueueState& queue;
     DrawContext& draw;
+    const vk::DeviceDispatch& command_dispatch;
 
     std::vector<Segment> segments;
     std::vector<std::pair<VkSemaphore, u64>> pending_waits;
@@ -1160,12 +1175,10 @@ private:
     std::unordered_set<Pool*> dirty_pool_set;
     std::vector<std::shared_ptr<Storage>> linear_writebacks;
     std::unordered_set<Storage*> linear_writeback_set;
-    std::vector<std::shared_ptr<Storage>> touched;
-    std::unordered_set<Storage*> touched_set;
     std::shared_ptr<ShadowChunk> alias_scratch;
     bool alias_scratch_used{false};
     std::shared_ptr<ShadowChunk> untile_scratch;
-    bool untile_scratch_used{false};
+    UntileFlightBudget untile_budget;
     bool in_segment_end{false};
     const char* current_overlap_caller{nullptr};
 };
@@ -1176,7 +1189,7 @@ void Recorder::BeginSegment(bool keep_shadows) {
     segment.raw = impl.AcquireCommandBuffer();
     flight.command_buffers.push_back(segment.raw);
     segment.compute_binding = std::make_unique<vk::CommandBuffer::ComputeBinding>();
-    segment.cmd = vk::CommandBuffer{segment.raw, impl.dld, segment.compute_binding.get()};
+    segment.cmd = vk::CommandBuffer{segment.raw, command_dispatch, segment.compute_binding.get()};
     segment.cmd.Begin({
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
         .pNext = nullptr,
@@ -1243,6 +1256,7 @@ void Recorder::EndSegment(bool flush_shadows) {
         const u32 end = flight.gpu_prof->StampSegment(segment.cmd);
         flight.gpu_prof->Add(segment.prof_begin, end, GpuProf::Tag{.kind = GpuProf::Kind::Segment});
     }
+    CommandStream::Drain();
     segment.cmd.End();
     segment.ended = true;
     in_segment_end = false;
@@ -1273,6 +1287,7 @@ void Recorder::Abort() {
     }
     for (Segment& segment : segments) {
         if (!segment.ended) {
+            CommandStream::Drain();
             void(impl.dld.vkEndCommandBuffer(segment.raw));
             segment.ended = true;
         }
@@ -1297,7 +1312,7 @@ void Recorder::Abort() {
         void(impl.dld.vkWaitSemaphores(impl.logical, &wait_info, 5'000'000'000ull));
     }
     // The commands never ran, so the layouts they would have left are not real.
-    for (const auto& storage : touched) {
+    for (const auto& storage : flight.touched) {
         storage->current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
         impl.NoteBindlessLayoutDirty(*storage);
     }
@@ -1426,14 +1441,7 @@ void Recorder::EmitDeferredBarrier() {
 }
 
 void Recorder::NoteTouched(const std::shared_ptr<Storage>& storage) {
-    // One compare per use: the set is per submission, and so is the sequence number.
-    if (storage->touched_seq == flight.seq) {
-        return;
-    }
-    storage->touched_seq = flight.seq;
-    if (touched_set.insert(storage.get()).second) {
-        touched.push_back(storage);
-    }
+    flight.RetainStorage(storage);
 }
 
 void Recorder::PrepareImagesSpan(std::span<const std::pair<Storage*, VkImageLayout>> images,
@@ -1481,6 +1489,9 @@ void Recorder::PrepareImagesSpan(std::span<const std::pair<Storage*, VkImageLayo
             },
         });
         storage->current_layout = layout;
+        if (storage->flip_layout) {
+            *storage->flip_layout = layout;
+        }
         impl.NoteBindlessLayoutDirty(*storage);
         impl.stats.image_transitions.fetch_add(1, std::memory_order_relaxed);
     }
@@ -2337,22 +2348,29 @@ bool Recorder::MakeCopyGeometry(const Storage& s, u32 level, u32 layer,
 }
 
 bool Recorder::EnsureContents(Storage& s, bool will_overwrite, bool keep_scaled) {
+    // A scaled read can use the only up-to-date copy. Still check guest writes and aliases.
+    if (keep_scaled && !will_overwrite && s.HasNewerTwin() &&
+        !impl.StorageNeedsCommands(s, false, flight.seq, true)) {
+        s.last_used_seq = flight.seq;
+        s.last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
+        return true;
+    }
     if (!impl.EnsureImage(s)) {
         return false;
     }
+    const bool used_in_flight = s.last_used_seq == flight.seq;
     s.last_used_seq = flight.seq;
     s.last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
     if (s.scale_owner != nullptr) {
         return true; // a twin: the guest storage that owns it decides what is current
     }
-    if (s.scaled && !will_overwrite && Rescale::NativeIsStale(s.scale_state) &&
-        (!keep_scaled || impl.StorageNeedsCommands(s, false, flight.seq, true))) {
+    if (!will_overwrite && Rescale::NativeIsStale(s.scale_state)) {
         // The guest-sized image is about to be read, or changed by guest bytes: the twin's pixels
         // are the newest ones, bring them over first.
         MakeNativeCurrent(s);
     }
     if (s.sparse) {
-        SyncSparse(s, will_overwrite);
+        SyncSparse(s, will_overwrite, used_in_flight);
         return true;
     }
     if (!s.contents_valid) {
@@ -2427,7 +2445,7 @@ std::optional<u64> GuestSignatureOf(Context::Impl& impl, const Storage& s) {
     if (size == 0) {
         return std::nullopt;
     }
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const u8* const data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
     if (data == nullptr) {
         return std::nullopt;
@@ -2491,14 +2509,15 @@ bool Recorder::UpgradeImageCaps(Storage& s, bool need_storage, bool need_unrestr
         PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL}});
         track_writes = saved;
     }
+    if (s.sparse) {
+        impl.WaitSparseImageBinds(s);
+    }
     auto old_image = std::make_shared<vk::Image>(std::move(s.image));
     auto old_views = std::make_shared<std::vector<vk::ImageView>>(
         impl.draw_resources ? impl.draw_resources->TakeStorageViews(s)
                             : std::vector<vk::ImageView>{});
     s.image = vk::Image{};
-    if (s.cached) {
-        impl.storage_cache_bytes -= (std::min)(impl.storage_cache_bytes, s.vram_bytes);
-    }
+    impl.UnaccountImage(s);
     apply_flags();
     s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
     impl.NoteBindlessLayoutDirty(s);
@@ -2906,10 +2925,26 @@ void Recorder::UploadStorage(Storage& s) {
         }
     }
     const auto log_begin = std::chrono::steady_clock::now();
-    std::vector<u8> scratch;
-    const u8* data = impl.GuestBytes(pool, s.pool_offset, size, scratch);
+    Common::ScratchBuffer<u8> scratch;
+    // Borrow exclusively until all staging and uploads have consumed the bytes. A nested
+    // upload must not replace the outer one's input. Let unusually large copies go.
+    constexpr u64 MaxCachedUpload = u64{32} << 20;
+    if (size <= MaxCachedUpload) {
+        scratch.swap(impl.upload_scratch);
+    }
+    SCOPE_EXIT {
+        if (scratch.capacity() <= MaxCachedUpload &&
+            scratch.capacity() > impl.upload_scratch.capacity()) {
+            scratch.swap(impl.upload_scratch);
+        }
+    };
+    const bool defer_guest = !cpu_visible && !s.sparse && !s.astc_gpu && !s.host.bc_standin &&
+                             !s.host.needs_transcode && impl.untile_gpu_enabled &&
+                             size > UntileFlightBudget::Chunk && size <= UntileFlightBudget::Limit &&
+                             !IsLinearStorage(s.desc) && !untile_budget.large_input;
+    const u8* data = defer_guest ? nullptr : impl.GuestBytes(pool, s.pool_offset, size, scratch);
     const auto log_guest = std::chrono::steady_clock::now();
-    if (!data) {
+    if (!defer_guest && !data) {
         return;
     }
     const UploadPlan plan = PlanStorageUpload(s, size);
@@ -2988,6 +3023,15 @@ void Recorder::UploadStorage(Storage& s) {
     } else if (untiled_on_gpu) {
         log_staged = log_filled = std::chrono::steady_clock::now();
     } else {
+        if (defer_guest) {
+            VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
+            scratch.resize_destructive(static_cast<size_t>(size));
+            if (!memory || !ReadUploadBytes(*memory, pool.address + s.pool_offset, scratch.data(),
+                                            static_cast<size_t>(size))) {
+                return;
+            }
+            data = scratch.data();
+        }
         try {
             staging = AllocStaging(plan.staging_size, 64);
         } catch (const vk::Exception& exception) {
@@ -3080,7 +3124,7 @@ void Recorder::UploadStorage(Storage& s) {
     }
 }
 
-void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
+void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) {
     SparseBacking& sparse = *s.sparse;
     if (!std::exchange(s.contents_valid, true)) {
         impl.NoteBindlessStorageChanged(s);
@@ -3090,7 +3134,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
     }
     const Common::FrameStats::Scope stall{Common::FrameStats::Cause::TextureUpload};
     SparseBacking::Uploads uploads;
-    if (!sparse.Prepare(impl, s, uploads)) {
+    // Keep the existing synchronous path if this flight already referenced the image.
+    auto retain = used_in_flight ? std::shared_ptr<Storage>{} : s.weak_from_this().lock();
+    if (!sparse.Prepare(impl, s, uploads, std::move(retain))) {
         return;
     }
     // Unmapped coarse levels have real memory on MKW. Initialize it once on residency,
@@ -3140,26 +3186,64 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
     }
     const Pool& pool = *pool_it->second;
     const SparseLayout& layout = sparse.Layout();
-    const u64 tile_bytes = SparseTileStagingBytes(s, layout);
+    // A full sparse tile is itself a block-linear texture. On the fused path
+    // upload its original ASTC blocks once, without decoding through an RGBA
+    // staging buffer. Clipped tiles and the irregular mip tail use the general path.
+    const u64 alignment = (std::max)(u64{64}, impl.device.GetStorageBufferAlignment());
+    const bool full_tiles = !uploads.tiles.empty() && s.host.bc_standin &&
+                            BcStandinOf(s.host) != AstcStandin::Bc7 &&
+                            VideoCore::Surface::IsPixelFormatASTC(s.host.pixel_format) &&
+                            SPARSE_TILE_BYTES % alignment == 0 && layout.tile_width % 4 == 0 &&
+                            layout.tile_height % 4 == 0 &&
+                            std::ranges::all_of(layout.level, [&](const SparseLevel& level) {
+                                return level.width % layout.tile_width == 0 &&
+                                       level.height % layout.tile_height == 0;
+                            });
+    const AstcBcTranscoder* direct = full_tiles ? impl.AstcBc() : nullptr;
+    const u64 decoded_bytes = SparseTileStagingBytes(s, layout);
     const UploadPlan& tail_plan = sparse.TailPlan();
     const u64 tail_bytes = layout.TailSize();
     const auto align = [](u64 value) { return (value + 63) / 64 * 64; };
-    // One staging buffer per chunk of at most 32 MiB; bulk multi-chunk uploads reuse a single
-    // local upload buffer and flush between chunks so staging never piles up on host-visible heaps.
-    constexpr u64 CHUNK_BYTES = u64{32} << 20;
-    const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(tile_bytes) +
+    // Fill the next batch while the GPU consumes the previous one, within the same 32 MiB
+    // staging budget. Keep oversized, indivisible mip tails on the single-buffer path.
+    constexpr u64 STAGING_BUDGET = u64{32} << 20;
+    const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(decoded_bytes) +
                           static_cast<u64>(uploads.tails.size()) * align(tail_plan.staging_size);
-    const bool bulk_upload = est_bytes > CHUNK_BYTES && !draw.PassOpen() && !condition_open;
-    vk::Buffer local_staging;
-    u64 local_staging_size = 0;
+    const bool bulk_upload = est_bytes > STAGING_BUDGET && !draw.PassOpen() && !condition_open;
+    const bool overlap = bulk_upload && decoded_bytes <= STAGING_BUDGET / 2 &&
+                         tail_plan.staging_size <= STAGING_BUDGET / 2;
+    const u64 chunk_bytes = overlap ? STAGING_BUDGET / 2 : STAGING_BUDGET;
+    struct UploadSlot {
+        vk::Buffer buffer;
+        u64 capacity{};
+        u64 in_use_until{};
+    };
+    std::shared_ptr<std::array<UploadSlot, 2>> slots;
+    if (bulk_upload) {
+        // Even on a failed recording, every submitted buffer must live until its flight retires.
+        slots = std::make_shared<std::array<UploadSlot, 2>>();
+        flight.keepalive.push_back(slots);
+    }
+    const auto drain = [&](UploadSlot& slot) {
+        if (slot.in_use_until) {
+            WaitForSegment(slot.in_use_until);
+            slot.in_use_until = 0;
+        }
+    };
+    size_t slot_index = 0;
     size_t next_tile = 0;
     size_t next_tail = 0;
     while (next_tile < uploads.tiles.size() || next_tail < uploads.tails.size()) {
+        const bool compressed = direct && next_tile < uploads.tiles.size();
+        const u64 tile_bytes = compressed ? SPARSE_TILE_BYTES : decoded_bytes;
+        if (bulk_upload) {
+            drain((*slots)[slot_index]);
+        }
         u64 total = 0;
         const size_t first_tile = next_tile;
         std::vector<u64> tile_offsets;
         while (next_tile < uploads.tiles.size() &&
-               (total == 0 || total + tile_bytes <= CHUNK_BYTES)) {
+               (total == 0 || total + tile_bytes <= chunk_bytes)) {
             total = align(total);
             tile_offsets.push_back(total);
             total += tile_bytes;
@@ -3167,8 +3251,8 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
         }
         const size_t first_tail = next_tail;
         std::vector<u64> tail_offsets;
-        while (next_tail < uploads.tails.size() &&
-               (total == 0 || total + tail_plan.staging_size <= CHUNK_BYTES)) {
+        while (!compressed && next_tail < uploads.tails.size() &&
+               (total == 0 || total + tail_plan.staging_size <= chunk_bytes)) {
             total = align(total);
             tail_offsets.push_back(total);
             total += tail_plan.staging_size;
@@ -3176,34 +3260,64 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
         }
         StagingRange staging{};
         if (bulk_upload) {
-            if (!local_staging || local_staging_size < total) {
-                const u64 alloc_size = (std::max)(total, CHUNK_BYTES);
-                local_staging = impl.CreateHostBuffer(alloc_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                      MemoryUsage::Upload, AllocationKind::Staging);
-                local_staging_size = alloc_size;
+            auto& slot = (*slots)[slot_index];
+            if (!slot.buffer || slot.capacity < total) {
+                slot.capacity = (std::max)(total, chunk_bytes);
+                const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                                  (direct ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0);
+                slot.buffer = impl.CreateHostBuffer(slot.capacity, usage, MemoryUsage::Upload,
+                                                    AllocationKind::Staging);
             }
-            staging.buffer = *local_staging;
+            staging.buffer = *slot.buffer;
             staging.offset = 0;
-            staging.pointer = local_staging.Mapped().data();
+            staging.pointer = slot.buffer.Mapped().data();
         } else {
-            staging = AllocStaging(total, 64);
+            staging = AllocStaging(total, compressed ? alignment : 64);
         }
-        std::vector<u64> tile_pools(tile_offsets.size(), 0);
-        std::vector<u32> tile_gens(tile_offsets.size(), 0);
+        struct TileSource {
+            Pool* physical{};
+            u64 offset{};
+            u32 generation{};
+        };
+        std::vector<TileSource> sources(tile_offsets.size());
         if (impl.tex_hash_tracked) {
-            for (size_t i = 0; i < tile_offsets.size(); ++i) {
+            for (size_t i = 0; i < sources.size(); ++i) {
                 const u32 id = uploads.tiles[first_tile + i];
-                Pool* phys = nullptr;
-                u64 phys_offset = 0;
-                if (impl.ResolveVirtualRange(pool, s.pool_offset + layout.TileOffset(id),
-                                             SPARSE_TILE_BYTES, phys, phys_offset) &&
-                    phys != nullptr && (phys->flags & PoolFlag::CpuNoAccess) == 0 &&
-                    impl.TakePoolCpuWrites(*phys)) {
-                    const u64 first_page = phys_offset / Pool::MIRROR_PAGE;
-                    const u64 last_page = (phys_offset + SPARSE_TILE_BYTES - 1) / Pool::MIRROR_PAGE;
-                    impl.ArmPoolMirrorPages(*phys, first_page, last_page);
-                    tile_pools[i] = phys->serial;
-                    tile_gens[i] = phys->cpu_write_gen;
+                auto& source = sources[i];
+                if (!impl.ResolveVirtualRange(pool, s.pool_offset + layout.TileOffset(id),
+                                              SPARSE_TILE_BYTES, source.physical, source.offset) ||
+                    !source.physical || (source.physical->flags & PoolFlag::CpuNoAccess) != 0 ||
+                    source.offset > source.physical->size ||
+                    SPARSE_TILE_BYTES > source.physical->size - source.offset) {
+                    source.physical = nullptr;
+                }
+            }
+            // Arm contiguous mapped pages together. Do not span holes, remaps, or pool
+            // boundaries. The hash and generation still describe exactly one guest tile.
+            for (size_t i = 0; i < sources.size();) {
+                const auto& first = sources[i];
+                Pool* const physical = first.physical;
+                if (!physical) {
+                    ++i;
+                    continue;
+                }
+                size_t end = i + 1;
+                while (end < sources.size() && sources[end].physical == physical &&
+                       sources[end].offset == sources[end - 1].offset + SPARSE_TILE_BYTES) {
+                    ++end;
+                }
+                const bool tracked = impl.TakePoolCpuWrites(*physical);
+                if (tracked) {
+                    const u64 last = sources[end - 1].offset + SPARSE_TILE_BYTES - 1;
+                    impl.ArmPoolMirrorPages(*physical, first.offset / Pool::MIRROR_PAGE,
+                                            last / Pool::MIRROR_PAGE);
+                }
+                for (; i < end; ++i) {
+                    if (tracked) {
+                        sources[i].generation = physical->cpu_write_gen;
+                    } else {
+                        sources[i].physical = nullptr;
+                    }
                 }
             }
         }
@@ -3211,14 +3325,26 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
         const auto log_begin = std::chrono::steady_clock::now();
         RunParallel(tile_offsets.size(), [&](size_t i) {
             const u32 id = uploads.tiles[first_tile + i];
-            std::vector<u8> bytes(static_cast<size_t>(SPARSE_TILE_BYTES), 0);
-            impl.GatherVirtual(pool, s.pool_offset + layout.TileOffset(id), SPARSE_TILE_BYTES,
-                               bytes.data());
+            // Hash cached host memory before copying to potentially write-combined staging.
+            thread_local std::vector<u8> bytes;
+            const auto& source = sources[i];
+            if (source.physical && source.physical->host) {
+                // Snapshot once before hashing so concurrent guest writes cannot change the copy.
+                const u8* const begin = source.physical->host + source.offset;
+                bytes.assign(begin, begin + SPARSE_TILE_BYTES);
+            } else {
+                bytes.assign(static_cast<size_t>(SPARSE_TILE_BYTES), 0);
+                impl.GatherVirtual(pool, s.pool_offset + layout.TileOffset(id), SPARSE_TILE_BYTES,
+                                   bytes.data());
+            }
             hashes[i] =
                 Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            DecodeSparseTile(
-                s, layout, bytes,
-                std::span<u8>{staging.pointer + tile_offsets[i], static_cast<size_t>(tile_bytes)});
+            u8* const destination = staging.pointer + tile_offsets[i];
+            if (compressed) {
+                std::memcpy(destination, bytes.data(), bytes.size());
+            } else {
+                DecodeSparseTile(s, layout, bytes, {destination, static_cast<size_t>(tile_bytes)});
+            }
         });
         std::vector<VkBufferImageCopy> regions;
         regions.reserve(tile_offsets.size() + tail_offsets.size() * tail_plan.pieces.size());
@@ -3240,7 +3366,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
                 .imageExtent = {rect.width, rect.height, 1},
             });
             sparse.SetTileHash(id, hashes[i]);
-            sparse.SetTileVerifiedGen(id, tile_pools[i], tile_gens[i]);
+            const auto& source = sources[i];
+            sparse.SetTileVerifiedGen(id, source.physical ? source.physical->serial : 0,
+                                      source.generation);
         }
         for (size_t i = 0; i < tail_offsets.size(); ++i) {
             const u32 layer = uploads.tails[first_tail + i];
@@ -3257,9 +3385,6 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
                 regions.push_back(region);
             }
         }
-        impl.stats.uploads.fetch_add(tile_offsets.size() + tail_offsets.size(),
-                                     std::memory_order_relaxed);
-        impl.stats.upload_bytes.fetch_add(total, std::memory_order_relaxed);
         if (Debug::Get().upload_log) {
             LOG_INFO(Render_Vulkan,
                      "[nvn] sparse upload: {}x{}x{} fmt {:#x}: {} tiles, {} tails, {:.2f} MB "
@@ -3272,16 +3397,13 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
                      sparse.MappedTiles(), sparse.BoundBytes() / 1048576.0);
         }
         if (bulk_upload) {
-            local_staging.Flush();
+            (*slots)[slot_index].buffer.Flush();
         }
         if (regions.empty()) {
             continue;
         }
-        const bool saved = track_writes;
-        track_writes = false;
-        PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
-        track_writes = saved;
         if (s.host.bc_standin) {
+            // Both BC upload paths prepare the destination image themselves.
             std::vector<BcChunk> chunks;
             chunks.reserve(regions.size());
             for (const auto& region : regions) {
@@ -3291,33 +3413,71 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite) {
                                   static_cast<u32>(region.imageOffset.x),
                                   static_cast<u32>(region.imageOffset.y)});
             }
-            size_t next = 0;
-            if (!RecordBcUpload(s, chunks, true, [&](const BcChunk&, BcScratch& scratch) {
-                    VkBufferImageCopy region = regions[next++];
-                    region.imageSubresource.mipLevel = 0;
-                    region.imageSubresource.baseArrayLayer = 0;
-                    region.imageOffset = {0, 0, 0};
-                    Cmd().CopyBufferToImage(staging.buffer, *scratch.image, VK_IMAGE_LAYOUT_GENERAL,
-                                            region);
-                })) {
-                // Prepare cleared the dirty flags; failed uploads must be retried.
-                sparse.MarkAllDirty();
-                if (std::exchange(s.contents_valid, false)) {
-                    impl.NoteBindlessStorageChanged(s);
+            if (compressed) {
+                std::vector<AstcGpuDecoder::Level> levels;
+                levels.reserve(chunks.size());
+                for (u64 offset : tile_offsets) {
+                    levels.push_back({
+                        .columns = layout.shape.tile_cols,
+                        .rows = layout.shape.tile_rows,
+                        .offset = offset,
+                        .layer_stride = SPARSE_TILE_BYTES,
+                        .block_width = layout.block.width,
+                        .block_height = layout.block.height,
+                        .tile_height = layout.shape.tile_h,
+                        .srgb = VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format),
+                    });
                 }
-                if (bulk_upload && local_staging) {
-                    flight.keepalive.push_back(std::make_shared<vk::Buffer>(std::move(local_staging)));
+                const VkDescriptorBufferInfo input{staging.buffer, staging.offset, total};
+                if (!RecordAstcBc(s, *direct, input, levels, chunks)) {
+                    // No copy was issued. Restage this batch and the remainder in RGBA.
+                    direct = nullptr;
+                    next_tile = first_tile;
+                    continue;
                 }
-                return;
+            } else {
+                size_t next = 0;
+                if (!RecordBcUpload(s, chunks, true, [&](const BcChunk&, BcScratch& scratch) {
+                        VkBufferImageCopy region = regions[next++];
+                        region.imageSubresource.mipLevel = 0;
+                        region.imageSubresource.baseArrayLayer = 0;
+                        region.imageOffset = {0, 0, 0};
+                        Cmd().CopyBufferToImage(staging.buffer, *scratch.image,
+                                                VK_IMAGE_LAYOUT_GENERAL, region);
+                    })) {
+                    // Prepare cleared the dirty flags. Failed uploads must be retried.
+                    sparse.MarkAllDirty();
+                    if (std::exchange(s.contents_valid, false)) {
+                        impl.NoteBindlessStorageChanged(s);
+                    }
+                    return;
+                }
             }
         } else {
+            const bool saved = track_writes;
+            track_writes = false;
+            PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+            track_writes = saved;
             Cmd().CopyBufferToImage(staging.buffer, *s.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                     regions);
         }
+        impl.stats.uploads.fetch_add(tile_offsets.size() + tail_offsets.size(),
+                                     std::memory_order_relaxed);
+        impl.stats.upload_bytes.fetch_add(total, std::memory_order_relaxed);
         MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         if (bulk_upload) {
-            FlushAndWait();
+            auto& slot = (*slots)[slot_index];
+            slot.in_use_until = SubmitForWait();
+            BeginSegment();
+            if (overlap) {
+                slot_index ^= 1;
+            }
         }
+    }
+    if (bulk_upload) {
+        // The last timeline signal also covers the preceding batch on this queue.
+        drain((*slots)[overlap ? slot_index ^ 1 : slot_index]);
+        *slots = {};
     }
     // From here on the contents are the guest's bytes (a texture the GPU wrote keeps its origin).
     if (s.origin == StorageOrigin::None) {
@@ -3393,7 +3553,7 @@ bool Recorder::UploadAstcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool, c
         }
         try {
             const StagingRange staging = AllocStaging(size, decoder->OffsetAlignment());
-            std::memcpy(staging.pointer, data, static_cast<size_t>(size));
+            CopyUploadBytes(staging.pointer, data, static_cast<size_t>(size));
             input = staging.buffer;
             input_offset = staging.offset;
         } catch (const vk::Exception& exception) {
@@ -3453,24 +3613,14 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     for (const AstcGpuDecoder::Level& level : levels) {
         const u32 width = (std::max)(s.extent.width >> level.level, 1u);
         const u32 height = (std::max)(s.extent.height >> level.level, 1u);
-        for (const BcChunk& chunk : SplitBcLayers(level.level, 0, s.layers, width, height)) {
-            AstcGpuDecoder::Level part = level;
-            part.level = 0;
-            part.layers = chunk.layers;
-            part.offset += u64{chunk.first_layer} * level.layer_stride;
+        for (const BcChunk& chunk :
+             SplitBcUpload(level.level, 0, s.layers, width, height, level.TileRowTexels())) {
+            const auto part = level.Slice(chunk.first_layer, chunk.layers, chunk.y, chunk.height);
             if (part.offset >= size) {
                 return false;
             }
-            const u32 stride = part.columns * 16u;
-            const u32 gobs_in_x =
-                (stride + Tegra::Texture::GOB_SIZE_X - 1u) >> Tegra::Texture::GOB_SIZE_X_SHIFT;
-            const u32 tile_y_shift = Tegra::Texture::GOB_SIZE_Y_SHIFT + part.tile_height;
-            const u32 tile_rows = (part.rows + ((1u << tile_y_shift) - 1u)) >> tile_y_shift;
-            const u64 x_shift = Tegra::Texture::GOB_SIZE_SHIFT + part.tile_height + part.tile_depth;
-            const u64 single_layer_bytes = (u64{gobs_in_x} << x_shift) * tile_rows;
-            const u64 bytes_needed = u64{part.layers - 1} * part.layer_stride + single_layer_bytes;
-            const u64 part_bytes = (std::min)(size - part.offset, bytes_needed);
-            if (part_bytes == 0) {
+            const u64 part_bytes = (std::min)(size - part.offset, part.InputBytes());
+            if (part_bytes == 0 || part_bytes > max_range) {
                 return false;
             }
             if (from_pool) {
@@ -3494,7 +3644,7 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     if (stage_whole) {
         try {
             const StagingRange staging = AllocStaging(size, align);
-            std::memcpy(staging.pointer, data, static_cast<size_t>(size));
+            CopyUploadBytes(staging.pointer, data, static_cast<size_t>(size));
             input = staging.buffer;
             input_offset = staging.offset;
         } catch (const vk::Exception& exception) {
@@ -3518,6 +3668,18 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         }
         FlushPending(); // earlier writes of the pool's bytes before the decoder reads them
     }
+    // The fused decoder reads the same aligned ASTC slices and writes packed blocks
+    // straight into the untile buffer. Independently staged chunks and BC7 still need
+    // the general upload path.
+    if (!stage_per_chunk && BcStandinOf(s.host) != AstcStandin::Bc7) {
+        if (const auto* direct = impl.AstcBc()) {
+            const VkDescriptorBufferInfo source{input, input_offset, input_size};
+            if (RecordAstcBc(s, *direct, source, chunk_levels, chunks)) {
+                MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                return true;
+            }
+        }
+    }
     size_t next = 0;
     bool chunk_oom = false;
     const bool recorded = RecordBcUpload(s, chunks, true, [&](const BcChunk&, BcScratch& scratch) {
@@ -3528,8 +3690,8 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
             }
             try {
                 const StagingRange staging = AllocStaging(chunk_bytes[idx], align);
-                std::memcpy(staging.pointer, data + chunk_levels[idx].offset,
-                            static_cast<size_t>(chunk_bytes[idx]));
+                CopyUploadBytes(staging.pointer, data + chunk_levels[idx].offset,
+                                static_cast<size_t>(chunk_bytes[idx]));
                 AstcGpuDecoder::Level local_part = chunk_levels[idx];
                 local_part.offset = 0;
                 decoder->RecordWithView(Cmd(), staging.buffer, staging.offset, chunk_bytes[idx],
@@ -3569,13 +3731,11 @@ void Recorder::UploadBcFromStaging(Storage& s, const UploadPlan& plan,
                pieces[end]->layer == pieces[end - 1]->layer + 1) {
             ++end;
         }
-        size_t first = i;
         for (const BcChunk& chunk :
-             SplitBcLayers(pieces[i]->level, pieces[i]->layer, static_cast<u32>(end - i),
-                           pieces[i]->width, pieces[i]->height)) {
+             SplitBcUpload(pieces[i]->level, pieces[i]->layer, static_cast<u32>(end - i),
+                           pieces[i]->width, pieces[i]->height, 4)) {
             chunks.push_back(chunk);
-            chunk_first.push_back(first);
-            first += chunk.layers;
+            chunk_first.push_back(i + (chunk.first_layer - pieces[i]->layer));
         }
         i = end;
     }
@@ -3587,7 +3747,8 @@ void Recorder::UploadBcFromStaging(Storage& s, const UploadPlan& plan,
         for (u32 i = 0; i < chunk.layers; ++i) {
             const UploadPiece& piece = *pieces[first + i];
             regions.push_back({
-                .bufferOffset = staging.offset + piece.staging_offset,
+                .bufferOffset =
+                    staging.offset + piece.staging_offset + u64{chunk.y} * piece.width * 4,
                 .bufferRowLength = 0,
                 .bufferImageHeight = 0,
                 .imageSubresource{
@@ -3597,7 +3758,7 @@ void Recorder::UploadBcFromStaging(Storage& s, const UploadPlan& plan,
                     .layerCount = 1,
                 },
                 .imageOffset = {0, 0, 0},
-                .imageExtent = {piece.width, piece.height, 1},
+                .imageExtent = {chunk.width, chunk.height, 1},
             });
         }
         Cmd().CopyBufferToImage(staging.buffer, *scratch.image, VK_IMAGE_LAYOUT_GENERAL, regions);
@@ -3620,6 +3781,9 @@ bool Recorder::Restandin(Storage& s, AstcStandin standin, bool deferred) {
         return true;
     }
     if (s.image) {
+        if (s.sparse) {
+            impl.WaitSparseImageBinds(s);
+        }
         // Earlier submissions and this one may still read the old image through its views.
         auto old_image = std::make_shared<vk::Image>(std::move(s.image));
         auto old_views = std::make_shared<std::vector<vk::ImageView>>(
@@ -3630,9 +3794,7 @@ bool Recorder::Restandin(Storage& s, AstcStandin standin, bool deferred) {
                                     *old_image = vk::Image{};
                                 }});
         s.image = vk::Image{};
-        if (s.cached) {
-            impl.storage_cache_bytes -= (std::min)(impl.storage_cache_bytes, s.vram_bytes);
-        }
+        impl.UnaccountImage(s);
     }
     impl.SetStandin(s, standin);
     s.current_layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -3731,6 +3893,40 @@ bool Recorder::PinStandin(Storage& s, std::string_view op) {
     return Restandin(s, AstcStandin::Bc3);
 }
 
+bool Recorder::RecordAstcBc(Storage& s, const AstcBcTranscoder& transcoder,
+                            VkDescriptorBufferInfo input,
+                            std::span<const AstcGpuDecoder::Level> levels,
+                            std::span<const BcChunk> chunks) {
+    const u32 block_bytes = BcStandinBlockBytes(s.host);
+    const u64 capacity = transcoder.ScratchBytes(chunks, block_bytes);
+    const VkBuffer scratch = capacity ? AcquireUntileScratch(capacity) : VK_NULL_HANDLE;
+    if (!scratch) {
+        return false;
+    }
+    const u64 alignment = (std::max)(u64{16}, impl.device.GetStorageBufferAlignment());
+    const auto slice = PlanUntileSlice(untile_scratch->used, untile_scratch->size, capacity, alignment);
+    const bool saved = track_writes;
+    track_writes = false;
+    PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
+    track_writes = saved;
+    BcUploadTimes* const times = BeginBcUpload(s);
+    const bool encoded = transcoder.Record(
+        Cmd(), input, scratch, capacity, slice.reuse, *s.image,
+        BcBlocksOf(BcStandinOf(s.host), s.smart_standin), block_bytes, levels, chunks, slice.offset);
+    if (times && encoded) {
+        for (const auto& chunk : chunks) {
+            times->uploads.back().bytes +=
+                BcBlocksSize(chunk.width, chunk.height, chunk.layers, block_bytes);
+        }
+    }
+    EndBcUpload(times);
+    if (encoded) {
+        untile_scratch->used = slice.offset + capacity;
+        impl.stats.astc_bc_encodes.fetch_add(1, std::memory_order_relaxed);
+    }
+    return encoded;
+}
+
 bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool guest_contents,
                               const std::function<void(const BcChunk&, BcScratch&)>& fill) {
     BcGpuEncoder* const encoder = impl.BcEncoder();
@@ -3747,20 +3943,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
     PrepareImages({{&s, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL}});
     track_writes = saved;
     // The upload's GPU time: a timestamp pair around its chunks (CompleteBcTimes).
-    BcUploadTimes* const times = BcTimes();
-    u32 query = 0;
-    if (times) {
-        query = static_cast<u32>(times->uploads.size() * 2);
-        times->uploads.push_back({
-            .width = s.extent.width,
-            .height = s.extent.height,
-            .layers = s.layers,
-            .levels = s.levels,
-            .format = s.desc.format,
-            .kind = AstcStandinName(kind),
-        });
-        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool, query);
-    }
+    BcUploadTimes* const times = BeginBcUpload(s);
     bool recorded = false;
     const bool bc7 = kind == AstcStandin::Bc7;
     const BcBlocks bc_blocks = BcBlocksOf(kind, s.smart_standin);
@@ -3781,10 +3964,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
                 std::shared_ptr<BcScratch> scratch = impl.AcquireBcScratchSlot(
                     batch_count, chunk.width, chunk.height, chunk.layers);
                 if (!scratch) {
-                    if (times) {
-                        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool,
-                                             query + 1);
-                    }
+                    EndBcUpload(times);
                     return false;
                 }
                 flight.keepalive.push_back(scratch);
@@ -3796,10 +3976,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
             std::shared_ptr<BcScratch> scratch =
                 impl.AcquireBcScratch(chunk.width, chunk.height, chunk.layers);
             if (!scratch) {
-                if (times) {
-                    Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool,
-                                         query + 1);
-                }
+                EndBcUpload(times);
                 return false;
             }
             flight.keepalive.push_back(scratch);
@@ -3887,7 +4064,7 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
             Cmd().CopyBufferToImage(*batch_scratches[j]->blocks, *s.image,
                                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
             if (times) {
-                times->uploads[query / 2].bytes += blocks_size;
+                times->uploads.back().bytes += blocks_size;
             }
             recorded = true;
         }
@@ -3896,14 +4073,36 @@ bool Recorder::RecordBcUpload(Storage& s, std::span<const BcChunk> chunks, bool 
         }
         i += batch_count;
     }
-    if (times) {
-        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool, query + 1);
-    }
+    EndBcUpload(times);
     if (recorded) {
         MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         impl.stats.astc_bc_encodes.fetch_add(1, std::memory_order_relaxed);
     }
     return recorded;
+}
+
+BcUploadTimes* Recorder::BeginBcUpload(const Storage& s) {
+    BcUploadTimes* const times = BcTimes();
+    if (times) {
+        const u32 query = static_cast<u32>(times->uploads.size() * 2);
+        times->uploads.push_back({
+            .width = s.extent.width,
+            .height = s.extent.height,
+            .layers = s.layers,
+            .levels = s.levels,
+            .format = s.desc.format,
+            .kind = AstcStandinName(BcStandinOf(s.host)),
+        });
+        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool, query);
+    }
+    return times;
+}
+
+void Recorder::EndBcUpload(BcUploadTimes* times) {
+    if (times) {
+        const u32 query = static_cast<u32>(times->uploads.size() * 2 - 1);
+        Cmd().WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *times->pool, query);
+    }
 }
 
 BcUploadTimes* Recorder::BcTimes() {
@@ -4002,7 +4201,48 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     if (pieces.empty()) {
         return false;
     }
-    constexpr u64 CHUNK_LIMIT = u64{32} << 20;
+    StagingRange gathered{};
+    if (!data) {
+        VC::GuestMemory* const memory = impl.guest.load(std::memory_order_acquire);
+        if (!memory) {
+            return false;
+        }
+        const u64 address = pool.address + s.pool_offset;
+        if (direct) {
+            if (!UntileRangeMapped(address, size, [&](u64 va) { return memory->Pointer(va); })) {
+                return false;
+            }
+        } else {
+            UntileGuestSpan span{size};
+            for (size_t i = 0; i < pieces.size(); ++i) {
+                if (!span.Include(linear.pieces[i].guest_offset, UntileGpu::InputSize(pieces[i]),
+                                  untile->OffsetAlignment())) {
+                    return false;
+                }
+            }
+            if (!untile_budget.Reserve(span.bytes, 0)) {
+                return false;
+            }
+            try {
+                gathered = AllocStaging(span.bytes, alignment);
+            } catch (const vk::Exception& exception) {
+                if (exception.GetResult() == VK_ERROR_DEVICE_LOST) {
+                    throw;
+                }
+                LogOnce(fmt::format("GPU untile staging allocation ({} bytes) failed: {}",
+                                    span.bytes, exception.what()));
+                return false;
+            }
+            if (!GatherUntileInput({gathered.pointer, static_cast<size_t>(span.bytes)},
+                                   static_cast<size_t>(size), [&](u8* target, size_t count) {
+                                       return ReadUploadBytes(*memory, address, target, count);
+                                   })) {
+                return false;
+            }
+        }
+    }
+    const bool shared_input = direct || gathered.buffer != VK_NULL_HANDLE;
+    constexpr u64 CHUNK_LIMIT = UntileFlightBudget::Chunk;
     struct UntileChunk {
         size_t begin{};
         size_t end{};
@@ -4015,7 +4255,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         const u64 in_bytes = UntileGpu::InputSize(pieces[i]);
         const bool need_new =
             chunks.empty() || align(chunks.back().output_size) + out_bytes > CHUNK_LIMIT ||
-            (!direct && align(chunks.back().input_size) + in_bytes > CHUNK_LIMIT);
+            (!shared_input && align(chunks.back().input_size) + in_bytes > CHUNK_LIMIT);
         if (need_new) {
             chunks.push_back(UntileChunk{.begin = i, .end = i});
         }
@@ -4024,12 +4264,13 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         linear.pieces[i].staging_offset = cur.output_size;
         pieces[i].output_offset = cur.output_size;
         cur.output_size += out_bytes;
-        if (!direct) {
+        if (!shared_input) {
             cur.input_size = align(cur.input_size);
             pieces[i].input_offset = cur.input_size;
             cur.input_size += in_bytes;
         } else {
-            pieces[i].input_offset = s.pool_offset + linear.pieces[i].guest_offset;
+            pieces[i].input_offset =
+                (direct ? s.pool_offset : gathered.offset) + linear.pieces[i].guest_offset;
         }
         cur.end = i + 1;
     }
@@ -4038,7 +4279,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         // (FlushPending below orders their copies before the dispatches).
         draw.FlushShadowsOverlapping(pool, s.pool_offset, size);
     }
-    const std::vector<VkBufferImageCopy> all_regions = MakeUploadRegions(s, linear, 0);
+    std::vector<VkBufferImageCopy> all_regions = MakeUploadRegions(s, linear, 0);
     u64 max_small_out = 0;
     for (const UntileChunk& chunk : chunks) {
         const u64 out_alloc = (chunk.output_size + 3) & ~u64{3};
@@ -4049,17 +4290,25 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     for (const UntileChunk& chunk : chunks) {
         const u64 out_alloc_size = (chunk.output_size + 3) & ~u64{3};
         const bool giant_output = out_alloc_size > CHUNK_LIMIT;
-        const bool giant_input = !direct && chunk.input_size > CHUNK_LIMIT;
+        const bool giant_input = chunk.input_size > CHUNK_LIMIT;
         const bool can_flush = !draw.PassOpen() && !condition_open && !in_segment_end;
-        const bool flush_giant = (giant_output || giant_input) && can_flush;
+        const bool retain = (giant_output || giant_input) &&
+                            untile_budget.Reserve(chunk.input_size, out_alloc_size);
+        const bool flush_giant = (giant_output || giant_input) && !retain && can_flush;
 
         VkBuffer output_handle = VK_NULL_HANDLE;
         std::shared_ptr<vk::Buffer> local_output;
-        bool needs_reuse_barrier = false;
-        if (!giant_output) {
-            output_handle = AcquireUntileScratch(max_small_out, needs_reuse_barrier);
+        UntileScratchSlice slice;
+        if (!giant_output || retain) {
+            output_handle = AcquireUntileScratch((std::max)(max_small_out, out_alloc_size));
             if (output_handle == VK_NULL_HANDLE) {
                 return false;
+            }
+            slice = PlanUntileSlice(untile_scratch->used, untile_scratch->size, out_alloc_size,
+                                    alignment);
+            for (size_t i = chunk.begin; i < chunk.end; ++i) {
+                pieces[i].output_offset += slice.offset;
+                all_regions[i].bufferOffset += slice.offset;
             }
         } else {
             try {
@@ -4080,8 +4329,8 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
 
         VkBuffer input = VK_NULL_HANDLE;
         vk::Buffer local_staging;
-        if (direct) {
-            input = pool.Handle();
+        if (shared_input) {
+            input = direct ? pool.Handle() : gathered.buffer;
         } else {
             // The tiled bytes as they are (a copy, not an untile), zero-padded to whole GOBs, in
             // 1 MiB slices over the decode workers: one thread fills fresh upload memory slower
@@ -4143,13 +4392,13 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
                 pieces[i].input_offset += staging_offset;
             }
             const auto fill = [&slices](size_t index) {
-                const Slice& slice = slices[index];
-                if (slice.copy != 0) {
-                    std::memcpy(slice.destination, slice.source, static_cast<size_t>(slice.copy));
+                const Slice& part = slices[index];
+                if (part.copy != 0) {
+                    std::memcpy(part.destination, part.source, static_cast<size_t>(part.copy));
                 }
-                if (slice.zero != 0) {
-                    std::memset(slice.destination + slice.copy, 0,
-                                static_cast<size_t>(slice.zero));
+                if (part.zero != 0) {
+                    std::memset(part.destination + part.copy, 0,
+                                static_cast<size_t>(part.zero));
                 }
             };
             if (chunk.input_size >= COPY_SLICE) {
@@ -4165,7 +4414,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         }
 
         FlushPending(); // earlier writes of the pool's bytes before the shader reads them
-        if (needs_reuse_barrier) {
+        if (slice.reuse) {
             const VkMemoryBarrier reuse_barrier{
                 .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                 .pNext = nullptr,
@@ -4190,9 +4439,13 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
         MarkWritten(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
         if (flush_giant) {
             FlushAndWait();
-            untile_scratch_used = false;
+            if (untile_scratch) {
+                untile_scratch->used = 0;
+            }
         } else if (local_output) {
             flight.keepalive.push_back(std::move(local_output));
+        } else {
+            untile_scratch->used = slice.offset + out_alloc_size;
         }
     }
     impl.stats.untile_gpu_uploads.fetch_add(1, std::memory_order_relaxed);
@@ -4291,8 +4544,8 @@ struct OverlapCopyPlan {
 };
 
 bool PlanOverlapCopy(const Storage& source, const Storage& destination, OverlapCopyPlan& out) {
-    if ((!source.image && !Rescale::NativeIsStale(source.scale_state)) || !destination.image ||
-        source.samples != VK_SAMPLE_COUNT_1_BIT ||
+    if ((!source.image && !source.HasNewerTwin()) ||
+        (!destination.image && !destination.HasNewerTwin()) || source.samples != VK_SAMPLE_COUNT_1_BIT ||
         destination.samples != VK_SAMPLE_COUNT_1_BIT) {
         return false;
     }
@@ -4616,24 +4869,19 @@ VkBuffer Recorder::AcquireAliasScratch(u64 total, bool& needs_reuse_barrier) {
     return *alias_scratch->buffer;
 }
 
-VkBuffer Recorder::AcquireUntileScratch(u64 total, bool& needs_reuse_barrier) {
-    needs_reuse_barrier = false;
+VkBuffer Recorder::AcquireUntileScratch(u64 total) {
     if (!impl.draw_resources) {
         return VK_NULL_HANDLE;
     }
     if (!untile_scratch || untile_scratch->size < total) {
-        std::shared_ptr<ShadowChunk> chunk = impl.draw_resources->AcquireShadow(total);
+        auto chunk = impl.draw_resources->AcquireShadow(total);
         if (!chunk) {
             return VK_NULL_HANDLE;
         }
-        chunk->used = chunk->size;
+        chunk->used = 0;
         untile_scratch = std::move(chunk);
         flight.scratch_shadows.push_back(untile_scratch);
-        untile_scratch_used = false;
-    } else if (untile_scratch_used) {
-        needs_reuse_barrier = true;
     }
-    untile_scratch_used = true;
     return *untile_scratch->buffer;
 }
 
@@ -4649,8 +4897,8 @@ void Recorder::ResolveOverlaps(Storage& s) {
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
     std::vector<Storage*> sources;
-    const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
-    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
+    const u64 scan_from = index.ScanFrom(begin);
+    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
          ++it) {
         Storage* const other = it->second;
         if (other == &s || (!other->image && !Rescale::NativeIsStale(other->scale_state)) ||
@@ -5857,7 +6105,7 @@ bool Recorder::DecodeBufferToTexture(Storage& s, u32 level, u32 layer,
             }
         }
     }
-    std::vector<u8> scratch;
+    Common::ScratchBuffer<u8> scratch;
     const u8* data = impl.GuestBytes(pool, offset, span, scratch);
     if (!data) {
         Failed("CopyBufferToTexture", "source bytes are not readable");
@@ -7150,11 +7398,14 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
         // The time other streams ran is not this piece's recording time.
         piece_start = std::chrono::steady_clock::now();
     }
+    current_list = list;
+    const auto& debug = Debug::Get();
+    const bool log_ops = debug.op_log && Debug::FrameSelected(impl.presents_recorded + 1);
+    const u64 watch = debug.watch_address;
     size_t index = start;
     while (index < list.size()) {
         if (++ops_since_check >= 32) {
             ops_since_check = 0;
-            current_list = list;
             next_record = index;
             MaybeSubmitEarly();
         }
@@ -7181,8 +7432,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
             }
             return true;
         };
-        if (Debug::Get().op_log && Debug::FrameSelected(impl.presents_recorded + 1) &&
-            !(resuming && index == start)) {
+        if (log_ops && !(resuming && index == start)) {
             LogOp(op, payload, payload_size);
         }
         // Draw-path ops run inside the pass the draw context keeps open; everything else is
@@ -7208,7 +7458,7 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
                 break;
             }
         }
-        if (Debug::Get().watch_address == 3) {
+        if (watch == 3) {
             // The GPU view of the peeked range, after the peeked dispatch and before what follows.
             if (const u64 peek = draw.TakePeekAddress(); peek != 0) {
                 WatchSnapshot(fmt::format("f{} peek {:#x} after op #{}", impl.presents_recorded + 1,
@@ -7217,13 +7467,12 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
                 if (const u64 chase = std::exchange(draw.peek_chase_address, 0); chase != 0) {
                     WatchSnapshot(fmt::format("f{} chase {:#x} after op #{}",
                                               impl.presents_recorded + 1, chase, op_log_count),
-                                  chase, Debug::Get().chase_words * 4);
+                                  chase, debug.chase_words * 4);
                 }
             }
-        } else if (Debug::Get().watch_address == 4) {
+        } else if (watch == 4) {
             // The GPU view of each indirect dispatch's arguments, right before it.
-            if (op == VC::Op::Dispatch && payload_size >= sizeof(VC::DispatchPayload) &&
-                Debug::Get().op_log && Debug::FrameSelected(impl.presents_recorded + 1)) {
+            if (log_ops && op == VC::Op::Dispatch && payload_size >= sizeof(VC::DispatchPayload)) {
                 const auto* p = static_cast<const VC::DispatchPayload*>(payload);
                 if (p->indirect != 0) {
                     WatchSnapshot(fmt::format("f{} disp {:#x} op #{}", impl.presents_recorded + 1,
@@ -7231,14 +7480,12 @@ bool Recorder::RecordList(std::span<const u64> list, size_t start, size_t& stop,
                                   p->indirect);
                 }
             }
-        } else if (Debug::Get().watch_address != 0 && Debug::Get().op_log &&
-                   Debug::FrameSelected(impl.presents_recorded + 1) &&
+        } else if (watch != 0 && log_ops &&
                    (op == VC::Op::Dispatch || op == VC::Op::Barrier ||
                     op == VC::Op::SetRenderTargets)) {
             WatchSnapshot(
                 fmt::format("f{} before op #{}", impl.presents_recorded + 1, op_log_count));
         }
-        current_list = list;
         next_record = index + words;
         if (static_cast<u16>(op) >= static_cast<u16>(VC::Op::SetRenderTargets) &&
             draw.Handle(header)) {
@@ -7485,10 +7732,10 @@ VkImage Recorder::RawPresentCopy(Storage& s, VkFormat raw_format, bool sampled) 
 }
 
 bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, const Frame& frame,
-                                  const PixelRect& crop, const PixelRect& picture) {
+                                  const PixelRect& crop, const PixelRect& picture,
+                                  Settings::ScalingFilter filter, bool aligned_area) {
     Storage& source = *texture.storage;
     using Settings::ScalingFilter;
-    const auto filter = Settings::values.scaling_filter.GetValue();
     // ScaleForce shifts sampling positions even at native size. Use the plain blit when it
     // preserves the source bits without an intermediate sRGB-to-UNORM copy.
     const bool native_size = crop.width == picture.width && crop.height == picture.height;
@@ -7500,36 +7747,35 @@ bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, cons
                                        FormatType::Optimal)) {
         return false;
     }
-    const VkExtent2D extent{picture.width, picture.height};
-    if (impl.window_filter_setting != filter || impl.window_filter_format != frame.format ||
-        impl.window_filter_extent.width != extent.width ||
-        impl.window_filter_extent.height != extent.height) {
-        impl.window_filter.reset();
-        impl.window_fsr.reset();
-        impl.window_fsr3.reset();
-        impl.window_sgsr.reset();
-        impl.window_filter_failed = false;
-        impl.window_filter_setting = filter;
-        impl.window_filter_format = frame.format;
-        impl.window_filter_extent = extent;
+    const bool spatial = filter == ScalingFilter::Fsr || filter == ScalingFilter::Fsr3 ||
+                         filter == ScalingFilter::Sgsr || filter == ScalingFilter::SgsrEdge;
+    const VkExtent2D extent = spatial ? VkExtent2D{picture.width, picture.height} : VkExtent2D{};
+    // A changing crop can alternate between ScaleForce and either Area pass without rebuilding.
+    auto& cached = aligned_area ? impl.aligned_area_filter
+                               : filter == ScalingFilter::Area ? impl.area_filter
+                                                               : impl.window_filter;
+    if (cached.setting != filter || cached.format != frame.format ||
+        cached.extent.width != extent.width || cached.extent.height != extent.height) {
+        cached = {.setting = filter, .format = frame.format, .extent = extent};
     }
-    if (impl.window_filter_failed) {
+    if (cached.failed) {
         return false;
     }
     try {
-        if (!impl.window_filter) {
-            const bool spatial = filter == ScalingFilter::Fsr || filter == ScalingFilter::Fsr3 ||
-                                 filter == ScalingFilter::Sgsr || filter == ScalingFilter::SgsrEdge;
-            impl.window_filter = MakeWindowAdaptPass(impl.device, frame.format,
-                                                     spatial ? ScalingFilter::Bilinear : filter,
-                                                     impl.device.IsKhrPushDescriptorSupported());
+        if (!cached.pass) {
+            const bool push = impl.device.IsKhrPushDescriptorSupported();
+            cached.pass = aligned_area
+                              ? MakeAlignedArea(impl.device, frame.format, push)
+                              : MakeWindowAdaptPass(impl.device, frame.format,
+                                                    spatial ? ScalingFilter::Bilinear : filter,
+                                                    push);
             if (filter == ScalingFilter::Fsr) {
-                impl.window_fsr = std::make_shared<FSR>(impl.device, *impl.allocator, 1, extent);
+                cached.fsr = std::make_shared<FSR>(impl.device, *impl.allocator, 1, extent);
             } else if (filter == ScalingFilter::Fsr3) {
-                impl.window_fsr3 = std::make_shared<FSR3>(impl.device, *impl.allocator, 1, extent);
+                cached.fsr3 = std::make_shared<FSR3>(impl.device, *impl.allocator, 1, extent);
             } else if (filter == ScalingFilter::Sgsr || filter == ScalingFilter::SgsrEdge) {
-                impl.window_sgsr = std::make_shared<SGSR>(impl.device, *impl.allocator, 1, extent,
-                                                          filter == ScalingFilter::SgsrEdge);
+                cached.sgsr = std::make_shared<SGSR>(impl.device, *impl.allocator, 1, extent,
+                                                     filter == ScalingFilter::SgsrEdge);
             }
             LOG_INFO(Render_Vulkan,
                      "[nvn] window filter {} active (source format {}, frame format {})",
@@ -7537,7 +7783,7 @@ bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, cons
                      static_cast<u32>(frame.format));
         }
     } catch (const vk::Exception& exception) {
-        impl.window_filter_failed = true;
+        cached.failed = true;
         LOG_WARNING(Render_Vulkan, "[nvn] window filter {} unavailable: {}",
                     static_cast<u32>(filter), exception.what());
         return false;
@@ -7563,12 +7809,7 @@ bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, cons
     PrepareImages({{&source, VK_IMAGE_LAYOUT_GENERAL}});
     track_writes = saved;
     VkImageView view = source_view;
-    Common::Rectangle<f32> uv{
-        static_cast<f32>(crop.x) / static_cast<f32>(source.extent.width),
-        static_cast<f32>(crop.y) / static_cast<f32>(source.extent.height),
-        static_cast<f32>(crop.x + crop.width) / static_cast<f32>(source.extent.width),
-        static_cast<f32>(crop.y + crop.height) / static_cast<f32>(source.extent.height),
-    };
+    auto uv = NormalizePresentCrop(crop, source.extent.width, source.extent.height);
     const auto upscale = [&](auto& pass) {
         if (pass) {
             view = pass->Record(impl.device, Cmd(), 0, *source.image, view,
@@ -7578,16 +7819,16 @@ bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, cons
             uv = {0.0f, 0.0f, 1.0f, 1.0f};
         }
     };
-    upscale(impl.window_fsr);
-    upscale(impl.window_fsr3);
-    upscale(impl.window_sgsr);
-    auto descriptors = impl.window_filter->RecordTexture(
+    upscale(cached.fsr);
+    upscale(cached.fsr3);
+    upscale(cached.sgsr);
+    auto descriptors = cached.pass->RecordTexture(
         Cmd(), frame, view, uv,
         {picture.x, picture.y, picture.x + picture.width, picture.y + picture.height});
     if (descriptors) {
         flight.keepalive.push_back(std::move(descriptors));
     }
-    flight.keepalive.push_back(impl.window_filter);
+    flight.keepalive.push_back(cached.pass);
     return true;
 }
 
@@ -7682,9 +7923,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     NoteTouched(texture.storage);
     // The picture is the scaled twin when the Resolution setting drew it (and nothing wrote the
     // guest-sized image since); everything below reads `s` and sizes in its pixels.
-    const bool twin_only = !guest.image && guest.scaled &&
-                           Rescale::NativeIsStale(guest.scale_state) && guest.scaled->image;
-    const bool image_ready = twin_only || EnsureContentsAs("Present", guest, false, true);
+    const bool image_ready = EnsureContentsAs("Present", guest, false, true);
     Storage& s = image_ready ? PresentSource(guest) : guest;
     const Rescale::Factor present_scale = &s != &guest ? impl.RescaleFactor() : Rescale::Factor{};
     if (!image_ready || !s.image) {
@@ -7737,8 +7976,9 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     // picture, not the frame the chain above draws into.
     VkImage picture_source = VK_NULL_HANDLE;
     VkImageLayout picture_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    const auto requested_filter = Settings::values.scaling_filter.GetValue();
     const VkFilter present_filter =
-        Settings::values.scaling_filter.GetValue() == Settings::ScalingFilter::NearestNeighbor
+        requested_filter == Settings::ScalingFilter::NearestNeighbor
             ? VK_FILTER_NEAREST
             : VK_FILTER_LINEAR;
     // The window's layout: the screen rectangle the picture goes into (aspect ratio setting,
@@ -7749,16 +7989,10 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
         CropRectOf(window_crop.x, window_crop.y, window_crop.width, window_crop.height,
                    guest.extent.width, guest.extent.height);
     // The same part in the pixels of the image that is read (the twin of a scaled texture).
-    PixelRect crop_rect = guest_crop;
-    if (&s != &guest) {
-        const Rescale::Rect scaled = Rescale::ScaleRect(
-            present_scale, {static_cast<s32>(guest_crop.x), static_cast<s32>(guest_crop.y),
-                            guest_crop.width, guest_crop.height});
-        crop_rect.x = (std::min)(static_cast<u32>(scaled.x), s.extent.width - 1);
-        crop_rect.y = (std::min)(static_cast<u32>(scaled.y), s.extent.height - 1);
-        crop_rect.width = (std::min)(scaled.width, s.extent.width - crop_rect.x);
-        crop_rect.height = (std::min)(scaled.height, s.extent.height - crop_rect.y);
-    }
+    const PixelRect crop_rect =
+        &s != &guest
+            ? ScalePresentCrop(guest_crop, present_scale, s.extent.width, s.extent.height)
+            : guest_crop;
     // The picture's aspect ratio is the guest's, whatever size the pixels are read at.
     const PixelRect picture_rect =
         PresentRectOf(layout.screen, layout.width, layout.height, guest_crop.width,
@@ -7770,16 +8004,37 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     const bool raw_copy = raw_format != s.host.format && UnormOfSrgb(frame_format) == frame_format;
     // Sample encoded values into UNORM frames; sRGB attachments require a decoding source
     // view so their automatic encode preserves the colours, just as the plain blit does.
-    const VkFormat filter_format = raw_copy ? raw_format : texture_format;
+    const VkFormat filter_format =
+        UnormOfSrgb(frame_format) == frame_format ? raw_format : texture_format;
     const auto filter_twin = &s != &guest ? impl.ScaledTextureOf(texture) : nullptr;
     Texture& filter_texture = filter_twin ? *filter_twin : texture;
-    if (RecordWindowFilter(filter_texture, filter_format, frame, crop_rect, picture_rect)) {
+    const Debug::Config& debug = Debug::Get();
+    const auto window_filter =
+        debug.area_minification
+            ? WindowFilterFor(requested_filter, crop_rect.width, crop_rect.height,
+                              picture_rect.width, picture_rect.height)
+            : requested_filter;
+    const bool aligned_area =
+        window_filter == Settings::ScalingFilter::Area &&
+        AreaHasAlignedKernel(crop_rect.width, crop_rect.height, picture_rect.width,
+                             picture_rect.height);
+    const bool area_blit =
+        aligned_area && present_filter == VK_FILTER_LINEAR && filter_format == s.host.format &&
+        AreaBlitMatches(crop_rect.width, crop_rect.height, picture_rect.width, picture_rect.height) &&
+        impl.device.IsFormatSupported(filter_format,
+                                      VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+                                          VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
+                                      FormatType::Optimal) &&
+        impl.device.IsFormatSupported(frame_format, VK_FORMAT_FEATURE_BLIT_DST_BIT,
+                                      FormatType::Optimal);
+    if (!area_blit && RecordWindowFilter(filter_texture, filter_format, frame, crop_rect,
+                                          picture_rect, window_filter, aligned_area)) {
         through_passes = true;
         picture_source = *s.image;
         picture_layout = VK_IMAGE_LAYOUT_GENERAL;
         frame.source_encoding = PresentEncoding(texture_format);
     }
-    WarnUnsupportedPresentPasses(through_passes);
+    WarnUnsupportedPresentPasses(through_passes || area_blit);
     if (!through_passes) {
         // The game renders to an sRGB texture, whose raw bytes are already encoded. A blit reads
         // an sRGB source as linear and writes the (UNORM) frame as is, which darkens the picture:
@@ -8048,12 +8303,8 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
                        (present_index - 1) % schedule.every == 0) ||
                       Common::FrameCapture::Listed(present_index);
     }
-    // Captures and screenshots are the guest's picture, rendered from the present blit's source
-    // by the same blit and filter into an image of their own size: what the emulated path's
-    // RequestScreenshot renders from the guest framebuffer (the layer through the scaling filter,
-    // stretched into the layout's screen rectangle). The frame is not read: it has the window's
-    // size, and DLAA, DLSS 5 neural rendering and the final FSR above change it, none of which
-    // the emulated path's captures and screenshots contain.
+    // By default, capture the guest picture at the requested size. The optional present capture
+    // instead reads the window frame, including the window filter and any later upscaling.
     // `frame [N]` diag request: every present that claims a unit of the budget is saved too,
     // into the request's folder and independent of EDEN_NX2_FRAME_CAPTURE.
     const bool environment_due = !impl.capture_directory.empty() && capture_due;
@@ -8070,16 +8321,41 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
             picture_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         }
     };
+    const auto record_readback = [&](PictureReadback& readback,
+                                     const Layout::FramebufferLayout& requested_layout) {
+        if (debug.capture_present) {
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] present capture #{}: texture={}x{} crop={}x{}+{},{} source={}x{} "
+                     "sample={}x{}+{},{} picture={}x{}+{},{} window={}x{} scale={}/{} "
+                     "filter={} shader={} aligned_area={} storage_format={} view_format={} "
+                     "frame_format={}",
+                     present_index, guest.extent.width, guest.extent.height, guest_crop.width,
+                     guest_crop.height, guest_crop.x, guest_crop.y, s.extent.width, s.extent.height,
+                     crop_rect.width, crop_rect.height, crop_rect.x, crop_rect.y, picture_rect.width,
+                     picture_rect.height, picture_rect.x, picture_rect.y, frame.width, frame.height,
+                     setting.up, setting.Divisor(), static_cast<u32>(window_filter),
+                     through_passes, aligned_area, static_cast<u32>(s.host.format),
+                     static_cast<u32>(filter_format), static_cast<u32>(frame_format));
+            RecordPictureReadback(readback, *frame.image, VK_IMAGE_LAYOUT_GENERAL,
+                                  {0, 0, frame.width, frame.height}, VK_FILTER_NEAREST,
+                                  {0, 0, readback.picture.width, readback.picture.height});
+        } else {
+            prepare_readback_source();
+            RecordPictureReadback(readback, picture_source, picture_layout, crop_rect,
+                                  present_filter, ScreenRect(requested_layout.screen,
+                                                             requested_layout.width,
+                                                             requested_layout.height));
+        }
+    };
     const bool gpu_capture_due = !gpu_capture_png.empty();
     if (environment_due || request_due || gpu_capture_due) {
-        prepare_readback_source();
         // The nx2:vi2 path's capture: Layout::DefaultFrameLayout(1280, 720).
-        const Layout::FramebufferLayout capture_layout = Layout::DefaultFrameLayout(1280, 720);
+        const Layout::FramebufferLayout capture_layout =
+            debug.capture_present ? Layout::DefaultFrameLayout(frame.width, frame.height)
+                                  : Layout::DefaultFrameLayout(1280, 720);
         PictureReadback readback =
             CreatePictureReadback(frame, capture_layout.width, capture_layout.height);
-        RecordPictureReadback(
-            readback, picture_source, picture_layout, crop_rect, present_filter,
-            ScreenRect(capture_layout.screen, capture_layout.width, capture_layout.height));
+        record_readback(readback, capture_layout);
         flight.capture = InFlight::Capture{
             .buffer = std::move(readback.buffer),
             .picture = readback.picture,
@@ -8106,10 +8382,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
                     // A new request replaced the one the readback was sized for: next present.
                     requests->ReleaseScreenshotClaim();
                 } else {
-                    prepare_readback_source();
-                    RecordPictureReadback(
-                        readback, picture_source, picture_layout, crop_rect, present_filter,
-                        ScreenRect(claimed.screen, claimed.width, claimed.height));
+                    record_readback(readback, claimed);
                     flight.screenshot = InFlight::Screenshot{
                         .buffer = std::move(readback.buffer),
                         .picture = readback.picture,
@@ -8333,8 +8606,13 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
     };
     std::vector<Info> infos(count);
     std::vector<VkSubmitInfo> submits(count);
+    const auto [sparse_wait, sparse_value] = impl.SparseSubmitWait();
     for (size_t k = 0; k < count; ++k) {
-        const Segment& segment = segments[first + k];
+        Segment& segment = segments[first + k];
+        if (sparse_wait != VK_NULL_HANDLE) {
+            segment.wait_semaphores.push_back(sparse_wait);
+            segment.wait_values.push_back(sparse_value);
+        }
         Info& info = infos[k];
         const bool last = first + k + 1 == segments.size();
         info.signals[0] = *queue.timeline;
@@ -8422,9 +8700,9 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
         flight.gpu_submitted_value =
             (std::max)(flight.gpu_submitted_value, segments.back().signal_value);
     }
-    if (impl.mario_kart_world && count != 0) {
-        impl.mkw_last_submit_semaphore = *queue.timeline;
-        impl.mkw_last_submit_value = segments.back().signal_value;
+    if (count != 0) {
+        impl.last_replay_submit_semaphore = *queue.timeline;
+        impl.last_replay_submit_value = segments.back().signal_value;
     }
     if (impl.options.on_queue_submit) {
         // Force maximum clocks (renderer_force_max_clock): the renderer's TurboMode keeps the GPU
@@ -8442,11 +8720,19 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
 }
 
 void Recorder::FlushAndWait() {
+    WaitForSegment(SubmitForWait());
+    BeginSegment();
+}
+
+u64 Recorder::SubmitForWait() {
     EndSegment();
     SubmitSegments({});
     impl.FlushSubmitBatch();
+    return segments.back().signal_value;
+}
+
+void Recorder::WaitForSegment(u64 value) {
     const VkSemaphore semaphore = *queue.timeline;
-    const u64 value = segments.back().signal_value;
     const VkSemaphoreWaitInfo wait_info{
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
         .pNext = nullptr,
@@ -8463,7 +8749,6 @@ void Recorder::FlushAndWait() {
         vk::Check(result);
         break;
     }
-    BeginSegment();
 }
 
 void Recorder::MaybeSubmitEarly() {
@@ -8472,18 +8757,10 @@ void Recorder::MaybeSubmitEarly() {
         (!draw.PassOpen() && (draw.HasInlineUpdates() || draw.HasPendingClears()))) {
         return;
     }
-    if (impl.mario_kart_world && impl.mkw_coalesce_early_submit && early_pieces >= 2) {
-        return;
-    }
     const auto now = std::chrono::steady_clock::now();
     const u64 elapsed = static_cast<u64>(
         std::chrono::duration_cast<std::chrono::microseconds>(now - piece_start).count());
-    const u64 normal_us =
-        early_pieces == 0
-            ? config.early_first_us
-            : ((!impl.mario_kart_world && impl.mkw_coalesce_early_submit && early_pieces >= 2)
-                   ? (std::max<u64>)(config.early_interval_us, 3500)
-                   : config.early_interval_us);
+    const u64 normal_us = early_pieces == 0 ? config.early_first_us : config.early_interval_us;
     if (impl.mkw_coalesce_early_submit) {
         const u64 done = impl.gpu_completed_seq.load(std::memory_order_relaxed);
         const u64 busy_until = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
@@ -8491,13 +8768,8 @@ void Recorder::MaybeSubmitEarly() {
         if (done < busy_until && busy_until < flight.seq && elapsed < busy_wait_us) {
             return;
         }
-        const bool due =
-            impl.mario_kart_world
-                ? MkwEarlySubmitDue(early_pieces, elapsed, normal_us, config.early_pass_us,
-                                    draw.PassOpen(), draw.HasShadows())
-                : CoalescedEarlySubmitDue(elapsed, normal_us, config.early_pass_us,
-                                          draw.PassOpen(), draw.HasShadows());
-        if (!due) {
+        if (!CoalescedEarlySubmitDue(early_pieces, elapsed, normal_us, config.early_pass_us,
+                                     draw.PassOpen(), draw.HasShadows())) {
             return;
         }
     } else {
@@ -8698,7 +8970,13 @@ private:
 
 } // Anonymous namespace
 
+bool Context::Impl::CanRestoreFrom(const Storage& source, const Storage& target) {
+    OverlapCopyPlan plan;
+    return PlanOverlapCopy(source, target, plan) && plan.covers_whole_destination;
+}
+
 void Context::Impl::FlushSubmitBatch() {
+    CommandStream::Drain();
     if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
         return;
     }
@@ -8712,6 +8990,7 @@ void Context::Impl::FlushSubmitBatch() {
             all_cmds.reserve(entries.size());
             std::vector<VkSubmitInfo> submits;
             submits.reserve(entries.size());
+            const auto [sparse_wait, sparse_value] = SparseSubmitWait();
             u64 max_seq = 0;
             size_t first = 0;
             while (first < entries.size()) {
@@ -8733,6 +9012,11 @@ void Context::Impl::FlushSubmitBatch() {
                 }
                 SubmitBatch::Entry& head = entries[first];
                 const SubmitBatch::Entry& tail = entries[last];
+                if (sparse_wait != VK_NULL_HANDLE) {
+                    head.wait_semaphores.push_back(sparse_wait);
+                    head.wait_values.push_back(sparse_value);
+                    head.wait_stages.push_back(ALL_STAGES);
+                }
                 head.timeline = {
                     .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
                     .pNext = nullptr,
@@ -8785,10 +9069,8 @@ void Context::Impl::FlushSubmitBatch() {
                                                 std::memory_order_relaxed)) {
                 }
             }
-            if (mario_kart_world) {
-                mkw_last_submit_semaphore = entries.back().queue_timeline;
-                mkw_last_submit_value = entries.back().queue_signal_value;
-            }
+            last_replay_submit_semaphore = entries.back().queue_timeline;
+            last_replay_submit_value = entries.back().queue_signal_value;
             if (options.on_queue_submit) {
                 options.on_queue_submit();
             }

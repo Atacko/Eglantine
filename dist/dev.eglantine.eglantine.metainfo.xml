@@ -16,7 +16,7 @@ SPDX-License-Identifier: CC0-1.0
   <name>Eglantine</name>
   <summary>Nintendo Switch emulator</summary>
   <description>
-    <p>Eden is a free and open-source (FOSS) Switch 1 emulator started by developer Camille LaVey. Written in C++, with builds for Windows, Linux, macOS, Android, FreeBSD and more.</p>
+    <p>Eglantine is a free and open-source (FOSS) Switch emulator started by developer Djihad Mahboubi, derived from Eden, Yuzu and Sudachi. Written in C++, with builds for Windows, Linux, macOS, Android, FreeBSD and more.</p>
   </description>
   <categories>
     <category>Game</category>
@@ -26,15 +26,13 @@ SPDX-License-Identifier: CC0-1.0
     <keyword>switch</keyword>
     <keyword>emulator</keyword>
   </keywords>
-  <url type="homepage">https://eden-emu.dev/</url>
-  <url type="bugtracker">https://git.eden-emu.dev/eden-emu/eden/issues</url>
-  <url type="faq">https://eden-emu.dev/about</url>
-  <url type="help">https://git.eden-emu.dev/eden-emu/eden/src/branch/master/docs/user/README.md</url>
-  <url type="donation">https://liberapay.com/crueter</url>
-  <url type="translate">https://explore.transifex.com/edenemu/eden-emulator</url>
-  <url type="contact">https://discord.gg/HstXbPch7X</url>
-  <url type="vcs-browser">https://git.eden-emu.dev</url>
-  <url type="contribute">https://git.eden-emu.dev/eden-emu/eden</url>
+  <url type="homepage">https://eglantine-emu.org/</url>
+  <url type="bugtracker">https://github.com/Eglantine-Community/Eglantine/issues</url>
+  <url type="help">https://docs.eglantine-emu.org/user/</url>
+  <url type="donation">https://opencollective.com/eglantine-community</url>
+  <url type="contact">https://discord.gg/XkS5NVPTUY</url>
+  <url type="vcs-browser">https://github.com/Eglantine-Community/Eglantine</url>
+  <url type="contribute">https://github.com/Eglantine-Community/Eglantine</url>
   <launchable type="desktop-id">dev.eglantine.eglantine.desktop</launchable>
   <provides>
     <binary>eglantine</binary>
@@ -53,6 +51,6 @@ SPDX-License-Identifier: CC0-1.0
     <memory>16384</memory>
   </recommends>
   <project_license>GPL-3.0-or-later</project_license>
-  <developer_name>Eden Emulator Team</developer_name>
+  <developer_name>Eglantine Community</developer_name>
   <content_rating type="oars-1.0"/>
 </component>

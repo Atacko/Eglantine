@@ -75,36 +75,10 @@ struct AttachmentFormat {
 
 } // namespace
 
-bool DrawContext::OpKeepsPass(VC::Op op) noexcept {
-    using VC::Op;
-    switch (op) {
-    case Op::End:
-    case Op::CallList:
-    case Op::FenceSync:
-    case Op::SignalEvent:
-        return true;             // record nothing on the command buffer
-    case Op::SetRenderTargets:   // ends the pass itself, when it binds other targets
-    case Op::Barrier:            // ends the pass itself, when the pass wrote through shaders
-    case Op::SetRenderCondition: // the recorder ends the pass when a predicate must be computed
-        return true;
-    case Op::Dispatch:
-    case Op::EvaluateDlss: // outside a pass: DLSS and the fallbacks record their own passes
-    case Op::ReportValue:
-    case Op::ReportCounter:
-    case Op::ResetCounter:
-        return false;
-    default:
-        break;
-    }
-    const u16 value = static_cast<u16>(op);
-    return value >= static_cast<u16>(Op::SetRenderTargets) &&
-           value <= static_cast<u16>(Op::SetProvokingVertex);
-}
-
 DrawContext::DrawContext(Context::Impl& impl_, u32 queue_)
     : impl{impl_}, resources{*impl_.draw_resources}, queue{queue_},
       costsplit{impl_.costsplit.get()} {
-    pipeline_memo.resize(1024);
+    pipeline_memo.resize(2048 / PipelineSet::Ways);
     std::memset(&fixed, 0, sizeof(fixed));
     fixed.blend.fill(VC::BlendState::Defaults());
     fixed.color = VC::ColorState::Defaults();
@@ -160,6 +134,28 @@ void DrawContext::BeginSubmission(DrawHost& host_, const VC::Submission& submiss
     last_framebuffer.handle = VK_NULL_HANDLE;
     pass_key_valid = false;
     resources.RefreshSamplerSetting();
+
+    // Start work on a new program before replay reaches the pass that uses it. The
+    // regular lookahead handles later state variants. Nothing to scan on a warm frame.
+    auto& fresh = resources.unsubmitted_programs;
+    if (!fresh.empty()) {
+        const auto& retained = submission_.retained_serials;
+        const auto count = std::count_if(retained.begin(), retained.end(),
+                                         [&](u64 serial) { return fresh.contains(serial); });
+        if (count != 0) {
+            if (resources.Cache().CanPrefetch()) {
+                try {
+                    PrefetchUpcomingGraphics(last_mode, 0, 0, static_cast<size_t>(count));
+                } catch (const std::exception& error) {
+                    LOG_WARNING(Render_Vulkan, "[nvn] program lookahead: {}", error.what());
+                }
+            }
+            // The scan is bounded. Don't retry the same submission if it hit its limit.
+            for (u64 serial : retained) {
+                fresh.erase(serial);
+            }
+        }
+    }
 }
 
 void DrawContext::EndSubmission() {
@@ -1106,7 +1102,10 @@ bool DrawContext::ShapeOf(const TargetBinding& target, bool is_depth, Attachment
 
 void DrawContext::NoteFlipTarget(const std::shared_ptr<Storage>& storage,
                                  VkImageLayout sampled_layout) {
-    if (flip_targets.Note(storage, sampled_layout)) {
+    if (!storage->flip_layout) {
+        storage->flip_layout = std::make_shared<VkImageLayout>(storage->current_layout);
+    }
+    if (flip_targets.Note(storage, sampled_layout, storage->flip_layout)) {
         ++counters.flip_targets_replaced;
     }
 }
@@ -1271,18 +1270,19 @@ bool DrawContext::BeginPass(bool read_only_depth) {
     // Storages that flip between attachment and sampled use go to their sampled layout now, in
     // the same barrier: a later draw of this pass that samples one finds it in place.
     for (size_t i = 0; i < flip_targets.Size();) {
+        // Transitions into an attachment or transfer layout always go through
+        // TransitionMany. Resets to UNDEFINED or GENERAL can only leave a positive hint.
+        if (!flip_targets[i].MayNeedFlip() && !flip_targets[i].target.expired()) {
+            ++i;
+            continue;
+        }
         const std::shared_ptr<Storage> flip = flip_targets[i].target.lock();
         if (!flip) {
             flip_targets.Erase(i);
             continue;
         }
         const size_t index = i++;
-        const bool needs_flip =
-            flip->current_layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
-            flip->current_layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ||
-            flip->current_layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ||
-            flip->current_layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        if (!flip->image || !needs_flip) {
+        if (!flip->image || !IsFlipTargetLayout(flip->current_layout)) {
             continue;
         }
         // Rendered to since it was last sampled: still in use.
@@ -1425,7 +1425,7 @@ bool DrawContext::BeginPass(bool read_only_depth) {
         }
         const bool is_depth = raw_storage.host.depth || raw_storage.host.stencil;
         if (is_depth) {
-            pass_has_depth = pass_has_depth || !read_only_depth || raw_storage.host.stencil;
+            pass_has_depth = !read_only_depth;
         } else {
             pass_has_color = true;
         }
@@ -1487,6 +1487,7 @@ void DrawContext::EndPass(BreakCause cause) {
         const bool had_shader = pass_shader_writes;
         pass_open = false;
         pass_buffer_writes = false;
+        draw_plan.images_resolved = false;
         pass_shader_writes = false;
         pass_has_color = false;
         pass_has_depth = false;
@@ -1643,7 +1644,7 @@ void DrawContext::OnPoolWrite(const Pool& pool, u64 offset, u64 size) {
     }
     const u64 end = offset + size;
     const size_t before = staged_vertex.size();
-    std::erase_if(staged_vertex, [&](const auto& entry) {
+    boost::unordered::erase_if(staged_vertex, [&](const auto& entry) {
         const StagedRange& staged = entry.second;
         return staged.pool == &pool && staged.pool_offset < end &&
                offset < staged.pool_offset + staged.size;
@@ -1970,6 +1971,10 @@ VtxCov DrawContext::VtxCovServeOrMiss(BufferRef& ref, u64 address, u64 size, boo
                 return VtxCov::RawWrites;
             }
             if (impl.MirrorCurrent(pool, ref.pool_offset, size)) {
+                if (mirror->prefetch && !mirror->storage) {
+                    // This in-pass bind still uses the page. Renew its prefetch request.
+                    mirror->MarkWanted(pool.size, ref.pool_offset, size);
+                }
                 ref.buffer = *mirror->buffer;
                 ref.offset = ref.pool_offset;
                 impl.stats.vram_bindings.fetch_add(1, std::memory_order_relaxed);
@@ -2265,27 +2270,6 @@ void DrawContext::ClearDepthStencil(const VC::ClearDepthStencilPayload& p) {
 // Pipeline and dynamic state
 // ---------------------------------------------------------------------------------------------
 
-namespace {
-
-class DrawOracle final : public TextureOracle, public InputsProvider {
-public:
-    explicit DrawOracle(const DrawContext& context_) : context{context_} {}
-    [[nodiscard]] TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
-        return context.QueryTexture(stage, record);
-    }
-    [[nodiscard]] std::string DescribeInputs(const PipelineBase* pipeline) const override {
-        return context.DescribeInputs(pipeline, false);
-    }
-    [[nodiscard]] std::unique_ptr<TextureOracle> Freeze(u32 stage_mask) const override {
-        return context.FreezeOracle(stage_mask);
-    }
-
-private:
-    const DrawContext& context;
-};
-
-} // namespace
-
 RenderPassKey DrawContext::MakePassKey() const {
     if (pass_key_valid) {
         return cached_pass_key;
@@ -2370,24 +2354,31 @@ bool DrawContext::QueriesValidFor(const GraphicsPipeline& candidate,
     return true;
 }
 
+void DrawContext::ResetPipelineCache(u64 generation) {
+    pipeline.reset();
+    for (auto& set : pipeline_memo) {
+        set.used.fill(0);
+        for (auto& memo : set.entries) {
+            memo.pipeline.reset();
+        }
+    }
+    query_cache = {};
+    pipeline_dirty = true;
+    bound_pipeline = VK_NULL_HANDLE;
+    bound_state.Reset();
+    last_kept = nullptr;
+    compute_memo = {};
+    last_compute_kept = nullptr;
+    shader_generation = generation;
+}
+
 std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 element_count,
     bool& awaiting_async, const PipelineLookahead* lookahead) {
     const u64 generation = resources.Cache().ShaderGeneration();
     if (!lookahead && shader_generation != generation) {
-        pipeline.reset();
-        for (PipelineMemo& memo : pipeline_memo) {
-            memo.pipeline.reset();
-        }
-        query_cache = {};
-        pipeline_dirty = true;
-        bound_pipeline = VK_NULL_HANDLE;
-        bound_state.Reset();
-        last_kept = nullptr;
-        compute_memo = {};
-        last_compute_kept = nullptr;
-        shader_generation = generation;
+        ResetPipelineCache(generation);
     }
-    const DrawOracle oracle{*this};
+    const DrawOracle oracle{*this, {}, lookahead ? TextureSource::BindingsOnly : TextureSource::Live};
     const u64 sub_seq = submission != nullptr ? submission->seq : ~u64{0};
     const u64 tex_epoch = impl.texture_change_epoch;
     const auto queries_ok = [&](const GraphicsPipeline& candidate,
@@ -2396,7 +2387,7 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         if (QueriesValidFor(candidate, cached_gen, cached_sub_seq, cached_tex_epoch)) {
             return true;
         }
-        if (!candidate.QueriesMatch(oracle)) {
+        if (!MatchesTextures(candidate, oracle)) {
             return false;
         }
         if (!lookahead) {
@@ -2443,34 +2434,47 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
         programs[stage] = ((stage_mask >> stage) & 1) != 0 ? stages[stage].program_serial : 0;
     }
-    u64 memo_hash = programs[0] ^ (programs[1] * 0x9e3779b97f4a7c15ULL);
-    memo_hash ^= programs[2] * 0xbf58476d1ce4e5b9ULL;
-    memo_hash ^= programs[STAGE_TASK] * 0x517cc1b727220a95ULL;
-    memo_hash ^= programs[7] * 0x94d049bb133111ebULL;
-    memo_hash ^= (static_cast<u64>(static_cast<u32>(targets.color[0])) |
-                  (static_cast<u64>(static_cast<u32>(targets.color[1])) << 32)) *
-                 0xd6e8feb86659fd93ULL;
-    memo_hash ^= (static_cast<u64>(static_cast<u32>(targets.depth)) |
-                  (static_cast<u64>(targets.samples) << 32)) *
-                 0xa0761d6478bd642fULL;
-    memo_hash ^= (static_cast<u64>(input.topology) | (static_cast<u64>(input.polygon) << 32)) *
-                 0xe7037ed1a0b428dbULL;
-    memo_hash ^= (static_cast<u64>(input.color) | (static_cast<u64>(input.depth_stencil) << 32)) *
-                 0x8ebc6af09c88c6e3ULL;
-    memo_hash *= 0x9e3779b97f4a7c15ULL;
-    const size_t memo_slot = static_cast<size_t>(memo_hash >> 54);
+    PipelineSet* memo_set = nullptr;
+    size_t victim = 0;
+    u64 memo_hash = 0;
+    GraphicsFixedState memo_state;
     if (!lookahead) {
-        PipelineMemo& memo = pipeline_memo[memo_slot];
-        if (memo.pipeline && memo.programs == programs && memo.targets == targets &&
-            std::memcmp(&memo.state, &input, sizeof(input)) == 0) {
-            if (queries_ok(*memo.pipeline, memo.query_handle_gen, memo.query_sub_seq,
-                           memo.query_tex_epoch)) {
-                pipeline = memo.pipeline;
-                last_mode = mode;
-                pipeline_dirty = false;
-                query_cache = {memo.query_sub_seq, memo.query_tex_epoch, memo.query_handle_gen};
-                return pipeline;
+        memo_state = input;
+        // Use the same device-specific key form as pipeline creation, keeping all input types
+        // until the vertex shader is known. The draw and its bindings still use the raw state.
+        MakeKeyState(memo_state, resources.Cache().VertexInput(),
+                     impl.device.MustEmulateScaledFormats());
+        memo_hash =
+            Common::CityHash64(reinterpret_cast<const char*>(&memo_state), sizeof(memo_state));
+        memo_hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(programs.data()),
+                                               sizeof(programs), memo_hash);
+        memo_hash = Common::CityHash64WithSeed(reinterpret_cast<const char*>(&targets),
+                                               sizeof(targets), memo_hash);
+        memo_set = &pipeline_memo[static_cast<size_t>(memo_hash) & (pipeline_memo.size() - 1)];
+        // Keep the tags together so a miss need not read several large state snapshots.
+        for (size_t i = 0; i < PipelineSet::Ways; ++i) {
+            if (memo_set->used[i] < memo_set->used[victim]) {
+                victim = i;
             }
+            if (memo_set->tags[i] != memo_hash) {
+                continue;
+            }
+            PipelineMemo& memo = memo_set->entries[i];
+            if (!memo.pipeline || memo.programs != programs || memo.targets != targets ||
+                std::memcmp(&memo.state, &memo_state, sizeof(memo_state)) != 0) {
+                continue;
+            }
+            if (!queries_ok(*memo.pipeline, memo.query_handle_gen, memo.query_sub_seq,
+                            memo.query_tex_epoch)) {
+                victim = i;
+                break;
+            }
+            memo_set->used[i] = ++memo_clock;
+            pipeline = memo.pipeline;
+            last_mode = mode;
+            pipeline_dirty = false;
+            query_cache = {memo.query_sub_seq, memo.query_tex_epoch, memo.query_handle_gen};
+            return pipeline;
         }
     }
     GraphicsRequest request;
@@ -2513,6 +2517,21 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         request.state.alpha_ref_bits = 0;
     }
     request.targets = targets;
+    std::optional<GuestRenderPassKey> guest_targets;
+    if (!lookahead && resources.Cache().RecordsPortableDiscovery()) {
+        auto& guest = guest_targets.emplace();
+        for (u32 slot = 0; slot < color_target_count; ++slot) {
+            const auto& target = color_targets[slot];
+            if (target.texture) {
+                guest.color[slot] = RenderTargetFormat(*target.texture, target.ref);
+            }
+        }
+        if (depth_target.texture) {
+            guest.depth = RenderTargetFormat(*depth_target.texture, depth_target.ref);
+        }
+        guest.samples = targets.samples;
+        request.guest_targets = &guest;
+    }
     request.oracle = &oracle;
     request.inputs = &oracle;
     if (lookahead) {
@@ -2557,10 +2576,12 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
     last_mode = mode;
     pipeline_dirty = false;
     query_cache = {sub_seq, tex_epoch, handle_gen};
-    if (memoizable) {
-        PipelineMemo& memo = pipeline_memo[memo_slot];
+    if (memoizable && memo_set) {
+        memo_set->tags[victim] = memo_hash;
+        memo_set->used[victim] = ++memo_clock;
+        PipelineMemo& memo = memo_set->entries[victim];
         memo.programs = programs;
-        memo.state = input;
+        memo.state = memo_state;
         memo.targets = targets;
         memo.pipeline = result;
         memo.query_handle_gen = handle_gen;
@@ -2571,14 +2592,16 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
 }
 
 void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
-                                           u64 skip_compute_hash) {
-    auto records = host->HostRecordsAhead();
-    if (records.empty() || VideoCommon::ShaderLog::Enabled()) {
+                                           u64 skip_compute_hash, size_t new_programs) {
+    const bool first_bind = new_programs != 0;
+    auto records = first_bind ? std::span<const u64>{} : host->HostRecordsAhead();
+    auto following = first_bind ? std::span{submission->lists} : host->HostFollowingLists();
+    if ((records.empty() && following.empty()) || VideoCommon::ShaderLog::Enabled()) {
         return;
     }
 
-    // Reuse the same state decoding as replay. Only the binding and fixed-state commands below
-    // may run in the scan; every other command is a boundary.
+    // Only decode fixed state and submitted handle tables. A binding-only oracle
+    // cannot read guest memory, so even a wait or buffer write can be passed safely.
     const auto saved_fixed = fixed;
     const auto saved_stages = stages;
     const auto saved_handles = handle_gen;
@@ -2594,15 +2617,30 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         vertex_layout_dirty = saved_layout_dirty;
     };
 
-    constexpr size_t MAX_COMMANDS = 512;
-    constexpr size_t MAX_DRAWS = 24;
+    // The first-bind scan only asks the cache about draws using new programs,
+    // so it can cover longer sequences without rechecking every warm draw.
+    const size_t max_commands = first_bind ? 8192 : 1024;
+    constexpr size_t MAX_DRAWS = 48;
     size_t draws = 0;
+    u32 fresh_stages = 0;
+    constexpr u32 COMPUTE_BIT = 1u << STAGE_COMPUTE;
+    bool targets_known = true;
     u32 previous_mode = current_mode;
     bool changed = false;
     PipelineLookahead lookahead{current_key, MakePassKey()};
-    auto following = host->HostFollowingLists();
     using VC::Op;
-    for (size_t i = 0; i < MAX_COMMANDS && draws < MAX_DRAWS && !records.empty(); ++i) {
+    for (size_t i = 0; i < max_commands && draws < MAX_DRAWS; ++i) {
+        if (first_bind && new_programs == 0 && fresh_stages == 0) {
+            return;
+        }
+        if (records.empty()) {
+            if (following.empty()) {
+                return;
+            }
+            records = following.front();
+            following = following.subspan(1);
+            continue;
+        }
         const auto* header = reinterpret_cast<const VC::RecordHeader*>(records.data());
         const size_t words = header->size / sizeof(u64);
         if (header->size < sizeof(*header) || header->size % sizeof(u64) != 0 ||
@@ -2614,26 +2652,37 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         u32 mode{};
         switch (static_cast<Op>(header->op)) {
         case Op::End:
-            if (following.empty()) {
-                return;
-            }
-            records = following.front();
-            following = following.subspan(1);
+            records = {};
             continue;
         case Op::SetRenderTargets: {
             const auto targets = LookaheadPassKey(header);
-            if (!targets) {
-                return;
+            targets_known = targets.has_value();
+            if (!targets_known) {
+                continue;
             }
             changed |= lookahead.targets != *targets;
             lookahead.targets = *targets;
             continue;
         }
-        case Op::BindProgram:
+        case Op::BindProgram: {
+            if (bytes < sizeof(VC::BindProgramPayload)) {
+                return;
+            }
+            const auto& p = *VC::RecordPayload<VC::BindProgramPayload>(header);
+            if (first_bind) {
+                fresh_stages &= ~p.stages;
+                if (new_programs != 0 && resources.unsubmitted_programs.erase(p.program_serial)) {
+                    --new_programs;
+                    fresh_stages |= p.stages;
+                }
+            }
+            SetProgram(p);
+            changed = true;
+            continue;
+        }
         case Op::BindState:
         case Op::BindVertexAttribs:
         case Op::BindVertexStreams:
-        case Op::BindUniformBuffers:
         case Op::BindTextures:
         case Op::BindSeparateTextures:
         case Op::BindSeparateSamplers:
@@ -2648,6 +2697,24 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             Handle(header);
             changed = true;
             continue;
+        case Op::SetTexturePool:
+        case Op::SetSamplerPool:
+        case Op::BindUniformBuffers:
+        case Op::UpdateUniformBuffer:
+        case Op::WaitSync:
+        case Op::WaitEvent:
+        case Op::SignalEvent:
+        case Op::ClearBuffer:
+        case Op::CopyBufferToBuffer:
+        case Op::CopyTextureToBuffer:
+        case Op::ReportValue:
+        case Op::ReportCounter:
+        case Op::DrawTexture:
+        case Op::SetViewportSwizzles:
+        case Op::BindTransformFeedbackBuffer:
+        case Op::TransformFeedbackState:
+        case Op::DrawTransformFeedback:
+        case Op::EvaluateDlss:
         case Op::SetViewports:
         case Op::SetScissors:
         case Op::SetDepthRanges:
@@ -2661,6 +2728,11 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         case Op::ClearColor:
         case Op::ClearDepthStencil:
         case Op::Barrier:
+        case Op::ClearTexture:
+        case Op::CopyBufferToTexture:
+        case Op::CopyTextureToTexture:
+        case Op::ResetCounter:
+        case Op::FenceSync:
         case Op::SetRenderCondition:
             continue;
         case Op::Draw:
@@ -2685,16 +2757,30 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
             if (bytes < sizeof(VC::DispatchPayload)) {
                 return;
             }
+            if (first_bind && !(fresh_stages & COMPUTE_BIT)) {
+                continue;
+            }
+            fresh_stages &= ~COMPUTE_BIT;
             PrefetchBoundCompute(skip_compute_hash);
+            if (!resources.Cache().CanPrefetch()) {
+                return;
+            }
             ++draws;
             continue;
         default:
             return;
         }
+        if (!targets_known || (first_bind && !(fresh_stages & ~COMPUTE_BIT))) {
+            continue;
+        }
+        fresh_stages &= COMPUTE_BIT;
         ++draws;
         if ((changed || mode != previous_mode) && mode != 14) {
             bool unused = false;
             (void)ResolvePipeline(mode, 0, unused, &lookahead);
+            if (!resources.Cache().CanPrefetch()) {
+                return;
+            }
             changed = false;
             previous_mode = mode;
         }
@@ -2820,9 +2906,12 @@ BufferRef DrawContext::AllocArena(u64 size, u64 alignment, u8** pointer) {
 BufferRef DrawContext::TryCopyMirrorRangeToArena(Pool& pool, u64 pool_offset, u64 address, u64 size,
                                                 u64 alignment) {
     constexpr u64 MAX_INPASS_MIRROR_ARENA_BYTES = 65536;
-    const u64 current_seq = host->HostFlight().seq;
     if (!pass_open || size == 0 || size > MAX_INPASS_MIRROR_ARENA_BYTES ||
-        pool.backing != Pool::Backing::Mirror || InlineUpdatePending(address, size) ||
+        pool.backing != Pool::Backing::Mirror) {
+        return {};
+    }
+    const u64 current_seq = host->HostFlight().seq;
+    if (InlineUpdatePending(address, size) ||
         HasOverlappingShadow(pool, pool_offset, pool_offset + size) ||
         impl.NeedsGpuFlushForUniform(address, address + size, current_seq) ||
         host->HostMirrorHasPendingGpuWrites(pool, pool_offset, size) ||
@@ -3037,7 +3126,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     }
     // Vertex buffers of the streams the attributes read.
     const auto try_inpass_mirror_arena = [&](BufferRef& ref, u64 address, u64 size) -> bool {
-        if (ref.pool == nullptr) {
+        if (ref.pool == nullptr || ref.pool->backing != Pool::Backing::Mirror) {
             return false;
         }
         const BufferRef copy = TryCopyMirrorRangeToArena(*ref.pool, ref.pool_offset, address, size, 16);
@@ -3050,10 +3139,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     std::array<BufferRef, MAX_VERTEX_STREAMS> vertex{};
     const u32 used_streams = active->mesh ? 0u : vertex_input.used_streams;
     u32 inpass_arena_streams = 0;
-    for (u32 s = 0; s < MAX_VERTEX_STREAMS; ++s) {
-        if (!((used_streams >> s) & 1)) {
-            continue;
-        }
+    for (u32 mask = used_streams; mask != 0; mask &= mask - 1) {
+        const u32 s = static_cast<u32>(std::countr_zero(mask));
         const VC::BufferRange& range = vertex_buffers[s];
         bool vertex_arena = false;
         if (!ResolveBuffer(range.address, range.size, false, vertex[s], ShadowPolicy::Defer)) {
@@ -3138,10 +3225,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             found = it->second.mirror ? VtxCov::Mirror : VtxCov::Staged;
             return true;
         };
-        for (u32 s = 0; s < MAX_VERTEX_STREAMS; ++s) {
-            if (!((used_streams >> s) & 1)) {
-                continue;
-            }
+        for (u32 mask = used_streams; mask != 0; mask &= mask - 1) {
+            const u32 s = static_cast<u32>(std::countr_zero(mask));
             const u64 size = vertex_buffers[s].size;
             if (vertex[s].pool == nullptr) {
                 if (impl.vtxcov_diag && ((inpass_arena_streams >> s) & 1)) {
@@ -3206,9 +3291,10 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     const VkPipeline handle = active->Handle();
     if (bound_pipeline != handle) {
         cmd.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, handle);
-        if (bound_pipeline == VK_NULL_HANDLE) {
-            // A masked clear or another untracked graphics pipeline may have replaced dynamic
-            // values with static state. Restore all of them before this draw.
+        // Untracked pipelines can replace dynamic values with static ones. A discard
+        // pipeline has no fragment state, so the next rasterizing draw must restore it.
+        const bool reset_raster = bound_pipeline == VK_NULL_HANDLE || fixed.rasterizer_discard;
+        if (reset_raster) {
             dynamic_dirty = ~0u;
         }
         if (bound_pipeline == VK_NULL_HANDLE || active->mesh) {
@@ -3217,24 +3303,25 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             // leave the dynamic one undefined): the dynamic vertex input state is unknown.
             vertex_input_set = false;
         }
-        if (bound_pipeline == VK_NULL_HANDLE || !active->dynamic_fixed) {
+        if (reset_raster || !active->dynamic_fixed) {
             // Unknown predecessor, or static cull/depth/stencil state replaced the dynamic one.
             fixed_state_set = false;
         }
         if (bound_pipeline == VK_NULL_HANDLE || !active->dynamic_patch_control_points) {
             patch_control_points_set = false;
         }
-        if (bound_pipeline == VK_NULL_HANDLE || !active->dynamic_blend) {
+        if (reset_raster || !active->dynamic_blend) {
             blend_state_set = false;
         }
-        if (bound_pipeline == VK_NULL_HANDLE || !active->dynamic_alpha_to_coverage) {
+        if (reset_raster || !active->dynamic_alpha_to_coverage) {
             alpha_to_coverage_set = false;
         }
         bound_pipeline = handle;
         vertex_dirty = true;
         bound_state.OnPipelineBind(active->layout, active->descriptors.UsesPushConstants());
     }
-    if (active->dynamic_fixed) {
+    const bool rasterize = !fixed.rasterizer_discard;
+    if (rasterize && active->dynamic_fixed) {
         const DynamicFixedState v = MakeDynamicFixedState(fixed);
         if (!fixed_state_set || fixed_state != v) {
             const bool all = !fixed_state_set;
@@ -3298,7 +3385,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             patch_control_points_set = true;
         }
     }
-    if (active->dynamic_alpha_to_coverage) {
+    if (rasterize && active->dynamic_alpha_to_coverage) {
         const bool a2c = (active->color_outputs_written & 1u) != 0 &&
                          VC::MultisampleState::AlphaToCoverage(fixed.multisample.data());
         if (!alpha_to_coverage_set || bound_alpha_to_coverage != a2c) {
@@ -3307,7 +3394,7 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             alpha_to_coverage_set = true;
         }
     }
-    if (active->dynamic_blend && active->color_attachment_count > 0) {
+    if (rasterize && active->dynamic_blend && active->color_attachment_count > 0) {
         DynamicBlendState live_blend = MakeDynamicBlendState(fixed, MakePassKey());
         if (live_blend.attachment_count > 0 && (!blend_state_set || blend_state != live_blend)) {
             const bool all =
@@ -3356,7 +3443,9 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
                                                             vertex_input.attribute_count});
         vertex_input_set = true;
     }
-    ApplyDynamicState(*active);
+    if (rasterize) {
+        ApplyDynamicState(*active);
+    }
     if (cs_mode == CostSplit::Mode::NoRaster) [[unlikely]] {
         // Empty scissors: the vertex work and setup run, no fragment does.
         std::array<VkRect2D, MAX_VIEWPORTS> empty{};
@@ -3370,10 +3459,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     // Vertex buffers: contiguous runs of used streams the pass does not have bound already.
     const bool elide = !Debug::Get().no_state_elide;
     u32 stale_streams = 0;
-    for (u32 s = 0; s < MAX_VERTEX_STREAMS; ++s) {
-        if (!((used_streams >> s) & 1)) {
-            continue;
-        }
+    for (u32 mask = used_streams; mask != 0; mask &= mask - 1) {
+        const u32 s = static_cast<u32>(std::countr_zero(mask));
         if (cs_mode == CostSplit::Mode::NoBind && cs_draw_index > 0 &&
             ((cs_bound_streams >> s) & 1) != 0) [[unlikely]] {
             // The pass's first class draw bound this stream: kept.
@@ -3383,21 +3470,18 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             stale_streams |= 1u << s;
         }
     }
-    for (u32 s = 0; s < MAX_VERTEX_STREAMS;) {
-        if (!((stale_streams >> s) & 1)) {
-            ++s;
-            continue;
-        }
+    for (u32 mask = stale_streams; mask != 0;) {
+        const u32 s = static_cast<u32>(std::countr_zero(mask));
         u32 end = s;
         std::array<VkBuffer, MAX_VERTEX_STREAMS> buffers;
         std::array<VkDeviceSize, MAX_VERTEX_STREAMS> offsets;
-        while (end < MAX_VERTEX_STREAMS && ((stale_streams >> end) & 1)) {
+        while (end < MAX_VERTEX_STREAMS && ((mask >> end) & 1)) {
+            mask &= mask - 1;
             buffers[end - s] = vertex[end].buffer;
             offsets[end - s] = vertex[end].offset;
             ++end;
         }
         cmd.BindVertexBuffers(s, end - s, buffers.data(), offsets.data());
-        s = end;
     }
     vertex_dirty = false;
     if (cs_mode == CostSplit::Mode::NoBind) [[unlikely]] {

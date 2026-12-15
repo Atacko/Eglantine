@@ -56,6 +56,17 @@ The legacy and Switch 2 Opus services share a decoder worker. Their requests
 are processed one at a time, and invalid decoder setup is reported as an
 audio error.
 
+## Playback during short stalls
+
+Switch 2 sound mixer playback collects up to four 5 ms chunks before starting.
+This adds 15 ms after the first chunk at the regular audio schedule and gives
+playback some room to absorb brief delays in game audio production.
+
+If the output runs out of game audio, Cubeb and SDL3 use recent samples to cover
+the gap and fade to silence over 30 ms. Playback blends back into fresh audio as
+soon as it arrives. This can soften brief crackles during frame stalls. Longer
+stalls become silent until the game supplies more audio.
+
 ## Troubleshooting
 
 - If there is no sound, check that **Mute audio** is off, emulator volume is above

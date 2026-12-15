@@ -106,7 +106,7 @@ Do note that building the GUI version with Qt versions higher than 6.7.3 will ca
 
 :::note[Release assets]
 
-CI publishes Linux assets for `linux-x86_64` and `linux-aarch64` (`eglantine-<commit>-<platform>.AppImage` and `.tar.gz`), Windows `windows-x86_64` ZIP assets, and macOS `macos-arm64` ZIP and DMG assets. Release packaging removes the commit identifier from the published filename.
+CI publishes Linux assets for `linux-x86_64` and `linux-aarch64` (`eglantine_<tag>_<platform>.AppImage` and `.tar.gz`), Windows `windows-x86_64` ZIP assets, and macOS `macos-arm64` ZIP and DMG assets. Release packaging replaces the commit identifier with the release tag, so a file names the release it came from, such as `eglantine_v1.0.1_windows-x86_64.zip`.
 
 :::
 

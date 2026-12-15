@@ -1,9 +1,10 @@
 # Icons
 
 The Qt frontend draws its small interface glyphs from one bundled set:
-[Lucide](https://lucide.dev) 1.84.0 in `dist/icons/ui`. Every file is a 24x24
-SVG with a black stroke and is tinted at render time from the current palette,
-so there are no light, dark or midnight copies of a glyph.
+[Lucide](https://lucide.dev) 1.84.0 in `dist/icons/ui`. Each 24x24 SVG source
+is paired with a 512x512 PNG rendered from it with a black stroke. The bundled
+PNGs are tinted at render time from the current palette, so there are no light,
+dark or midnight copies of a glyph.
 
 ## Using an icon
 
@@ -22,7 +23,7 @@ pin the colour, as the home panels do for their buttons. `Pixmap()` renders
 directly at a logical pixel size and applies the device pixel ratio, so it stays
 sharp on HiDPI displays.
 
-Names are the file names in `dist/icons/ui` without the `.svg` suffix. The
+Names are the file names in `dist/icons/ui` without the `.png` suffix. The
 mapping from a semantic name to its Lucide source is in
 `dist/icons/ui/README.md`.
 
@@ -30,17 +31,20 @@ mapping from a semantic name to its Lucide source is in
 
 1. Copy the matching Lucide SVG into `dist/icons/ui`.
 2. Replace `currentColor` with `#000000` and keep the 24x24 `viewBox`.
-3. Add it to `dist/icons/ui/ui.qrc`.
-4. Use the file name in `QtCommon::Icons::Get()`.
+3. Render it to a 512x512 PNG:
+   `magick -background none -density 2048 icon.svg -resize 512x512 -strip icon.png`
+4. Add the `.png` to `dist/icons/ui/ui.qrc`.
+5. Use the file name in `QtCommon::Icons::Get()`.
 
 Do not add theme-specific copies. The palette tint is what follows the theme.
 
 ## Style sheet glyphs
 
-Qt style sheets cannot tint an SVG, so the six images used by
+Qt style sheets cannot tint an image, so the six 64x64 PNGs used by
 `dist/qt_themes/breeze/widgets.qss` keep their ink colour baked in under
-`dist/icons/ui/control`. `widgets.qss` substitutes `@check-ink@` with `dark` or
-`light` before the sheet is applied, as before.
+`dist/icons/ui/control`. Their SVG sources sit beside them. `widgets.qss`
+substitutes `@check-ink@` with `dark` or `light` before the sheet is applied, as
+before.
 
 ## What stays separate
 
@@ -60,4 +64,6 @@ pipelines:
 `QIcon::fromTheme` only resolves real desktop icon themes on Linux; Windows and
 macOS have no equivalent lookup for Qt. Bundling the set makes the same glyphs
 appear on every platform, and the palette tint replaces the old light/dark
-directory pairs.
+directory pairs. Reading PNGs relies on the image format built into QtGui, which
+also works with the static Qt shipped in Windows tester builds; that Qt does not
+include the SVG image plugin.

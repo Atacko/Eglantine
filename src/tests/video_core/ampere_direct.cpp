@@ -229,6 +229,52 @@ std::array<u32, 2> Rel50(s64 byte_offset) {
 
 } // namespace
 
+TEST_CASE("Signed predicate normalization only folds proven masks", "[ampere][ampere_direct][video_core][predicate-mask]") {
+    namespace IR = Shader::IR;
+    TestEnv env;
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block block{pool};
+    IR::Program program;
+    program.blocks.push_back(&block);
+    program.post_order_blocks.push_back(&block);
+    IR::IREmitter ir{block};
+    const IR::U32 input = ir.BitCast<IR::U32>(ir.GetAttribute(IR::Attribute::PositionX));
+    const auto zero = ir.Imm32(0U);
+    const auto one = ir.Imm32(1U);
+    const auto pred = ir.IEqual(input, zero);
+    const IR::U32 bit{ir.Select(pred, zero, one)};
+    const IR::U32 merged{ir.Select(ir.IEqual(input, one), ir.INeg(bit), ir.ISub(one, bit))};
+    const IR::U32 neg{ir.INeg(merged)};
+    const IR::U32 abs_mask{ir.IAbs(merged)};
+    const IR::U32 abs_bit{ir.IAbs(bit)};
+    const auto max_mask = ir.IMax(neg, merged, true);
+    const IR::U32 all_bits{ir.Select(pred, ir.Imm32(0xffffffffU), zero)};
+    const IR::U32 abs_all_bits{ir.IAbs(all_bits)};
+    const IR::U32 abs_sum{ir.IAbs(ir.IAdd(all_bits, one))};
+    const IR::U32 overflow{ir.IAbs(ir.IAdd(bit, one))};
+    const IR::U32 arbitrary{ir.IAbs(input)};
+    const IR::U32 outside{ir.IAbs(ir.ISub(one, ir.INeg(bit)))};
+    const IR::U32 negative{ir.IAbs(ir.ISub(ir.Imm32(0xffffffffU), bit))};
+
+    Shader::Optimization::ConstantPropagationPass(env, program);
+    for (const auto& result : {abs_mask, max_mask}) {
+        const auto* folded = result.TryInstRecursive();
+        REQUIRE(folded != nullptr);
+        REQUIRE(folded->GetOpcode() == IR::Opcode::BitwiseAnd32);
+        CHECK(folded->Arg(0).Resolve() == merged.Resolve());
+        CHECK(folded->Arg(1).U32() == 1);
+    }
+    CHECK(abs_bit.Resolve() == bit.Resolve());
+    REQUIRE(abs_all_bits.InstRecursive()->GetOpcode() == IR::Opcode::SelectU32);
+    CHECK(abs_all_bits.InstRecursive()->Arg(1).U32() == 1);
+    CHECK(abs_all_bits.InstRecursive()->Arg(2).U32() == 0);
+    CHECK(abs_sum.InstRecursive()->GetOpcode() == IR::Opcode::IAdd32);
+    for (const auto& result : {arbitrary, outside, negative, overflow}) {
+        REQUIRE(result.TryInstRecursive() != nullptr);
+        CHECK(result.InstRecursive()->GetOpcode() == IR::Opcode::IAbs32);
+    }
+}
+
 TEST_CASE("Direct Ampere IMAD eliminates XMAD bit-extraction bloat", "[ampere_direct][video_core]") {
     // Load R4 and R5 from c[0][0x20/0x24], compute IMAD R4, R4, R5, R6 (here via LDC + IMAD + STG),
     // or pure ALU sequence: IMAD R4, R4, R5, R6 -> STG [R2], R4.
@@ -640,6 +686,78 @@ TEST_CASE("Direct Ampere BRX/BRXU handles interleaved non-clobbering ops and R0/
     }
 }
 
+TEST_CASE("Direct Ampere BRX finds a jump table loaded before an if/else",
+          "[ampere_direct][video_core]") {
+    const auto skip_rel = Rel50(16);
+    const auto brx_rel = Rel50(-9 * 16);
+    const auto self_rel = Rel50(-16);
+    const std::array<Instruction, 14> code{{
+        NOP,                                                                // 0
+        {{0x04047817U, 1U, 0x03800000U, Sched}},                            // 1: IMNMX R4, R4, 1, PT
+        {{0x04047819U, 2U, 0x000006ffU, Sched}},                            // 2: SHF.L.U32 R4, R4, 2
+        {{0x04007b82U, (1U << 22), 0x00000800U, Sched}},                    // 3: LDC R0, c[1][R4]
+        {{0x0500720cU, 255U, (5U << 12) | (7U << 17) | (7U << 20) | (7U << 23), Sched}}, // 4: ISETP
+        {{0x00000947U, skip_rel[0], 0x03800000U | skip_rel[1], Sched}},     // 5: @P0 BRA 7
+        {{0x00067802U, 1U, 0xf00U, Sched}},                                 // 6: MOV R6, 1
+        {{0x00007941U, 0U, 0x03800000U, Sched}},                            // 7: BSYNC B0
+        {{0x00007949U, brx_rel[0], 0x03800000U | brx_rel[1], Sched}},       // 8: BRX R0, 0x0
+        {{0x00057802U, 11U, 0xf00U, Sched}},                                // 9
+        EXIT,                                                               // 10
+        {{0x00057802U, 22U, 0xf00U, Sched}},                                // 11
+        EXIT,                                                               // 12
+        {{0x00007947U, self_rel[0], 0x03800000U | self_rel[1], Sched}},     // 13
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code, {9U * 16U, 11U * 16U});
+    CHECK(CountSyntaxNodes(program, Shader::IR::AbstractSyntaxNode::Type::If) >= 2);
+
+    // Any other way past the load leaves the target unknown. Each prefix replaces the NOP and
+    // enters at 6; the rest only uses relative addresses.
+    const auto check_rejected = [&](std::vector<Instruction> bypassed) {
+        bypassed.insert(bypassed.end(), code.begin() + 1, code.end());
+        IrPools bypass_pools;
+        CHECK_THROWS_AS(TranslateDirect(bypass_pools, bypassed, {9U * 16U, 11U * 16U}),
+                        Shader::NotImplementedException);
+    };
+    SECTION("a branch skips the load") {
+        const auto rel = Rel50(5 * 16);
+        check_rejected({{{0x00001947U, rel[0], 0x03800000U | rel[1], Sched}}}); // @P1 BRA
+    }
+    SECTION("a call skips the load") {
+        const auto rel = Rel50(6 * 16);
+        check_rejected({
+            {{0x00077802U, 2U * 16U, 0xf00U, Sched}},              // MOV R7, 0x20
+            {{0x00007944U, rel[0], 0x03c00000U | rel[1], Sched}}, // CALL
+            EXIT,
+        });
+    }
+    SECTION("another jump table skips the load") {
+        const auto rel = Rel50(-4 * 16);
+        check_rejected({
+            code[1],
+            code[2],
+            {{0x04077b82U, (1U << 22), 0x00000800U, Sched}},      // LDC R7, c[1][R4]
+            {{0x07001949U, rel[0], 0x03800000U | rel[1], Sched}}, // @P1 BRX R7
+        });
+    }
+}
+
+TEST_CASE("Direct Ampere SULD keeps strong memory order", "[ampere_direct][video_core]") {
+    // SULD.P.2D from Xenoblade Chronicles 3's cloud shader (strong, system scope), then weak.
+    for (const auto& [word, barriers] : {std::pair{0x001f4100U, 2U}, std::pair{0x001e8100U, 0U}}) {
+        CAPTURE(word);
+        const std::array<Instruction, 3> code{{
+            {{0x080a7b97U, 0x60804800U, word, Sched}},
+            {{0x02007386U, 10U, 0x0010a900U, Sched}}, // STG [R2], R10
+            EXIT,
+        }};
+        IrPools pools;
+        const auto program = TranslateDirect(pools, code);
+        CHECK(CountOpcode(program, Shader::IR::Opcode::ImageRead) == 1U);
+        CHECK(CountOpcode(program, Shader::IR::Opcode::DeviceMemoryBarrier) == barriers);
+    }
+}
+
 TEST_CASE("Direct Ampere if-converts predicated Tier 1 integer and logic ALU",
           "[ampere_direct][video_core]") {
     const std::array<Instruction, 6> code{{
@@ -659,6 +777,116 @@ TEST_CASE("Direct Ampere if-converts predicated Tier 1 integer and logic ALU",
     const auto direct = TranslateDirect(direct_pools, code);
     CHECK(CountSyntaxNodes(direct, Shader::IR::AbstractSyntaxNode::Type::If) == 0);
     CHECK(CountSyntaxNodes(direct, Shader::IR::AbstractSyntaxNode::Type::Loop) == 0);
+}
+
+TEST_CASE("Direct Ampere translates BMSK in clamp mode", "[ampere_direct][video_core]") {
+    const std::array<Instruction, 3> code{{
+        // BMSK R16, R18, R25 (start, width; Elden Ring's boot compute behind the grace lights)
+        {{0x1210721bU, 0x19U, 0U, Sched}},
+        // STG.E [R6+0x8], R16
+        {{0x06007386U, (8U << 8) | 16U, 0x0010a900U, Sched}},
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    // The width and start clamps, and the two shifts.
+    CHECK(CountOpcode(program, Shader::IR::Opcode::SelectU32) == 2);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::ShiftLeftLogical32) == 2);
+
+    // Modes other than clamp stay rejected.
+    const std::array<Instruction, 2> other_mode{{{{0x1210721bU, 0x19U, 0x800U, Sched}}, EXIT}};
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(other_mode)));
+}
+
+TEST_CASE("Direct Ampere translates SGXT with a register bit count", "[ampere_direct][video_core]") {
+    const std::array<Instruction, 4> code{{
+        // SGXT.U32 R16, R21, R16 (Tears of the Kingdom's cave vertex programs)
+        {{0x1510721aU, 0x10U, 0U, Sched}},
+        // SGXT R17, R21, R16
+        {{0x1511721aU, 0x10U, 0x200U, Sched}},
+        // STG.E.64 [R6+0x8], R16
+        {{0x06007386U, (8U << 8) | 16U, 0x0010ab00U, Sched}},
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    // The bit count is clamped to 32.
+    CHECK(CountOpcode(program, Shader::IR::Opcode::UMin32) == 2);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::BitFieldUExtract) == 1);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::BitFieldSExtract) == 1);
+
+    const std::array<Instruction, 2> wrap_mode{{{{0x1510721aU, 0x10U, 0x800U, Sched}}, EXIT}};
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(wrap_mode)));
+}
+
+TEST_CASE("Direct Ampere reads unpacked TEX operands after the coordinates",
+          "[ampere_direct][video_core]") {
+    const auto mov = [](u32 rd, f32 value) -> Instruction {
+        return {{0x00007802U | (rd << 16), std::bit_cast<u32>(value), 0x00000f00U, Sched}};
+    };
+    // TEX.LL.DC ARRAY_2D R31, (R28 layer, R29, R30), (R32 LOD, R33 reference)
+    // Tears of the Kingdom's sun shadow sample. R31 must not be read.
+    const std::array<Instruction, 9> code{{
+        {{0x001c7802U, 1U, 0x00000f00U, Sched}},
+        mov(29U, 0.125f),
+        mov(30U, 0.25f),
+        mov(31U, 8.0f),
+        mov(32U, 2.0f),
+        mov(33U, 0.75f),
+        {{0x1c1f7b60U, 0xa0801220U, 0x059e41ffU, Sched}},
+        {{0x06007386U, (8U << 8) | 31U, 0x0010a900U, Sched}}, // STG.E [R6+0x8], R31
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    u32 samples = 0;
+    for (const Shader::IR::Block* const block : program.blocks) {
+        for (const Shader::IR::Inst& inst : block->Instructions()) {
+            const auto opcode = inst.GetOpcode();
+            if (opcode != Shader::IR::Opcode::ImageSampleDrefExplicitLod &&
+                opcode != Shader::IR::Opcode::BoundImageSampleDrefExplicitLod &&
+                opcode != Shader::IR::Opcode::BindlessImageSampleDrefExplicitLod) {
+                continue;
+            }
+            ++samples;
+            REQUIRE(inst.Arg(2).Resolve().IsImmediate());
+            REQUIRE(inst.Arg(3).Resolve().IsImmediate());
+            CHECK(inst.Arg(2).Resolve().F32() == 0.75f);
+            CHECK(inst.Arg(3).Resolve().F32() == 2.0f);
+        }
+    }
+    CHECK(samples == 1);
+}
+
+TEST_CASE("Direct Ampere translates double arithmetic", "[ampere_direct][video_core]") {
+    // Forms used by Tears of the Kingdom's flame vertex programs.
+    const std::array<Instruction, 8> code{{
+        {{0x002c7310U, 0x00000002U, 0x00201800U, Sched}}, // F2F.F64.F32 R44, R2
+        {{0x2c2c7a28U, 0x00400000U, 0x00000000U, Sched}}, // DMUL R44, R44, c[0x1][0x0]
+        {{0x2a267a2bU, 0x00400200U, 0x0000002cU, Sched}}, // DFMA R38, R42, c[0x1][0x8], R44
+        {{0x2a2e762bU, 0x00400200U, 0x0000002eU, Sched}}, // DFMA R46, R42, R46, c[0x1][0x8]
+        {{0x262e7229U, 0x00000000U, 0x0000002eU, Sched}}, // DADD R46, R38, R46
+        {{0x00177310U, 0x0000002eU, 0x00301000U, Sched}}, // F2F.F32.F64 R23, R46
+        {{0x06007386U, (8U << 8) | 23U, 0x0010a900U, Sched}}, // STG.E [R6+0x8], R23
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::FPMul64) == 1);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::FPFma64) == 2);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::FPAdd64) == 1);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::ConvertF64F32) == 1);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::ConvertF32F64) == 1);
+
+    const auto rejects = [](Instruction insn) {
+        const std::array<Instruction, 2> other{insn, EXIT};
+        return !AnalyzeProgram(other);
+    };
+    CHECK(rejects({{0x002d7310U, 0x00000002U, 0x00201800U, Sched}})); // odd destination pair
+    CHECK(rejects({{0x00177310U, 0x0000001dU, 0x00301000U, Sched}})); // odd source pair
+    CHECK(rejects({{0x2d2c7a28U, 0x00400000U, 0x00000000U, Sched}})); // odd register pair
+    CHECK(rejects({{0x2c2c7a28U, 0x00400100U, 0x00000000U, Sched}})); // unaligned constant
+    CHECK(rejects({{0x2c2c7a28U, 0x00400000U, 0x00004000U, Sched}})); // other rounding
 }
 
 TEST_CASE("Direct Ampere translates Batch B1 FP16, conversions, IPA.SC, and FSWZADD",
@@ -888,6 +1116,73 @@ TEST_CASE("Direct Ampere translates Batch B2 ALD/AST, OUT, and ISBERD/ISBEWR",
                                        &mesh_analysis.branch_targets, MakeHostInfo());
     CHECK(CountOpcode(mesh, Shader::IR::Opcode::IsbeReadOutput) == 1);
     CHECK(CountOpcode(mesh, Shader::IR::Opcode::IsbeWriteAttribute) == 1);
+}
+
+TEST_CASE("Direct Ampere translates surface stores and atomics with a register handle",
+          "[ampere_direct][video_core]") {
+    // Persona 3 Reload loads its surface descriptors from memory. The surface words are the game's.
+    const auto mov_cbuf = [](u32 rd, u32 byte_off) -> Instruction {
+        return {{0xff007a02U | (rd << 16), (2U << 22) | (byte_off << 6), 0x00000f00U, Sched}};
+    };
+    const std::array<Instruction, 13> code{{
+        {{0x00007919U, 0U, 0x25U << 8, Sched}}, // S2R R0, SR_CTAID_X
+        {{0x00017802U, 0U, 0x00000f00U, Sched}},
+        {{0x00027802U, 1U, 0x00000f00U, Sched}},
+        mov_cbuf(8U, 0x10U),
+        mov_cbuf(14U, 0x14U),
+        mov_cbuf(10U, 0x18U),
+        mov_cbuf(15U, 0x1cU),
+        {{0x02027394U, 0x20000001U, 0x001ee008U, Sched}}, // SUATOM.BUFFER.ADD R2, [R2], R1, R8
+        {{0x08107394U, 0x2000000fU, 0x041ee00eU, Sched}}, // SUATOM.BUFFER.EXCH R16, [R8], R15, R14
+        {{0x0400799cU, 0x6000000cU, 0x00100f0aU, Sched}}, // SUST.P.2D [R4], R12, R10
+        {{0x1000799cU, 0xa0000000U, 0x00100f0fU, Sched}}, // SUST.P.3D [R16], R0, R15
+        {{0x0200799cU, 0x20000004U, 0x00100f0aU, Sched}}, // SUST.P.BUFFER [R2], R4, R10
+        EXIT,
+    }};
+    const auto analysis = AnalyzeProgram(code, {});
+    INFO(analysis.error);
+    REQUIRE(static_cast<bool>(analysis));
+    IrPools pools;
+    const auto prog = TranslateDirect(pools, code);
+    CHECK(CountOpcode(prog, Shader::IR::Opcode::ImageAtomicIAdd32) == 1U);
+    CHECK(CountOpcode(prog, Shader::IR::Opcode::ImageAtomicExchange32) == 1U);
+    CHECK(CountOpcode(prog, Shader::IR::Opcode::ImageWrite) == 3U);
+    // Each operation uses the handle in the register it encodes.
+    const auto uses_handle = [&prog](Shader::IR::Opcode opcode, Shader::TextureType type,
+                                     u32 cbuf_offset) {
+        const auto from_cbuf = [cbuf_offset](const auto& descriptors, u32 index) {
+            return index < descriptors.size() && descriptors[index].cbuf_index == 2U &&
+                   descriptors[index].cbuf_offset == cbuf_offset;
+        };
+        for (const Shader::IR::Block* block : prog.blocks) {
+            for (const Shader::IR::Inst& inst : block->Instructions()) {
+                if (inst.GetOpcode() != opcode) {
+                    continue;
+                }
+                const auto info = inst.Flags<Shader::IR::TextureInstInfo>();
+                const u32 index = info.descriptor_index;
+                if (info.type == type && (type == Shader::TextureType::Buffer
+                                              ? from_cbuf(prog.info.image_buffer_descriptors, index)
+                                              : from_cbuf(prog.info.image_descriptors, index))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    using Shader::TextureType;
+    CHECK(uses_handle(Shader::IR::Opcode::ImageAtomicIAdd32, TextureType::Buffer, 0x10U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageAtomicExchange32, TextureType::Buffer, 0x14U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Color2D, 0x18U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Color3D, 0x1cU));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Buffer, 0x18U));
+    const auto rejects = [](Instruction insn) {
+        const std::array<Instruction, 2> program{insn, EXIT};
+        return !AnalyzeProgram(program, {});
+    };
+    CHECK(rejects({{0x0400799cU, 0x6000000cU, 0x00100fffU, Sched}})); // no handle register
+    CHECK(rejects({{0x0400799cU, 0x6000000cU, 0x0010000aU, Sched}})); // no channels
+    CHECK(rejects({{0x02027394U, 0x20000001U, 0x009ee008U, Sched}})); // SUATOM.MIN
 }
 
 TEST_CASE("Direct Ampere translates Batch B3 textures, gathers, fetches, queries, and surfaces",

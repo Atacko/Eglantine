@@ -367,6 +367,11 @@ GraphicsPipeline::GraphicsPipeline(
       library_part_workers{library_part_workers_}, build_workers{worker_thread},
       fill_library_parts{fill_library_parts_},
       mesh_emulation{std::move(mesh_emulation_)} {
+    for (size_t i = 0; i < key.state.color_formats.size(); ++i) {
+        if (key.state.color_formats[i] != static_cast<u8>(Tegra::RenderTargetFormat::NONE)) {
+            color_slots |= 1U << i;
+        }
+    }
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         modules[stage] = shader_set ? *shader_set->modules[stage] : *spv_modules[stage];
     }
@@ -1164,6 +1169,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     return ConfigureDraw(rescaling, render_area, is_indexed);
 }
 
+const Framebuffer* GraphicsPipeline::DrawFramebuffer() const {
+    return texture_cache.GetFramebuffer(color_slots);
+}
+
 /// Writes the descriptors the stages queued and the push constants, then records the draw's state
 /// and bindings. Returns false, and the draw is skipped, when the queued descriptor count does not
 /// match the pipeline or no descriptor memory can be reserved.
@@ -1210,6 +1219,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         }
     }
 
+    const Framebuffer* const framebuffer = DrawFramebuffer();
     // The set the emulation's dispatch commits and its draw binds. Per draw: the dispatches of
     // a render pass's emulated draws can all run before the pass (RecordBeforeRenderPass).
     std::shared_ptr<VkDescriptorSet> mesh_set_slot;
@@ -1219,8 +1229,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         // triangles the draw then reads; both use the descriptor set committed here. When the
         // draw's render pass is already active, the dispatch runs before that pass instead of
         // ending it (unless the pass wrote storage the dispatch could read).
-        const bool before_pass{
-            scheduler.CanRecordBeforeRenderPass(texture_cache.GetFramebuffer()->Handle())};
+        const bool before_pass{scheduler.CanRecordBeforeRenderPass(framebuffer->Handle())};
         if (!before_pass) {
             scheduler.RequestOutsideRenderPassOperationContext();
         }
@@ -1502,7 +1511,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             });
         }
     }
-    scheduler.RequestRenderpass(texture_cache.GetFramebuffer());
+    scheduler.RequestRenderpass(framebuffer);
     if (writes_storage) {
         scheduler.NoteRenderPassStores();
     }

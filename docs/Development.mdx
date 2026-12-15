@@ -41,6 +41,11 @@ To run a Catch2 test by tag directly:
 ./build/bin/tests "[ampere]"
 ```
 
+The test executable uses a private, per-process temporary shader-cache directory and removes it
+on normal exit. It ignores an inherited `EDEN_NX2_NVN_CACHE_DIR`. Tests that explicitly supply
+their own cache directory continue to use that directory. A process killed before cleanup can
+leave its private temporary directory behind.
+
 :::note
 Choose tests that exercise the changed code, and manually verify behavior that automated tests do not cover. CI builds binaries for supported platforms; it does not replace testing the affected behavior.
 :::

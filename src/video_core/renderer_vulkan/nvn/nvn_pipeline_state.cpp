@@ -639,7 +639,7 @@ DynamicFixedState MakeDynamicFixedState(const GraphicsFixedState& state) {
     const u32 probe = Debug::Get().depth_probe;
     const bool probing = probe != 0 && DS::DepthTestEnable(ds) != 0 && DS::DepthFunc(ds) == 3;
     out.depth_test_enable = DS::DepthTestEnable(ds) != 0 && !Debug::Get().no_depth;
-    out.depth_write_enable = probing || DS::DepthWriteEnable(ds) != 0;
+    out.depth_write_enable = out.depth_test_enable && (probing || DS::DepthWriteEnable(ds) != 0);
     out.depth_compare_op =
         probing ? (probe == 1   ? VK_COMPARE_OP_LESS_OR_EQUAL
                    : probe == 2 ? VK_COMPARE_OP_GREATER_OR_EQUAL
@@ -1513,6 +1513,7 @@ TranslationSwitches CurrentTranslationSwitches() {
     if (scaling.active) {
         switches.resolution_up_scale = scaling.up_scale;
         switches.resolution_down_shift = scaling.down_shift;
+        switches.resolution_down_divisor = scaling.down_divisor;
         switches.resolution_up_factor_bits = std::bit_cast<u32>(scaling.up_factor);
         switches.resolution_down_factor_bits = std::bit_cast<u32>(scaling.down_factor);
     }
@@ -1586,6 +1587,9 @@ u64 HashTranslationSwitches(const TranslationSwitches& switches) {
         key += fmt::format(" scale={}/{}/{:08x}/{:08x}", switches.resolution_up_scale,
                            switches.resolution_down_shift, switches.resolution_up_factor_bits,
                            switches.resolution_down_factor_bits);
+        if (switches.resolution_down_divisor != 1) {
+            key += fmt::format(" divisor={}", switches.resolution_down_divisor);
+        }
     }
     // Only in the text for the titles whose tensor programs are lowered: other keys stay valid.
     if (switches.tensor_lowering != 0) {

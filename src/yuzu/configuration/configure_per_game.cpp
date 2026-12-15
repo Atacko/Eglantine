@@ -19,6 +19,7 @@
 #include <QAbstractButton>
 #include <QCheckBox>
 #include <QPushButton>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QString>
 #include <QTimer>
@@ -105,9 +106,18 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     }
 
     LoadConfiguration();
+
+    if (UISettings::values.game_properties_size.isValid()) {
+        resize(UISettings::values.game_properties_size);
+    }
+    if (const QScreen* current_screen = parent ? parent->screen() : screen()) {
+        const int available_height = std::max(1, current_screen->availableGeometry().height() - 64);
+        resize(width(), std::min(height(), available_height));
+    }
 }
 
 ConfigurePerGame::~ConfigurePerGame() {
+    UISettings::values.game_properties_size = size();
     // Deleting the tab pages makes the tab widget switch tabs; don't run the handler on a
     // half-destroyed dialog.
     ui->tabWidget->blockSignals(true);

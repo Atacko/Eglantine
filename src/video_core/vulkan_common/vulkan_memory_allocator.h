@@ -237,6 +237,10 @@ namespace Vulkan {
         mutable std::atomic<u32> pressure_events{0};
         AllocationSpills* spills{};
         bool device_strict{};
+        // Pools in the main allocator belong to Device. Replay uses its own thread-safe
+        // allocator, so its images must use pools with the same, shorter lifetime.
+        mutable std::array<VmaPool, VK_MAX_MEMORY_TYPES> transient_image_pools{};
+        mutable std::mutex image_pool_mutex;
         mutable std::mutex buffer_type_mutex;
         /// Memory type of device-local buffers by usage and flags (CreateBufferInSeparatePool).
         mutable std::unordered_map<u64, u32> buffer_memory_types;

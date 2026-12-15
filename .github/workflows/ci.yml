@@ -123,9 +123,12 @@ jobs:
         env:
           TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           DAILY_BRANCH: ${{ vars.DAILY_BRANCH || 'nx2-experimental' }}
+          INPUT_KIND: ${{ inputs.kind }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+          # A daily is dispatched on the default branch (so its cache is readable by every ref)
+          # but always builds the daily branch's tip.
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "${INPUT_KIND:-}" = daily ]; then
             git fetch --no-tags origin "$DAILY_BRANCH:refs/remotes/origin/$DAILY_BRANCH"
             sha=$(git rev-parse "refs/remotes/origin/$DAILY_BRANCH")
           else
@@ -147,6 +150,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_KIND: ${{ inputs.kind }}
           INPUT_PUBLISH: ${{ inputs.publish }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           BUILD_SHA: ${{ steps.target.outputs.sha }}

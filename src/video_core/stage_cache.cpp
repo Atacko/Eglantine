@@ -187,6 +187,9 @@ std::vector<u8> StageCache::Signature(Shader::Environment& env, u64 unique_hash,
     writer.Put(Settings::values.renderer_debug.GetValue());
     writer.Put(Settings::values.disable_shader_loop_safety_checks.GetValue());
     writer.Put(Settings::values.fix_bloom_effects.GetValue());
+    if (resolution.down_divisor != 1) {
+        writer.Put(resolution.down_divisor);
+    }
     return std::move(writer.bytes);
 }
 

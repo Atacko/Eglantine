@@ -5,6 +5,7 @@
 #include <numbers>
 
 #include <QApplication>
+#include <QCursor>
 #include <QDir>
 #include <QFileInfo>
 #include <QGridLayout>
@@ -15,6 +16,7 @@
 #include <QLinearGradient>
 #include <QLocale>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -303,6 +305,13 @@ GameDetailsHeader::GameDetailsHeader(QWidget* parent) : QWidget{parent} {
     banner_edit->hide();
     icon_edit->hide();
 
+    setMouseTracking(true);
+    title->installEventFilter(this);
+    developer->installEventFilter(this);
+    close_button->installEventFilter(this);
+    banner_edit->installEventFilter(this);
+    icon_edit->installEventFilter(this);
+
     RefreshGlyphs();
     RefreshDeveloperPalette();
 }
@@ -343,11 +352,39 @@ void GameDetailsHeader::SetBusy(bool busy_) {
 }
 
 void GameDetailsHeader::UpdateEditButtons() {
-    // Always visible while the artwork can be changed: a control that only exists once the
-    // pointer is already over the artwork is one nobody finds.
-    const bool show = editable && !busy;
-    banner_edit->setVisible(show);
-    icon_edit->setVisible(show);
+    const QPoint pos = mapFromGlobal(QCursor::pos());
+    const bool hovered = underMouse() && rect().contains(pos);
+    const bool over_icon = hovered && IconRect().contains(pos);
+    const bool over_banner = hovered && !over_icon && pos.y() < HeroHeight(width());
+    const auto active = [](QToolButton* button) {
+        return button->isDown() || button->hasFocus() ||
+               (button->menu() && button->menu()->isVisible());
+    };
+    const bool can_edit = editable && !busy;
+    banner_edit->setVisible(can_edit && (over_banner || active(banner_edit)));
+    icon_edit->setVisible(can_edit && (over_icon || active(icon_edit)));
+}
+
+void GameDetailsHeader::enterEvent(QEnterEvent* event) {
+    UpdateEditButtons();
+    QWidget::enterEvent(event);
+}
+
+void GameDetailsHeader::leaveEvent(QEvent* event) {
+    UpdateEditButtons();
+    QWidget::leaveEvent(event);
+}
+
+void GameDetailsHeader::mouseMoveEvent(QMouseEvent* event) {
+    UpdateEditButtons();
+    QWidget::mouseMoveEvent(event);
+}
+
+bool GameDetailsHeader::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
+        UpdateEditButtons();
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 int GameDetailsHeader::HeroHeight(int width) const {
@@ -663,6 +700,9 @@ GameDetailsPanel::GameDetailsPanel(QWidget* parent) : HomeSidePanel{parent} {
         connect(menu, &QMenu::aboutToShow, this, [this, menu, hero] {
             artwork->FillMenu(menu, hero, game.program_id, game.title);
         });
+        // The pointer may have left the header while the menu was open.
+        connect(menu, &QMenu::aboutToHide, header, &GameDetailsHeader::UpdateEditButtons,
+                Qt::QueuedConnection);
     }
     header->BannerEditButton()->setMenu(banner_menu);
     header->IconEditButton()->setMenu(icon_menu);

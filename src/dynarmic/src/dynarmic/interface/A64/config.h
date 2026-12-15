@@ -306,6 +306,10 @@ struct UserConfig {
     /// AddTicks and GetTicksRemaining are never called, and no cycle counting is done.
     bool enable_cycle_counting = true;
 
+    /// Diagnostic: count compiles of code another instance or this one already compiled, and log
+    /// this instance's code cache use (x64 only; costs a lock and a map lookup per block).
+    bool compile_origin_diagnostics = false;
+
     /// Internal use only
     bool very_verbose_debugging_output = false;
 
