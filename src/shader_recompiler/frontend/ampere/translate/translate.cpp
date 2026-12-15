@@ -51,8 +51,11 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         if (index >= code.size()) {
             break;
         }
-        if (mkw_zero_depth_fallback && index == (0x2d0U / sizeof(Instruction))) {
-            // Workaround for a missing ground-height map in this exact MKW shader: set empty pair flag.
+        // The low-level renderer works around a missing ground-height map in this shader.
+        // On NVN, zero is also a valid ground and water height. Preserve the game's
+        // saturate((water - ground) * 20) in R4 instead of forcing full waves there.
+        if (mkw_zero_depth_fallback && index == (0x2d0U / sizeof(Instruction)) &&
+            !env.IsNvnHleProgram()) {
             const IR::U32 both_zero = visitor.ir.BitwiseOr(visitor.R(8U), visitor.R(9U));
             const IR::U1 is_empty = visitor.ir.IEqual(both_zero, visitor.ir.Imm32(0U));
             const IR::U32 fallback = IR::U32{
