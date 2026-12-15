@@ -1248,6 +1248,21 @@ void Context::Impl::VerifySparse(Storage& s) {
         if (id == ~0u) {
             break;
         }
+        auto& snapshot = sparse.GuestSnapshot(id);
+        if (!snapshot.has_hash) {
+            // A GPU-only page has no guest baseline. For a tracked overwrite, consult
+            // the original physical pool even if this view uses another pool object.
+            if (snapshot.generation != 0) {
+                const auto source = pools.find(snapshot.pool_serial);
+                if (source == pools.end() || !TakePoolCpuWrites(*source->second) ||
+                    snapshot.TrackedWrite(*source->second)) {
+                    sparse.MarkTileDirty(id);
+                } else {
+                    snapshot.generation = source->second->cpu_write_gen;
+                }
+            }
+            continue;
+        }
         const u64 tile_offset = s.pool_offset + sparse.Layout().TileOffset(id);
         Pool* phys = nullptr;
         u64 phys_offset = 0;
@@ -1257,13 +1272,13 @@ void Context::Impl::VerifySparse(Storage& s) {
             phys != nullptr && (phys->flags & PoolFlag::CpuNoAccess) == 0 &&
             TakePoolCpuWrites(*phys)) {
             before_gen = phys->cpu_write_gen;
-            const u32 verified_gen = sparse.TileVerifiedGen(id);
-            const bool same_pool = sparse.TileVerifiedPool(id) == phys->serial;
+            const u32 verified_gen = snapshot.generation;
+            const bool same_pool = snapshot.pool_serial == phys->serial;
             if (same_pool && verified_gen != 0 &&
                 (before_gen == verified_gen ||
                  (phys->raw_write_gen <= verified_gen &&
                   !PoolWrittenSince(*phys, phys_offset, SPARSE_TILE_BYTES, verified_gen)))) {
-                sparse.SetTileVerifiedGen(id, phys->serial, before_gen);
+                snapshot.generation = before_gen;
                 continue;
             }
             const u64 first_page = phys_offset / Pool::MIRROR_PAGE;
@@ -1274,11 +1289,12 @@ void Context::Impl::VerifySparse(Storage& s) {
         ++sparse_verify_count;
         std::fill(bytes.begin(), bytes.end(), u8{0});
         GatherVirtual(virtual_pool, tile_offset, SPARSE_TILE_BYTES, bytes.data());
-        if (Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size()) !=
-            sparse.TileHash(id)) {
+        const u64 hash = Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        if (hash != snapshot.hash) {
             sparse.MarkTileDirty(id);
         } else if (before_gen != 0 && phys != nullptr) {
-            sparse.SetTileVerifiedGen(id, phys->serial, before_gen);
+            snapshot.pool_serial = phys->serial;
+            snapshot.generation = before_gen;
         }
     }
 }
@@ -2024,6 +2040,15 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
     }
     auto plan = PlanStorageTrim(storage_cache_bytes, storage_cache_budget,
                                 memory ? memory->budget : 0, current_pressure);
+    if (!at_present && trim_budget_pending && !plan.pressure && presents < trim_next_present) {
+        // Growth can force a fresh device budget check in the same frame. Leave
+        // the next ordinary batch for the present unless the driver needs space.
+        trim_floor_bytes = storage_cache_bytes + (std::max)(storage_cache_budget / 32, u64{1});
+        return;
+    }
+    if (trim_budget_pending && !plan.pressure) {
+        plan.target = (std::min)(plan.target, plan.budget_target);
+    }
     if (presents < trim_slack_credit_resume_present) {
         // The allocator has actually failed a budgeted allocation. Release every spare
         // and retry reuse only after the allocator has had time to recover.
@@ -2037,9 +2062,11 @@ void Context::Impl::TrimStorageCache(bool at_present, u64 retire_seq) {
         trim_demote_present = (std::min)(trim_demote_present, presents + DEMOTE_INTERVAL_PRESENTS);
     }
     trim_floor_bytes = storage_cache_bytes + (std::max)(storage_cache_budget / 32, u64{1});
-    trim_next_present =
-        presents + (incomplete ? SOFT_PRESSURE_INTERVAL_PRESENTS
-                                             : PASS_INTERVAL_PRESENTS);
+    trim_budget_pending = incomplete && !plan.pressure;
+    const u64 interval = trim_budget_pending ? 1
+                         : incomplete        ? SOFT_PRESSURE_INTERVAL_PRESENTS
+                                             : PASS_INTERVAL_PRESENTS;
+    trim_next_present = presents + interval;
     if (plan.hard) {
         trim_hard_next_present = presents + HARD_PRESSURE_INTERVAL_PRESENTS;
         if (Debug::Get().storage_census && presents >= census_next_present) {
@@ -2056,12 +2083,13 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     const u64 presents = stats.presents.load(std::memory_order_relaxed);
     const u64 target = plan.target;
     const u64 budget_target = plan.budget_target;
-    // A pressure pass can run every other present. Bound driver teardown work even if
-    // a large batch of streaming textures has just gone cold.
-    const size_t max_ops = !plan.pressure ? std::numeric_limits<size_t>::max()
-                           : plan.hard   ? 192
-                                         : 48;
-    size_t pressure_ops = 0;
+    // One ordinary budget pass can release over a thousand small images. Spread
+    // those driver calls across presents and recheck residency before each batch.
+    constexpr size_t BUDGET_OPS = 128;
+    const size_t max_ops = plan.pressure ? (plan.hard ? 192 : 48)
+                           : trim_legacy ? std::numeric_limits<size_t>::max()
+                                         : BUDGET_OPS;
+    size_t operations = 0;
     const bool trim_for_budget = storage_cache_bytes > target;
     const bool trim_for_age = !trim_legacy && trim_age_presents != 0;
     const auto aged = [&](const Storage& storage) {
@@ -2093,8 +2121,27 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                presents >= s.last_used_present &&
                presents - s.last_used_present >= DEMOTE_KEEP_GPU_PRESENTS;
     };
-    for (size_t i = 0; i < resident_count; ++i) {
-        const auto it = storage_entries[i];
+    // Reuse the previous pass's age ordering. The same tests below still decide
+    // whether an image is evictable, demotable or now in use. Under device
+    // pressure always reconsider the entire working set.
+    if (plan.pressure || !trim_for_budget) {
+        trim_candidates.clear();
+    }
+    const bool resume = !trim_candidates.empty();
+    const size_t scan_count = resume ? (std::min)(trim_candidates.size(), max_ops) : resident_count;
+    for (size_t i = 0; i < scan_count; ++i) {
+        size_t slot = i;
+        if (resume) {
+            const auto candidate = std::move(trim_candidates.back());
+            trim_candidates.pop_back();
+            const auto image = candidate.storage.lock();
+            if (!image || !image->cached || image->cache_slot >= resident_count ||
+                image->last_used_seq != candidate.last_used || image->origin == StorageOrigin::Gpu) {
+                continue;
+            }
+            slot = image->cache_slot;
+        }
+        const auto it = storage_entries[slot];
         const auto& storage = it->second;
         const bool live = storage.use_count() > 1;
         if ((live && !can_demote) || storage->sparse || storage->InUseAfter(done_seq) ||
@@ -2150,6 +2197,23 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
         return a.keep_below != b.keep_below ? a.keep_below < b.keep_below
                                             : a.last_used < b.last_used;
     };
+    const auto defer = [&](std::span<const Candidate> pending) {
+        if (plan.pressure || resume || storage_cache_bytes <= target) {
+            return;
+        }
+        // Save just enough of the sorted tail to meet this target. Images
+        // reused before the next present will be skipped without a rescan.
+        u64 remaining = storage_cache_bytes - target;
+        for (const Candidate& candidate : pending) {
+            const auto& storage = candidate.entry->second;
+            trim_candidates.push_back({storage, candidate.last_used});
+            if (storage->vram_bytes >= remaining) {
+                break;
+            }
+            remaining -= storage->vram_bytes;
+        }
+        std::reverse(trim_candidates.begin(), trim_candidates.end());
+    };
     enum class Reason { Budget, Superseded, Aged };
     const auto evict = [&](Candidate& candidate, Reason reason) {
         // The age pass revisits the same lists after pressure eviction.
@@ -2180,7 +2244,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             RecycleImage(storage, plan.recycle_budget);
         }
         storage_cache.erase(it);
-        ++pressure_ops;
+        ++operations;
     };
     size_t tests = 0;
     // Whether a later GPU write replaced every byte of a GPU-written storage (null: the pass is
@@ -2211,7 +2275,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     std::sort(gpu_written.begin(), gpu_written.end(), by_age);
     for (Candidate& candidate : gpu_written) {
         if (storage_cache_bytes <= target || tests >= MAX_SUPERSEDED_TESTS ||
-            pressure_ops >= max_ops) {
+            operations >= max_ops) {
             break;
         }
         const auto it = candidate.entry;
@@ -2221,11 +2285,12 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     }
     // Then the storages that hold guest bytes (the next use uploads them again).
     std::sort(from_guest.begin(), from_guest.end(), by_age);
-    for (Candidate& candidate : from_guest) {
-        if (storage_cache_bytes <= target ||
-            pressure_ops >= max_ops) {
+    for (size_t i = 0; i < from_guest.size() && storage_cache_bytes > target; ++i) {
+        if (operations >= max_ops) {
+            defer(std::span{from_guest}.subspan(i));
             break;
         }
+        auto& candidate = from_guest[i];
         const auto it = candidate.entry;
         if (!kept_recently_used(*it->second)) {
             evict(candidate, Reason::Budget);
@@ -2235,7 +2300,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     // thousands of Texture objects registered), demote the oldest idle images at present boundaries
     // while keeping the Storage entry intact so EnsureImage can rebuild them on future use.
     if (can_demote && (storage_cache_bytes > target || !cold_scaled.empty()) &&
-        pressure_ops < max_ops) {
+        operations < max_ops) {
         constexpr size_t demote_limit = 192;
         size_t demote_ops = 0;
         enum class Release { Guest, Superseded, StaleNative };
@@ -2299,12 +2364,12 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
                 DropResident(s);
             }
             stats.storages_evicted.fetch_add(1, std::memory_order_relaxed);
-            ++pressure_ops;
+            ++operations;
             ++demote_ops;
         };
         std::sort(cold_scaled.begin(), cold_scaled.end(), by_age);
         for (Candidate& candidate : cold_scaled) {
-            if (pressure_ops >= max_ops) {
+            if (operations >= max_ops) {
                 break;
             }
             const auto& storage = candidate.entry->second;
@@ -2319,13 +2384,13 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             }
         }
         const auto reclaim_targets = [&](std::vector<Candidate>& candidates) {
-            if (storage_cache_bytes <= target || pressure_ops >= max_ops) {
+            if (storage_cache_bytes <= target || operations >= max_ops) {
                 return;
             }
             std::sort(candidates.begin(), candidates.end(), by_age);
             for (const Candidate& candidate : candidates) {
                 if (storage_cache_bytes <= target || tests >= MAX_SUPERSEDED_TESTS ||
-                    pressure_ops >= max_ops || demote_ops >= demote_limit) {
+                    operations >= max_ops || demote_ops >= demote_limit) {
                     break;
                 }
                 Storage& storage = *candidate.entry->second;
@@ -2336,10 +2401,13 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
         };
         reclaim_targets(live_gpu_demotable);
         std::sort(demotable.begin(), demotable.end(), by_age);
-        for (const Candidate& candidate : demotable) {
-            if (storage_cache_bytes <= candidate.keep_below ||
-                pressure_ops >= max_ops ||
-                demote_ops >= demote_limit) {
+        for (size_t i = 0; i < demotable.size(); ++i) {
+            const auto& candidate = demotable[i];
+            if (storage_cache_bytes <= candidate.keep_below || demote_ops >= demote_limit) {
+                break;
+            }
+            if (operations >= max_ops) {
+                defer(std::span{demotable}.subspan(i));
                 break;
             }
             demote_storage(*candidate.entry->second, Release::Guest);
@@ -2354,7 +2422,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
     // only when superseded, never with texels no other storage holds.
     if (trim_for_age) {
         for (Candidate& candidate : from_guest) {
-            if (pressure_ops >= max_ops) {
+            if (operations >= max_ops) {
                 break;
             }
             const auto it = candidate.entry;
@@ -2365,7 +2433,7 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
         }
         for (Candidate& candidate : gpu_written) {
             if (tests >= MAX_SUPERSEDED_TESTS ||
-                pressure_ops >= max_ops) {
+                operations >= max_ops) {
                 break;
             }
             const auto it = candidate.entry;
@@ -2376,7 +2444,12 @@ bool Context::Impl::TrimResidentImages(const StorageTrimPlan& plan, bool at_pres
             }
         }
     }
-    return plan.pressure && pressure_ops >= max_ops && storage_cache_bytes > target;
+    if (storage_cache_bytes <= target) {
+        trim_candidates.clear();
+        return false;
+    }
+    // Reclassify once the list is exhausted if intervening use kept us over budget.
+    return resume || operations >= max_ops;
 }
 
 std::unordered_map<const Storage*, VC::TextureHolder> Context::Impl::StorageHolders() const {

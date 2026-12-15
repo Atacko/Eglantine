@@ -1526,6 +1526,14 @@ struct Context::Impl {
     /// EDEN_NX2_NVN_TRIM_LEGACY: only the over-budget pass at image creation, without the age and
     /// device budget rules or the passes at presents.
     bool trim_legacy{false};
+    // A bounded pass crossed the high-water mark but has yet to reach its lower target.
+    bool trim_budget_pending{};
+    // A pool can disappear between batches. Keep neither iterators nor the images alive.
+    struct TrimCandidate {
+        std::weak_ptr<Storage> storage;
+        u64 last_used;
+    };
+    std::vector<TrimCandidate> trim_candidates;
     /// Idle render targets that can be rebuilt are dropped after this many presents without a use
     /// (0: never).
     u64 trim_age_presents{DEFAULT_STORAGE_TRIM_AGE_PRESENTS};
