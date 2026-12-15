@@ -30,9 +30,13 @@ FramebufferLayout DefaultFrameLayout(u32 width, u32 height) noexcept {
 
 FramebufferLayout DefaultFrameLayout(u32 width, u32 height, Settings::AspectRatio aspect) noexcept {
     ASSERT(width > 0 && height > 0);
+    Common::Rectangle<u32> const screen_window_area{0, 0, width, height};
+    if (aspect == Settings::AspectRatio::Stretch) {
+        return {.width = width, .height = height, .screen = screen_window_area};
+    }
+
     auto const window_aspect_ratio = float(height) / float(width);
     auto const emulation_aspect_ratio = EmulationAspectRatio(aspect, window_aspect_ratio);
-    Common::Rectangle<u32> const screen_window_area{0, 0, width, height};
     auto screen = MaxRectangle(screen_window_area, emulation_aspect_ratio);
     if (window_aspect_ratio < emulation_aspect_ratio) {
         screen = screen.TranslateX((screen_window_area.GetWidth() - screen.GetWidth()) / 2);

@@ -251,6 +251,8 @@ add_library(video_core STATIC
     renderer_vulkan/nvn/nvn_bc_encode.cpp
     renderer_vulkan/nvn/nvn_bc_encode.h
     renderer_vulkan/nvn/nvn_barrier_track.h
+    renderer_vulkan/nvn/nvn_command_stream.cpp
+    renderer_vulkan/nvn/nvn_command_stream.h
     renderer_vulkan/nvn/nvn_compute.cpp
     renderer_vulkan/nvn/nvn_condition_prefetch.h
     renderer_vulkan/nvn/nvn_context.cpp
@@ -426,6 +428,7 @@ add_library(video_core STATIC
     renderer_vulkan/vk_turbo_mode.h
     renderer_vulkan/vk_update_descriptor.cpp
     renderer_vulkan/vk_update_descriptor.h
+    vulkan_common/vulkan_commands.inc
     vulkan_common/vulkan_debug_callback.cpp
     vulkan_common/vulkan_debug_callback.h
     vulkan_common/vulkan_device.cpp

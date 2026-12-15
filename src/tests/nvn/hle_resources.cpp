@@ -427,6 +427,7 @@ TEST_CASE("nvn hle buffer: initialize writes tag, offset and size; address follo
     rig.memory.Put(BUFFER_COPY, bytes);
     rig.memory.Put<u64>(BUFFER_COPY + 0x18, 0x3000);
     CHECK(rig.Call("nvnBufferGetAddress", {Rig::I(BUFFER_COPY)}) == STORAGE + 0x3000);
+    CHECK(rig.Call("nvnBufferMap", {Rig::I(BUFFER_COPY)}) == STORAGE + 0x3000);
     CHECK(rig.Call("nvnBufferGetMemoryPool", {Rig::I(BUFFER_COPY)}) == POOL);
 
     rig.Call("nvnBufferFinalize", {Rig::I(BUFFER)});

@@ -30,6 +30,12 @@ struct RenHDrumOption;
 /// Settings::values entries every other input setting uses; the SDL driver re-reads them on
 /// every vibration, so connected controllers pick up a change once the dialog is accepted.
 ///
+/// Once per launch, and only while no compatible controller is connected: the no-controller
+/// warning with an escalating countdown on its only button (10 s, then 5 s, then none,
+/// tracked by hd_rumble_warn_count). Call it whenever the user reaches for HD rumble --
+/// opening the dialog or switching the radio to it.
+void ShowRenHDrumNoControllerWarningOnce(QWidget* parent);
+
 /// The layout follows the upstream RenHDrum panel: one window, the connected controller's
 /// card first, the other controllers and the advanced rows behind collapsible sections.
 class ConfigureHdRumble : public QDialog {
@@ -75,7 +81,6 @@ private:
     void UpdateEnabledState();
 
     Core::HID::HIDCore& hid_core;
-    QCheckBox* hd_enabled{};
     QWidget* body{};
     /// Each Test rumble click gets a new one; a stale timed stop from an earlier click must
     /// not cut a newer pulse short.

@@ -84,9 +84,6 @@ const fs::path WorkDir = [] {
     const char* const dir = std::getenv("EDEN_NVN_COVERAGE_WORKDIR");
     return dir != nullptr && *dir != '\0' ? fs::path{dir} : ResultsRoot / "work";
 }();
-constexpr char DefaultSpirvVal[] = "C:/eg/VulkanSDK/1.4.341.1/Bin/spirv-val.exe";
-constexpr int WatchdogSeconds = 120;
-
 std::string Env(const char* name) {
     const char* value = std::getenv(name);
     return value != nullptr ? value : "";
@@ -112,6 +109,7 @@ bool RawGlobalRequested() {
     return (!raw.empty() && raw != "0") || DefaultPathHostRequested();
 }
 
+#ifdef _WIN32
 std::vector<std::string> Split(const std::string& text, char separator) {
     std::vector<std::string> parts;
     size_t begin = 0;
@@ -125,6 +123,7 @@ std::vector<std::string> Split(const std::string& text, char separator) {
     }
     return parts;
 }
+#endif
 
 std::string Sanitize(std::string text, size_t limit = 300) {
     for (char& c : text) {
@@ -138,11 +137,14 @@ std::string Sanitize(std::string text, size_t limit = 300) {
     return text;
 }
 
+#ifdef _WIN32
 /// Output file of the report; EDEN_NVN_REPORT_SUFFIX keeps experiment runs apart from the
 /// default `shader-coverage.md`.
 fs::path ReportPath(const std::string& stem, const std::string& extension) {
     return ResultsRoot / (stem + Env("EDEN_NVN_REPORT_SUFFIX") + extension);
 }
+#endif
+
 /// Replaces hexadecimal and decimal runs by '#', so reasons differing only in numbers group.
 std::string Normalize(const std::string& text) {
     std::string out;
@@ -194,6 +196,7 @@ struct StoredShader {
     std::vector<u8> code;
 };
 
+#ifdef _WIN32
 /// False when either file could not be written in full.
 bool WriteStore(const std::vector<Containers::ExtractedShader>& shaders, const fs::path& store,
                 const fs::path& index) {
@@ -231,6 +234,7 @@ bool WriteStore(const std::vector<Containers::ExtractedShader>& shaders, const f
     idx.close();
     return static_cast<bool>(idx);
 }
+#endif
 
 bool ReadStored(std::ifstream& store, u64 offset, StoredShader& shader) {
     store.clear();
@@ -284,8 +288,6 @@ struct Row {
     }
 };
 
-constexpr size_t RowFields = 19;
-
 std::string Serialize(const Row& row) {
     return fmt::format("R\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                        row.index, row.key, Sanitize(row.source, 400), row.kind, row.stage,
@@ -295,7 +297,9 @@ std::string Serialize(const Row& row) {
                        row.flags, row.millis);
 }
 
+#ifdef _WIN32
 bool Deserialize(const std::string& line, Row& row) {
+    constexpr size_t RowFields = 19;
     const auto f = Split(line, '\t');
     if (f.size() != RowFields || f[0] != "R") {
         return false;
@@ -323,6 +327,7 @@ bool Deserialize(const std::string& line, Row& row) {
     row.millis = static_cast<u32>(number(f[18]));
     return true;
 }
+#endif
 
 // -- processes ----------------------------------------------------------------------------------
 
@@ -433,14 +438,11 @@ void PrintBacktrace() {
         }
     }
 }
-#endif
 
 void OnAbortSignal(int) {
     std::fprintf(stderr, "[worker] abort() in phase '%s' (shader %llu)\n", g_phase,
                  static_cast<unsigned long long>(g_index));
-#ifdef _WIN32
     PrintBacktrace();
-#endif
 }
 
 void OnTerminate() {
@@ -458,6 +460,8 @@ void OnTerminate() {
                  g_phase, static_cast<unsigned long long>(g_index));
     std::abort();
 }
+#endif
+
 void SetStage(Row& row, std::optional<ShaderStage> stage) {
     row.stage = stage ? std::string{StageName(*stage)} : "?";
 }
@@ -759,6 +763,9 @@ TEST_CASE("NVN shader coverage worker", "[.coverage-worker]") {
 namespace {
 
 #ifdef _WIN32
+constexpr char DefaultSpirvVal[] = "C:/eg/VulkanSDK/1.4.341.1/Bin/spirv-val.exe";
+constexpr int WatchdogSeconds = 120;
+
 struct WorkerProcess {
     u64 id{};
     HANDLE process{};
@@ -873,7 +880,6 @@ bool HasFinished(const fs::path& result_file) {
     }
     return finished;
 }
-#endif
 
 struct Totals {
     u64 total{};
@@ -1152,6 +1158,7 @@ void WriteReport(const std::vector<Row>& rows, const Containers::ScanOutput& sca
        << "`; compute control sections: `"
        << ReportPath("shader-compute-controls", ".tsv").filename().string() << "`.\n";
 }
+#endif
 
 } // namespace
 

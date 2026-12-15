@@ -613,7 +613,8 @@ void RegisterCommandBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnCommandBufferBeginRecording);
     NVN_HLE(registry, nvnCommandBufferEndRecording);
     NVN_HLE(registry, nvnCommandBufferIsRecording);
-    NVN_HLE(registry, nvnCommandBufferCallCommands);
+    registry.Add<&nvnCommandBufferCallCommands>("nvnCommandBufferCallCommands",
+        &Registry::Record<VideoCommon::Nvn::ScalarCommand::CallCommands>);
     registry.Add<&nvnCommandBufferCallCommands>("nvnCommandBufferCopyCommands");
 
     NVN_HLE(registry, nvnCommandBufferClearTexture);

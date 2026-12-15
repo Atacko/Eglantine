@@ -159,6 +159,7 @@
      </property>
     </action>
     <addaction name="action_Fullscreen"/>
+    <addaction name="action_Fill_Display_In_Fullscreen"/>
     <addaction name="action_Single_Window_Mode"/>
     <addaction name="action_Enable_Overlay_Applet"/>
     <addaction name="action_Show_Filter_Bar"/>
@@ -409,6 +410,14 @@
    </property>
    <property name="text">
     <string>F&amp;ullscreen</string>
+   </property>
+  </action>
+  <action name="action_Fill_Display_In_Fullscreen">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Fill Display in Fullscreen</string>
    </property>
   </action>
   <action name="action_Restart">

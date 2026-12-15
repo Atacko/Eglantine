@@ -120,9 +120,10 @@ public:
     /// Marks the pages [offset, offset + length) touches valid (clamped to the pool); true when
     /// any page changed from 0 to 1.
     bool Set(u64 offset, u64 length);
-    /// As TakeInvalid over the whole pool, for the pages `wanted` has set (a Set-only bitmap of
-    /// the same pool size) that are invalid here.
-    void TakeInvalidWithin(const MirrorPages& wanted, std::vector<std::pair<u64, u64>>& out);
+    /// As TakeInvalid over the whole pool for invalid pages selected by `wanted`. When
+    /// consuming requests, clear only the bits for pages actually being copied.
+    void TakeInvalidWithin(MirrorPages& wanted, std::vector<std::pair<u64, u64>>& out,
+                           bool consume = false);
     /// Appends the runs [begin, end) of invalid pages that [offset, offset + length) touches (pool
     /// offsets, page aligned; a run at the pool's end stops at the pool size) and marks them valid.
     void TakeInvalid(u64 offset, u64 length, std::vector<std::pair<u64, u64>>& out);
@@ -223,9 +224,9 @@ struct PoolMirror {
     /// a pass begin (DrawContext::PrefetchMirrors), so the draws of the pass find the pages earlier
     /// bindings used current instead of reading host memory.
     bool prefetch{false};
-    /// The pages those bindings used so far (bits set by DrawContext::ApplyMirrors and
-    /// VtxCovServeOrMiss): the prefetch's working set, which bounds its copies (null until the
-    /// first use).
+    /// Uniform and in-pass vertex bindings request pages here. A read-only mirror drops
+    /// fulfilled requests until another bind, so retired allocations stop being copied on
+    /// every guest write. Storage mirrors keep their working set across copies.
     std::unique_ptr<MirrorPages> wanted;
     bool wanted_dirty{true};
     MirrorPrefetchMask* prefetch_mask{};

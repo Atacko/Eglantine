@@ -497,6 +497,73 @@ TEST_CASE("PageTracker: access traps call back once and survive a re-arm during 
     CHECK(calls.size() == 1);
 }
 
+TEST_CASE("PageTracker: access traps and device claims share an overlap", "[core][page_tracker]") {
+    FakeSink sink;
+    PageTrackerState state{sink};
+    const u64 a = state.Register(1, 4, true);
+    const u64 b = state.Register(3, 5, true);
+    state.ArmAccess(a, 2, 4);
+    state.SetDeviceCached(3, 4, true);
+    std::vector<PageTrackerState::AccessHit> hits;
+    CHECK_FALSE(state.CollectAccessHits(2, 3, hits));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits.front().owner == a);
+    hits.clear();
+    CHECK(state.CollectAccessHits(3, 4, hits));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits.front().owner == a);
+    hits.clear();
+    CHECK_FALSE(state.CollectAccessHits(4, 5, hits));
+    CHECK(state.CollectAccessHits(5, 6, hits));
+    CHECK(hits.empty());
+    state.Unregister(a);
+    CHECK(state.CollectAccessHits(3, 4, hits));
+    CHECK(hits.empty());
+    state.Unregister(b);
+}
+
+TEST_CASE("PageTracker: repeated reads respect changing claims", "[core][page_tracker]") {
+    FakeSink sink;
+    PageTrackerState state{sink};
+    std::vector<PageTrackerState::AccessHit> hits;
+    const u64 a = state.Register(0, 2, true);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    CHECK(state.CanSkipAccess(0));
+    CHECK_FALSE(state.CanSkipAccess(512));
+    CHECK_FALSE(state.CanSkipAccess(1));
+
+    const u64 b = state.Register(0, 1, false);
+    state.ArmAccess(b, 0, 1);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    REQUIRE(hits.size() == 1);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    state.FinishAccess(hits);
+    hits.clear();
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    CHECK(state.CanSkipAccess(0));
+
+    state.SetDeviceCached(0, 4, true);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    CHECK(state.CollectAccessHits(0, 1, hits));
+    CHECK_FALSE(state.CanSkipAccess(0));
+    state.SetDeviceCached(0, 4, false);
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    CHECK(state.CanSkipAccess(0));
+    state.OnRemap(0, 1, false);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    state.OnRemap(0, 1, true);
+
+    state.Unregister(b);
+    CHECK_FALSE(state.CollectAccessHits(0, 1, hits));
+    CHECK(state.CanSkipAccess(0));
+    state.Unregister(a);
+    CHECK_FALSE(state.CanSkipAccess(0));
+    CHECK(state.CollectAccessHits(0, 1, hits));
+    CHECK_FALSE(state.CanSkipAccess(0));
+}
+
 TEST_CASE("PageTracker: a guest remap makes tracked pages dirty", "[core][page_tracker]") {
     FakeSink sink;
     PageTrackerState state{sink};
@@ -811,6 +878,36 @@ TEST_CASE("PageTracker: an access trap calls back before the guest's read or wri
     });
 }
 
+TEST_CASE("PageTracker: a retrying store runs access callbacks before publishing writes",
+          "[core][page_tracker]") {
+    WithProcessMemory(2, [](Core::Memory::Memory& memory, Common::PageTable& table, u8*) {
+        auto& tracker = memory.PageTracker();
+        const u64 id = tracker.Register(RIG_BASE, 2 * PAGE);
+        SCOPE_EXIT {
+            tracker.Unregister(id);
+        };
+        u32 calls = 0;
+        tracker.SetAccessCallback(id, [&](u64 va, u64 size) {
+            CHECK(va == RIG_BASE + PAGE);
+            CHECK(size == PAGE);
+            CHECK_FALSE(tracker.AnyDirty(id, RIG_BASE, 2 * PAGE));
+            ++calls;
+        });
+        tracker.ArmAccessTrap(id, RIG_BASE + PAGE, PAGE);
+        REQUIRE(memory.InvalidateNCE(RIG_BASE, 2 * PAGE));
+        CHECK(calls == 1);
+        CHECK(TypeOf(table, RIG_BASE) == Common::PageType::Memory);
+        CHECK(TypeOf(table, RIG_BASE + PAGE) == Common::PageType::Memory);
+        Runs runs;
+        tracker.CollectDirty(id, RIG_BASE, 2 * PAGE, runs);
+        CHECK(runs == Runs{{RIG_BASE, RIG_BASE + 2 * PAGE}});
+        REQUIRE(memory.InvalidateNCE(RIG_BASE, sizeof(u32)));
+        CHECK(calls == 1);
+        CHECK(tracker.AnyDirty(id, RIG_BASE, PAGE));
+        CHECK_FALSE(tracker.AnyDirty(id, RIG_BASE + PAGE, PAGE));
+    });
+}
+
 TEST_CASE("PageTracker: write tracking and access traps on one page", "[core][page_tracker]") {
     WithProcessMemory(1, [](Core::Memory::Memory& memory, Common::PageTable& table, u8*) {
         auto& tracker = memory.PageTracker();
@@ -1094,6 +1191,11 @@ TEST_CASE("PageTracker + NVN line guard: a CPU write during a line merge survive
                     tracker.ArmAccessTrap(id, RIG_BASE + first * PAGE, (last - first + 1) * PAGE);
                 }
             }
+            // Finish the initial exact merge. Only now may a line store be in flight.
+            plan.token.reset();
+            plan = guard->Record(0, 4 * PAGE);
+            REQUIRE(plan.token);
+            REQUIRE(plan.runs.front().lines);
             u32* const unit = reinterpret_cast<u32*>(host) + 8; // words 8..15 of page 0
             // Control: the merge stores after the guest's store completed. Guarded: after the
             // guest's store reached the guard (the page went hot) and waits for the merge.

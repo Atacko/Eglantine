@@ -192,6 +192,12 @@ public:
     /// Set the shutting down state.
     void SetShuttingDown(bool shutting_down);
 
+    /// Check whether a forced, cooperative stop has been requested.
+    [[nodiscard]] bool IsStopRequested() const;
+
+    /// Request that the guest CPU and GPU workers stop their loops without terminating threads.
+    void RequestStop();
+
     /// Forcibly detach the debugger if it is running.
     void DetachDebugger();
 

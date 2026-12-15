@@ -278,31 +278,21 @@ void Context::Impl::ImmediateSubmit(const std::function<void(vk::CommandBuffer)>
 
 bool Context::Impl::ResolveBuffer(u64 address, u64 size, Pool*& pool, u64& offset) const {
     const u64 generation = pool_generation.load(std::memory_order_acquire);
-    const u64 key = ((address >> 4) ^ (size * 0xd6e8feb86659fd93ULL)) * 0x9e3779b97f4a7c15ULL;
-    ExactResolveSlot* const exact = &mkw_resolve_cache[key >> 52];
-    if (exact->generation == generation && exact->mappings == mkw_mapping_generation &&
-        exact->address == address && exact->size == size) {
-        pool = exact->pool;
-        offset = exact->offset;
-        ++mkw_resolve_hits;
-        return true;
-    }
-    ++mkw_resolve_misses;
-    const auto remember = [&] {
-        *exact = {generation, mkw_mapping_generation, address, size, pool, offset};
-    };
-    for (const ResolveSlot& slot : resolve_cache) {
-        if (slot.generation == generation && address >= slot.begin && address < slot.end) {
-            const Pool& cached = *slot.pool;
-            if (size <= cached.size - (address - cached.address)) {
-                pool = slot.pool;
-                offset = address - cached.address;
-                remember();
-                return true;
-            }
-            break; // the slow path decides
+    // Nearby bindings usually share one pool. Use the high bits of a multiplicative hash of
+    // the 128 KiB region so aligned pool bases do not all contend for the same two slots.
+    const u64 key = (address >> 17) * 0x9e3779b97f4a7c15ULL;
+    auto& slots = resolve_cache[key >> (64 - ResolveSetBits)];
+    for (const ResolveSlot& slot : slots) {
+        const u64 delta = address - slot.begin;
+        if (address >= slot.begin && delta < slot.size && size <= slot.size - delta &&
+            slot.generation == generation && slot.mappings == mkw_mapping_generation) {
+            pool = slot.pool;
+            offset = slot.offset + delta;
+            ++mkw_resolve_hits;
+            return true;
         }
     }
+    ++mkw_resolve_misses;
     auto it = pools_by_address.upper_bound(address);
     if (it == pools_by_address.begin()) {
         return false;
@@ -314,21 +304,27 @@ bool Context::Impl::ResolveBuffer(u64 address, u64 size, Pool*& pool, u64& offse
         size > candidate.size - (address - candidate.address)) {
         return false;
     }
-    // The immutable flag, not `backing`: the backing thread may be writing that for other pools.
+    // A virtual lookup proves contiguity for just the requested range. Direct buffers can
+    // reuse the entire pool. In both cases the next pool start changes upper_bound's answer.
+    u64 base = candidate.address;
+    u64 span = candidate.size;
+    u64 physical_offset = 0;
     if ((candidate.flags & PoolFlag::Virtual) != 0) {
-        if (!ResolveVirtualRange(candidate, address - candidate.address, size, pool, offset)) {
+        if (!ResolveVirtualRange(candidate, address - base, size, pool, offset)) {
             return false;
         }
-        remember();
-        return true;
+        base = address;
+        span = size;
+        physical_offset = offset;
+    } else {
+        pool = &candidate;
+        offset = address - base;
     }
-    pool = &candidate;
-    offset = address - candidate.address;
-    const u64 limit = next != pools_by_address.end() ? next->first : ~u64{0};
-    resolve_cache[resolve_next++ % resolve_cache.size()] = {
-        generation, candidate.address, (std::min)(candidate.address + candidate.size, limit),
-        &candidate};
-    remember();
+    if (next != pools_by_address.end()) {
+        span = (std::min)(span, next->first - base);
+    }
+    slots[1] = slots[0];
+    slots[0] = {generation, mkw_mapping_generation, base, span, pool, physical_offset};
     return true;
 }
 
@@ -1233,7 +1229,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
             });
             storage->sparse = std::move(sparse);
             if (sparse_virtual_pools.insert(d.pool_serial).second) {
-                mkw_sparse_users_dirty = true;
+                sparse_users_dirty = true;
             }
         } else if (layout.size >= (u64{4} << 20) && virtual_storages_logged++ < 24) {
             LOG_INFO(Render_Vulkan,
@@ -1323,7 +1319,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
     // is read after the other was written, see Recorder::ResolveOverlaps).
     PoolIndex& index = storage_index[d.pool_serial];
     {
-        const u64 scan_from = begin > index.max_size ? begin - index.max_size : 0;
+        const u64 scan_from = index.ScanFrom(begin);
         bool overlaps = false;
         for (auto it = index.spans.lower_bound(scan_from);
              it != index.spans.end() && it->first < end; ++it) {
@@ -1343,10 +1339,8 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
             }
         }
     }
-    index.spans.emplace(begin, storage.get());
-    index.max_size = (std::max)(index.max_size, layout.size);
-    storage->cached = true;
-    storage_cache.emplace(key, storage);
+    index.Insert(*storage);
+    CacheStorage(key, storage);
     texture->storage = std::move(storage);
     stats.textures_created.fetch_add(1, std::memory_order_relaxed);
     return texture;
@@ -1473,7 +1467,7 @@ void Context::Impl::DestroyNow(u64 serial) {
         // The image views of the draw path go with the texture, after the last submission that
         // used them completed.
         std::shared_ptr<TextureViews> views =
-            draw_resources ? draw_resources->TakeViews(serial) : nullptr;
+            draw_resources ? draw_resources->TakeViews(*texture) : nullptr;
         // Its render-target aliases (TargetAlias) were last used with it (SetRenderTargets notes
         // the texture's serial).
         std::vector<std::pair<std::shared_ptr<Texture>, std::shared_ptr<TextureViews>>> aliases;
@@ -1481,13 +1475,13 @@ void Context::Impl::DestroyNow(u64 serial) {
              alias != target_aliases.end() && std::get<0>(alias->first) == serial;
              alias = target_aliases.erase(alias)) {
             std::shared_ptr<TextureViews> alias_views =
-                draw_resources ? draw_resources->TakeViews(alias->second->serial) : nullptr;
+                draw_resources ? draw_resources->TakeViews(*alias->second) : nullptr;
             aliases.emplace_back(std::move(alias->second), std::move(alias_views));
         }
         // So are the views of its scaled twin (Resolution setting), made under a serial of their own.
         if (texture->scaled) {
             std::shared_ptr<TextureViews> twin_views =
-                draw_resources ? draw_resources->TakeViews(texture->scaled->serial) : nullptr;
+                draw_resources ? draw_resources->TakeViews(*texture->scaled) : nullptr;
             aliases.emplace_back(std::move(texture->scaled), std::move(twin_views));
         }
         retired.push_back({after, [texture = std::move(texture), views = std::move(views),

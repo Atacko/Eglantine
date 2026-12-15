@@ -10,6 +10,7 @@
 add_executable(tests
     main.cpp
     audio_core/opus_mailbox.cpp
+    audio_core/output_underrun.cpp
     common/test_shader_cache_isolation.cpp
     core/nx2_frame_interval.cpp
     video_core/upload_batch.cpp
@@ -17,6 +18,7 @@ add_executable(tests
     video_core/end_renderpass_barriers.cpp
     video_core/download_coalesce.cpp
     video_core/texture_swizzle.cpp
+    video_core/disabled_color_aliases.cpp
     core/nx2_oot_time.cpp
     core/address_space.cpp
     video_core/unbacked_image_policy.cpp
@@ -48,6 +50,7 @@ add_executable(tests
     common/bit_field.cpp
     common/cityhash.cpp
     common/container_hash.cpp
+    common/cpu_backend_settings.cpp
     common/cpu_layout.cpp
     common/event.cpp
     common/fibers.cpp
@@ -66,6 +69,7 @@ add_executable(tests
     common/unique_function.cpp
     common/zstd_compression.cpp
     core/core_timing.cpp
+    core/font_merge.cpp
     core/ldn.cpp
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
@@ -154,6 +158,7 @@ add_executable(tests
     nvn/compute.cpp
     nvn/compute_census.cpp
     nvn/compute_legacy.cpp
+    nvn/command_stream.cpp
     nvn/compute_vulkan.cpp
     nvn/condition_prefetch.cpp
     nvn/costsplit.cpp
@@ -216,7 +221,20 @@ if (ENABLE_UPDATE_CHECKER)
 endif()
 
 target_link_libraries(tests PRIVATE common core input_common video_core frontend_common Opus::opus)
+
+if (ENABLE_SCARLETNX)
+    set_property(SOURCE common/cpu_backend_settings.cpp APPEND PROPERTY COMPILE_DEFINITIONS HAS_SCARLETNX=1)
+    target_sources(tests PRIVATE core/scarletnx.cpp)
+    set_property(SOURCE core/scarletnx.cpp APPEND PROPERTY INCLUDE_DIRECTORIES ${SCARLETNX_INCLUDE_DIRS})
+    target_link_libraries(tests PRIVATE ScarletNX::recompiler)
+    if (LINUX AND ARCHITECTURE_x86_64)
+        target_link_options(tests PRIVATE "LINKER:--wrap=snx_fresh_image_load"
+            "LINKER:--wrap=mprotect" "LINKER:--wrap=mmap")
+    endif()
+endif()
+
 if (ARCHITECTURE_x86_64)
+    target_sources(tests PRIVATE core/dynarmic.cpp)
     target_link_libraries(tests PRIVATE dynarmic::dynarmic)
 endif()
 

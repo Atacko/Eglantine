@@ -1,0 +1,200 @@
+--- a/src/common/cpu/recompiler/library.c
++++ b/src/common/cpu/recompiler/library.c
+@@ -192,7 +192,7 @@
+     SnxEntryAlias* entry_aliases;
+     size_t entry_alias_count;
+     size_t* leader_entries;
+-    struct snx_recompiler* arena_owner; /* PowerPC64: the recompiler whose arena holds the module's code */
++    struct snx_recompiler* arena_owner; /* the recompiler whose arena holds the module's code */
+     char opt;
+     SnxU64 features; /* the recompiler's when the module was made: its JIT decodes as its code was */
+     int hook_direct_calls;
+@@ -544,7 +544,7 @@
+ 
+ /* ---- loading the linked module into this process ---- */
+ 
+-#if !defined(__powerpc64__)
++#if !defined(__powerpc64__) && !defined(_WIN32)
+ #ifndef _WIN32
+ static void* open_image(const char* path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
+ #endif
+@@ -705,7 +705,7 @@
+     return 0;
+ }
+ 
+-#if !defined(__powerpc64__)
++#if !defined(__powerpc64__) && !defined(_WIN32)
+ static int load_image(struct snx_recompiler* r, struct snx_recompiled* m, const unsigned char* data,
+                       size_t size, enum snx_profile_stage stage) {
+     const double start = profile_now(r);
+@@ -991,7 +991,7 @@
+     }
+     snprintf(name, sizeof(name), "%016llx%016llx.%s", (unsigned long long)k.a, (unsigned long long)k.b,
+ #ifdef _WIN32
+-             "dll"
++             "coff.objs"
+ #elif defined(__powerpc64__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+              "be.objs" /* the module's objects (arena_load), in the byte order they were made for */
+ #elif defined(__powerpc64__)
+@@ -1005,7 +1005,7 @@
+ static char* cache_path(struct snx_recompiler* r, SnxCodegen* codegen, int prune_rtlib) {
+     return cache_path_of(r, codegen, snx_native_code(), prune_rtlib);
+ }
+-#if !defined(__powerpc64__) /* (load_cached_objects there) */
++#if !defined(__powerpc64__) && !defined(_WIN32) /* (load_cached_objects there) */
+ /* the cached module at path, loaded; nonzero when there is none or it can't be loaded (then it is made again) */
+ static int load_cached(struct snx_recompiler* r, struct snx_recompiled* m, const char* path) {
+     size_t size = 0;
+@@ -1037,7 +1037,7 @@
+     profile_end(r, SNX_PROFILE_CACHE_WRITE, start, size, !failed);
+ }
+ 
+-#if defined(__powerpc64__)
++#if defined(__powerpc64__) || defined(_WIN32)
+ /* The module's objects (its descriptor and units, not the runtime library), loaded into the recompiler's arena: made
+    with the runtime library first when there is none. The objects' globals stay the module's (each one's descriptor
+    has the same name) */
+@@ -1119,7 +1119,7 @@
+     if (r->cache) {
+         start = profile_now(r);
+         cached = cache_path(r, codegen, prune_rtlib);
+-#if defined(__powerpc64__)
++#if defined(__powerpc64__) || defined(_WIN32)
+         int hit = !load_cached_objects(r, m, cached);
+ #else
+         int hit = !load_cached(r, m, cached);
+@@ -1220,7 +1220,7 @@
+     }
+     const char* exports[1];
+     exports[0] = DESCRIPTOR_SYMBOL;
+-#if defined(__powerpc64__)
++#if defined(__powerpc64__) || defined(_WIN32)
+     /* into the arena instead of a module file of its own (arena_load): the cache keeps the objects */
+     (void)exports;
+     start = profile_now(r);
+--- a/src/common/cpu/recompiler/loader/code_loader_int.h
++++ b/src/common/cpu/recompiler/loader/code_loader_int.h
+@@ -24,6 +24,10 @@
+     unsigned machine; /* the objects' machine: an ELF e_machine, SNX_CODE_COFF_X64 or SNX_CODE_COFF_ARM64 */
+     SnxCodeRegion region[SNX_CODE_REGIONS];
+     size_t committed;     /* bytes from the data region's start that are read-write */
++#ifdef _WIN32
++    void** unwind_tables;
++    size_t unwind_count, unwind_capacity;
++#endif
+     SnxLinkNames symbols; /* name -> address: the globals of earlier loads and the defined names */
+     /* PowerPC64: the arena's one TOC (its middle, so TOC-relative code reaches all of it), which every load's code
+        keeps in r2; the ABI the first load had (an ELFv1 or ELFv2 object); and where a branch enters each function of
+@@ -55,7 +59,7 @@
+    loaded may run meanwhile on this thread. Nothing elsewhere, where a load writes through the read-write views */
+ void snx_code_writable(int writable);
+ /* code_loader_coff.c's snx_code_load, for a loader of SNX_CODE_COFF_X64 or SNX_CODE_COFF_ARM64 */
+-int snx_code_load_coff(SnxCodeLoader* loader, const SnxLinkInput* inputs, size_t count, const char* const* names,
++int snx_code_load_coff(SnxCodeLoader* loader, int publish, const SnxLinkInput* inputs, size_t count, const char* const* names,
+                        size_t name_count, SnxU64* addresses, char* error, size_t error_size);
+ 
+ #endif
+--- a/src/common/cpu/recompiler/loader/code_loader.c
++++ b/src/common/cpu/recompiler/loader/code_loader.c
+@@ -535,6 +535,9 @@
+     if (!loader) return;
+     snx_gdb_jit_remove(loader);
+ #ifdef _WIN32
++    for (size_t i = 0; i < loader->unwind_count; ++i)
++        RtlDeleteFunctionTable((PRUNTIME_FUNCTION)loader->unwind_tables[i]);
++    free(loader->unwind_tables);
+     /* each part of the arena goes as it was made: the views, the data reservation, a placeholder left over */
+     {
+         for (int i = CODE; i <= RODATA; ++i)
+@@ -1120,7 +1123,7 @@
+     unsigned abi = loader->abi; /* PowerPC64's: the first load's (0 takes the object's), every load's after it */
+     int rc = -1, absolute;
+     if (snx_code_coff(loader->machine))
+-        return snx_code_load_coff(loader, inputs, count, names, name_count, addresses, error, error_size);
++        return snx_code_load_coff(loader, 1, inputs, count, names, name_count, addresses, error, error_size);
+     ld.count = count;
+     ld.machine = loader->machine;
+     ld.arena_start = (uint64_t)(size_t)loader->base;
+@@ -1252,15 +1255,13 @@
+ int snx_code_load(SnxCodeLoader* loader, const SnxLinkInput* inputs, size_t count, const char* const* names,
+                   size_t name_count, SnxU64* addresses, char* error, size_t error_size) {
+     if (snx_code_coff(loader->machine))
+-        return snx_code_load_coff(loader, inputs, count, names, name_count, addresses, error, error_size);
++        return snx_code_load_coff(loader, 1, inputs, count, names, name_count, addresses, error, error_size);
+     snprintf(error, error_size, "the JIT loader reads COFF objects on Windows");
+     return -1;
+ }
+ int snx_code_load_private(SnxCodeLoader* loader, const SnxLinkInput* inputs, size_t count, const char* const* names,
+                           size_t name_count, SnxU64* addresses, char* error, size_t error_size) {
+-    (void)loader, (void)inputs, (void)count, (void)names, (void)name_count, (void)addresses;
+-    snprintf(error, error_size, "the JIT loader loads COFF objects with their globals published");
+-    return -1;
++    return snx_code_load_coff(loader, 0, inputs, count, names, name_count, addresses, error, error_size);
+ }
+ int snx_code_need(const SnxLinkInput* inputs, size_t count, size_t need[3], char* error, size_t error_size) {
+     (void)inputs, (void)need;
+--- a/src/common/cpu/recompiler/loader/code_loader_coff.c
++++ b/src/common/cpu/recompiler/loader/code_loader_coff.c
+@@ -465,7 +465,7 @@
+     return 0;
+ }
+ 
+-int snx_code_load_coff(SnxCodeLoader* loader, const SnxLinkInput* inputs, size_t count, const char* const* names,
++int snx_code_load_coff(SnxCodeLoader* loader, int publish, const SnxLinkInput* inputs, size_t count, const char* const* names,
+                        size_t name_count, SnxU64* addresses, char* error, size_t error_size) {
+     static const char* const region_names[SNX_CODE_REGIONS] = {"code", "read-only data", "data"};
+     Load ld = {0};
+@@ -574,14 +574,6 @@
+     if (pdata_count) qsort(snx_code_at(loader, kind_address[K_PDATA]), pdata_count, entry, snx_coff_compare_function);
+     snx_code_writable(0);
+     if (snx_code_publish(loader, start[SNX_CODE_TEXT], end[SNX_CODE_TEXT], error, error_size)) goto done;
+-#ifdef _WIN32
+-    /* the table where exceptions and longjmp find it: in the arena, read-only, for as long as the code lives */
+-    if (pdata_count && loader->machine == HOST_COFF &&
+-        !RtlAddFunctionTable((PRUNTIME_FUNCTION)(size_t)kind_address[K_PDATA], (DWORD)pdata_count, (DWORD64)ld.base)) {
+-        snprintf(error, error_size, "cannot register the function table of %zu functions", pdata_count);
+-        goto done;
+-    }
+-#endif
+     for (size_t i = 0; i < name_count; ++i) {
+         uint64_t address = 0;
+         if (snx_link_find(&ld.globals, names[i], &found)) {
+@@ -591,10 +583,34 @@
+             snx_code_lookup(loader, names[i], &address);
+         addresses[i] = address;
+     }
+-    for (size_t i = 0; i < ld.globals.capacity; ++i)
+-        if (ld.globals.keys[i] && !resolve(loader, &ld, ld.globals.values[i] >> 32, (uint32_t)ld.globals.values[i],
+-                                           &value, &section_start, error, error_size))
+-            snx_link_insert(&loader->symbols, ld.globals.keys[i], (size_t)value);
++#ifdef _WIN32
++    /* Register only after all fallible symbol lookups. The arena owns the tables until teardown. */
++    if (pdata_count && loader->machine == HOST_COFF) {
++        if (loader->unwind_count == loader->unwind_capacity) {
++            size_t capacity = loader->unwind_capacity ? 2 * loader->unwind_capacity : 16;
++            void** tables = realloc(loader->unwind_tables, capacity * sizeof(*tables));
++            if (!tables) {
++                snprintf(error, error_size, "out of memory tracking unwind tables");
++                goto done;
++            }
++            loader->unwind_tables = tables;
++            loader->unwind_capacity = capacity;
++        }
++        PRUNTIME_FUNCTION table = (PRUNTIME_FUNCTION)(size_t)kind_address[K_PDATA];
++        if (!RtlAddFunctionTable(table, (DWORD)pdata_count, (DWORD64)ld.base)) {
++            snprintf(error, error_size, "cannot register the function table of %zu functions", pdata_count);
++            goto done;
++        }
++        loader->unwind_tables[loader->unwind_count++] = table;
++    }
++#endif
++    /* A private module's descriptor and generated names may recur in the next module. */
++    if (publish) {
++        for (size_t i = 0; i < ld.globals.capacity; ++i)
++            if (ld.globals.keys[i] && !resolve(loader, &ld, ld.globals.values[i] >> 32, (uint32_t)ld.globals.values[i],
++                                               &value, &section_start, error, error_size))
++                snx_link_insert(&loader->symbols, ld.globals.keys[i], (size_t)value);
++    }
+     for (size_t i = 0; i < SNX_CODE_REGIONS; ++i)
+         if (end[i] > start[i]) loader->region[i].used = (size_t)(end[i] - ld.base - loader->region[i].start);
+     rc = 0;

@@ -1,0 +1,23 @@
+--- a/src/common/cpu/aarch64/cpu.h
++++ b/src/common/cpu/aarch64/cpu.h
+@@ -35,4 +35,11 @@
++#if defined(__cplusplus) && defined(_MSC_VER) && !defined(__clang__)
++#define RESTRICT    __restrict
++#define LIKELY(x)   (x)
++#define UNLIKELY(x) (x)
++#define SNX_INLINE static __forceinline
++#else
+ #define RESTRICT    __restrict__
+ #define LIKELY(x)   __builtin_expect(!!(x), 1)
+ #define UNLIKELY(x) __builtin_expect(!!(x), 0)
+ #define SNX_INLINE [[gnu::always_inline]] static inline
++#endif
+@@ -189,5 +196,7 @@
+     GuestFn fn;
+     if (UNLIKELY(offset >= c->code_hi - c->code_lo || (pc & 3))) return c->rt->miss;
+-#ifdef __cplusplus
++#if defined(__cplusplus) && defined(_MSC_VER) && !defined(__clang__)
++    fn = std::atomic_ref{c->disp[offset >> 2]}.load(std::memory_order_relaxed);
++#elif defined(__cplusplus)
+     fn = __atomic_load_n(&c->disp[offset >> 2], __ATOMIC_RELAXED);
+ #else

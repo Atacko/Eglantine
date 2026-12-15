@@ -21,6 +21,7 @@
 #include "common/frame_stats.h"
 #include "common/cityhash.h"
 #include "common/thread.h"
+#include "video_core/nvn/guest_memory.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
 #include "video_core/surface.h"
 #include "video_core/texture_cache/decode_bc.h"
@@ -161,6 +162,39 @@ void RunParallel(size_t count, const std::function<void(size_t)>& fn) {
         return;
     }
     GetDecodePool().Execute(count, fn);
+}
+
+namespace {
+template <typename F>
+void ForUploadSlices(size_t size, F&& copy) {
+    constexpr size_t SLICE = 1 << 20;
+    if (size < 4 * SLICE) {
+        if (size != 0) {
+            copy(0, size);
+        }
+        return;
+    }
+    RunParallel(1 + (size - 1) / SLICE, [&](size_t i) {
+        const size_t offset = i * SLICE;
+        copy(offset, (std::min)(SLICE, size - offset));
+    });
+}
+} // Anonymous namespace
+
+void CopyUploadBytes(u8* destination, const u8* source, size_t size) {
+    ForUploadSlices(size, [=](size_t offset, size_t length) {
+        std::memcpy(destination + offset, source + offset, length);
+    });
+}
+
+bool ReadUploadBytes(VC::GuestMemory& memory, u64 address, u8* destination, size_t size) {
+    std::atomic<bool> complete{true};
+    ForUploadSlices(size, [&](size_t offset, size_t length) {
+        if (!memory.Read(address + offset, destination + offset, length)) {
+            complete.store(false, std::memory_order_relaxed);
+        }
+    });
+    return complete.load(std::memory_order_relaxed);
 }
 
 u64 HashGuestBytes(const u8* data, u64 size) {

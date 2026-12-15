@@ -36,7 +36,7 @@
         <dc:license
    rdf:resource="https://www.gnu.org/licenses/gpl-3.0.html" />
         <dc:rights>2025 Eden Emulator Project</dc:rights>
-        <dc:source>https://git.eden-emu.dev</dc:source>
+        <dc:source>https://github.com/Eglantine-Community/Eglantine</dc:source>
       </cc:Work>
     </rdf:RDF>
   </metadata>

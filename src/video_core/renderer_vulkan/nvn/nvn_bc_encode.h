@@ -49,7 +49,8 @@ enum class BcBlocks : u32 {
 class BcGpuEncoder {
 public:
     /// Format of the storage views the encoder reads (and the ASTC decoder writes).
-    static constexpr VkFormat SOURCE_FORMAT = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+    // Both BC encoders read this intermediate as a layout(rgba8) storage image.
+    static constexpr VkFormat SOURCE_FORMAT = VK_FORMAT_R8G8B8A8_UNORM;
 
     /// True when the device can run the encoder (push descriptors, a storable RGBA8 format) and
     /// sample and copy into BC1/BC3 images.
@@ -162,7 +163,7 @@ inline constexpr u64 BC_TIMED_LOG_BYTES = u64{16} << 20;
     return u64{(width + 3) / 4} * ((height + 3) / 4) * layers * block_bytes;
 }
 
-/// The RGBA8 texels of one scratch fill at most (a single layer may need more: it is never split).
+/// Target upper bound for the RGBA8 texels of a single scratch fill.
 inline constexpr u64 BC_SCRATCH_BUDGET = u64{64} << 20;
 
 /// One scratch fill of a BC stand-in upload: `layers` consecutive layers of one level, written at
@@ -181,6 +182,11 @@ struct BcChunk {
 /// BC_SCRATCH_BUDGET (at least one layer each).
 [[nodiscard]] std::vector<BcChunk> SplitBcLayers(u32 level, u32 first_layer, u32 layers, u32 width,
                                                  u32 height, u32 x = 0, u32 y = 0);
+
+/// An upload can also split an oversized layer into horizontal bands. Each band starts on
+/// both a BC block row and a source tile row, and only the last can have a partial row.
+[[nodiscard]] std::vector<BcChunk> SplitBcUpload(u32 level, u32 first_layer, u32 layers, u32 width,
+                                                 u32 height, u32 row_alignment);
 
 /// Whether a copy of `width` x `height` texels at (`x`, `y`) of a `level_width` x `level_height`
 /// level of a BC image is block aligned: offsets on 4-texel boundaries, sizes multiples of 4 unless

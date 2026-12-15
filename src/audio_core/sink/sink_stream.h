@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "audio_core/common/common.h"
+#include "audio_core/sink/output_underrun.h"
 #include "common/bounded_threadsafe_queue.h"
 #include "common/common_types.h"
 #include "common/polyfill_thread.h"
@@ -41,6 +42,7 @@ struct SinkBuffer {
     u64 frames_played;
     u64 tag;
     bool consumed;
+    u32 frames_stored{};
 };
 
 /**
@@ -124,7 +126,7 @@ public:
      * @return The current system volume.
      */
     f32 GetSystemVolume() const {
-        return system_volume;
+        return system_volume.load(std::memory_order_relaxed);
     }
 
     /**
@@ -133,7 +135,7 @@ public:
      * @return The current device volume.
      */
     f32 GetDeviceVolume() const {
-        return device_volume;
+        return device_volume.load(std::memory_order_relaxed);
     }
 
     /**
@@ -142,7 +144,7 @@ public:
      * @param volume_ - The new system volume.
      */
     void SetSystemVolume(f32 volume_) {
-        system_volume = volume_;
+        system_volume.store(volume_, std::memory_order_relaxed);
     }
 
     /**
@@ -151,7 +153,7 @@ public:
      * @param volume_ - The new device volume.
      */
     void SetDeviceVolume(f32 volume_) {
-        device_volume = volume_;
+        device_volume.store(volume_, std::memory_order_relaxed);
     }
 
     /**
@@ -256,14 +258,20 @@ protected:
     std::string name{};
 
 private:
+    static constexpr u32 BufferQueueCapacity = 0x10000;
+    static constexpr std::size_t SampleBufferCapacity = 0x10000;
+
+    void QueueOutput(SinkBuffer buffer, std::span<const s16> samples);
+
     /// Ring buffer of the samples waiting to be played or consumed
-    Common::RingBuffer<s16, 0x10000> samples_buffer;
+    Common::RingBuffer<s16, SampleBufferCapacity> samples_buffer;
     /// Audio buffers queued and waiting to play
-    Common::SPSCQueue<SinkBuffer, 0x10000> queue;
+    Common::SPSCQueue<SinkBuffer, BufferQueueCapacity> queue;
     /// The currently-playing audio buffer
     SinkBuffer playing_buffer{};
-    /// The last played (or received) frame of audio, used when the callback underruns
-    std::array<s16, MaxChannels> last_frame{};
+    OutputUnderrun output_underrun;
+    std::atomic<bool> reset_output_history{};
+    std::atomic<bool> output_muted{};
     /// EDEN_NX2_AUDIO_LEVEL meter state.
     s32 level_peak{};
     u64 level_frames{};
@@ -280,9 +288,9 @@ private:
     /// The time the two above tracking variables were last written to
     std::chrono::nanoseconds last_sample_count_update_time{};
     /// Set by the audio render/in/out system which uses this stream
-    f32 system_volume{1.0f};
+    std::atomic<f32> system_volume{1.0f};
     /// Set via IAudioDevice service calls
-    f32 device_volume{1.0f};
+    std::atomic<f32> device_volume{1.0f};
     /// Signalled when ring buffer entries are consumed
     std::condition_variable_any release_cv;
     std::mutex release_mutex;

@@ -639,7 +639,7 @@ DynamicFixedState MakeDynamicFixedState(const GraphicsFixedState& state) {
     const u32 probe = Debug::Get().depth_probe;
     const bool probing = probe != 0 && DS::DepthTestEnable(ds) != 0 && DS::DepthFunc(ds) == 3;
     out.depth_test_enable = DS::DepthTestEnable(ds) != 0 && !Debug::Get().no_depth;
-    out.depth_write_enable = probing || DS::DepthWriteEnable(ds) != 0;
+    out.depth_write_enable = out.depth_test_enable && (probing || DS::DepthWriteEnable(ds) != 0);
     out.depth_compare_op =
         probing ? (probe == 1   ? VK_COMPARE_OP_LESS_OR_EQUAL
                    : probe == 2 ? VK_COMPARE_OP_GREATER_OR_EQUAL

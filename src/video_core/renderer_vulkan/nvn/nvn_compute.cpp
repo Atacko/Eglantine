@@ -9,7 +9,7 @@
 //   * the driver bank (c0) is laid out per shader from the control section (push constants, the
 //     uniform and storage buffer entry tables, the handle tables): FillComputeBank;
 //   * the shader's texture handle words live in that bank, so the pipeline cache's texture oracle
-//     classifies them with the program's tables (ComputeOracle).
+//     classifies them with the program's tables (DrawOracle).
 
 #include <algorithm>
 #include <array>
@@ -40,27 +40,6 @@ namespace Vulkan::Nvn {
 
 namespace {
 
-
-/// Answers the pipeline cache's "what texture is behind this handle word" for a compute program.
-class ComputeOracle final : public TextureOracle, public InputsProvider {
-public:
-    ComputeOracle(const DrawContext& context_, const VC::ComputeHandleTables& tables_)
-        : context{context_}, tables{tables_} {}
-
-    [[nodiscard]] TextureInfo Query(u32 stage, const VC::NvnHandleRecord& record) const override {
-        return context.QueryTexture(stage, record, &tables);
-    }
-    [[nodiscard]] std::string DescribeInputs(const PipelineBase* pipeline) const override {
-        return context.DescribeInputs(pipeline, true);
-    }
-    [[nodiscard]] std::unique_ptr<TextureOracle> Freeze(u32 stage_mask) const override {
-        return context.FreezeOracle(stage_mask, &tables);
-    }
-
-private:
-    const DrawContext& context;
-    VC::ComputeHandleTables tables;
-};
 
 static_assert(sizeof(BufferBinding) == sizeof(VC::BufferRange));
 
@@ -113,7 +92,7 @@ void DrawContext::PrefetchBoundCompute(u64 skip_hash) {
                                      control->inst_bytes)) {
         return;
     }
-    const ComputeOracle oracle{*this, control->compute.HandleTables()};
+    const DrawOracle oracle{*this, control->compute.HandleTables(), TextureSource::BindingsOnly};
     ComputeRequest request;
     request.program = {program_hash, &program.control[STAGE_COMPUTE], &program.code[STAGE_COMPUTE]};
     request.oracle = &oracle;
@@ -451,12 +430,15 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
                         program_hash, words[0], words[1], words[2], words[3], words[4], words[5],
                         words[6], words[7], input->desc.width, input->desc.height);
                 });
-            } else if (UpscaleNetwork(input_rect, output_rect, output_id)) {
+            } else if (UpscaleNetwork(input_rect, output_rect, output_id,
+                                      ComputeProgramDecodesSrgb(program_hash,
+                                                                program.code[STAGE_COMPUTE],
+                                                                control->inst_bytes))) {
                 host->HostCmd().ForgetComputePipeline();
                 if (VideoCommon::ShaderLog::Enabled()) {
                     // The game's own program is never translated or run: log its bytes and the
                     // inputs it would have read.
-                    const ComputeOracle log_oracle{*this, control->compute.HandleTables()};
+                    const DrawOracle log_oracle{*this, control->compute.HandleTables()};
                     ComputeRequest log_request;
                     log_request.program = {program_hash, &program.control[STAGE_COMPUTE],
                                            &program.code[STAGE_COMPUTE]};
@@ -477,18 +459,10 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         }
     }
 
-    const ComputeOracle oracle{*this, control->compute.HandleTables()};
+    const DrawOracle oracle{*this, control->compute.HandleTables()};
     const u64 generation = resources.Cache().ShaderGeneration();
     if (shader_generation != generation) {
-        pipeline.reset();
-        pipeline_memo = {};
-        pipeline_dirty = true;
-        bound_pipeline = VK_NULL_HANDLE;
-        bound_state.Reset();
-        last_kept = nullptr;
-        compute_memo = {};
-        last_compute_kept = nullptr;
-        shader_generation = generation;
+        ResetPipelineCache(generation);
     }
     ComputeMemo& memo = compute_memo[static_cast<size_t>(bound.program_serial) &
                                      (compute_memo.size() - 1)];

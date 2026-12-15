@@ -1,0 +1,106 @@
+diff --git a/src/common/cpu/recompiler/snx_recompiler.h b/src/common/cpu/recompiler/snx_recompiler.h
+--- a/src/common/cpu/recompiler/snx_recompiler.h
++++ b/src/common/cpu/recompiler/snx_recompiler.h
+@@ -102,6 +102,9 @@
+ SNX_RECOMPILER_API void snx_recompiler_set_live_code(struct snx_recompiler* r, int enabled);
+ /* Route calls between recompiled functions through CPU.disp so code invalidation can retire callees safely */
+ SNX_RECOMPILER_API void snx_recompiler_set_hook_direct_calls(struct snx_recompiler* r, int enabled);
++/* With direct call hooks enabled, allow guarded links inside a snx_recompile_from batch.
++   The caller must not install replacement functions inside the batch through CPU.disp. */
++SNX_RECOMPILER_API void snx_recompiler_set_local_links(struct snx_recompiler* r, int enabled);
+ /* Progress lines on stdout, as the scarletnx command prints them; off by default */
+ SNX_RECOMPILER_API void snx_recompiler_set_verbose(struct snx_recompiler* r, int verbose);
+ /* Optional Linux x86-64 loader for newly linked snx_recompile_from deltas only.
+@@ -219,6 +222,9 @@
+ /* Functions recompiled, and instructions without an emitter: always 0, as a module with one fails to build (kept so
+    callers of earlier versions still link) */
+ SNX_RECOMPILER_API size_t snx_recompiled_functions(const struct snx_recompiled* m);
++/* Sorted leader addresses, owned by the module for its lifetime. Use snx_recompiled_function
++   to get the current entry for an address (it can have been invalidated). */
++SNX_RECOMPILER_API const uint64_t* snx_recompiled_entries(const struct snx_recompiled* m, size_t* count);
+ SNX_RECOMPILER_API size_t snx_recompiled_fallbacks(const struct snx_recompiled* m);
+ /* Of the functions, those the native back end made: all of them, and 0 for a module from the cache folder */
+ SNX_RECOMPILER_API size_t snx_recompiled_x64_functions(const struct snx_recompiled* m);
+diff --git a/src/common/cpu/recompiler/codegen.h b/src/common/cpu/recompiler/codegen.h
+--- a/src/common/cpu/recompiler/codegen.h
++++ b/src/common/cpu/recompiler/codegen.h
+@@ -41,6 +41,7 @@
+        them */
+     int check_fetch;
+     int hook_direct_calls;
++    int guarded_links; /* native calls inside this batch, with invalidation checks */
+     /* the words read from a module whose copy can change while it is read (SnxCodeImage.generation), each taken from
+        the module once, so discovery, the jump tables, the emitter and the JIT cache's hash agree on one version of
+        every word: the one the code is built from. One block: read_capacity addresses, as many words, as many marks */
+diff --git a/src/common/cpu/recompiler/library.c b/src/common/cpu/recompiler/library.c
+--- a/src/common/cpu/recompiler/library.c
++++ b/src/common/cpu/recompiler/library.c
+@@ -79,6 +79,7 @@
+     unsigned jobs;
+     int verbose;
+     int hook_direct_calls;
++    int local_links;
+     snx_progress_fn progress; /* told as each code unit finishes, NULL for nobody */
+     void* progress_user;
+     int live_code; /* the modules' JIT reads the caller's code ranges in place, not a copy */
+@@ -324,6 +325,9 @@
+ }
+ void snx_recompiler_set_hook_direct_calls(struct snx_recompiler* r, int enabled) {
+     if (r) r->hook_direct_calls = enabled != 0;
++}
++void snx_recompiler_set_local_links(struct snx_recompiler* r, int enabled) {
++    if (r) r->local_links = enabled != 0;
+ }
+ void snx_recompiler_set_verbose(struct snx_recompiler* r, int verbose) { r->verbose = verbose; }
+
+@@ -818,6 +822,7 @@
+     if (u->last == u->first) return 0;
+     SnxNativeOptions options = {0};
+     options.refused = &u->x64_refused;
++    options.stale = q->codegen->guarded_links;
+     options.without = q->r->without;
+     options.without_count = q->r->without_count;
+     unsigned char* made = (unsigned char*)calloc(u->last - u->first, 1);
+@@ -965,7 +970,7 @@
+     key_u64(&k, (uint64_t)(unsigned char)r->opt);
+     key_u64(&k, snx_a64_decoder_hash()); /* what each word decodes to: the decoder and the guest's features */
+     key_u64(&k, r->features);
+-    key_u64(&k, (uint64_t)codegen->hook_direct_calls);
++    key_u64(&k, codegen->guarded_links ? 2 : (uint64_t)codegen->hook_direct_calls);
+     key_u64(&k, (uint64_t)prune_rtlib);
+     {
+         /* the native back end that made the code, and the host's features it made it with */
+@@ -1178,7 +1183,7 @@
+         if (failed) snprintf(error, sizeof(error), "out of memory");
+         for (i = 0; !failed && i < entry_count; ++i) addresses[i] = e[i].address, functions[i] = e[i].function;
+         if (!failed)
+-            failed = native_descriptor(codegen, addresses, functions, entry_count, codegen->hook_direct_calls,
++            failed = native_descriptor(codegen, addresses, functions, entry_count, m->hook_direct_calls,
+                                        &descriptor_object, &descriptor_size, error, sizeof(error));
+         free(e);
+         free(addresses);
+@@ -1433,6 +1438,12 @@
+        processes using the folder share. Without the memory for the path there is no file, and the JIT still works */
+     if (r->cache && m->view_count) m->jit_cache_path = snx_path_join(r->cache, "library-jit.cache");
+     m->hook_direct_calls = codegen->hook_direct_calls;
++    /* Keep the invalidation map and stale bytes. Only fixed calls to other functions
++       discovered together may bypass dispatch. Singletons keep their old cache key. */
++    if (incremental && r->local_links && m->hook_direct_calls && codegen->function_count > 1) {
++        codegen->guarded_links = 1;
++        codegen->hook_direct_calls = 0;
++    }
+     int rc;
+     r->x64_made = 0;
+     rc = recompile_native(r, m, codegen, incremental);
+@@ -1563,6 +1574,11 @@
+ void snx_recompiled_range(const struct snx_recompiled* m, uint64_t* code_lo, uint64_t* code_hi) {
+     if (code_lo) *code_lo = m->code_lo;
+     if (code_hi) *code_hi = m->code_hi;
++}
++
++const uint64_t* snx_recompiled_entries(const struct snx_recompiled* m, size_t* count) {
++    *count = m->entry_count;
++    return m->entry_addresses;
+ }
+
+ size_t snx_recompiled_functions(const struct snx_recompiled* m) { return m->functions; }

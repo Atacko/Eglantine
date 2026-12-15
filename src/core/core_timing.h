@@ -90,6 +90,14 @@ public:
     /// Checks if core timing is running.
     bool IsRunning() const;
 
+    /// Requests that Advance() and the timing thread stop dispatching events.
+    void RequestStop();
+
+    /// Checks whether a cooperative stop was requested.
+    bool IsStopRequested() const {
+        return stop_requested.load(std::memory_order_acquire);
+    }
+
     /// Checks if the timer thread has started.
     bool HasStarted() const {
         return has_started;
@@ -131,6 +139,11 @@ public:
     [[nodiscard]] std::chrono::microseconds GetGlobalTimeUs() const noexcept;
     [[nodiscard]] std::chrono::nanoseconds GetGlobalTimeNs() const noexcept;
 
+    /// A new value indicates a resume, including pauses shorter than a video frame.
+    [[nodiscard]] u64 LastResumeTick() const noexcept {
+        return static_cast<u64>(pause_end_time.load(std::memory_order_relaxed));
+    }
+
     /// Checks for events manually and returns time in nanoseconds for next event, threadsafe.
     std::optional<s64> Advance();
 
@@ -149,7 +162,7 @@ public:
     s64 timer_resolution_ns;
 #endif
     u64 event_fifo_id = 0;
-    s64 pause_end_time{};
+    std::atomic<s64> pause_end_time{};
     /// Cycle timing
     u64 cpu_ticks{};
     s64 downcount{};
@@ -163,6 +176,7 @@ public:
     std::atomic<bool> paused_set{};
     std::atomic<bool> wait_set{};
     std::atomic<bool> has_started{};
+    std::atomic<bool> stop_requested{};
     bool is_multicore{};
 };
 

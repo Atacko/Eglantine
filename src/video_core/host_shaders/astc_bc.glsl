@@ -44,12 +44,23 @@ uvec4 AstcBlock(uint ax, uint ay, uint z) {
     offset += (block_y & block_height_mask) << 9u;
     offset += (pos.x >> 6u) << x_shift;
     offset += swizzle;
+#ifdef NVN_ASTC
+    offset += in_offset * 16u;
+#endif
     return astc_data[offset / 16u];
 }
 
 vec4 UnpackTexel(uint word) {
+#ifdef NVN_ASTC
+    // Match a normalized RGBA8 image load. A single rounded reciprocal of 255 can shift
+    // a channel by one ULP, changing the closest BC palette entry.
+    const vec4 value = vec4(uvec4(word & 0xFFu, (word >> 8u) & 0xFFu, (word >> 16u) & 0xFFu, word >> 24u));
+    precise vec4 result = value * (1.0 / 256.0) + value * (1.0 / 65280.0);
+    return result;
+#else
     return vec4(uvec4(word & 0xFFu, (word >> 8u) & 0xFFu, (word >> 16u) & 0xFFu, word >> 24u)) /
            255.0;
+#endif
 }
 
 /* the i-th texel of the block, from the packed words: what bcn_encode.glsl's encoders read */
@@ -84,8 +95,13 @@ layout(constant_id = 1) const uint ASTC_BC_REFINE = 0u;
 /* The block at (bx, by) of slice z, its words written where the level's blocks go, cx to a row. */
 void Store(uint cx, uint cy, uint bx, uint by, uint z) {
     const uint at = (z * cy + by) * cx + bx;
+#ifdef NVN_ASTC
+    const uint kind = bc_mode;
+    const bool refine = false;
+#else
     const uint kind = ASTC_BC_KIND;
     const bool refine = ASTC_BC_REFINE != 0u;
+#endif
     const uint real = InsideMask(bx, by);
     if (kind == MODE_BC3) {
         out_blocks[out_offset + at * 2u] = EncodeAlpha();
@@ -154,8 +170,13 @@ void LoadBlock(uint bx, uint by, uint z) {
    dispatches an invocation an ASTC block for these, which is the common case: the titles here
    ship 8x8. */
 void PerAstcBlock(uint cx, uint cy) {
+#ifdef NVN_ASTC
+    const uint ax = block_position.x;
+    const uint ay = block_position.y;
+#else
     const uint ax = gl_GlobalInvocationID.x;
     const uint ay = gl_GlobalInvocationID.y;
+#endif
     const uint z = gl_WorkGroupID.z;
     if (ax >= blocks_x || ay >= blocks_y) {
         return;
@@ -188,14 +209,45 @@ void PerAstcBlock(uint cx, uint cy) {
 }
 
 void main() {
+#ifdef NVN_ASTC
+    block_position = gl_GlobalInvocationID.xy;
+    width = base_width;
+    height = base_height;
+    blocks_x = base_blocks_x;
+    blocks_y = base_blocks_y;
+    in_offset = 0u;
+    out_offset = base_out_offset;
+    if (mip_count > 1u) {
+        // A whole small mip fits in one workgroup. All lanes use the same
+        // descriptor pair, level geometry and block-linear tiling parameters.
+        const uint mip = gl_WorkGroupID.y;
+        if (mip != 0u) {
+            width = max(1u, base_width >> mip);
+            height = max(1u, base_height >> mip);
+            blocks_x = (width + block_w - 1u) / block_w;
+            blocks_y = (height + block_h - 1u) / block_h;
+            const uvec2 offsets = mip_offsets[mip - 1u];
+            in_offset = offsets.x;
+            out_offset += offsets.y;
+        }
+        const bool whole = ((block_w | block_h) & 3u) == 0u;
+        const uint columns = whole ? blocks_x : ((width + 3u) >> 2u);
+        block_position = uvec2(gl_LocalInvocationIndex % columns, gl_LocalInvocationIndex / columns);
+    }
+#endif
     const uint cx = (width + 3u) >> 2u;
     const uint cy = (height + 3u) >> 2u;
     if (((block_w | block_h) & 3u) == 0u) {
         PerAstcBlock(cx, cy);
         return;
     }
+#ifdef NVN_ASTC
+    const uint bx = block_position.x;
+    const uint by = block_position.y;
+#else
     const uint bx = gl_GlobalInvocationID.x;
     const uint by = gl_GlobalInvocationID.y;
+#endif
     const uint z = gl_WorkGroupID.z;
     if (bx >= cx || by >= cy) {
         return;

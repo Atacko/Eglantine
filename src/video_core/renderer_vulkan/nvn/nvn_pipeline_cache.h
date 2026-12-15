@@ -69,6 +69,11 @@ inline constexpr u32 MAX_VERTEX_STREAMS = 16;
 inline constexpr u32 MAX_VIEWPORTS = 16;
 /// NVNshaderStage numbering: 0 vertex, 1 fragment, 2 geometry, 3 tess control, 4 tess
 /// evaluation, 5 compute, 6 task, 7 mesh.
+inline constexpr u32 STAGE_VERTEX = 0;
+inline constexpr u32 STAGE_FRAGMENT = 1;
+inline constexpr u32 STAGE_GEOMETRY = 2;
+inline constexpr u32 STAGE_TESS_CONTROL = 3;
+inline constexpr u32 STAGE_TESS_EVAL = 4;
 inline constexpr u32 STAGE_COMPUTE = 5;
 inline constexpr u32 STAGE_TASK = 6;
 inline constexpr u32 STAGE_MESH = 7;
@@ -250,6 +255,10 @@ public:
 /// The texture the replay will bind behind a handle word of a shader (what translation needs).
 using TextureInfo = VC::NvnTextureInfo;
 
+/// A partial snapshot (a disk observation or command lookahead) cannot answer this query.
+/// Defer the request to live replay instead of guessing a texture type.
+struct UncapturedTextureQuery {};
+
 /// Answers "what is behind this handle word right now". Implemented by the replay from its
 /// binding state; consulted while a stage is translated and, for cached pipelines, to check that
 /// a cached variant is still valid for the draw.
@@ -310,6 +319,17 @@ struct TextureQuery {
     u32 stage{};
     VC::NvnHandleRecord record;
     TextureInfo info;
+
+    [[nodiscard]] bool Matches(const TextureInfo& current) const {
+        return info.type == current.type && info.format == current.format &&
+               info.is_integer == current.is_integer;
+    }
+
+    [[nodiscard]] bool IsCombined() const {
+        return stage < STAGE_COUNT && !record.storage_image && record.bank == VC::HandleBank &&
+               record.offset >= VC::CombinedHandleBase && record.offset < VC::CombinedHandleEnd &&
+               record.offset % VC::HandleStride == 0;
+    }
 };
 
 /// Per translated stage data the replay needs at draw time.
@@ -381,12 +401,20 @@ struct PipelineBase {
     std::vector<TextureQuery> queries;
     /// True when every query reads only HandleBank (c2) of a stage < 8.
     bool queries_handle_bank_only{true};
+    bool queries_combined_only{}; ///< every query is a validated combined texture slot
     /// Bitmask of NVNshaderStage values present in `queries`.
     u32 query_stage_mask{0};
     /// Shader log: set at creation while the log is on, otherwise null. `logged` is claimed by
     /// the first lookup that returns the pipeline to a draw/dispatch after the log started.
     std::shared_ptr<PipelineLogInfo> log;
     std::atomic<bool> logged{false};
+    // Published pipelines can come from disk, lookahead or a real draw. Only a confirmed use
+    // supplies a validated guest state and texture answers for portable discovery.
+    // Guarded by pipeline_mutex. First use of preloaded material is also an opportunity
+    // to start compiling adjacent new combinations before a miss stalls the draw.
+    enum class Arrival : u8 { Live, Preloaded, Prefetched };
+    Arrival arrival{Arrival::Live};
+    std::atomic<bool> observed{};
     std::array<PipelineStage, STAGE_COUNT> stages;
     /// Revalidation: true when `oracle` still answers every query as it did at translation.
     [[nodiscard]] bool QueriesMatch(const TextureOracle& oracle) const;
@@ -424,7 +452,6 @@ struct GraphicsPipeline : PipelineBase {
     /// `optimized_handle`, and draws recorded from then on bind it. `pipeline` stays alive (draws
     /// in flight may use it) until the pipeline is destroyed.
     bool fast_linked{};
-    std::atomic<bool> prefetched_unused{};
     std::atomic<bool> optimize_deferred{false};
     std::atomic<u64> optimize_last_present{0};
     u32 optimize_present_count{0};
@@ -447,7 +474,6 @@ struct ComputeRequest {
 };
 
 struct ComputePipeline : PipelineBase {
-    std::atomic<bool> prefetched_unused{};
 };
 
 struct PipelineCacheOptions {
@@ -532,6 +558,7 @@ struct PipelineCacheStats {
     u64 async_queued{};        ///< compiles handed to the workers
     u64 async_failed{};        ///< worker compiles that produced no pipeline (cached as rejected)
     u64 async_not_ready{};     ///< lookups answered "not ready" (a draw/dispatch was skipped)
+    u64 preload_promoted{};    ///< saved recipes started by lookahead ahead of their loader slot
     u64 preload_waits{};       ///< synchronous lookups that waited for the preload or a pending key
     u64 preload_wait_ns{};     ///< ... and the total time they waited
     u64 prefetch_queued{};
@@ -539,6 +566,8 @@ struct PipelineCacheStats {
     u64 gpl_fast_links{};      ///< GPL path: pipelines fast-linked from libraries
     u64 gpl_cached_links{};    ///< ... of which every library was compiled already
     u64 gpl_translations_reused{}; ///< GPL path: pipelines built from an earlier translation
+    u64 stages_reused{};       ///< individual stages reused across different program combinations
+    u64 gpl_modules_reused{};  ///< identical modules shared by different sets
     u64 gpl_whole{};           ///< GPL path: pipelines the libraries cannot express, compiled whole
     u64 gpl_optimized{};       ///< whole compiles published in place of a fast-linked pipeline
     u64 gpl_shader_sets_warmed{}; ///< GPL path: shader sets whose library parts the preload compiled
@@ -579,6 +608,8 @@ public:
     [[nodiscard]] std::shared_ptr<GraphicsPipeline> GetGraphics(const GraphicsRequest& request,
                                                                 bool* not_ready = nullptr,
                 const std::function<void(u64)>& look_ahead = {});
+    /// A hint to stop walking command lists when the bounded compile queue has filled.
+    [[nodiscard]] bool CanPrefetch() const;
     void PrefetchGraphics(const GraphicsRequest& request, u64 current_key);
     void PrefetchCompute(const ComputeRequest& request, u64 skip_hash);
     [[nodiscard]] std::shared_ptr<ComputePipeline> GetCompute(

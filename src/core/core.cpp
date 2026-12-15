@@ -355,6 +355,7 @@ struct System::Impl {
         service_manager = std::make_shared<Service::SM::ServiceManager>(kernel);
         services.emplace(service_manager, system, stop_event.get_token());
 
+        is_stop_requested.store(false, std::memory_order_release);
         is_powered_on = true;
         exit_locked = false;
         exit_requested = false;
@@ -576,6 +577,23 @@ struct System::Impl {
         is_shutting_down = shutting_down;
     }
 
+    bool IsStopRequested() const {
+        return is_stop_requested.load(std::memory_order_acquire);
+    }
+
+    void RequestStop() {
+        // Set the flag before anything touches the worker threads: they poll it to leave their
+        // loops without a QThread::terminate().
+        if (is_stop_requested.exchange(true, std::memory_order_acq_rel)) {
+            return;
+        }
+        stop_event.request_stop();
+        core_timing.RequestStop();
+        if (gpu_core) {
+            gpu_core->RequestStop();
+        }
+    }
+
     Loader::ResultStatus GetGameName(std::string& out) const {
         return app_loader ? app_loader->ReadTitle(out) : Loader::ResultStatus::ErrorNotInitialized;
     }
@@ -645,6 +663,7 @@ struct System::Impl {
     std::atomic_bool is_paused{};
     std::atomic_bool is_shutting_down{};
     std::atomic_bool is_powered_on{};
+    std::atomic_bool is_stop_requested{};
     bool is_multicore : 1 = false;
     bool extended_memory_layout : 1 = false;
     bool exit_locked : 1 = false;
@@ -699,6 +718,14 @@ bool System::IsShuttingDown() const {
 
 void System::SetShuttingDown(bool shutting_down) {
     impl->SetShuttingDown(shutting_down);
+}
+
+bool System::IsStopRequested() const {
+    return impl->IsStopRequested();
+}
+
+void System::RequestStop() {
+    impl->RequestStop();
 }
 
 void System::DetachDebugger() {

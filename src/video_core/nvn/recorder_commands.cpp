@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 
 #include "common/boot_counter.h"
@@ -98,6 +99,9 @@ CommandBufferObject* Recorder::Impl::Recording(u64 cmd_va, const char* function)
         ++stats.records_dropped;
         return nullptr;
     }
+    if (cb->bindings_va) {
+        DrainBindings(*cb);
+    }
     return cb;
 }
 
@@ -150,6 +154,17 @@ u64* Recorder::Impl::AllocRecord(CommandBufferObject& cb, Op op, u16 flags, u32 
         }
     }
     cb.words.resize(end);
+    cb.last_record = index;
+    if (op == Op::CallList || ((flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op))) {
+        if (index < cb.index.end) {
+            cb.index.expand.push_back(index);
+            cb.index.has_calls |= op == Op::CallList;
+        }
+    } else if (op == Op::BindUniformBuffers && index < cb.index.end) {
+        cb.index.uniforms.push_back(index);
+    } else if (op == Op::End) {
+        cb.index.end = (std::min)(index, cb.index.end);
+    }
     *reinterpret_cast<RecordHeader*>(&cb.words[index]) =
         RecordHeader{static_cast<u16>(op), flags, size};
     ++stats.records_recorded;
@@ -265,6 +280,9 @@ void Recorder::AddCommandMemory(u64 cmd_va, u64 memory_pool_va, s64 offset, u64 
     if (!cb) {
         return;
     }
+    if (cb->bindings_va) {
+        impl->DrainBindings(*cb);
+    }
     const MemoryPoolObject* pool =
         memory_pool_va
             ? impl->Lookup(impl->memory_pools, ObjectKind::MemoryPool, memory_pool_va, __func__)
@@ -292,14 +310,20 @@ void Recorder::AddControlMemory(u64 cmd_va, u64 size) {
 }
 
 u64 Recorder::GetCommandMemoryUsed(u64 cmd_va) {
-    const CommandBufferObject* cb =
+    CommandBufferObject* cb =
         impl->Lookup(impl->command_buffers, ObjectKind::CommandBuffer, cmd_va, __func__);
+    if (cb && cb->bindings_va) {
+        impl->DrainBindings(*cb);
+    }
     return cb ? cb->used : 0;
 }
 
 u64 Recorder::GetCommandMemoryFree(u64 cmd_va) {
-    const CommandBufferObject* cb =
+    CommandBufferObject* cb =
         impl->Lookup(impl->command_buffers, ObjectKind::CommandBuffer, cmd_va, __func__);
+    if (cb && cb->bindings_va) {
+        impl->DrainBindings(*cb);
+    }
     return cb && cb->end > cb->cur ? cb->end - cb->cur : 0;
 }
 
@@ -317,6 +341,10 @@ u64 Recorder::GetControlMemorySize(u64 cmd_va) {
     return GetControlMemoryFree(cmd_va);
 }
 
+void Recorder::SetBindingQueues(u64 address) {
+    impl->binding_queues = address;
+}
+
 void Recorder::BeginRecording(u64 cmd_va) {
     CommandBufferObject* cb =
         impl->Lookup(impl->command_buffers, ObjectKind::CommandBuffer, cmd_va, __func__);
@@ -328,6 +356,14 @@ void Recorder::BeginRecording(u64 cmd_va) {
     }
     impl->AbandonRecording(*cb); // drops the references of a recording that never ended
     cb->recording = 2; // the first record is the handle: there is no BEGIN record
+    const u32 slot = static_cast<u32>(cb->serial);
+    if (impl->binding_queues && slot < BindingQueue::Slots) {
+        const u64 address = impl->binding_queues + slot * sizeof(BindingQueue);
+        const u64 header[]{cb->serial, 0};
+        if (impl->memory.Write(address, header, sizeof(header))) {
+            cb->bindings_va = address;
+        }
+    }
 }
 
 u64 Recorder::EndRecording(u64 cmd_va) {
@@ -357,27 +393,23 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     }
     impl->ReleaseRefs(extra);
     list->refs.erase(std::unique(list->refs.begin(), list->refs.end()), list->refs.end());
-    // Index the records that need work at submit and retain synthetic callees.
-    const u64* const words = list->words.data();
-    RecordReader reader{words, list->words.size()};
-    size_t offset = 0;
-    while (const RecordHeader* header = reader.Next()) {
-        const Op op = RecordOp(header);
-        if (op == Op::CallList) {
-            const u64 callee = RecordPayload<CallListPayload>(header)->handle;
-            if (callee >= SYNTHETIC_BASE) {
-                list->callees.push_back(callee);
+    list->index = std::move(cb->index);
+    cb->index = {};
+    if (list->index.has_calls) {
+        // Only calls to synthetic lists need to be retained. Payloads are complete now.
+        for (size_t offset : list->index.expand) {
+            const auto* header = reinterpret_cast<const RecordHeader*>(&list->words[offset]);
+            if (RecordOp(header) == Op::CallList) {
+                const u64 callee = RecordPayload<CallListPayload>(header)->handle;
+                if (callee >= SYNTHETIC_BASE) {
+                    list->callees.push_back(callee);
+                }
             }
-            list->expansion_offsets.push_back(offset);
-        } else if ((header->flags & RECORD_FLAG_DEFERRED) && IsDeferrableOp(op)) {
-            list->expansion_offsets.push_back(offset);
         }
-        offset = static_cast<size_t>(reader.Cursor() - words);
+        std::sort(list->callees.begin(), list->callees.end());
+        list->callees.erase(std::unique(list->callees.begin(), list->callees.end()),
+                            list->callees.end());
     }
-    list->record_end = offset;
-    std::sort(list->callees.begin(), list->callees.end());
-    list->callees.erase(std::unique(list->callees.begin(), list->callees.end()),
-                        list->callees.end());
 
     const u64 handle = cb->begin;
     std::vector<std::pair<u64, u64>> ranges = std::move(cb->pieces);
@@ -386,6 +418,7 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     cb->actions.clear();
     cb->pieces.clear();
     cb->ref_cache.fill(0);
+    impl->FinishBindings(*cb);
     cb->recording = 0;
     impl->InsertList(handle, ranges, std::move(list));
     return handle;
@@ -452,17 +485,220 @@ void Recorder::RecordScalar(ScalarCommand command, u64 cmd_va,
     }
 }
 
-bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va,
-                               const std::array<s32, 4>& values) {
-    if (command == ScalarCommand::None || cmd_va == 0) {
+namespace {
+
+// Adjacent single bindings in the same stage have the same effect as an array bind.
+// Compact only host records. The virtual cursor still advances by the full command and
+// segment transitions, deferred guest reads and all intervening records stay separate.
+template <typename Payload, typename Element>
+bool AppendBinding(Recorder::Impl& impl, CommandBufferObject& cb, Op op, u32 stage, u32 index,
+                   const Element& value) {
+    constexpr size_t bytes = sizeof(RecordHeader) + sizeof(Payload) + sizeof(Element);
+    static_assert(bytes % sizeof(u64) == 0);
+    if (cb.words.empty() || !cb.cur || cb.cur > cb.end ||
+        cb.end - cb.cur < bytes + COMMAND_RESERVE ||
+        cb.words.capacity() - cb.words.size() < sizeof(Element) / sizeof(u64)) {
         return false;
     }
-    // The JIT callback runs with the guest's FP controls. Admit viewport coordinates that
-    // convert exactly, independent of rounding mode and without altering exception flags.
-    constexpr s32 exact_limit = 1 << 24;
-    if (command == ScalarCommand::Viewport && std::ranges::any_of(values, [](s32 value) {
-            return value < -exact_limit || value > exact_limit;
-        })) {
+    auto* header = reinterpret_cast<RecordHeader*>(&cb.words[cb.last_record]);
+    if (RecordOp(header) != op || header->flags != 0 ||
+        RecordPayloadSize(header) < sizeof(Payload)) {
+        return false;
+    }
+    auto* payload = reinterpret_cast<Payload*>(header + 1);
+    if (payload->stage != stage || payload->count == 0 || payload->count >= 32 ||
+        payload->first + payload->count != index ||
+        RecordPayloadSize(header) != sizeof(Payload) + sizeof(Element) * payload->count) {
+        return false;
+    }
+    const size_t tail = cb.words.size();
+    cb.words.resize(tail + sizeof(Element) / sizeof(u64));
+    std::memcpy(cb.words.data() + tail, &value, sizeof(value));
+    ++payload->count;
+    header->size += sizeof(Element);
+    cb.cur += bytes;
+    cb.used += bytes;
+    ++impl.stats.records_recorded;
+    return true;
+}
+
+void EmitVertexBuffer(Recorder::Impl& impl, CommandBufferObject& cb, s32 index, u64 address,
+                      u64 size) {
+    auto* payload =
+        impl.Emit<BindVertexBuffersPayload>(cb, Op::BindVertexBuffers, 0, sizeof(BufferRange));
+    payload->first = static_cast<u32>(index);
+    payload->count = 1;
+    *const_cast<BufferRange*>(TrailingArray<BufferRange>(payload)) = BufferRange{address, size};
+}
+
+void EmitBuffer(Recorder::Impl& impl, CommandBufferObject& cb, Op op, u32 stage, s32 index,
+                u64 address, u64 size) {
+    if (index < 32 &&
+        AppendBinding<BindBuffersPayload>(impl, cb, op, stage, static_cast<u32>(index),
+                                          BufferRange{address, size})) {
+        return;
+    }
+    auto* payload = impl.Emit<BindBuffersPayload>(cb, op, 0, sizeof(BufferRange));
+    payload->stage = stage;
+    payload->first = static_cast<u32>(index);
+    payload->count = 1;
+    *const_cast<BufferRange*>(TrailingArray<BufferRange>(payload)) = BufferRange{address, size};
+}
+
+void EmitHandle(Recorder::Impl& impl, CommandBufferObject& cb, Op kind, u32 stage, s32 index,
+                u64 handle) {
+    const u64 rebased = RebaseHandle(kind, handle, cb.tex_base, cb.samp_base);
+    if (AppendBinding<BindHandlesPayload>(impl, cb, kind, stage, static_cast<u32>(index), rebased)) {
+        return;
+    }
+    auto* payload = impl.Emit<BindHandlesPayload>(cb, kind, 0, sizeof(u64));
+    payload->stage = stage;
+    payload->first = static_cast<u32>(index);
+    payload->count = 1;
+    payload->tex_base = cb.tex_base;
+    payload->samp_base = cb.samp_base;
+    *const_cast<u64*>(TrailingArray<u64>(payload)) = rebased;
+}
+
+void EmitIndexedDraw(Recorder::Impl& impl, CommandBufferObject& cb, u32 mode, u32 index_type,
+                     u32 count, u64 index_address, s32 base_vertex, u32 base_instance,
+                     u32 instance_count) {
+    auto* payload = impl.Emit<DrawIndexedPayload>(cb, Op::DrawIndexed);
+    payload->mode = mode;
+    payload->index_type = index_type;
+    payload->count = count;
+    payload->base_vertex = base_vertex;
+    payload->base_instance = base_instance;
+    payload->instance_count = instance_count;
+    payload->index_address = index_address;
+    payload->max_draws = 1;
+}
+
+void EmitState(Recorder::Impl& impl, CommandBufferObject& cb, u32 index, const u8* bytes) {
+    const u32 size = STATE_OBJECT_SIZES[index];
+    auto* payload = impl.Emit<BindStatePayload>(cb, Op::BindState, 0, size);
+    payload->kind = index;
+    payload->size = size;
+    std::memcpy(payload + 1, bytes, size);
+}
+
+u32 ProgramStages(u32 stages, u32 program_stages) {
+    constexpr u32 compute_bit = 1U << 5;
+    return (stages & program_stages & compute_bit) != 0 ? stages
+                                                        : stages | (program_stages & ~compute_bit);
+}
+
+bool HasRoom(const CommandBufferObject& cb, size_t payload_bytes) {
+    const size_t bytes = sizeof(RecordHeader) + Align8(payload_bytes);
+    return cb.cur && cb.cur <= cb.end && cb.end - cb.cur >= bytes + COMMAND_RESERVE &&
+           cb.words.capacity() - cb.words.size() >= bytes / sizeof(u64);
+}
+
+} // namespace
+
+void Recorder::Impl::FinishBindings(CommandBufferObject& cb) {
+    if (cb.bindings_va) {
+        constexpr u64 inactive = 0;
+        memory.Write(cb.bindings_va, &inactive, sizeof(inactive));
+        cb.bindings_va = 0;
+    }
+}
+
+bool Recorder::Impl::DrainBindings(CommandBufferObject& cb, bool fast) {
+    BindingQueue queue;
+    if (fast ? !memory.TryReadNormalPage(cb.bindings_va, &queue, sizeof(queue))
+             : !memory.Read(cb.bindings_va, &queue, sizeof(queue))) {
+        if (!fast) {
+            FinishBindings(cb);
+            ++stats.bad_guest_read;
+        }
+        return false;
+    }
+    if (queue.serial != cb.serial || queue.count > BindingQueue::Capacity) {
+        if (!fast) {
+            FinishBindings(cb);
+            ++stats.bad_argument;
+        }
+        return false;
+    }
+    if (queue.count == 0) {
+        return true;
+    }
+
+    // A direct callback may neither allocate nor cross a segment boundary. Leave the
+    // entire queue for the ordinary HLE handler if the worst-case expansion cannot fit.
+    constexpr size_t largest = sizeof(RecordHeader) +
+        (std::max)({sizeof(BindHandlesPayload) + sizeof(u64),
+                    sizeof(BindBuffersPayload) + sizeof(BufferRange),
+                    sizeof(BindVertexBuffersPayload) + sizeof(BufferRange),
+                    sizeof(CallListPayload), sizeof(BindStatePayload) + sizeof(u64),
+                    sizeof(DrawIndexedPayload)});
+    if (fast && !HasRoom(cb, largest * queue.count - sizeof(RecordHeader))) {
+        return false;
+    }
+    constexpr u32 empty = 0;
+    if (!memory.Write(cb.bindings_va + offsetof(BindingQueue, count), &empty, sizeof(empty))) {
+        if (!fast) {
+            FinishBindings(cb);
+            ++stats.bad_guest_read;
+        }
+        return false;
+    }
+    for (u32 i = 0; i < queue.count; ++i) {
+        const auto& entry = queue.entries[i];
+        if (entry.command == static_cast<u32>(ScalarCommand::DrawElementsInstanced)) {
+            const auto draw = std::bit_cast<BindingQueue::IndexedDraw>(entry);
+            EmitIndexedDraw(*this, cb, draw.mode_and_type & 0xffff, draw.mode_and_type >> 16,
+                            draw.count, draw.index_address, draw.base_vertex, draw.base_instance,
+                            draw.instance_count);
+            continue;
+        }
+        if (entry.stage >= 8 || entry.index < 0) {
+            ++stats.bad_argument;
+            continue;
+        }
+        switch (entry.command) {
+        case static_cast<u32>(ScalarCommand::BindTexture):
+            EmitHandle(*this, cb, Op::BindTextures, entry.stage, entry.index, entry.value);
+            break;
+        case static_cast<u32>(ScalarCommand::BindUniformBuffer):
+            EmitBuffer(*this, cb, Op::BindUniformBuffers, entry.stage, entry.index, entry.value,
+                       (entry.size + 0xff) & ~u64{0xff});
+            break;
+        case static_cast<u32>(ScalarCommand::BindStorageBuffer):
+            EmitBuffer(*this, cb, Op::BindStorageBuffers, entry.stage, entry.index, entry.value,
+                       entry.size);
+            break;
+        case static_cast<u32>(ScalarCommand::BindVertexBuffer):
+            if (entry.index < 16) {
+                EmitVertexBuffer(*this, cb, entry.index, entry.value, entry.size);
+            } else {
+                ++stats.bad_argument;
+            }
+            break;
+        case static_cast<u32>(ScalarCommand::CallCommands):
+            Emit<CallListPayload>(cb, Op::CallList)->handle = entry.value;
+            break;
+        case static_cast<u32>(ScalarCommand::BindState): {
+            const auto kind = static_cast<u32>(entry.index);
+            if (kind >= std::size(STATE_OBJECT_SIZES) ||
+                STATE_OBJECT_SIZES[kind] > sizeof(entry.value)) {
+                ++stats.bad_argument;
+                break;
+            }
+            EmitState(*this, cb, kind, reinterpret_cast<const u8*>(&entry.value));
+            break;
+        }
+        default:
+            ++stats.bad_argument;
+            break;
+        }
+    }
+    return true;
+}
+
+bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::array<u64, 4>& args) {
+    if (command == ScalarCommand::None || cmd_va == 0) {
         return false;
     }
     GuestTag tag{};
@@ -470,20 +706,119 @@ bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va,
         tag.kind != static_cast<u32>(ObjectKind::CommandBuffer)) {
         return false;
     }
-    static_assert(sizeof(SetViewportsPayload) + sizeof(ViewportRect) ==
-                  sizeof(SetScissorsPayload) + sizeof(ScissorRect));
-    constexpr size_t record_bytes = sizeof(RecordHeader) +
-                                   Align8(sizeof(SetViewportsPayload) + sizeof(ViewportRect));
-    // NVN requires external synchronization of an individual command buffer. Hold its slab
-    // generation live while appending, including against slot removal or replacement.
+    // Keep the slab generation live. All failure paths precede the first write to it.
     return impl->command_buffers.TryWithLive(tag.serial, [&](CommandBufferObject& cb) {
-        if (cb.recording == 0 || !cb.cur || cb.cur > cb.end ||
-            cb.end - cb.cur < record_bytes + COMMAND_RESERVE ||
-            cb.words.capacity() - cb.words.size() < record_bytes / sizeof(u64)) {
+        if (!cb.recording || (cb.bindings_va && !impl->DrainBindings(cb, true))) {
             return false;
         }
-        impl->RecordScalar(cb, command, values);
-        return true;
+        const u32 stage = static_cast<u32>(args[0]);
+        const s32 index = static_cast<s32>(args[1]);
+        switch (command) {
+        case ScalarCommand::Viewport:
+        case ScalarCommand::Scissor: {
+            static_assert(sizeof(SetViewportsPayload) + sizeof(ViewportRect) ==
+                          sizeof(SetScissorsPayload) + sizeof(ScissorRect));
+            if (!HasRoom(cb, sizeof(SetViewportsPayload) + sizeof(ViewportRect))) {
+                return false;
+            }
+            // Only exact conversions are independent of the guest's FP controls.
+            std::array<s32, 4> values{};
+            for (size_t i = 0; i < values.size(); ++i) {
+                values[i] = static_cast<s32>(args[i]);
+                constexpr s32 exact_limit = 1 << 24;
+                if (command == ScalarCommand::Viewport &&
+                    (values[i] < -exact_limit || values[i] > exact_limit)) {
+                    return false;
+                }
+            }
+            impl->RecordScalar(cb, command, values);
+            return true;
+        }
+        case ScalarCommand::BindTexture:
+            if (stage >= 8 || index < 0 || !HasRoom(cb, sizeof(BindHandlesPayload) + sizeof(u64))) {
+                return false;
+            }
+            EmitHandle(*impl, cb, Op::BindTextures, stage, index, args[2]);
+            return true;
+        case ScalarCommand::BindUniformBuffer:
+        case ScalarCommand::BindStorageBuffer: {
+            if (stage >= 8 || index < 0 ||
+                !HasRoom(cb, sizeof(BindBuffersPayload) + sizeof(BufferRange))) {
+                return false;
+            }
+            const bool uniform = command == ScalarCommand::BindUniformBuffer;
+            EmitBuffer(*impl, cb, uniform ? Op::BindUniformBuffers : Op::BindStorageBuffers, stage,
+                       index, args[2], uniform ? (args[3] + 0xff) & ~u64{0xff} : args[3]);
+            return true;
+        }
+        case ScalarCommand::BindVertexBuffer:
+            if (stage >= 16 || !HasRoom(cb, sizeof(BindVertexBuffersPayload) + sizeof(BufferRange))) {
+                return false;
+            }
+            EmitVertexBuffer(*impl, cb, static_cast<s32>(stage), args[1], args[2]);
+            return true;
+        case ScalarCommand::BindProgram: {
+            const u32 stages = static_cast<u32>(args[1]);
+            if (!stages) {
+                return true;
+            }
+            if (!HasRoom(cb, sizeof(BindProgramPayload))) {
+                return false;
+            }
+            u64 serial = 0;
+            u32 mask = stages;
+            if (args[0]) {
+                // First use goes through BindProgram to create and retain the program. A
+                // repeated bind cannot outlive that reference or grow the reference list.
+                GuestTag program_tag{};
+                if (!impl->memory.TryReadNormalPage(args[0], &program_tag, sizeof(program_tag)) ||
+                    program_tag.magic != GUEST_TAG_MAGIC ||
+                    program_tag.kind != static_cast<u32>(ObjectKind::Program)) {
+                    return false;
+                }
+                serial = program_tag.serial;
+                if (cb.RefSlot(serial) != serial) {
+                    return false;
+                }
+                const ProgramObject* const program = impl->programs.Get(serial);
+                if (!program || !program->created.load(std::memory_order_acquire)) {
+                    return false;
+                }
+                mask = ProgramStages(stages, program->desc.stage_mask);
+            }
+            auto* payload = impl->Emit<BindProgramPayload>(cb, Op::BindProgram);
+            payload->program_serial = serial;
+            payload->stages = mask;
+            return true;
+        }
+        case ScalarCommand::BindState: {
+            // The binding supplies the state kind. Copy the same packed bytes as BindState,
+            // falling back before recording if the read or the append would need guest work.
+            const u64 kind = args[1];
+            if (kind >= std::size(STATE_OBJECT_SIZES)) {
+                return false;
+            }
+            const u32 size = STATE_OBJECT_SIZES[kind];
+            u8 bytes[16]{};
+            if (!HasRoom(cb, sizeof(BindStatePayload) + size) ||
+                !impl->memory.TryReadNormalPage(args[0], bytes, size)) {
+                return false;
+            }
+            EmitState(*impl, cb, static_cast<u32>(kind), bytes);
+            return true;
+        }
+        case ScalarCommand::CallCommands: {
+            u64 handle{};
+            if (static_cast<s32>(args[0]) != 1 || !HasRoom(cb, sizeof(CallListPayload)) ||
+                !impl->memory.TryReadNormalPage(args[1], &handle, sizeof(handle))) {
+                return false;
+            }
+            impl->Emit<CallListPayload>(cb, Op::CallList)->handle = handle;
+            return true;
+        }
+        default:
+            return false;
+        }
     });
 }
 
@@ -908,22 +1243,19 @@ void Recorder::BindProgram(u64 cmd_va, u64 program_va, u32 stages) {
     if (!program) {
         DROP();
     }
-    constexpr u32 compute_bit = 1U << 5;
     const u32 program_stages = program->desc.stage_mask; // set once by ProgramSetShaders
-    if ((stages & program_stages & compute_bit) == 0) {
-        const u32 widened = stages | (program_stages & ~compute_bit);
-        if (widened != stages) {
-            static Common::BootCounter logged;
-            if (logged.First()) {
-                LOG_INFO(Render_Vulkan,
-                         "[nvn] BindProgram mask {:#x} narrower than the program's stages {:#x}: "
-                         "binding {:#x} as the driver does",
-                         stages, program_stages, widened);
-            }
+    const u32 widened = ProgramStages(stages, program_stages);
+    if (widened != stages) {
+        static Common::BootCounter logged;
+        if (logged.First()) {
+            LOG_INFO(Render_Vulkan,
+                     "[nvn] BindProgram mask {:#x} narrower than the program's stages {:#x}: "
+                     "binding {:#x} as the driver does",
+                     stages, program_stages, widened);
         }
         stages = widened;
     }
-    {
+    if (!program->created.load(std::memory_order_acquire)) {
         std::lock_guard lock{impl->sink_mutex};
         impl->EnsureProgramLocked(*program, false);
     }
@@ -944,10 +1276,7 @@ void Recorder::BindState(u64 cmd_va, StateKind kind, u64 state_va) {
     if (!impl->GuestRead(state_va, bytes, size)) {
         DROP();
     }
-    auto* payload = impl->Emit<BindStatePayload>(*cb, Op::BindState, 0, size);
-    payload->kind = index;
-    payload->size = size;
-    std::memcpy(const_cast<u8*>(reinterpret_cast<const u8*>(payload + 1)), bytes, size);
+    EmitState(*impl, *cb, index, bytes);
 }
 
 void Recorder::BindVertexAttribState(u64 cmd_va, s32 count, u64 states_va) {
@@ -995,11 +1324,7 @@ void Recorder::BindVertexBuffer(u64 cmd_va, s32 index, u64 address, u64 size) {
     if (index < 0 || index >= 16) {
         BAD_ARGUMENT();
     }
-    auto* payload = impl->Emit<BindVertexBuffersPayload>(*cb, Op::BindVertexBuffers, 0,
-                                                         sizeof(BufferRange));
-    payload->first = static_cast<u32>(index);
-    payload->count = 1;
-    *const_cast<BufferRange*>(TrailingArray<BufferRange>(payload)) = BufferRange{address, size};
+    EmitVertexBuffer(*impl, *cb, index, address, size);
 }
 
 namespace {
@@ -1055,12 +1380,7 @@ void Recorder::BindUniformBuffer(u64 cmd_va, u32 stage, s32 index, u64 address, 
         BAD_ARGUMENT_DETAIL("[nvn] BindUniformBuffer: stage {} index {}", stage, index);
         BAD_ARGUMENT();
     }
-    auto* payload =
-        impl->Emit<BindBuffersPayload>(*cb, Op::BindUniformBuffers, 0, sizeof(BufferRange));
-    payload->stage = stage;
-    payload->first = static_cast<u32>(index);
-    payload->count = 1;
-    *const_cast<BufferRange*>(TrailingArray<BufferRange>(payload)) = BufferRange{address, size};
+    EmitBuffer(*impl, *cb, Op::BindUniformBuffers, stage, index, address, size);
 }
 
 void Recorder::BindStorageBuffer(u64 cmd_va, u32 stage, s32 index, u64 address, u64 size) {
@@ -1069,12 +1389,7 @@ void Recorder::BindStorageBuffer(u64 cmd_va, u32 stage, s32 index, u64 address, 
         BAD_ARGUMENT_DETAIL("[nvn] BindStorageBuffer: stage {} index {}", stage, index);
         BAD_ARGUMENT();
     }
-    auto* payload =
-        impl->Emit<BindBuffersPayload>(*cb, Op::BindStorageBuffers, 0, sizeof(BufferRange));
-    payload->stage = stage;
-    payload->first = static_cast<u32>(index);
-    payload->count = 1;
-    *const_cast<BufferRange*>(TrailingArray<BufferRange>(payload)) = BufferRange{address, size};
+    EmitBuffer(*impl, *cb, Op::BindStorageBuffers, stage, index, address, size);
 }
 
 void Recorder::BindHandles(u64 cmd_va, Op kind, u32 stage, s32 first, s32 count, u64 handles_va,
@@ -1115,14 +1430,7 @@ void Recorder::BindHandle(u64 cmd_va, Op kind, u32 stage, s32 index, u64 handle)
         BAD_ARGUMENT_DETAIL("[nvn] BindHandle: op {} stage {} index {}", static_cast<u32>(kind), stage, index);
         BAD_ARGUMENT();
     }
-    auto* payload = impl->Emit<BindHandlesPayload>(*cb, kind, 0, sizeof(u64));
-    payload->stage = stage;
-    payload->first = static_cast<u32>(index);
-    payload->count = 1;
-    payload->tex_base = cb->tex_base;
-    payload->samp_base = cb->samp_base;
-    *const_cast<u64*>(TrailingArray<u64>(payload)) =
-        RebaseHandle(kind, handle, cb->tex_base, cb->samp_base);
+    EmitHandle(*impl, *cb, kind, stage, index, handle);
 }
 
 void Recorder::SetTexturePool(u64 cmd_va, u64 texture_pool_va) {
@@ -1362,15 +1670,8 @@ void Recorder::MultiDrawArraysIndirectCount(u64 cmd_va, u32 mode, u64 indirect,
 void Recorder::DrawElements(u64 cmd_va, u32 mode, u32 index_type, u32 count, u64 index_address,
                             s32 base_vertex, u32 base_instance, u32 instance_count) {
     RECORDING(cb)
-    auto* payload = impl->Emit<DrawIndexedPayload>(*cb, Op::DrawIndexed);
-    payload->mode = mode;
-    payload->index_type = index_type;
-    payload->count = count;
-    payload->base_vertex = base_vertex;
-    payload->base_instance = base_instance;
-    payload->instance_count = instance_count;
-    payload->index_address = index_address;
-    payload->max_draws = 1;
+    EmitIndexedDraw(*impl, *cb, mode, index_type, count, index_address, base_vertex, base_instance,
+                    instance_count);
 }
 
 void Recorder::DrawElementsIndirect(u64 cmd_va, u32 mode, u32 index_type, u64 index_address,

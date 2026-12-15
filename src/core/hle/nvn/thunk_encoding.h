@@ -13,12 +13,15 @@ namespace Core::NvnHle::Thunk {
 // Thunk region appended to the `sdk` module image:
 //   [0x0000, 0x8000) 2048 slots of 16 bytes (RX), written once at load
 //   [0x8000, 0xC000) 2048 x 8-byte target pointers (RW)
+//   [0xC000, 0x2C000) bounded binding queues for open command buffers (RW)
 inline constexpr u32 SlotCount = 2048;
 inline constexpr u32 SlotBytes = 16;
 inline constexpr u32 CodeBytes = SlotCount * SlotBytes;
 inline constexpr u32 TableOffset = CodeBytes;
 inline constexpr u32 TableBytes = SlotCount * 8;
-inline constexpr u32 RegionBytes = TableOffset + TableBytes;
+inline constexpr u32 BindingOffset = TableOffset + TableBytes;
+inline constexpr u32 BindingBytes = 256 * 512;
+inline constexpr u32 RegionBytes = BindingOffset + BindingBytes;
 inline constexpr u32 ReturnSlot = SlotCount - 1;
 /// SVC immediate of slot i is SvcBase + i.
 inline constexpr u32 SvcBase = 0x8000;
@@ -50,6 +53,22 @@ inline constexpr u32 Brk0 = 0xD4200000;
     const s32 distance = static_cast<s32>(TableEntryOffset(slot)) - ldr_pc;
     return {EncodeSvc(SvcBase + slot), EncodeLdrX16Literal(distance), BrX16, Brk0};
 }
+
+/// A direct HLE call can complete in the CPU callback. Backends which continue at the
+/// next instruction after an SVC must see a return, never the pass-through trampoline.
+[[nodiscard]] constexpr std::array<u32, 4> DirectSlotWords(u32 slot) {
+    constexpr u32 ret = 0xD65F03C0;
+    return {EncodeSvc(SvcBase + slot), ret, Brk0, Brk0};
+}
+
+/// SDKs that do not special-case texture zero use only integer arithmetic. X17 (IP1)
+/// is a scratch register under AAPCS64. Preserve X1, X2, the flags, and the link register.
+inline constexpr std::array<u32, 4> TextureHandleWords{
+    0x93407C20, // sxtw x0, w1
+    0x93407C51, // sxtw x17, w2
+    0xAA115000, // orr  x0, x0, x17, lsl #20
+    0xD65F03C0, // ret
+};
 
 /// Decodes `ldr x16, <literal>` located at `pc`; returns the literal's address, or false.
 [[nodiscard]] bool DecodeLdrX16Literal(u32 word, u64 pc, u64& literal_address);
