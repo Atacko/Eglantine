@@ -27,7 +27,7 @@ class QToolButton;
 class QVBoxLayout;
 
 /// Banner across the top with the game icon overlapping its lower edge, title and developer
-/// beside the icon. Hovering shows buttons to change the banner and the icon.
+/// beside the icon. Hovering the banner or the icon shows the button to change it.
 class GameDetailsHeader : public QWidget {
     Q_OBJECT
 
@@ -38,7 +38,7 @@ public:
     void SetIcon(const QPixmap& icon);
     void SetEditable(bool editable);
     void SetBusy(bool busy);
-    /// Shows the edit buttons while hovered, focused or showing their menu.
+    /// Shows each edit button while its artwork is hovered, focused or showing its menu.
     void UpdateEditButtons();
 
     QToolButton* BannerEditButton() const {
@@ -61,6 +61,8 @@ protected:
     void changeEvent(QEvent* event) override;
     void enterEvent(QEnterEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     int HeroHeight(int width) const;

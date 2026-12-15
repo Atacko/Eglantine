@@ -5,6 +5,7 @@
 #include <numbers>
 
 #include <QApplication>
+#include <QCursor>
 #include <QDir>
 #include <QFileInfo>
 #include <QGridLayout>
@@ -15,6 +16,7 @@
 #include <QLinearGradient>
 #include <QLocale>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -303,6 +305,13 @@ GameDetailsHeader::GameDetailsHeader(QWidget* parent) : QWidget{parent} {
     banner_edit->hide();
     icon_edit->hide();
 
+    setMouseTracking(true);
+    title->installEventFilter(this);
+    developer->installEventFilter(this);
+    close_button->installEventFilter(this);
+    banner_edit->installEventFilter(this);
+    icon_edit->installEventFilter(this);
+
     RefreshGlyphs();
     RefreshDeveloperPalette();
 }
@@ -343,11 +352,17 @@ void GameDetailsHeader::SetBusy(bool busy_) {
 }
 
 void GameDetailsHeader::UpdateEditButtons() {
-    const bool active = underMouse() || banner_edit->isDown() || icon_edit->isDown() ||
-                        banner_edit->hasFocus() || icon_edit->hasFocus();
-    const bool show = editable && !busy && active;
-    banner_edit->setVisible(show);
-    icon_edit->setVisible(show);
+    const QPoint pos = mapFromGlobal(QCursor::pos());
+    const bool hovered = underMouse() && rect().contains(pos);
+    const bool over_icon = hovered && IconRect().contains(pos);
+    const bool over_banner = hovered && !over_icon && pos.y() < HeroHeight(width());
+    const auto active = [](QToolButton* button) {
+        return button->isDown() || button->hasFocus() ||
+               (button->menu() && button->menu()->isVisible());
+    };
+    const bool can_edit = editable && !busy;
+    banner_edit->setVisible(can_edit && (over_banner || active(banner_edit)));
+    icon_edit->setVisible(can_edit && (over_icon || active(icon_edit)));
 }
 
 void GameDetailsHeader::enterEvent(QEnterEvent* event) {
@@ -358,6 +373,18 @@ void GameDetailsHeader::enterEvent(QEnterEvent* event) {
 void GameDetailsHeader::leaveEvent(QEvent* event) {
     UpdateEditButtons();
     QWidget::leaveEvent(event);
+}
+
+void GameDetailsHeader::mouseMoveEvent(QMouseEvent* event) {
+    UpdateEditButtons();
+    QWidget::mouseMoveEvent(event);
+}
+
+bool GameDetailsHeader::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::Enter || event->type() == QEvent::Leave) {
+        UpdateEditButtons();
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 int GameDetailsHeader::HeroHeight(int width) const {
