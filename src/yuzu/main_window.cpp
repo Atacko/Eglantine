@@ -271,7 +271,9 @@ static inline void ApplyWindowsTitleBarDarkMode(HWND hwnd, bool enabled) {
 static inline void ApplyDarkToTopLevel(QWidget* w, bool on) {
     if (!w || !w->isWindow())
         return;
-    ApplyWindowsTitleBarDarkMode(reinterpret_cast<HWND>(w->winId()), on);
+    // winId() would make a parentless widget native for good, and once it is reparented into a
+    // dialog its native ancestors leave stale pixels on screen. Windows reach this again on Show.
+    ApplyWindowsTitleBarDarkMode(reinterpret_cast<HWND>(w->internalWinId()), on);
 }
 
 namespace {
