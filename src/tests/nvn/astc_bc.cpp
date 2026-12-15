@@ -24,6 +24,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <fmt/format.h>
 
 #include "common/common_types.h"
@@ -893,17 +894,17 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         SKIP("the device cannot run the GPU ASTC decoder and BC encoder");
     }
 
-    // ASTC 4x4 UNORM (NVN format 0x79), 2D array of sides that are not block multiples. One colour
-    // per ASTC block: every 4x4 BC block is one colour too, which BC holds within its 565/8-bit
-    // quantization.
-    constexpr s32 FORMAT = 0x79;
+    // One colour per ASTC block. Check both one BC block per invocation and
+    // four, across partial workgroups and non-aligned mip edges.
+    const s32 format = GENERATE(0x79, 0x80); // ASTC 4x4 and 8x8 UNORM
+    CAPTURE(format);
     constexpr u32 WIDTH = 70;
     constexpr u32 HEIGHT = 145;
     constexpr u32 LEVELS = 4;
     constexpr u32 LAYERS = 3;
     TextureLayoutDesc desc{
         .target = static_cast<s32>(TexTarget::Dim2DArray),
-        .format = FORMAT,
+        .format = format,
         .flags = 0,
         .samples = 0,
         .width = WIDTH,
@@ -914,7 +915,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         .pkg_block_h = 2, // 16 ASTC block rows per tile row
     };
     const TextureLayout layout = ComputeTextureLayout(desc);
-    const BlockInfo block = FormatBlockInfo(FORMAT);
+    const BlockInfo block = FormatBlockInfo(format);
     REQUIRE(block.bytes == 16);
 
     std::mt19937 random(4321);
@@ -931,8 +932,8 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
     for (u32 level = 0; level < LEVELS; ++level) {
         const u32 width = (std::max)(WIDTH >> level, 1u);
         const u32 height = (std::max)(HEIGHT >> level, 1u);
-        const u32 columns = (width + 3) / 4;
-        const u32 rows = (height + 3) / 4;
+        const u32 columns = (width + block.width - 1) / block.width;
+        const u32 rows = (height + block.height - 1) / block.height;
         u32 tile_h = 0;
         u32 tile_d = 0;
         TextureLevelTiles(desc, level, tile_h, tile_d);
@@ -947,8 +948,10 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                         static_cast<u16>(random()), static_cast<u16>(random())};
                     const auto encoded = VoidExtentBlock(color);
                     std::memcpy(&linear[(size_t{row} * columns + column) * 16], encoded.data(), 16);
-                    for (u32 y = row * 4; y < (std::min)(row * 4 + 4, height); ++y) {
-                        for (u32 x = column * 4; x < (std::min)(column * 4 + 4, width); ++x) {
+                    const u32 bottom = (std::min)((row + 1) * block.height, height);
+                    const u32 right = (std::min)((column + 1) * block.width, width);
+                    for (u32 y = row * block.height; y < bottom; ++y) {
+                        for (u32 x = column * block.width; x < right; ++x) {
                             for (u32 c = 0; c < 4; ++c) {
                                 texels.texels[(size_t{y} * width + x) * 4 + c] = ToUnorm8(color[c]);
                             }
@@ -969,8 +972,8 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             .rows = rows,
             .offset = TextureLevelOffset(desc, level),
             .layer_stride = static_cast<u32>(layout.layer_size),
-            .block_width = 4,
-            .block_height = 4,
+            .block_width = block.width,
+            .block_height = block.height,
             .tile_height = tile_h,
             .tile_depth = tile_d,
         });
@@ -980,7 +983,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
     // zero inside every layer, including a short final band, and batch the smaller mips.
     std::vector<BcChunk> chunks;
     const u32 step = levels[0].TileRowTexels();
-    REQUIRE(step == 64);
+    REQUIRE(step == 16 * block.height);
     // Adjacent input layers can also be scattered to separate destination regions.
     for (u32 y = 0; y < HEIGHT; y += step) {
         for (u32 layer = 0; layer < LAYERS; ++layer) {
