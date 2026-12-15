@@ -13,7 +13,7 @@
 #include "video_core/macro_turing_jit.h"
 
 namespace {
-std::array<u32, 3> FifoInstruction(u32 method, bool end) {
+std::array<u32, 3> FifoInstruction(u32 method, bool end, u32 predicate = 0, u32 second_emit = 0) {
     std::array<u32, 3> bits{};
     const auto field = [&](u32 offset, u32 count, u32 value) {
         for (u32 bit = 0; bit < count; ++bit) {
@@ -21,6 +21,8 @@ std::array<u32, 3> FifoInstruction(u32 method, bool end) {
         }
     };
     field(0, 1, end);
+    field(1, 4, predicate);
+    field(5, 5, predicate ? 28 : 0);
     for (u32 lane = 0; lane < 2; ++lane) {
         field(15 + lane * 36, 5, 24);
         field(20 + lane * 36, 5, 24);
@@ -29,9 +31,82 @@ std::array<u32, 3> FifoInstruction(u32 method, bool end) {
     field(30, 16, method);
     field(82, 3, 5);
     field(85, 4, 3);
+    field(92, 4, second_emit);
     return {bits[2], bits[1], bits[0]};
 }
 } // namespace
+
+TEST_CASE("Predicated native macro pairs consume both loads before the delay slot",
+          "[video_core][native_macro]") {
+    std::vector<u32> code;
+    for (const auto instruction : {FifoInstruction(0x2100, true, 1, 4),
+                                   FifoInstruction(0x202, false)}) {
+        code.insert(code.end(), instruction.begin(), instruction.end());
+    }
+
+    Tegra::TuringMacroInterpreter interpreter;
+    std::array<u32, 0xc00> ram{};
+    const auto read = [](u32) { return 0U; };
+    using Writes = std::vector<std::pair<u32, u32>>;
+    for (const bool batch : {false, true}) {
+        Tegra::TuringMacroJit jit;
+        jit.Prepare(code, 1, batch);
+        for (u32 predicate : {0U, 1U}) {
+            for (size_t count = 0; count <= 3; ++count) {
+                CAPTURE(batch, predicate, count);
+                std::vector<u32> fifo{predicate, 7, 9};
+                fifo.resize(count);
+                Writes expected;
+                const auto reference =
+                    interpreter.Execute(code, 0, fifo, read, [&](u32 method, u32 value) {
+                        expected.emplace_back(method, value);
+                        return true;
+                    });
+                Writes writes;
+                const auto result = jit.Execute(
+                    0, fifo, {}, ram, read,
+                    [&](u32 method, u32 value) {
+                        writes.emplace_back(method, value);
+                        return true;
+                    },
+                    {.batch_emits = batch, .keep_state = batch});
+                CHECK(result.success == (count == 3));
+                CHECK(result.consumed == count);
+                CHECK(result.error == reference.error);
+                CHECK(writes == expected);
+                if (count == 3 && !predicate) {
+                    CHECK(writes == Writes{{0x100, 0}, {0x102, 7}, {0x202, 9}});
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("A native macro ADD with the zero register still clears carry for ADDC",
+          "[video_core][native_macro]") {
+    auto overflow = FifoInstruction(0x1100, true, 0, 2);
+    auto zero = FifoInstruction(0x1200, false, 0, 2);
+    // The first ADD reads load0 and load1 instead of zero. Both second lanes use ADDC.
+    overflow[2] |= (4U << 20) | (5U << 25);
+    overflow[1] |= 1U << 14;
+    zero[1] |= 1U << 14;
+    std::vector<u32> code(overflow.begin(), overflow.end());
+    code.insert(code.end(), zero.begin(), zero.end());
+    Tegra::TuringMacroJit jit;
+    jit.Prepare(code, 1);
+    std::array<u32, 0xc00> ram{};
+    std::vector<u32> fifo{~0U, 1, 7};
+    std::vector<std::pair<u32, u32>> writes;
+    const auto result = jit.Execute(
+        0, fifo, ram, [](u32) { return 0U; },
+        [&](u32 method, u32 value) {
+            writes.emplace_back(method, value);
+            return true;
+        });
+    REQUIRE(result.success);
+    CHECK(writes == std::vector<std::pair<u32, u32>>{{0x100, ~0U}, {0x101, 1}, {0x200, 7},
+                                                    {0x201, 0}});
+}
 
 TEST_CASE("Owned native macro FIFOs preserve loads across DMA appends and repeated calls",
           "[video_core][native_macro]") {
