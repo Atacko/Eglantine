@@ -1909,12 +1909,16 @@ private:
         // the frame rendered with the next one's (one-frame white or overexposed flashes).
         // Splatoon Raiders also reuses its acquire packets while suspended GPU channels can
         // still read them.
-        // Debug knob 1 (debug_knobs) inverts EDEN_NX2_FRAMES_AHEAD=1 while the game runs.
-        const bool ahead_start = frames_ahead_setting == 1;
+        // Waiting for the current frame serialises CPU and GPU work in Xenoblade Chronicles 2.
+        const u64 app_program_id = system.GetApplicationProcessProgramID();
+        // Debug knob 1 (debug_knobs) inverts the frame-ahead choice while the game runs.
+        const bool ahead_start =
+            frames_ahead_setting == 1 ||
+            (frames_ahead_setting == -1 &&
+             app_program_id == Common::GameIds::XenobladeChronicles2ProgramId);
         int frames_ahead = Settings::GetDebugKnobAt(1) != ahead_start
                                ? 1
                                : (ahead_start ? -1 : frames_ahead_setting);
-        const u64 app_program_id = system.GetApplicationProcessProgramID();
         if (frames_ahead == -1 && (app_program_id == Common::GameIds::DonkeyKongBananzaProgramId ||
                                    app_program_id == Common::GameIds::OcarinaOfTimeProgramId ||
                                    app_program_id == Settings::SplatoonRaidersProgramId)) {
