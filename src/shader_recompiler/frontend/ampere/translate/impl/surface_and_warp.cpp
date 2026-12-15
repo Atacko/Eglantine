@@ -165,10 +165,13 @@ void TranslatorVisitor::SUST(const Instruction& insn) {
     const u32 channels = insn.Bits(72, 4);
     const u32 dimension = insn.Bits(61, 3);
     const u32 data = insn.Bits(32, 8);
-    const bool strong = (insn.words[2] & ~0xf00U) == 0x0010a000U;
+    const bool strong = (insn.words[2] & ~0xfffU) == 0x0010a000U;
 
     const IR::Value coords = MakeSurfaceCoords(*this, insn.Bits(24, 8), dimension);
-    const IR::Value handle = TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+    const IR::Value handle =
+        insn.Bits(0, 12) == 0x99cU
+            ? IR::Value{R(insn.Bits(64, 8))}
+            : TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
 
     IR::TextureInstInfo info{};
     info.type.Assign(SurfaceDimensionToType(dimension));
@@ -265,9 +268,12 @@ void TranslatorVisitor::SUST_D(const Instruction& insn) {
 
 void TranslatorVisitor::SUATOM(const Instruction& insn) {
     const u32 dimension = insn.Bits(61, 3);
-    const u32 operation = insn.Bits(87, 3);
+    const u32 operation = insn.Bits(87, 4);
     const IR::Value coords = MakeSurfaceCoords(*this, insn.Bits(24, 8), dimension);
-    const IR::Value handle = TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
+    const IR::Value handle =
+        insn.Bits(0, 12) == 0x394U
+            ? IR::Value{R(insn.Bits(64, 8))}
+            : TextureDescriptorHandle(insn.Bits(54, 5), insn.Bits(40, 14));
 
     IR::TextureInstInfo info{};
     info.type.Assign(SurfaceDimensionToType(dimension));
@@ -279,6 +285,8 @@ void TranslatorVisitor::SUATOM(const Instruction& insn) {
         result = ir.ImageAtomicIAdd(handle, coords, operand, info);
     } else if (operation == 6U) {
         result = ir.ImageAtomicOr(handle, coords, operand, info);
+    } else if (operation == 8U) {
+        result = ir.ImageAtomicExchange(handle, coords, operand, info);
     } else {
         throw NotImplementedException("Invalid Ampere SUATOM operation {}", operation);
     }

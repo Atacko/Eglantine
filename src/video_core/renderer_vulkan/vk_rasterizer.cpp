@@ -2613,10 +2613,10 @@ void RasterizerVulkan::FlushQueryResults(DAddr addr, u64 size) {
     if (addr == 0 || size == 0 || !query_cache.SemiFlushRegion(addr, size)) {
         return;
     }
-    WaitQueryResultsFence(addr);
+    WaitPendingResultsFence(addr);
 }
 
-bool RasterizerVulkan::WaitQueryResultsFence(DAddr addr) {
+bool RasterizerVulkan::WaitPendingResultsFence(DAddr addr) {
     // Below High GPU accuracy a fence runs its callback at once, so wait for an operation queued
     // behind the pending report writes instead. On the split's back the fence's submission may be
     // deferred, and the fencing thread would wait for this thread to submit it.
@@ -2654,8 +2654,7 @@ bool RasterizerVulkan::WaitQueryResultsFence(DAddr addr) {
     while (!state->cv.wait_for(lock, std::chrono::milliseconds(5),
                                [&state] { return state->written; })) {
         if (std::chrono::steady_clock::now() >= deadline) {
-            LOG_WARNING(Render_Vulkan, "FlushQueryResults: gave up waiting for query results "
-                                       "at {:#x} after 2 s",
+            LOG_WARNING(Render_Vulkan, "Gave up waiting for pending GPU results at {:#x} after 2 s",
                         addr);
             return false;
         }
@@ -2671,6 +2670,15 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         return;
     }
     if (True(which & VideoCommon::CacheType::TextureCache)) {
+        bool pending_readback = false;
+        {
+            std::scoped_lock lock{texture_cache.mutex};
+            pending_readback = buffer_cache.FlushesOnCpuRead() &&
+                               texture_cache.HasPendingBufferDownload(addr, size);
+        }
+        if (pending_readback) {
+            WaitPendingResultsFence(addr);
+        }
         std::scoped_lock lock{texture_cache.mutex};
         texture_cache.DownloadMemory(addr, size);
     }
@@ -2715,6 +2723,15 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
         const auto locked = flush_stats ? std::chrono::steady_clock::now()
                                         : std::chrono::steady_clock::time_point{};
         texture_area = texture_cache.GetFlushArea(addr, size);
+        const DAddr page_begin = Common::AlignDown(addr, Core::DEVICE_PAGESIZE);
+        const DAddr page_end = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE);
+        if (buffer_cache.FlushesOnCpuRead() &&
+            texture_cache.HasPendingBufferDownload(page_begin, page_end - page_begin)) {
+            if (!texture_area) {
+                texture_area.emplace(page_begin, page_end, false);
+            }
+            texture_area->preemtive = false;
+        }
         if (flush_stats) {
             static std::atomic<u64> calls{}, none{}, preemptive{}, flush{}, wait_ns{};
             wait_ns.fetch_add(static_cast<u64>((locked - lock_begin).count()),
@@ -4055,6 +4072,7 @@ bool AccelerateDMA::DmaBufferImageCopy(const Tegra::DMA::ImageCopy& copy_info,
         }
         texture_cache.DownloadImageIntoBuffer(image, buffer->Handle(), offset, copy_span,
                                               buffer_operand.address, buffer_size);
+        buffer_cache.TrapImageReadback(buffer_operand.address, buffer_size);
     }
     return true;
 }

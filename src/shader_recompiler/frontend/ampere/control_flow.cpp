@@ -651,7 +651,7 @@ struct AmpereBranchTableInfo {
     case 0x386: case 0x986: case 0x387: case 0x983:
     case 0x388: case 0x984: case 0x988:
     case 0x322: case 0x324: case 0x924: case 0x927:
-    case 0xb9b:
+    case 0x99c: case 0xb9b:
     case 0xb9d:
     case 0xf8c:
     case 0xfae:
@@ -1936,6 +1936,33 @@ struct AmpereBranchTableInfo {
         (void)bind_texture_buffer(binding);
         return true;
     }
+    case 0x99c: { // SUST with a register handle
+        const u32 data = insn.Bits(32, 8);
+        const u32 coordinate = insn.Bits(24, 8);
+        const u32 dimension = insn.Bits(61, 3);
+        const u32 channels = insn.Bits(72, 4);
+        const u32 mode = insn.words[2] & ~0xfffU;
+        if ((mode != 0U && mode != 0x00100000U && mode != 0x0010a000U) || channels == 0U ||
+            insn.Bits(40, 21) || insn.Bits(64, 8) == 255U ||
+            (dimension != 1U && dimension < 3U) || dimension > 5U ||
+            (data != 255U && data + static_cast<u32>(std::popcount(channels)) > 255U) ||
+            coordinate > (dimension >= 4U ? 252U : dimension == 1U ? 254U : 253U)) {
+            return fail("native bindless surface store mode");
+        }
+        return true;
+    }
+    case 0x394: { // SUATOM with a register handle
+        const u32 coordinate = insn.Bits(24, 8);
+        const u32 dimension = insn.Bits(61, 3);
+        const u32 operation = insn.Bits(87, 4);
+        if ((insn.words[2] & ~0x078000ffU) != 0x001ee000U ||
+            (operation != 0U && operation != 6U && operation != 8U) || insn.Bits(40, 21) ||
+            insn.Bits(64, 8) == 255U || dimension == 2U || dimension > 5U ||
+            coordinate > (dimension >= 4U ? 252U : dimension <= 1U ? 254U : 253U)) {
+            return fail("native bindless surface atomic mode");
+        }
+        return true;
+    }
     case 0x593: { // SUATOM
         const u32 binding = insn.Bits(54, 5);
         const u32 offset = insn.Bits(40, 14);
@@ -2090,7 +2117,7 @@ std::optional<u32> FindGatherPtpOffsetImmediate(std::span<const Instruction> cod
             }
             continue;
         }
-        if (op == 0xb9b || op == 0x59f || op == 0x386 || op == 0x986 || op == 0x388 ||
+        if (op == 0x99c || op == 0xb9b || op == 0x59f || op == 0x386 || op == 0x986 || op == 0x388 ||
             op == 0x988 || op == 0x992 || op == 0xb1d || op == 0x948 || op == 0x348 ||
             op == 0x941 || op == 0x942 || op == 0x95b || op == 0xf55 || op == 0xf56) {
             continue;
@@ -2256,9 +2283,9 @@ bool IsDirectTier2Opcode(u32 opcode) noexcept {
     case 0xb6f: case 0x370:                                                             // TXQ / TXQ.B
     // Surface, warp, and tensor operations (Tier 2)
     case 0xb97:
-    case 0xb9b:
+    case 0x99c: case 0xb9b:
     case 0xb9d:
-    case 0x593:
+    case 0x394: case 0x593:
     case 0x59f: // SULD / SUST / SUATOM / SURED
     case 0x589: case 0x989: case 0xf89:                                                 // SHFL
     case 0x3a1:                                                                         // MATCH.ALL

@@ -457,6 +457,9 @@ public:
 
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr cpu_addr, u64 size);
 
+    /// Whether an image copy into a buffer in this region has not reached guest memory yet
+    [[nodiscard]] bool HasPendingBufferDownload(DAddr cpu_addr, size_t size);
+
     /// Remove images in a region
     void UnmapMemory(DAddr cpu_addr, size_t size);
 
@@ -764,6 +767,7 @@ private:
     struct BufferDownload {
         GPUVAddr address;
         size_t size;
+        DAddr device_address;
     };
 
     using PendingDownload = PendingImageDownload<Image>;

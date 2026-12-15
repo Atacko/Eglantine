@@ -1027,6 +1027,73 @@ TEST_CASE("Direct Ampere translates Batch B2 ALD/AST, OUT, and ISBERD/ISBEWR",
     CHECK(CountOpcode(mesh, Shader::IR::Opcode::IsbeWriteAttribute) == 1);
 }
 
+TEST_CASE("Direct Ampere translates surface stores and atomics with a register handle",
+          "[ampere_direct][video_core]") {
+    // Persona 3 Reload loads its surface descriptors from memory. The surface words are the game's.
+    const auto mov_cbuf = [](u32 rd, u32 byte_off) -> Instruction {
+        return {{0xff007a02U | (rd << 16), (2U << 22) | (byte_off << 6), 0x00000f00U, Sched}};
+    };
+    const std::array<Instruction, 13> code{{
+        {{0x00007919U, 0U, 0x25U << 8, Sched}}, // S2R R0, SR_CTAID_X
+        {{0x00017802U, 0U, 0x00000f00U, Sched}},
+        {{0x00027802U, 1U, 0x00000f00U, Sched}},
+        mov_cbuf(8U, 0x10U),
+        mov_cbuf(14U, 0x14U),
+        mov_cbuf(10U, 0x18U),
+        mov_cbuf(15U, 0x1cU),
+        {{0x02027394U, 0x20000001U, 0x001ee008U, Sched}}, // SUATOM.BUFFER.ADD R2, [R2], R1, R8
+        {{0x08107394U, 0x2000000fU, 0x041ee00eU, Sched}}, // SUATOM.BUFFER.EXCH R16, [R8], R15, R14
+        {{0x0400799cU, 0x6000000cU, 0x00100f0aU, Sched}}, // SUST.P.2D [R4], R12, R10
+        {{0x1000799cU, 0xa0000000U, 0x00100f0fU, Sched}}, // SUST.P.3D [R16], R0, R15
+        {{0x0200799cU, 0x20000004U, 0x00100f0aU, Sched}}, // SUST.P.BUFFER [R2], R4, R10
+        EXIT,
+    }};
+    const auto analysis = AnalyzeProgram(code, {});
+    INFO(analysis.error);
+    REQUIRE(static_cast<bool>(analysis));
+    IrPools pools;
+    const auto prog = TranslateDirect(pools, code);
+    CHECK(CountOpcode(prog, Shader::IR::Opcode::ImageAtomicIAdd32) == 1U);
+    CHECK(CountOpcode(prog, Shader::IR::Opcode::ImageAtomicExchange32) == 1U);
+    CHECK(CountOpcode(prog, Shader::IR::Opcode::ImageWrite) == 3U);
+    // Each operation uses the handle in the register it encodes.
+    const auto uses_handle = [&prog](Shader::IR::Opcode opcode, Shader::TextureType type,
+                                     u32 cbuf_offset) {
+        const auto from_cbuf = [cbuf_offset](const auto& descriptors, u32 index) {
+            return index < descriptors.size() && descriptors[index].cbuf_index == 2U &&
+                   descriptors[index].cbuf_offset == cbuf_offset;
+        };
+        for (const Shader::IR::Block* block : prog.blocks) {
+            for (const Shader::IR::Inst& inst : block->Instructions()) {
+                if (inst.GetOpcode() != opcode) {
+                    continue;
+                }
+                const auto info = inst.Flags<Shader::IR::TextureInstInfo>();
+                const u32 index = info.descriptor_index;
+                if (info.type == type && (type == Shader::TextureType::Buffer
+                                              ? from_cbuf(prog.info.image_buffer_descriptors, index)
+                                              : from_cbuf(prog.info.image_descriptors, index))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    using Shader::TextureType;
+    CHECK(uses_handle(Shader::IR::Opcode::ImageAtomicIAdd32, TextureType::Buffer, 0x10U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageAtomicExchange32, TextureType::Buffer, 0x14U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Color2D, 0x18U));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Color3D, 0x1cU));
+    CHECK(uses_handle(Shader::IR::Opcode::ImageWrite, TextureType::Buffer, 0x18U));
+    const auto rejects = [](Instruction insn) {
+        const std::array<Instruction, 2> program{insn, EXIT};
+        return !AnalyzeProgram(program, {});
+    };
+    CHECK(rejects({{0x0400799cU, 0x6000000cU, 0x00100fffU, Sched}})); // no handle register
+    CHECK(rejects({{0x0400799cU, 0x6000000cU, 0x0010000aU, Sched}})); // no channels
+    CHECK(rejects({{0x02027394U, 0x20000001U, 0x009ee008U, Sched}})); // SUATOM.MIN
+}
+
 TEST_CASE("Direct Ampere translates Batch B3 textures, gathers, fetches, queries, and surfaces",
           "[ampere_direct][video_core]") {
     const auto mov_cbuf = [](u32 rd, u32 bank, u32 byte_off) -> Instruction {

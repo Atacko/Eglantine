@@ -800,7 +800,8 @@ bool TextureCache<P>::PublishComputeCollisionImage(u32 index) {
     const auto copies = FullDownloadCopies(info);
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
         if (image.unswizzled_size_bytes == static_cast<size_t>(info.pitch) * info.size.height) {
-            const BufferDownload new_buffer_download{image.gpu_addr, image.unswizzled_size_bytes};
+            const BufferDownload new_buffer_download{image.gpu_addr, image.unswizzled_size_bytes,
+                                                     image.cpu_addr};
             const auto slot = slot_buffer_downloads.insert(new_buffer_download);
             const PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
             uncommitted_downloads.emplace_back(new_download);
@@ -1939,6 +1940,17 @@ std::optional<VideoCore::RasterizerDownloadArea> TextureCache<P>::GetFlushArea(D
 }
 
 template <class P>
+bool TextureCache<P>::HasPendingBufferDownload(DAddr cpu_addr, size_t size) {
+    for (const auto [id, download] : slot_buffer_downloads) {
+        const DAddr begin = download->device_address;
+        if (begin < cpu_addr + size && cpu_addr < begin + download->size) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <class P>
 void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
     boost::container::small_vector<ImageId, 16> deleted_images;
     ForEachImageInRegion(cpu_addr, size, [&](ImageId id, Image&) { deleted_images.push_back(id); });
@@ -2755,7 +2767,8 @@ void TextureCache<P>::DownloadImageIntoBuffer(typename TextureCache<P>::Image* i
                                               std::span<const VideoCommon::BufferImageCopy> copies,
                                               GPUVAddr address, size_t size) {
     if constexpr (IMPLEMENTS_ASYNC_DOWNLOADS) {
-        const BufferDownload new_buffer_download{address, size};
+        const BufferDownload new_buffer_download{
+            address, size, gpu_memory->GpuToCpuAddress(address).value_or(0)};
         auto slot = slot_buffer_downloads.insert(new_buffer_download);
         const PendingDownload new_download{false, uncommitted_async_buffers.size(), slot};
         uncommitted_downloads.emplace_back(new_download);
