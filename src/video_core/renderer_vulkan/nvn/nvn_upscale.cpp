@@ -621,17 +621,15 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
     const u32 input_id = VideoCommon::Nvn::TextureIdOf(static_cast<u32>(bound.combined[0]));
     const std::shared_ptr<Texture> network_input = TextureOfId(input_id);
     const std::shared_ptr<Texture> output = TextureOfId(output_id);
-    if (!network_input || !output || !network_input->storage || !output->storage ||
-        !network_input->storage->image || !output->storage->image) {
+    // Images are created lazily; HostEnsureContents below creates them after this check.
+    if (!network_input || !output || !network_input->storage || !output->storage) {
         static Common::BootCounter resource_logged;
         if (resource_logged.First()) {
             LOG_INFO(Render_Vulkan,
                      "[nvn] NDSR replacement skipped (resources): input={} output={} "
-                     "input storage={} output storage={} input image={} output image={}",
+                     "input storage={} output storage={}",
                      network_input != nullptr, output != nullptr,
-                     network_input && network_input->storage, output && output->storage,
-                     network_input && network_input->storage && network_input->storage->image,
-                     output && output->storage && output->storage->image);
+                     network_input && network_input->storage, output && output->storage);
         }
         return false;
     }
@@ -639,8 +637,7 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
     // packed it from.
     const auto is_colour = [&](u64 serial) {
         const auto it = impl.textures.find(serial);
-        if (it == impl.textures.end() || !it->second || !it->second->storage ||
-            !it->second->storage->image) {
+        if (it == impl.textures.end() || !it->second || !it->second->storage) {
             return false;
         }
         const Texture& texture = *it->second;
@@ -678,7 +675,7 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
         it != impl.pass_depth_of_color.end()) {
         if (const auto texture = impl.textures.find(it->second);
             texture != impl.textures.end() && texture->second && texture->second->storage &&
-            texture->second->storage->image && texture->second->host.depth &&
+            texture->second->host.depth &&
             (texture->second->storage->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 &&
             texture->second->storage->type == VK_IMAGE_TYPE_2D &&
             texture->second->storage->samples == VK_SAMPLE_COUNT_1_BIT &&

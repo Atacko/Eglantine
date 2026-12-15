@@ -2192,7 +2192,9 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   (input WxH -> OxP twin|native)` line per input size and stage; `native: <reason>` names why the twin was
   not used (does not fit the output / never drawn scaled / stale / lacks guest bytes / image not created)
   and `twin, far-plane depth (<reason>)` when only the depth twin is missing. The prepass dispatches still
-  run (cheap, unused).
+  run (cheap, unused). Resource checks require only the texture storages: `Storage::image` is
+  created lazily by `HostEnsureContents`, so rejecting a null image before that call skips the
+  replacement on the texture's first use (Splatoon Raiders' title output under GPU clock scaling).
 
 ## The game's own DLSS (`Op::EvaluateDlss`, `nvn_upscale.cpp`, `core/hle/nvn/functions_dlss.cpp`)
 
