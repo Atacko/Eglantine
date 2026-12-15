@@ -6168,14 +6168,16 @@ void MainWindow::OnCheckGraphicsBackend() {
     QMessageBox msgbox(this);
     msgbox.setWindowTitle(tr("Wayland Detected!"));
     msgbox.setText(
-        tr("Wayland is known to have significant performance issues and mysterious bugs.\n"
-           "It's recommended to use X11 instead.\n\n"
-           "Would you like to force it for future launches?"));
-    msgbox.setIcon(QMessageBox::Warning);
+        tr("Wayland is the default backend. If it causes performance problems or graphical "
+           "bugs, you can force X11 (through XWayland) instead.\n\n"
+           "Force X11 for future launches?"));
+    msgbox.setIcon(QMessageBox::Information);
 
-    QPushButton* okButton = msgbox.addButton(tr("Use X11"), QMessageBox::AcceptRole);
-    msgbox.addButton(tr("Continue with Wayland"), QMessageBox::RejectRole);
-    msgbox.setDefaultButton(okButton);
+    QPushButton* waylandButton =
+        msgbox.addButton(tr("Continue with Wayland"), QMessageBox::AcceptRole);
+    QPushButton* x11Button = msgbox.addButton(tr("Use X11"), QMessageBox::ActionRole);
+    msgbox.setDefaultButton(waylandButton);
+    msgbox.setEscapeButton(waylandButton);
 
     QCheckBox* cb = new QCheckBox(tr("Don't show again"), &msgbox);
     cb->setChecked(currently_hidden);
@@ -6188,7 +6190,7 @@ void MainWindow::OnCheckGraphicsBackend() {
         UISettings::values.gui_hide_backend_warning.SetValue(hide);
     }
 
-    if (msgbox.clickedButton() == okButton) {
+    if (msgbox.clickedButton() == x11Button) {
         UISettings::values.gui_force_x11.SetValue(true);
         GraphicsBackend::SetForceX11(true);
         QMessageBox::information(this, tr("Restart Required"),
