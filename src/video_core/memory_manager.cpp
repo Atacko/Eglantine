@@ -31,6 +31,21 @@
 #include "video_core/texture_cache/util.h"
 
 namespace Tegra {
+namespace {
+
+// Draws alternate between several buffers. Keep candidate indices only, and check the
+// bounds in the current snapshot even on a hit so remapping needs no cache invalidation.
+struct MappingHints {
+    size_t& ForAddress(GPUVAddr address) {
+        const u64 page = address >> 16;
+        return indices[(page ^ (page >> 9) ^ (page >> 18)) % indices.size()];
+    }
+
+    std::array<size_t, 64> indices{};
+};
+
+} // Anonymous namespace
+
 bool MemoryManager::IsShuttingDown() const {
     return system.IsShuttingDown();
 }
@@ -76,20 +91,6 @@ void MemoryManager::SetNativeSyncpointShim(GPUVAddr address) {
 }
 
 MemoryManager::~MemoryManager() = default;
-
-MemoryManager::EntryType MemoryManager::GetEntry(size_t position, bool is_big_page) const {
-    if (is_big_page) {
-        position = position >> big_page_bits;
-        const u64 entry_mask = big_entries[position / 32];
-        const size_t sub_index = position % 32;
-        return static_cast<EntryType>((entry_mask >> (2 * sub_index)) & 0x03ULL);
-    } else {
-        position = position >> page_bits;
-        const u64 entry_mask = entries[position / 32];
-        const size_t sub_index = position % 32;
-        return static_cast<EntryType>((entry_mask >> (2 * sub_index)) & 0x03ULL);
-    }
-}
 
 void MemoryManager::SetEntry(size_t position, MemoryManager::EntryType entry, bool is_big_page) {
     if (is_big_page) {
@@ -297,10 +298,12 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
     PageTableOp(gpu_addr, 0, size, PTEKind::INVALID, EntryType::Free);
 }
 
-std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
-    if (!IsWithinGPUAddressRange(gpu_addr)) [[unlikely]] {
-        return std::nullopt;
-    }
+void MemoryManager::ReportInvalidAddress(GPUVAddr gpu_addr, DAddr device_addr) {
+    LOG_ERROR(HW_GPU, "GPU address {:#x} maps outside the device space, to {:#x}", gpu_addr,
+              device_addr);
+}
+
+std::optional<DAddr> MemoryManager::CachedAddress(GPUVAddr gpu_addr, u64 serial) const {
     // The same few pages are looked up over and over (every draw rebinds its buffers and
     // textures): a small per-thread cache of page translations, dropped whenever any entry
     // changes (map_serial moves after each map or unmap). EDEN_NX2_NO_TRANSLATION_CACHE=1
@@ -318,7 +321,6 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
     constexpr u64 SubpageMask = (u64{1} << SubpageBits) - 1;
     const u64 owner_id = (u64{unique_identifier} << 1) | 1; // Never 0, the empty slot
     const u64 page = gpu_addr >> SubpageBits;
-    const u64 serial = map_serial.load(std::memory_order_acquire);
     static constexpr bool cache_runs = true;
     struct CachedRun {
         u64 owner{};
@@ -360,25 +362,8 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
             }
         }
     }
-    std::optional<DAddr> result;
-    if (GetEntry(gpu_addr, true) != EntryType::Mapped) [[unlikely]] {
-        if (GetEntry(gpu_addr, false) != EntryType::Mapped) {
-            return std::nullopt;
-        }
-        const DAddr dev_addr_base = DAddr(page_table[PageEntryIndex(gpu_addr, false)])
-                                    << cpu_page_bits;
-        result = dev_addr_base + (gpu_addr & page_mask);
-    } else {
-        const DAddr dev_addr_base = DAddr(big_page_table_dev[PageEntryIndex(gpu_addr, true)])
-                                    << cpu_page_bits;
-        result = dev_addr_base + (gpu_addr & big_page_mask);
-    }
-    if ((*result >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
-        LOG_ERROR(HW_GPU, "GPU address {:#x} maps outside the device space, to {:#x}", gpu_addr,
-                  *result);
-        return std::nullopt;
-    }
-    if (use_cache) {
+    const auto result = TranslatePage(gpu_addr);
+    if (use_cache && result) {
         slot = CachedPage{owner_id, serial, page, *result - (gpu_addr & SubpageMask)};
     }
     return result;
@@ -652,32 +637,39 @@ void MemoryManager::ReadWordsUnsafe(GPUVAddr gpu_src_addr, u32* dest, std::size_
     ReadBlockUnsafe(gpu_src_addr, dest, size);
 }
 
+template <MemoryManager::WriteMode mode>
 void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size,
-                                   [[maybe_unused]] VideoCommon::CacheType which, bool unsafe) {
+                                   VideoCommon::CacheType which) {
     // Give Switch 2 sparse pages the write lands on their memory first (otherwise it is dropped).
     Tegra::Nx2BackSparseWrite(gpu_dest_addr, size, src_buffer);
     auto just_advance = [&]([[maybe_unused]] std::size_t page_index,
                             [[maybe_unused]] std::size_t offset, std::size_t copy_amount) {
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
+    const auto finish_copy = [&](DAddr address, std::size_t amount) {
+        if constexpr (mode == WriteMode::Safe) {
+            // The buffer cache may upload the written bytes from guest memory.
+            rasterizer->InvalidateRegion(address, amount, which);
+        } else if constexpr (mode == WriteMode::Cached) {
+            // Check the pages we just translated before deferring the cache invalidation.
+            Tegra::Nx2NoteDeferredCodeWrite(address, amount);
+        }
+        src_buffer = static_cast<const u8*>(src_buffer) + amount;
+    };
     auto mapped_normal = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base = (DAddr(page_table[page_index]) << cpu_page_bits) + offset;
-        if (!unsafe) {
+        if constexpr (mode == WriteMode::Safe) {
             rasterizer->PrepareRegionWrite(dev_addr_base, copy_amount, which);
         }
         if (u8* physical = memory.GetPointer<u8>(dev_addr_base)) [[likely]] {
             std::memcpy(physical, src_buffer, copy_amount);
         }
-        // After the copy: the buffer cache may upload the written bytes from guest memory.
-        if (!unsafe) {
-            rasterizer->InvalidateRegion(dev_addr_base, copy_amount, which);
-        }
-        src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
+        finish_copy(dev_addr_base, copy_amount);
     };
     auto mapped_big = [&](std::size_t page_index, std::size_t offset, std::size_t copy_amount) {
         const DAddr dev_addr_base =
             (DAddr(big_page_table_dev[page_index]) << cpu_page_bits) + offset;
-        if (!unsafe) {
+        if constexpr (mode == WriteMode::Safe) {
             rasterizer->PrepareRegionWrite(dev_addr_base, copy_amount, which);
         }
         u8* const physical =
@@ -687,10 +679,7 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
         } else {
             memory.WriteBlockUnsafe(dev_addr_base, src_buffer, copy_amount);
         }
-        if (!unsafe) {
-            rasterizer->InvalidateRegion(dev_addr_base, copy_amount, which);
-        }
-        src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
+        finish_copy(dev_addr_base, copy_amount);
     };
     auto write_short_pages = [&](std::size_t page_index, std::size_t offset,
                                  std::size_t copy_amount) {
@@ -702,7 +691,7 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
 
 void MemoryManager::WriteBlock(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size,
                                VideoCommon::CacheType which) {
-    WriteBlockImpl(gpu_dest_addr, src_buffer, size, which, false);
+    WriteBlockImpl<WriteMode::Safe>(gpu_dest_addr, src_buffer, size, which);
 }
 
 void MemoryManager::WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buffer,
@@ -716,7 +705,7 @@ void MemoryManager::WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buf
             return;
         }
     }
-    WriteBlockImpl(gpu_dest_addr, src_buffer, size, VideoCommon::CacheType::None, true);
+    WriteBlockImpl<WriteMode::Unsafe>(gpu_dest_addr, src_buffer, size);
 }
 
 void MemoryManager::NoteDeferredCodeWrite(GPUVAddr gpu_addr, std::size_t size) const {
@@ -736,8 +725,7 @@ void MemoryManager::NoteDeferredCodeWrite(GPUVAddr gpu_addr, std::size_t size) c
 
 void MemoryManager::WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buffer,
                                      std::size_t size) {
-    WriteBlockImpl(gpu_dest_addr, src_buffer, size, VideoCommon::CacheType::None, true);
-    NoteDeferredCodeWrite(gpu_dest_addr, size);
+    WriteBlockImpl<WriteMode::Cached>(gpu_dest_addr, src_buffer, size);
     accumulator.Add(gpu_dest_addr, size);
 }
 
@@ -751,8 +739,7 @@ void MemoryManager::WriteWordsCached(GPUVAddr gpu_dest_addr, const u32* words, s
         }
         return;
     }
-    WriteBlockImpl(gpu_dest_addr, words, size, VideoCommon::CacheType::None, true);
-    NoteDeferredCodeWrite(gpu_dest_addr, size);
+    WriteBlockImpl<WriteMode::Cached>(gpu_dest_addr, words, size);
     // The accumulator merges word by word differently from one range: keep its ranges.
     for (std::size_t i = 0; i < count; ++i) {
         accumulator.Add(gpu_dest_addr + i * sizeof(u32), sizeof(u32));
@@ -832,14 +819,10 @@ size_t MemoryManager::MaxContinuousRange(GPUVAddr gpu_addr, size_t size) const {
     size_t result = 0;
     if (IsWithinGPUAddressRange(gpu_addr) && size <= address_space_size - gpu_addr) {
         const auto& runs = CurrentSnapshot().runs;
-        struct RunHint {
-            const std::vector<MappingSnapshot::Run>* runs{};
-            size_t index{};
-        };
-        thread_local RunHint hint{};
-        if (hint.runs == &runs && hint.index < runs.size() && runs[hint.index].begin <= gpu_addr &&
-            gpu_addr < runs[hint.index].end) [[likely]] {
-            result = (std::min<size_t>)(size, runs[hint.index].end - gpu_addr);
+        thread_local MappingHints hints;
+        size_t& index = hints.ForAddress(gpu_addr);
+        if (index < runs.size() && runs[index].begin <= gpu_addr && gpu_addr < runs[index].end) {
+            result = (std::min<size_t>)(size, runs[index].end - gpu_addr);
         } else {
             const auto it = std::upper_bound(runs.begin(), runs.end(), gpu_addr,
                                              [](GPUVAddr address, const MappingSnapshot::Run& run) {
@@ -847,7 +830,7 @@ size_t MemoryManager::MaxContinuousRange(GPUVAddr gpu_addr, size_t size) const {
                                              });
             if (it != runs.begin() && gpu_addr < std::prev(it)->end) {
                 const auto run_it = std::prev(it);
-                hint = {&runs, static_cast<size_t>(std::distance(runs.begin(), run_it))};
+                index = static_cast<size_t>(std::distance(runs.begin(), run_it));
                 result = (std::min<size_t>)(size, run_it->end - gpu_addr);
             }
         }
@@ -1005,25 +988,21 @@ size_t MemoryManager::GetMemoryLayoutSize(GPUVAddr gpu_addr,
     size_t result = 0;
     const s64 address = static_cast<s64>(gpu_addr);
     const auto& kinds = CurrentSnapshot().kinds;
-    struct KindHint {
-        const std::vector<std::pair<s64, PTEKind>>* kinds{};
-        size_t index{};
-    };
-    thread_local KindHint hint{};
-    if (address >= 0 && hint.kinds == &kinds && hint.index < kinds.size() &&
-        kinds[hint.index].first <= address &&
-        (hint.index + 1 == kinds.size() || address < kinds[hint.index + 1].first)) [[likely]] {
-        if (kinds[hint.index].second != PTEKind::INVALID) {
-            result = hint.index + 1 == kinds.size()
+    thread_local MappingHints hints;
+    size_t& index = hints.ForAddress(gpu_addr);
+    if (address >= 0 && index < kinds.size() && kinds[index].first <= address &&
+        (index + 1 == kinds.size() || address < kinds[index + 1].first)) {
+        if (kinds[index].second != PTEKind::INVALID) {
+            result = index + 1 == kinds.size()
                          ? static_cast<size_t>((std::numeric_limits<s64>::max)() - address)
-                         : static_cast<size_t>(kinds[hint.index + 1].first - address);
+                         : static_cast<size_t>(kinds[index + 1].first - address);
         }
     } else {
         auto it = std::upper_bound(kinds.begin(), kinds.end(), address,
                                    [](s64 key, const auto& range) { return key < range.first; });
         if (address >= 0 && it != kinds.begin()) {
             const auto kind_it = std::prev(it);
-            hint = {&kinds, static_cast<size_t>(std::distance(kinds.begin(), kind_it))};
+            index = static_cast<size_t>(std::distance(kinds.begin(), kind_it));
             if (kind_it->second != PTEKind::INVALID) {
                 result = it == kinds.end()
                              ? static_cast<size_t>((std::numeric_limits<s64>::max)() - address)
