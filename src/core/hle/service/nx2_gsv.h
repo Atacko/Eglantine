@@ -2116,10 +2116,9 @@ private:
         }
         const auto now = system.CoreTiming().GetGlobalTimeNs();
         std::chrono::nanoseconds interval{};
-        if (Settings::values.use_speed_limit.GetValue() && Settings::SpeedLimit() != 0 &&
-            !m_objects->mkw_movie_activity.Active(std::chrono::steady_clock::now())) {
+        if (const u32 speed = PresentationSpeed(); speed != 0) {
             interval = std::chrono::nanoseconds{
-                100'000'000'000LL * swap_interval / refresh_rate / Settings::SpeedLimit()};
+                100'000'000'000LL * swap_interval / refresh_rate / speed};
         }
         m_release_time = interval.count() == 0 ? now : (std::max)(now, m_release_time);
         system.CoreTiming().ScheduleEvent(m_release_time, m_release_timer, true);
@@ -2245,6 +2244,12 @@ private:
         return swap_interval;
     }
 
+    u32 PresentationSpeed() const {
+        const u32 speed = Settings::values.use_speed_limit.GetValue() ? Settings::SpeedLimit() : 0;
+        return m_objects->mkw_movie_activity.PresentationSpeed(std::chrono::steady_clock::now(),
+                                                               speed);
+    }
+
     bool PresentCoreClock() const {
         static constexpr bool enabled = true;
         return enabled && kernel.IsMulticore();
@@ -2254,15 +2259,8 @@ private:
     // sends 0x1003c during its boot logos and 0x2003c (two vblanks per frame, 30 fps) after; paced
     // at every vblank it ran at double speed. EDEN_NX2_SWAP_INTERVAL=<n> forces the interval.
     void PaceToVblank(u32 timing) {
-        if (!Settings::values.use_speed_limit.GetValue() || Settings::SpeedLimit() == 0) {
-            return;
-        }
-        const auto movie_now = std::chrono::steady_clock::now();
-        if (m_objects->mkw_movie_activity.Active(movie_now)) {
-            m_next_vblank = movie_now;
-            if (PresentCoreClock()) {
-                m_next_core_vblank = system.CoreTiming().GetGlobalTimeNs();
-            }
+        const u32 speed = PresentationSpeed();
+        if (speed == 0) {
             return;
         }
         const u32 swap_interval = SwapInterval(timing);
@@ -2272,7 +2270,7 @@ private:
                      m_presents, swap_interval, refresh_rate, timing);
         }
         const auto interval = std::chrono::nanoseconds{
-            100'000'000'000LL * swap_interval / refresh_rate / Settings::SpeedLimit()};
+            100'000'000'000LL * swap_interval / refresh_rate / speed};
         if (PresentCoreClock()) {
             const auto now = system.CoreTiming().GetGlobalTimeNs();
             auto core_interval = interval;
@@ -2284,7 +2282,7 @@ private:
                     period = m_vsync->period;
                 }
             }
-            const bool shared_vsync = period.count() > 0 && Settings::SpeedLimit() == 100 &&
+            const bool shared_vsync = period.count() > 0 && speed == 100 &&
                                       period.count() == 1'000'000'000LL / refresh_rate;
             if (shared_vsync) {
                 core_interval = period * swap_interval;
