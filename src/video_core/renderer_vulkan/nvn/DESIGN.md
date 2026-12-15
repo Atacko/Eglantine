@@ -2192,7 +2192,18 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   (input WxH -> OxP twin|native)` line per input size and stage; `native: <reason>` names why the twin was
   not used (does not fit the output / never drawn scaled / stale / lacks guest bytes / image not created)
   and `twin, far-plane depth (<reason>)` when only the depth twin is missing. The prepass dispatches still
-  run (cheap, unused).
+  run (cheap, unused). Resource checks require only the texture storages: `Storage::image` is
+  created lazily by `HostEnsureContents`, so rejecting a null image before that call skips the
+  replacement on the texture's first use (Splatoon Raiders' title output under GPU clock scaling).
+- **sRGB-decoding programs.** A game's upscale program can decode its result from sRGB to linear
+  before storing it, as Splatoon Raiders' NDSR program does: SM86 `HSETP2` (opcode 0x434) against the
+  0.04045 threshold immediate 0x292d292d and `HMUL2` (opcode 0x832) by the 2.4 exponent immediate
+  0x40cc40cc (`CodeDecodesSrgb`, cached per program hash). Writing the input's encoded values
+  unchanged made later passes encode them a second time, leaving outdoor scenes washed out with a
+  pale sky and white haze. When the code carries the pattern, the FSR1 result or bilinear sample is
+  written through a full-screen fragment pass (`UpscaleDecodeSrgb`, the legacy piecewise-decode
+  shader) that decodes the colour channels and leaves alpha unchanged; programs without it (DK,
+  Kirby Air Riders) keep the plain copy. The replacement log line ends in `, sRGB decode`.
 
 ## The game's own DLSS (`Op::EvaluateDlss`, `nvn_upscale.cpp`, `core/hle/nvn/functions_dlss.cpp`)
 

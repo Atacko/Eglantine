@@ -286,6 +286,21 @@ inline constexpr std::uint32_t Sm86HmmaOpcode = 0x23c;
     return false;
 }
 
+/// Whether a compute program decodes its result from sRGB to linear before storing it: the
+/// piecewise sRGB decode's 0.04045 threshold and 2.4 exponent appear as half-precision immediates
+/// of HSETP2 (opcode 0x434) and HMUL2 (opcode 0x832), as in Splatoon Raiders' NDSR program.
+[[nodiscard]] inline bool CodeDecodesSrgb(std::span<const std::uint8_t> code) noexcept {
+    bool threshold = false;
+    bool exponent = false;
+    for (std::size_t offset = 0; offset + 16 <= code.size(); offset += 16) {
+        std::uint32_t words[2]{};
+        std::memcpy(words, code.data() + offset, sizeof(words));
+        threshold |= (words[0] & 0xfffu) == 0x434u && words[1] == 0x292d292du;
+        exponent |= (words[0] & 0xfffu) == 0x832u && words[1] == 0x40cc40ccu;
+    }
+    return threshold && exponent;
+}
+
 /// A game's upscaling or AA network dispatch, recognised by structure alone: the NDSR dispatch
 /// shape, tensor-core math in the program, and rectangle words where the input fits within the
 /// output on both axes (including 1:1 native-resolution tensor AA passes). DK's NDSR programs and

@@ -722,6 +722,9 @@ private:
         u32 viewport{};
         u32 game_method{};
         u32 game_preset{};
+        /// The replaced program decodes its result from sRGB to linear before storing it, so the
+        /// replacement stage must decode its output the same way.
+        bool decode_srgb{};
     };
     /// Replaces a game's upscaling network dispatch (NDSR shape, tensor math, an output larger than
     /// the input: IsUpscaleNetworkDispatch) with the selected upscale stage. The caller has
@@ -731,9 +734,11 @@ private:
     /// and records the upscale in the active command buffer. False (nothing recorded, the game's
     /// own program runs) when the colour cannot be found or used.
     /// `output_id` is the storage image whose dimensions accepted output_rect; a network may bind
-    /// auxiliary images before its real output.
+    /// auxiliary images before its real output. `decodes_srgb` says the replaced program's code
+    /// carries the sRGB-decode pattern (CodeDecodesSrgb).
     bool UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
-                        const VideoCore::Upscaler::Rect& output_rect, u32 output_id);
+                        const VideoCore::Upscaler::Rect& output_rect, u32 output_id,
+                        bool decodes_srgb);
     /// Replaces a multi-dispatch movie tensor upscale chain (detected structurally in
     /// `Dispatch`) with the selected HLE upscale stage.
     bool UpscaleMovieNetwork(Texture& input, Texture& output);
@@ -750,6 +755,10 @@ private:
     /// Whether the bound compute program holds tensor-core math (cached by program hash).
     [[nodiscard]] bool ComputeProgramUsesTensorMath(u64 hash, const std::vector<u8>& code,
                                                     u32 instruction_bytes);
+    /// Whether the bound compute program decodes its result from sRGB to linear (cached by
+    /// program hash).
+    [[nodiscard]] bool ComputeProgramDecodesSrgb(u64 hash, const std::vector<u8>& code,
+                                                 u32 instruction_bytes);
     /// The current scaled twin of `texture` for an upscale (level 0, current, no guest update
     /// needed), created on demand; false when there is none, and then `why` (when given) names
     /// the reason as a static string.
@@ -771,6 +780,13 @@ private:
                       const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
     /// The non-DLSS stage of RunUpscale: FSR1 or bilinear.
     bool UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr);
+    /// Writes the job's output rectangle from a source view and source rectangle, decoding the
+    /// colour channels from sRGB to linear like a replaced program that does. `source_extent` is
+    /// the source image level's size. False (nothing recorded) when the output cannot be a render
+    /// target or the pass cannot be created.
+    bool UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_view,
+                           const VideoCore::Upscaler::Rect& source_rect,
+                           VkExtent2D source_extent);
     /// The compute driver bank (c0) of the current compute bindings, DRIVER_BANK_SIZE bytes.
     void FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out) const;
 

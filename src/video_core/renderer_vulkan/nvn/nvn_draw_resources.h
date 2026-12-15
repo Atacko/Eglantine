@@ -75,6 +75,19 @@ struct ClearPipelines {
     std::vector<std::pair<ClearPipelineKey, vk::Pipeline>> pipelines;
 };
 
+/// The sRGB-to-linear decode pass of a replaced game upscale network (nvn_upscale.cpp): the
+/// legacy blit fragment shader over a full-screen triangle, one pipeline per render pass.
+struct UpscaleDecodePipelines {
+    explicit UpscaleDecodePipelines(const Device& device);
+    VkPipeline Get(const Device& device, VkRenderPass render_pass);
+
+    vk::ShaderModule vert;
+    vk::ShaderModule frag;
+    vk::DescriptorSetLayout set_layout;
+    vk::PipelineLayout layout;
+    std::vector<std::pair<VkRenderPass, vk::Pipeline>> pipelines;
+};
+
 /// Why a draw bound a dummy resource instead of what the game bound.
 enum class DescReason : u32 {
     TextureNoHandle,     ///< the handle word names no registered texture (id 0 or empty pool slot)
@@ -365,6 +378,7 @@ struct DrawResources {
     /// Advances the pipeline cache present counter for deferred background optimization.
     void OnPresent();
     ClearPipelines clears;
+    UpscaleDecodePipelines upscale_decode;
     DrawCounters counters;
     /// Called once per present (replay thread): logs the draws skipped awaiting an asynchronous
     /// pipeline since the previous present and counts the frames that had any.

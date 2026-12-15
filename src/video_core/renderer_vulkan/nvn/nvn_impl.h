@@ -936,10 +936,11 @@ struct Context::Impl {
     u32 compute_chain_count{};
     u32 compute_chain_next{};
     /// The depth texture serial of the last render pass drawn into each colour texture serial
-    /// (the scene's depth for the scene colour), and whether a compute program holds tensor math
-    /// (by program hash; the code never changes).
+    /// (the scene's depth for the scene colour), whether a compute program holds tensor math and
+    /// whether it decodes its result from sRGB to linear (by program hash; the code never changes).
     std::unordered_map<u64, u64> pass_depth_of_color;
     std::unordered_map<u64, bool> program_tensor_math;
+    std::unordered_map<u64, bool> program_decodes_srgb;
     vk::Queue queue;
     vk::CommandPool command_pool;
 
