@@ -9,6 +9,7 @@
 
 #include "common/assert.h"
 #include "common/logging.h"
+#include "common/settings.h"
 #include "video_core/host_shaders/nvn_counter_comp_spv.h"
 #include "video_core/nvn/guest_memory.h"
 #include "video_core/nvn/timestamp_mode.h"
@@ -615,9 +616,12 @@ u64 CounterEngine::TicksToNanoseconds(u64 ticks) {
         clock_map.Map(gpu_ns, static_cast<s64>(VideoCommon::Nvn::GuestClockNanoseconds())));
 }
 
-void CounterEngine::Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemory* memory) {
+void CounterEngine::Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemory* memory,
+                             VideoCommon::Nvn::FrameReportClock& report_clock) {
     const bool legacy =
         VideoCommon::Nvn::CurrentTimestampMode() == VideoCommon::Nvn::TimestampMode::Legacy;
+    const bool switch2 = Settings::CurrentProgramIsSwitch2();
+    const auto clock = Settings::values.gpu_clock.GetValue();
     for (TimestampReport& report : flight.timestamps) {
         u64 field = 0; // legacy: the guest GPU clock (LegacyReportField); real: GPU time on the guest clock
         if (legacy) {
@@ -630,9 +634,10 @@ void CounterEngine::Complete(CounterFlight& flight, VideoCommon::Nvn::GuestMemor
                 *flight.blocks[report.query.block].timestamp, report.query.slot, 1, sizeof(ticks),
                 &ticks, sizeof(ticks), VK_QUERY_RESULT_64_BIT);
             // A submission that never ran (failed, aborted) has no ticks: stamp it with now.
-            field = VideoCommon::Nvn::GuestNanosecondsToReportField(
-                result == VK_SUCCESS ? TicksToNanoseconds(ticks)
-                                     : VideoCommon::Nvn::GuestClockNanoseconds());
+            const u64 guest_ns = result == VK_SUCCESS ? TicksToNanoseconds(ticks)
+                                                      : VideoCommon::Nvn::GuestClockNanoseconds();
+            field = switch2 ? report_clock.Map(guest_ns, clock)
+                            : VideoCommon::Nvn::GuestNanosecondsToReportField(guest_ns);
         }
         if (report.host) {
             std::memcpy(report.host + sizeof(u64), &field, sizeof(field));

@@ -208,8 +208,8 @@ private:
     /// The split back's idle hook: submits pending list copies and deferred work.
     void FlushSplitIdle();
 
-    /// FlushQueryResults' wait: a new fence behind the pending report writes. False if it gave up.
-    bool WaitQueryResultsFence(DAddr addr);
+    /// Waits for a new fence behind the pending report writes and downloads. False if it gave up.
+    bool WaitPendingResultsFence(DAddr addr);
 
     /// Frame dump: starts a pass when the framebuffer changed (EDEN_NX2_FRAME_DUMP).
     void FrameDumpPass(const Framebuffer* framebuffer);

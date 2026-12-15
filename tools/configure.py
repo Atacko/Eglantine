@@ -88,6 +88,12 @@ def default_options(preset: str) -> list[Option]:
     macos = preset == "macos"
     windows = preset in ("msvc", "mingw")
     msvc = preset == "msvc"
+    scarletnx_supported = (
+        (linux and host_arch() in ("x86_64", "arm64", "aarch64"))
+        or (preset == "mingw" and host_arch() in ("x86_64", "arm64", "aarch64"))
+        or (msvc and host_arch() == "x86_64")
+        or (macos and host_arch() in ("arm64", "aarch64"))
+    )
 
     options = [
         # Frontends and executables
@@ -135,6 +141,9 @@ def default_options(preset: str) -> list[Option]:
                "Features", False),
         Option("YUZU_LEGACY", "Legacy GPU patches",
                "Compatibility patches for older GPUs, at a performance cost.", "Features", False),
+        *([Option("ENABLE_SCARLETNX", "ScarletNX CPU backend",
+                  "Build the experimental ScarletNX AArch64 CPU backend.",
+                  "Features", False)] if scarletnx_supported else []),
 
         # Graphics and audio
         Option("ENABLE_OPENGL", "OpenGL backend", "Enable the OpenGL graphics backend.",

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <utility>
 
 #include <fmt/format.h>
 
@@ -173,7 +174,8 @@ VkFormat DummyFormat() {
 
 } // namespace
 
-DrawResources::DrawResources(Context::Impl& impl_) : impl{impl_}, clears{impl_.device} {
+DrawResources::DrawResources(Context::Impl& impl_)
+    : impl{impl_}, clears{impl_.device}, upscale_decode{impl_.device} {
     shader_refresh = Settings::values.nvn_shader_refresh.GetValue();
     dummy_buffer = impl.CreateHostBuffer(DUMMY_BUFFER_SIZE, ARENA_USAGE, MemoryUsage::Upload);
     std::memset(dummy_buffer.Mapped().data(), 0, DUMMY_BUFFER_SIZE);
@@ -429,6 +431,18 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
         }
     }
     program_hashes[desc.serial] = hashes;
+    if (!shader_refresh) {
+        unsubmitted_programs.insert(desc.serial);
+    }
+    if (!shader_refresh && cache_instance) {
+        std::array<StageProgram, STAGE_COUNT> stages{};
+        for (u32 stage = 0; stage < STAGE_COUNT; ++stage) {
+            if (hashes[stage] != 0) {
+                stages[stage] = {hashes[stage], &desc.control[stage], &desc.code[stage]};
+            }
+        }
+        cache_instance->PrepareProgram(stages, program);
+    }
     if (!desc.control[STAGE_COMPUTE].empty()) {
         ParsedComputeControl parsed;
         parsed.control = VC::ParseControl(desc.control[STAGE_COMPUTE], parsed.error);
@@ -438,6 +452,7 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
 
 void DrawResources::ReleaseProgram(u64 serial) {
     program_hashes.erase(serial);
+    unsubmitted_programs.erase(serial);
     compute_controls.erase(serial);
 }
 
@@ -592,7 +607,10 @@ VkImageView DrawResources::GetView(const Texture& texture, const ViewKey& key,
     // left without the texture for this binding (the next binding pass rebuilds the key from the
     // storage, ViewKeyOf) instead of creating the view.
     const ViewKey& key_valid = key;
-    if (texture.storage && texture.storage->host.bc_standin &&
+    if (!texture.storage) {
+        return VK_NULL_HANDLE;
+    }
+    if (texture.storage->host.bc_standin &&
         !ViewsBcStandin(key.format, texture.storage->host.format)) {
         static std::atomic<u32> skipped{0};
         if (skipped.fetch_add(1) < 16) {
@@ -604,16 +622,15 @@ VkImageView DrawResources::GetView(const Texture& texture, const ViewKey& key,
         }
         return VK_NULL_HANDLE;
     }
-    // The texture remembers its texture_views node (stable until TakeViews erases it).
-    if (texture.view_slot == nullptr || texture.view_slot_epoch != views_epoch) {
-        auto& fresh = const_cast<Texture&>(texture);
-        fresh.view_slot = &texture_views[texture.serial];
-        fresh.view_slot_epoch = views_epoch;
+    if (!texture.views) {
+        texture.views = texture.storage->views.lock();
+        if (!texture.views) {
+            texture.views = std::make_shared<TextureViews>();
+            texture.views->storage = texture.storage;
+            texture.storage->views = texture.views;
+        }
     }
-    TextureViews& views = *static_cast<TextureViews*>(texture.view_slot);
-    if (!views.storage) {
-        views.storage = texture.storage;
-    }
+    TextureViews& views = *texture.views;
     for (auto& [existing, view] : views.views) {
         if (existing == key_valid) {
             if (for_framebuffer) {
@@ -673,39 +690,31 @@ VkImageView DrawResources::GetView(const Texture& texture, const ViewKey& key,
     }
 }
 
-std::vector<vk::ImageView> DrawResources::TakeStorageViews(const Storage& storage) {
-    std::vector<vk::ImageView> taken;
-    bool any_framebuffer = false;
-    for (auto& [serial, views] : texture_views) {
-        if (views.storage.get() != &storage) {
-            continue;
-        }
-        any_framebuffer |= (!views.views.empty() && views.used_in_framebuffer);
-        views.used_in_framebuffer = false;
-        for (auto& [key, view] : views.views) {
-            taken.push_back(std::move(view));
-        }
-        views.views.clear();
+std::vector<vk::ImageView> DrawResources::TakeStorageViews(Storage& storage) {
+    const auto shared = storage.views.lock();
+    if (!shared || shared->views.empty()) {
+        return {};
     }
-    if (any_framebuffer) {
+    std::vector<vk::ImageView> taken;
+    taken.reserve(shared->views.size());
+    for (auto& [key, view] : shared->views) {
+        taken.push_back(std::move(view));
+    }
+    shared->views.clear();
+    ++storage.view_epoch;
+    if (std::exchange(shared->used_in_framebuffer, false)) {
         ++framebuffer_views_epoch;
     }
     return taken;
 }
 
-std::shared_ptr<TextureViews> DrawResources::TakeViews(u64 serial) {
-    const auto it = texture_views.find(serial);
-    if (it == texture_views.end()) {
-        return nullptr;
-    }
-    const bool was_framebuffer = it->second.used_in_framebuffer;
-    auto result = std::make_shared<TextureViews>(std::move(it->second));
-    texture_views.erase(it);
-    ++views_epoch;
-    if (was_framebuffer) {
+std::shared_ptr<TextureViews> DrawResources::TakeViews(Texture& texture) {
+    auto views = std::move(texture.views);
+    if (views && views->used_in_framebuffer) {
         ++framebuffer_views_epoch;
     }
-    return result;
+    texture.descriptor.view = VK_NULL_HANDLE;
+    return views;
 }
 
 DrawResources::Scratch* DrawResources::FindScratch(const Storage& storage) {
@@ -726,6 +735,7 @@ DrawResources::Scratch* DrawResources::GetScratch(const Storage& source, u32 slo
             s.extent.depth == source.extent.depth && s.levels == source.levels &&
             s.layers == source.layers && s.aspect == source.aspect &&
             (s.create_flags & cube_flag) == cube_flag) {
+            scratch.storage->last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
             return &scratch;
         }
     }
@@ -762,14 +772,16 @@ DrawResources::Scratch* DrawResources::GetScratch(const Storage& source, u32 slo
             .queueFamilyIndexCount = 0,
             .pQueueFamilyIndices = nullptr,
             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        });
+        }, false, true);
     } catch (const vk::Exception& exception) {
         LOG_ERROR(Render_Vulkan, "[nvn] feedback scratch image ({}x{}x{}, format {}) failed: {}",
                   source.extent.width, source.extent.height, source.extent.depth,
                   static_cast<int>(source.host.format), exception.what());
         return nullptr;
     }
+    storage->vram_bytes = storage->image.GetMemoryBlock().size;
     // Written by copies only: no guest bytes behind it, nothing to upload or check.
+    storage->last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
     storage->contents_valid = true;
     storage->origin = StorageOrigin::Gpu;
     auto texture = std::make_shared<Texture>();
@@ -795,6 +807,7 @@ DrawResources::Scratch* DrawResources::GetRetypedScratch(const Storage& source, 
             s.extent.width == extent.width && s.extent.height == extent.height &&
             s.extent.depth == 1 &&
             s.layers == layers && s.aspect == source.aspect) {
+            scratch.storage->last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
             return &scratch;
         }
     }
@@ -835,6 +848,7 @@ DrawResources::Scratch* DrawResources::GetRetypedScratch(const Storage& source, 
                   cube ? "cube" : target == RetypeTarget::Row ? "1D" : "3D", exception.what());
         return nullptr;
     }
+    storage->last_used_present = impl.stats.presents.load(std::memory_order_relaxed);
     storage->contents_valid = true;
     storage->origin = StorageOrigin::Gpu;
     auto texture = std::make_shared<Texture>();
@@ -843,6 +857,29 @@ DrawResources::Scratch* DrawResources::GetRetypedScratch(const Storage& source, 
     texture->host = storage->host;
     scratch_images.push_back({std::move(storage), std::move(texture), slot});
     return &scratch_images.back();
+}
+
+void DrawResources::TrimScratchImages(u64 present, u64 max_age) {
+    // A change in render size needs a different image. These are copies, so a later
+    // draw can fill a new scratch from its source. Spread teardown over presents.
+    constexpr size_t MAX_RELEASES = 8;
+    const u64 completed = impl.completed_seq.load(std::memory_order_acquire);
+    size_t released = 0;
+    std::erase_if(scratch_images, [&](const Scratch& scratch) {
+        const Storage& s = *scratch.storage;
+        // Large targets otherwise get a dedicated allocation for every change in
+        // dimensions. Keep adjacent frames and return older spans to the transient pool.
+        const u64 keep = s.vram_bytes > Device::SeparatePoolBlockSize / 2 ? 2 : max_age;
+        if (released >= MAX_RELEASES || present < s.last_used_present ||
+            present - s.last_used_present < keep || scratch.texture.use_count() != 1 ||
+            scratch.texture->views.use_count() > 1 ||
+            scratch.storage.use_count() != (scratch.texture->views ? 3 : 2) ||
+            s.InUseAfter(completed)) {
+            return false;
+        }
+        ++released;
+        return true;
+    });
 }
 
 std::shared_ptr<ArenaChunk> DrawResources::AcquireArena(u64 min_size) {

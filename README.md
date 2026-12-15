@@ -47,15 +47,15 @@ A list of supported games will be available in future. Please be patient.
 
 For development discussions, please join us on [Discord](https://discord.gg/XkS5NVPTUY)
 
-If you would like to contribute, we are open to new developers and pull requests. Please ensure that your work is of a high standard and properly documented. You can also contact any of the developers on Discord or Stoat to learn more about the current state of the emulator.
+If you would like to contribute, we are open to new developers and pull requests. Please ensure that your work is of a high standard and properly documented. You can also contact any of the developers on Discord to learn more about the current state of the emulator.
 
 ## Documentation
 
-We have a user manual! See our [User Handbook](./docs/user/README.md).
+We have a user manual! See our [User Handbook](https://docs.eglantine-emu.org/user/).
 
 ## Building
 
-See the [General Build Guide](docs/Build.md)
+See the [General Build Guide](https://docs.eglantine-emu.org/Build)
 
 For information on provided development tooling, see the [Tools directory](./tools)
 

@@ -22,7 +22,47 @@ enum class ScalarCommand : u8 {
     None,
     Viewport,
     Scissor,
+    BindTexture,
+    BindUniformBuffer,
+    BindStorageBuffer,
+    BindVertexBuffer,
+    BindState,
+    BindProgram,
+    CallCommands,
+    DrawElementsInstanced,
 };
+
+/// Arguments copied by the guest binding thunks. Each queue fits inside a single page.
+/// These are inputs to the same recorder as individual calls, never raw replay records.
+struct BindingQueue {
+    static constexpr u32 Slots = 256;
+    struct Entry {
+        u32 command;
+        u32 stage;
+        s32 index;
+        u32 reserved;
+        u64 value;
+        u64 size;
+    };
+    // Direct indexed draws carry all seven scalar operands. The two enum values share one
+    // word when they fit. The ordinary HLE entry handles larger values without truncation.
+    struct IndexedDraw {
+        u32 command;
+        u32 mode_and_type;
+        u32 count;
+        s32 base_vertex;
+        u64 index_address;
+        u32 base_instance;
+        u32 instance_count;
+    };
+    static_assert(sizeof(IndexedDraw) == sizeof(Entry));
+    static constexpr u32 Capacity = 15;
+    u64 serial;
+    u32 count;
+    u32 reserved[5];
+    Entry entries[Capacity];
+};
+static_assert(sizeof(BindingQueue) == 512 && sizeof(BindingQueue::Entry) == 32);
 
 /// The NVN entry point the calling thread is executing (set by the HLE bridge around a body), so
 /// the Recorder's diagnostics can name the game call that produced them. Null outside a call.
@@ -92,6 +132,7 @@ struct BufferInfo {
     u64 address; ///< pool address + offset read from the guest object
     u64 offset;
     u64 size;
+    u32 pool_flags;
 };
 
 /// `fenced`: a queue or command buffer fenced the sync (`fence_seq` is that submission).
@@ -260,6 +301,9 @@ public:
     void BufferFinalize(u64 buffer_va);
     /// Reads offset/size from the guest object (the game may have rewritten them).
     [[nodiscard]] std::optional<BufferInfo> GetBuffer(u64 buffer_va);
+    /// Non-blocking queries for scalar thunks. On a miss use the full HLE handler.
+    [[nodiscard]] std::optional<BufferInfo> TryGetBuffer(u64 buffer_va);
+    [[nodiscard]] std::optional<u32> TryMemoryPoolFlags(u64 pool_va);
 
     // ---- Programs ---------------------------------------------------------------------------------
     bool ProgramInitialize(u64 program_va);
@@ -312,6 +356,7 @@ public:
     [[nodiscard]] u64 GetCommandMemorySize(u64 cmd_va);
     [[nodiscard]] u64 GetControlMemoryFree(u64 cmd_va);
     [[nodiscard]] u64 GetControlMemorySize(u64 cmd_va);
+    void SetBindingQueues(u64 address);
     void BeginRecording(u64 cmd_va);
     /// Returns the command handle (virtual command memory address of the first record).
     u64 EndRecording(u64 cmd_va);
@@ -357,9 +402,9 @@ public:
     void ClearColor(u64 cmd_va, s32 index, u64 values_va, u32 mask, bool is_integer);
     void ClearDepthStencil(u64 cmd_va, f32 depth, u32 depth_mask, s32 stencil, u32 stencil_mask);
     void RecordScalar(ScalarCommand command, u64 cmd_va, const std::array<s32, 4>& values);
-    /// Returns false without side effects if recording would read other memory, grow or block.
+    /// False without side effects if an argument is invalid or the call would fault, grow or block.
     [[nodiscard]] bool TryRecordScalar(ScalarCommand command, u64 cmd_va,
-                                       const std::array<s32, 4>& values);
+                                       const std::array<u64, 4>& args);
     void SetViewports(u64 cmd_va, s32 first, s32 count, u64 values_va); ///< 4 floats each
     void SetScissors(u64 cmd_va, s32 first, s32 count, u64 values_va);  ///< 4 ints each
     void SetDepthRanges(u64 cmd_va, s32 first, s32 count, u64 values_va); ///< 2 floats each

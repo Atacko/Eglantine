@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <initializer_list>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -16,7 +17,9 @@
 
 #include "common/hdr.h"
 #include "common/settings_enums.h"
+#include "core/frontend/emu_window.h"
 #include "core/frontend/framebuffer_layout.h"
+#include "core/frontend/graphics_context.h"
 #include "video_core/renderer_base.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
@@ -117,6 +120,36 @@ TEST_CASE("NVN presentation uses the physical layout once", "[nvn][screenshot]")
         CHECK(PresentRectOf(layout.screen, layout.width, layout.height, 640, 480, item.width,
                             item.height) == item.expected);
     }
+}
+
+TEST_CASE("Fullscreen fill follows the framebuffer through resize and refresh", "[nvn][screenshot]") {
+    class TestWindow final : public Core::Frontend::EmuWindow {
+    public:
+        using EmuWindow::MapToTouchScreen;
+
+        std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override {
+            return {};
+        }
+        bool IsShown() const override {
+            return true;
+        }
+    };
+
+    TestWindow window;
+    window.UpdateCurrentFramebufferLayout(3440, 1440);
+    window.SetFramebufferFill(true);
+    const auto ultrawide = window.GetFramebufferLayout();
+    CHECK(PresentRectOf(ultrawide.screen, ultrawide.width, ultrawide.height, 2560, 1440, 3440,
+                        1440) == PixelRect{0, 0, 3440, 1440});
+    CHECK(window.MapToTouchScreen(1720, 360) == std::pair{0.5f, 0.25f});
+
+    window.UpdateCurrentFramebufferLayout(1920, 1200);
+    window.RefreshFramebufferLayout();
+    CHECK(window.GetFramebufferLayout().screen == Common::Rectangle<u32>{0, 0, 1920, 1200});
+
+    window.SetFramebufferFill(false);
+    const auto configured = Layout::DefaultFrameLayout(1920, 1200);
+    CHECK(window.GetFramebufferLayout().screen == configured.screen);
 }
 
 TEST_CASE("Switch 2 startup window fits available monitor area", "[nvn][screenshot]") {

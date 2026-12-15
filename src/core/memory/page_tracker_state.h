@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -48,7 +49,7 @@ public:
 /// GPU-to-guest write-back). The device memory manager's own cached state of each covered page
 /// is kept beside it, so neither side releases a page the other still needs.
 ///
-/// Not thread-safe: Memory serializes every member except Empty() and HasAccessTraps().
+/// Memory serializes all operations except Empty(), HasAccessTraps() and CanSkipAccess().
 class PageTrackerState {
 public:
     using AccessCallback = std::function<void(u64 va, u64 size)>;
@@ -76,6 +77,13 @@ public:
     /// Some page is armed for its next access (read without the lock).
     [[nodiscard]] bool HasAccessTraps() const {
         return access_pages.load(std::memory_order_acquire) != 0;
+    }
+
+    /// A recent lookup found this tracked page needs neither a device flush nor an access
+    /// callback. Writes must still go through OnWrite, even when this returns true.
+    [[nodiscard]] bool CanSkipAccess(u64 page) const {
+        const u64 tag = access_cache[page % access_cache.size()].load(std::memory_order_acquire);
+        return tag != 0 && tag - 1 == page;
     }
 
     /// Registers the pages [page_begin, page_end). With `armed`, every page starts clean and
@@ -173,6 +181,7 @@ private:
     const Owner* Find(u64 id) const;
     PageClaim ClaimOf(u64 page, bool& tracked) const;
     void RebuildOwnerBlockEnds(size_t first) noexcept;
+    void ForgetAccess(u64 page);
     /// Fills `spans` with the sorted, merged parts of [page_begin, page_end) some owner covers.
     void TrackedSpans(u64 page_begin, u64 page_end);
 
@@ -193,6 +202,9 @@ private:
     std::vector<std::pair<u64, u64>> spans; ///< TrackedSpans' result, reused
     std::atomic<size_t> owner_count{};
     std::atomic<size_t> access_pages{};
+    // Only the lock holder fills or invalidates an entry. Each slot holds the complete page
+    // number plus one (zero is empty), so readers need just one atomic load, even on eviction.
+    mutable std::array<std::atomic<u64>, 512> access_cache{};
 };
 
 } // namespace Core::Memory

@@ -736,7 +736,153 @@ TEST_CASE("NVN ASTC stand-in: chunks and sizes", "[nvn]") {
     REQUIRE(bc3 * 90 < (u64{230} << 20));
 }
 
-TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC image", "[nvn]") {
+TEST_CASE("NVN ASTC stand-in: oversized layers keep tile and BC block boundaries", "[nvn]") {
+    const AstcGpuDecoder::Level source{
+        .level = 2,
+        .layers = 3,
+        .columns = 1024,
+        .rows = 1024,
+        .offset = 8192,
+        .layer_stride = 24u << 20,
+        .block_width = 8,
+        .block_height = 8,
+        .tile_height = 5,
+    };
+    REQUIRE(source.TileRowTexels() == 2048);
+    REQUIRE(source.TileRowBytes() == 4u << 20);
+    const auto full = SplitBcUpload(2, 1, 2, 8192, 8192, source.TileRowTexels());
+    REQUIRE(full.size() == 8);
+    for (u32 i = 0; i < full.size(); ++i) {
+        const auto& band = full[i];
+        REQUIRE(band.first_layer == 1 + i / 4);
+        REQUIRE(band.layers == 1);
+        REQUIRE(band.y == i % 4 * 2048);
+        REQUIRE(band.height == 2048);
+        const auto part = source.Slice(band.first_layer, band.layers, band.y, band.height);
+        REQUIRE(part.level == 0);
+        REQUIRE(part.rows == 256);
+        REQUIRE(part.offset ==
+                source.offset + band.first_layer * source.layer_stride + (i % 4) * (4u << 20));
+        REQUIRE(part.InputBytes() == 4u << 20);
+    }
+    for (const u32 alignment : {4u, 32u, 1280u, 1536u, 2048u, 3072u}) {
+        u32 y = 0;
+        for (const auto& band : SplitBcUpload(0, 0, 1, 7640, 7663, alignment)) {
+            REQUIRE(band.y == y);
+            REQUIRE(band.y % alignment == 0);
+            REQUIRE(BcRegionAligned(0, y, band.width, band.height, 7640, 7663));
+            REQUIRE((u64{band.width} * band.height * 4 <= BC_SCRATCH_BUDGET ||
+                     band.height <= alignment));
+            y += band.height;
+        }
+        REQUIRE(y == 7663);
+    }
+}
+
+TEST_CASE("NVN ASTC stand-in packs only compatible, bounded mip tails", "[nvn][nvn-bc-mips]") {
+    std::array<AstcGpuDecoder::Level, 7> levels{};
+    std::array<BcChunk, 7> chunks{};
+    constexpr u32 stride = 8192;
+    constexpr u32 layers = 3;
+    u64 packed = 0;
+    u64 input = 512;
+    for (u32 i = 0; i < chunks.size(); ++i) {
+        const u32 w = (std::max)(1U, 63U >> i);
+        const u32 h = (std::max)(1U, 59U >> i);
+        chunks[i] = {.level = 3 + i, .layers = layers, .width = w, .height = h};
+        levels[i] = {.layers = layers, .columns = (w + 7) / 8, .rows = (h + 7) / 8,
+                     .offset = input, .layer_stride = stride, .block_width = 8, .block_height = 8};
+        input += levels[i].TileRowBytes();
+        packed += BcBlocksSize(w, h, layers, 16);
+    }
+    const u64 available = input - levels[0].offset + (layers - 1) * stride;
+    const auto plan = [&](u64 bytes, u64 capacity) {
+        return AstcBcTranscoder::PlanMips(levels, chunks, bytes, capacity, 16);
+    };
+    const auto batch = plan(available, packed);
+    REQUIRE(batch.levels == chunks.size());
+    u64 output = 0;
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        if (i) {
+            CHECK(batch.offsets[i - 1][0] * 16 == levels[i].offset - levels[0].offset);
+            CHECK(batch.offsets[i - 1][1] * 8 == output);
+        }
+        output += BcBlocksSize(chunks[i].width, chunks[i].height, layers, 16);
+    }
+    CHECK(plan(available - 1, packed).levels == 6);
+    CHECK(plan(available, packed - 1).levels == 6);
+    CHECK(plan(available, 0).levels == 1);
+    CHECK(AstcBcTranscoder::PlanMips(levels, std::span{chunks}.first(2), available, packed, 8)
+              .levels == 2);
+    SECTION("an independent layer, crop or layout ends the batch") {
+        chunks[2].first_layer = 1;
+        CHECK(plan(available, packed).levels == 2);
+        chunks[1].y = 64;
+        CHECK(plan(available, packed).levels == 1);
+        chunks[1].y = 0;
+        levels[1].tile_height = 1;
+        CHECK(plan(available, packed).levels == 1);
+        levels[1].tile_height = 0;
+        ++levels[1].offset;
+        CHECK(plan(available, packed).levels == 1);
+    }
+    SECTION("more than one workgroup remains an ordinary dispatch") {
+        levels[0].columns = 9;
+        CHECK(plan(available, packed).levels == 1);
+        levels[0].columns = 8;
+        levels[0].rows = 9;
+        CHECK(plan(available, packed).levels == 1);
+    }
+    SECTION("non-integral footprints use the BC block count") {
+        for (size_t i = 0; i < levels.size(); ++i) {
+            levels[i].block_width = 6;
+            levels[i].block_height = 6;
+            levels[i].columns = (chunks[i].width + 5) / 6;
+            levels[i].rows = (chunks[i].height + 5) / 6;
+        }
+        CHECK(plan(available, packed).levels == 1);
+        CHECK(AstcBcTranscoder::PlanMips(std::span{levels}.subspan(1),
+                                          std::span{chunks}.subspan(1), available, packed, 8)
+                  .levels == 6);
+    }
+}
+
+TEST_CASE("NVN sparse ASTC batches consecutive tile inputs with independent copies",
+          "[nvn][nvn-bc-mips]") {
+    constexpr u32 tile_bytes = 65536;
+    constexpr u32 bc_bytes = 512 * 512;
+    std::array<AstcGpuDecoder::Level, 32> levels{};
+    std::array<BcChunk, 32> copies{};
+    for (u32 i = 0; i < levels.size(); ++i) {
+        levels[i] = {.columns = 64, .rows = 64, .offset = 512 + i * tile_bytes,
+                     .layer_stride = tile_bytes, .block_width = 8, .block_height = 8,
+                     .tile_height = 3};
+        copies[i] = {.level = i % 3, .first_layer = i / 3, .width = 512, .height = 512,
+                     .x = 512 * (i % 4), .y = 512 * (i / 4)};
+    }
+    REQUIRE(levels[0].InputBytes() == tile_bytes);
+    const auto plan = [&](u64 input, u64 output) {
+        return AstcBcTranscoder::PlanLayers(levels, copies, input, output, 16);
+    };
+    constexpr u64 all = tile_bytes * 32;
+    constexpr u64 capacity = bc_bytes * 32;
+    CHECK(plan(all, capacity) == 32);
+    CHECK(plan(all - 1, capacity) == 31);
+    CHECK(plan(all, capacity - 1) == 31);
+    CHECK(plan(all, bc_bytes) == 1);
+    levels[21].tile_height = 2;
+    CHECK(plan(all, capacity) == 21);
+    copies[19].height = 224;
+    CHECK(plan(all, capacity) == 19);
+    levels[16].srgb = true;
+    CHECK(plan(all, capacity) == 16);
+    ++levels[15].offset;
+    CHECK(plan(all, capacity) == 15);
+    levels[1].layers = 3;
+    CHECK(plan(all, capacity) == 1);
+}
+
+TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC image", "[nvn][nvn-bc-mips]") {
     using namespace Vulkan;
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -752,7 +898,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
     // quantization.
     constexpr s32 FORMAT = 0x79;
     constexpr u32 WIDTH = 70;
-    constexpr u32 HEIGHT = 45;
+    constexpr u32 HEIGHT = 145;
     constexpr u32 LEVELS = 4;
     constexpr u32 LAYERS = 3;
     TextureLayoutDesc desc{
@@ -765,7 +911,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         .depth = LAYERS,
         .levels = LEVELS,
         .stride = 0,
-        .pkg_block_h = 0,
+        .pkg_block_h = 2, // 16 ASTC block rows per tile row
     };
     const TextureLayout layout = ComputeTextureLayout(desc);
     const BlockInfo block = FormatBlockInfo(FORMAT);
@@ -830,8 +976,32 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
         });
     }
 
-    for (const bool bc3 : {true, false}) {
-        INFO((bc3 ? "BC3" : "BC1"));
+    // Exercise the same offsets as a large upload with a small test image. Split level
+    // zero inside every layer, including a short final band, and batch the smaller mips.
+    std::vector<BcChunk> chunks;
+    const u32 step = levels[0].TileRowTexels();
+    REQUIRE(step == 64);
+    // Adjacent input layers can also be scattered to separate destination regions.
+    for (u32 y = 0; y < HEIGHT; y += step) {
+        for (u32 layer = 0; layer < LAYERS; ++layer) {
+            chunks.push_back({0, layer, 1, WIDTH, (std::min)(step, HEIGHT - y), 0, y});
+        }
+    }
+    for (u32 level = 1; level < LEVELS; ++level) {
+        chunks.push_back({level, 0, LAYERS, WIDTH >> level, HEIGHT >> level});
+    }
+
+    std::unique_ptr<AstcBcTranscoder> direct;
+    if (AstcBcTranscoder::Supported(device)) {
+        direct = std::make_unique<AstcBcTranscoder>(device);
+    }
+    std::array<std::vector<u8>, 2> reference;
+    for (const auto [bc3, fused] : {std::pair{true, false}, std::pair{false, false},
+                                    std::pair{true, true}, std::pair{false, true}}) {
+        if (fused && !direct) {
+            continue;
+        }
+        INFO((bc3 ? "BC3" : "BC1") << " fused " << fused);
         const u32 block_bytes = bc3 ? 16 : 8;
         VmaAllocator vma = device.CreateThreadSafeAllocator();
         SCOPE_EXIT {
@@ -936,11 +1106,34 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             };
             cmd.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
                                 to_dst);
-            std::vector<vk::ImageView> views;
             // The recorder's sequence (Recorder::RecordBcUpload), one level per scratch fill.
-            for (u32 level = 0; level < LEVELS; ++level) {
-                const u32 width = (std::max)(WIDTH >> level, 1u);
-                const u32 height = (std::max)(HEIGHT >> level, 1u);
+            std::span<const BcChunk> remaining = chunks;
+            if (fused) {
+                std::vector<AstcGpuDecoder::Level> parts;
+                for (const BcChunk& chunk : chunks) {
+                    parts.push_back(levels[chunk.level].Slice(chunk.first_layer, chunk.layers,
+                                                             chunk.y, chunk.height));
+                }
+                // Force scratch reuse within the upload. The final batch combines layers
+                // and mip levels at nonzero buffer offsets.
+                const u64 capacity = BcBlocksSize(WIDTH, step, 2, block_bytes);
+                REQUIRE(direct->ScratchBytes(chunks, block_bytes) > capacity);
+                REQUIRE(AstcBcTranscoder::PlanLayers(parts, chunks, guest.size(), capacity,
+                                                       block_bytes) == 2);
+                const auto record = [&](u64 size) {
+                    return direct->Record(cmd, {*input, 0, guest.size()}, *scratch->blocks, size,
+                                          false, *image, bc3 ? BcBlocks::Bc3 : BcBlocks::Bc1,
+                                          block_bytes, parts, chunks);
+                };
+                CHECK_FALSE(record(1));
+                REQUIRE(record(capacity));
+                remaining = {};
+            }
+            for (const auto& chunk : remaining) {
+                const u32 width = chunk.width;
+                const u32 height = chunk.height;
+                const auto part =
+                    levels[chunk.level].Slice(chunk.first_layer, chunk.layers, chunk.y, height);
                 const VkMemoryBarrier reuse{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -962,11 +1155,7 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                 };
                 cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, reuse, {}, to_general);
-                for (vk::ImageView& view :
-                     decoder.Record(cmd, *input, 0, guest.size(), *scratch->image,
-                                    std::span{&levels[level], 1})) {
-                    views.push_back(std::move(view));
-                }
+                decoder.RecordWithView(cmd, *input, 0, guest.size(), *scratch->view, part);
                 const VkMemoryBarrier texels_written{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -975,9 +1164,9 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                 };
                 cmd.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, texels_written);
-                encoder.Record(cmd, *scratch->view, width, height, LAYERS,
+                encoder.Record(cmd, *scratch->view, width, height, chunk.layers,
                                bc3 ? BcBlocks::Bc3 : BcBlocks::Bc1, false, *scratch->blocks,
-                               BcBlocksSize(width, height, LAYERS, block_bytes));
+                               BcBlocksSize(width, height, chunk.layers, block_bytes));
                 const VkMemoryBarrier blocks_written{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -990,8 +1179,9 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
                     .bufferOffset = 0,
                     .bufferRowLength = (width + 3) / 4 * 4,
                     .bufferImageHeight = (height + 3) / 4 * 4,
-                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, LAYERS},
-                    .imageOffset = {0, 0, 0},
+                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, chunk.level, chunk.first_layer,
+                                         chunk.layers},
+                    .imageOffset = {0, static_cast<s32>(chunk.y), 0},
                     .imageExtent = {width, height, 1},
                 };
                 cmd.CopyBufferToImage(*scratch->blocks, *image,
@@ -1029,6 +1219,13 @@ TEST_CASE("NVN ASTC stand-in: block-linear ASTC decodes and re-encodes into a BC
             // The blocks as a sampler reads them, against the ASTC texels: 565 colour endpoints
             // (5 bits: within 5), BC3's 8-bit alpha (within 1), BC1's punch-through alpha.
             const u8* blocks = download.Mapped().data();
+            auto& baseline = reference[bc3 ? 1 : 0];
+            if (fused) {
+                REQUIRE(baseline.size() == download_size);
+                CHECK(std::memcmp(blocks, baseline.data(), baseline.size()) == 0);
+            } else {
+                baseline.assign(blocks, blocks + download_size);
+            }
             size_t wrong = 0;
             for (const Expected& texels : expected) {
                 const u64 size = BcBlocksSize(texels.width, texels.height, 1, block_bytes);

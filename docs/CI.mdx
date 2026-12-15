@@ -55,6 +55,10 @@ The reusable workflows upload artifacts named with the build commit SHA. The rel
 | Android arm64 | Release APK from the `mainline` flavor, built and signed the same way a local `assembleMainlineRelease` build is | `eglantine-android-arm64-<sha>` |
 | Nix | Optional Nix packages; this job does not gate release publication | No platform release artifact is uploaded by this job |
 
+The Windows and Linux daily packages include the experimental [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backend) in both standard and PGO builds. The checked-out source uses the daily tag written by `setup-build` and the release platform to select the CMake default. Check for `ScarletNX CPU backend: ON` in the configure log. The default CPU selection stays the same.
+
+In standard Linux dailies, `setup-build` installs the same Clang major version used by the PGO job for the ScarletNX archive. The main emulator keeps its usual compiler. macOS CI builds with ScarletNX disabled and uses the headers from the same OpenSSL installation as the linked libraries.
+
 :::note[Package requirements]
 
 Linux AppImages require glibc 2.39 or newer. Linux tarballs use system Qt. Windows packages include deployed runtime dependencies. macOS packages are ad-hoc signed, not notarized. Android APKs are signed with the debug key unless a release keystore is configured, so they install over previous builds but cannot be uploaded to the Play Store.

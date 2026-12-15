@@ -162,7 +162,7 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
                                        const LayoutOptions& options) {
     DescriptorLayout layout;
     bool raw_stores_not_through = false;
-    u32 binding = 0;
+    u32 binding = options.first_binding;
     for (const StageInfo& stage : stages) {
         const Shader::Info& info = stage.info;
         const ComputeHandleTables compute_tables =

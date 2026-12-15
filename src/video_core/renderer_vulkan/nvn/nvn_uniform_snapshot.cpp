@@ -35,12 +35,16 @@ size_t UniformSnapshotView::Find(u64 address, u64 size) const {
     if (snapshot == nullptr || size == 0) {
         return npos;
     }
-    const size_t index = First(address);
-    if (index >= snapshot->ranges.size() || dropped[index] != 0) {
-        return npos;
+    const auto& ranges = snapshot->ranges;
+    // Consecutive draws commonly read the same set of 256-byte-aligned uniforms.
+    size_t& index = recent[(address >> 8) % recent.size()];
+    if (index >= ranges.size() || address < ranges[index].begin || address >= ranges[index].end) {
+        index = First(address);
+        if (index >= ranges.size() || address < ranges[index].begin) {
+            return npos;
+        }
     }
-    const VC::UniformSnapshot::Range& range = snapshot->ranges[index];
-    return range.begin <= address && address + size <= range.end ? index : npos;
+    return dropped[index] == 0 && size <= ranges[index].end - address ? index : npos;
 }
 
 u32 UniformSnapshotView::Drop(u64 begin, u64 end) {

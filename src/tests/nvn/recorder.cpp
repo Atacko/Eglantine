@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <thread>
 #include <vector>
 
@@ -48,6 +49,9 @@ public:
         }
         std::memcpy(&bytes[va - BASE], src, size);
         return true;
+    }
+    bool TryReadNormalPage(u64 va, void* dst, size_t size) override {
+        return size <= 4096 - (va & 4095) && Read(va, dst, size);
     }
     u8* Pointer(u64 va) override {
         return va < BASE || va >= BASE + bytes.size() ? nullptr : &bytes[va - BASE];
@@ -289,6 +293,74 @@ TEST_CASE("nvn recorder: tagged objects, serials and re-initialization", "[nvn]"
     const BufferInfo info = *f.recorder.GetBuffer(buffer_va);
     CHECK(info.address == STORAGE + 0x200);
     CHECK(info.size == 0x80);
+}
+
+TEST_CASE("nvn recorder: only idle descriptor snapshots are recycled", "[nvn][recorder]") {
+    IdSnapshot retained;
+    {
+        DescriptorTable table;
+        const u32 base = table.Allocate(1024);
+        u64 previous{};
+        REQUIRE(table.Set(base, 1000, 11, previous));
+        retained = table.Snapshot();
+        REQUIRE(table.Set(base, 1000, 22, previous));
+        auto second = table.Snapshot();
+        REQUIRE(second.size() == 1001);
+        const u64* const idle = second.Values().data();
+        CHECK(second[1000] == 22);
+        CHECK(retained[1000] == 11);
+        REQUIRE(table.Set(base, 1000, 33, previous));
+        auto third = table.Snapshot();
+        CHECK(third.Values().data() != idle);
+        CHECK(second[1000] == 22);
+        CHECK(third[1000] == 33);
+
+        std::thread release{[copy = std::move(second)]() mutable { copy = {}; }};
+        release.join();
+        REQUIRE(table.Set(base, 1000, 0, previous));
+        REQUIRE(table.Set(base, 3, 44, previous));
+        const auto small = table.Snapshot();
+        REQUIRE(small.size() == 4);
+        CHECK(small.Values().data() == idle);
+        CHECK(small[3] == 44);
+        CHECK(third[1000] == 33);
+        CHECK(table.Release(base) == std::vector<u64>{44});
+        CHECK(table.Snapshot().size() == 0);
+    }
+    REQUIRE(retained.size() == 1001);
+    CHECK(retained[1000] == 11);
+}
+
+TEST_CASE("nvn recorder: an older descriptor snapshot catches up across blocks", "[nvn][recorder]") {
+    DescriptorTable table;
+    const u32 base = table.Allocate(1024);
+    const u32 tail = table.Allocate(1024);
+    u64 previous{};
+    REQUIRE(table.Set(base, 1, 11, previous));
+    REQUIRE(table.Set(base, 512, 12, previous));
+    REQUIRE(table.Set(tail, 300, 22, previous));
+    REQUIRE(table.Set(tail, 900, 66, previous));
+    auto first = table.Snapshot();
+    const u64* const idle = first.Values().data();
+    REQUIRE(table.ReplaceSerial(11, 33) == 1);
+    const auto second = table.Snapshot();
+    REQUIRE(table.ClearIf([](u64 entry) { return entry == 12; }) == std::vector<u64>{12});
+    const auto third = table.Snapshot();
+    REQUIRE(table.Release(tail) == std::vector<u64>{22, 66});
+    const auto small = table.Snapshot();
+    REQUIRE(small.size() == 2);
+    REQUIRE(table.Allocate(1024) == tail);
+    first = {};
+    REQUIRE(table.Set(tail, 600, 44, previous));
+    const auto latest = table.Snapshot();
+    REQUIRE(latest.size() == tail + 601);
+    CHECK(latest.Values().data() == idle);
+    CHECK(latest[1] == 33);
+    CHECK(latest[512] == 0);
+    CHECK(latest[tail + 300] == 0);
+    CHECK(latest[tail + 600] == 44);
+    CHECK(second[512] == 12);
+    CHECK(third[tail + 300] == 22);
 }
 
 TEST_CASE("nvn recorder: descriptor pool bases and snapshots", "[nvn]") {
@@ -615,6 +687,32 @@ TEST_CASE("nvn recorder: queue order and nested call expansion", "[nvn]") {
     CHECK(f.recorder.QueueSubmitCommands(queue_a, std::array<u64, 1>{0x12345678}) ==
           f.recorder.QueueLastSeq(queue_a));
     CHECK(f.recorder.Stats().unknown_call_handle > 0);
+}
+
+TEST_CASE("nvn recorder: nested plain lists honor replacements and preserve submitted data",
+          "[nvn][recorder]") {
+    Fixture f;
+    f.recorder.SetCommandListBatching(GENERATE(false, true));
+    const auto replace = [&](u32 n) {
+        return f.Record(0, [&] { f.recorder.DrawArrays(Fixture::CMD, 4, 0, n, 1, 0); });
+    };
+    const u64 leaf = replace(5);
+    const u64 parent = f.Record(0x1000, [&] {
+        f.recorder.CallCommands(Fixture::CMD, std::array{leaf, leaf});
+    });
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{parent}) == 1);
+    REQUIRE(replace(15) == leaf);
+    REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{parent}) == 2);
+    REQUIRE(f.sink.submissions.size() == 2);
+    for (size_t i = 0; i < 2; ++i) {
+        const auto& records = f.sink.submissions[i].lists.at(0);
+        REQUIRE(Ops(records) == std::vector<Op>{Op::Draw, Op::Draw});
+        for (size_t j = 0; j < 2; ++j) {
+            const auto* header = FindRecord(records, Op::Draw, j);
+            REQUIRE(header);
+            CHECK(RecordPayload<DrawPayload>(header)->count == (i == 0 ? 5 : 15));
+        }
+    }
 }
 
 TEST_CASE("nvn recorder: re-recording the same memory keeps old submissions intact", "[nvn]") {
@@ -1371,4 +1469,168 @@ TEST_CASE("NVN recorded word pool matches capacity and bounds idle storage",
     CHECK(small.capacity() == 0);
     CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS).capacity() == MIN_WORDS);
     CHECK(pool.TryTake(MIN_WORDS, MAX_WORDS).capacity() == REMAINING_WORDS);
+}
+
+TEST_CASE("NVN expanded command storage stays with the submitted work",
+          "[nvn][recorder][nvn-word-recycle]") {
+    auto pool = std::make_shared<RecordedWordPool>();
+    constexpr size_t words = (128 * 1024) / sizeof(u64);
+    Submission submission{};
+    submission.word_pool = pool;
+    submission.lists.emplace_back(words, 42);
+    const u64* const address = submission.lists.front().data();
+    {
+        Submission in_flight = std::move(submission);
+        REQUIRE(pool->TryTake(words, words).capacity() == 0);
+        CHECK(in_flight.lists.front().back() == 42);
+    }
+    auto recycled = pool->TryTake(words, words);
+    REQUIRE(recycled.empty());
+    recycled.push_back(7);
+    CHECK(recycled.data() == address);
+
+    // A sink may retain a submission beyond recorder shutdown.
+    Submission late{};
+    late.word_pool = pool;
+    late.lists.push_back(std::move(recycled));
+    pool.reset();
+    CHECK(late.word_pool.expired());
+    CHECK(late.lists.front().front() == 7);
+}
+
+TEST_CASE("NVN direct integer bindings match ordinary recording", "[nvn][recorder][nvn-scalar]") {
+    constexpr u64 cmd = Fixture::CMD;
+    constexpr u64 address = 0x5a'1234'0000;
+    constexpr u64 handle = 0x1'2345'6789;
+    constexpr u64 size = 0x12345;
+    std::vector<u64> expected;
+    for (bool fast : {false, true}) {
+        Fixture f;
+        auto& r = f.recorder;
+        REQUIRE(r.ProgramInitialize(Obj(11)));
+        REQUIRE(SetTestProgram(f, Obj(11), 0x35));
+        const u64 called = f.Record(0, [&] { r.DrawArrays(cmd, 4, 12, 3, 1, 0); });
+        f.memory.Put(SCRATCH, called);
+        constexpr u64 state = SCRATCH + 64;
+        f.memory.Put(state, std::array<u8, 10>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
+        f.recorder.AddCommandMemory(cmd, Fixture::POOL, 0x2000, 4096);
+        r.BeginRecording(cmd);
+        for (size_t i = 0; i < 32; ++i) {
+            r.DrawArrays(cmd, 4, 0, 3, 1, 0);
+        }
+        const u64 list = f.Record(0x4000, [&] {
+            if (fast) {
+                CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {Obj(11), 2}));
+            }
+            r.BindProgram(cmd, Obj(11), 2);
+            if (!fast) {
+                r.BindProgram(cmd, Obj(11), 1);
+                r.BindProgram(cmd, 0, 3);
+                r.BindProgram(cmd, Obj(11), 0);
+                r.BindHandle(cmd, Op::BindTextures, 1, 4, handle);
+                r.BindUniformBuffer(cmd, 3, 8, address, 0x12400);
+                r.BindStorageBuffer(cmd, 2, 9, address, size);
+                r.BindVertexBuffer(cmd, 15, address, size);
+                r.CallCommands(cmd, 1, SCRATCH);
+                for (u32 i = 0; i < std::size(STATE_OBJECT_SIZES); ++i) {
+                    r.BindState(cmd, static_cast<StateKind>(i), state);
+                }
+                return;
+            }
+            const auto before = r.GetCommandMemoryUsed(cmd);
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindTexture, cmd, {8, 0, handle}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindUniformBuffer, cmd, {3, ~u64{0}}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindVertexBuffer, cmd, {16, address, size}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {1, SCRATCH + 4092}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {2, SCRATCH}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {state, 6}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {SCRATCH + 4092, 0}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {cmd, 1}));
+            CHECK_FALSE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {SCRATCH + 4092, 1}));
+            REQUIRE(r.GetCommandMemoryUsed(cmd) == before);
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {Obj(11), 1}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {0, 3}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindProgram, cmd, {Obj(11), 0}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindTexture, cmd, {0x1'0000'0001, 4, handle}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindUniformBuffer, cmd, {3, 8, address, size}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindStorageBuffer, cmd, {2, 9, address, size}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::BindVertexBuffer, cmd, {15, address, size}));
+            REQUIRE(r.TryRecordScalar(ScalarCommand::CallCommands, cmd, {1, SCRATCH}));
+            for (u32 i = 0; i < std::size(STATE_OBJECT_SIZES); ++i) {
+                REQUIRE(r.TryRecordScalar(ScalarCommand::BindState, cmd, {state, i}));
+            }
+        });
+        const u64 seq = r.QueueSubmitCommands(Fixture::QUEUE, std::array{list});
+        REQUIRE(seq != 0);
+        REQUIRE(f.sink.submissions.size() == 1);
+        const auto& words = f.sink.submissions.front().lists.front();
+        if (!fast) {
+            expected = words;
+        } else {
+            CHECK(words == expected);
+        }
+        f.sink.Complete(seq);
+    }
+}
+
+TEST_CASE("NVN adjacent binds retain guest command sizes, slot order and deferred reads",
+          "[nvn][recorder][nvn-bind-arrays]") {
+    Fixture f;
+    auto& r = f.recorder;
+    constexpr u64 cmd = Fixture::CMD;
+    // Prime enough word capacity to append without a reallocation.
+    r.AddCommandMemory(cmd, Fixture::POOL, 0x2000, 4096);
+    r.BeginRecording(cmd);
+    for (u32 i = 0; i < 32; ++i) {
+        r.DrawArrays(cmd, 4, 0, 3, 1, 0);
+    }
+    f.memory.Put<u64>(SCRATCH, 10);
+    const u64 handle = f.Record(0x4000, [&] {
+        const u64 before = r.GetCommandMemoryUsed(cmd);
+        r.BindHandle(cmd, Op::BindTextures, 1, 2, 11);
+        r.BindHandle(cmd, Op::BindTextures, 1, 3, 12);
+        r.BindHandle(cmd, Op::BindTextures, 1, 5, 13);
+        r.BindHandle(cmd, Op::BindTextures, 0, 6, 14);
+        r.BindHandles(cmd, Op::BindTextures, 0, 7, 1, SCRATCH, true);
+        r.BindHandle(cmd, Op::BindTextures, 0, 8, 15);
+        r.BindUniformBuffer(cmd, 1, 4, 0x1000, 256);
+        r.BindUniformBuffer(cmd, 1, 5, 0x2000, 512);
+        r.BindStorageBuffer(cmd, 1, 6, 0x3000, 8);
+        constexpr size_t handle_size = sizeof(RecordHeader) + sizeof(BindHandlesPayload) + 8;
+        constexpr size_t buffer_size =
+            sizeof(RecordHeader) + sizeof(BindBuffersPayload) + sizeof(BufferRange);
+        CHECK(r.GetCommandMemoryUsed(cmd) == before + 6 * handle_size + 3 * buffer_size);
+    });
+    f.memory.Put<u64>(SCRATCH, 16);
+    const u64 seq = r.QueueSubmitCommands(Fixture::QUEUE, std::array{handle});
+    REQUIRE(seq != 0);
+    const auto& list = f.sink.submissions.at(0).lists.at(0);
+    RecordReader reader{list.data(), list.size()};
+    const auto textures = [&](u32 stage, u32 first, std::initializer_list<u64> values) {
+        const auto* h = reader.Next();
+        REQUIRE(h);
+        REQUIRE(RecordOp(h) == Op::BindTextures);
+        const auto* p = RecordPayload<BindHandlesPayload>(h);
+        CHECK(p->stage == stage);
+        CHECK(p->first == first);
+        REQUIRE(p->count == values.size());
+        CHECK(std::equal(values.begin(), values.end(), TrailingArray<u64>(p)));
+    };
+    textures(1, 2, {11, 12});
+    textures(1, 5, {13});
+    textures(0, 6, {14});
+    textures(0, 7, {16});
+    textures(0, 8, {15});
+    const auto* uniform = reader.Next();
+    REQUIRE(uniform);
+    REQUIRE(RecordOp(uniform) == Op::BindUniformBuffers);
+    const auto* p = RecordPayload<BindBuffersPayload>(uniform);
+    REQUIRE(p->count == 2);
+    CHECK(TrailingArray<BufferRange>(p)[0].address == 0x1000);
+    CHECK(TrailingArray<BufferRange>(p)[1].size == 512);
+    const auto* storage = reader.Next();
+    REQUIRE(storage);
+    CHECK(RecordOp(storage) == Op::BindStorageBuffers);
+    CHECK(reader.Next() == nullptr);
+    f.sink.Complete(seq);
 }

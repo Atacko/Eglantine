@@ -36,16 +36,8 @@ inline u32 SubtractOneFromMask(u32 values) {
     return values >> 1;
 }
 
-// mask constant: guest code encodes booleans as 0, 1 and -1 (all bits set)
-inline bool IsMaskConstant(const IR::Value& candidate) {
-    return candidate.IsImmediate() &&
-           (candidate.U32() == 0 || candidate.U32() == 1 || candidate.U32() == 0xffffffffU);
-}
-
-/// "predicate mask" can take: -1, 0 and 1.
-/// guest compilers build masks from selects, negations, +/-1 adjustments and phis.
-/// everything unproven comes back as MaskUnknown, so callers only fold
-/// with a proven mask and never fold on a wrong one.
+/// Return the possible values in {-1, 0, 1}, or MaskUnknown if any operand
+/// or result could leave that domain. Bound recursion through nested merges.
 inline u32 MaskValues(const IR::Value& value, u32 depth = 0) {
     const IR::Value resolved{value.Resolve()};
     if (resolved.IsImmediate()) {
@@ -78,23 +70,29 @@ inline u32 MaskValues(const IR::Value& value, u32 depth = 0) {
     case IR::Opcode::INeg32:
         return NegateMask(MaskValues(inst->Arg(0), depth + 1));
     case IR::Opcode::IAdd32:
-        for (size_t index = 0; index < 2; ++index) {
-            const IR::Value step{inst->Arg(1 - index).Resolve()};
-            if (!step.IsImmediate()) {
-                continue;
-            }
-            const u32 values{MaskValues(inst->Arg(index), depth + 1)};
-            // +/- 1 stays in the domain only if the sum cannot escape it
-            // 1 + 1 = 2 and -1 - 1 = -2 are not mask values
-            if (step.U32() == 1 && (values & MaskCanBeOne) == 0) {
-                return AddOneToMask(values);
-            }
-            if (step.U32() == 0xffffffffU && (values & MaskCanBeMinusOne) == 0) {
-                return SubtractOneFromMask(values);
-            }
+    case IR::Opcode::ISub32: {
+        // Treat subtraction as addition of the negated right operand. Only
+        // equal nonzero signs can escape the mask domain (to -2 or 2).
+        const u32 lhs = MaskValues(inst->Arg(0), depth + 1);
+        if (lhs == MaskUnknown) {
             return MaskUnknown;
         }
-        return MaskUnknown;
+        u32 rhs = MaskValues(inst->Arg(1), depth + 1);
+        if (inst->GetOpcode() == IR::Opcode::ISub32) {
+            rhs = NegateMask(rhs);
+        }
+        if (rhs == MaskUnknown || (lhs & rhs & (MaskCanBeMinusOne | MaskCanBeOne)) != 0) {
+            return MaskUnknown;
+        }
+        u32 values = (rhs & MaskCanBeZero) ? lhs : 0;
+        if (rhs & MaskCanBeOne) {
+            values |= AddOneToMask(lhs);
+        }
+        if (rhs & MaskCanBeMinusOne) {
+            values |= SubtractOneFromMask(lhs);
+        }
+        return values;
+    }
     case IR::Opcode::Phi: {
         u32 values{};
         for (size_t index = 0; index < inst->NumArgs(); ++index) {

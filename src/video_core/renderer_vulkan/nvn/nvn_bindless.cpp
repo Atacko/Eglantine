@@ -422,6 +422,8 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
         if (full_scan && serial == 0 && state.entries[id].serial == 0) {
             continue;
         }
+        const u64 previous_serial = state.entries[id].serial;
+        const u32 previous_generation = state.entries[id].image_gen;
         BindlessDetachEntry(state, id);
         for (u32 binding = 1; binding <= TEXTURE_BINDINGS; ++binding) {
             want[binding] = state.dummy[binding];
@@ -465,10 +467,11 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
                             (state.requested_types_mask & (1u << static_cast<u32>(*type))) == 0) {
                             continue;
                         }
-                        ViewKey key{};
-                        if (!ViewKeyOf(*texture, s, *type, false, key)) {
+                        const DescriptorView& desc = ViewOf(*texture, s, *type, false);
+                        if (!desc.compatible) {
                             continue;
                         }
+                        const ViewKey key = desc.key;
                         eligible_for_prime = true;
                         if (s.pending_unrestricted_formats || !s.FormatListAllows(key.format)) {
                             if (!pass_open) {
@@ -508,8 +511,7 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
                             (state.requested_types_mask & (1u << static_cast<u32>(*type))) == 0) {
                             continue;
                         }
-                        ViewKey key{};
-                        if (ViewKeyOf(*texture, s, *type, false, key)) {
+                        if (ViewOf(*texture, s, *type, false).compatible) {
                             eligible_for_prime = true;
                             break;
                         }
@@ -530,9 +532,13 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
         if (any && storage_sp && storage_sp->current_layout != ReadLayoutOf(*storage_sp)) {
             impl.NoteBindlessLayoutDirty(*storage_sp);
         }
+        // A driver can return the same handle for a new view as soon as the previous
+        // one is destroyed. Its old descriptor does not start referring to the new view.
+        const bool same_image = previous_serial == serial && previous_generation == image_gen;
         for (u32 binding = 1; binding <= TEXTURE_BINDINGS; ++binding) {
             const BindlessState::WrittenEntry desired{want[binding], want_layout[binding]};
-            if (state.written[binding][id] == desired) {
+            if ((same_image || want[binding] == state.dummy[binding]) &&
+                state.written[binding][id] == desired) {
                 continue;
             }
             state.written[binding][id] = desired;
@@ -642,6 +648,7 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
         const u32 sampler_count = static_cast<u32>((std::min<size_t>)(
             (std::max)(sampler_ids.size(), size_t{state.synced_sampler_count}),
             Shader::BINDLESS_SAMPLER_CAPACITY));
+        const auto& previous_samplers = state.synced_sampler_snapshot.Values();
         sampler_infos.clear();
         sampler_runs.clear();
         for (u32 id = 0; id < sampler_count; ++id) {
@@ -649,7 +656,10 @@ void DrawContext::BindlessSync(bool force, DrawPlan* plan) {
             if (id != 0 && id < sampler_ids.size() && sampler_ids[id] != 0) {
                 sampler = resources.GetSampler(sampler_ids[id], false);
             }
-            if (state.written_samplers[id] == sampler) {
+            const bool same_sampler = sampler == *resources.fallback_sampler ||
+                                      (id < previous_samplers.size() && id < sampler_ids.size() &&
+                                       previous_samplers[id] == sampler_ids[id]);
+            if (same_sampler && state.written_samplers[id] == sampler) {
                 continue;
             }
             state.written_samplers[id] = sampler;

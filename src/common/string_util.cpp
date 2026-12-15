@@ -7,11 +7,13 @@
 
 #include <algorithm>
 #include <cctype>
-#include <codecvt>
+#include <cwchar>
 #include <locale>
 #include <sstream>
 #include <string_view>
+#include <type_traits>
 
+#include "common/exception_boundary.h"
 #include "common/string_util.h"
 
 #ifdef _WIN32
@@ -115,19 +117,60 @@ std::string ReplaceAll(std::string result, const std::string& src, const std::st
     return result;
 }
 
+namespace {
+
+template <typename Char>
+std::basic_string<Char> ConvertFromUTF8(std::string_view input) {
+    if (input.empty()) {
+        return {};
+    }
+    const std::u8string bytes(input.begin(), input.end());
+    std::basic_string<Char> output(input.size(), Char{});
+    const auto& facet =
+        std::use_facet<std::codecvt<Char, char8_t, std::mbstate_t>>(std::locale::classic());
+    std::mbstate_t state{};
+    const char8_t* input_next{};
+    Char* output_next{};
+    const auto result = facet.in(state, bytes.data(), bytes.data() + bytes.size(), input_next,
+                                 output.data(), output.data() + output.size(), output_next);
+    if (result == std::codecvt_base::error) {
+        if constexpr (std::is_same_v<Char, char32_t>) {
+            return U"[Encoding error]";
+        } else {
+            ThrowUnicodeConversionError("Invalid UTF-8");
+        }
+    }
+    output.resize(static_cast<std::size_t>(output_next - output.data()));
+    return output;
+}
+
+} // namespace
+
 std::string UTF16ToUTF8(std::u16string_view input) {
-    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> convert;
-    return convert.to_bytes(input.data(), input.data() + input.size());
+    if (input.empty()) {
+        return {};
+    }
+    std::u8string output(input.size() * 3, u8'\0');
+    const auto& facet =
+        std::use_facet<std::codecvt<char16_t, char8_t, std::mbstate_t>>(std::locale::classic());
+    std::mbstate_t state{};
+    const char16_t* input_next{};
+    char8_t* output_next{};
+    const auto result = facet.out(state, input.data(), input.data() + input.size(), input_next,
+                                  output.data(), output.data() + output.size(), output_next);
+    if (result == std::codecvt_base::error) {
+        ThrowUnicodeConversionError("Invalid UTF-16");
+    }
+    return {reinterpret_cast<const char*>(output.data()),
+            static_cast<std::size_t>(output_next - output.data())};
 }
 
 std::u16string UTF8ToUTF16(std::string_view input) {
-    std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> convert;
-    return convert.from_bytes(input.data(), input.data() + input.size());
+    return ConvertFromUTF8<char16_t>(input);
 }
 
 std::u32string UTF8ToUTF32(std::string_view input) {
-    std::wstring_convert<std::codecvt_utf8<char32_t>, char32_t> convert("", U"[Encoding error]");
-    return convert.from_bytes(input.data(), input.data() + input.size());
+    return ConvertFromUTF8<char32_t>(input);
 }
 
 #ifdef _WIN32

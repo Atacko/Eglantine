@@ -34,6 +34,7 @@
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/k_thread_queue.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/function_table.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/memory.h"
@@ -151,10 +152,18 @@ public:
 
     void HintCold(u64 va, u64 size) override {
         constexpr u64 kPageSize = 4096;
+        const auto mode = Common::ColdHintModeInEffect();
         if (size < kPageSize || stopped.load(std::memory_order_acquire) ||
-            Common::ColdHintModeInEffect() == Settings::ColdHintMode::Off) {
+            mode == Settings::ColdHintMode::Off) {
             return;
         }
+#ifdef _WIN32
+        // HostMemory has no cheap cold mark on Windows. Avoid walking a texture
+        // page by page and queuing an empty job when the host has ample RAM.
+        if (mode != Settings::ColdHintMode::Always && !Common::MemoryIsLow()) {
+            return;
+        }
+#endif
         const u8* const backing_base = host_memory.BackingBasePointer();
         const size_t backing_size = host_memory.BackingSize();
         if (!backing_base || backing_size < kPageSize) {
@@ -348,6 +357,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
     }
     gate->SetFailureCallback(
         [this, &system](std::string reason) { OnSinkFailure(system, std::move(reason)); });
+    recorder->SetBindingQueues(Bridge::Instance().BindingQueues());
     recorder->SetCommandListBatching(true);
     LOG_INFO(Core, "[nvn] batching command-list copies at submit");
     {
@@ -879,11 +889,11 @@ Handler Registry::Find(std::string_view name) {
 }
 
 void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn) {
-    AddImpl(name, handler, bridge_fn, VideoCommon::Nvn::ScalarCommand::None);
+    AddImpl(name, handler, bridge_fn, nullptr);
 }
 
 void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
-                       VideoCommon::Nvn::ScalarCommand scalar) {
+                       ScalarFn scalar, std::span<const u32> guest_code) {
     const auto names = FunctionNames();
     const auto it = std::ranges::find(names, name);
     if (it == names.end() || handlers.contains(name)) {
@@ -895,7 +905,7 @@ void Registry::AddImpl(std::string_view name, Handler handler, HleFn bridge_fn,
     handlers.emplace(std::string{name}, handler);
     PublishHandler(name, handler);
     if (bridge != nullptr) {
-        bridge->RegisterHle(static_cast<u32>(it - names.begin()), bridge_fn, scalar);
+        bridge->RegisterHle(static_cast<u32>(it - names.begin()), bridge_fn, scalar, guest_code);
     }
 }
 

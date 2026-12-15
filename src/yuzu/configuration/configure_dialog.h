@@ -12,7 +12,6 @@
 #include <memory>
 #include <vector>
 #include <QDialog>
-#include <QHash>
 #include "configuration/shared_widget.h"
 #include "qt_common/config/shared_translation.h"
 #include "qt_common/util/vk.h"
@@ -91,12 +90,12 @@ private:
     void HandleApplyButtonClicked();
 
     void SetConfiguration();
-    void UpdateVisibleTabs();
     void PopulateSelectionList();
 
     std::unique_ptr<Ui::ConfigureDialog> ui;
     HotkeyRegistry& registry;
-    QHash<QWidget*, QWidget*> page_containers;
+    int profiles_category{};
+    int profiles_index{};
 
     Core::System& system;
     std::unique_ptr<ConfigurationShared::Builder> builder;

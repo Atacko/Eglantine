@@ -1,0 +1,9 @@
+{
+ "title": "040074F013262001",
+ "game": "Xenoblade Chronicles 3 - Nintendo Switch 2 Edition",
+ "notes": "",
+ "programs": [
+  {"key": "c4c2db4c5404f9b5", "hash": "3c4cdaa4d4819c8c", "stage": "compute", "object": "DLSS first pass: dilated motion and tonemapped colour at 1920x1080", "group": "DLSS", "how": "frame dump: cbuf0 +0x278 colour, +0x290 motion, +0x298 depth, +0x1b0 jitter", "source": "1e31e1a69b, RADV, 3.0.0", "updated": "2026-12-12T10:17:21Z"},
+  {"key": "65fc8fe9fea2fb31", "hash": "cdfa935cb09d5f1a", "stage": "compute", "object": "DLSS second pass: writes a 1x1 R16F image", "group": "DLSS", "how": "frame dump: only output is the 1x1 image, right after the first pass", "source": "1e31e1a69b, RADV, 3.0.0", "updated": "2026-12-12T10:17:21Z"}
+ ]
+}

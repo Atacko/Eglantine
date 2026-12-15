@@ -73,13 +73,13 @@ QAbstractSpinBox::down-button {
 }
 
 QComboBox::down-arrow, QAbstractSpinBox::down-arrow {
-    image: url(:/appearance/chevron-down.svg);
+    image: url(:/appearance/chevron-down.png);
     width: 12px;
     height: 12px;
 }
 
 QAbstractSpinBox::up-arrow {
-    image: url(:/appearance/chevron-up.svg);
+    image: url(:/appearance/chevron-up.png);
     width: 12px;
     height: 12px;
 }
@@ -349,11 +349,11 @@ QGroupBox::indicator:checked {
 }
 
 QCheckBox::indicator:checked, QGroupBox::indicator:checked {
-    image: url(:/appearance/check-@check-ink@.svg);
+    image: url(:/appearance/check-@check-ink@.png);
 }
 
 QCheckBox::indicator:indeterminate {
-    image: url(:/appearance/mixed-@check-ink@.svg);
+    image: url(:/appearance/mixed-@check-ink@.png);
 }
 
 QCheckBox::indicator:disabled, QGroupBox::indicator:disabled {
@@ -391,12 +391,12 @@ QTableView::indicator:checked, QTableView::indicator:indeterminate {
 }
 
 QTreeView::indicator:checked, QListView::indicator:checked, QTableView::indicator:checked {
-    image: url(:/appearance/check-@check-ink@.svg);
+    image: url(:/appearance/check-@check-ink@.png);
 }
 
 QTreeView::indicator:indeterminate, QListView::indicator:indeterminate,
 QTableView::indicator:indeterminate {
-    image: url(:/appearance/mixed-@check-ink@.svg);
+    image: url(:/appearance/mixed-@check-ink@.png);
 }
 
 QSlider::groove {

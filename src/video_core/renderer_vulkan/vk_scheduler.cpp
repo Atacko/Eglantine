@@ -718,6 +718,12 @@ void Scheduler::HoldPass() {
     if (pass_held) {
         ReleasePass();
     }
+    // Batched copies recorded before the pass belong before its hoisted uploads. Flushed later,
+    // they would land in the pass's chunks behind them: Elden Ring's cloth DMA copies then read
+    // their staging after the next frame's upload over it.
+    if (uploads_pending) {
+        FlushUploads();
+    }
     if (!chunk->Empty()) {
         before_pass_chunks.push_back(std::move(chunk));
         AcquireNewChunk();

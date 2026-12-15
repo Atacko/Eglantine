@@ -76,7 +76,12 @@ int total_bitsread = 0;
 uvec4 local_buff;
 
 // Color data globals
+#ifdef NVN_ASTC
+// A partial trit or quint at the end of the bitstream can read the following word.
+uvec4 color_endpoint_data = uvec4(0u);
+#else
 uvec4 color_endpoint_data;
+#endif
 int color_bitsread = 0;
 
 #define MAX_WEIGHT_VALUES 64

@@ -21,6 +21,7 @@
 #include <fmt/format.h>
 #include <openssl/evp.h>
 
+#include "common/fs/fs_util.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/file_sys/nup_container.h"
@@ -778,6 +779,35 @@ TEST_CASE("NUP extract cleans up after a progress callback fails", "[nup]") {
     CHECK(FileSys::Nup::ExtractNup(archive, out) == FileSys::Nup::ExtractResult::Success);
 }
 
+TEST_CASE("NUP extract fails on a member whose contents do not match its SHA-256", "[nup]") {
+    TempDir t;
+    const auto root = t.path / "Game";
+    MakeDump(root);
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    // Zero one stored extent in place: sizes and the TOC stay valid, only the bytes change.
+    auto nup = ReadAll(archive);
+    const auto records = RawFiles(nup);
+    const auto it = std::ranges::find_if(
+        records, [](const RawFile& f) { return f.name == "random.bin" && f.codec == 0; });
+    REQUIRE(it != records.end());
+    std::fill_n(nup.begin() + static_cast<std::ptrdiff_t>(it->extent_offset), it->extent_size,
+                '\0');
+    Put(archive, nup);
+
+    const auto out = t.path / "Extracted";
+    std::string error;
+    REQUIRE(FileSys::Nup::ExtractNup(archive, out, {}, nullptr, &error) ==
+            FileSys::Nup::ExtractResult::InvalidSource);
+    INFO(error);
+    const auto label =
+        Common::FS::PathToUTF8String(fs::path{"base"} / "romfs" / "random.bin");
+    REQUIRE(error.find(label) != std::string::npos);
+    REQUIRE(error.find("SHA-256") != std::string::npos);
+    REQUIRE_FALSE(fs::exists(out));
+}
+
 TEST_CASE("NUP edit propagates display version to the newest update", "[nup]") {
     TempDir t;
     const auto root = t.path / "Game";
@@ -1208,6 +1238,39 @@ TEST_CASE("NUP packs a dump with program/<index> folders", "[nup]") {
     REQUIRE(addon_romfs.size() == 1);
     REQUIRE(Read(FileSys::ExtractRomFS(addon_romfs[0].second)->GetFile("pack.bin")) ==
             "addon v2");
+}
+
+TEST_CASE("NUP mounts the romfs beside a program folder's ExeFS", "[nup]") {
+    // Xenoblade Chronicles 3 - Switch 2 Edition dumps: the record names program/1/exefs only.
+    constexpr u64 Edition = 0x0400ABCD00010001ULL;
+    TempDir t;
+    const auto root = t.path / "Game";
+    const auto program = root / "updates/786432/program/1";
+    Put(program / "exefs/main", "edition main");
+    Put(program / "exefs/main.npdm", Npdm(Edition));
+    Put(program / "romfs/dlcver.bin", "version");
+    const auto archive = t.path / "Game.nup";
+    REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
+
+    auto nup = ReadAll(archive);
+    const u64 toc = Le(nup, 0x08, 8);
+    REQUIRE(Le(nup, toc + 0x04, 4) == 1);
+    SetLe(nup, toc + 0x30 + 0x10, 0xFFFFFFFF, 4);
+    const auto hash = Sha256(std::string_view{nup}.substr(toc, Le(nup, 0x10, 8)));
+    std::copy(hash.begin(), hash.end(), nup.begin() + 0x18);
+    const auto file = std::make_shared<FileSys::VectorVfsFile>(
+        std::vector<u8>(nup.begin(), nup.end()), "Game.nup");
+
+    NupContainer container{file};
+    REQUIRE(container.GetStatus() == Loader::ResultStatus::Success);
+    const auto romfs = container.GetProgramRomFSDir(Edition);
+    REQUIRE(romfs != nullptr);
+    REQUIRE(Read(romfs->GetFile("dlcver.bin")) == "version");
+
+    Loader::AppLoader_NUP loader{file};
+    FileSys::VirtualFile image;
+    REQUIRE(loader.ReadRomFS(image) == Loader::ResultStatus::Success);
+    REQUIRE(Read(FileSys::ExtractRomFS(image)->GetFile("dlcver.bin")) == "version");
 }
 
 TEST_CASE("NUP serves legacy edition DLC under the native data ID", "[nup]") {

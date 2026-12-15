@@ -1010,37 +1010,40 @@ void FoldDriverConstBuffer(Environment& env, IR::Block& block, IR::Inst& inst, u
     }
 }
 
+// Particle shaders normalize signed predicate masks with IABS or max(x, -x).
+// Keep both forms out of the NVIDIA driver's signed absolute-value lowering.
+// For x in {-1, 0, 1}, abs(x) is exactly its low bit, even after a merge.
+void FoldMaskAbs(IR::Block& block, IR::Inst& inst, const IR::Value& value) {
+    const u32 values = MaskValues(value);
+    if (values == MaskUnknown) {
+        return;
+    }
+    if ((values & MaskCanBeMinusOne) == 0) {
+        inst.ReplaceUsesWith(value);
+        return;
+    }
+    IR::IREmitter ir{block, IR::Block::InstructionList::s_iterator_to(inst)};
+    const IR::Inst* const select = value.TryInstRecursive();
+    if (select && select->GetOpcode() == IR::Opcode::SelectU32 &&
+        select->Arg(1).IsImmediate() && select->Arg(2).IsImmediate()) {
+        inst.ReplaceUsesWith(ir.Select(IR::U1{select->Arg(0)}, ir.Imm32(select->Arg(1).U32() & 1U),
+                                       ir.Imm32(select->Arg(2).U32() & 1U)));
+        return;
+    }
+    inst.ReplaceUsesWith(ir.BitwiseAnd(IR::U32{value}, ir.Imm32(1U)));
+}
+
 void FoldSMax32(IR::Block& block, IR::Inst& inst) {
-    // guest shaders normalize predicate masks with max(x, -x): it is 1 for -1 and 1, and 0 for
-    // 0. NVIDIA's compiler miscompiles the max form which crashes with a vkDeviceLost
     for (size_t index = 0; index < 2; ++index) {
         const IR::Value value{inst.Arg(index).Resolve()};
         const IR::Inst* const negation{inst.Arg(1 - index).TryInstRecursive()};
-        if (!negation || negation->GetOpcode() != IR::Opcode::INeg32 ||
-            negation->Arg(0).Resolve() != value) {
-            continue;
-        }
-        IR::IREmitter ir{block, IR::Block::InstructionList::s_iterator_to(inst)};
-        const IR::Inst* const select{value.TryInstRecursive()};
-        if (select && select->GetOpcode() == IR::Opcode::SelectU32 &&
-            IsMaskConstant(select->Arg(1).Resolve()) &&
-            IsMaskConstant(select->Arg(2).Resolve())) {
-            // absolute value on both arms
-            const IR::Value true_value{select->Arg(1).Resolve()};
-            const IR::Value false_value{select->Arg(2).Resolve()};
-            inst.ReplaceUsesWith(ir.Select(IR::U1{select->Arg(0)},
-                                           ir.Imm32(true_value.U32() != 0 ? 1U : 0U),
-                                           ir.Imm32(false_value.U32() != 0 ? 1U : 0U)));
-            return;
-        }
-        // mask merged by predicated moves (phi of -s and 1 - s) is still -1, 0 or 1 when the
-        // it can be proven it, and max(x, -x) of such a mask is exactly x & 1.
-        if (MaskValues(value) != MaskUnknown) {
-            inst.ReplaceUsesWith(ir.BitwiseAnd(IR::U32{value}, ir.Imm32(1)));
-            return;
+        if (negation && negation->GetOpcode() == IR::Opcode::INeg32 &&
+            negation->Arg(0).Resolve() == value) {
+            return FoldMaskAbs(block, inst, value);
         }
     }
 }
+
 void ConstantPropagation(Environment& env, IR::Block& block, IR::Inst& inst) {
     switch (inst.GetOpcode()) {
     case IR::Opcode::GetRegister:
@@ -1051,6 +1054,8 @@ void ConstantPropagation(Environment& env, IR::Block& block, IR::Inst& inst) {
         return FoldAdd<u32>(block, inst);
     case IR::Opcode::ISub32:
         return FoldISub32(inst);
+    case IR::Opcode::IAbs32:
+        return FoldMaskAbs(block, inst, inst.Arg(0).Resolve());
     case IR::Opcode::SMax32:
         return FoldSMax32(block, inst);
     case IR::Opcode::IMul32:

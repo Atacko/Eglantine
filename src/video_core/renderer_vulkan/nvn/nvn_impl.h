@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -14,6 +15,7 @@
 #include <deque>
 #include <functional>
 #include <future>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -28,6 +30,7 @@
 #include <vector>
 
 #include "common/hdr.h"
+#include "common/scratch_buffer.h"
 #include "video_core/game_frame_size.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/queue_sync.h"
@@ -54,6 +57,8 @@
 #include "video_core/renderer_vulkan/nvn/nvn_pool_mirror.h"
 #include "video_core/renderer_vulkan/nvn/nvn_screenshot.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
+#include "video_core/renderer_vulkan/nvn/nvn_sparse_writes.h"
+#include "video_core/renderer_vulkan/nvn/nvn_storage_pressure.h"
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/renderer_vulkan/nvn/nvn_uniform_snapshot.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -80,6 +85,7 @@ class WriteBackMerge;
 class SparseBacking;
 class SparsePagePool;
 struct DrawResources;
+struct TextureViews;
 class DrawContext;
 class PresentChain;
 
@@ -356,9 +362,11 @@ struct Storage : std::enable_shared_from_this<Storage> {
     /// Counts the images made for the storage (EnsureImage): what was derived from `image` (the
     /// bindless table's entries) is stale when it moved.
     u32 image_gen{0};
+    // The textures and their retirement records keep views alive. A weak link avoids
+    // retaining an image solely because it once had a view.
+    std::weak_ptr<TextureViews> views;
+    u64 view_epoch{1}; ///< Invalidates borrowed handles when this image is replaced.
     HostFormat host;
-    TextureLayoutDesc desc;
-    TextureLayout layout;
     VkImageType type{VK_IMAGE_TYPE_2D};
     VkExtent3D extent{};
     VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
@@ -368,6 +376,9 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 pool_serial{};
     u64 pool_offset{};
     VkImageLayout current_layout{VK_IMAGE_LAYOUT_UNDEFINED};
+    // Allocated only for learned attachments. Lets the replay inspect their layout
+    // without acquiring the storage on every pass, even when several queues learn it.
+    std::shared_ptr<VkImageLayout> flip_layout;
     /// The image holds meaningful data: uploaded from the guest pool, or written by the GPU.
     bool contents_valid{false};
     u32 bindless_tracked_count{0}; ///< BindlessState entries referencing this storage
@@ -386,6 +397,45 @@ struct Storage : std::enable_shared_from_this<Storage> {
                (view_format_count > 1 && fmt == view_formats[1]);
     }
     bool image_failed{false};
+    bool device_local{true}; ///< Placement of the current allocation, cached for trim passes.
+    /// The guest wrote the storage itself (WriteTexels): upload again whatever the origin.
+    bool force_upload{false};
+    u64 last_used_seq{0};
+    /// Context::Impl::stats.presents at the last use (the trim's age clock).
+    u64 last_used_present{0};
+    /// Last live demotion. Rebuilding soon afterwards marks a rotating working set.
+    u64 last_demoted_present{~u64{0}};
+    u64 checked_seq{~u64{0}};
+    /// PoolIndex::write_gen seen at the last overlap resolution.
+    u64 pool_gen_seen{~u64{0}};
+    /// Replay thread: the PoolIndex of `pool_serial` (storage_index node, found once) and the
+    /// Context::Impl::storage_index_epoch it was found at.
+    const void* pool_index{};
+    u64 pool_index_epoch{0};
+    /// GPU origin on a linear storage in a CPU-readable pool: `seq` of the last submission that
+    /// queued a write-back of the GPU's linear texels to guest memory (0: none, or settled).
+    u64 linear_writeback_seq{0};
+    /// Tile-granular backing of a large sparse texture in a virtual pool (nvn_sparse.h): the image
+    /// is a sparse residency image bound per mapped tile, and the whole-storage upload and
+    /// change-check paths do not apply. Null for ordinary storages.
+    std::shared_ptr<SparseBacking> sparse;
+    /// Resolution scaling (nvn_rescale.h). A guest storage the Resolution setting scales owns a
+    /// host-only twin: a Storage of the same format at the scaled size (`scaled`, created with the
+    /// first scaled pass over it; its image on first use). `scale_state` says which image holds
+    /// the newest pixels. On the twin `scale_owner` names the guest storage (which owns the twin,
+    /// so the pointer outlives every recording that reaches the twin); a twin has no guest bytes:
+    /// it never uploads, is never checked against memory and takes part in no overlap.
+    std::shared_ptr<Storage> scaled;
+    Storage* scale_owner{};
+    Rescale::State scale_state{Rescale::State::Native};
+
+    [[nodiscard]] bool HasNewerTwin() const {
+        return Rescale::NativeIsStale(scale_state) && scaled && scaled->image;
+    }
+
+    // Keep layout metadata out of the fields checked on every descriptor bind.
+    TextureLayoutDesc desc;
+    TextureLayout layout;
     u64 vram_bytes{}; ///< Estimated size of the image once created.
 
     // Coherency with guest memory and with overlapping storages.
@@ -395,10 +445,12 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u64 sync_gen{0};
     /// DrawContext::render_target_epoch of the last feedback copy of this storage.
     u64 feedback_epoch{0};
-    /// Seq of the last submission that recorded a use of this storage (Recorder::NoteTouched).
+    /// Highest submission using this image. Queues can be recorded out of sequence.
     u64 touched_seq{~u64{0}};
-    /// PoolIndex::write_gen seen at the last overlap resolution.
-    u64 pool_gen_seen{~u64{0}};
+
+    [[nodiscard]] bool InUseAfter(u64 completed) const {
+        return last_used_seq > completed || (touched_seq != ~u64{0} && touched_seq > completed);
+    }
     /// CPU origin: hash of the guest bytes behind the contents, the check schedule. A check
     /// compares a cheap signature of ~16 KiB spread over the storage (any change that touches a
     /// sampled line shows at once, which is what a decoded video frame does); the full hash is
@@ -419,14 +471,10 @@ struct Storage : std::enable_shared_from_this<Storage> {
     u32 unchanged_checks{0};
     u64 next_check_tick{0};
     u64 next_full_tick{0};
-    u64 checked_seq{~u64{0}};
     bool force_check{false};
     /// GPU origin: `sample_hash` is the guest signature taken at the first check after the last
     /// GPU write (the baseline a CPU rewrite is compared with).
     bool watch_valid{false};
-    /// GPU origin on a linear storage in a CPU-readable pool: `seq` of the last submission that
-    /// queued a write-back of the GPU's linear texels to guest memory (0: none, or settled).
-    u64 linear_writeback_seq{0};
     /// The CPU changed the bytes behind this storage at least once (checked in full from then on).
     bool dynamic{false};
     /// CPU origin: the pool's `cpu_write_gen` when a full hash last found the guest bytes unchanged
@@ -444,11 +492,6 @@ struct Storage : std::enable_shared_from_this<Storage> {
     std::vector<u64> page_hashes;
     /// A tracked write once came after the trust: only such storages keep page hashes.
     bool wants_page_hashes{false};
-    /// The guest wrote the storage itself (WriteTexels): upload again whatever the origin.
-    bool force_upload{false};
-    u64 last_used_seq{0};
-    /// Context::Impl::stats.presents at the last use (the trim's age clock).
-    u64 last_used_present{0};
     /// Present frame index (`stats.presents + 1`, 0 = never) when last bound as a render target.
     u64 last_rt_frame{0};
     /// Distinct recent presents (`delta <= 4`) this storage was consecutively bound as an RT.
@@ -463,10 +506,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     const u8* guest_pointer{};
     bool guest_pointer_resolved{false};
     bool cached{false}; ///< Registered in Context::Impl::storage_cache / storage_index.
-    /// Replay thread: the PoolIndex of `pool_serial` (storage_index node, found once) and the
-    /// Context::Impl::storage_index_epoch it was found at.
-    const void* pool_index{};
-    u64 pool_index_epoch{0};
+    size_t cache_slot{}; ///< Position in storage_entries while cached.
     /// The image has STORAGE usage and extended usage so that `AstcGpuDecoder` can write its
     /// levels (ASTC stand-ins only). Whether it is used is decided per upload.
     bool astc_gpu{false};
@@ -491,36 +531,48 @@ struct Storage : std::enable_shared_from_this<Storage> {
     std::optional<AstcStandin> pending_standin;
     /// The class the format was chosen for (Rgba when kept at BC3).
     Tegra::Texture::ASTC::Channels standin_class{Tegra::Texture::ASTC::Channels::Rgba};
-    /// Tile-granular backing of a large sparse texture in a virtual pool (nvn_sparse.h): the image
-    /// is a sparse residency image bound per mapped tile, and the whole-storage upload and
-    /// change-check paths do not apply. Null for ordinary storages.
-    std::shared_ptr<SparseBacking> sparse;
-    /// Resolution scaling (nvn_rescale.h). A guest storage the Resolution setting scales owns a
-    /// host-only twin: a Storage of the same format at the scaled size (`scaled`, created with the
-    /// first scaled pass over it; its image on first use). `scale_state` says which image holds
-    /// the newest pixels. On the twin `scale_owner` names the guest storage (which owns the twin,
-    /// so the pointer outlives every recording that reaches the twin); a twin has no guest bytes:
-    /// it never uploads, is never checked against memory and takes part in no overlap.
-    std::shared_ptr<Storage> scaled;
-    Storage* scale_owner{};
-    Rescale::State scale_state{Rescale::State::Native};
+};
+
+/// What an image view is created for.
+struct ViewKey {
+    VkFormat format{};
+    VkImageViewType type{};
+    VkImageAspectFlags aspect{};
+    u32 base_level{};
+    u32 levels{};
+    u32 base_layer{};
+    u32 layers{};
+    u32 swizzle{}; ///< 4 x VkComponentSwizzle (r,g,b,a), 4 bits each
+    bool operator==(const ViewKey&) const = default;
+};
+
+/// The most recent descriptor binding for a texture. Its non-owning handle is valid only
+/// while Storage::view_epoch is unchanged. Attachment views are tracked separately.
+struct DescriptorView {
+    const Storage* storage{};
+    VkFormat storage_format{};
+    u32 kind{~0u};
+    ViewKey key{};
+    VkImageView view{};
+    u64 epoch{};
+    bool compatible{};
+    bool anisotropy{};
 };
 
 struct Texture {
     u64 serial{};
-    VC::TextureDesc desc{};
     std::shared_ptr<Storage> storage; ///< Null when the image could not be created.
-    HostFormat host;                  ///< Format of this texture object (views).
-    /// DrawResources::GetView: this texture's TextureViews (a texture_views node) and the
-    /// DrawResources::views_epoch it was found at. Replay thread only.
-    void* view_slot{};
-    u64 view_slot_epoch{0};
-    /// The scaled twin of this texture object (Impl::ScaledTextureOf), for views of the twin
-    /// storage; null until a scaled pass or sampled read needs it. It goes with the texture.
-    std::shared_ptr<Texture> scaled;
+    /// Identical views of one image are shared across texture aliases on replay.
+    mutable std::shared_ptr<TextureViews> views;
     /// Last submission seq that retained this texture (avoids hashing into `Impl::last_use`).
     u64 last_use_seq{0};
     bool live{true};
+    DescriptorView descriptor;
+    /// The scaled twin of this texture object (Impl::ScaledTextureOf), for views of the twin
+    /// storage; null until a scaled pass or sampled read needs it. It goes with the texture.
+    std::shared_ptr<Texture> scaled;
+    HostFormat host; ///< Format of this texture object (views).
+    VC::TextureDesc desc{};
 };
 
 /// The scaled twin of `native` (nvn_rescale.cpp): no image yet, the guest description of `native`
@@ -558,6 +610,7 @@ struct InFlight {
     u64 seq{};
     /// Set by the replay thread once the work is on the GPU; guarded by Impl::state_mutex.
     bool submitted{false};
+    bool is_present{};
     bool queue_finish_marker{};
     bool queue_finish_observed{};
     bool queue_finish_wait_error{};
@@ -574,6 +627,25 @@ struct InFlight {
     std::vector<std::shared_ptr<Pool>> dirty_pools;
     std::vector<VkCommandBuffer> command_buffers;
     std::vector<std::shared_ptr<void>> keepalive;
+    /// One lifetime token for every pool with guarded write-backs in this submission.
+    std::unordered_map<MirrorLineGuard*, MirrorLineGuard::Recording> line_merges;
+    /// Includes overlap sources without a live texture. A recorded batch can outlive
+    /// its recorder and must keep these images alive until the GPU finishes it.
+    std::vector<std::shared_ptr<Storage>> touched;
+
+    void RetainStorage(const std::shared_ptr<Storage>& storage) {
+        if (storage->touched_seq == seq) {
+            return;
+        }
+        if (storage->touched_seq == ~u64{0} || storage->touched_seq < seq) {
+            storage->touched_seq = seq;
+        } else if (!out_of_order.insert(storage.get()).second) {
+            return;
+        }
+        touched.push_back(storage);
+    }
+    std::unordered_set<Storage*> out_of_order;
+
     /// The raw global table the draws of this submission use (kept alive once through keepalive).
     const RawTableBuffer* raw_table_kept{nullptr};
     /// A draw or dispatch of this submission stored to raw global memory (Impl::split_raw_epoch).
@@ -864,10 +936,11 @@ struct Context::Impl {
     u32 compute_chain_count{};
     u32 compute_chain_next{};
     /// The depth texture serial of the last render pass drawn into each colour texture serial
-    /// (the scene's depth for the scene colour), and whether a compute program holds tensor math
-    /// (by program hash; the code never changes).
+    /// (the scene's depth for the scene colour), whether a compute program holds tensor math and
+    /// whether it decodes its result from sRGB to linear (by program hash; the code never changes).
     std::unordered_map<u64, u64> pass_depth_of_color;
     std::unordered_map<u64, bool> program_tensor_math;
+    std::unordered_map<u64, bool> program_decodes_srgb;
     vk::Queue queue;
     vk::CommandPool command_pool;
 
@@ -1107,6 +1180,9 @@ struct Context::Impl {
     std::mutex free_commands_mutex;
     std::vector<VkCommandBuffer> free_command_buffers;
 
+    // Replay thread only. A fragmented guest texture may need a contiguous CPU copy.
+    Common::ScratchBuffer<u8> upload_scratch;
+
     // The completion thread returns ordinary upload and download buffers after their final timeline signal.
     static constexpr u64 STAGING_CHUNK = u64{8} << 20;
     std::mutex staging_cache_mutex;
@@ -1326,35 +1402,52 @@ struct Context::Impl {
         u64 seq{0};
     };
     std::array<UseSlot, 4096> use_cache{};
-    /// Replay thread: recently resolved pool ranges, valid while `pool_generation` is unchanged.
-    /// [begin, end) is the part of the pool no other pool starts in, so the answer is the same as
-    /// the address map's for every address in it.
+    // Replay thread only. Each way describes a contiguous span mapping onto one physical pool.
+    // Pool creation, removal or a mapping change makes earlier entries unusable.
     struct ResolveSlot {
-        u64 generation{~u64{0}};
-        u64 begin{};
-        u64 end{};
-        Pool* pool{};
-    };
-    mutable std::array<ResolveSlot, 16> resolve_cache{};
-    mutable u32 resolve_next{0};
-    struct ExactResolveSlot {
-        u64 generation{~u64{0}};
+        u64 generation{};
         u64 mappings{};
-        u64 address{};
+        u64 begin{};
         u64 size{};
         Pool* pool{};
         u64 offset{};
     };
-    mutable std::array<ExactResolveSlot, 4096> mkw_resolve_cache{};
+    static constexpr unsigned ResolveSetBits = 11;
+    mutable std::array<std::array<ResolveSlot, 2>, 1U << ResolveSetBits> resolve_cache{};
     u64 mkw_mapping_generation{};
     mutable u64 mkw_resolve_hits{};
     mutable u64 mkw_resolve_misses{};
     std::vector<Retired> retired;
+    u64 retired_checked_seq{};
+    size_t retired_checked_count{};
     /// Stand-ins whose format change waits for the next submission (Storage::pending_standin).
     std::vector<std::weak_ptr<Storage>> pending_standins;
     /// Storages of one pool, for overlap resolution.
     struct PoolIndex {
+        void Insert(Storage& storage);
+        void AddImage(Storage& storage);
+        void RemoveImage(Storage& storage);
+
+        // Any overlapping storage either starts in/after this page or crosses its lower
+        // boundary. Deletion can leave a conservative earlier start, never a dangling pointer.
+        [[nodiscard]] u64 ScanFrom(u64 begin) const {
+            const u64 earliest = begin > max_size ? begin - max_size : 0;
+            const u64 page = begin / PAGE_SIZE;
+            if (page >= MAX_PAGES) {
+                return earliest;
+            }
+            const u64 extra = page < lookback.size() ? lookback[page] : 0;
+            return (std::max)(earliest, page * PAGE_SIZE - extra);
+        }
+
+        static constexpr u64 PAGE_SIZE = 64 * 1024;
+        // Bound auxiliary storage to 1 MiB per pool even for sparse virtual addresses.
+        static constexpr u64 MAX_PAGES = 1 << 17;
+        std::vector<u64> lookback;
         std::multimap<u64, Storage*> spans; ///< begin offset -> cached storage
+        // CPU writes and alias copies only need images with contents, including
+        // scaled targets with a discarded native image and sparse tile owners.
+        std::multimap<u64, Storage*> images;
         u64 max_size{};
         /// Bumped at every GPU write to a storage of the pool (see Storage::pool_gen_seen).
         u64 write_gen{};
@@ -1385,6 +1478,10 @@ struct Context::Impl {
     /// Every storage created, kept after its textures died (strong references) so that the next
     /// texture over the same bytes reuses the image. Replay thread only.
     std::map<StorageKey, std::shared_ptr<Storage>> storage_cache;
+    // The first resident_count entries hold a native image, a current twin or both.
+    // Stable iterators let trimming erase candidates without another lookup.
+    std::vector<decltype(storage_cache)::iterator> storage_entries;
+    size_t resident_count{};
     u64 storage_cache_bytes{0};
     /// Exact-shape VkImage recycler for non-sparse storage images (avoids WDDM vmaCreateImage /
     /// vmaDestroyImage kernel overhead when storages churn). Replay thread only.
@@ -1408,20 +1505,22 @@ struct Context::Impl {
         ImageRecycleKey key;
         vk::Image image;
         u64 vram_bytes{};
-        u64 lru_tick{};
+        u64 present{};
     };
-    static constexpr u64 IMAGE_RECYCLE_MAX_BYTES = u64{256} << 20;
-    static constexpr u64 IMAGE_RECYCLE_MAX_COUNT = 128;
-    std::map<ImageRecycleKey, std::vector<RecycledImage>> image_recycle_pool;
-    u64 image_recycle_bytes{0};
-    u64 image_recycle_count{0};
-    u64 image_recycle_tick{0};
+    // Newest compatible image on reuse, oldest image globally on capacity or age eviction.
+    // List iterators remain valid when an unrelated allocation is reused.
+    using RecycledImages = std::list<RecycledImage>;
+    RecycledImages recycled_images;
+    std::map<ImageRecycleKey, std::deque<RecycledImages::iterator>> image_recycle_pool;
+    u64 image_recycle_bytes{};
     /// Trim threshold (ContextOptions::storage_cache_budget_bytes) and the throttle of the passes
     /// over the whole cache: the next one runs when the cache has grown past `trim_floor_bytes` or
     /// at present `trim_next_present`. Replay thread only.
     u64 storage_cache_budget{0};
     u64 trim_floor_bytes{0};
     u64 trim_next_present{0};
+    // Allocation passes cannot demote live images. Keep their follow-up independent of growth.
+    u64 trim_demote_present{~u64{0}};
     u64 trim_hard_next_present{0};
     u64 census_next_present{0};
     /// EDEN_NX2_NVN_TRIM_LEGACY: only the over-budget pass at image creation, without the age and
@@ -1454,10 +1553,13 @@ struct Context::Impl {
     /// pools that hold one. Replay thread (the pool is shared with the threads releasing storages).
     std::shared_ptr<SparsePagePool> sparse_pages;
     std::set<u64> sparse_virtual_pools;
-    // MKW CPU flushes visit only virtual pools that map the physical pool being flushed.
-    std::unordered_map<u64, std::vector<u64>> mkw_sparse_physical_users;
-    bool mkw_sparse_users_dirty{true};
-    [[nodiscard]] std::span<const u64> MkwSparseVirtualUsers(u64 physical_serial);
+    struct SparseUser {
+        u64 serial;
+        SparseWriteRanges ranges;
+    };
+    std::unordered_map<u64, std::vector<SparseUser>> sparse_physical_users;
+    bool sparse_users_dirty{true};
+    [[nodiscard]] std::span<SparseUser> SparseVirtualUsers(u64 physical_serial);
     /// Sparse tiles compared with their guest bytes in the present `sparse_verify_tick`.
     u64 sparse_verify_tick{~u64{0}};
     u32 sparse_verify_count{0};
@@ -1697,6 +1799,10 @@ struct Context::Impl {
     std::future<std::unique_ptr<BcGpuEncoder>> bc_encoder_future;
     bool bc_encoder_failed{false};
     [[nodiscard]] BcGpuEncoder* BcEncoder();
+    /// Optional direct transcode. The ordinary decoder and encoder work while it compiles.
+    std::unique_ptr<AstcBcTranscoder> astc_bc;
+    std::future<std::unique_ptr<AstcBcTranscoder>> astc_bc_future;
+    [[nodiscard]] AstcBcTranscoder* AstcBc();
     /// Replay thread: LRU pool of scratch BC stand-in images (up to 4 shapes within
     /// BC_SCRATCH_BUDGET), plus a 4-slot ring of small scratches for barrier-batched chunks.
     static constexpr size_t BC_SMALL_SCRATCH_COUNT = 4;
@@ -1948,11 +2054,23 @@ struct Context::Impl {
     bool ResolveVirtualRange(const Pool& virtual_pool, u64 offset, u64 size, Pool*& physical,
                              u64& physical_offset) const;
 
+    /// The fast read case of StorageNeedsCommands. A new write in this pool, a remapped
+    /// index, or a pending rescale or writeback all require the full check.
+    [[nodiscard]] bool StorageCurrent(const Storage& s, u64 seq, bool scaled_ok = false) const {
+        return !s.sparse && s.contents_valid && !s.force_upload &&
+               s.checked_seq == seq && s.scale_owner == nullptr &&
+               (Rescale::NativeIsStale(s.scale_state) ? scaled_ok && s.HasNewerTwin() : bool(s.image)) &&
+               s.linear_writeback_seq == 0 &&
+               s.pool_index != nullptr && s.pool_index_epoch == storage_index_epoch &&
+               static_cast<const PoolIndex*>(s.pool_index)->write_gen == s.pool_gen_seen;
+    }
+
     // --- storages, virtual pools, CPU coherency (nvn_storage.cpp) ---
     /// Takes a recycled non-sparse VkImage matching `info`, or an empty handle on miss.
     [[nodiscard]] vk::Image TakeRecycledImage(const VkImageCreateInfo& info);
     /// Moves a completed, non-sparse storage's VkImage into `image_recycle_pool`.
-    void RecycleImage(Storage& s);
+    void RecycleImage(Storage& s, u64 capacity);
+    void TrimRecycledImages(u64 capacity, u64 presents);
     /// Releases every VkImage held in `image_recycle_pool`.
     void ClearRecycledImages();
     /// Creates the VkImage of `s` on first use. False when it cannot be created (logged once).
@@ -1961,7 +2079,7 @@ struct Context::Impl {
     /// when there is one, else a copy in `scratch` (virtual pools are gathered from the physical
     /// pools; unmapped parts are zero). Null when guest memory cannot be read.
     [[nodiscard]] const u8* GuestBytes(const Pool& pool, u64 offset, u64 size,
-                                       std::vector<u8>& scratch) const;
+                                       Common::ScratchBuffer<u8>& scratch) const;
     /// Copies the bytes [offset, offset + size) of a virtual pool into `out` (already zeroed): the
     /// mapped parts come from the physical pools.
     void GatherVirtual(const Pool& pool, u64 offset, u64 size, u8* out) const;
@@ -2046,12 +2164,22 @@ struct Context::Impl {
     /// Drops cached storages nobody uses once the cache is over budget (least recently used first)
     /// or the device over its memory budget, and idle render targets past the age limit.
     /// `at_present`: the periodic pass of a present (the cache need not have grown).
+    void CacheStorage(const StorageKey& key, const std::shared_ptr<Storage>& storage);
+    void SwapStorageSlots(size_t a, size_t b);
+    void AccountImage(Storage& storage);
+    void UnaccountImage(Storage& storage);
+    void DropResident(Storage& storage);
+    void UncacheStorage(Storage& storage);
     void TrimStorageCache(bool at_present = false, u64 retire_seq = 0);
+    /// Apply one measured pressure snapshot on the replay thread.
+    bool TrimResidentImages(const StorageTrimPlan& plan, bool at_present, u64 retire_seq);
     /// True when the GPU wrote every byte of the storage's span again after the storage's own last
     /// write, through other storages of the pool that took its contents over first (overlap
     /// resolution at their use): its image holds nothing the pool's bytes do not, so a later
     /// texture over the same bytes gets the same contents from those storages. Replay thread only.
     [[nodiscard]] bool StorageSuperseded(const Storage& s) const;
+    /// Can the overlap path restore every texel, including the last block-linear row?
+    [[nodiscard]] static bool CanRestoreFrom(const Storage& source, const Storage& target);
     /// Logs where the device memory of the storages goes (every 900 presents): per kind, and the
     /// largest ones.
     void LogStorageCensus();

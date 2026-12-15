@@ -92,3 +92,7 @@ externals/generated
 /releases.json
 /obsolete.json
 /verify/
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]

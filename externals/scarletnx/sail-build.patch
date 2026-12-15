@@ -1,0 +1,19 @@
+diff --git a/src/common/cpu/recompiler/CMakeLists.txt b/src/common/cpu/recompiler/CMakeLists.txt
+index 28ebcc0..cd8c546 100644
+--- a/src/common/cpu/recompiler/CMakeLists.txt
++++ b/src/common/cpu/recompiler/CMakeLists.txt
+@@ -155,6 +155,14 @@ target_sources(snx_recompiler_core PRIVATE la64/la64_codegen.c la64/la64_arm.c)
+ snx_sailgen_a64_risc(snx_recompiler_core la64)
+ snx_sailgen_a32_risc(snx_recompiler_core la64)
+ 
++if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 22
++   AND CMAKE_C_COMPILER_VERSION VERSION_LESS 24)
++    # Clang 22 and 23 crash selecting x86 instructions for the generated Thumb STM at -O3.
++    get_target_property(snx_thumb_emitters snx_recompiler_core SOURCES)
++    list(FILTER snx_thumb_emitters INCLUDE REGEX "_arm\\.c$")
++    set_source_files_properties(${snx_thumb_emitters} PROPERTIES COMPILE_OPTIONS "-O1")
++endif()
++
+ # the version of the code the native back ends make (snx_native_code), a hash of every file that decides it: their
+ # sources and the object writers', sailgen's headers and the SDM's selection, and what sailgen generated for them above.
+ # The JIT cache's key names it, so a cache made before a change to that code is refused rather than run

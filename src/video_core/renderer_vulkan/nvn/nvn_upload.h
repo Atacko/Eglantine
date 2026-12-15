@@ -76,6 +76,14 @@ void DecodeBlocks(const HostFormat& host, const BlockInfo& block, std::span<cons
 /// Runs `fn(i)` for i in [0, count) on the caller and on worker threads. Returns when all are done.
 void RunParallel(size_t count, const std::function<void(size_t)>& fn);
 
+/// Copies disjoint slices of large uploads on the decode pool. All writes finish before
+/// the caller can flush the staging allocation or record a command that reads it.
+void CopyUploadBytes(u8* destination, const u8* source, size_t size);
+
+/// Gathers non-contiguous guest pages into one upload. A single unmapped byte fails the read.
+[[nodiscard]] bool ReadUploadBytes(VC::GuestMemory& memory, u64 address, u8* destination,
+                                   size_t size);
+
 /// Content hash of guest bytes, for change detection.
 [[nodiscard]] u64 HashGuestBytes(const u8* data, u64 size);
 

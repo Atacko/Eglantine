@@ -6,12 +6,12 @@ SPDX-License-Identifier: GPL-2.0-or-later
 <RCC>
     <qresource prefix="/appearance">
         <file alias="widgets.qss">../../dist/qt_themes/breeze/widgets.qss</file>
-        <file alias="chevron-up.svg">../../dist/icons/ui/control/chevron-up.svg</file>
-        <file alias="chevron-down.svg">../../dist/icons/ui/control/chevron-down.svg</file>
-        <file alias="check-dark.svg">../../dist/icons/ui/control/check-dark.svg</file>
-        <file alias="check-light.svg">../../dist/icons/ui/control/check-light.svg</file>
-        <file alias="mixed-dark.svg">../../dist/icons/ui/control/mixed-dark.svg</file>
-        <file alias="mixed-light.svg">../../dist/icons/ui/control/mixed-light.svg</file>
+        <file alias="chevron-up.png">../../dist/icons/ui/control/chevron-up.png</file>
+        <file alias="chevron-down.png">../../dist/icons/ui/control/chevron-down.png</file>
+        <file alias="check-dark.png">../../dist/icons/ui/control/check-dark.png</file>
+        <file alias="check-light.png">../../dist/icons/ui/control/check-light.png</file>
+        <file alias="mixed-dark.png">../../dist/icons/ui/control/mixed-dark.png</file>
+        <file alias="mixed-light.png">../../dist/icons/ui/control/mixed-light.png</file>
     </qresource>
     <qresource prefix="/img">
         <file alias="eglantine.ico">../../dist/eden.ico</file>

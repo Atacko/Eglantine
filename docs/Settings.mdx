@@ -172,6 +172,29 @@ Common advantages recap:
 * **Runtime Configuration**: Change debug behavior at runtime the same way as new toggles would do
 * **Safe incremental development**: New debug features can be added while impact can be isolated from previous deployments
 
+### Live bits
+
+The bits a build answers today, and the switch each one flips. Bits not listed are free.
+
+| bit | switch | what it does |
+| --- | --- | --- |
+| 3 | `EDEN_NX2_INLINE_DEFER` | invalidate the caches one at a time |
+| 5 | `EDEN_NX2_FLUSH_DRAWS` | submit to the host GPU every 32 draws; also arms the NVN stall diagnostics |
+| 6 | `EDEN_NX2_FLUSH_DRAWS` | the same at 512 draws (bit 5 wins if both are set) |
+| 9 | `EDEN_NX2_BACK_WAIT` | at a present, wait for the back thread to finish the frame's commands rather than this frame's fence |
+| 10 | `EDEN_NX2_HOST_IMPORT` | 64 KiB native uniform banks read the guest's pages in place, no copy |
+| 11 | `EDEN_NX2_NAN_SAFE_MIN_MAX` | saturate, clamp and FMNMX ignore a NaN operand as the guest GPU does |
+| 12 | `FreshBuffers` | re-upload every bound range the GPU has not written, past the memo and the host import (slow) |
+| 13 | `EDEN_NX2_TERRAIN_TRACE` | bounded emulated-GPU terrain resource history |
+| 14 | `EDEN_NX2_SKIP_MKW_MOVIE_UPLOAD` | skip publishing 640x360 NV12 movie frames on emulated Vulkan |
+
+Bits 0-2, 4, 7 and 8 are free. Bit 5 is the only one that turns on two things at once: the NVN stall
+diagnostics and the 32-draw submission cadence, so a measurement that changes bit 5 changes both.
+
+Setting a bit from the configuration needs `debug_knobs\use_global=false` and
+`debug_knobs\default=false` alongside `debug_knobs=<mask>` in the per-game ini: with either flag
+missing the value is reset to its default and the bit does nothing.
+
 ### Usage
 
 #### Accessing Debug Knobs (dev side)

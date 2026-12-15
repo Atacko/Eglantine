@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 
 #include "common/boot_counter.h"
@@ -118,8 +119,17 @@ void nvnBufferSetDebugLabel(Call& c) {
     static_cast<void>(c);
 }
 
-/// 1.2 million calls in a Donkey Kong Bananza run: two lock-free lookups and one 16-byte guest
-/// read in the Recorder (pool address + the offset the game may have rewritten).
+/// Both queries use the current guest offset. Only Map requires a CPU-accessible pool.
+template <bool Map>
+bool TryBufferAddress(VideoCommon::Nvn::Recorder& rec, u64& x0, const std::array<u64, 4>&) {
+    const auto info = rec.TryGetBuffer(x0);
+    if (!info) {
+        return false;
+    }
+    x0 = Map && (info->pool_flags & (PoolCpuNoAccess | PoolVirtual)) != 0 ? 0 : info->address;
+    return true;
+}
+
 void nvnBufferGetAddress(Call& c) {
     const auto info = c.rec.GetBuffer(c.args.NextPointer());
     c.ret.SetU64(info ? info->address : 0);
@@ -128,14 +138,7 @@ void nvnBufferGetAddress(Call& c) {
 /// NULL for a buffer in a pool without CPU access, as in NVN (see nvnMemoryPoolMap).
 void nvnBufferMap(Call& c) {
     const auto info = c.rec.GetBuffer(c.args.NextPointer());
-    if (!info) {
-        c.ret.SetU64(0);
-        return;
-    }
-    u64 pool_va = 0;
-    u32 flags = 0;
-    if (FindMemoryPoolBySerial(info->pool_serial, pool_va, flags) &&
-        (flags & (PoolCpuNoAccess | PoolVirtual)) != 0) {
+    if (!info || (info->pool_flags & (PoolCpuNoAccess | PoolVirtual)) != 0) {
         c.ret.SetU64(0);
         return;
     }
@@ -203,8 +206,8 @@ void RegisterBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnBufferInitialize);
     NVN_HLE(registry, nvnBufferFinalize);
     NVN_HLE(registry, nvnBufferSetDebugLabel);
-    NVN_HLE(registry, nvnBufferGetAddress);
-    NVN_HLE(registry, nvnBufferMap);
+    registry.Add<&nvnBufferGetAddress>("nvnBufferGetAddress", &TryBufferAddress<false>);
+    registry.Add<&nvnBufferMap>("nvnBufferMap", &TryBufferAddress<true>);
     NVN_HLE(registry, nvnBufferGetMemoryPool);
     NVN_HLE(registry, nvnBufferGetMemoryOffset);
     NVN_HLE(registry, nvnBufferGetSize);
