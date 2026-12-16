@@ -8,7 +8,7 @@ names. Each entry supplies a display name and the settings to recommend:
 ```cpp title="src/common/game_presets.h"
 {Common::GameIds::OcarinaOfTimeProgramId,
  {"The Legend of Zelda: Ocarina of Time",
-  {{"renderer_backend", RendererBackend::Vulkan},
+  {{"backend", RendererBackend::Vulkan},
     {"resolution_setup", ResolutionSetup::Res1X},
     {"use_asynchronous_shaders", true}}}},
 ```
@@ -16,7 +16,8 @@ names. Each entry supplies a display name and the settings to recommend:
 Each recommendation is a setting label and a value encoded like a configuration
 file: enum values are stored by their underlying integer, booleans as `true` or
 `false`, and arithmetic values as numbers. Use the registered labels from
-`src/common/settings.h` (for example, `renderer_backend`, not `backend`).
+`src/common/settings.h` (for example, `backend`, not the C++ member name
+`renderer_backend`).
 
 | Step | What to do |
 | --- | --- |
