@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QSaveFile>
@@ -24,6 +25,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <softpub.h>
+#include <tlhelp32.h>
 #include <wincrypt.h>
 #include <wintrust.h>
 #else
@@ -61,6 +63,26 @@ QString ManualWindowsTools() {
         "\"Tools for Visual Studio\"), with the \"Desktop development with C++\" workload and the "
         "\"C++ Clang tools for Windows\" component\n"
         "- Git: https://git-scm.com/download/win");
+}
+
+// A tool folder records the full digest of the archive it was unpacked from. The folder name holds
+// only a prefix of it, so reuse also compares this file: a folder left by another recipe whose
+// archive digest merely starts the same is downloaded again instead of trusted.
+constexpr const char* ToolDigestFile = ".eglantine-sha256";
+
+bool ToolDigestMatches(const fs::path& dir, const std::string& sha256) {
+    QFile file{QString::fromStdWString((dir / ToolDigestFile).wstring())};
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    return file.readAll().trimmed().toStdString() == sha256;
+}
+
+bool WriteToolDigest(const fs::path& dir, const std::string& sha256) {
+    QFile file{QString::fromStdWString((dir / ToolDigestFile).wstring())};
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+           file.write(QByteArray::fromStdString(sha256)) ==
+               static_cast<qint64>(sha256.size());
 }
 
 // Process output is in the console's code page on Windows.
@@ -508,7 +530,7 @@ bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
         }
     };
     std::error_code ec;
-    if (fs::is_regular_file(bin / exe_name, ec)) {
+    if (fs::is_regular_file(bin / exe_name, ec) && ToolDigestMatches(dir, tool.sha256)) {
         remember(bin);
         return true;
     }
@@ -532,7 +554,9 @@ bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
     emit StepStarted(tr("Unpacking %1 %2").arg(Q(tool.name), Q(tool.version)));
     emit Progress(0, 0);
     fs::create_directories(staging, ec);
-    if (ec || !Extract(archive, staging) || !fs::is_regular_file(staging / TesterBuild::PathFromUtf8(tool.bin) / exe_name, ec)) {
+    if (ec || !Extract(archive, staging) ||
+        !fs::is_regular_file(staging / TesterBuild::PathFromUtf8(tool.bin) / exe_name, ec) ||
+        !WriteToolDigest(staging, tool.sha256)) {
         cleanup();
         return Fail(tr("Could not unpack %1.").arg(Q(filename)));
     }
@@ -1123,12 +1147,42 @@ bool SignedByMicrosoft(const fs::path& file, HANDLE handle, QString& error) {
     }
     return true;
 }
+
+// A Visual Studio installer that is still running, for example one started by a build that was
+// canceled while it waited: canceling can't stop an elevated process, and a second install
+// would run on top of it.
+bool VsInstallerRunning() {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    bool found = false;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more && !found;
+         more = Process32NextW(snapshot, &entry)) {
+        for (const wchar_t* name : {L"vs_buildtools.exe", L"vs_setup_bootstrapper.exe",
+                                    L"vs_installer.exe", L"vs_installershell.exe"}) {
+            if (_wcsicmp(entry.szExeFile, name) == 0) {
+                found = true;
+                break;
+            }
+        }
+    }
+    CloseHandle(snapshot);
+    return found;
+}
 #endif
 
 } // namespace
 
 bool TesterBuildRunner::InstallWithVsBootstrapper(const QStringList& items) {
 #ifdef _WIN32
+    if (VsInstallerRunning()) {
+        return Fail(tr("A Visual Studio installer is still running (perhaps started by an earlier "
+                       "build that was canceled). Wait for it to finish or close it, then run "
+                       "the build again."));
+    }
     const auto url = Q(m_recipe.vs_bootstrapper);
     const auto accepted = Consent(
         items,
@@ -1193,6 +1247,8 @@ bool TesterBuildRunner::InstallWithVsBootstrapper(const QStringList& items) {
     locked.Close();
     fs::remove(installer, ec);
     if (IsCanceled()) {
+        Log(tr("Canceled. If Windows started the Visual Studio installer, it keeps running; "
+               "let it finish before starting another build."));
         return false;
     }
     if (!code) {
