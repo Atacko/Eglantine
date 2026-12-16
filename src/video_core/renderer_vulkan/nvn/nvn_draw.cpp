@@ -2954,7 +2954,8 @@ bool DrawContext::ResolveBuffer(u64 address, u64 size, bool write, BufferRef& ou
     out.range = size;
     out.pool = pool;
     out.pool_offset = offset;
-    if (pool->backing == Pool::Backing::Mirror && size != 0) {
+    if (pool->backing == Pool::Backing::Mirror && size != 0 &&
+        !pool->HasPendingMirrorWrite(offset, size)) {
         if (const Pool::SplitRun* run = pool->FindSplitRun(offset, size)) {
             out.buffer = *run->imported.buffer;
             out.offset = offset - run->offset;

@@ -308,6 +308,24 @@ struct Pool {
         }
         return nullptr;
     }
+    /// True when a mirror write to [offset, offset + size) is still pending; that range must be
+    /// read or written through the mirror rather than the split run's imported alias.
+    [[nodiscard]] bool HasPendingMirrorWrite(u64 offset, u64 size) {
+        if (size == 0) {
+            return false;
+        }
+        const u64 end = offset + size;
+        if (end < offset) {
+            return true;
+        }
+        std::scoped_lock lock{dirty_mutex};
+        for (const Dirty& dirty : gpu_dirty) {
+            if (dirty.begin < end && offset < dirty.end) {
+                return true;
+            }
+        }
+        return false;
+    }
     /// Impl::split_raw_epoch when this split pool's mirror pages were last made untrusted (a
     /// completed raw store may have changed the guest bytes untracked). Replay thread.
     u64 split_raw_epoch_seen{};

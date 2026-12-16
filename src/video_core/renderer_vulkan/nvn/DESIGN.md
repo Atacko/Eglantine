@@ -397,7 +397,8 @@ The guest memory stays the CPU truth.
   descriptors, vertex/index/indirect buffers and inline updates read and write guest memory
   there, and the draw plan skips their mirror uploads and completion readbacks
   (`HostNoteDirectPoolWrite`). Ranges crossing a run boundary stay on the mirror; the mirror's
-  pages for a direct write are invalidated so a later mirror use re-reads them. This removes
+  pages for a direct write are invalidated so a later mirror use re-reads them. A range with an
+  unfinished mirror write in the flight stays on the mirror instead of using the alias. This removes
   the per-frame round trip of large compute storage buffers (Kirby Air Riders writes a 64 MiB
   buffer in a 64 MiB+4 KiB two-run pool every frame) while keeping raw-global memory on the
   same imported runs.
