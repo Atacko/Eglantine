@@ -1267,6 +1267,17 @@ TEST_CASE("ConfiguredCxxCompiler and CompilerChanged", "[tester]") {
     CHECK_FALSE(CompilerChanged(configured, {}));
 }
 
+TEST_CASE("SourceBuildsWithClangCl", "[tester]") {
+    TempDir dir;
+    const auto layout = MakeLayout(dir.path);
+    CHECK_FALSE(SourceBuildsWithClangCl(layout));
+    const auto workflow = layout.src / ".github" / "workflows" / "build-windows.yml";
+    Write(workflow, "jobs:\n  msvc:\n    run: cmake -S . -B build\n");
+    CHECK_FALSE(SourceBuildsWithClangCl(layout));
+    Write(workflow, "$clang = Join-Path $env:VCINSTALLDIR 'Tools\\Llvm\\x64\\bin\\clang-cl.exe'\n");
+    CHECK(SourceBuildsWithClangCl(layout));
+}
+
 TEST_CASE("VsAddComponentStep", "[tester]") {
     const auto step = VsAddComponentStep(fs::path{"C:/Program Files/VS"}, VsClangComponent);
     CHECK(step.elevated);

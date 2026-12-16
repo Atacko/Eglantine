@@ -183,6 +183,8 @@ private:
     // The Visual Studio installation in use and its cl.exe.
     std::filesystem::path m_vs_install;
     std::filesystem::path m_cl;
+    // The compiler of the current build: clang-cl when the source builds with it, else cl.exe.
+    std::filesystem::path m_compiler;
     // The Clang component offer is made once per run.
     bool m_clang_offered{};
     // A Visual Studio is installed, but older than the recipe's minimum.

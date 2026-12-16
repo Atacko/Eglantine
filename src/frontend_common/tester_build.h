@@ -247,6 +247,9 @@ std::filesystem::path UsableSystemQt(std::string_view version, std::string_view 
 
 // Whether the build folder was configured with the bundled Qt; empty when it is not configured.
 std::optional<bool> ConfiguredWithBundledQt(const Layout& layout);
+// Whether the checked-out source builds its Windows release with clang-cl (its CI workflow selects
+// Visual Studio's clang-cl). Older commits only build with cl.exe, so tester builds of them use it.
+bool SourceBuildsWithClangCl(const Layout& layout);
 // The C++ compiler the build folder was configured with; empty when it is not configured.
 std::filesystem::path ConfiguredCxxCompiler(const Layout& layout);
 // Whether a build folder configured with `configured` has to be configured from scratch to build

@@ -1079,7 +1079,7 @@ TesterBuild::BuildRequest TesterBuildRunner::MakeRequest() const {
     request.commit = m_commit;
     request.system_qt = m_system_qt;
     request.fresh = m_fresh_configure;
-    request.c_compiler = m_clang_cl.empty() ? m_cl : m_clang_cl;
+    request.c_compiler = m_compiler;
     return request;
 }
 
@@ -1183,9 +1183,18 @@ void TesterBuildRunner::ChooseQt() {
 
 bool TesterBuildRunner::Build() {
     ChooseQt();
+    // Build each commit with the compiler its own CI uses: commits from before the switch to
+    // clang-cl have code that only cl.exe accepts.
+    m_compiler = m_cl;
+    if (!m_clang_cl.empty()) {
+        if (TesterBuild::SourceBuildsWithClangCl(m_layout)) {
+            m_compiler = m_clang_cl;
+        } else {
+            Log(tr("This commit's release builds use cl.exe, so it is built with cl.exe."));
+        }
+    }
     // CMake keeps the compiler of an existing cache, so switching needs a fresh configure.
-    if (const auto wanted = m_clang_cl.empty() ? m_cl : m_clang_cl;
-        TesterBuild::CompilerChanged(TesterBuild::ConfiguredCxxCompiler(m_layout), wanted)) {
+    if (TesterBuild::CompilerChanged(TesterBuild::ConfiguredCxxCompiler(m_layout), m_compiler)) {
         Log(tr("The build folder was configured with another compiler; configuring it again."));
         m_fresh_configure = true;
     }

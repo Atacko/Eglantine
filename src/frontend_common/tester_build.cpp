@@ -1106,6 +1106,11 @@ std::optional<bool> ConfiguredWithBundledQt(const Layout& layout) {
     return cache.find("YUZU_USE_BUNDLED_QT:BOOL=ON") != std::string::npos;
 }
 
+bool SourceBuildsWithClangCl(const Layout& layout) {
+    const auto workflow = ReadFile(layout.src / ".github" / "workflows" / "build-windows.yml");
+    return workflow.find("clang-cl.exe") != std::string::npos;
+}
+
 fs::path ConfiguredCxxCompiler(const Layout& layout) {
     const auto cache = ReadFile(layout.build / "CMakeCache.txt");
     std::istringstream stream{cache};
