@@ -191,6 +191,9 @@ void SetupDirtyBlending(Maxwell3D::DirtyState::Tables& tables) {
     FillBlock(tables[1], OFF(blend.enable), NUM(blend.enable), BlendEnable);
     FillBlock(tables[0], OFF(blend_per_target), NUM(blend_per_target), Blending);
     FillBlock(tables[1], OFF(blend_per_target), NUM(blend_per_target), BlendEquations);
+    // Read by both blend paths when use_squashed_iterated_blend is on.
+    tables[0][OFF(iterated_blend)] = Blending;
+    tables[1][OFF(iterated_blend)] = BlendEquations;
 }
 
 void SetupDirtySpecialOps(Maxwell3D::DirtyState::Tables& tables) {
