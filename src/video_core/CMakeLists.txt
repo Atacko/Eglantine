@@ -407,6 +407,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_render_pass_cache.h
     renderer_vulkan/vk_resource_pool.cpp
     renderer_vulkan/vk_resource_pool.h
+    renderer_vulkan/vk_gpu_pass_timer.cpp
+    renderer_vulkan/vk_gpu_pass_timer.h
     renderer_vulkan/vk_scheduler.cpp
     renderer_vulkan/vk_scheduler.h
     renderer_vulkan/end_renderpass_barriers.h
