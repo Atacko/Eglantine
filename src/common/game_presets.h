@@ -24,6 +24,7 @@ inline constexpr u64 HyruleWarriorsProgramId = Common::GameIds::HyruleWarriorsPr
 inline constexpr u64 DonkeyKongBananzaProgramId = Common::GameIds::DonkeyKongBananzaProgramId;
 inline constexpr u64 SplatoonRaidersProgramId = Common::GameIds::SplatoonRaidersProgramId;
 inline constexpr u64 YoshiProgramId = Common::GameIds::YoshiProgramId;
+inline constexpr u64 KirbyAirRidersProgramId = Common::GameIds::KirbyAirRidersProgramId;
 
 struct RecommendedSetting {
     std::string key;
@@ -125,6 +126,22 @@ inline const std::map<u64, GamePreset> game_presets{
        {"scaling_filter", ScalingFilter::ScaleForce},
        {"anti_aliasing", AntiAliasing::None}}}},
     {SplatoonRaidersProgramId, {"Splatoon Raiders", {{"use_vsync", VSyncMode::Mailbox}}}},
+    // VTX-HLE (NVN) avoids the emulated GPU's compute shader pipeline storm on Kirby's DLSS-era
+    // rendering work; the split-pool direct binding keeps its compute buffers in host memory.
+    {KirbyAirRidersProgramId,
+     {"Kirby Air Riders",
+      {{"graphics_path", GraphicsPath::Hle},
+       {"backend", RendererBackend::Vulkan},
+       {"resolution_setup", ResolutionSetup::Res1X},
+       {"gpu_accuracy", GpuAccuracy::Low},
+       {"use_asynchronous_shaders", true},
+       {"astc_recompression", AstcRecompression::Bc3},
+       {"vram_usage_mode", VramUsageMode::Conservative},
+       {"use_reactive_flushing", false},
+       {"use_vsync", VSyncMode::Mailbox},
+       {"use_docked_mode", ConsoleMode::Docked},
+       {"scaling_filter", ScalingFilter::ScaleForce},
+       {"anti_aliasing", AntiAliasing::Fxaa}}}},
 };
 
 // Settings that only affect one game. Per-game configuration shows them in that game's Tweaks tab.

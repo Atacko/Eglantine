@@ -22,6 +22,7 @@ inline constexpr u64 HyruleWarriorsProgramId = 0x04003F40232DE000ULL;
 inline constexpr u64 DonkeyKongBananzaProgramId = 0x040074A01BF12000ULL;
 inline constexpr u64 SplatoonRaidersProgramId = 0x0400380020056000ULL;
 inline constexpr u64 YoshiProgramId = 0x0400245021D2C000ULL;
+inline constexpr u64 KirbyAirRidersProgramId = 0x040077201BE50000ULL;
 inline constexpr u64 StarFoxProgramId = 0x0400E88025B1A000ULL;
 inline constexpr u64 SwitchSportsResortProgramId = 0x0400000000000849ULL;
 inline constexpr u64 XenobladeChronicles2ProgramId = 0x0400E95004038001ULL;
