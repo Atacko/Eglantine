@@ -255,7 +255,7 @@ WallClock::WallClock(bool invariant_, u64 rdtsc_frequency_) noexcept
     , rdtsc_ns_factor{invariant_ ? GetFixedPoint64Factor(rdtsc_frequency_ % NsRatio::den, NsRatio::den) : 0}
     , cntpct_rdtsc_factor{invariant_ ? GetFixedPoint64Factor(CNTFRQ, rdtsc_frequency_) : 0}
     , gputick_rdtsc_factor{invariant_ ? GetFixedPoint64Factor(GPUTickFreq, rdtsc_frequency_) : 0}
-    , base_rdtsc{invariant_ ? Common::X64::FencedRDTSC() : 0}
+    , base_rdtsc{invariant_ ? Common::X64::OrderedRDTSC() : 0}
     , invariant{invariant_}
 {}
 
@@ -333,7 +333,7 @@ s64 WallClock::GetUptime() const {
                    std::chrono::steady_clock::now().time_since_epoch())
             .count();
     }
-    return static_cast<s64>(Common::X64::FencedRDTSC() - base_rdtsc);
+    return static_cast<s64>(Common::X64::OrderedRDTSC() - base_rdtsc);
 }
 
 bool WallClock::IsNative() const {
