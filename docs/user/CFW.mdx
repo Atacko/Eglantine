@@ -5,7 +5,7 @@ The emulator does not boot a console through CFW's bootloader. It does provide H
 ## Prerequisites
 
 - Use an SDMC directory configured in the emulator. In the Qt app, its path is shown on the **Filesystem** tab in **Configure**.
-- To use the `-hlaunch` shortcut, place Atmosphere's `hbl.nsp` at `atmosphere/hbl.nsp` inside that SDMC directory.
+- To use the `--hlaunch` shortcut, place Atmosphere's `hbl.nsp` at `atmosphere/hbl.nsp` inside that SDMC directory.
 
 :::note
 CFW is not a prerequisite for ordinary game launching. Whether additional system files or keys are needed depends on the content being loaded.
@@ -14,17 +14,17 @@ CFW is not a prerequisite for ordinary game launching. Whether additional system
 ## Procedure
 
 1. Install or extract your homebrew launcher NSP at `<SDMC>/atmosphere/hbl.nsp`.
-2. Start the Qt app with `-hlaunch` to launch that file. This shortcut launches the homebrew launcher using the QLaunch applet context; it is separate from `-qlaunch`, which launches the system QLaunch applet.
+2. Start the Qt app with `--hlaunch` to launch that file. This shortcut launches the homebrew launcher using the QLaunch applet context; it is separate from `--qlaunch`, which launches the system QLaunch applet.
 
 ```sh
-eglantine -hlaunch
+eglantine --hlaunch
 ```
 
 :::warning
-`-hlaunch` is a Qt frontend shortcut, not an `eden-cli` option. It opens the `hbl.nsp` at the path above; it does not emulate Fusée Gelée or boot Atmosphere's low-level firmware.
+`--hlaunch` is a Qt frontend shortcut, not an `eden-cli` option. The older `-hlaunch` spelling keeps working. It opens the `hbl.nsp` at the path above; it does not emulate Fusée Gelée or boot Atmosphere's low-level firmware.
 :::
 
 ## Caveats
 
 - Atmosphere's HLE service compatibility is partial. An application that does not work is not necessarily evidence of an emulator bug; it may use an unimplemented or incompatible feature.
-- The availability and compatibility of firmware content, game content, and encryption keys are separate from the `-hlaunch` shortcut.
+- The availability and compatibility of firmware content, game content, and encryption keys are separate from the `--hlaunch` shortcut.

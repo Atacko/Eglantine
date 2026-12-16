@@ -24,6 +24,7 @@
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/hle/nvn/present_pacing.h"
+#include "core/hle/service/nx2_frame_interval_driver.h"
 #include "core/perf_stats.h"
 
 // Window family: NVNwindow, its builder (kept in place using the NVN2 SDK layout), acquire and
@@ -772,6 +773,17 @@ void nvnQueuePresentTexture(Call& c) {
         const auto entered = std::chrono::steady_clock::now();
         PacePresent(c, pace);
         const auto paced = std::chrono::steady_clock::now();
+        // Hyrule Warriors dynamic/30 FPS: nx2:vi2 runs this on its own presents, which this path
+        // replaces.
+        if (const Kernel::KProcess* const process = c.system->ApplicationProcess();
+            process != nullptr) {
+            static Service::Nx2FrameInterval::Driver frame_interval;
+            static Common::BootCounter boot;
+            if (boot.First()) {
+                frame_interval = {};
+            }
+            frame_interval.Update(c.system->ApplicationMemory(), *process, entered);
+        }
         Common::FrameStats::AddStall(
             Common::FrameStats::Cause::GuestPace,
             static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(paced - entered).count()));

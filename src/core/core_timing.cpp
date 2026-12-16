@@ -70,6 +70,7 @@ CoreTiming::~CoreTiming() {
 
 void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
     Reset();
+    stop_requested.store(false, std::memory_order_release);
     on_thread_init = std::move(on_thread_init_);
     event_fifo_id = 0;
     cpu_ticks = 0;
@@ -110,6 +111,13 @@ void CoreTiming::ClearPendingEvents() {
     std::scoped_lock lock{advance_lock, basic_lock};
     event_queue.clear();
     event.Set();
+}
+
+void CoreTiming::RequestStop() {
+    stop_requested.store(true, std::memory_order_release);
+    // Wake both waits: the timing loop checks the flag after either of them.
+    event.Set();
+    pause_event.Set();
 }
 
 void CoreTiming::Pause(bool is_paused) {
@@ -247,6 +255,12 @@ u64 CoreTiming::GetGPUTicks() const {
 }
 
 std::optional<s64> CoreTiming::Advance() {
+    // A forced shutdown sets this before the frontend waits for the worker. Bail out before
+    // dispatching further events so a long event callback cannot keep the core alive.
+    if (IsStopRequested()) {
+        return std::nullopt;
+    }
+
     std::scoped_lock lock{advance_lock, basic_lock};
     global_timer = GetGlobalTimeNs().count();
 

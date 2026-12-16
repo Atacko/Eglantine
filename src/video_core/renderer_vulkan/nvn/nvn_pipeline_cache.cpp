@@ -404,20 +404,23 @@ void PipelineCache::Impl::LogCounts() const {
                  async_worker_count, stat_async_peak.load(), span_ms);
     }
     if (options.prefetch_graphics) {
-        LOG_INFO(Render_Vulkan, "[nvn] graphics lookahead: {} compiles queued, {} pipelines used",
-                 stat_prefetch_queued.load(), stat_prefetch_used.load());
+        LOG_INFO(Render_Vulkan,
+                 "[nvn] pipeline lookahead: {} compiles queued, {} pipelines used, {} saved "
+                 "recipes promoted, {} stages reused",
+                 stat_prefetch_queued.load(), stat_prefetch_used.load(), stat_preload_promoted.load(),
+                 stat_stages_reused.load());
     }
     if (GplEnabled()) {
         LOG_INFO(Render_Vulkan,
                  "[nvn] pipeline libraries: {} fast links ({} from parts compiled already), {} "
                  "built from earlier translations, {} compiled whole; {} optimized compiles "
                  "swapped in ({} failed, {} over 50 ms, {} ms in total, background); {} program "
-                 "stages lowered at creation; {} shader sets of the disk cache warmed",
+                 "stages lowered at creation; {} shader sets warmed; {} modules reused",
                  stat_gpl_fast_links.load(), stat_gpl_cached_links.load(), stat_gpl_reused.load(),
                  stat_gpl_whole.load(), stat_gpl_optimized.load(),
                  stat_gpl_optimize_failed.load(), stat_gpl_optimize_slow.load(),
                  stat_gpl_optimize_ns.load() / 1'000'000, stat_prepared.load(),
-                 stat_gpl_warmed.load());
+                 stat_gpl_warmed.load(), stat_gpl_modules_reused.load());
     }
 }
 
@@ -717,6 +720,7 @@ void PipelineCache::Impl::ClearShaders() {
         std::scoped_lock lock{gpl_mutex};
         deferred_optimizes.clear();
     }
+    program_warmup = {};
     library_cache = std::move(fresh_libraries);
     {
         std::scoped_lock lock{lowered_mutex};
@@ -952,7 +956,7 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
 
 bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& out) {
     const auto reject = [&](u64 hash, u32 stage, std::string_view phase, std::string_view why) {
-        if (!in.speculative) {
+        if (in.purpose == TranslateInput::Purpose::Demand) {
             Reject(hash, stage, phase, why);
         }
     };
@@ -1265,7 +1269,11 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
                 cached->outputs = previous;
             }
             std::scoped_lock lock{lowered_mutex};
-            if (const auto it = lowered.find(source.hash); it != lowered.end()) {
+            // A warmup may fill an empty slot, never displace a translation
+            // with answers from a real binding. All readers validate above.
+            if (const auto it = lowered.find(source.hash);
+                it != lowered.end() &&
+                (in.purpose != TranslateInput::Purpose::ProgramHint || !it->second->emitted)) {
                 it->second->emitted = std::move(cached);
             }
         }
@@ -1280,6 +1288,20 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
 // ================================================================================================
 // lookups and compilation
 // ================================================================================================
+
+void PipelineCache::Impl::QueueAsync(const std::shared_ptr<PendingKey>& key,
+                                    PendingKey::Build build) {
+    AsyncQueued();
+    std::scoped_lock lock{key->mutex};
+    key->queued = std::move(build);
+    try {
+        async_workers->QueueWork([key] { PendingKey::RunQueued(key); });
+    } catch (...) {
+        key->queued = {};
+        AsyncDone();
+        throw;
+    }
+}
 
 void PipelineCache::Impl::WaitPending(const std::shared_ptr<PendingKey>& pending) {
     std::unique_lock lock{pending->mutex};
@@ -1400,7 +1422,8 @@ void PipelineCache::Impl::AsyncDone() {
     async_cv.notify_all();
 }
 
-void PipelineCache::Impl::RunAsyncGraphics(AsyncGraphicsJob& job) {
+void PipelineCache::Impl::RunAsyncGraphics(AsyncGraphicsJob& job,
+                                           const std::shared_ptr<PendingKey>& key) {
     std::shared_ptr<GraphicsPipeline> pipeline;
     if (!stopping.load()) {
         try {
@@ -1421,7 +1444,7 @@ void PipelineCache::Impl::RunAsyncGraphics(AsyncGraphicsJob& job) {
         }
     }
     // The pipeline (or the failed mark) is visible before the key stops being pending.
-    ReleasePending(pending_graphics, job.key, job.pending);
+    ReleasePending(pending_graphics, job.key, key);
     AsyncDone();
 }
 
@@ -1431,7 +1454,9 @@ bool PipelineCache::Impl::CanPrefetch() {
         return false;
     }
     std::scoped_lock lock{async_mutex};
-    return async_outstanding < async_worker_count;
+    // Have a second wave ready when several first-use pipelines arrive in
+    // the same pass. Demand can claim a queued job without waiting in FIFO order.
+    return async_outstanding < 2 * async_worker_count;
 }
 
 bool PipelineCache::CanPrefetch() const {
@@ -1481,7 +1506,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
         *not_ready = false;
     }
     // Building the canonical vertex key can lower a new program. Stop before doing that
-    // work on the replay thread when all workers already have a job.
+    // work on the replay thread when the lookahead queue is full.
     const bool prefetch = prefetch_skip.has_value();
     if (prefetch && !CanPrefetch()) {
         return nullptr;
@@ -1631,14 +1656,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
         job->key = key;
         job->had_variants = had_variants;
         job->speculative = prefetch;
-        job->pending = claim;
-        AsyncQueued();
-        try {
-            async_workers->QueueWork([this, job] { RunAsyncGraphics(*job); });
-        } catch (...) {
-            AsyncDone();
-            throw;
-        }
+        QueueAsync(claim, [this, job](const auto& claimed) { RunAsyncGraphics(*job, claimed); });
         claim.reset();
         ++stat_async_queued;
         if (prefetch) {
@@ -1688,8 +1706,10 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::GetGraphics(const Graphic
     }
     if (pending) {
         const auto wait_start = std::chrono::steady_clock::now();
-        WaitPending(pending);
-        NoteWait(wait_start);
+        if (!PendingKey::RunQueued(pending)) {
+            WaitPending(pending);
+            NoteWait(wait_start);
+        }
         if (auto hit = search()) {
             NoteGraphicsUsed(*hit);
             return hit;
@@ -1763,7 +1783,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
     const TranslationState translation_state = MakeTranslationState(
         request.state, request.targets, vertex_input_mode, must_emulate_scaled_formats);
     TranslateInput input;
-    input.speculative = speculative;
+    input.purpose = speculative ? TranslateInput::Purpose::Prefetch
+                                : TranslateInput::Purpose::Demand;
     input.translation = &translation_state;
     input.oracle = request.oracle != nullptr ? request.oracle : &DEFAULT_ORACLE;
     for (u32 stage = 0; stage < GRAPHICS_STAGE_COUNT; ++stage) {
@@ -1851,6 +1872,7 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
     if (reused) {
         ++stat_gpl_reused;
     }
+    ObserveProgram(request);
     if (pipeline->fast_linked) {
         if (options.gpl_optimize_after_presents > 0) {
             DeferOptimize(pipeline, gpl_set, request.state, request.targets);
@@ -1882,7 +1904,8 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::CompileGraphics(
     return pipeline;
 }
 
-void PipelineCache::Impl::RunAsyncCompute(AsyncComputeJob& job) {
+void PipelineCache::Impl::RunAsyncCompute(AsyncComputeJob& job,
+                                           const std::shared_ptr<PendingKey>& key) {
     std::shared_ptr<ComputePipeline> pipeline;
     if (!stopping.load()) {
         try {
@@ -1902,7 +1925,7 @@ void PipelineCache::Impl::RunAsyncCompute(AsyncComputeJob& job) {
             failed_compute.insert(job.key);
         }
     }
-    ReleasePending(pending_compute, job.key, job.pending);
+    ReleasePending(pending_compute, job.key, key);
     AsyncDone();
 }
 
@@ -2021,14 +2044,7 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
         job->key = key;
         job->had_variants = had_variants;
         job->speculative = prefetch;
-        job->pending = claim;
-        AsyncQueued();
-        try {
-            async_workers->QueueWork([this, job] { RunAsyncCompute(*job); });
-        } catch (...) {
-            AsyncDone();
-            throw;
-        }
+        QueueAsync(claim, [this, job](const auto& claimed) { RunAsyncCompute(*job, claimed); });
         claim.reset();
         ++stat_async_queued;
         if (prefetch) {
@@ -2074,8 +2090,10 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::GetCompute(
     }
     if (pending) {
         const auto wait_start = std::chrono::steady_clock::now();
-        WaitPending(pending);
-        NoteWait(wait_start);
+        if (!PendingKey::RunQueued(pending)) {
+            WaitPending(pending);
+            NoteWait(wait_start);
+        }
         if (auto hit = search()) {
             return hit;
         }

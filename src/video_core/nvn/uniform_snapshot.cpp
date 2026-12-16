@@ -416,7 +416,7 @@ UniformSnapshotShared& SharedUniformSnapshot() {
 
 UniformBindingCollector::UniformBindingCollector(UniformSnapshotScratch& scratch,
                                                  UniformSnapshotTotals& totals)
-    : ranges{scratch.ranges}, bindings{totals.bindings} {
+    : ranges{scratch.ranges}, bindings{totals.bindings}, recent{scratch.recent} {
     ranges.clear();
 }
 
@@ -424,8 +424,8 @@ void UniformBindingCollector::Add(const RecordHeader* header) {
     if (RecordPayloadSize(header) < sizeof(BindBuffersPayload)) {
         return;
     }
-    // Adjacent draws often bind the same ranges. Indices plus one survive vector
-    // growth and a collision only costs an extra range in the sort.
+    // Keep the table between submissions. A stale or colliding index is
+    // harmless: only an exact match in the newly collected prefix is reused.
     const auto* payload = RecordPayload<BindBuffersPayload>(header);
     const u32 available = static_cast<u32>(
         (RecordPayloadSize(header) - sizeof(BindBuffersPayload)) / sizeof(BufferRange));
@@ -440,16 +440,16 @@ void UniformBindingCollector::Add(const RecordHeader* header) {
         }
         const u64 end = begin + size;
         const u64 block = begin >> 8; // uniform buffer alignment
-        auto& slot = recent[(block ^ (block >> 9) ^ (block >> 18)) & (recent.size() - 1)];
-        if (slot != 0) {
-            Range& previous = ranges[slot - 1];
+        auto& slot = recent[(block ^ (block >> 12) ^ (block >> 24)) & (recent.size() - 1)];
+        if (slot < ranges.size()) {
+            Range& previous = ranges[slot];
             if (previous.begin == begin && previous.end == end) {
                 ++previous.bindings;
                 continue;
             }
         }
+        slot = static_cast<u32>(ranges.size());
         ranges.push_back({begin, end});
-        slot = ranges.size();
     }
 }
 

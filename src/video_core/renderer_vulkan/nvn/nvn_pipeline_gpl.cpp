@@ -39,6 +39,7 @@
 #include "common/game_presets.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
+#include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_impl.h"
 
 namespace Vulkan::Nvn {
@@ -253,6 +254,87 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
 
 void PipelineCache::Impl::OnPresent() {
     present_counter.fetch_add(1, std::memory_order_relaxed);
+    QueueProgramWarmup();
+}
+
+void PipelineCache::Impl::ObserveProgram(const GraphicsRequest& request) {
+    if (GplEnabled() && options.prefetch_graphics) {
+        std::scoped_lock lock{gpl_mutex};
+        program_warmup.Observe(request);
+    }
+}
+
+void PipelineCache::Impl::QueueProgramWarmup() {
+    // At most one speculative job on the existing background worker. Do not
+    // compete with the preload or add to a burst of live compilations.
+    if (!optimize_workers || !options.prefetch_graphics || !loader_done.load() ||
+        live_recipe_compiles.load() || stopping.load()) {
+        return;
+    }
+    {
+        std::scoped_lock lock{gpl_mutex};
+        if (warming_program || !program_warmup.Ready()) {
+            return;
+        }
+        warming_program = true;
+        ++gpl_outstanding;
+    }
+    const auto done = [this] {
+        {
+            std::scoped_lock lock{gpl_mutex};
+            warming_program = false;
+            --gpl_outstanding;
+        }
+        gpl_cv.notify_all();
+    };
+    try {
+        optimize_workers->QueueWork([this, done] {
+            SCOPE_EXIT { done(); };
+            if (stopping.load() || live_recipe_compiles.load() ||
+                ShaderLog::Enabled() || !Debug::Get().dump_spirv.empty()) {
+                return;
+            }
+            try {
+                std::optional<ProgramWarmup::Work> work;
+                {
+                    std::scoped_lock lock{gpl_mutex};
+                    work = program_warmup.Next();
+                }
+                if (work) {
+                    WarmProgram(*work);
+                }
+            } catch (const std::exception& e) {
+                LOG_DEBUG(Render_Vulkan, "[nvn] skipped program warmup: {}", e.what());
+            }
+        });
+    } catch (...) {
+        done();
+        throw;
+    }
+}
+
+void PipelineCache::Impl::WarmProgram(const ProgramWarmup::Work& work) {
+    const auto& [state, targets] = work.recipe;
+    const auto translation =
+        MakeTranslationState(state, targets, vertex_input_mode, must_emulate_scaled_formats);
+    TranslateInput input;
+    input.purpose = TranslateInput::Purpose::ProgramHint;
+    input.oracle = &DEFAULT_ORACLE;
+    input.translation = &translation;
+    input.programs[STAGE_VERTEX] = &work.vertex;
+    input.programs[STAGE_FRAGMENT] = &work.fragment;
+
+    // No guest memory access. A real draw can reuse a stage only after it checks
+    // the runtime state and all texture queries. Never publish a shader set,
+    // executable, discovery record or failure for a guess.
+    auto set = std::make_shared<ShaderSet>();
+    if (!Translate(input, set->translated) || stopping.load()) {
+        return;
+    }
+    std::array<const StageArtifact*, GRAPHICS_STAGE_COUNT> stages{};
+    stages[STAGE_VERTEX] = &set->translated.stages[STAGE_VERTEX];
+    stages[STAGE_FRAGMENT] = &set->translated.stages[STAGE_FRAGMENT];
+    AssembleGraphics(state, targets, stages, set, Assembly::WarmParts);
 }
 
 void PipelineCache::Impl::DeferOptimize(std::shared_ptr<GraphicsPipeline> pipeline,
@@ -309,6 +391,10 @@ void PipelineCache::Impl::PrepareProgram(const std::array<StageProgram, STAGE_CO
                                          std::shared_ptr<const void> owner) {
     if (!prepare_workers || !owner || stopping.load(std::memory_order_relaxed)) {
         return;
+    }
+    if (GplEnabled() && options.prefetch_graphics) {
+        std::scoped_lock lock{gpl_mutex};
+        program_warmup.Enqueue(stages, owner);
     }
     // Large startup bursts can contain thousands of programs, including variants
     // of the same stages. Keep only a short queue and leave excess work to demand.

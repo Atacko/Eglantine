@@ -3953,6 +3953,77 @@ TEST_CASE("NVN storage trim keeps overlap sources across interleaved submissions
     }
 }
 
+TEST_CASE("NVN storage trim spreads a cold burst across presents and rechecks new users",
+          "[nvn][nvn-views]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    using Impl = Nvn::Context::Impl;
+    Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr, {.background_backing = false});
+    constexpr u64 bytes = 4 * 4 * 4;
+    constexpr u64 count = 600;
+    for (u64 i = 0; i < count; ++i) {
+        auto storage = std::make_shared<Nvn::Storage>();
+        storage->host.format = VK_FORMAT_R8G8B8A8_UNORM;
+        storage->extent = {4, 4, 1};
+        storage->usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+        storage->pool_offset = i * bytes;
+        storage->pool_serial = i >= 140 && i < 145 ? 2 : 1;
+        storage->vram_bytes = bytes;
+        Impl::StorageKey key{};
+        key.pool_serial = storage->pool_serial;
+        key.offset = storage->pool_offset;
+        key.size = bytes;
+        impl.CacheStorage(key, storage);
+        REQUIRE(impl.EnsureImage(*storage));
+        storage->origin = Nvn::StorageOrigin::Cpu;
+        storage->last_used_seq = i + 1;
+        storage->touched_seq = i + 1;
+    }
+    impl.completed_seq.store(count);
+    impl.stats.presents.store(count);
+    impl.storage_cache_budget = 460 * bytes;
+    impl.trim_next_present = 0;
+    impl.TrimStorageCache();
+    const size_t first = count - impl.resident_count;
+    REQUIRE(first > 0);
+    REQUIRE(first <= 128);
+    REQUIRE(impl.storage_cache_bytes > impl.storage_cache_budget);
+
+    // A second allocation in the same frame cannot run a second full batch.
+    impl.trim_floor_bytes = 0;
+    impl.TrimStorageCache();
+    CHECK(impl.resident_count == count - first);
+
+    // Destroy a pool while some of its images are still queued.
+    REQUIRE_FALSE(impl.trim_candidates.empty());
+    const auto expired = impl.storage_cache.rbegin()->second->pool_serial;
+    REQUIRE(expired == 2);
+    std::weak_ptr<Nvn::Storage> deleted = impl.storage_cache.rbegin()->second;
+    impl.EvictPoolStorages(expired);
+    CHECK(deleted.expired());
+
+    // The next oldest image is in use again before the following pass.
+    auto reused = impl.storage_cache.begin()->second;
+    reused->last_used_present = count;
+    reused->last_used_seq = count + 1;
+    reused->touched_seq = count + 1;
+    for (u64 frame = count + 1; frame <= count + 12; ++frame) {
+        impl.stats.presents.store(frame);
+        const auto before = impl.resident_count;
+        impl.TrimStorageCache(true, frame);
+        CHECK(before - impl.resident_count <= 128);
+    }
+    CHECK(impl.storage_cache_bytes <= impl.storage_cache_budget / 10 * 9);
+    CHECK(impl.storage_cache_bytes == impl.resident_count * bytes);
+    CHECK(impl.storage_cache.size() == impl.resident_count);
+    CHECK(reused->image);
+    CHECK(reused->cached);
+    CHECK_FALSE(impl.trim_budget_pending);
+    CHECK(impl.trim_candidates.empty());
+}
+
 TEST_CASE("NVN storage trim applies age and budget eviction to the same snapshot",
           "[nvn][nvn-views]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -3999,6 +4070,71 @@ TEST_CASE("NVN storage trim applies age and budget eviction to the same snapshot
     CHECK(impl.storage_cache.rbegin()->first.offset == 3 * bytes);
 }
 
+TEST_CASE("NVN sparse tile verification preserves GPU writes until guest bytes change",
+          "[nvn][sparse][mkw]") {
+    Nvn::Pool source{};
+    source.serial = 4;
+    source.cpu_write_gen = 5;
+    source.page_write_gen.resize(32);
+    const Nvn::SparseGuestSnapshot tile{
+        .pool_serial = 4, .tracked_offset = 64_KiB, .generation = 5};
+    CHECK_FALSE(tile.TrackedWrite(source));
+    // A CPU store to the neighbouring tile before verification is harmless.
+    source.page_write_gen[15] = ++source.cpu_write_gen;
+    CHECK_FALSE(tile.TrackedWrite(source));
+    // The same store one page later must not be mistaken for the initial baseline.
+    source.page_write_gen[16] = source.cpu_write_gen;
+    CHECK(tile.TrackedWrite(source));
+}
+
+TEST_CASE("NVN sparse overwrite detects CPU writes before alias verification", "[nvn][sparse]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 address = 0x1000'0000;
+    FakeMemory memory;
+    u8* const bytes = memory.Add(address, 128_KiB);
+    TrackedMemory tracked{memory};
+    Nvn::Context::Impl impl(*vulkan->device, vulkan->submit_mutex, nullptr,
+                            {.background_backing = false});
+    impl.guest.store(&tracked);
+    impl.tex_hash_tracked = true;
+    impl.mirror_hash_tracked = true;
+    Nvn::Pool source{};
+    source.address = address;
+    source.size = 128_KiB;
+    source.serial = 4;
+    source.flags = POOL_CPU_CACHED;
+    Nvn::SparseGuestSnapshot tile;
+    const auto capture = [&] {
+        std::array<Nvn::SparseTileSource, 3> tiles{{{&source, 0}, {&source, 64_KiB},
+                                                    {&source, 128_KiB}}};
+        Nvn::TrackSparseTiles(impl, tiles);
+        CHECK_FALSE(tiles.back().physical);
+        CHECK(tiles.front().generation == tiles[1].generation);
+        tile.CaptureOverwrite(impl, tiles[1]);
+    };
+    capture();
+    CHECK(tracked.arm_calls == 1);
+    REQUIRE_FALSE(tile.has_hash);
+    REQUIRE(tile.generation != 0);
+    tracked.CpuWrite(address + 64_KiB, 0x12345678);
+    REQUIRE(impl.TakePoolCpuWrites(source));
+    CHECK(tile.TrackedWrite(source));
+
+    impl.tex_hash_tracked = false;
+    capture();
+    REQUIRE(tile.has_hash);
+    tracked.CpuWrite(address + 64_KiB, 0x87654321);
+    CHECK(tile.hash != Common::CityHash64(reinterpret_cast<const char*>(bytes + 64_KiB), 64_KiB));
+
+    source.flags = POOL_CPU_NO_ACCESS;
+    capture();
+    CHECK_FALSE(tile.has_hash);
+    CHECK(tile.generation == 0);
+}
+
 TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget key hits",
           "[nvn][sparse]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -4017,9 +4153,16 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     CHECK(pool.IsShared(page));
     CHECK_FALSE(pool.HasRoom());
 
-    CHECK(pool.AcquireShared(key_a, ~0u, 2, reused, false) == page);
+    // A second atlas view shares the comparison point even after the first view
+    // writes new texels on the GPU and releases its page.
+    pool.GuestSnapshot(page) = {.hash = 77, .pool_serial = 3, .generation = 9, .has_hash = true};
+    const u32 alias = pool.AcquireShared(key_a, ~0u, 2, reused, false);
+    REQUIRE(alias == page);
     CHECK(reused);
     pool.Free(page);
+    CHECK(pool.GuestSnapshot(alias).hash == 77);
+    CHECK(pool.GuestSnapshot(alias).pool_serial == 3);
+    CHECK(pool.GuestSnapshot(alias).generation == 9);
 
     CHECK(pool.AcquireShared(key_b, ~0u, 2, reused, false) == Nvn::SparsePagePool::NoPage);
     CHECK_FALSE(reused);
@@ -4029,8 +4172,10 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     CHECK_FALSE(reused);
     pool.Free(page);
 
+    pool.GuestSnapshot(alias) = {.hash = 88, .pool_serial = 3, .generation = 10, .has_hash = true};
     pool.ClearSharedStale(page);
     CHECK(pool.AcquireShared(key_a, ~0u, 3, reused, false) == page);
+    CHECK(pool.GuestSnapshot(page).hash == 88);
     CHECK(reused);
     pool.Free(page);
 
@@ -4041,6 +4186,9 @@ TEST_CASE("SparsePagePool tracks stale shared pages, IsShared, and full-budget k
     const u32 priv = pool.Allocate(~0u);
     REQUIRE(priv != Nvn::SparsePagePool::NoPage);
     CHECK_FALSE(pool.IsShared(priv));
+    REQUIRE(priv == page);
+    CHECK_FALSE(pool.GuestSnapshot(priv).has_hash);
+    CHECK(pool.GuestSnapshot(priv).generation == 0);
     pool.Free(priv);
 }
 

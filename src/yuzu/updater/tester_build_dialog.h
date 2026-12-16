@@ -41,7 +41,7 @@ public:
 private:
     void OnFinished(int result, const QString& message);
     void OnConsent(const QStringList& items, const QString& text, const QString& command,
-                   const QString& accept_label);
+                   const QString& accept_label, const QString& decline_label);
     void FlushLog();
     // "Building <branch>" and the like, from the stage and the result once finished.
     void UpdateTitle();
@@ -72,6 +72,7 @@ private:
     QPlainTextEdit* m_consent_command;
     QPushButton* m_copy;
     QPushButton* m_accept;
+    QPushButton* m_decline;
 
     QCheckBox* m_auto_launch;
     QPushButton* m_copy_log;

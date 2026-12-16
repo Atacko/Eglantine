@@ -299,7 +299,8 @@ private:
                   bool allow_recommended_settings_prompt = true);
     void BootGameFromList(const QString& filename, StartGameType with_config);
     void ShutdownGame();
-    void TerminateEmulationThread();
+    void AbandonEmulationThread();
+    void FinishAbandonedShutdown();
 
     void SetDiscordEnabled(bool state);
     void LoadAmiibo(const QString& filename);
@@ -454,7 +455,9 @@ private slots:
     void SyncIconSizeActions();
     void ToggleShowGameName();
 
-    void LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode);
+    bool LaunchFirmwareApplet(u64 program_id, std::optional<Service::NFP::CabinetMode> mode,
+                              bool report_errors = true);
+    void StartInHomeMenu();
     void OnCreateHomeMenuDesktopShortcut();
     void OnCreateHomeMenuApplicationMenuShortcut();
     void OnCaptureScreenshot();
@@ -557,6 +560,7 @@ private:
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     QTimer emu_terminate_timer;
+    bool emu_thread_abandoned = false;
     OverlayDialog* shutdown_dialog{};
     PerformanceOverlay* perf_overlay = nullptr;
     ShaderStatusOverlay* shader_status_overlay = nullptr;

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -44,6 +45,31 @@ struct SparseAliasKeyHash {
     size_t operator()(const SparseAliasKey& key) const noexcept {
         return static_cast<size_t>(key.source * 0x9E3779B97F4A7C15ULL ^ key.shape);
     }
+};
+
+/// One tile residing in a contiguous span of a CPU-visible physical pool.
+struct SparseTileSource {
+    Pool* physical{};
+    u64 offset{};
+    u32 generation{};
+};
+
+/// Arm adjacent CPU-visible tiles in one operation before reading or overwriting them.
+void TrackSparseTiles(Context::Impl& impl, std::span<SparseTileSource> sources);
+
+/// Guest bytes last seen behind a resident tile. The GPU can write newer texels without
+/// changing these bytes, so all views of the same backing need the same comparison point.
+struct SparseGuestSnapshot {
+    u64 hash{};
+    u64 pool_serial{};
+    u64 tracked_offset{};
+    u32 generation{};
+    bool has_hash{};
+
+    // A GPU overwrite skips the usual guest upload. Arm CPU tracking before the
+    // overwrite, so even a write before another view's first use is observed.
+    void CaptureOverwrite(Context::Impl& impl, const SparseTileSource& source);
+    [[nodiscard]] bool TrackedWrite(const Pool& pool) const;
 };
 
 /// 64 KiB pages of device memory for sparse images, taken from the allocator in blocks.
@@ -73,6 +99,11 @@ public:
     [[nodiscard]] bool HoldsKey(u32 page, const SparseAliasKey& key) const;
     void MarkSharedStale(u32 page);
     void ClearSharedStale(u32 page);
+    /// Replay thread only. Allocation resets the snapshot. The thread that releases
+    /// references never touches it. Do not hold a reference across another allocation.
+    [[nodiscard]] SparseGuestSnapshot& GuestSnapshot(u32 page) {
+        return snapshots_[page];
+    }
     /// Drops one reference; the page is free when the last one goes.
     void Free(u32 page);
     /// Bytes saved by sharing: references beyond the first of each shared page.
@@ -116,6 +147,7 @@ private:
     mutable std::mutex mutex_;
     std::vector<Block> blocks_;
     std::vector<u32> free_;
+    std::vector<SparseGuestSnapshot> snapshots_;
     std::vector<u32> refs_;  ///< per page: references (0 free)
     std::vector<u64> epoch_; ///< per shared page: the replay step that allocated it
     std::vector<u8> stale_;  ///< per shared page: owning tile has un-uploaded guest changes
@@ -201,26 +233,16 @@ public:
     [[nodiscard]] bool Prepare(Context::Impl& impl, const Storage& s, Uploads& uploads,
                                std::shared_ptr<const Storage> retain = {});
 
-    void SetTileHash(u32 id, u64 hash) {
-        tile_hash_[id] = hash;
-    }
-    [[nodiscard]] u32 TileVerifiedGen(u32 id) const {
-        return id < tile_verified_gen_.size() ? tile_verified_gen_[id] : 0;
-    }
-    [[nodiscard]] u64 TileVerifiedPool(u32 id) const {
-        return id < tile_verified_pool_.size() ? tile_verified_pool_[id] : 0;
-    }
-    void SetTileVerifiedGen(u32 id, u64 pool_serial, u32 gen) {
-        if (id < tile_verified_gen_.size()) {
-            tile_verified_pool_[id] = pool_serial;
-            tile_verified_gen_[id] = gen;
-        }
+    void CaptureOverwrites(Context::Impl& impl, const Storage& s, std::span<const u32> tiles);
+
+    /// Only bound tiles are verified. Even a clipped tile has a first host block. The
+    /// other blocks of a decoded tile describe the same 64 KiB of guest memory.
+    [[nodiscard]] SparseGuestSnapshot& GuestSnapshot(u32 id) {
+        const size_t first = static_cast<size_t>(id) * host_per_x_ * host_per_y_;
+        return pool_->GuestSnapshot(tile_pages_[first]);
     }
     /// The next mapped, bound, clean tile to compare with its bytes (round robin), or ~0u.
     [[nodiscard]] u32 NextVerifyTile();
-    [[nodiscard]] u64 TileHash(u32 id) const {
-        return tile_hash_[id];
-    }
     /// A verified tile whose bytes changed.
     void MarkTileDirty(u32 id);
 
@@ -255,8 +277,8 @@ private:
                   std::vector<VkSparseImageMemoryBind>& image_binds,
                   std::vector<VkSparseMemoryBind>& opaque_binds, bool* reused = nullptr,
                   bool allow_alloc = true);
-    /// The guest address of tile `id`'s 64 KiB, when one physical run maps all of it.
-    bool TileSource(Context::Impl& impl, const Storage& s, u32 id, u64& source) const;
+    /// The guest address of a tile that maps to a single contiguous physical range.
+    Pool* TileSource(Context::Impl& impl, const Storage& s, u32 id, u64& source) const;
     /// The alias key of host block `slot` of valid extent (`width`, `height`) whose bytes are at
     /// `source`.
     [[nodiscard]] SparseAliasKey KeyOf(u64 source, u32 slot, u32 width, u32 height) const {
@@ -287,9 +309,6 @@ private:
     // State.
     std::vector<u8> tile_flags_;
     std::vector<u8> tail_flags_;
-    std::vector<u64> tile_hash_;
-    std::vector<u64> tile_verified_pool_;
-    std::vector<u32> tile_verified_gen_;
     std::vector<u32> tile_pages_;              ///< host_per_x_ * host_per_y_ per tile
     std::vector<std::vector<u32>> tail_pages_; ///< per layer: host tail tiles, then opaque pages
     std::vector<u32> pending_tiles_;

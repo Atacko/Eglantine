@@ -12,6 +12,8 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>
+
 #include <boost/algorithm/string/split.hpp>
 #include "common/driver_shader_cache.h"
 #include "common/fs/path_util.h"
@@ -272,7 +274,9 @@ static inline void ApplyWindowsTitleBarDarkMode(HWND hwnd, bool enabled) {
 static inline void ApplyDarkToTopLevel(QWidget* w, bool on) {
     if (!w || !w->isWindow())
         return;
-    ApplyWindowsTitleBarDarkMode(reinterpret_cast<HWND>(w->winId()), on);
+    // winId() would make a parentless widget native for good, and once it is reparented into a
+    // dialog its native ancestors leave stale pixels on screen. Windows reach this again on Show.
+    ApplyWindowsTitleBarDarkMode(reinterpret_cast<HWND>(w->internalWinId()), on);
 }
 
 namespace {
@@ -382,6 +386,9 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 constexpr int default_mouse_hide_timeout = 2500;
 constexpr int default_input_update_timeout = 1;
 constexpr int EmuThreadStopTimeoutMs = 10'000;
+// A cooperative stop can still miss a worker stuck in host code. After this long the frontend
+// saves its state and exits instead of touching the QThread again.
+constexpr int EmuThreadAbandonWaitMs = 5'000;
 
 constexpr size_t CopyBufferSize = 1_MiB;
 
@@ -574,6 +581,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     // to prevent the UI from blowing up.
     UpdateUITheme();
 
+    Core::LaunchParams lp{};
     if (QStringList args = QApplication::arguments(); args.size() >= 2) {
         QList<QByteArray> qba{};
         for (auto const& e : args)
@@ -582,35 +590,51 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         for (auto& e : qba)
             args_cstr.push_back(e.data());
 
-        auto const lp =
-            Core::ParseLaunchParams(*QtCommon::system, args_cstr.size(), args_cstr.data(), nullptr);
+        lp = Core::ParseLaunchParams(*QtCommon::system, args_cstr.size(), args_cstr.data(), nullptr);
+    }
 
-        // Before booting, so the server records the boot.
-        MaybeStartMcpServer(lp.mcp_enable, lp.mcp_port, lp.mcp_allow_writes);
+    // Before booting, so the server records the boot.
+    MaybeStartMcpServer(lp.mcp_enable, lp.mcp_port, lp.mcp_allow_writes);
 
-        // Override fullscreen setting if gamepath or argument is provided
-        if (!lp.filepath.empty() || lp.fullscreen) {
-            ui->action_Fullscreen->setChecked(lp.fullscreen);
-        }
+    // Override fullscreen setting if gamepath or argument is provided
+    if (!lp.filepath.empty() || lp.fullscreen) {
+        ui->action_Fullscreen->setChecked(lp.fullscreen);
+    }
 
-        if (!lp.filepath.empty()) {
-            // Frontend launches must be able to use saved settings without an interactive prompt.
-            BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters(),
-                     StartGameType::Normal, false);
-        } else if (lp.launch_setup) {
-            LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Starter), std::nullopt);
-        } else if (lp.launch_qlaunch) {
-            LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
-        } else if (lp.launch_hlaunch) {
-            std::filesystem::path const sd_dir =
-                Common::FS::GetEdenPathString(Common::FS::EdenPath::SDMCDir);
-            auto const hbl_path = (sd_dir / "atmosphere" / "hbl.nsp").string();
-            BootGame(
-                QString::fromStdString(hbl_path),
-                LibraryAppletParameters(0x010000000000100Dull, Service::AM::AppletId::QLaunch));
-        }
-    } else {
-        MaybeStartMcpServer(false, std::nullopt, false);
+    if (!lp.filepath.empty()) {
+        // Frontend launches must be able to use saved settings without an interactive prompt.
+        BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters(),
+                 StartGameType::Normal, false);
+    } else if (lp.launch_setup) {
+        LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Starter), std::nullopt);
+    } else if (lp.launch_qlaunch) {
+        LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
+    } else if (lp.launch_hlaunch) {
+        std::filesystem::path const sd_dir =
+            Common::FS::GetEdenPathString(Common::FS::EdenPath::SDMCDir);
+        auto const hbl_path = (sd_dir / "atmosphere" / "hbl.nsp").string();
+        BootGame(
+            QString::fromStdString(hbl_path),
+            LibraryAppletParameters(0x010000000000100Dull, Service::AM::AppletId::QLaunch));
+    } else if (UISettings::values.start_in_home_menu.GetValue()) {
+        StartInHomeMenu();
+    }
+}
+
+void MainWindow::StartInHomeMenu() {
+    if (!ContentManager::AreKeysPresent()) {
+        LOG_INFO(Frontend, "Start in Home Menu skipped: decryption keys are not installed");
+        return;
+    }
+    if (FirmwareManager::VerifyFirmware(*QtCommon::system) != FirmwareManager::FirmwareGood) {
+        LOG_INFO(Frontend, "Start in Home Menu skipped: firmware is missing or unreadable");
+        return;
+    }
+    const bool was_fullscreen = ui->action_Fullscreen->isChecked();
+    ui->action_Fullscreen->setChecked(true);
+    if (!LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt, false)) {
+        ui->action_Fullscreen->setChecked(was_fullscreen);
+        LOG_INFO(Frontend, "Start in Home Menu skipped: Home Menu applet unavailable");
     }
 }
 
@@ -2794,7 +2818,10 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     game_list->setDisabled(true);
 
     // Create and start the emulation thread
+    emu_thread_abandoned = false;
     QtCommon::emu_thread = std::make_unique<EmuThread>();
+    connect(QtCommon::emu_thread.get(), &QThread::finished, this, &MainWindow::OnEmulationStopped,
+            Qt::QueuedConnection);
     emit EmulationStarting();
     QtCommon::emu_thread->start();
 
@@ -2927,8 +2954,6 @@ bool MainWindow::OnShutdownBegin() {
 
     if (QtCommon::system->IsShuttingDown()) {
         status_bar_update_timer.stop();
-        connect(QtCommon::emu_thread.get(), &QThread::finished, this,
-                &MainWindow::OnEmulationStopped, Qt::UniqueConnection);
         return false;
     }
 
@@ -2951,10 +2976,8 @@ bool MainWindow::OnShutdownBegin() {
     discord_rpc->Pause();
 
     RequestGameExit();
-    QtCommon::emu_thread->disconnect();
     QtCommon::emu_thread->SetRunning(true);
 
-    connect(QtCommon::emu_thread.get(), &QThread::finished, this, &MainWindow::OnEmulationStopped);
     emit EmulationStopping();
 
     int shutdown_time = 1000;
@@ -2996,23 +3019,82 @@ void MainWindow::OnEmulationStopTimeExpired() {
 }
 
 void MainWindow::OnEmulationStopTimeout() {
-    TerminateEmulationThread();
-    OnEmulationStopped();
+    // The worker survived the graceful stop and QThread::terminate() cannot be used: it can kill
+    // the thread while it holds Qt's thread mutex, which then deadlocks the next QThread call on
+    // the GUI thread (#1005). Ask the core and GPU to leave their loops instead, then wait on the
+    // worker's own event rather than on QThread.
+    if (!QtCommon::emu_thread || !emulation_running || emu_thread_abandoned) {
+        return;
+    }
+
+    LOG_WARNING(Frontend,
+                "Emulation thread still running {} ms after the stop request; requesting a "
+                "cooperative stop",
+                EmuThreadStopTimeoutMs);
+    QtCommon::system->RequestStop();
+    QtCommon::emu_thread->ForceStop();
+
+    if (QtCommon::emu_thread->WaitForStop(std::chrono::milliseconds(EmuThreadAbandonWaitMs))) {
+        OnEmulationStopped();
+        return;
+    }
+
+    AbandonEmulationThread();
 }
 
-void MainWindow::TerminateEmulationThread() {
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
-        LOG_ERROR(Frontend, "Emulation thread failed to stop, terminating it");
-        QtCommon::emu_thread->terminate();
-        QtCommon::emu_thread->wait();
+void MainWindow::AbandonEmulationThread() {
+    if (emu_thread_abandoned) {
+        return;
     }
+
+    // From here on, do not call any QThread method on this object: terminate() may already have
+    // left its internal mutex poisoned in older builds, and the worker still owns the core.
+    emu_thread_abandoned = true;
+    LOG_CRITICAL(Frontend, "Emulation thread still running {} ms after a cooperative stop; "
+                           "abandoning it",
+                 EmuThreadAbandonWaitMs);
+    FinishAbandonedShutdown();
+}
+
+void MainWindow::FinishAbandonedShutdown() {
+    // The worker owns the guest, GPU and system state that the normal teardown releases, so run
+    // only the frontend save here and let the OS reap the worker with the process.
+    shutdown_timer.stop();
+    emu_terminate_timer.stop();
+    status_bar_update_timer.stop();
+    emulation_running = false;
+
+    UpdateUISettings();
+    game_list->SaveInterfaceLayout();
+    UISettings::SaveWindowState();
+    hotkey_registry.SaveHotkeys();
+    if (config) {
+        config->SaveAllValues();
+    }
+
+    // _Exit skips destructors, so the abandoned QThread is never destroyed or queried.
+    if (QtCommon::emu_thread) {
+        QtCommon::emu_thread.release();
+    }
+
+    LOG_CRITICAL(Frontend,
+                 "Emulation thread abandoned; saved settings and exiting without emulation "
+                 "teardown");
+    Common::Log::Stop();
+    std::_Exit(EXIT_SUCCESS);
 }
 
 void MainWindow::OnEmulationStopped() {
     if (!emulation_running) {
         return;
     }
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
+    if (emu_thread_abandoned) {
+        FinishAbandonedShutdown();
+        return;
+    }
+    // run() sets this once ShutdownMainProcess has returned. Querying QThread::isRunning() is
+    // what blocked the GUI thread when the worker was abandoned, so use the worker's own flag.
+    if (!QtCommon::emu_thread || !QtCommon::emu_thread->HasStopped()) {
         return;
     }
     HideFullscreen();
@@ -3115,18 +3197,27 @@ void MainWindow::ShutdownGame() {
     // TODO(crueter): make this common as well (frontend_common?)
     play_time_manager->Stop();
     OnShutdownBegin();
-    OnEmulationStopTimeExpired();
-    emu_terminate_timer.stop();
-    if (QtCommon::emu_thread && QtCommon::emu_thread->isRunning()) {
-        QEventLoop loop;
-        QTimer timeout;
-        timeout.setSingleShot(true);
-        connect(QtCommon::emu_thread.get(), &QThread::finished, &loop, &QEventLoop::quit);
-        connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-        timeout.start(EmuThreadStopTimeoutMs);
-        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    if (!QtCommon::emu_thread || emu_thread_abandoned) {
+        return;
     }
-    TerminateEmulationThread();
+    emu_terminate_timer.stop();
+    QtCommon::emu_thread->ForceStop();
+
+    // Wait on the worker's event, not on QThread. A stopper stuck in host code would otherwise
+    // turn this into an unbounded wait (#1005).
+    if (!QtCommon::emu_thread->WaitForStop(std::chrono::milliseconds(EmuThreadStopTimeoutMs))) {
+        LOG_WARNING(Frontend,
+                    "Emulation thread still running {} ms after the stop request; requesting a "
+                    "cooperative stop",
+                    EmuThreadStopTimeoutMs);
+        QtCommon::system->RequestStop();
+        QtCommon::emu_thread->ForceStop();
+        if (!QtCommon::emu_thread->WaitForStop(
+                std::chrono::milliseconds(EmuThreadAbandonWaitMs))) {
+            AbandonEmulationThread();
+            return;
+        }
+    }
     OnEmulationStopped();
 }
 
@@ -5012,7 +5103,15 @@ void MainWindow::OnToggleFilterBar() {
 }
 
 void MainWindow::OnToggleStatusBar() {
-    statusBar()->setVisible(fullscreen_window != this && ui->action_Show_Status_Bar->isChecked());
+    if (fullscreen_window == this) {
+        // Single-window fullscreen starts with the bar hidden whatever the windowed setting says.
+        // Show or hide it here without changing that setting, which HideFullscreen restores.
+        const QSignalBlocker blocker{ui->action_Show_Status_Bar};
+        ui->action_Show_Status_Bar->setChecked(!ui->action_Show_Status_Bar->isChecked());
+        statusBar()->setVisible(!statusBar()->isVisible());
+        return;
+    }
+    statusBar()->setVisible(ui->action_Show_Status_Bar->isChecked());
 }
 
 void MainWindow::OnTogglePerfOverlay() {
@@ -5564,19 +5663,25 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
     }));
 }
 
-void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
-                                      std::optional<Service::NFP::CabinetMode> cabinet_mode) {
+bool MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
+                                      std::optional<Service::NFP::CabinetMode> cabinet_mode,
+                                      bool report_errors) {
     auto const program_id = Service::AM::AppletProgramId(raw_program_id);
     auto result = FirmwareManager::VerifyFirmware(*QtCommon::system.get());
     using namespace QtCommon::StringLookup;
     switch (result) {
     case FirmwareManager::ErrorFirmwareMissing:
-        QMessageBox::warning(this, tr("No firmware available"),
-                             Lookup(FwCheckErrorFirmwareMissing));
-        return;
+        if (report_errors) {
+            QMessageBox::warning(this, tr("No firmware available"),
+                                 Lookup(FwCheckErrorFirmwareMissing));
+        }
+        return false;
     case FirmwareManager::ErrorFirmwareCorrupted:
-        QMessageBox::warning(this, tr("Firmware Corrupted"), Lookup(FwCheckErrorFirmwareCorrupted));
-        return;
+        if (report_errors) {
+            QMessageBox::warning(this, tr("Firmware Corrupted"),
+                                 Lookup(FwCheckErrorFirmwareCorrupted));
+        }
+        return false;
     default:
         break;
     }
@@ -5640,14 +5745,20 @@ void MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
             auto const filename = QString::fromStdString((applet_nca->GetFullPath()));
             UISettings::values.roms_path = QFileInfo(filename).path().toStdString();
             BootGame(filename, LibraryAppletParameters(u64(program_id), applet_id));
+            return true;
         } else {
-            QMessageBox::warning(this, tr("Unknown applet"),
-                                 tr("Applet doesn't map to a known value."));
+            if (report_errors) {
+                QMessageBox::warning(this, tr("Unknown applet"),
+                                     tr("Applet doesn't map to a known value."));
+            }
         }
     } else {
-        QMessageBox::warning(this, tr("Record not found"),
-                             tr("Applet not found. Please reinstall firmware."));
+        if (report_errors) {
+            QMessageBox::warning(this, tr("Record not found"),
+                                 tr("Applet not found. Please reinstall firmware."));
+        }
     }
+    return false;
 }
 
 void MainWindow::OnCreateHomeMenuDesktopShortcut() {
@@ -6168,14 +6279,16 @@ void MainWindow::OnCheckGraphicsBackend() {
     QMessageBox msgbox(this);
     msgbox.setWindowTitle(tr("Wayland Detected!"));
     msgbox.setText(
-        tr("Wayland is known to have significant performance issues and mysterious bugs.\n"
-           "It's recommended to use X11 instead.\n\n"
-           "Would you like to force it for future launches?"));
-    msgbox.setIcon(QMessageBox::Warning);
+        tr("Wayland is the default backend. If it causes performance problems or graphical "
+           "bugs, you can force X11 (through XWayland) instead.\n\n"
+           "Force X11 for future launches?"));
+    msgbox.setIcon(QMessageBox::Information);
 
-    QPushButton* okButton = msgbox.addButton(tr("Use X11"), QMessageBox::AcceptRole);
-    msgbox.addButton(tr("Continue with Wayland"), QMessageBox::RejectRole);
-    msgbox.setDefaultButton(okButton);
+    QPushButton* waylandButton =
+        msgbox.addButton(tr("Continue with Wayland"), QMessageBox::AcceptRole);
+    QPushButton* x11Button = msgbox.addButton(tr("Use X11"), QMessageBox::ActionRole);
+    msgbox.setDefaultButton(waylandButton);
+    msgbox.setEscapeButton(waylandButton);
 
     QCheckBox* cb = new QCheckBox(tr("Don't show again"), &msgbox);
     cb->setChecked(currently_hidden);
@@ -6188,7 +6301,7 @@ void MainWindow::OnCheckGraphicsBackend() {
         UISettings::values.gui_hide_backend_warning.SetValue(hide);
     }
 
-    if (msgbox.clickedButton() == okButton) {
+    if (msgbox.clickedButton() == x11Button) {
         UISettings::values.gui_force_x11.SetValue(true);
         GraphicsBackend::SetForceX11(true);
         QMessageBox::information(this, tr("Restart Required"),
@@ -6371,7 +6484,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     if (QtCommon::emu_thread && emulation_running) {
         event->ignore();
-        if (!QtCommon::emu_thread->isRunning()) {
+        if (emu_thread_abandoned) {
+            return;
+        }
+        if (QtCommon::emu_thread->HasStopped()) {
             OnEmulationStopped();
             return;
         }

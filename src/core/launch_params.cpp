@@ -6,6 +6,9 @@
 
 #include <regex>
 #include <cctype>
+#include <cstring>
+#include <string_view>
+#include <utility>
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -24,6 +27,22 @@
 
 namespace Core {
 
+const char* LaunchShortcutLongOption(const char* arg) noexcept {
+    // Exact legacy tokens only: getopt would read "-qlaunch" as the short option cluster
+    // -q -l -a -u nch and never set the flag (#1002).
+    static constexpr std::pair<std::string_view, const char*> legacy_shortcuts[] = {
+        {"-hlaunch", "--hlaunch"},
+        {"-qlaunch", "--qlaunch"},
+        {"-setup", "--setup"},
+    };
+    for (const auto& [legacy, option] : legacy_shortcuts) {
+        if (legacy == arg) {
+            return option;
+        }
+    }
+    return nullptr;
+}
+
 /// Parses a whole decimal TCP port (1-65535); nullopt for anything else.
 static std::optional<u16> ParsePort(const char* text) {
     char* end = nullptr;
@@ -37,6 +56,9 @@ static std::optional<u16> ParsePort(const char* text) {
 /// Parses the command line options into a LaunchParams.
 LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept {
     LaunchParams p{};
+
+    // Parse from a clean getopt state so the function can be called more than once (tests).
+    optind = 1;
 
     int option_index = 0;
     static struct option long_options[] = {
@@ -69,9 +91,24 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
         {"clear-nup-icon", no_argument, 0, 0x105},
         {"clear-nup-version", no_argument, 0, 0x106},
         {"clear-nup-publisher", no_argument, 0, 0x107},
+        {"hlaunch", no_argument, 0, 0x108},
+        {"qlaunch", no_argument, 0, 0x109},
+        {"setup", no_argument, 0, 0x10a},
         {0, 0, 0, 0},
         // clang-format on
     };
+
+    // Qt shortcuts used to write the tokens "-qlaunch", "-hlaunch" and "-setup", which getopt
+    // splits into short options instead of parsing the token. Rewrite them to the long form
+    // before getopt sees them; arguments after "--" stay untouched.
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--") == 0) {
+            break;
+        }
+        if (const char* option = LaunchShortcutLongOption(argv[i])) {
+            argv[i] = const_cast<char*>(option);
+        }
+    }
 
     while (optind < argc) {
         // -d takes an optional port (-d1234); -i takes the input profile. Both read optarg but
@@ -154,6 +191,15 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
             case 0x107:
                 p.edit_nup_publisher = std::string{};
                 break;
+            case 0x108:
+                p.launch_hlaunch = true;
+                break;
+            case 0x109:
+                p.launch_qlaunch = true;
+                break;
+            case 0x10a:
+                p.launch_setup = true;
+                break;
             case 'i': {
                 p.input_profile = std::string(optarg);
                 break;
@@ -220,7 +266,8 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 break;
             }
         } else {
-            // only kept due to shortcuts made by Qt frontend which use "-qlaunch"
+            // Non-option arguments, including anything after "--", where the legacy shortcut
+            // tokens were not rewritten.
             if (strcmp(argv[optind], "-hlaunch") == 0) {
                 p.launch_hlaunch = true;
             } else if (strcmp(argv[optind], "-qlaunch") == 0) {
@@ -241,6 +288,16 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
         }
     }
     p.argv0 = argv[0];
+
+    if (p.launch_hlaunch) {
+        LOG_INFO(Frontend, "Launch shortcut: homebrew menu (hbl.nsp)");
+    }
+    if (p.launch_qlaunch) {
+        LOG_INFO(Frontend, "Launch shortcut: Home Menu (QLaunch)");
+    }
+    if (p.launch_setup) {
+        LOG_INFO(Frontend, "Launch shortcut: initial setup");
+    }
     return p;
 }
 
@@ -292,6 +349,9 @@ void ApplyLaunchParams(LaunchParams const& lp) noexcept {
             "-u, --user            Select a specific user profile from 0 to 7\n"
             "-d, --debug           Run the GDB stub on a port from 1 to 65535\n"
             "-v, --version         Output version information and exit\n"
+            "--qlaunch             Qt frontend: open the Home Menu (QLaunch)\n"
+            "--hlaunch             Qt frontend: open the homebrew menu (hbl.nsp)\n"
+            "--setup               Qt frontend: open the initial setup applet\n"
             "--mcp                 Start the built-in MCP server (loopback only)\n"
             "--mcp-port <port>     MCP server port (default 6544), implies --mcp\n"
             "--mcp-allow-writes    Let MCP clients send input and write memory\n"

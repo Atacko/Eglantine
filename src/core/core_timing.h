@@ -90,6 +90,14 @@ public:
     /// Checks if core timing is running.
     bool IsRunning() const;
 
+    /// Requests that Advance() and the timing thread stop dispatching events.
+    void RequestStop();
+
+    /// Checks whether a cooperative stop was requested.
+    bool IsStopRequested() const {
+        return stop_requested.load(std::memory_order_acquire);
+    }
+
     /// Checks if the timer thread has started.
     bool HasStarted() const {
         return has_started;
@@ -168,6 +176,7 @@ public:
     std::atomic<bool> paused_set{};
     std::atomic<bool> wait_set{};
     std::atomic<bool> has_started{};
+    std::atomic<bool> stop_requested{};
     bool is_multicore{};
 };
 

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -301,6 +302,45 @@ TEST_CASE("ParseRecipe resolves the platform", "[tester]") {
     CHECK_FALSE(linux_recipe->linux_packages.contains(PackageManager::Dnf));
 }
 
+TEST_CASE("Tool artifacts follow the host platform", "[tester]") {
+    CHECK(std::string_view{PlatformName(Platform::Windows)} == "Windows");
+    CHECK(std::string_view{PlatformName(Platform::Linux)} == "Linux");
+    CHECK(std::string_view{PlatformName(Platform::MacOS)} == "macOS");
+    CHECK(std::string_view{ToolArtifactKey(Platform::Windows)} == "windows-x86_64");
+    CHECK(std::string_view{ToolArtifactKey(Platform::Linux)} == "linux-x86_64");
+    CHECK(std::string_view{ToolArtifactKey(Platform::MacOS)} == "macos-arm64");
+}
+
+TEST_CASE("ParseRecipe uses the macOS tool artifacts and configure flags", "[tester]") {
+    const std::string text =
+        R"({"version": 1,
+  "tools": {
+    "cmake": {"version": "4.4.5",
+      "linux-x86_64": {"url": "https://example.com/cmake-linux.tgz", "sha256": ")" +
+        Hash + R"(", "bin": "cmake-l/bin"},
+      "macos-arm64": {"url": "https://example.com/cmake-mac.tgz", "sha256": ")" + Hash +
+        R"(", "bin": "CMake.app/Contents/bin"}},
+    "ninja": {"version": "1.13.2",
+      "linux-x86_64": {"url": "https://example.com/ninja-linux.zip", "sha256": ")" + Hash +
+        R"(", "bin": ""},
+      "macos-arm64": {"url": "https://example.com/ninja-mac.zip", "sha256": ")" + Hash +
+        R"(", "bin": ""}}
+  },
+  "configure": {"common": ["-DCMAKE_BUILD_TYPE=Release"], "linux": ["-DLIN=1"],
+                "macos": ["-DMAC=1"]},
+  "targets": ["yuzu"]})";
+
+    const auto recipe = ParseRecipe(text, Platform::MacOS);
+    REQUIRE(recipe.has_value());
+    REQUIRE(recipe->tools.size() == 2);
+    CHECK(recipe->tools[0].name == "cmake");
+    CHECK(recipe->tools[0].url == "https://example.com/cmake-mac.tgz");
+    CHECK(recipe->tools[0].bin == "CMake.app/Contents/bin");
+    CHECK(recipe->tools[1].name == "ninja");
+    CHECK(recipe->tools[1].url == "https://example.com/ninja-mac.zip");
+    CHECK(recipe->configure == Strings{"-DCMAKE_BUILD_TYPE=Release", "-DMAC=1"});
+}
+
 TEST_CASE("ParseRecipe checks the version and ignores unknown keys", "[tester]") {
     CHECK_FALSE(ParseRecipe(RecipeJson("2"), Platform::Linux).has_value());
     CHECK_FALSE(ParseRecipe(RecipeJson("0"), Platform::Linux).has_value());
@@ -374,14 +414,25 @@ TEST_CASE("ParseRecipe accepts mixed-case hashes and lowercases them", "[tester]
     CHECK(recipe->tools[0].sha256 == Hash);
 }
 
-TEST_CASE("The embedded recipe parses for both platforms", "[tester]") {
+TEST_CASE("The embedded recipe parses for every platform", "[tester]") {
     CHECK_FALSE(EmbeddedRecipe().empty());
-    for (const auto platform : {Platform::Windows, Platform::Linux}) {
+    for (const auto platform : {Platform::Windows, Platform::Linux, Platform::MacOS}) {
         const auto recipe = ParseRecipe(EmbeddedRecipe(), platform);
         REQUIRE(recipe.has_value());
         CHECK_FALSE(recipe->tools.empty());
         CHECK_FALSE(recipe->targets.empty());
     }
+    const auto macos = ParseRecipe(EmbeddedRecipe(), Platform::MacOS);
+    REQUIRE(macos.has_value());
+    const auto has_tool = [&](const char* name, const char* url_part) {
+        return std::ranges::any_of(macos->tools, [&](const ToolDownload& tool) {
+            return tool.name == name && tool.url.find(url_part) != std::string::npos;
+        });
+    };
+    const bool has_mac_cmake = has_tool("cmake", "cmake-4.4.5-macos-universal");
+    const bool has_mac_ninja = has_tool("ninja", "ninja-mac.zip");
+    CHECK(has_mac_cmake);
+    CHECK(has_mac_ninja);
 }
 
 TEST_CASE("LoadRecipe prefers the checkout and falls back to the embedded recipe", "[tester]") {
@@ -688,6 +739,17 @@ TEST_CASE("BuildSteps configure and build", "[tester]") {
 
     request.recipe.targets.clear();
     CHECK(BuildSteps(request)[1].args == Strings{"--build", PathToUtf8(layout.build)});
+
+    request.c_compiler = fs::path{"C:/VS/VC/Tools/Llvm/x64/bin/clang-cl.exe"};
+    const auto with_compiler = BuildSteps(request)[0].args;
+    const auto compiler = PathToUtf8(request.c_compiler);
+    CHECK(std::ranges::count(with_compiler, "-DCMAKE_C_COMPILER=" + compiler) == 1);
+    CHECK(std::ranges::count(with_compiler, "-DCMAKE_CXX_COMPILER=" + compiler) == 1);
+}
+
+TEST_CASE("VsClangClPath", "[tester]") {
+    CHECK(VsClangClPath(fs::path{"C:/VS"}) ==
+          fs::path{"C:/VS"} / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe");
 }
 
 TEST_CASE("ParseNinjaProgress", "[tester]") {
@@ -1180,6 +1242,55 @@ TEST_CASE("UsableSystemQt and the configure flags it adds", "[tester]") {
     CHECK(ConfiguredWithBundledQt(layout) == true);
     Write(layout.build / "CMakeCache.txt", "YUZU_USE_BUNDLED_QT:BOOL=OFF\n");
     CHECK(ConfiguredWithBundledQt(layout) == false);
+}
+
+TEST_CASE("ConfiguredCxxCompiler and CompilerChanged", "[tester]") {
+    TempDir dir;
+    const auto layout = MakeLayout(dir.path);
+    CHECK(ConfiguredCxxCompiler(layout).empty());
+    Write(layout.build / "CMakeCache.txt",
+          "CMAKE_CXX_COMPILER_AR:FILEPATH=C:/VS/lib.exe\n"
+          "CMAKE_CXX_COMPILER:FILEPATH=C:/Program Files/VS/VC/Tools/Llvm/x64/bin/clang-cl.exe\r\n"
+          "CMAKE_C_COMPILER:FILEPATH=C:/x/cl.exe\n");
+    const auto configured = ConfiguredCxxCompiler(layout);
+    CHECK(configured == fs::path{"C:/Program Files/VS/VC/Tools/Llvm/x64/bin/clang-cl.exe"});
+
+    // Same compiler: separators and case do not matter.
+    CHECK_FALSE(CompilerChanged(configured,
+                                fs::path{"c:\\program files\\VS\\VC\\Tools\\Llvm\\x64\\bin\\CLANG-CL.exe"}));
+    // Switching to cl.exe, or to another clang-cl, needs a fresh configure.
+    CHECK(CompilerChanged(configured, fs::path{"C:/Program Files/VS/VC/Tools/MSVC/14.52/bin/"
+                                               "Hostx64/x64/cl.exe"}));
+    CHECK(CompilerChanged(configured, fs::path{"C:/Program Files/LLVM/bin/clang-cl.exe"}));
+    // Nothing configured yet, or no compiler chosen: nothing to redo.
+    CHECK_FALSE(CompilerChanged({}, configured));
+    CHECK_FALSE(CompilerChanged(configured, {}));
+}
+
+TEST_CASE("SourceBuildsWithClangCl", "[tester]") {
+    TempDir dir;
+    const auto layout = MakeLayout(dir.path);
+    CHECK_FALSE(SourceBuildsWithClangCl(layout));
+    const auto workflow = layout.src / ".github" / "workflows" / "build-windows.yml";
+    Write(workflow, "jobs:\n  msvc:\n    run: cmake -S . -B build\n");
+    CHECK_FALSE(SourceBuildsWithClangCl(layout));
+    Write(workflow, "$clang = Join-Path $env:VCINSTALLDIR 'Tools\\Llvm\\x64\\bin\\clang-cl.exe'\n");
+    CHECK(SourceBuildsWithClangCl(layout));
+}
+
+TEST_CASE("VsAddComponentStep", "[tester]") {
+    const auto step = VsAddComponentStep(fs::path{"C:/Program Files/VS"}, VsClangComponent);
+    CHECK(step.elevated);
+    CHECK_FALSE(step.capture);
+    CHECK(step.program.filename() == "setup.exe");
+    CHECK(step.program.parent_path() == VsWherePath().parent_path());
+    // A modify that adds the one component and removes nothing.
+    CHECK(step.args == std::vector<std::string>{"modify", "--installPath", "C:/Program Files/VS",
+                                                "--add", std::string{VsClangComponent},
+                                                "--passive", "--norestart"});
+    CHECK(std::ranges::none_of(step.args, [](const std::string& arg) {
+        return arg == "--remove" || arg == "--removeOos";
+    }));
 }
 
 TEST_CASE("Root setting and moving the experimental builds folder", "[tester]") {

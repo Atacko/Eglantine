@@ -6,6 +6,12 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+- Closing the window no longer hangs when the emulation thread misses a stop: the frontend asks
+  the CPU timing and GPU loops to stop cooperatively, waits on the worker's own event instead of
+  `QThread::terminate()`, and exits after a bounded wait if the worker is stuck (#1005)
+- The Home Menu shortcut now opens: `-qlaunch` was parsed as `-q -l -a -u nch`, and the long forms (`--qlaunch`, `--hlaunch`, `--setup`) are now accepted.
+- New **Start in Home Menu** general setting that boots the firmware Home Menu fullscreen on startup, falling back to the game list when firmware or keys are missing.
+
 ## [1.0.1] - 2026-12-11
 
 ### Downloads and updates

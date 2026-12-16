@@ -327,6 +327,27 @@ TEST_CASE("nvn uniform snapshot: duplicate bindings keep distinct lengths and li
     CHECK(totals.gpu_written == 3);
 }
 
+TEST_CASE("nvn uniform snapshot: stale binding slots cannot cross submissions", "[nvn]") {
+    constexpr u64 base = TrackingMemory::BASE;
+    UniformSnapshotScratch scratch;
+    UniformSnapshotTotals totals;
+    const auto collect = [&](std::initializer_list<BufferRange> bindings) {
+        const auto list = BindList(bindings);
+        UniformBindingCollector collector{scratch, totals};
+        collector.Add(reinterpret_cast<const RecordHeader*>(list.front().data()));
+    };
+    collect({{base + 0x2000, 256}, {base + 0x3000, 256}, {base, 256}});
+    REQUIRE(scratch.ranges.size() == 3);
+    // One hint now points past the end, another at a different binding.
+    collect({{base + 0x1000, 256}, {base, 256}, {base + 0x2000, 256}, {base, 256}});
+    REQUIRE(scratch.ranges.size() == 3);
+    CHECK(scratch.ranges[0].begin == base + 0x1000);
+    CHECK(scratch.ranges[1].begin == base);
+    CHECK(scratch.ranges[1].bindings == 2);
+    CHECK(scratch.ranges[2].begin == base + 0x2000);
+    CHECK(totals.bindings == 7);
+}
+
 TEST_CASE("nvn uniform snapshot: reuse a written prefix across shorter bindings and recycled copies",
           "[nvn]") {
     constexpr u64 B = TrackingMemory::BASE;

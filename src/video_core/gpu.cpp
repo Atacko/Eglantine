@@ -720,6 +720,10 @@ void GPU::Start() {
     impl->Start();
 }
 
+void GPU::RequestStop() {
+    impl->gpu_thread.RequestStop();
+}
+
 void GPU::NotifyShutdown() {
     impl->NotifyShutdown();
 }

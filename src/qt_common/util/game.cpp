@@ -543,7 +543,7 @@ void CreateHomeMenuShortcut(ShortcutTarget target) {
     const auto game_path = qlaunch_applet_nca->GetFullPath();
 
     // TODO(crueter): Make this use the Eden icon
-    CreateShortcut(game_path, QLaunchId, "Switch Home Menu", target, "-qlaunch", false);
+    CreateShortcut(game_path, QLaunchId, "Switch Home Menu", target, "--qlaunch", false);
 }
 
 bool SaveIconToFile(const std::filesystem::path& icon_path, const QImage& image) {

@@ -504,7 +504,9 @@ bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo inpu
                 const bool whole_blocks = ((bw | bh) & 3U) == 0;
                 const u32 columns = whole_blocks ? part.columns : (chunk.width + 3) / 4;
                 const u32 rows = whole_blocks ? part.rows : (chunk.height + 3) / 4;
-                cmd.Dispatch((columns + 63) / 64, rows, part.layers * slices);
+                // Match the 8x8 group of the NVN variant. Narrow levels share
+                // lanes across rows instead of launching a wave per short row.
+                cmd.Dispatch((columns + 7) / 8, (rows + 7) / 8, part.layers * slices);
             }
             const u32 copy_count = (std::max)(slices, mips.levels);
             for (u32 j = 0; j < copy_count; ++j) {

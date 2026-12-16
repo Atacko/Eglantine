@@ -24,7 +24,7 @@ cmake --build build --parallel
 
 For the optional [ScarletNX CPU backend](./user/Performance#scarletnx-cpu-backend), add `-DENABLE_SCARLETNX=ON` to the configure command for a native build. Windows and Linux daily packages enable it by default. An explicit `-DENABLE_SCARLETNX=OFF` overrides this default.
 
-The experimental targets are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, Windows (MSVC) and FreeBSD on x86-64, and macOS on ARM64. Put Clang, Clang++ and GNU `patch` (or `gpatch`) on PATH. For MSVC builds, use Ninja in a Visual Studio developer shell with LLVM's `clang.exe` and `clang++.exe` available. Eglantine still uses MSVC. Clang builds the pinned C recompiler for the MSVC ABI. Run `build/bin/tests "[scarletnx],[cpu-backend]"` in a test build.
+The experimental targets are Linux and Windows (MinGW UCRT) on x86-64 and ARM64, Windows (MSVC) and FreeBSD on x86-64, and macOS on ARM64. Put Clang, Clang++ and GNU `patch` (or `gpatch`) on PATH. For MSVC builds, use Ninja in a Visual Studio developer shell with LLVM's `clang.exe` and `clang++.exe` available. The Windows release build compiles with clang-cl (Visual Studio's LLVM component) against the MSVC ABI. Clang also builds the pinned C recompiler for the MSVC ABI. Run `build/bin/tests "[scarletnx],[cpu-backend]"` in a test build.
 
 Read the [Dependencies](./Deps) guide for platform requirements. Android has a [separate build process](./build/Android).
 
@@ -155,7 +155,7 @@ The single-configuration build types are `Debug`, `Release`, `RelWithDebInfo`, a
 <details>
 <summary>Click to Open</summary>
 
-1. Install the Visual Studio C++ tools and CMake.
+1. Install the Visual Studio C++ tools, CMake and the **C++ Clang tools for Windows** component. This is what CI uses: Visual Studio's STL only accepts the Clang version it ships with or newer (Visual Studio 18 needs Clang 22+), so an older standalone LLVM earlier on PATH fails with `STL1000`.
 2. Open an x64 Visual C++ development environment.
 3. Configure the project with the Ninja generator and specify `clang-cl` as both the C and C++ compiler (see the Windows command-line tab).
 4. Open the cloned directory as a CMake project in Visual Studio and build.

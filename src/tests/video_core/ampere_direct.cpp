@@ -798,6 +798,97 @@ TEST_CASE("Direct Ampere translates BMSK in clamp mode", "[ampere_direct][video_
     CHECK_FALSE(static_cast<bool>(AnalyzeProgram(other_mode)));
 }
 
+TEST_CASE("Direct Ampere translates SGXT with a register bit count", "[ampere_direct][video_core]") {
+    const std::array<Instruction, 4> code{{
+        // SGXT.U32 R16, R21, R16 (Tears of the Kingdom's cave vertex programs)
+        {{0x1510721aU, 0x10U, 0U, Sched}},
+        // SGXT R17, R21, R16
+        {{0x1511721aU, 0x10U, 0x200U, Sched}},
+        // STG.E.64 [R6+0x8], R16
+        {{0x06007386U, (8U << 8) | 16U, 0x0010ab00U, Sched}},
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    // The bit count is clamped to 32.
+    CHECK(CountOpcode(program, Shader::IR::Opcode::UMin32) == 2);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::BitFieldUExtract) == 1);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::BitFieldSExtract) == 1);
+
+    const std::array<Instruction, 2> wrap_mode{{{{0x1510721aU, 0x10U, 0x800U, Sched}}, EXIT}};
+    CHECK_FALSE(static_cast<bool>(AnalyzeProgram(wrap_mode)));
+}
+
+TEST_CASE("Direct Ampere reads unpacked TEX operands after the coordinates",
+          "[ampere_direct][video_core]") {
+    const auto mov = [](u32 rd, f32 value) -> Instruction {
+        return {{0x00007802U | (rd << 16), std::bit_cast<u32>(value), 0x00000f00U, Sched}};
+    };
+    // TEX.LL.DC ARRAY_2D R31, (R28 layer, R29, R30), (R32 LOD, R33 reference)
+    // Tears of the Kingdom's sun shadow sample. R31 must not be read.
+    const std::array<Instruction, 9> code{{
+        {{0x001c7802U, 1U, 0x00000f00U, Sched}},
+        mov(29U, 0.125f),
+        mov(30U, 0.25f),
+        mov(31U, 8.0f),
+        mov(32U, 2.0f),
+        mov(33U, 0.75f),
+        {{0x1c1f7b60U, 0xa0801220U, 0x059e41ffU, Sched}},
+        {{0x06007386U, (8U << 8) | 31U, 0x0010a900U, Sched}}, // STG.E [R6+0x8], R31
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    u32 samples = 0;
+    for (const Shader::IR::Block* const block : program.blocks) {
+        for (const Shader::IR::Inst& inst : block->Instructions()) {
+            const auto opcode = inst.GetOpcode();
+            if (opcode != Shader::IR::Opcode::ImageSampleDrefExplicitLod &&
+                opcode != Shader::IR::Opcode::BoundImageSampleDrefExplicitLod &&
+                opcode != Shader::IR::Opcode::BindlessImageSampleDrefExplicitLod) {
+                continue;
+            }
+            ++samples;
+            REQUIRE(inst.Arg(2).Resolve().IsImmediate());
+            REQUIRE(inst.Arg(3).Resolve().IsImmediate());
+            CHECK(inst.Arg(2).Resolve().F32() == 0.75f);
+            CHECK(inst.Arg(3).Resolve().F32() == 2.0f);
+        }
+    }
+    CHECK(samples == 1);
+}
+
+TEST_CASE("Direct Ampere translates double arithmetic", "[ampere_direct][video_core]") {
+    // Forms used by Tears of the Kingdom's flame vertex programs.
+    const std::array<Instruction, 8> code{{
+        {{0x002c7310U, 0x00000002U, 0x00201800U, Sched}}, // F2F.F64.F32 R44, R2
+        {{0x2c2c7a28U, 0x00400000U, 0x00000000U, Sched}}, // DMUL R44, R44, c[0x1][0x0]
+        {{0x2a267a2bU, 0x00400200U, 0x0000002cU, Sched}}, // DFMA R38, R42, c[0x1][0x8], R44
+        {{0x2a2e762bU, 0x00400200U, 0x0000002eU, Sched}}, // DFMA R46, R42, R46, c[0x1][0x8]
+        {{0x262e7229U, 0x00000000U, 0x0000002eU, Sched}}, // DADD R46, R38, R46
+        {{0x00177310U, 0x0000002eU, 0x00301000U, Sched}}, // F2F.F32.F64 R23, R46
+        {{0x06007386U, (8U << 8) | 23U, 0x0010a900U, Sched}}, // STG.E [R6+0x8], R23
+        EXIT,
+    }};
+    IrPools pools;
+    const auto program = TranslateDirect(pools, code);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::FPMul64) == 1);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::FPFma64) == 2);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::FPAdd64) == 1);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::ConvertF64F32) == 1);
+    CHECK(CountOpcode(program, Shader::IR::Opcode::ConvertF32F64) == 1);
+
+    const auto rejects = [](Instruction insn) {
+        const std::array<Instruction, 2> other{insn, EXIT};
+        return !AnalyzeProgram(other);
+    };
+    CHECK(rejects({{0x002d7310U, 0x00000002U, 0x00201800U, Sched}})); // odd destination pair
+    CHECK(rejects({{0x00177310U, 0x0000001dU, 0x00301000U, Sched}})); // odd source pair
+    CHECK(rejects({{0x2d2c7a28U, 0x00400000U, 0x00000000U, Sched}})); // odd register pair
+    CHECK(rejects({{0x2c2c7a28U, 0x00400100U, 0x00000000U, Sched}})); // unaligned constant
+    CHECK(rejects({{0x2c2c7a28U, 0x00400000U, 0x00004000U, Sched}})); // other rounding
+}
+
 TEST_CASE("Direct Ampere translates Batch B1 FP16, conversions, IPA.SC, and FSWZADD",
           "[ampere_direct][video_core]") {
     const std::array<Instruction, 18> code{{

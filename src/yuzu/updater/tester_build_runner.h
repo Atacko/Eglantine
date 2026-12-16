@@ -71,9 +71,10 @@ signals:
     void LogLine(const QString& line);
     // `total` is 0 while there is nothing to measure.
     void Progress(int done, int total);
-    // `accept_label` is empty when there is nothing to accept and the build must stop.
+    // `accept_label` is empty when there is nothing to accept and the build must stop. A
+    // non-empty `decline_label` offers a way on without it: the answer is Respond(false).
     void ConsentNeeded(const QStringList& items, const QString& text, const QString& command,
-                       const QString& accept_label);
+                       const QString& accept_label, const QString& decline_label);
     void Finished(int result, const QString& message);
 
 private:
@@ -98,12 +99,21 @@ private:
     bool EnsureToolchain();
     bool Detect(Missing& missing);
     void DetectWindows();
+    // Windows: offers to add Visual Studio's Clang component when the installation lacks it.
+    // Declining, too little disk space or a failed install keep cl.exe. False when canceled.
+    bool OfferClangComponent();
+#ifdef _WIN32
+    // QProcess cannot start a program that needs administrator rights: this goes through
+    // ShellExecuteEx "runas", which shows the UAC prompt. Its output is not captured.
+    std::optional<int> RunElevatedWindows(const QString& program, const QStringList& args,
+                                          const std::filesystem::path& cwd);
+#endif
     bool DetectLinux(Missing& missing);
     bool Install(const Missing& missing, bool& manual);
     bool InstallWindows(const Missing& missing);
     bool InstallLinux(const Missing& missing, bool& manual);
     bool Consent(const QStringList& items, const QString& text, const QString& command,
-                 const QString& accept_label);
+                 const QString& accept_label, const QString& decline_label = {});
     bool Fetch(std::string& sha);
     // Linux: builds with the system Qt when it can, so the build follows the desktop theme.
     void ChooseQt();
@@ -168,6 +178,15 @@ private:
     QProcessEnvironment m_base_env;
     QProcessEnvironment m_vs_env;
     bool m_have_vs_env{};
+    // Visual Studio's clang-cl when its Clang component is installed; empty builds with cl.exe.
+    std::filesystem::path m_clang_cl;
+    // The Visual Studio installation in use and its cl.exe.
+    std::filesystem::path m_vs_install;
+    std::filesystem::path m_cl;
+    // The compiler of the current build: clang-cl when the source builds with it, else cl.exe.
+    std::filesystem::path m_compiler;
+    // The Clang component offer is made once per run.
+    bool m_clang_offered{};
     // A Visual Studio is installed, but older than the recipe's minimum.
     bool m_old_vs{};
     std::filesystem::path m_vulkan_sdk;

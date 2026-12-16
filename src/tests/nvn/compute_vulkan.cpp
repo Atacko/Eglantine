@@ -4175,7 +4175,8 @@ struct VertexMirrorRig {
     }
     u32 SubmitAndCount(std::vector<u64>& list,
                        std::initializer_list<u64> keep = {PROGRAM_UNIFORM_XY, PROGRAM_ATTRIBUTE,
-                                                          PROGRAM_UNIFORM, 1, 2}) {
+                                                          PROGRAM_UNIFORM, 1, 2},
+                       std::shared_ptr<VC::UniformSnapshot> snapshot = {}) {
         ++seq;
         const u64 report_offset = 0x2000 + 16 * seq;
         Push(list, VC::Op::ReportCounter,
@@ -4183,7 +4184,9 @@ struct VertexMirrorRig {
                                       .counter_type = SAMPLES_PASSED});
         PushEnd(list);
         std::vector<u64> ids(keep);
-        context.Submit(MakeSubmission(seq, std::move(list), std::move(ids)));
+        auto submission = MakeSubmission(seq, std::move(list), std::move(ids));
+        submission.uniform_snapshot = std::move(snapshot);
+        context.Submit(std::move(submission));
         REQUIRE(context.Wait(seq, 60s));
         return WordAt(report, report_offset);
     }
@@ -4750,6 +4753,44 @@ TEST_CASE("NVN vertex coverage: TRY_VTXCOV_BIGPOOL mirrors a pool over the stora
     rig.CpuSetVertex(4, F32_ONE_64TH);
     REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 3);
     REQUIRE(rig.context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("NVN draws advance through one snapshot and observe subsequent inline writes",
+          "[nvn][uniform-snapshot][draw]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig{*vulkan, false, false};
+    constexpr u64 begin = 0x5000;
+    const auto draw = [](auto& list) {
+        Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
+    };
+    // Both live values would put the point outside the viewport.
+    rig.SetVertex(begin / 4, F32_FIVE);
+    rig.SetVertex((begin + 256) / 4, F32_FIVE);
+    for (const bool update : {false, true}) {
+        auto snapshot = std::make_shared<VC::UniformSnapshot>();
+        snapshot->ranges.push_back({VERTEX_POOL_VA + begin, VERTEX_POOL_VA + begin + 512, 0});
+        snapshot->bytes.resize(512);
+        const u32 visible = F32_ONE_64TH;
+        std::memcpy(snapshot->bytes.data(), &visible, sizeof(visible));
+        std::memcpy(snapshot->bytes.data() + 256, &visible, sizeof(visible));
+        std::vector<u64> list;
+        VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM, begin, 256);
+        Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
+        draw(list);
+        VertexMirrorRig::BindUniform(list, begin + 256, 256);
+        draw(list);
+        if (update) {
+            VertexMirrorRig::PushInlineU32(list, VERTEX_POOL_VA + begin + 256, F32_FIVE);
+        }
+        draw(list);
+        CHECK(rig.SubmitAndCount(list, {PROGRAM_UNIFORM, 1, 2}, std::move(snapshot)) ==
+              (update ? 2 : 3));
+    }
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
 }
 
 TEST_CASE("NVN uniform mirror: the first copy is the pages the bindings use, not the pool",

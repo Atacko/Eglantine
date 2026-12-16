@@ -3177,7 +3177,11 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
             }
         }
     }
-    if (will_overwrite || (uploads.tiles.empty() && uploads.tails.empty())) {
+    if (will_overwrite) {
+        sparse.CaptureOverwrites(impl, s, uploads.tiles);
+        return;
+    }
+    if (uploads.tiles.empty() && uploads.tails.empty()) {
         return;
     }
     const auto pool_it = impl.pools.find(s.pool_serial);
@@ -3274,52 +3278,17 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         } else {
             staging = AllocStaging(total, compressed ? alignment : 64);
         }
-        struct TileSource {
-            Pool* physical{};
-            u64 offset{};
-            u32 generation{};
-        };
-        std::vector<TileSource> sources(tile_offsets.size());
+        std::vector<SparseTileSource> sources(tile_offsets.size());
         if (impl.tex_hash_tracked) {
             for (size_t i = 0; i < sources.size(); ++i) {
                 const u32 id = uploads.tiles[first_tile + i];
                 auto& source = sources[i];
                 if (!impl.ResolveVirtualRange(pool, s.pool_offset + layout.TileOffset(id),
-                                              SPARSE_TILE_BYTES, source.physical, source.offset) ||
-                    !source.physical || (source.physical->flags & PoolFlag::CpuNoAccess) != 0 ||
-                    source.offset > source.physical->size ||
-                    SPARSE_TILE_BYTES > source.physical->size - source.offset) {
-                    source.physical = nullptr;
+                                              SPARSE_TILE_BYTES, source.physical, source.offset)) {
+                    source = {};
                 }
             }
-            // Arm contiguous mapped pages together. Do not span holes, remaps, or pool
-            // boundaries. The hash and generation still describe exactly one guest tile.
-            for (size_t i = 0; i < sources.size();) {
-                const auto& first = sources[i];
-                Pool* const physical = first.physical;
-                if (!physical) {
-                    ++i;
-                    continue;
-                }
-                size_t end = i + 1;
-                while (end < sources.size() && sources[end].physical == physical &&
-                       sources[end].offset == sources[end - 1].offset + SPARSE_TILE_BYTES) {
-                    ++end;
-                }
-                const bool tracked = impl.TakePoolCpuWrites(*physical);
-                if (tracked) {
-                    const u64 last = sources[end - 1].offset + SPARSE_TILE_BYTES - 1;
-                    impl.ArmPoolMirrorPages(*physical, first.offset / Pool::MIRROR_PAGE,
-                                            last / Pool::MIRROR_PAGE);
-                }
-                for (; i < end; ++i) {
-                    if (tracked) {
-                        sources[i].generation = physical->cpu_write_gen;
-                    } else {
-                        sources[i].physical = nullptr;
-                    }
-                }
-            }
+            TrackSparseTiles(impl, sources);
         }
         std::vector<u64> hashes(tile_offsets.size());
         const auto log_begin = std::chrono::steady_clock::now();
@@ -3328,7 +3297,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
             // Hash cached host memory before copying to potentially write-combined staging.
             thread_local std::vector<u8> bytes;
             const auto& source = sources[i];
-            if (source.physical && source.physical->host) {
+            if (source.generation != 0 && source.physical->host) {
                 // Snapshot once before hashing so concurrent guest writes cannot change the copy.
                 const u8* const begin = source.physical->host + source.offset;
                 bytes.assign(begin, begin + SPARSE_TILE_BYTES);
@@ -3365,10 +3334,11 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 .imageOffset = {static_cast<s32>(rect.x), static_cast<s32>(rect.y), 0},
                 .imageExtent = {rect.width, rect.height, 1},
             });
-            sparse.SetTileHash(id, hashes[i]);
             const auto& source = sources[i];
-            sparse.SetTileVerifiedGen(id, source.physical ? source.physical->serial : 0,
-                                      source.generation);
+            sparse.GuestSnapshot(id) = {.hash = hashes[i],
+                                        .pool_serial = source.physical ? source.physical->serial : 0,
+                                        .generation = source.generation,
+                                        .has_hash = true};
         }
         for (size_t i = 0; i < tail_offsets.size(); ++i) {
             const u32 layer = uploads.tails[first_tail + i];

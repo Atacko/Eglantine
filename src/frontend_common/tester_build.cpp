@@ -443,12 +443,52 @@ bool IsTesterInstall(const fs::path& exe, const fs::path& root) {
 }
 
 Platform CurrentPlatform() {
-#ifdef _WIN32
+#if defined(_WIN32)
     return Platform::Windows;
+#elif defined(__APPLE__)
+    return Platform::MacOS;
 #else
     return Platform::Linux;
 #endif
 }
+
+const char* PlatformName(Platform platform) {
+    switch (platform) {
+    case Platform::Windows:
+        return "Windows";
+    case Platform::Linux:
+        return "Linux";
+    case Platform::MacOS:
+        return "macOS";
+    }
+    return "unknown";
+}
+
+const char* ToolArtifactKey(Platform platform) {
+    switch (platform) {
+    case Platform::Windows:
+        return "windows-x86_64";
+    case Platform::Linux:
+        return "linux-x86_64";
+    case Platform::MacOS:
+        return "macos-arm64";
+    }
+    return "linux-x86_64";
+}
+
+namespace {
+const char* ConfigureKey(Platform platform) {
+    switch (platform) {
+    case Platform::Windows:
+        return "windows";
+    case Platform::Linux:
+        return "linux";
+    case Platform::MacOS:
+        return "macos";
+    }
+    return "linux";
+}
+} // namespace
 
 namespace {
 
@@ -536,7 +576,7 @@ bool ParseTools(const json& tools, Platform platform, std::vector<ToolDownload>&
     if (!tools.is_object()) {
         return false;
     }
-    const char* key = platform == Platform::Windows ? "windows-x86_64" : "linux-x86_64";
+    const char* key = ToolArtifactKey(platform);
     for (const auto& [name, tool] : tools.items()) {
         if (!IsName(name, false) || !tool.is_object()) {
             return false;
@@ -662,8 +702,7 @@ std::optional<Recipe> ParseRecipe(std::string_view text, Platform platform) {
     if (const auto configure = root.find("configure"); configure != root.end()) {
         if (!configure->is_object() ||
             !ReadList(*configure, "common", IsConfigureFlag, recipe.configure) ||
-            !ReadList(*configure, platform == Platform::Windows ? "windows" : "linux",
-                      IsConfigureFlag, recipe.configure)) {
+            !ReadList(*configure, ConfigureKey(platform), IsConfigureFlag, recipe.configure)) {
             return std::nullopt;
         }
     }
@@ -764,6 +803,21 @@ Step VcVarsStep(const fs::path& vs_install) {
             {},
             false,
             true};
+}
+
+fs::path VsClangClPath(const fs::path& vs_install) {
+    return vs_install / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe";
+}
+
+Step VsAddComponentStep(const fs::path& vs_install, std::string_view component) {
+    return {"vs-add-component",
+            "Adding the Clang tools to Visual Studio",
+            VsWherePath().parent_path() / "setup.exe",
+            {"modify", "--installPath", PathToUtf8(vs_install), "--add", std::string{component},
+             "--passive", "--norestart"},
+            {},
+            true,
+            false};
 }
 
 std::vector<std::pair<std::string, std::string>> ParseEnvironment(std::string_view output) {
@@ -1052,6 +1106,43 @@ std::optional<bool> ConfiguredWithBundledQt(const Layout& layout) {
     return cache.find("YUZU_USE_BUNDLED_QT:BOOL=ON") != std::string::npos;
 }
 
+bool SourceBuildsWithClangCl(const Layout& layout) {
+    const auto workflow = ReadFile(layout.src / ".github" / "workflows" / "build-windows.yml");
+    return workflow.find("clang-cl.exe") != std::string::npos;
+}
+
+fs::path ConfiguredCxxCompiler(const Layout& layout) {
+    const auto cache = ReadFile(layout.build / "CMakeCache.txt");
+    std::istringstream stream{cache};
+    for (std::string line; std::getline(stream, line);) {
+        if (!line.starts_with("CMAKE_CXX_COMPILER:")) {
+            continue;
+        }
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) {
+            break;
+        }
+        return PathFromUtf8(Trim(std::string_view{line}.substr(equals + 1)));
+    }
+    return {};
+}
+
+bool CompilerChanged(const fs::path& configured, const fs::path& wanted) {
+    if (configured.empty() || wanted.empty()) {
+        return false;
+    }
+    // CMake stores forward slashes; Windows paths compare without regard to case.
+    const auto normal = [](const fs::path& path) {
+        auto text = PathToUtf8(path.lexically_normal());
+        std::ranges::replace(text, '\\', '/');
+        std::ranges::transform(text, text.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        return text;
+    };
+    return normal(configured) != normal(wanted);
+}
+
 std::optional<std::string> ParseRevParse(std::string_view output) {
     const auto sha = Trim(output);
     if (sha.size() != 40 || !std::ranges::all_of(sha, [](char c) {
@@ -1108,6 +1199,10 @@ std::vector<Step> BuildSteps(const BuildRequest& request) {
     if (!request.system_qt.empty()) {
         configure.push_back("-DYUZU_USE_BUNDLED_QT=OFF");
         configure.push_back("-DQt6_DIR=" + PathToUtf8(request.system_qt / "Qt6"));
+    }
+    if (!request.c_compiler.empty()) {
+        configure.push_back("-DCMAKE_C_COMPILER=" + PathToUtf8(request.c_compiler));
+        configure.push_back("-DCMAKE_CXX_COMPILER=" + PathToUtf8(request.c_compiler));
     }
     if (request.fresh) {
         configure.push_back("--fresh");

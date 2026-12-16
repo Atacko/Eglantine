@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <optional>
 
 #include <QThread>
@@ -67,6 +69,26 @@ public:
     }
 
     /**
+     * Whether run() has returned from ShutdownMainProcess.
+     *
+     * This is set by the emulation thread after it has finished tearing the core down, so the
+     * frontend can tell a stopped worker apart without querying QThread, whose state can be
+     * unusable if the worker never stopped.
+     */
+    bool HasStopped() const {
+        return m_core_stopped.load(std::memory_order_acquire);
+    }
+
+    /**
+     * Waits, for at most timeout, until run() has finished tearing the core down.
+     *
+     * @return True if the emulation thread finished within the bound, otherwise false
+     */
+    bool WaitForStop(std::chrono::nanoseconds timeout) {
+        return m_stopped_event.WaitFor(timeout);
+    }
+
+    /**
      * Requests that the disk shader cache be reloaded for a different title.
      */
     void RequestDiskShaderCacheReload(u64 program_id) {
@@ -82,6 +104,8 @@ private:
 
 private:
     std::stop_source m_stop_source;
+    std::atomic_bool m_core_stopped{};
+    Common::Event m_stopped_event;
     std::mutex m_should_run_mutex;
     std::condition_variable_any m_should_run_cv;
     Common::Event m_stopped;

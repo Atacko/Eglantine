@@ -1110,6 +1110,7 @@ add_library(core STATIC
     hle/service/nx2_native_image_directory.h
     hle/service/nx2_native_pool.h
     hle/service/nx2_frame_interval.h
+    hle/service/nx2_frame_interval_driver.h
     hle/service/nx2_oot_time.h
     hle/service/services.cpp
     hle/service/services.h
