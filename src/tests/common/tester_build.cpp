@@ -627,6 +627,77 @@ TEST_CASE("WingetSteps installs only what is missing, in recipe order", "[tester
     CHECK(WingetSteps(*recipe, {}).empty());
 }
 
+TEST_CASE("ParseRecipe reads when_missing and the Visual Studio installer", "[tester]") {
+    const std::string git_tool =
+        R"("git": {"version": "2.56.1.2", "when_missing": "git",
+             "windows-x86_64": {"url": "https://example.com/MinGit.zip", "sha256": ")" + Hash +
+        R"(", "bin": "cmd"}},)";
+    const auto with_git = Replace(RecipeJson(), R"("ninja": {)", git_tool + R"("ninja": {)");
+    const auto windows = ParseRecipe(with_git, Platform::Windows);
+    REQUIRE(windows.has_value());
+    const auto git = std::ranges::find(windows->tools, "git", &ToolDownload::name);
+    REQUIRE(git != windows->tools.end());
+    CHECK(git->when_missing == "git");
+    CHECK(git->bin == "cmd");
+    // The other tools are always downloaded.
+    CHECK(std::ranges::find(windows->tools, "cmake", &ToolDownload::name)->when_missing.empty());
+    // Only Windows has a MinGit artifact.
+    const auto linux_recipe = ParseRecipe(with_git, Platform::Linux);
+    REQUIRE(linux_recipe.has_value());
+    CHECK(std::ranges::find(linux_recipe->tools, "git", &ToolDownload::name) ==
+          linux_recipe->tools.end());
+    CHECK_FALSE(ParseRecipe(Replace(with_git, R"("when_missing": "git")", R"("when_missing": "g it")"),
+                            Platform::Windows)
+                    .has_value());
+
+    const auto with_installer = Replace(
+        RecipeJson(), R"("windows": {)",
+        R"("windows": {"vs_bootstrapper": "https://aka.ms/vs/18/stable/vs_buildtools.exe", )");
+    const auto parsed = ParseRecipe(with_installer, Platform::Windows);
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->vs_bootstrapper == "https://aka.ms/vs/18/stable/vs_buildtools.exe");
+    CHECK(ParseRecipe(RecipeJson(), Platform::Windows)->vs_bootstrapper.empty());
+    // Only Microsoft's links: a recipe from a pull request cannot point it elsewhere.
+    for (const auto* url : {"https://example.com/vs_buildtools.exe", "http://aka.ms/vs/18/x.exe",
+                            "https://aka.ms/other/x.exe", "https://aka.ms/vs/18/x.exe\" --evil"}) {
+        CHECK_FALSE(ParseRecipe(Replace(with_installer,
+                                        "https://aka.ms/vs/18/stable/vs_buildtools.exe", url),
+                                Platform::Windows)
+                        .has_value());
+    }
+}
+
+TEST_CASE("LoadRecipe keeps the embedded Visual Studio installer for untrusted sources", "[tester]") {
+    TempDir dir;
+    const auto embedded = ParseRecipe(EmbeddedRecipe(), Platform::Windows);
+    REQUIRE(embedded.has_value());
+    CHECK(embedded->vs_bootstrapper.starts_with("https://aka.ms/vs/"));
+    Write(dir.path / "tools" / "tester-build" / "recipe.json",
+          R"({"version": 1, "windows": {"vs_bootstrapper": "https://aka.ms/vs/99/x.exe"}})");
+    CHECK(LoadRecipe(dir.path, Platform::Windows, true).vs_bootstrapper ==
+          "https://aka.ms/vs/99/x.exe");
+    CHECK(LoadRecipe(dir.path, Platform::Windows, false).vs_bootstrapper ==
+          embedded->vs_bootstrapper);
+}
+
+TEST_CASE("VsBootstrapperStep", "[tester]") {
+    auto recipe = *ParseRecipe(RecipeJson(), Platform::Windows);
+    recipe.winget[0].override_args =
+        "--quiet --wait --norestart --add A --add B --includeRecommended";
+    const auto step = VsBootstrapperStep(recipe, fs::path{"C:/t/vs_buildtools.exe"});
+    CHECK(step.program == fs::path{"C:/t/vs_buildtools.exe"});
+    CHECK(step.elevated);
+    CHECK(step.args == Strings{"--passive", "--wait", "--norestart", "--add", "A", "--add", "B",
+                               "--includeRecommended"});
+
+    // --wait is added when the override lacks it, so the runner sees the real exit code.
+    recipe.winget[0].override_args = "--passive --add X";
+    CHECK(VsBootstrapperStep(recipe, "x.exe").args == Strings{"--passive", "--add", "X", "--wait"});
+
+    recipe.winget.erase(recipe.winget.begin());
+    CHECK(VsBootstrapperStep(recipe, "x.exe").program.empty());
+}
+
 TEST_CASE("MissingProvides", "[tester]") {
     Toolchain tools;
     CHECK(MissingProvides(tools) == Strings{"msvc", "git", "glslang"});

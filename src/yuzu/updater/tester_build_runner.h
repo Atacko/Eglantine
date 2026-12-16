@@ -111,6 +111,12 @@ private:
     bool DetectLinux(Missing& missing);
     bool Install(const Missing& missing, bool& manual);
     bool InstallWindows(const Missing& missing);
+    // Windows without winget: downloads Microsoft's Build Tools installer, checks its signature and
+    // runs it with the recipe's components.
+    bool InstallWithVsBootstrapper(const QStringList& items);
+    // Git on PATH or in its usual folder (this process's PATH misses a Git installed after it
+    // started); empty when Git is not installed.
+    std::filesystem::path FindInstalledGit() const;
     bool InstallLinux(const Missing& missing, bool& manual);
     bool Consent(const QStringList& items, const QString& text, const QString& command,
                  const QString& accept_label, const QString& decline_label = {});
@@ -191,6 +197,8 @@ private:
     bool m_old_vs{};
     std::filesystem::path m_vulkan_sdk;
     std::filesystem::path m_portable_glslang;
+    // Windows: MinGit from the recipe, when no Git is installed.
+    std::filesystem::path m_portable_git;
     std::filesystem::path m_installed_exe;
     int m_last_percent{-1};
 };
