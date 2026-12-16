@@ -912,6 +912,15 @@ public:
         static_cast<void>(id);
         return epoch;
     }
+    bool AnyWritten(u64 id, u64 va, u64 size) override {
+        static_cast<void>(id);
+        for (u64 page = va >> 12; page < (va + size + 0xFFF) >> 12; ++page) {
+            if (dirty_pages.contains(page)) {
+                return true;
+            }
+        }
+        return false;
+    }
     void CpuWriteBytes(u64 va, const void* src, size_t size) {
         REQUIRE(inner.Write(va, src, size));
         if (!tracked || size == 0) {
@@ -4340,6 +4349,88 @@ TEST_CASE("nvn memory: initial texture upload arms lazy tracked pages for later 
                                      tile_d, 0, true);
 
     REQUIRE(read_back(READ_POOL_VA + 16_KiB) == expected_texels);
+    CHECK(context.Stats().cpu_changes >= 1);
+    CHECK(context.Stats().ops_failed == 0);
+}
+
+TEST_CASE("nvn memory: a tracked CPU write wakes a backed-off texture at its next use",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u64 TEX_POOL_VA = 0x1000'0000;
+    constexpr u64 READ_POOL_VA = 0x2000'0000;
+    constexpr u32 SIZE = 64; // 64x64 RGBA8 = 16 KiB (4 tracked pages)
+
+    FakeMemory backing;
+    u8* tex_mem = backing.Add(TEX_POOL_VA, 64_KiB);
+    u8* read_mem = backing.Add(READ_POOL_VA, 64_KiB);
+    TrackedMemory tracked{backing};
+    Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
+                         {.allow_host_import = false,
+                          .background_backing = false,
+                          .flush_tracked = true,
+                          .mirror_hash_tracked = true});
+    context.SetGuestMemory(&tracked);
+    context.CreatePool(
+        {.serial = 1, .guest_address = TEX_POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreatePool(
+        {.serial = 2, .guest_address = READ_POOL_VA, .size = 64_KiB, .flags = POOL_CPU_CACHED});
+    context.CreateTexture(MakeTexture(10, 1, 0, NVN_FORMAT_RGBA8, SIZE, SIZE));
+
+    Nvn::Storage reference = MakeStorage(NVN_FORMAT_RGBA8, SIZE, SIZE, 1, PixelFormat::A8B8G8R8_UNORM,
+                                         VK_FORMAT_A8B8G8R8_UNORM_PACK32);
+    const std::vector<u8> initial_texels = Gradient(SIZE, SIZE, 1);
+    const std::vector<u8> initial_guest = SwizzleLevel0(reference, initial_texels, 4, SIZE, SIZE);
+    std::memcpy(tex_mem, initial_guest.data(), initial_guest.size());
+
+    u64 seq = 0;
+    const auto read_back = [&] {
+        std::memset(read_mem, 0xCD, SIZE * SIZE * 4);
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToBuffer, CopyToBuffer(READ_POOL_VA, 10, SIZE, SIZE));
+        Run(context, seq, std::move(list));
+        return std::vector<u8>(read_mem, read_mem + SIZE * SIZE * 4);
+    };
+
+    REQUIRE(read_back() == initial_texels);
+    // Let the unchecked storage back off without changing it again.
+    for (int i = 0; i < 16; ++i) {
+        context.Present({.seq = ++seq,
+                         .queue = 0,
+                         .texture_serial = 0,
+                         .window_slot = 0,
+                         .present_interval = 1});
+        REQUIRE(read_back() == initial_texels);
+    }
+
+    // A glyph-atlas style CPU write, with no flush notification: the page tracker saw it, and
+    // the next use must pick it up without waiting for the backed-off schedule.
+    const std::vector<u8> updated_texels = Gradient(SIZE, SIZE, 2);
+    const std::vector<u8> updated_guest = SwizzleLevel0(reference, updated_texels, 4, SIZE, SIZE);
+    constexpr u64 PAGE2_OFFSET = 2 * 4096;
+    constexpr u64 PATCH_SIZE = 256;
+    tracked.CpuWriteBytes(TEX_POOL_VA + PAGE2_OFFSET, updated_guest.data() + PAGE2_OFFSET,
+                          PATCH_SIZE);
+    std::vector<u8> expected_texels(SIZE * SIZE * 4);
+    std::vector<u8> patched_guest = initial_guest;
+    std::memcpy(patched_guest.data() + PAGE2_OFFSET, updated_guest.data() + PAGE2_OFFSET,
+                PATCH_SIZE);
+    u32 tile_h = 0;
+    u32 tile_d = 0;
+    Nvn::TextureLevelTiles(reference.desc, 0, tile_h, tile_d);
+    Tegra::Texture::UnswizzleTexture(expected_texels, patched_guest, 4, SIZE, SIZE, 1, tile_h,
+                                     tile_d, 0, true);
+
+    const std::vector<u8> got = read_back();
+    size_t diff = 0;
+    for (size_t i = 0; i < got.size(); ++i) {
+        diff += got[i] != expected_texels[i];
+    }
+    INFO("diff bytes " << diff << " cpu_changes " << context.Stats().cpu_changes << " uploads "
+                      << context.Stats().uploads << " cpu_checks " << context.Stats().cpu_checks);
+    REQUIRE(diff == 0);
     CHECK(context.Stats().cpu_changes >= 1);
     CHECK(context.Stats().ops_failed == 0);
 }

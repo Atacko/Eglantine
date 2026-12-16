@@ -483,6 +483,9 @@ struct Storage : std::enable_shared_from_this<Storage> {
     /// (Impl::tex_hash_tracked).
     u64 cpu_trusted_pool{0};
     u32 cpu_trusted_gen{0};
+    /// Pool::mirror_write_epoch at the last early probe that found none of this storage's pages
+    /// written: skips the AnyWritten lock on later checks while the epoch has not moved.
+    u64 cpu_probe_epoch{0};
     /// The pool's `cpu_write_gen` at the full hash behind `cpu_trusted_gen` (the page compares
     /// move only that one on). A later Pool::raw_write_gen: bytes no page write names may differ.
     u32 cpu_full_gen{0};

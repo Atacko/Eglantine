@@ -338,11 +338,6 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     }
     s.checked_seq = seq;
     const u64 tick = PollTick();
-    if (!s.force_check && tick < s.next_check_tick) {
-        return;
-    }
-    const bool forced = s.force_check;
-    s.force_check = false;
     const auto pool_it = pools.find(s.pool_serial);
     if (pool_it == pools.end() || s.pool_offset >= pool_it->second->size) {
         return;
@@ -356,6 +351,46 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     if (size == 0) {
         return;
     }
+    Pool* check_pool = &pool;
+    u64 check_offset = s.pool_offset;
+    bool single_physical = !pool.IsVirtual();
+    if (!single_physical) {
+        single_physical =
+            ResolveVirtualRange(pool, s.pool_offset, size, check_pool, check_offset) &&
+            check_pool != nullptr;
+    }
+    // The back-off is for idle storages. A page tracker write to this storage is already known
+    // (its epoch moved, or another check collected a later page generation) and must not wait
+    // for the schedule: a new glyph would otherwise show only after up to 120 presents.
+    if (!s.force_check && tick < s.next_check_tick) {
+        bool written = false;
+        if (tex_hash_tracked && !watching && single_physical &&
+            (check_pool->flags & PoolFlag::CpuNoAccess) == 0 &&
+            s.cpu_trusted_pool == check_pool->serial && s.cpu_trusted_gen != 0) {
+            if (s.cpu_trusted_gen < check_pool->cpu_write_gen) {
+                written = PoolWrittenSince(*check_pool, check_offset, size, s.cpu_trusted_gen);
+            }
+            if (!written && check_pool->mirror_track != 0 && check_pool->mirror_write_epoch) {
+                const u64 epoch =
+                    check_pool->mirror_write_epoch->load(std::memory_order_acquire);
+                if (epoch != check_pool->mirror_epoch_clean && epoch != s.cpu_probe_epoch) {
+                    VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
+                    if (memory == nullptr ||
+                        !memory->AnyWritten(check_pool->mirror_track,
+                                            check_pool->address + check_offset, size)) {
+                        s.cpu_probe_epoch = epoch;
+                    } else {
+                        written = true;
+                    }
+                }
+            }
+        }
+        if (!written) {
+            return;
+        }
+    }
+    const bool forced = s.force_check;
+    s.force_check = false;
     constexpr u64 SMALL_STORAGE = u64{16} << 20;
     const auto schedule_unchanged = [&](bool frequent) {
         ++s.unchanged_checks;
@@ -370,20 +405,13 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
     };
     // The page tracker saw none of the storage's pages written since a full hash matched: the
     // bytes are the same, no hash needed. Forced checks (a flush, a host write) still hash.
-    Pool* check_pool = &pool;
-    u64 check_offset = s.pool_offset;
-    bool single_physical = !pool.IsVirtual();
-    if (!single_physical) {
-        single_physical =
-            ResolveVirtualRange(pool, s.pool_offset, size, check_pool, check_offset) &&
-            check_pool != nullptr;
-    }
     const bool tracked = tex_hash_tracked && !watching && single_physical &&
                          (check_pool->flags & PoolFlag::CpuNoAccess) == 0 &&
                          TakePoolCpuWrites(*check_pool);
     if (tracked && s.cpu_trusted_pool != check_pool->serial) {
         s.cpu_trusted_pool = check_pool->serial;
         s.cpu_trusted_gen = 0;
+        s.cpu_probe_epoch = 0;
         s.cpu_full_gen = 0;
         s.page_hashes.clear();
     }
@@ -1202,6 +1230,7 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
             storage.linear_writeback_seq = 0;
             storage.force_upload = false;
             storage.cpu_trusted_gen = 0;
+            storage.cpu_probe_epoch = 0;
             storage.cpu_full_gen = 0;
             storage.page_hashes.clear();
         }
