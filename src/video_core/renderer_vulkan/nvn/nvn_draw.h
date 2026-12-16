@@ -205,6 +205,9 @@ public:
         return true;
     }
     virtual void HostNotePoolWrite(Pool& pool, u64 offset, u64 size) = 0;
+    /// A draw or dispatch wrote a range bound directly through an imported split run (guest
+    /// memory, not the pool's mirror): no mirror write-back is needed.
+    virtual void HostNoteDirectPoolWrite(Pool& pool, u64 offset, u64 size) = 0;
     /// A pool mirror entry was written back into the pool's guest bytes (they equal the mirror
     /// there now): as HostNotePoolWrite, but the mirror's pages stay valid.
     virtual void HostNoteMirrorWriteBack(Pool& pool, u64 offset, u64 size) = 0;
@@ -302,6 +305,9 @@ struct BufferRef {
     u64 range{};
     Pool* pool{}; ///< null for arena / dummy
     u64 pool_offset{};
+    /// pool is a device-local mirror for a split-imported pool and this range lies inside one
+    /// host run: `buffer` is that run's imported VkBuffer (guest bytes directly, no mirror).
+    bool direct_imported{};
 };
 
 /// The result of PrepareDraw. The caller records the draw command.

@@ -507,6 +507,9 @@ public:
     void HostNotePoolWrite(Pool& pool, u64 offset, u64 size) override {
         NotePoolWrite(pool, offset, size);
     }
+    void HostNoteDirectPoolWrite(Pool& pool, u64 offset, u64 size) override {
+        NotePoolWrite(pool, offset, size, true, 0, 0, 0, false, true);
+    }
     void HostNoteMirrorWriteBack(Pool& pool, u64 offset, u64 size) override {
         NotePoolWrite(pool, offset, size, false);
     }
@@ -866,7 +869,7 @@ private:
     /// guest bytes agree).
     void NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_mirror = true,
                        u64 row_bytes = 0, u64 row_stride = 0, u32 row_count = 0,
-                       bool host_timestamp_write = false);
+                       bool host_timestamp_write = false, bool direct_imported = false);
     void NoteTouched(const std::shared_ptr<Storage>& storage);
     [[nodiscard]] bool HasLinearWritebackOverlapping(const Pool& pool, u64 begin, u64 end) const;
     /// Writes GPU-modified linear storages in CPU-readable pools back to their pools so guest
@@ -1956,7 +1959,7 @@ void Recorder::UploadRange(Pool& pool, u64 offset, u64 size) {
 
 void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_mirror,
                              u64 row_bytes, u64 row_stride, u32 row_count,
-                             bool host_timestamp_write) {
+                             bool host_timestamp_write, bool direct_imported) {
     impl.NoteNonInlinePoolWrite(pool.address + offset, size, flight.seq);
     if (impl.invalidate_wait_ms != 0) {
         // Where a guest invalidate has to wait for this submission (nvn_gpu_writes.h).
@@ -1969,6 +1972,27 @@ void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_m
         // (A mirror entry's write-back repeats stores noted at their draw, or raw stores.)
         impl.uniform_snapshots.NoteWrite(pool.address + offset, pool.address + offset + size,
                                          flight.seq);
+    }
+    if (direct_imported) {
+        // The draw/dispatch bound the imported split run itself: the GPU wrote guest memory, not
+        // the device-local mirror. Keep any later mirror use coherent and skip the read-back.
+        host_barrier_needed = true;
+        if (invalidate_mirror) {
+            impl.MirrorInvalidate(pool, offset, size);
+        }
+        if (size != 0 && offset < pool.size && !pool.mirror_pages.empty()) {
+            const u64 end = (std::min)(offset + size, pool.size);
+            const size_t limit = pool.mirror_pages.size();
+            for (u64 page = offset / Pool::MIRROR_PAGE;
+                 page * Pool::MIRROR_PAGE < end && page < limit; ++page) {
+                Pool::MirrorPage& mirror_page = pool.mirror_pages[static_cast<size_t>(page)];
+                mirror_page.hash_valid = false;
+                mirror_page.valid = false;
+                mirror_page.checked = 0;
+                pool.SetMirrorPageTrusted(static_cast<size_t>(page), false);
+            }
+        }
+        return;
     }
     switch (pool.backing) {
     case Pool::Backing::Imported:
@@ -1999,7 +2023,7 @@ void Recorder::NotePoolWrite(Pool& pool, u64 offset, u64 size, bool invalidate_m
             pool.gpu_dirty.push_back({lo, hi, flight.seq});
         }
         if (!host_timestamp_write && size != 0 && offset < pool.size && !pool.mirror_pages.empty()) {
-            const bool tracked = pool.split_runs.empty() && MirrorTakeCpuWrites(pool);
+            const bool tracked = MirrorTakeCpuWrites(pool);
             const u32 stamp = static_cast<u32>(flight.seq) + 1;
             const u64 end = (std::min)(offset + size, pool.size);
             if (tracked && row_count == 0) {

@@ -107,7 +107,8 @@ void DrawContext::OrderIndirectArguments(const BufferRef& args, u64 args_size,
                                          const BufferRef& count, bool has_count,
                                          BufferRef* index) {
     const auto refresh = [&](const BufferRef& ref, u64 size) {
-        if (ref.pool != nullptr && ref.pool->backing == Pool::Backing::Mirror &&
+        if (ref.pool != nullptr && !ref.direct_imported &&
+            ref.pool->backing == Pool::Backing::Mirror &&
             host->HostMirrorNeedsUpload(*ref.pool, ref.pool_offset, size)) {
             EndPass(BreakCause::IndirectUpload);
             host->HostUploadRange(*ref.pool, ref.pool_offset, size);
@@ -289,6 +290,12 @@ void DrawContext::DrawIndexedIndirect(const VC::DrawIndexedPayload& p) {
     index.range = index.pool->size - index.pool_offset;
     if (p.count != 0) {
         index.range = (std::min<u64>)(index.range, p.count);
+    }
+    if (index.direct_imported &&
+        index.pool->FindSplitRun(index.pool_offset, index.range) == nullptr) {
+        index.buffer = index.pool->Handle();
+        index.offset = index.pool_offset;
+        index.direct_imported = false;
     }
     if (Debug::Tracing()) {
         dbg_call = {};

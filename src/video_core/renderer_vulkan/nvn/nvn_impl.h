@@ -291,6 +291,23 @@ struct Pool {
         u64 device_address{}; ///< 0 until the raw global table first needs it
     };
     std::vector<SplitRun> split_runs;
+    /// The imported host run holding [offset, offset + size), or null when the range is not
+    /// entirely inside one run.
+    [[nodiscard]] const SplitRun* FindSplitRun(u64 offset, u64 size) const noexcept {
+        if (size == 0) {
+            return nullptr;
+        }
+        const u64 end = offset + size;
+        if (end < offset) {
+            return nullptr;
+        }
+        for (const SplitRun& run : split_runs) {
+            if (offset >= run.offset && end <= run.offset + run.size) {
+                return &run;
+            }
+        }
+        return nullptr;
+    }
     /// Impl::split_raw_epoch when this split pool's mirror pages were last made untrusted (a
     /// completed raw store may have changed the guest bytes untracked). Replay thread.
     u64 split_raw_epoch_seen{};

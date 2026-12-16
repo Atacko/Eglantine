@@ -1622,7 +1622,11 @@ void DrawContext::FlushInlineUpdates() {
             impl.NoteFlushedInlinePoolWrite(update.address, update.data, update.size, seq);
             impl.uniform_snapshots.NoteInlineWrite(update.address, update.data, update.size, seq);
             impl.noting_inline_pool_write = true;
-            host->HostNotePoolWrite(*target.pool, target.pool_offset, update.size);
+            if (target.direct_imported) {
+                host->HostNoteDirectPoolWrite(*target.pool, target.pool_offset, update.size);
+            } else {
+                host->HostNotePoolWrite(*target.pool, target.pool_offset, update.size);
+            }
             impl.noting_inline_pool_write = false;
             impl.uniform_snapshots.EndInlineWrite();
         }
@@ -2950,6 +2954,13 @@ bool DrawContext::ResolveBuffer(u64 address, u64 size, bool write, BufferRef& ou
     out.range = size;
     out.pool = pool;
     out.pool_offset = offset;
+    if (pool->backing == Pool::Backing::Mirror && size != 0) {
+        if (const Pool::SplitRun* run = pool->FindSplitRun(offset, size)) {
+            out.buffer = *run->imported.buffer;
+            out.offset = offset - run->offset;
+            out.direct_imported = true;
+        }
+    }
     if (policy == ShadowPolicy::Flush && !shadows.empty()) {
         // The caller reads or writes these bytes through host memory right away.
         FlushShadowsOverlapping(*pool, offset, (std::max<u64>)(size, 1));
@@ -3126,7 +3137,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
     }
     // Vertex buffers of the streams the attributes read.
     const auto try_inpass_mirror_arena = [&](BufferRef& ref, u64 address, u64 size) -> bool {
-        if (ref.pool == nullptr || ref.pool->backing != Pool::Backing::Mirror) {
+        if (ref.pool == nullptr || ref.direct_imported ||
+            ref.pool->backing != Pool::Backing::Mirror) {
             return false;
         }
         const BufferRef copy = TryCopyMirrorRangeToArena(*ref.pool, ref.pool_offset, address, size, 16);
@@ -3150,7 +3162,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             inpass_arena_streams |= 1u << s;
             vertex_arena = true;
         } else {
-            plan.UseRange(vertex[s].pool, vertex[s].pool_offset, range.size, false);
+            plan.UseRange(vertex[s].pool, vertex[s].pool_offset, range.size, false,
+                          DrawPlan::RangeUse::NO_INFO, false, false, vertex[s].direct_imported);
         }
         if (cs_mode != CostSplit::Mode::Count) [[unlikely]] {
             CostSplitNote(CostSplit::Data::Vertex, vertex[s], range.size, vertex_arena);
@@ -3172,7 +3185,8 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
                 inpass_arena_index = true;
                 index_arena = true;
             } else {
-                plan.UseRange(index_ref.pool, index_ref.pool_offset, index->bytes, false);
+                plan.UseRange(index_ref.pool, index_ref.pool_offset, index->bytes, false,
+                              DrawPlan::RangeUse::NO_INFO, false, false, index_ref.direct_imported);
             }
         } else if (index_ref.pool->backing == Pool::Backing::Imported) {
             plan.UseRange(index_ref.pool, index_ref.pool_offset, index->bytes, false);

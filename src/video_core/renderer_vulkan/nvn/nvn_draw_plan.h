@@ -54,6 +54,8 @@ struct DrawPlan {
         /// A uniform range that may create its pool's mirror (EDEN_NX2_TRY_UBO_MIRROR); with
         /// `shadowable` it is served from the pool's mirror like a read-only storage range.
         bool creates_mirror{false};
+        /// Served through an imported split run's host buffer instead of the pool's mirror.
+        bool direct_imported{false};
     };
     /// One image descriptor whose view is created in phase B; `index` is its VkDescriptorImageInfo
     /// in the draw context's scratch_images (a placeholder until then).
@@ -219,11 +221,12 @@ struct DrawPlan {
         return static_cast<u32>(images.size() - 1);
     }
     void UseRange(Pool* pool, u64 offset, u64 size, bool write, u32 info_index = RangeUse::NO_INFO,
-                  bool shadowable = false, bool creates_mirror = false) {
+                  bool shadowable = false, bool creates_mirror = false,
+                  bool direct_imported = false) {
         if (pool != nullptr) {
             buffer_writes |= write;
             ranges.push_back({pool, offset, size, write, shadowable, info_index, false,
-                              creates_mirror});
+                              creates_mirror, direct_imported});
         }
     }
 };

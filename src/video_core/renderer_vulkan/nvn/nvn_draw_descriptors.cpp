@@ -1074,11 +1074,17 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
     // the same generation and backing checks used inside a pass are sufficient.
     const bool can_reuse_buffers = pass_open || !host->HostHasLinearWritebacks();
     const auto backing_matches = [&](const CachedBuffer& cached) {
-        return cached.pool_gen == impl.pool_generation.load(std::memory_order_acquire) &&
-               cached.mapping_gen == impl.mkw_mapping_generation &&
-               cached.alias_gen == impl.ro_alias_generation && cached.ref.pool &&
-               !cached.ref.pool->pending.load(std::memory_order_acquire) &&
-               !cached.ref.pool->upload_pending && cached.ref.pool->Handle() == cached.ref.buffer;
+        if (cached.pool_gen != impl.pool_generation.load(std::memory_order_acquire) ||
+            cached.mapping_gen != impl.mkw_mapping_generation ||
+            cached.alias_gen != impl.ro_alias_generation || !cached.ref.pool ||
+            cached.ref.pool->pending.load(std::memory_order_acquire) ||
+            cached.ref.pool->upload_pending || cached.ref.buffer == VK_NULL_HANDLE) {
+            return false;
+        }
+        if (cached.ref.direct_imported) {
+            return cached.ref.pool->backing == Pool::Backing::Mirror;
+        }
+        return cached.ref.pool->Handle() == cached.ref.buffer;
     };
     const auto buffer_info = [&](const BufferBinding& binding, bool write, bool uniform,
                                  const SinkSite* sink = nullptr,
@@ -1216,7 +1222,7 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                     plan.flush_inline = true;
                 }
                 plan.UseRange(ref.pool, ref.pool_offset, size, false, DrawPlan::RangeUse::NO_INFO,
-                              false, false);
+                              false, false, ref.direct_imported);
                 plan.uniform_copies.push_back(
                     {ref.buffer, ref.offset, copy.buffer, copy.offset, size});
                 if (cs_mode != CostSplit::Mode::Count) [[unlikely]] {
@@ -1280,7 +1286,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
             note(uniform ? DescReason::UniformUnresolved : DescReason::StorageUnresolved);
             return fallback();
         }
-        if (graphics && !write && !unsized && ref.pool->backing == Pool::Backing::Mirror) {
+        if (graphics && !write && !unsized && !ref.direct_imported &&
+            ref.pool->backing == Pool::Backing::Mirror) {
             if (const BufferRef copy = TryCopyMirrorRangeToArena(
                     *ref.pool, ref.pool_offset, binding.address, size, uniform ? 256 : 64);
                 copy.buffer) {
@@ -1311,7 +1318,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                        : write && debug.shadow_storage && size <= debug.shadow_max_bytes));
         plan.shadow_candidates |= shadowable;
         plan.UseRange(ref.pool, ref.pool_offset, size, write,
-                      static_cast<u32>(scratch_buffers.size()), shadowable, ubo_candidate);
+                      static_cast<u32>(scratch_buffers.size()), shadowable, ubo_candidate,
+                      ref.direct_imported);
         if (cs_mode != CostSplit::Mode::Count && !write) [[unlikely]] {
             CostSplitToRing(uniform ? CostSplit::Data::Uniform : CostSplit::Data::Storage, ref,
                             binding.address, size);
@@ -2338,7 +2346,7 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         }
     }
     for (const DrawPlan::RangeUse& use : plan.ranges) {
-        if (use.pool->backing == Pool::Backing::Mirror &&
+        if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported &&
             host->HostMirrorNeedsUpload(*use.pool, use.offset, use.size)) {
             if (!need) {
                 cause = BreakCause::MirrorUpload;
@@ -2448,7 +2456,7 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         host->HostTransitionMany(transition_scratch, false);
         mirror_upload_scratch.clear();
         for (const DrawPlan::RangeUse& use : plan.ranges) {
-            if (use.pool->backing == Pool::Backing::Mirror) {
+            if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported) {
                 mirror_upload_scratch.push_back({use.pool, use.offset, use.size});
             }
         }
@@ -2494,6 +2502,8 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             pass_shader_writes = true;
             if (use.redirected) {
                 host->HostNoteShadowedWrite(*use.pool, use.offset, use.size);
+            } else if (use.direct_imported) {
+                host->HostNoteDirectPoolWrite(*use.pool, use.offset, use.size);
             } else {
                 if (use.pool->backing == Pool::Backing::Mirror && use.size >= (u64{1} << 20)) {
                     static std::mutex ssbo_diag_mutex;
