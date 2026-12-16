@@ -179,6 +179,10 @@ std::filesystem::path ParseVsWhere(std::string_view output);
 // Runs vcvarsall through cmd.exe and prints the resulting environment. `args` holds the single
 // command line for cmd, quotes included, which has to be passed to CreateProcess unmodified.
 Step VcVarsStep(const std::filesystem::path& vs_install);
+// Visual Studio's own clang-cl in an installation (the "C++ Clang tools for Windows" component),
+// whether or not it is installed. Windows builds use it when it exists: its version matches the
+// installation's STL, which an older standalone LLVM on PATH may not.
+std::filesystem::path VsClangClPath(const std::filesystem::path& vs_install);
 std::vector<std::pair<std::string, std::string>> ParseEnvironment(std::string_view output);
 
 PackageManager ParseOsRelease(std::string_view text);
@@ -221,6 +225,9 @@ struct BuildRequest {
     std::filesystem::path system_qt;
     // Configure from scratch: the build folder was configured with the other Qt.
     bool fresh{};
+    // Windows: the C and C++ compiler to configure with (Visual Studio's clang-cl). Empty leaves
+    // CMake's choice (cl.exe in a Visual Studio environment).
+    std::filesystem::path c_compiler;
 };
 
 // The CMake package folder of a system Qt that can replace the bundled one: version

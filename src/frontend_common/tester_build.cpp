@@ -805,6 +805,10 @@ Step VcVarsStep(const fs::path& vs_install) {
             true};
 }
 
+fs::path VsClangClPath(const fs::path& vs_install) {
+    return vs_install / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe";
+}
+
 std::vector<std::pair<std::string, std::string>> ParseEnvironment(std::string_view output) {
     std::vector<std::pair<std::string, std::string>> environment;
     std::istringstream stream{std::string{output}};
@@ -1147,6 +1151,10 @@ std::vector<Step> BuildSteps(const BuildRequest& request) {
     if (!request.system_qt.empty()) {
         configure.push_back("-DYUZU_USE_BUNDLED_QT=OFF");
         configure.push_back("-DQt6_DIR=" + PathToUtf8(request.system_qt / "Qt6"));
+    }
+    if (!request.c_compiler.empty()) {
+        configure.push_back("-DCMAKE_C_COMPILER=" + PathToUtf8(request.c_compiler));
+        configure.push_back("-DCMAKE_CXX_COMPILER=" + PathToUtf8(request.c_compiler));
     }
     if (request.fresh) {
         configure.push_back("--fresh");

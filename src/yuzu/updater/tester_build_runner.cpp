@@ -692,6 +692,7 @@ bool TesterBuildRunner::Detect(Missing& missing) {
 void TesterBuildRunner::DetectWindows() {
     m_have_vs_env = false;
     m_old_vs = false;
+    m_clang_cl.clear();
     m_tools.compiler = false;
     if (!fs::exists(TesterBuild::VsWherePath())) {
         return;
@@ -734,6 +735,17 @@ void TesterBuildRunner::DetectWindows() {
         m_vs_env = env;
         m_have_vs_env = true;
         m_tools.compiler = true;
+        // Release builds use Visual Studio's clang-cl; without its Clang component, fall back to
+        // cl.exe (Build Tools installed before the recipe asked for the component).
+        std::error_code ec;
+        if (const auto clang_cl = TesterBuild::VsClangClPath(install); fs::exists(clang_cl, ec)) {
+            m_clang_cl = clang_cl;
+            Log(tr("Compiler: clang-cl from Visual Studio (%1).")
+                    .arg(QDir::toNativeSeparators(ToQ(clang_cl))));
+        } else {
+            Log(tr("Compiler: cl.exe. Add the \"C++ Clang tools for Windows\" component in the "
+                   "Visual Studio Installer to build with clang-cl like the release builds."));
+        }
     }
 }
 
@@ -948,6 +960,7 @@ TesterBuild::BuildRequest TesterBuildRunner::MakeRequest() const {
     request.commit = m_commit;
     request.system_qt = m_system_qt;
     request.fresh = m_fresh_configure;
+    request.c_compiler = m_clang_cl;
     return request;
 }
 

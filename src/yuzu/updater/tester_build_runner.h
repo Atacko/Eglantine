@@ -168,6 +168,8 @@ private:
     QProcessEnvironment m_base_env;
     QProcessEnvironment m_vs_env;
     bool m_have_vs_env{};
+    // Visual Studio's clang-cl when its Clang component is installed; empty builds with cl.exe.
+    std::filesystem::path m_clang_cl;
     // A Visual Studio is installed, but older than the recipe's minimum.
     bool m_old_vs{};
     std::filesystem::path m_vulkan_sdk;

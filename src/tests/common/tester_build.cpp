@@ -739,6 +739,17 @@ TEST_CASE("BuildSteps configure and build", "[tester]") {
 
     request.recipe.targets.clear();
     CHECK(BuildSteps(request)[1].args == Strings{"--build", PathToUtf8(layout.build)});
+
+    request.c_compiler = fs::path{"C:/VS/VC/Tools/Llvm/x64/bin/clang-cl.exe"};
+    const auto with_compiler = BuildSteps(request)[0].args;
+    const auto compiler = PathToUtf8(request.c_compiler);
+    CHECK(std::ranges::count(with_compiler, "-DCMAKE_C_COMPILER=" + compiler) == 1);
+    CHECK(std::ranges::count(with_compiler, "-DCMAKE_CXX_COMPILER=" + compiler) == 1);
+}
+
+TEST_CASE("VsClangClPath", "[tester]") {
+    CHECK(VsClangClPath(fs::path{"C:/VS"}) ==
+          fs::path{"C:/VS"} / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe");
 }
 
 TEST_CASE("ParseNinjaProgress", "[tester]") {
