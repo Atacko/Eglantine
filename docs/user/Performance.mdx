@@ -45,6 +45,11 @@ Reducing internal resolution scaling can reduce GPU workload; increasing it impr
 
 FSR 1 is a spatial upscaling/sharpening filter. It is not the same as NVIDIA DLSS, which is a separate game-specific replacement path and requires compatible game content, NVIDIA's Streamline loader, and DLSS files that the emulator does not provide. Frame generation is also separate: available options include Lossless Scaling (LSFG) or built-in optical-flow interpolation. Generated frames can make motion appear smoother, but do not increase the game's simulation or input rate and can add latency or artifacts.
 
+Presentation filters run on the host GPU after the game's own rendering. On weak GPUs, such as
+integrated graphics, **FXAA** and **ScaleForce** can cost several milliseconds per frame. Handheld
+Switch 2 titles such as Mario Kart World keep 3840 × 2160 present images and draw into their
+top-left 1920 × 1080. Anti-aliasing covers only that drawn area.
+
 For Ocarina of Time, `EDEN_NX2_OOT_AA=0` replaces the game's anti-aliasing pass with a bilinear copy. This can save GPU time, but reduces image quality and may look more aliased; it has no effect when DLSS is active. Leave it off unless the GPU cannot keep up.
 
 ## VSync and frame pacing

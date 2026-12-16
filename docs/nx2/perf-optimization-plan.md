@@ -219,6 +219,55 @@ run, with accelerated gameplay. Check shutdown separately after stopping
 and starting the game twice in Qt. One such run reached the forced thread
 termination timeout on the second stop.
 
+### Mario Kart World on a Radeon 610M
+
+Target: 60 FPS at 1× resolution on the Ryzen 7 9800X3D's integrated Radeon 610M
+(two RDNA2 compute units at 2.2 GHz, shared DDR5-6000), Linux, RADV from Mesa
+26.3.2. The settings were Mario Kart World 1.9.0 handheld, 1× (1920 × 1080 main
+passes), Low accuracy, Default fences, FXAA and ScaleForce. The scene was the
+Mario Bros. Circuit start grid in 50cc Grand Prix with the kart not moving,
+measured over two 12-second windows once the field had left. Under load the GPU
+stayed 100% busy at 2.2 GHz with memory at 3000 MHz, and `eden-cli` used about
+two CPU cores, so these runs measure GPU time.
+
+On this Mesa version RADV's Wayland and X11 presentation crashes on the iGPU;
+plain `vkcube --gpu_number 1` crashes too. Lab runs need
+`MESA_VK_WSI_DEBUG=buffer`.
+
+| Configuration | FPS |
+| --- | ---: |
+| FXAA + ScaleForce (before the crop fix) | 28.7, 30.4 |
+| ScaleForce, no AA | 33.4, 36.3 |
+| Bilinear, no AA | 38.2, 39.7 |
+| FXAA + ScaleForce, AA limited to the drawn area | 34.5, 36.4 |
+| Bilinear, no AA, `RADV_PERFTEST=pswave32` | 36.4, 38.3 |
+| Bilinear, no AA, `RADV_PERFTEST=nggc` | 32.7, 36.9 |
+| Bilinear, no AA, 0.5× | 60.0 (game cap, GPU about 70% busy) |
+
+`EDEN_NX2_GPU_PASS_TIMING=1` at 1× without AA (39 FPS) measured per frame:
+19.1 ms in render passes, 14.0 ms of which in about 12 passes on the
+1920 × 1080 colour and depth targets. It also measured 0.7 ms of game compute,
+0.5 ms of texture copies, 2.2 ms of other work outside passes, and 0.45 ms of
+presentation. At 0.5× the render passes took 7.8 ms. That splits the 1× pass
+time into about 15 ms that scales with pixel count and about 4 ms that does not.
+FXAA ran on the whole 3840 × 2160 present image although handheld shows only its
+top-left 1920 × 1080. It cost about 4.3 ms a frame, and limiting it to the
+drawn area brought presentation from 5.5 to 2.1 ms.
+
+60 FPS at 1× is out of reach on this GPU. The game's own render passes need
+19 ms, above the 16.7 ms frame budget, even if every other GPU cost were zero.
+For scale, the 610M has 0.56 TFLOPS of FP32 against about 1.7 for the Switch 2
+GPU in handheld mode. The work in the remaining 1× frame is the game's
+geometry and shading at 1080p. The driver options tried did not reduce it. At
+0.5× the same scene reaches the game's 60 FPS cap.
+
+The AMD changes in the Dozer, Orchid and SmileyTatsu forks do not change this.
+Dozer's RDNA2 commit (`0570cc2efc`) is already here apart from
+`VK_AMD_memory_overallocation_behavior` and a query-copy wait for AMD's own
+drivers. Orchid's AMD commits fix shuffle and demote behaviour on AMDVLK and the
+Windows driver. SmileyTatsu's are upstream. Their CPU-side work cannot help a
+GPU-bound iGPU.
+
 ## Tier 3: NVN hot paths (mostly MKW)
 
 - [ ] **Raw-global draws re-check whole mirror pools on every draw.**

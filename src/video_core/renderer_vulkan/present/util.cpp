@@ -702,6 +702,11 @@ void ClearColorImage(vk::CommandBuffer& cmdbuf, VkImage image) {
 
 void BeginRenderPass(vk::CommandBuffer& cmdbuf, VkRenderPass render_pass, VkFramebuffer framebuffer,
                      VkExtent2D extent) {
+    BeginRenderPass(cmdbuf, render_pass, framebuffer, extent, extent);
+}
+
+void BeginRenderPass(vk::CommandBuffer& cmdbuf, VkRenderPass render_pass, VkFramebuffer framebuffer,
+                     VkExtent2D extent, VkExtent2D area) {
     const VkRenderPassBeginInfo renderpass_bi{
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
         .pNext = nullptr,
@@ -709,7 +714,7 @@ void BeginRenderPass(vk::CommandBuffer& cmdbuf, VkRenderPass render_pass, VkFram
         .framebuffer = framebuffer,
         .renderArea{
             .offset{},
-            .extent = extent,
+            .extent = area,
         },
         .clearValueCount = 0,
         .pClearValues = nullptr,
@@ -726,7 +731,7 @@ void BeginRenderPass(vk::CommandBuffer& cmdbuf, VkRenderPass render_pass, VkFram
     };
     const VkRect2D scissor{
         .offset = {0, 0},
-        .extent = extent,
+        .extent = area,
     };
     cmdbuf.SetViewport(0, viewport);
     cmdbuf.SetScissor(0, scissor);
