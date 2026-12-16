@@ -87,7 +87,9 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang
 cmake --build build --parallel
 ```
 
-To build with cl.exe instead, leave out the two compiler options. A build folder keeps the compiler it was first configured with; configure a new folder (or add `--fresh`) to switch.
+`clang-cl --version` should report Clang 22 or newer. If it reports an older standalone LLVM, that install comes first in `PATH`: put Visual Studio's `VC\Tools\Llvm\x64\bin` before it, or pass that folder's `clang-cl.exe` as the full path.
+
+To build with cl.exe instead, pass `-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl` (naming it explicitly keeps CMake from picking another compiler, such as an MSYS2 GCC, that comes first in `PATH`). A build folder keeps the compiler it was first configured with; configure a new folder (or add `--fresh`) to switch.
 
 </TabItem>
 <TabItem value="linux" label="Linux">

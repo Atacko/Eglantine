@@ -54,6 +54,15 @@ fs::path ToPath(const QString& text) {
     return TesterBuild::PathFromUtf8(Utf8(text));
 }
 
+// What to install by hand on Windows when the builder cannot install it.
+QString ManualWindowsTools() {
+    return TesterBuildRunner::tr(
+        "- Visual Studio Build Tools: https://visualstudio.microsoft.com/downloads/ (under "
+        "\"Tools for Visual Studio\"), with the \"Desktop development with C++\" workload and the "
+        "\"C++ Clang tools for Windows\" component\n"
+        "- Git: https://git-scm.com/download/win");
+}
+
 // Process output is in the console's code page on Windows.
 std::string OutputUtf8(const QByteArray& output) {
     return QString::fromLocal8Bit(output).toStdString();
@@ -430,7 +439,10 @@ bool TesterBuildRunner::EnsureTools() {
         m_tools.ninja = TesterBuild::FindProgram("ninja", path);
     }
     for (const auto& tool : m_recipe.tools) {
-        if (tool.when_missing == "git" && !FindInstalledGit().empty()) {
+        if (!tool.when_missing.empty() &&
+            !(tool.when_missing == "git" ? FindInstalledGit()
+                                         : TesterBuild::FindProgram(tool.when_missing, path))
+                 .empty()) {
             continue;
         }
         if (m_platform == TesterBuild::Platform::MacOS &&
@@ -451,6 +463,11 @@ bool TesterBuildRunner::EnsureTools() {
     if (m_tools.cmake.empty() || m_tools.ninja.empty()) {
         return Fail(tr("The recipe does not provide CMake and Ninja."));
     }
+    // A checkout's recipe can pin another portable Git than the one found before the checkout;
+    // an installed Git still comes first.
+    if (!m_portable_git.empty() && FindInstalledGit().empty()) {
+        m_tools.git = m_portable_git;
+    }
     Log(tr("Platform %1 (%2): cmake %3, ninja %4")
             .arg(Q(TesterBuild::PlatformName(m_platform)),
                  Q(TesterBuild::ToolArtifactKey(m_platform)), ToQ(m_tools.cmake),
@@ -460,9 +477,11 @@ bool TesterBuildRunner::EnsureTools() {
 
 bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
     // The platform is part of the folder so a tool downloaded for another platform (an ELF from
-    // the old macOS fallback, for example) is never reused.
+    // the old macOS fallback, for example) is never reused, and so is the archive's digest, so a
+    // tool left by another recipe with the same name and version but a different archive is not.
     const auto dir = m_layout.tools / (tool.name + "-" + tool.version + "-" +
-                                       TesterBuild::ToolArtifactKey(m_platform));
+                                       TesterBuild::ToolArtifactKey(m_platform) + "-" +
+                                       tool.sha256.substr(0, 12));
     const auto bin = dir / TesterBuild::PathFromUtf8(tool.bin);
     const auto exe_name = m_platform == TesterBuild::Platform::Windows ? tool.name + ".exe"
                                                                          : tool.name;
@@ -645,6 +664,9 @@ bool TesterBuildRunner::EnsureToolchain() {
             }
             for (const auto& name : missing.packages) {
                 names << Q(name);
+            }
+            if (m_platform == TesterBuild::Platform::Windows) {
+                Log(tr("What to install by hand:\n%1").arg(ManualWindowsTools()));
             }
             return Fail(tr("Still missing after installing: %1. Install them yourself and run "
                            "the experimental build again.")
@@ -970,13 +992,11 @@ bool TesterBuildRunner::InstallWindows(const Missing& missing) {
         Consent(items,
                 tr("These tools are needed to build Eglantine, and winget, which would install "
                    "them, was not found. Install them yourself, then run the experimental build "
-                   "again:\n"
-                   "- Visual Studio Build Tools: "
-                   "https://visualstudio.microsoft.com/visual-cpp-build-tools/ with the "
-                   "\"Desktop development with C++\" workload and the \"C++ Clang tools for "
-                   "Windows\" component\n"
-                   "- Git: https://git-scm.com/download/win"),
+                   "again:\n") +
+                    ManualWindowsTools(),
                 {}, {});
+        Log(tr("Install these yourself, then run the experimental build again:\n%1")
+                .arg(ManualWindowsTools()));
         return Fail(tr("Missing tools: %1").arg(items.join(QStringLiteral(", "))));
     }
 
@@ -1032,12 +1052,43 @@ fs::path TesterBuildRunner::FindInstalledGit() const {
 namespace {
 
 #ifdef _WIN32
-// Whether `file` carries a valid Authenticode signature whose signer is Microsoft.
-bool SignedByMicrosoft(const fs::path& file, QString& error) {
+// Opens `file` so that nothing can write, rename or delete it while the handle is open. Holding it
+// from the signature check until the installer has started keeps the checked file the one that
+// runs; reading and running it stay allowed.
+class LockedFile {
+public:
+    explicit LockedFile(const fs::path& file)
+        : handle{CreateFileW(file.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)} {}
+    ~LockedFile() {
+        Close();
+    }
+    LockedFile(const LockedFile&) = delete;
+    LockedFile& operator=(const LockedFile&) = delete;
+    HANDLE Get() const {
+        return handle;
+    }
+    bool Valid() const {
+        return handle != INVALID_HANDLE_VALUE;
+    }
+    void Close() {
+        if (Valid()) {
+            CloseHandle(handle);
+            handle = INVALID_HANDLE_VALUE;
+        }
+    }
+
+private:
+    HANDLE handle;
+};
+
+// Whether the open `file` carries a valid Authenticode signature whose signer is Microsoft.
+bool SignedByMicrosoft(const fs::path& file, HANDLE handle, QString& error) {
     const auto path = file.wstring();
     WINTRUST_FILE_INFO file_info{};
     file_info.cbStruct = sizeof(file_info);
     file_info.pcwszFilePath = path.c_str();
+    file_info.hFile = handle;
     WINTRUST_DATA data{};
     data.cbStruct = sizeof(data);
     data.dwUIChoice = WTD_UI_NONE;
@@ -1107,11 +1158,23 @@ bool TesterBuildRunner::InstallWithVsBootstrapper(const QStringList& items) {
     // Microsoft signature is checked instead.
     if (!Download(m_recipe.vs_bootstrapper, {}, 0, installer)) {
         fs::remove(installer, ec);
+        Log(tr("Install these yourself, then run the experimental build again:\n%1")
+                .arg(ManualWindowsTools()));
         return false;
     }
+    const auto manual = [&] {
+        Log(tr("Install these yourself, then run the experimental build again:\n%1")
+                .arg(ManualWindowsTools()));
+    };
+    LockedFile locked{installer};
     QString signature_error;
-    if (!SignedByMicrosoft(installer, signature_error)) {
+    if (!locked.Valid()) {
+        signature_error = tr("it could not be opened");
+    }
+    if (!locked.Valid() || !SignedByMicrosoft(installer, locked.Get(), signature_error)) {
+        locked.Close();
         fs::remove(installer, ec);
+        manual();
         return Fail(tr("The downloaded Visual Studio installer was not used: %1.")
                         .arg(signature_error));
     }
@@ -1119,17 +1182,21 @@ bool TesterBuildRunner::InstallWithVsBootstrapper(const QStringList& items) {
 
     const auto step = TesterBuild::VsBootstrapperStep(m_recipe, installer);
     if (step.program.empty()) {
+        locked.Close();
         fs::remove(installer, ec);
+        manual();
         return Fail(tr("The build recipe does not say which Visual Studio components to install."));
     }
     emit StepStarted(Q(step.label));
     emit Progress(0, 0);
     const auto code = RunStep(step, m_base_env);
+    locked.Close();
     fs::remove(installer, ec);
     if (IsCanceled()) {
         return false;
     }
     if (!code) {
+        manual();
         return Fail(tr("Could not start the Visual Studio installer."));
     }
     // 3010: installed, and Windows wants a restart, which building does not need. Whether it

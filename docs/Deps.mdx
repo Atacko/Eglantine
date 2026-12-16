@@ -10,7 +10,7 @@ To build Eglantine, you MUST have a C++ compiler.
   - GCC 12 also requires Clang 14+
 - On Windows, we support:
   - **[clang-cl](https://learn.microsoft.com/en-us/cpp/build/clang-support-msbuild)** (default; release builds use it)
-    - Install **[Visual Studio 2026 (18)](https://visualstudio.microsoft.com/downloads/)** or the free **[Build Tools for Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/)**
+    - Install **[Visual Studio 2026 (18)](https://visualstudio.microsoft.com/downloads/)** or the free **[Build Tools for Visual Studio](https://visualstudio.microsoft.com/downloads/)**
     - Select the **[Desktop development with C++](https://learn.microsoft.com/en-us/cpp/build/vscpp-step-0-installation)** workload and the **C++ Clang tools for Windows** component
     - clang-cl uses Visual Studio's headers, libraries and linker, so the MSVC tools stay installed alongside it
     - Use the Clang that comes with Visual Studio: its STL rejects older Clang versions (Visual Studio 18 needs Clang 22+), so a standalone LLVM earlier in `PATH` fails with `STL1000`
