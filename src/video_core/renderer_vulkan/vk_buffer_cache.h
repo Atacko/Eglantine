@@ -121,6 +121,10 @@ public:
     /// Returns the mask of bindings whose repacked state changed.
     u32 SetVertexRepackLayout(const Tegra::Engines::Maxwell3D::Regs& regs, bool dynamic_input);
 
+    [[nodiscard]] u32 VertexRepackBindings() const noexcept {
+        return vertex_repack_mask;
+    }
+
     bool IsVertexRepacked(u32 binding) const {
         return (vertex_repack_mask & (1U << binding)) != 0;
     }
@@ -215,6 +219,10 @@ public:
 #else
         return false;
 #endif
+    }
+
+    [[nodiscard]] bool CanImportHostMemory() const noexcept {
+        return host_importer.Usable();
     }
 
     [[nodiscard]] uintptr_t HostImportChunkSize() const {

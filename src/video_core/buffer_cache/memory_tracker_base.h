@@ -61,6 +61,9 @@ public:
 
     /// Returns true if a region has been modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr query_cpu_addr, u64 query_size) noexcept {
+        if (FitsSingleWord(query_cpu_addr, query_size)) {
+            return !IsWordClean<Type::GPU>(query_cpu_addr, query_size);
+        }
         return IteratePages<false>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             return manager->IsRegionModified(Type::GPU, offset, size);
         });
@@ -87,6 +90,25 @@ public:
 
     /// Mark region as CPU modified, notifying the device_tracker about this change
     void MarkRegionAsCpuModified(VAddr dirty_cpu_addr, u64 query_size) {
+        if (FitsSingleWord(dirty_cpu_addr, query_size)) {
+            const size_t page = dirty_cpu_addr >> HIGHER_PAGE_BITS;
+            if (Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr) {
+                const size_t word = (dirty_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+                const u64 mask = WordMask(dirty_cpu_addr, query_size);
+                // Repeated constant buffer writes land on untracked pages. No page counts or
+                // clean words change, but a pending cached write must become visible now.
+                if ((manager->Span(Type::Untracked)[word] & mask) == mask) {
+                    u64& cpu = manager->Span(Type::CPU)[word];
+                    u64& cached = manager->Span(Type::CachedCPU)[word];
+                    if ((cpu & ~cached & mask) != mask) {
+                        ++cpu_epoch;
+                        cpu |= mask;
+                        cached &= ~mask;
+                    }
+                    return;
+                }
+            }
+        }
         ++cpu_epoch;
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::CPU, true, manager->cpu_addr + offset, size);
@@ -210,6 +232,12 @@ public:
                                           static_cast<s64>(end - begin), func);
         });
     }
+
+    /// False for ranges that need the full upload check.
+    [[nodiscard]] bool IsSingleWordUploadClean(VAddr address, u64 size) const noexcept {
+        return FitsSingleWord(address, size) && IsWordClean<Type::CPU>(address, size);
+    }
+
     /// Requires the range to be protected and CPU-clean, including at partially covered words.
     [[nodiscard]] bool IsRegionUploadClean(VAddr query_cpu_addr, u64 query_size) {
         return !IteratePages<true>(query_cpu_addr, query_size,
@@ -234,6 +262,37 @@ public:
     }
 
 private:
+    [[nodiscard]] static bool FitsSingleWord(VAddr address, u64 size) noexcept {
+        return size != 0 && size <= BYTES_PER_WORD - address % BYTES_PER_WORD;
+    }
+
+    [[nodiscard]] static u64 WordMask(VAddr address, u64 size) noexcept {
+        const size_t offset = address % BYTES_PER_WORD;
+        const size_t first = offset / BYTES_PER_PAGE;
+        const size_t last = (offset + size - 1) / BYTES_PER_PAGE;
+        return Manager::ExtractBits(~u64{0}, first, last + 1);
+    }
+
+    /// A tracker word covers most draw bindings. Untracked pages need an upload and hide
+    /// any previous GPU writes, just as in the multi-word checks.
+    template <Type type>
+    [[nodiscard]] bool IsWordClean(VAddr address, u64 size) const noexcept {
+        static_assert(type == Type::CPU || type == Type::GPU);
+        const size_t page = address >> HIGHER_PAGE_BITS;
+        const Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr;
+        if (!manager) {
+            return type == Type::GPU;
+        }
+        const size_t word = (address & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+        u64 dirty = manager->Span(type)[word];
+        if constexpr (type == Type::GPU) {
+            dirty &= ~manager->Span(Type::Untracked)[word];
+        } else {
+            dirty |= manager->Span(Type::Untracked)[word];
+        }
+        return dirty == 0 || (dirty & WordMask(address, size)) == 0;
+    }
+
     template <bool create_region_on_fail, typename Func>
     bool IteratePages(VAddr cpu_address, size_t size, Func&& func) {
         using FuncReturn = typename std::invoke_result<Func, Manager*, u64, size_t>::type;

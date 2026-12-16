@@ -166,3 +166,20 @@ TEST_CASE("Movie streaming does not inherit the Switch 1 card delay", "[nx2][nx2
     CHECK(StorageReadTiming::For(true, kart, 200).Delay(1024 * 1024) == 327680ns);
     CHECK(StorageReadTiming::For(false, 0).Delay(-1) == 0ns);
 }
+
+TEST_CASE("MKW full-screen movies keep their own clock at high refresh rates", "[nx2]") {
+    using Service::MkwMovieActivity;
+    using namespace std::chrono_literals;
+    MkwMovieActivity activity;
+    const MkwMovieActivity::Clock::time_point start{1s};
+    CHECK(activity.PresentationSpeed(start, 275) == 275);
+    CHECK(activity.PresentationSpeed(start, 0) == 0);
+    activity.RecordFrame(start);
+    CHECK(activity.PresentationSpeed(start, 275) == 100);
+    CHECK(activity.PresentationSpeed(start, 0) == 100);
+    CHECK(activity.PresentationSpeed(start, 100) == 100);
+    CHECK(activity.PresentationSpeed(start, 50) == 50);
+    CHECK(activity.PresentationSpeed(start + 250ms, 275) == 275);
+    activity.Reset();
+    CHECK(activity.PresentationSpeed(start + 100ms, 275) == 275);
+}

@@ -20,6 +20,7 @@
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
+#include "video_core/renderer_vulkan/vk_gpu_pass_timer.h"
 #include "video_core/renderer_vulkan/vertex_repack.h"
 
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
@@ -603,6 +604,7 @@ bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
 void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
                                     std::span<const VideoCommon::BufferCopy> copies, bool barrier,
                                     bool can_reorder_upload) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::BufferCopy);
     if (dst_buffer == VK_NULL_HANDLE || src_buffer == VK_NULL_HANDLE) {
         return;
     }
@@ -695,6 +697,7 @@ void BufferCacheRuntime::PostCopyBarrier() {
 }
 
 void BufferCacheRuntime::ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t size, u32 value) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::BufferCopy);
     if (dest_buffer == VK_NULL_HANDLE) {
         return;
     }

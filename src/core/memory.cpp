@@ -15,7 +15,6 @@
 #include <cstring>
 #include <cstdlib>
 #include <mutex>
-#include <set>
 #include <span>
 #include <thread>
 #include <type_traits>
@@ -43,6 +42,7 @@
 #include "core/memory.h"
 #include "core/memory/page_tracker.h"
 #include "core/memory/page_tracker_state.h"
+#include "core/memory/rasterizer_read_traps.h"
 #include "video_core/gpu.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/host1x/host1x.h"
@@ -707,70 +707,56 @@ struct Memory::Impl final : PageClaimSink {
             !ReadTrapsEnabled()) {
             return;
         }
-        const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        const u64 first = vaddr >> YUZU_PAGEBITS;
+        const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
         std::scoped_lock lk{read_trap_mutex};
-        u64 run_begin = 0;
-        u64 run_pages = 0;
-        const auto protect_run = [&] {
-            if (run_pages > 0) {
-                // Reads that hit a cached read area must not skip the flush of a new trap.
-                read_trap_generation.fetch_add(1, std::memory_order_release);
-                host_buffer->Protect(run_begin << YUZU_PAGEBITS, run_pages << YUZU_PAGEBITS,
-                                     Common::MemoryPermission{});
-                run_pages = 0;
-            }
+        const auto& entries = std::as_const(current_page_table->entries);
+        const auto cached = [&](u64 page) {
+            return entries[page].Type() == Common::PageType::RasterizerCachedMemory;
         };
-        for (u64 page = vaddr >> YUZU_PAGEBITS; page != page_end; ++page) {
-            const bool cached = std::as_const(current_page_table->entries)[page].Type() ==
-                                Common::PageType::RasterizerCachedMemory;
-            if (!cached || !armed_read_traps.insert(page).second) {
-                protect_run();
-                continue;
-            }
-            armed_read_trap_count.fetch_add(1, std::memory_order_relaxed);
-            if (run_pages == 0) {
-                run_begin = page;
-            }
-            ++run_pages;
-        }
-        protect_run();
+        armed_read_traps.Arm(first, end, cached, [&](u64 lower, u64 upper) {
+            // Reads that hit a cached read area must not skip the flush of a new trap.
+            read_trap_generation.fetch_add(1, std::memory_order_release);
+            host_buffer->Protect(lower << YUZU_PAGEBITS, (upper - lower) << YUZU_PAGEBITS,
+                                 Common::MemoryPermission{});
+        });
     }
 
     /// Takes read permission away again from armed pages that were just cached again.
     void ProtectArmedPages(u64 vaddr, u64 size, bool trap_locked) {
-        if (armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+        if (armed_read_traps.Empty()) {
             return;
         }
         std::unique_lock lk{read_trap_mutex, std::defer_lock};
         if (!trap_locked) {
             lk.lock();
         }
-        const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
-        for (auto it = armed_read_traps.lower_bound(vaddr >> YUZU_PAGEBITS);
-             it != armed_read_traps.end() && *it < page_end; ++it) {
-            host_buffer->Protect(*it << YUZU_PAGEBITS, YUZU_PAGESIZE, Common::MemoryPermission{});
-        }
+        const u64 first = vaddr >> YUZU_PAGEBITS;
+        const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        armed_read_traps.ForEach(first, end, [&](u64 lower, u64 upper) {
+            host_buffer->Protect(lower << YUZU_PAGEBITS, (upper - lower) << YUZU_PAGEBITS,
+                                 Common::MemoryPermission{});
+        });
     }
 
     /// A slow-path read of a cached page: its trap, if any, has done its job.
     void DisarmReadTraps(u64 vaddr, size_t size) {
-        if (armed_read_trap_count.load(std::memory_order_relaxed) == 0) {
+        if (armed_read_traps.Empty()) {
             return;
         }
         std::scoped_lock lk{read_trap_mutex};
-        const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
-        auto it = armed_read_traps.lower_bound(vaddr >> YUZU_PAGEBITS);
-        while (it != armed_read_traps.end() && *it < page_end) {
-            // Still cached (this read came through the rasterizer path): writes stay trapped, and
-            // reads too while the page tracker waits for the next access.
-            if (page_tracker_state.Empty() || !page_tracker_state.AccessArmed(*it)) {
-                host_buffer->Protect(*it << YUZU_PAGEBITS, YUZU_PAGESIZE,
-                                     Common::MemoryPermission::Read);
+        const u64 first = vaddr >> YUZU_PAGEBITS;
+        const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        armed_read_traps.Disarm(first, end, [&](u64 lower, u64 upper) {
+            for (u64 page = lower; page < upper; ++page) {
+                // Writes stay trapped, and reads too if the page tracker awaits an access.
+                if (page_tracker_state.Empty() || !page_tracker_state.AccessArmed(page)) {
+                    host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE,
+                                         Common::MemoryPermission::Read);
+                }
+                VideoCommon::Nx2Spikes::Note(VideoCommon::Nx2Spikes::Event::ReadTrapHit);
             }
-            it = armed_read_traps.erase(it);
-            armed_read_trap_count.fetch_sub(1, std::memory_order_relaxed);
-            VideoCommon::Nx2Spikes::Note(VideoCommon::Nx2Spikes::Event::ReadTrapHit);
-        }
+        });
     }
 
     /**
@@ -1213,8 +1199,7 @@ struct Memory::Impl final : PageClaimSink {
     std::array<VideoCore::RasterizerDownloadArea, Core::Hardware::NUM_CPU_CORES> rasterizer_read_areas{};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
-    std::set<u64> armed_read_traps;
-    std::atomic<size_t> armed_read_trap_count{};
+    RasterizerReadTraps armed_read_traps;
     /// Guards read traps, and page types and the page tracker while the tracker is enabled.
     std::mutex read_trap_mutex;
     std::atomic<bool> page_tracker_enabled{};

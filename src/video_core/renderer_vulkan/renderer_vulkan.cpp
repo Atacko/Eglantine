@@ -34,6 +34,7 @@
 #include "video_core/post_processing/fx_chain.h"
 #endif
 #include "video_core/renderer_vulkan/renderer_vulkan.h"
+#include "video_core/renderer_vulkan/vk_gpu_pass_timer.h"
 #include "video_core/renderer_vulkan/nvn/nvn_settings_notice.h"
 #include "video_core/renderer_vulkan/vk_blit_screen.h"
 #include "video_core/shader_log.h"
@@ -270,6 +271,7 @@ RendererVulkan::~RendererVulkan() {
 }
 
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::Present);
     SCOPE_EXIT {
         render_window.OnFrameDisplayed();
     };

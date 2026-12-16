@@ -40,6 +40,9 @@ class QueryCacheBase;
 
 namespace Vulkan {
 
+class GpuPassTimer;
+enum class GpuTime : u32;
+
 class CommandPool;
 class Device;
 class Framebuffer;
@@ -315,6 +318,22 @@ public:
         Distribution = 2, ///< task -> mesh distribution dispatches (read the task output)
         Mesh = 3,         ///< mesh program dispatches (read the distribution output)
     };
+
+    /// EDEN_NX2_GPU_PASS_TIMING: the GPU time of the work recorded after this goes to `category`.
+    void MarkGpuTime(GpuTime category);
+
+    /// Marks `category` now and the time after the scope as other work again.
+    struct GpuTimeScope {
+        Scheduler* scheduler{};
+        ~GpuTimeScope();
+    };
+    [[nodiscard]] GpuTimeScope ScopedGpuTime(GpuTime category) {
+        if (!pass_timer) {
+            return {};
+        }
+        MarkGpuTime(category);
+        return {this};
+    }
 
     /// Records work that runs before the active render pass begins (CanRecordBeforeRenderPass),
     /// in the given stage. Barriers: before the first stage (everything earlier written ->
@@ -671,6 +690,8 @@ private:
 
     std::unique_ptr<CommandChunk> chunk;
     std::function<void()> on_submit;
+    /// EDEN_NX2_GPU_PASS_TIMING; null when off.
+    std::unique_ptr<GpuPassTimer> pass_timer;
 
     State state;
     u64 recording_epoch = 0;

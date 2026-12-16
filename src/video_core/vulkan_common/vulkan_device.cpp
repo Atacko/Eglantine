@@ -982,10 +982,9 @@ void Device::LoadStaticPipelineCache() {
     try {
         create(data.size(), data.empty() ? nullptr : data.data());
     } catch (const vk::Exception& e) {
-        LOG_WARNING(Render_Vulkan,
-                    "Driver rejected static pipeline cache {} ({}), deleting and creating empty cache",
-                    Common::FS::PathToUTF8String(filename), e.what());
-        Common::FS::RemoveFile(filename);
+        const bool removed = Common::FS::RemoveFile(filename);
+        LOG_WARNING(Render_Vulkan, "Vulkan static pipeline cache rejected ({}); {}. Retrying empty",
+                    e.what(), removed ? "discarded cache" : "failed to discard cache");
         create(0, nullptr);
     }
 }

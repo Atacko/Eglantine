@@ -17,8 +17,10 @@
 #include "common/range_sets.h"
 #include "video_core/buffer_cache/read_trap_tracker.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
+#include "video_core/page_filter.h"
 #include "core/device_memory.h"
 #include "core/memory.h"
+#include "core/memory/rasterizer_read_traps.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
 namespace {
@@ -94,6 +96,23 @@ private:
 } // Anonymous namespace
 
 using MemoryTracker = VideoCommon::MemoryTrackerBase<RasterizerInterface>;
+
+TEST_CASE("GPU write filter includes both partial pages across a word boundary",
+          "[video_core][memory_tracker]") {
+    VideoCommon::PageFilter filter;
+    constexpr u64 page = 4096;
+    constexpr u64 boundary = 64 * page;
+    REQUIRE_FALSE(filter.Any(0, 2 * boundary));
+    filter.Mark(boundary - 1, 2);
+    REQUIRE(filter.Any(boundary - page, 1));
+    REQUIRE(filter.Any(boundary + page - 1, 1));
+    REQUIRE_FALSE(filter.Any(0, boundary - page));
+    REQUIRE_FALSE(filter.Any(boundary + page, page));
+    REQUIRE_FALSE(filter.Any(boundary, 0));
+    filter.Mark(0, boundary);
+    REQUIRE(filter.Any(2 * page, 1));
+    REQUIRE(filter.Any(boundary, 1));
+}
 
 TEST_CASE("MemoryTracker: Small region", "[video_core]") {
     RasterizerInterface rasterizer;
@@ -593,6 +612,61 @@ TEST_CASE("MemoryTracker: overlapping readbacks clear each GPU page once", "[cpu
     REQUIRE_FALSE(tracker.IsRegionGpuModified(c, PAGE * 4));
 }
 
+TEST_CASE("Rasterizer read traps rearm only unprotected cached pages",
+          "[cpu_readback][read_traps]") {
+    Core::Memory::RasterizerReadTraps traps;
+    std::vector<Range> changed;
+    std::vector<u64> scanned;
+    const auto record = [&](u64 lower, u64 upper) { changed.emplace_back(lower, upper); };
+    const auto cached = [&](u64 page) {
+        scanned.push_back(page);
+        return page != 4 && page != 8;
+    };
+    REQUIRE(traps.Empty());
+    traps.Arm(1, 12, cached, record);
+    REQUIRE(changed == std::vector<Range>{{1, 4}, {5, 8}, {9, 12}});
+    REQUIRE_FALSE(traps.Empty());
+
+    changed.clear();
+    traps.Disarm(3, 6, record);
+    REQUIRE(changed == std::vector<Range>{{3, 4}, {5, 6}});
+    changed.clear();
+    scanned.clear();
+    traps.Arm(2, 11, cached, record);
+    REQUIRE(scanned == std::vector<u64>{3, 4, 5, 8});
+    REQUIRE(changed == std::vector<Range>{{3, 4}, {5, 6}});
+
+    changed.clear();
+    scanned.clear();
+    traps.Arm(5, 8, cached, record);
+    REQUIRE(scanned.empty());
+    REQUIRE(changed.empty());
+    traps.ForEach(2, 10, record);
+    REQUIRE(changed == std::vector<Range>{{2, 4}, {5, 8}, {9, 10}});
+    changed.clear();
+    traps.Disarm(0, 15, record);
+    REQUIRE(changed == std::vector<Range>{{1, 4}, {5, 8}, {9, 12}});
+    REQUIRE(traps.Empty());
+}
+
+TEST_CASE("Rasterizer read traps handle fragmented images", "[cpu_readback][read_traps]") {
+    Core::Memory::RasterizerReadTraps traps;
+    std::vector<Range> changed;
+    const auto record = [&](u64 lower, u64 upper) { changed.emplace_back(lower, upper); };
+    traps.Arm(0, 128, [](u64 page) { return page % 2 == 0; }, record);
+    REQUIRE(changed.size() == 64);
+    changed.clear();
+    traps.Arm(0, 128, [](u64) { return true; }, record);
+    REQUIRE(changed.size() == 64);
+    for (u64 i = 0; i < changed.size(); ++i) {
+        REQUIRE(changed[i] == Range{2 * i + 1, 2 * i + 2});
+    }
+    changed.clear();
+    traps.Disarm(0, 128, record);
+    REQUIRE(changed == std::vector<Range>{{0, 128}});
+    REQUIRE(traps.Empty());
+}
+
 TEST_CASE("Consumed read traps rearm on the next GPU write", "[cpu_readback][read_traps]") {
     VideoCommon::ReadTrapTracker traps;
     // A GPU write protects both pages; repeated writes need no second core notification.
@@ -733,6 +807,99 @@ TEST_CASE("MemoryTracker: a clean range stays clean across other writes", "[vide
 
     tracker.MarkRegionAsCpuModified(c + PAGE * 3, 1);
     REQUIRE(tracker.IsRegionCpuModified(c, PAGE * 4));
+}
+
+TEST_CASE("MemoryTracker: single-word upload checks cover exactly the touched pages",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    REQUIRE_FALSE(tracker.IsSingleWordUploadClean(c, 1));
+    tracker.UnmarkRegionAsCpuModified(c, WORD * 2);
+    REQUIRE(tracker.IsSingleWordUploadClean(c, WORD));
+    REQUIRE(tracker.IsSingleWordUploadClean(c + WORD - 1, 1));
+    REQUIRE(tracker.IsSingleWordUploadClean(c + WORD, PAGE));
+    REQUIRE_FALSE(tracker.IsSingleWordUploadClean(c + WORD - 1, 2));
+    REQUIRE_FALSE(tracker.IsSingleWordUploadClean(c, 0));
+    REQUIRE_FALSE(tracker.IsSingleWordUploadClean(~DAddr{0}, 1));
+
+    tracker.MarkRegionAsCpuModified(c + PAGE, 1);
+    tracker.CachedCpuWrite(c + WORD - 1, 1);
+    REQUIRE(tracker.IsSingleWordUploadClean(c, PAGE));
+    REQUIRE_FALSE(tracker.IsSingleWordUploadClean(c + PAGE - 1, 2));
+    REQUIRE_FALSE(tracker.IsRegionCpuModified(c + WORD - 1, 1));
+    REQUIRE_FALSE(tracker.IsSingleWordUploadClean(c + WORD - 1, 1));
+    for (u64 offset = 0; offset < WORD; offset += PAGE) {
+        for (u64 size = 1; size <= WORD - offset; size += PAGE) {
+            const DAddr address = c + offset + PAGE - 1;
+            REQUIRE(tracker.IsSingleWordUploadClean(address, size) ==
+                    tracker.IsRegionUploadClean(address, size));
+        }
+    }
+    tracker.FlushCachedWrites();
+    tracker.ForEachUploadRange(c, WORD, [](u64, size_t) {});
+    REQUIRE(tracker.IsSingleWordUploadClean(c, WORD));
+}
+
+TEST_CASE("MemoryTracker: GPU queries exclude untracked pages across word boundaries",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    REQUIRE_FALSE(tracker.IsRegionGpuModified(c, WORD));
+    tracker.UnmarkRegionAsCpuModified(c, WORD * 2);
+    tracker.MarkRegionAsGpuModified(c + PAGE, 1);
+    tracker.MarkRegionAsGpuModified(c + WORD - 1, 2);
+    REQUIRE_FALSE(tracker.IsRegionGpuModified(c, PAGE));
+    REQUIRE(tracker.IsRegionGpuModified(c + PAGE - 1, 2));
+    REQUIRE_FALSE(tracker.IsRegionGpuModified(c + PAGE * 2, WORD - PAGE * 3));
+    REQUIRE(tracker.IsRegionGpuModified(c + WORD - 1, 1));
+    REQUIRE(tracker.IsRegionGpuModified(c + WORD - 1, 2));
+
+    tracker.CachedCpuWrite(c + WORD - 1, 1);
+    REQUIRE_FALSE(tracker.IsRegionGpuModified(c + WORD - 1, 1));
+    REQUIRE(tracker.IsRegionGpuModified(c + WORD - 1, 2));
+    tracker.MarkRegionAsCpuModified(c + WORD, 1);
+    REQUIRE_FALSE(tracker.IsRegionGpuModified(c + WORD - 1, 2));
+    REQUIRE(tracker.IsRegionGpuModified(c, WORD));
+    tracker.UnmarkRegionAsGpuModified(c + PAGE, PAGE);
+    REQUIRE_FALSE(tracker.IsRegionGpuModified(c, WORD));
+}
+
+TEST_CASE("MemoryTracker: a repeated CPU write promotes only the cached pages it covers",
+          "[video_core][memory_tracker]") {
+    RasterizerInterface rasterizer;
+    MemoryTracker tracker{rasterizer};
+    const auto start = c + WORD - 3 * PAGE;
+    tracker.UnmarkRegionAsCpuModified(c, WORD * 2);
+    tracker.CachedCpuWrite(start, 3 * PAGE);
+    const auto calls = rasterizer.UpdateCalls();
+    const auto cached_epoch = tracker.CpuEpoch();
+
+    tracker.MarkRegionAsCpuModified(start + PAGE - 1, 2);
+    CHECK(tracker.CpuEpoch() != cached_epoch);
+    const auto dirty_epoch = tracker.CpuEpoch();
+    tracker.MarkRegionAsCpuModified(start, PAGE * 2);
+    CHECK(tracker.CpuEpoch() == dirty_epoch);
+    CHECK(rasterizer.UpdateCalls() == calls);
+    CHECK(tracker.CleanWordsHold(c, WORD));
+    CHECK_FALSE(tracker.IsRegionCpuModified(c + WORD - 1, 1));
+    CHECK(rasterizer.Count(c + WORD - 1) == 0);
+
+    std::vector<Range> uploads;
+    const auto record = [&](u64 address, size_t size) { uploads.emplace_back(address, size); };
+    tracker.ForEachDirtyUploadRange(c, WORD, record);
+    CHECK(uploads == std::vector<Range>{{start, 2 * PAGE}});
+    CHECK(rasterizer.Count(start) == 1);
+    // The upload walk protects the entire query, including the still-pending page.
+    CHECK(rasterizer.Count(c + WORD - 1) == 1);
+
+    uploads.clear();
+    tracker.FlushCachedWrites();
+    CHECK(rasterizer.Count(c + WORD - 1) == 0);
+    tracker.ForEachDirtyUploadRange(c, WORD, record);
+    CHECK(uploads == std::vector<Range>{{c + WORD - PAGE, PAGE}});
+    CHECK(rasterizer.Count(c + WORD - 1) == 1);
+    CHECK(tracker.IsSingleWordUploadClean(c, WORD));
+    CHECK(tracker.CleanWordsHold(c, WORD));
 }
 
 TEST_CASE("MemoryTracker: repeated CPU writes restore tracking after each upload", "[video_core]") {

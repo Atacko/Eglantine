@@ -28,6 +28,7 @@
 #include "common/settings.h"
 
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
+#include "video_core/renderer_vulkan/vk_gpu_pass_timer.h"
 #include "video_core/nx2.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 
@@ -1300,6 +1301,7 @@ bool TextureCacheRuntime::CopyPackedDepthStencil(
     VkImage image, PixelFormat format, VkFormat host_format, std::span<const VkBuffer> packed_buffers,
     std::span<const size_t> offsets, std::span<const BufferImageCopy> copies, bool upload,
     bool initialized, bool host_download) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::TextureCopy);
     const bool depth32 = format == PixelFormat::D32_FLOAT_S8_UINT;
     const bool depth_high = format == PixelFormat::S8_UINT_D24_UNORM ||
                             format == PixelFormat::X8_D24_UNORM;
@@ -1641,6 +1643,7 @@ void TextureCacheRuntime::BarrierFeedbackLoop() {
 
 void TextureCacheRuntime::ReinterpretImage(Image& dst, Image& src,
                                            std::span<const VideoCommon::ImageCopy> copies) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::TextureCopy);
     if (ENABLE_MSAA_RESOLVE_CONSUME) {
         InvalidateResolveShadow(dst.Handle());
     }
@@ -2583,6 +2586,7 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
 void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
                                     std::span<const VideoCommon::ImageCopy> copies,
                                     bool discard_destination) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::TextureCopy);
     if (discard_destination && src.IsRescaled() && !dst.IsRescaled()) {
         dst.ScaleUp(/*ignore=*/false, /*discard_contents=*/true);
     }
@@ -2744,6 +2748,7 @@ bool TextureCacheRuntime::PreserveDepthClear(Image& dst, const Image& src) {
 
 void TextureCacheRuntime::CopyImageMSAA(Image& dst, Image& src,
                                         std::span<const VideoCommon::ImageCopy> copies) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::TextureCopy);
     const bool msaa_to_non_msaa = src.info.num_samples > 1 && dst.info.num_samples == 1;
     const u32 num_samples = msaa_to_non_msaa ? src.info.num_samples : dst.info.num_samples;
     if (ENABLE_MSAA_RESOLVE_CONSUME && msaa_to_non_msaa && copies.size() == 1 &&
@@ -3019,6 +3024,7 @@ VkBuffer TextureCacheRuntime::DispatchPlainUnswizzle(
 }
 
 bool TextureCacheRuntime::UploadGpuUnswizzle(Image& image, std::span<const u8> source) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::ImageUpload);
     const auto params = VideoCommon::MakePlainUnswizzleParameters(image.info);
     if (!params || source.size() < u64{params->source_words} * 4) {
         return false;
@@ -5288,6 +5294,7 @@ void TextureCacheRuntime::AccelerateImageUpload(
     Image& image, const StagingBufferRef& map,
     std::span<const VideoCommon::SwizzleParameters> swizzles,
     u32 z_start, u32 z_count) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::AstcTranscode);
 
     if (IsPixelFormatASTC(image.info.format)) {
         if (bc_encoder_pass && WillUseGpuBcnTranscode(device, image.info)) {
@@ -5314,6 +5321,7 @@ void TextureCacheRuntime::AccelerateImageUpload(
 void TextureCacheRuntime::AccelerateImageUploadLayers(
     Image& image, const StagingBufferRef& map,
     std::span<const VideoCommon::SwizzleParameters> swizzles, std::span<const u32> layers) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::AstcTranscode);
     astc_decoder_pass->AssembleLayers(image, map, swizzles, layers);
 }
 
@@ -5384,6 +5392,7 @@ u64 TextureCacheRuntime::TranscodeDecodeBytes(const TranscodeScratch& t) {
 void TextureCacheRuntime::TranscodeAstcToBcnFused(
     Image& image, const StagingBufferRef& map,
     std::span<const VideoCommon::SwizzleParameters> swizzles) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::AstcTranscode);
     const ImageInfo& info = image.info;
     const u32 width = info.size.width;
     const u32 height = info.size.height;
@@ -5517,6 +5526,7 @@ bool TextureCacheRuntime::CanFuseAstc(const Image& image) const {
 void TextureCacheRuntime::TranscodeAstcToBcn(
     Image& image, const StagingBufferRef& map,
     std::span<const VideoCommon::SwizzleParameters> swizzles) {
+    const auto gpu_time = scheduler.ScopedGpuTime(GpuTime::AstcTranscode);
     if (astc_fusion_enabled && CanFuseAstc(image)) {
         return TranscodeAstcToBcnFused(image, map, swizzles);
     }

@@ -121,6 +121,12 @@ public:
         return last != 0 && elapsed >= 0 && elapsed < 250'000'000;
     }
 
+    /// Full-screen movies advance one image per present. Keep the 60 Hz clock
+    /// during high-refresh gameplay and when the speed limit is disabled.
+    u32 PresentationSpeed(Clock::time_point now, u32 speed) const {
+        return Active(now) && (speed == 0 || speed > 100) ? 100 : speed;
+    }
+
 private:
     static s64 Ticks(Clock::time_point now) {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();

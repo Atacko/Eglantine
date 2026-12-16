@@ -56,6 +56,11 @@ Reducing internal resolution scaling can reduce GPU workload; increasing it impr
 
 FSR 1 is a spatial upscaling/sharpening filter. It is not the same as NVIDIA DLSS, which is a separate game-specific replacement path and requires compatible game content, NVIDIA's Streamline loader, and DLSS files that the emulator does not provide. Frame generation is also separate: available options include Lossless Scaling (LSFG) or built-in optical-flow interpolation. Generated frames can make motion appear smoother, but do not increase the game's simulation or input rate and can add latency or artifacts.
 
+Presentation filters run on the host GPU after the game's own rendering. On weak GPUs, such as
+integrated graphics, **FXAA** and **ScaleForce** can cost several milliseconds per frame. Handheld
+Switch 2 titles such as Mario Kart World keep 3840 × 2160 present images and draw into their
+top-left 1920 × 1080. Anti-aliasing covers only that drawn area.
+
 For Ocarina of Time, `EDEN_NX2_OOT_AA=0` replaces the game's anti-aliasing pass with a bilinear copy. This can save GPU time, but reduces image quality and may look more aliased; it has no effect when DLSS is active. Leave it off unless the GPU cannot keep up.
 
 ## VSync and frame pacing
@@ -134,6 +139,21 @@ Vulkan and translation profile. Only a live draw or dispatch records a new obser
 `EDEN_NX2_NVN_PORTABLE_DISCOVERY=read` to reuse saved observations without collecting new ones,
 or set it to `0` to disable observation loading and recording.
 
+### Mario Kart World on the emulated GPU
+
+When the experimental dynamic FPS patch applies, **Low** GPU accuracy and **Default**
+fences let automatic frame queueing check for a suspended GPU channel as soon as the
+game presents a frame. If a channel is already suspended, Eglantine waits for the
+previous frame's fence immediately. This avoids spending up to 3 ms waiting for
+work that needs the game to continue. Leave `EDEN_NX2_FRAMES_AHEAD` unset for this
+behavior. Explicit frame queue settings still take precedence.
+
+The game's built-in timing modes target 30 or 60 FPS. Raising the speed limit can
+speed up gameplay. When benchmarking higher refresh rates, compare the race timer
+with elapsed wall time and turn off frame generation. With **1×** resolution in
+handheld mode, the game can render at 1920 × 1080. The separate **Switch 2 render
+target** setting applies to Vulkan VTX-HLE.
+
 ## Performance overlay
 
 **View > Show Performance Overlay** (default hotkey `Ctrl+V`) draws the **EGL PERF** panel over the running game. It shows emulation speed, FPS and frame-time statistics, a frame-time graph, host CPU and GPU load, RAM and VRAM use, busy emulator threads, and a limiter verdict.
@@ -167,6 +187,7 @@ The following NX2 switches are verified in the current source:
 | `EDEN_NX2_NVN_QUEUE_FINISH_PROGRESS=0` | Makes NVN `QueueFinish` wait for the global completion order even when its queue-local marker has completed. This is useful when comparing how a parked submission affects another queue. |
 | `EDEN_NX2_NVN_RECYCLE_RECORDED_WORDS=0` | Disables reuse of released NVN command recording storage. By default, the recorder can retain up to 16 MiB of idle storage for subsequent recordings. |
 | `EDEN_NX2_FENCE_BATCH=1` | Recommended batching of GPU fence releases to smooth frame times. |
+| `EDEN_NX2_IDLE_SPIN_US` | How long an idle guest CPU core polls before sleeping, in microseconds. Outside Android the Switch 2 default is 100, or 20 for Mario Kart World with its dynamic FPS patch on the emulated GPU. Android defaults to 0. |
 | `EDEN_NX2_FRAMES_AHEAD` | Values starting with `1` wait for the previous frame's fence, so the game can prepare the next frame while the GPU finishes the current one. If the previous frame is still on the GPU, the present also waits for the current frame. Other explicit values, including `0` and `2`, select the current frame. When unset, Xenoblade Chronicles 2 defaults to `1`. Donkey Kong Bananza, Ocarina of Time, and Splatoon Raiders default to `0` because running ahead can expose stale data. Other titles wait for the current frame unless a suspended GPU channel needs the game to proceed. |
 | `EDEN_NX2_TC_EXPECTED_MIB` and `EDEN_NX2_TC_CRITICAL_MIB` | Texture-cache memory thresholds in MiB. Raising thresholds may help with eviction under VRAM pressure, but can worsen out-of-memory problems. Adjust cautiously and only when investigating memory pressure. |
 | `EDEN_NX2_TENSOR=1` or `stub` | Experimental emulation of native tensor/matrix-multiply programs. `stub` is cheaper but may affect image output. Leave unset unless testing a game-specific issue. |

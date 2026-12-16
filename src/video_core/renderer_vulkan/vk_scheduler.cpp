@@ -31,6 +31,7 @@
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_gpu_pass_timer.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_texture_cache.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
@@ -58,13 +59,28 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
       master_semaphore{std::make_unique<MasterSemaphore>(device)},
       command_pool{std::make_unique<CommandPool>(*master_semaphore, device)},
       upload_batch{std::make_unique<UploadBatch>()} {
-
+    if (GpuPassTimer::Enabled()) {
+        pass_timer = std::make_unique<GpuPassTimer>(device);
+    }
     AcquireNewChunk();
     AllocateWorkerCommandBuffer();
     worker_thread = std::jthread([this](std::stop_token token) { WorkerThread(token); });
 }
 
 Scheduler::~Scheduler() = default;
+
+void Scheduler::MarkGpuTime(GpuTime category) {
+    if (!pass_timer) {
+        return;
+    }
+    Record([this, category](vk::CommandBuffer cmdbuf) { pass_timer->Category(cmdbuf, category); });
+}
+
+Scheduler::GpuTimeScope::~GpuTimeScope() {
+    if (scheduler != nullptr) {
+        scheduler->MarkGpuTime(GpuTime::Outside);
+    }
+}
 
 u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     if (VideoCommon::GpuSplit::check_owner) [[unlikely]] {
@@ -274,8 +290,11 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
     // A pass that begins with a clear writes its attachments before any draw.
     render_pass_depth_written = clear_value_count != 0;
     HoldPass();
-    Record([renderpass, framebuffer_handle, render_area, values, clear_value_count,
-            after_compute](vk::CommandBuffer cmdbuf) {
+    Record([this, renderpass, framebuffer_handle, render_area, values, clear_value_count,
+            after_compute, images = framebuffer->NumImages()](vk::CommandBuffer cmdbuf) {
+        if (pass_timer) [[unlikely]] {
+            pass_timer->PassBegin(cmdbuf, render_area.width, render_area.height, images);
+        }
         const VkRenderPassBeginInfo renderpass_bi{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .pNext = nullptr,
@@ -504,6 +523,9 @@ void Scheduler::AllocateWorkerCommandBuffer() {
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         .pInheritanceInfo = nullptr,
     });
+    if (pass_timer) [[unlikely]] {
+        pass_timer->Begin(current_cmdbuf);
+    }
     current_upload_cmdbuf = {};
 }
 
@@ -555,6 +577,9 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
                                                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
                                                   WRITE_BARRIER);
             current_upload_cmdbuf.End();
+        }
+        if (pass_timer) [[unlikely]] {
+            pass_timer->End(cmdbuf);
         }
         cmdbuf.End();
 
@@ -640,13 +665,16 @@ void Scheduler::EndRenderPass()
         query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
         query_cache->NotifySegment(false);
 
-        Record([num_images = num_renderpass_images,
+        Record([this, num_images = num_renderpass_images,
                 images = renderpass_images,
                 ranges = renderpass_image_ranges,
                 emit_xfb_barrier,
                 wfi_stages](vk::CommandBuffer cmdbuf) {
             const EndRenderPassBarriers built = BuildEndRenderPassBarriers(num_images, images, ranges);
             cmdbuf.EndRenderPass();
+            if (pass_timer) [[unlikely]] {
+                pass_timer->PassEnd(cmdbuf);
+            }
             if (built.count != 0) {
                 cmdbuf.PipelineBarrier(built.src_stages, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0,
                                        nullptr, nullptr, vk::Span(built.barriers.data(), built.count));
@@ -809,6 +837,14 @@ void Scheduler::ReleasePass() {
             pre_pass.push_back(std::move(held));
         }
         chunks.clear();
+    }
+    if (any_stage && pass_timer) [[unlikely]] {
+        std::unique_ptr<CommandChunk> mark = TakeReserveChunk();
+        auto command = [this](vk::CommandBuffer cmdbuf) {
+            pass_timer->Category(cmdbuf, GpuTime::MeshPrepass);
+        };
+        (void)mark->Record<true>(command);
+        pre_pass.insert(pre_pass.begin(), std::move(mark));
     }
     if (any_stage) {
         // The pass's draws read the mesh output in their vertex shaders and their vertex counts

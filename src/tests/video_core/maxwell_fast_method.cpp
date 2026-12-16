@@ -27,6 +27,7 @@
 #include "video_core/gpu.h"
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
+#include "video_core/nx2.h"
 #include "video_core/renderer_null/null_rasterizer.h"
 
 namespace VideoCommon {
@@ -458,6 +459,26 @@ TEST_CASE("GpuSplit CB batching respects device remaps within GPU big pages",
         REQUIRE(engine->regs.const_buffer.offset == 8);
     }
     f.Compare();
+
+    // Only the second 4 KiB page of the big mapping contains proven shader code.
+    constexpr DAddr code = 0x11000;
+    auto& pages = Tegra::g_nx2_proven_code_pages[(code >> Tegra::Nx2WrittenPageBits) / 64];
+    const u64 saved_pages = pages.exchange(0);
+    const bool saved_flag = Tegra::g_nx2_has_proven_code.load();
+    SCOPE_EXIT {
+        pages.store(saved_pages);
+        Tegra::g_nx2_has_proven_code.store(saved_flag);
+    };
+    Tegra::Nx2MarkProvenCode(code, 4);
+    const std::array<u32, 2> data{1, 2};
+    const u64 before = Tegra::g_nx2_code_epoch.load();
+    f.memory.WriteBlockCached(0x100ff8, data.data(), sizeof(data));
+    CHECK(Tegra::g_nx2_code_epoch.load() == before);
+    f.memory.WriteBlockCached(0x100ffc, data.data(), sizeof(data));
+    const u64 after = Tegra::g_nx2_code_epoch.load();
+    CHECK(after > before);
+    f.memory.WriteWordsCached(0x100ffc, data.data(), data.size());
+    CHECK(Tegra::g_nx2_code_epoch.load() > after);
 }
 
 TEST_CASE("GpuSplit dispatch preserves mapped uploads and macro boundaries",

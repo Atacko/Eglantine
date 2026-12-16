@@ -376,47 +376,48 @@ private:
         }
 
         void Instruction(Word pc, Word count, const Decoded& d) {
-            // FIFO loads, in lane order.
+            // Decode accounts for every operand and output that can select a FIFO load.
+            // When both loads are present, eax and rcx are still live from the first.
             for (Word i = 0; i < 2; ++i) {
-                const Xbyak::Reg32 load = i == 0 ? r12d : r13d;
                 if (!d.load[i]) {
-                    xor_(load, load);
                     continue;
                 }
-                mov(eax, dword[st + offsetof(State, consumed)]);
+                const bool first = i == 0 || !d.load[0];
+                if (first) {
+                    mov(eax, dword[st + offsetof(State, consumed)]);
+                }
                 cmp(eax, dword[st + offsetof(State, params_size)]);
                 jae(fail_underflow, T_NEAR);
-                mov(rcx, qword[st + offsetof(State, params)]);
-                mov(load, dword[rcx + rax * 4]);
+                if (first) {
+                    mov(rcx, qword[st + offsetof(State, params)]);
+                }
+                mov(i == 0 ? r12d : r13d, dword[rcx + rax * 4]);
                 inc(eax);
                 mov(dword[st + offsetof(State, consumed)], eax);
             }
             if (!d.pred_mode) {
-                Body(pc, count, d, 15);
+                Body(pc, count, d, 15, true);
                 return;
             }
             Xbyak::Label when_false;
             Get(eax, d, d.pred_reg, 0);
             test(eax, eax);
             jz(when_false, T_NEAR);
-            Body(pc, count, d, d.mask_true);
+            Body(pc, count, d, d.mask_true, false);
             L(when_false);
-            Body(pc, count, d, d.mask_false);
+            Body(pc, count, d, d.mask_false, true);
         }
 
-        void Body(Word pc, Word count, const Decoded& d, Word mask) {
-            // An inactive lane's result reads as 0 when an output selects it.
-            for (Word lane = 0; lane < 2; ++lane) {
-                if (mask & (1U << lane)) continue;
-                bool selected = false;
+        void Body(Word pc, Word count, const Decoded& d, Word mask, bool fallthrough) {
+            const auto used = [&](Word lane) {
                 for (Word out = 0; out < 2; ++out) {
-                    if (!(mask & (4U << out))) continue;
-                    selected |= d.out_method[out] == lane + 1 || d.out_emit[out] == lane + 1;
+                    if ((mask & (4U << out)) &&
+                        (d.out_method[out] == lane + 1 || d.out_emit[out] == lane + 1)) {
+                        return true;
+                    }
                 }
-                if (selected) {
-                    xor_(lane == 0 ? r14d : r15d, lane == 0 ? r14d : r15d);
-                }
-            }
+                return false;
+            };
             const bool flow = ((mask & 1) && IsFlow(d.op[0])) || ((mask & 2) && IsFlow(d.op[1]));
             if (flow) {
                 mov(dword[st + offsetof(State, next_pc)], pc + 1);
@@ -434,19 +435,29 @@ private:
                 mov(dword[st + offsetof(State, scratch_y)], eax);
             }
             for (Word lane = 0; lane < 2; ++lane) {
+                const auto& result = lane == 0 ? r14d : r15d;
                 if (!(mask & (1U << lane))) {
+                    if (used(lane)) {
+                        xor_(result, result);
+                    }
                     continue;
                 }
                 if (lane == 1 && early_operands) {
                     mov(ecx, dword[st + offsetof(State, scratch_x)]);
                     mov(edx, dword[st + offsetof(State, scratch_y)]);
+                    Lane(pc, d, lane);
+                } else if (d.op[lane] == 0 && (d.src_a[lane] == 24 || d.src_b[lane] == 24)) {
+                    // ADD with the zero register still clears carry.
+                    Get(eax, d, d.src_a[lane] == 24 ? d.src_b[lane] : d.src_a[lane], lane);
+                    mov(dword[st + offsetof(State, carry)], 0);
                 } else {
                     Get(ecx, d, d.src_a[lane], lane);
                     Get(edx, d, d.src_b[lane], lane);
+                    Lane(pc, d, lane);
                 }
-                Lane(pc, d, lane);
-                // eax holds the lane's value.
-                mov(lane == 0 ? r14d : r15d, eax);
+                if (used(lane)) {
+                    mov(result, eax);
+                }
                 if (d.dst[lane] < 24) {
                     mov(dword[st + RegOffset(d.dst[lane])], eax);
                 } else if (d.dst[lane] != 24) {
@@ -457,7 +468,11 @@ private:
                 if (!(mask & (4U << lane))) {
                     continue;
                 }
-                if (d.out_method[lane]) {
+                if (d.out_method[lane] == 5 || d.out_method[lane] == 6) {
+                    const Word method = d.imm[d.out_method[lane] - 5];
+                    mov(dword[st + offsetof(State, method)], method & 0xfff);
+                    mov(dword[st + offsetof(State, increment)], (method >> 12) & 15);
+                } else if (d.out_method[lane]) {
                     Output(eax, d, d.out_method[lane]);
                     mov(ecx, eax);
                     and_(ecx, 0xfff);
@@ -535,17 +550,18 @@ private:
             }
             if (flow) {
                 mov(eax, dword[st + offsetof(State, next_pc)]);
-                if (pc + 1 < count) {
-                    cmp(eax, pc + 1);
-                    jne(dispatch, T_NEAR);
-                    jmp(labels[pc + 1], T_NEAR);
-                } else {
+                if (pc + 1 == count) {
                     jmp(dispatch, T_NEAR);
+                    return;
                 }
-            } else if (pc + 1 < count) {
-                jmp(labels[pc + 1], T_NEAR);
-            } else {
+                cmp(eax, pc + 1);
+                jne(dispatch, T_NEAR);
+            }
+            if (pc + 1 == count) {
                 jmp(fail_outside, T_NEAR);
+            } else if (!fallthrough) {
+                // Only the true arm of a predicate must jump over another body.
+                jmp(labels[pc + 1], T_NEAR);
             }
         }
 

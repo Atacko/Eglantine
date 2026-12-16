@@ -14,6 +14,8 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "tests/core/system_test_context.h"
+#include "video_core/control/channel_state.h"
+#include "video_core/dma_pusher.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/rasterizer_interface.h"
@@ -197,6 +199,83 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
         check(address_space_end - back, back);
         check(address_space_end - back, back + 1);
     }
+}
+
+TEST_CASE("GPU address translations follow page remaps and holes", "[memory_manager]") {
+    const bool native = GENERATE(false, true);
+    const u64 big_bits = GENERATE(16ULL, 17ULL);
+    CAPTURE(native, big_bits);
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, big_bits};
+    memory.BindRasterizer(&rasterizer);
+    if (native) {
+        memory.EnableNativeTiling();
+    }
+
+    constexpr GPUVAddr base = 0x4000'0000;
+    constexpr DAddr first = 0x1000'0000;
+    constexpr DAddr second = 0x2000'0000;
+    constexpr u64 small_page = 0x1000;
+    const u64 big_page = 1ULL << big_bits;
+    const GPUVAddr next = base + big_page;
+    memory.Map(base, first, big_page, Tegra::PTEKind::PITCH, true);
+    memory.Map(next, second, small_page, Tegra::PTEKind::PITCH, false);
+    CHECK(memory.GpuToCpuAddress(next - 1) == first + big_page - 1);
+    CHECK(memory.GpuToCpuAddress(next + 17) == second + 17);
+    CHECK_FALSE(memory.GpuToCpuAddress(next + small_page));
+    CHECK_FALSE(memory.GpuToCpuAddress(base + (1ULL << 32)));
+
+    memory.Map(base, second, big_page, Tegra::PTEKind::PITCH, true);
+    memory.Map(next, first, small_page, Tegra::PTEKind::PITCH, false);
+    CHECK(memory.GpuToCpuAddress(next - 1) == second + big_page - 1);
+    CHECK(memory.GpuToCpuAddress(next + 17) == first + 17);
+    memory.MapSparse(base, big_page, true);
+    memory.Unmap(next, small_page);
+    CHECK_FALSE(memory.GpuToCpuAddress(next - 1));
+    CHECK_FALSE(memory.GpuToCpuAddress(next + 17));
+}
+
+TEST_CASE("Command snapshots refresh the interrupted entry and all subsequent entries",
+          "[memory_manager][gpu_split_dispatch]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    Core::DeviceMemory physical;
+    Tegra::MaxwellDeviceMemoryManager device_memory{physical};
+    NullRasterizer rasterizer;
+    Tegra::MemoryManager memory{system, device_memory, 32, 1ULL << 31, 16};
+    memory.BindRasterizer(&rasterizer);
+    Tegra::Control::ChannelState channel{0};
+    Tegra::DmaPusher pusher{system, memory, channel};
+    constexpr GPUVAddr window = 0x4000'0000;
+    memory.MapSparse(window, 0x10000, true);
+
+    Tegra::CommandList list{3};
+    for (size_t i = 0; i < list.command_lists.size(); ++i) {
+        list.command_lists[i].addr.Assign(window + i * 8);
+        list.command_lists[i].size.Assign(2);
+    }
+    list.submitted_offsets = {0, 2, 4};
+    list.submitted_words.resize(6, Tegra::CommandHeader{.argument = 0xfeed});
+    list.deferred_entries = {1, 2};
+    list.front_deferred_cursor = 1;
+    list.front_deferred_index = 1;
+    pusher.RefreshSnapshot(list, 2, 1);
+    REQUIRE(list.snapshot_suspensions == 2);
+    REQUIRE(list.deferred_entries.empty());
+    REQUIRE(list.front_deferred_cursor == 0);
+    REQUIRE(list.front_deferred_index == 0);
+    for (size_t i = 0; i < list.submitted_words.size(); ++i) {
+        REQUIRE(list.submitted_words[i].argument == (i < 2 ? 0xfeedU : 0U));
+    }
+
+    pusher.RefreshSnapshot(list, 4);
+    REQUIRE(list.snapshot_suspensions == 4);
+    REQUIRE(list.submitted_words[0].argument == 0);
+    REQUIRE(list.submitted_words[1].argument == 0);
 }
 
 TEST_CASE("ReadU32 with a page cache reads what Read<u32> reads", "[memory_manager]") {

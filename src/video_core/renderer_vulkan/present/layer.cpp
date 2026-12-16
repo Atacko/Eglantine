@@ -7,6 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cmath>
 #include <variant>
 #include "video_core/present.h"
 #include "video_core/renderer_vulkan/present/anti_alias_pass.h"
@@ -128,6 +129,20 @@ void Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
         texture_info ? texture_info->image_view : *raw_image_views[image_index];
 
     if (auto* fxaa = std::get_if<FXAA>(&anti_alias)) {
+        // Handheld titles draw into the top-left of their docked-size present images (Mario Kart
+        // World: 1920x1080 of 3840x2160); anti-aliasing the rest was three quarters of the pass.
+        const auto shown = Tegra::NormalizeCrop(framebuffer, texture_width, texture_height);
+        if (shown.left == 0.0f && shown.top == 0.0f) {
+            const auto edge = [](f32 fraction, u32 size) {
+                // One texel more: the window pass filters across the crop's edge.
+                return (std::min)(size, static_cast<u32>(std::ceil(fraction * f32(size))) + 1);
+            };
+            const VkExtent2D extent{Settings::values.resolution_info.ScaleUp(raw_width),
+                                    Settings::values.resolution_info.ScaleUp(raw_height)};
+            fxaa->SetDrawnArea({edge(shown.right, extent.width), edge(shown.bottom, extent.height)});
+        } else {
+            fxaa->SetDrawnArea({});
+        }
         fxaa->Draw(device, scheduler, image_index, &source_image, &source_image_view);
     } else if (auto* smaa = std::get_if<SMAA>(&anti_alias)) {
         smaa->Draw(device, scheduler, image_index, &source_image, &source_image_view);

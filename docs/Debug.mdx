@@ -22,6 +22,16 @@ On desktop, open **Settings > Debug** and enable **Enable Graphics Debugging**. 
 
 Run the problematic game again with graphics debugging enabled. It can make the game run extremely slowly.
 
+### GPU pass timing
+
+`EDEN_NX2_GPU_PASS_TIMING=1` writes Vulkan timestamps around each render pass and around compute
+dispatches, texture copies, ASTC transcodes, buffer copies and presentation. Every two seconds the
+log gets a `GPU pass timing` line with the GPU milliseconds per second spent in render passes,
+grouped by render area and attachment count, and in each kind of work outside them. Divide by the
+frame rate for milliseconds per frame. The timestamps cost a little GPU time, so compare runs that
+both have it on. It covers the scheduler's command buffers only, not frame generation or other
+queues.
+
 ### Debug logs
 
 On desktop, open **Settings > Debug > Open Log Location**. On Android, use **Share Debug Logs**. Include the logs in bug reports, except for some UI-only issues; they are still helpful for those reports.

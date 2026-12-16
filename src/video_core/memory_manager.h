@@ -72,7 +72,15 @@ public:
     /// Binds a renderer to the memory manager.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
-    [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const;
+    [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const {
+        if (!IsWithinGPUAddressRange(addr)) {
+            return std::nullopt;
+        }
+        // Native draws stream across many 4 KiB pages. Looking them up directly avoids a
+        // mapping-run search on every translation cache miss.
+        const u64 serial = GetMapSerial();
+        return UsesNativeTiling() ? TranslatePage(addr) : CachedAddress(addr, serial);
+    }
 
     [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr, std::size_t size) const;
 
@@ -257,7 +265,12 @@ private:
     const MappingSnapshot& CurrentSnapshot() const;
 
     void ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size, VideoCommon::CacheType which, bool unsafe) const;
-    void WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, VideoCommon::CacheType which, bool unsafe);
+
+    enum class WriteMode { Safe, Unsafe, Cached };
+
+    template <WriteMode mode>
+    void WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size,
+                        VideoCommon::CacheType which = VideoCommon::CacheType::None);
 
     [[nodiscard]] std::size_t PageEntryIndex(GPUVAddr gpu_addr, bool is_big_page) const {
         if (is_big_page) {
@@ -307,7 +320,31 @@ private:
     GPUVAddr PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);
     GPUVAddr BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);
 
-    inline EntryType GetEntry(size_t position, bool is_big_page) const;
+    [[nodiscard]] EntryType GetEntry(size_t position, bool is_big_page) const {
+        const size_t page = position >> (is_big_page ? big_page_bits : page_bits);
+        const u64 word = (is_big_page ? big_entries : entries)[page / 32];
+        return static_cast<EntryType>((word >> (2 * (page % 32))) & 3);
+    }
+
+    [[nodiscard]] std::optional<DAddr> TranslatePage(GPUVAddr addr) const {
+        const bool big = GetEntry(addr, true) == EntryType::Mapped;
+        if (!big && GetEntry(addr, false) != EntryType::Mapped) {
+            return std::nullopt;
+        }
+        const size_t index = PageEntryIndex(addr, big);
+        const DAddr page = big ? big_page_table_dev[index] : page_table[index];
+        const DAddr device_addr =
+            (page << cpu_page_bits) + (addr & (big ? big_page_mask : page_mask));
+        if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
+            ReportInvalidAddress(addr, device_addr);
+            return std::nullopt;
+        }
+        return device_addr;
+    }
+
+    static void ReportInvalidAddress(GPUVAddr gpu_addr, DAddr device_addr);
+    [[nodiscard]] std::optional<DAddr> CachedAddress(GPUVAddr gpu_addr, u64 serial) const;
+
     inline void SetEntry(size_t position, EntryType entry, bool is_big_page);
 
     Common::MultiLevelPageTable<u32> page_table;
