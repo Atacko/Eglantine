@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <limits>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -19,7 +20,10 @@
 #include "qt_common/util/compress.h"
 #include "tester_build_runner.h"
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#else
 #include <csignal>
 #include <unistd.h>
 #endif
@@ -245,6 +249,11 @@ std::optional<int> TesterBuildRunner::RunStep(const TesterBuild::Step& step,
     }
 #endif
     Log(QStringLiteral("$ ") + program + QLatin1Char(' ') + args.join(QLatin1Char(' ')));
+#ifdef _WIN32
+    if (step.elevated) {
+        return RunElevatedWindows(program, args, step.cwd);
+    }
+#endif
 
     QProcess process;
     process.setProcessEnvironment(env);
@@ -617,7 +626,7 @@ bool TesterBuildRunner::EnsureToolchain() {
             return false;
         }
         if (missing.Empty()) {
-            return true;
+            return m_platform != TesterBuild::Platform::Windows || OfferClangComponent();
         }
         if (installed) {
             QStringList names;
@@ -693,6 +702,8 @@ void TesterBuildRunner::DetectWindows() {
     m_have_vs_env = false;
     m_old_vs = false;
     m_clang_cl.clear();
+    m_vs_install.clear();
+    m_cl.clear();
     m_tools.compiler = false;
     if (!fs::exists(TesterBuild::VsWherePath())) {
         return;
@@ -731,10 +742,12 @@ void TesterBuildRunner::DetectWindows() {
     for (const auto& [name, value] : TesterBuild::ParseEnvironment(OutputUtf8(output))) {
         env.insert(Q(name), Q(value));
     }
-    if (!TesterBuild::FindProgram("cl", PathEnv(env)).empty()) {
+    if (auto cl = TesterBuild::FindProgram("cl", PathEnv(env)); !cl.empty()) {
         m_vs_env = env;
         m_have_vs_env = true;
         m_tools.compiler = true;
+        m_vs_install = install;
+        m_cl = std::move(cl);
         // Release builds use Visual Studio's clang-cl; without its Clang component, fall back to
         // cl.exe (Build Tools installed before the recipe asked for the component).
         std::error_code ec;
@@ -743,11 +756,116 @@ void TesterBuildRunner::DetectWindows() {
             Log(tr("Compiler: clang-cl from Visual Studio (%1).")
                     .arg(QDir::toNativeSeparators(ToQ(clang_cl))));
         } else {
-            Log(tr("Compiler: cl.exe. Add the \"C++ Clang tools for Windows\" component in the "
-                   "Visual Studio Installer to build with clang-cl like the release builds."));
+            Log(tr("Compiler: cl.exe (%1). Visual Studio's \"C++ Clang tools for Windows\" "
+                   "component is not installed.")
+                    .arg(QDir::toNativeSeparators(ToQ(m_cl))));
         }
     }
 }
+
+bool TesterBuildRunner::OfferClangComponent() {
+    if (!m_clang_cl.empty() || m_vs_install.empty() || m_clang_offered) {
+        return !IsCanceled();
+    }
+    m_clang_offered = true;
+
+    // The installer puts the component next to the installation and caches its download on the
+    // system drive.
+    std::error_code ec;
+    std::uintmax_t free_bytes = std::numeric_limits<std::uintmax_t>::max();
+    const auto system_drive =
+        qEnvironmentVariable("SystemDrive", QStringLiteral("C:")) + QStringLiteral("\\");
+    for (const auto& path : {m_vs_install, ToPath(system_drive)}) {
+        if (const auto space = fs::space(path, ec); !ec) {
+            free_bytes = (std::min)(free_bytes, space.available);
+        }
+    }
+    constexpr double GiB = 1024.0 * 1024.0 * 1024.0;
+    if (free_bytes < TesterBuild::VsClangMinFreeBytes) {
+        Log(tr("Only %1 GB of disk space is free, and adding Visual Studio's Clang tools needs "
+               "about %2 GB, so they are not offered; building with cl.exe.")
+                .arg(static_cast<double>(free_bytes) / GiB, 0, 'f', 1)
+                .arg(static_cast<double>(TesterBuild::VsClangMinFreeBytes) / GiB, 0, 'f', 0));
+        return !IsCanceled();
+    }
+
+    const QStringList items{tr("C++ Clang tools for Windows - %1")
+                                .arg(Q(std::string{TesterBuild::VsClangComponent}))};
+    const bool accepted = Consent(
+        items,
+        tr("Release builds are compiled with clang-cl. Your Visual Studio Build Tools do not "
+           "have its Clang component, so this build would use cl.exe, which can stop on errors "
+           "that release builds do not have. The Visual Studio Installer can add the component "
+           "to your installation; nothing else is changed or removed. This can download a few "
+           "GB and needs administrator approval: Windows will ask for it."),
+        {}, tr("Add Clang Tools"), tr("Build with cl.exe"));
+    if (IsCanceled()) {
+        return false;
+    }
+    if (!accepted) {
+        Log(tr("Building with cl.exe."));
+        return true;
+    }
+
+    const auto step = TesterBuild::VsAddComponentStep(m_vs_install, TesterBuild::VsClangComponent);
+    emit StepStarted(Q(step.label));
+    emit Progress(0, 0);
+    const auto code = RunStep(step, m_base_env);
+    if (IsCanceled()) {
+        return false;
+    }
+    // 3010: installed, and Windows wants a restart, which building does not need.
+    if (code && *code != 0 && *code != 3010) {
+        Log(tr("The Visual Studio Installer exited with code %1.").arg(*code));
+    }
+    DetectWindows();
+    if (m_clang_cl.empty()) {
+        Log(tr("Visual Studio's Clang tools are still missing; building with cl.exe."));
+    }
+    return !IsCanceled();
+}
+
+#ifdef _WIN32
+std::optional<int> TesterBuildRunner::RunElevatedWindows(const QString& program,
+                                                         const QStringList& args,
+                                                         const fs::path& cwd) {
+    QStringList quoted;
+    for (const auto& arg : args) {
+        quoted << (arg.isEmpty() || arg.contains(QLatin1Char(' '))
+                       ? QLatin1Char('"') + arg + QLatin1Char('"')
+                       : arg);
+    }
+    const auto file = QDir::toNativeSeparators(program).toStdWString();
+    const auto parameters = quoted.join(QLatin1Char(' ')).toStdWString();
+    const auto directory = cwd.wstring();
+
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    info.lpVerb = L"runas";
+    info.lpFile = file.c_str();
+    info.lpParameters = parameters.c_str();
+    info.lpDirectory = directory.empty() ? nullptr : directory.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&info) || info.hProcess == nullptr) {
+        const auto error = GetLastError();
+        Log(error == ERROR_CANCELLED ? tr("Administrator approval was declined.")
+                                     : tr("Could not start: Windows error %1").arg(error));
+        return std::nullopt;
+    }
+    // An elevated process cannot be stopped from here; canceling only stops waiting for it.
+    while (WaitForSingleObject(info.hProcess, 250) == WAIT_TIMEOUT) {
+        if (IsCanceled()) {
+            CloseHandle(info.hProcess);
+            return std::nullopt;
+        }
+    }
+    DWORD code = 1;
+    GetExitCodeProcess(info.hProcess, &code);
+    CloseHandle(info.hProcess);
+    return static_cast<int>(code);
+}
+#endif
 
 bool TesterBuildRunner::DetectLinux(Missing& missing) {
     const auto path = PathEnv(m_base_env);
@@ -789,9 +907,10 @@ bool TesterBuildRunner::DetectLinux(Missing& missing) {
 }
 
 bool TesterBuildRunner::Consent(const QStringList& items, const QString& text,
-                                const QString& command, const QString& accept_label) {
+                                const QString& command, const QString& accept_label,
+                                const QString& decline_label) {
     m_reply.tryAcquire(m_reply.available());
-    emit ConsentNeeded(items, text, command, accept_label);
+    emit ConsentNeeded(items, text, command, accept_label, decline_label);
     m_reply.acquire();
     return !IsCanceled() && m_reply_accept;
 }
@@ -960,7 +1079,7 @@ TesterBuild::BuildRequest TesterBuildRunner::MakeRequest() const {
     request.commit = m_commit;
     request.system_qt = m_system_qt;
     request.fresh = m_fresh_configure;
-    request.c_compiler = m_clang_cl;
+    request.c_compiler = m_clang_cl.empty() ? m_cl : m_clang_cl;
     return request;
 }
 
@@ -1064,6 +1183,12 @@ void TesterBuildRunner::ChooseQt() {
 
 bool TesterBuildRunner::Build() {
     ChooseQt();
+    // CMake keeps the compiler of an existing cache, so switching needs a fresh configure.
+    if (const auto wanted = m_clang_cl.empty() ? m_cl : m_clang_cl;
+        TesterBuild::CompilerChanged(TesterBuild::ConfiguredCxxCompiler(m_layout), wanted)) {
+        Log(tr("The build folder was configured with another compiler; configuring it again."));
+        m_fresh_configure = true;
+    }
     const auto env = BuildEnvironment();
     for (const auto& step : TesterBuild::BuildSteps(MakeRequest())) {
         emit StepStarted(Q(step.label));

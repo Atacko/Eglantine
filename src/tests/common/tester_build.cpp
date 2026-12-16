@@ -1244,6 +1244,44 @@ TEST_CASE("UsableSystemQt and the configure flags it adds", "[tester]") {
     CHECK(ConfiguredWithBundledQt(layout) == false);
 }
 
+TEST_CASE("ConfiguredCxxCompiler and CompilerChanged", "[tester]") {
+    TempDir dir;
+    const auto layout = MakeLayout(dir.path);
+    CHECK(ConfiguredCxxCompiler(layout).empty());
+    Write(layout.build / "CMakeCache.txt",
+          "CMAKE_CXX_COMPILER_AR:FILEPATH=C:/VS/lib.exe\n"
+          "CMAKE_CXX_COMPILER:FILEPATH=C:/Program Files/VS/VC/Tools/Llvm/x64/bin/clang-cl.exe\r\n"
+          "CMAKE_C_COMPILER:FILEPATH=C:/x/cl.exe\n");
+    const auto configured = ConfiguredCxxCompiler(layout);
+    CHECK(configured == fs::path{"C:/Program Files/VS/VC/Tools/Llvm/x64/bin/clang-cl.exe"});
+
+    // Same compiler: separators and case do not matter.
+    CHECK_FALSE(CompilerChanged(configured,
+                                fs::path{"c:\\program files\\VS\\VC\\Tools\\Llvm\\x64\\bin\\CLANG-CL.exe"}));
+    // Switching to cl.exe, or to another clang-cl, needs a fresh configure.
+    CHECK(CompilerChanged(configured, fs::path{"C:/Program Files/VS/VC/Tools/MSVC/14.52/bin/"
+                                               "Hostx64/x64/cl.exe"}));
+    CHECK(CompilerChanged(configured, fs::path{"C:/Program Files/LLVM/bin/clang-cl.exe"}));
+    // Nothing configured yet, or no compiler chosen: nothing to redo.
+    CHECK_FALSE(CompilerChanged({}, configured));
+    CHECK_FALSE(CompilerChanged(configured, {}));
+}
+
+TEST_CASE("VsAddComponentStep", "[tester]") {
+    const auto step = VsAddComponentStep(fs::path{"C:/Program Files/VS"}, VsClangComponent);
+    CHECK(step.elevated);
+    CHECK_FALSE(step.capture);
+    CHECK(step.program.filename() == "setup.exe");
+    CHECK(step.program.parent_path() == VsWherePath().parent_path());
+    // A modify that adds the one component and removes nothing.
+    CHECK(step.args == std::vector<std::string>{"modify", "--installPath", "C:/Program Files/VS",
+                                                "--add", std::string{VsClangComponent},
+                                                "--passive", "--norestart"});
+    CHECK(std::ranges::none_of(step.args, [](const std::string& arg) {
+        return arg == "--remove" || arg == "--removeOos";
+    }));
+}
+
 TEST_CASE("Root setting and moving the experimental builds folder", "[tester]") {
     TempDir dir;
     const auto config = dir.path / "config";

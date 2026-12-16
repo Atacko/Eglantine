@@ -809,6 +809,17 @@ fs::path VsClangClPath(const fs::path& vs_install) {
     return vs_install / "VC" / "Tools" / "Llvm" / "x64" / "bin" / "clang-cl.exe";
 }
 
+Step VsAddComponentStep(const fs::path& vs_install, std::string_view component) {
+    return {"vs-add-component",
+            "Adding the Clang tools to Visual Studio",
+            VsWherePath().parent_path() / "setup.exe",
+            {"modify", "--installPath", PathToUtf8(vs_install), "--add", std::string{component},
+             "--passive", "--norestart"},
+            {},
+            true,
+            false};
+}
+
 std::vector<std::pair<std::string, std::string>> ParseEnvironment(std::string_view output) {
     std::vector<std::pair<std::string, std::string>> environment;
     std::istringstream stream{std::string{output}};
@@ -1093,6 +1104,38 @@ std::optional<bool> ConfiguredWithBundledQt(const Layout& layout) {
         return std::nullopt;
     }
     return cache.find("YUZU_USE_BUNDLED_QT:BOOL=ON") != std::string::npos;
+}
+
+fs::path ConfiguredCxxCompiler(const Layout& layout) {
+    const auto cache = ReadFile(layout.build / "CMakeCache.txt");
+    std::istringstream stream{cache};
+    for (std::string line; std::getline(stream, line);) {
+        if (!line.starts_with("CMAKE_CXX_COMPILER:")) {
+            continue;
+        }
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) {
+            break;
+        }
+        return PathFromUtf8(Trim(std::string_view{line}.substr(equals + 1)));
+    }
+    return {};
+}
+
+bool CompilerChanged(const fs::path& configured, const fs::path& wanted) {
+    if (configured.empty() || wanted.empty()) {
+        return false;
+    }
+    // CMake stores forward slashes; Windows paths compare without regard to case.
+    const auto normal = [](const fs::path& path) {
+        auto text = PathToUtf8(path.lexically_normal());
+        std::ranges::replace(text, '\\', '/');
+        std::ranges::transform(text, text.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        return text;
+    };
+    return normal(configured) != normal(wanted);
 }
 
 std::optional<std::string> ParseRevParse(std::string_view output) {

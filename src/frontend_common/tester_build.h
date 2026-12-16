@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -183,6 +184,13 @@ Step VcVarsStep(const std::filesystem::path& vs_install);
 // whether or not it is installed. Windows builds use it when it exists: its version matches the
 // installation's STL, which an older standalone LLVM on PATH may not.
 std::filesystem::path VsClangClPath(const std::filesystem::path& vs_install);
+// The Visual Studio Installer component that provides VsClangClPath.
+inline constexpr std::string_view VsClangComponent = "Microsoft.VisualStudio.Component.VC.Llvm.Clang";
+// Free space asked for before offering to add it: its download cache plus the installed files.
+inline constexpr std::uintmax_t VsClangMinFreeBytes = std::uintmax_t{8} << 30;
+// Adds `component` to an existing installation with the Visual Studio Installer. A modify only
+// adds what is listed and removes nothing. Elevated: the installer needs administrator rights.
+Step VsAddComponentStep(const std::filesystem::path& vs_install, std::string_view component);
 std::vector<std::pair<std::string, std::string>> ParseEnvironment(std::string_view output);
 
 PackageManager ParseOsRelease(std::string_view text);
@@ -225,8 +233,9 @@ struct BuildRequest {
     std::filesystem::path system_qt;
     // Configure from scratch: the build folder was configured with the other Qt.
     bool fresh{};
-    // Windows: the C and C++ compiler to configure with (Visual Studio's clang-cl). Empty leaves
-    // CMake's choice (cl.exe in a Visual Studio environment).
+    // Windows: the C and C++ compiler to configure with, as an absolute path (Visual Studio's
+    // clang-cl, or its cl.exe without the Clang component), so that CC/CXX or another compiler on
+    // PATH (MinGW, a standalone LLVM) is never picked up. Empty leaves CMake's choice.
     std::filesystem::path c_compiler;
 };
 
@@ -238,6 +247,11 @@ std::filesystem::path UsableSystemQt(std::string_view version, std::string_view 
 
 // Whether the build folder was configured with the bundled Qt; empty when it is not configured.
 std::optional<bool> ConfiguredWithBundledQt(const Layout& layout);
+// The C++ compiler the build folder was configured with; empty when it is not configured.
+std::filesystem::path ConfiguredCxxCompiler(const Layout& layout);
+// Whether a build folder configured with `configured` has to be configured from scratch to build
+// with `wanted` (CMake keeps the compiler of an existing cache). False when either is empty.
+bool CompilerChanged(const std::filesystem::path& configured, const std::filesystem::path& wanted);
 
 // Clone when needed, fetch the source, check it out and read back the commit (capture).
 std::vector<Step> FetchSteps(const BuildRequest& request);
