@@ -131,7 +131,7 @@ int RunConsole(TesterBuildRunner& runner, const TesterBuildRunner::Options& opti
     });
     QObject::connect(&runner, &TesterBuildRunner::ConsentNeeded, context,
                      [&](const QStringList& items, const QString& text, const QString& command,
-                         const QString& accept_label) {
+                         const QString& accept_label, const QString& decline_label) {
                          Print(text);
                          for (const auto& item : items) {
                              Print(QStringLiteral("  - ") + item);
@@ -139,7 +139,11 @@ int RunConsole(TesterBuildRunner& runner, const TesterBuildRunner::Options& opti
                          if (!command.isEmpty()) {
                              Print(command);
                          }
-                         runner.Respond(options.yes && !accept_label.isEmpty());
+                         const bool accept = options.yes && !accept_label.isEmpty();
+                         if (!accept && !decline_label.isEmpty()) {
+                             Print(decline_label);
+                         }
+                         runner.Respond(accept);
                      });
     QObject::connect(&runner, &TesterBuildRunner::Finished, context,
                      [&](int result, const QString& message) {

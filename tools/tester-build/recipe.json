@@ -75,7 +75,7 @@
       {
         "provides": "msvc",
         "id": "Microsoft.VisualStudio.BuildTools",
-        "override": "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended",
+        "override": "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --includeRecommended",
         "min_version": "18.0"
       },
       {

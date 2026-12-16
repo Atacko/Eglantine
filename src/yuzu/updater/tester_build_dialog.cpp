@@ -176,12 +176,13 @@ TesterBuildDialog::TesterBuildDialog(TesterBuildRunner& runner, qint64 caller_pi
 
     m_copy = new QPushButton(tr("Copy"));
     m_accept = new QPushButton;
+    m_decline = new QPushButton;
     m_copy_log = new QPushButton(tr("Copy Log"));
     m_open_logs = new QPushButton(tr("Open Log Folder"));
     m_retry = new QPushButton(tr("Try Again"));
     m_start = new QPushButton(tr("Launch"));
     m_cancel = new QPushButton(tr("Cancel"));
-    for (auto* button : {m_copy, m_accept, m_copy_log, m_open_logs, m_retry, m_start}) {
+    for (auto* button : {m_copy, m_accept, m_decline, m_copy_log, m_open_logs, m_retry, m_start}) {
         button->hide();
     }
     m_auto_launch = new QCheckBox(tr("Automatically launch the build when done"));
@@ -195,6 +196,7 @@ TesterBuildDialog::TesterBuildDialog(TesterBuildRunner& runner, qint64 caller_pi
     buttons->addWidget(m_open_logs);
     buttons->addStretch();
     buttons->addWidget(m_copy);
+    buttons->addWidget(m_decline);
     buttons->addWidget(m_accept);
     buttons->addWidget(m_retry);
     buttons->addWidget(m_start);
@@ -229,7 +231,15 @@ TesterBuildDialog::TesterBuildDialog(TesterBuildRunner& runner, qint64 caller_pi
         m_consent->hide();
         m_copy->hide();
         m_accept->hide();
+        m_decline->hide();
         m_runner.Respond(true);
+    });
+    connect(m_decline, &QPushButton::clicked, this, [this] {
+        m_consent->hide();
+        m_copy->hide();
+        m_accept->hide();
+        m_decline->hide();
+        m_runner.Respond(false);
     });
     connect(m_copy_log, &QPushButton::clicked, this,
             [this] { QApplication::clipboard()->setText(m_log->toPlainText()); });
@@ -405,7 +415,8 @@ void TesterBuildDialog::FlushLog() {
 }
 
 void TesterBuildDialog::OnConsent(const QStringList& items, const QString& text,
-                                  const QString& command, const QString& accept_label) {
+                                  const QString& command, const QString& accept_label,
+                                  const QString& decline_label) {
     m_consent_text->setText(text);
     m_consent_items->setPlainText(items.join(QLatin1Char('\n')));
     m_consent_command->setPlainText(command);
@@ -413,6 +424,8 @@ void TesterBuildDialog::OnConsent(const QStringList& items, const QString& text,
     m_copy->setVisible(!command.isEmpty());
     m_accept->setText(accept_label);
     m_accept->setVisible(!accept_label.isEmpty());
+    m_decline->setText(decline_label);
+    m_decline->setVisible(!decline_label.isEmpty());
     m_consent->show();
     m_remaining->clear();
     m_progress->setRange(0, 1);
@@ -443,6 +456,7 @@ void TesterBuildDialog::OnFinished(int result, const QString& message) {
     m_consent->hide();
     m_copy->hide();
     m_accept->hide();
+    m_decline->hide();
     m_message->setText(message);
     m_message->show();
     m_cancel->setText(tr("Close"));
