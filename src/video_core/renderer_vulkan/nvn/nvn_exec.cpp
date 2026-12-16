@@ -1892,6 +1892,13 @@ void Recorder::UploadRanges(std::span<const MirrorUploadSpan> ranges) {
         return;
     }
     const bool had_full_deferred = DeferredCoversFullTransfer(VK_ACCESS_TRANSFER_WRITE_BIT);
+    bool gpu_source = false;
+    for (const MirrorBatchPart& part : mirror_batch_scratch) {
+        if (!part.pool->split_runs.empty()) {
+            gpu_source = true;
+            break;
+        }
+    }
     vk::CommandBuffer cmd = Cmd();
     GpuProf::Scope prof{flight.gpu_prof.get(), cmd,
                         flight.gpu_prof ? GpuProf::Tag{.kind = GpuProf::Kind::Upload,
@@ -1901,11 +1908,15 @@ void Recorder::UploadRanges(std::span<const MirrorUploadSpan> ranges) {
     // Earlier commands may still read or write these bytes. When no deferred full barrier was
     // emitted by Cmd(), narrow the pre-copy wait to TRANSFER_BIT / TRANSFER_WRITE.
     if (!had_full_deferred) {
+        const VkAccessFlags dst_access =
+            static_cast<VkAccessFlags>(VK_ACCESS_TRANSFER_WRITE_BIT) |
+            (gpu_source ? static_cast<VkAccessFlags>(VK_ACCESS_TRANSFER_READ_BIT)
+                        : VkAccessFlags{0});
         const VkMemoryBarrier pre_barrier{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
             .srcAccessMask = ALL_WRITES,
-            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = dst_access,
         };
         cmd.PipelineBarrier(ALL_STAGES, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, pre_barrier);
     }
@@ -1930,21 +1941,51 @@ void Recorder::UploadRanges(std::span<const MirrorUploadSpan> ranges) {
             cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
                                 waw);
         }
-        const u64 length = part.end - part.begin;
-        const StagingRange staging = AllocStaging(length, 64);
-        if (part.pool->host) {
-            std::memcpy(staging.pointer, part.pool->host + part.begin, length);
-        } else if (!memory ||
-                   !memory->Read(part.pool->address + part.begin, staging.pointer, length)) {
-            std::memset(staging.pointer, 0, length);
+        if (part.pool->split_runs.empty()) {
+            const u64 length = part.end - part.begin;
+            const StagingRange staging = AllocStaging(length, 64);
+            if (part.pool->host) {
+                std::memcpy(staging.pointer, part.pool->host + part.begin, length);
+            } else if (!memory ||
+                       !memory->Read(part.pool->address + part.begin, staging.pointer, length)) {
+                std::memset(staging.pointer, 0, length);
+            }
+            const VkBufferCopy region{
+                .srcOffset = staging.offset,
+                .dstOffset = part.begin,
+                .size = length,
+            };
+            cmd.CopyBuffer(staging.buffer, part.pool->Handle(), region);
+        } else {
+            // A split pool's guest bytes can have been written by a draw directly through an
+            // imported run in this submission; a CPU staging copy would read the stale host
+            // bytes. Copy from the runs on the GPU timeline instead.
+            u64 cursor = part.begin;
+            for (const Pool::SplitRun& run : part.pool->split_runs) {
+                const u64 run_end = run.offset + run.size;
+                if (run_end <= cursor) {
+                    continue;
+                }
+                if (run.offset >= part.end) {
+                    break;
+                }
+                const u64 from = (std::max)(cursor, run.offset);
+                const u64 to = (std::min)(part.end, run_end);
+                if (from < to) {
+                    const VkBufferCopy region{
+                        .srcOffset = from - run.offset,
+                        .dstOffset = from,
+                        .size = to - from,
+                    };
+                    cmd.CopyBuffer(*run.imported.buffer, part.pool->Handle(), region);
+                    cursor = to;
+                }
+                if (cursor >= part.end) {
+                    break;
+                }
+            }
         }
-        const VkBufferCopy region{
-            .srcOffset = staging.offset,
-            .dstOffset = part.begin,
-            .size = length,
-        };
-        cmd.CopyBuffer(staging.buffer, part.pool->Handle(), region);
-        condition_prefetch.Invalidate(*part.pool, part.begin, length);
+        condition_prefetch.Invalidate(*part.pool, part.begin, part.end - part.begin);
     }
     impl.stats.mirror_uploads.fetch_add(dirty_spans, std::memory_order_relaxed);
     impl.stats.mirror_upload_runs.fetch_add(mirror_batch_scratch.size(), std::memory_order_relaxed);
