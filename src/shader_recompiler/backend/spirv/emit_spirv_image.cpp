@@ -7,6 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <boost/container/static_vector.hpp>
 
 #include "common/settings.h"
@@ -502,6 +503,14 @@ Id NormalizeRectangleSample(EmitContext& ctx, const IR::TextureInstInfo& info,
     const Id rectangle = IsScaled(ctx, IR::Value{info.descriptor_index.Value()}, member,
                                   ctx.texture_rescaling_index);
     const Id image = TextureImage(ctx, info, index);
+    const TextureDefinition& def{ctx.textures.at(info.descriptor_index)};
+    const auto helper = std::ranges::find_if(
+        ctx.rectangle_normalize_funcs, [&](const auto& entry) {
+            return entry.first.value == def.image_type.value;
+        });
+    if (helper != ctx.rectangle_normalize_funcs.end()) {
+        return ctx.OpFunctionCall(ctx.F32[2], helper->second, image, coords, rectangle);
+    }
     const Id size = ctx.OpImageQuerySizeLod(ctx.U32[2], image, ctx.u32_zero_value);
     const Id extent = ctx.OpConvertUToF(ctx.F32[2], size);
     const Id scaled = ctx.OpFDiv(ctx.F32[2], coords, extent);

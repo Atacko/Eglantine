@@ -371,6 +371,7 @@ public:
     u32 rescaling_images_member_index{};
     u32 rescaling_downfactor_member_index{};
     u32 rectangle_textures_member_index{~0U};
+    std::vector<std::pair<Id, Id>> rectangle_normalize_funcs;
     u32 texture_rescaling_index{};
     u32 image_rescaling_index{};
 
@@ -528,6 +529,7 @@ private:
     void ReturnGlobalLoad(Id output, Id value);
     void DefineRawGlobalMemoryFunctions(const Info& info);
     void DefineRescalingInput(const Info& info);
+    void DefineRectangleNormalizeFunction(Id image_type);
     void DefineRescalingInputPushConstant();
     void DefineRescalingInputUniformConstant();
     void DefineRenderArea(const Info& info);

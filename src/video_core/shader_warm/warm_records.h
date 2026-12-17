@@ -17,7 +17,7 @@
 namespace VideoCommon::ShaderWarm {
 
 
-constexpr u32 WarmCacheVersion = 47;
+constexpr u32 WarmCacheVersion = 48;
 
 constexpr u32 WarmBuilderVersion = 6;
 
