@@ -2198,23 +2198,22 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             need = true;
         }
     }
-    for (const DrawPlan::RangeUse& use : plan.ranges) {
-        if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported &&
-            host->HostMirrorNeedsUpload(*use.pool, use.offset, use.size)) {
-            if (!need) {
+    if (!need) {
+        for (const DrawPlan::RangeUse& use : plan.ranges) {
+            if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported &&
+                host->HostMirrorNeedsUpload(*use.pool, use.offset, use.size)) {
                 cause = BreakCause::MirrorUpload;
-            }
-            need = true;
-        }
-    }
-    if (plan.raw_global && !impl.raw_table.mirror_pools.empty()) {
-        for (Pool* const mp : impl.raw_table.mirror_pools) {
-            if (host->HostMirrorNeedsUpload(*mp, 0, mp->size)) {
-                if (!need) {
-                    cause = BreakCause::MirrorUpload;
-                }
                 need = true;
                 break;
+            }
+        }
+        if (!need && plan.raw_global && !impl.raw_table.mirror_pools.empty()) {
+            for (Pool* const mp : impl.raw_table.mirror_pools) {
+                if (host->HostMirrorNeedsUpload(*mp, 0, mp->size)) {
+                    cause = BreakCause::MirrorUpload;
+                    need = true;
+                    break;
+                }
             }
         }
     }
