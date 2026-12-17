@@ -46,6 +46,18 @@ on normal exit. It ignores an inherited `EDEN_NX2_NVN_CACHE_DIR`. Tests that exp
 their own cache directory continue to use that directory. A process killed before cleanup can
 leave its private temporary directory behind.
 
+For Qt Widgets tests, enable the separate target when configuring:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DYUZU_TESTS=ON -DYUZU_QT_UI_TESTS=ON
+cmake --build build --target qt-ui-tests --parallel
+QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests
+```
+
+The target uses `Qt6::Test` with the offscreen platform and isolated temporary
+config/data paths. See [Qt UI verification](./developer/qt-ui-verification)
+for evidence, selectors, and the verification skill.
+
 :::note
 Choose tests that exercise the changed code, and manually verify behavior that automated tests do not cover. CI builds binaries for supported platforms; it does not replace testing the affected behavior.
 :::

@@ -23,6 +23,7 @@ RestartChoice AskRestart(QWidget* parent, const Settings::RestartChanges& change
     };
 
     QMessageBox box{parent};
+    box.setObjectName(QStringLiteral("restartRequiredDialog"));
     box.setWindowTitle(translate("Restart Required"));
     box.setIcon(QMessageBox::Question);
     if (emulator) {
@@ -40,7 +41,9 @@ RestartChoice AskRestart(QWidget* parent, const Settings::RestartChanges& change
     }
 
     auto* const restart = box.addButton(translate("Restart Now"), QMessageBox::AcceptRole);
+    restart->setObjectName(QStringLiteral("restartNowButton"));
     auto* const later = box.addButton(translate("Later"), QMessageBox::RejectRole);
+    later->setObjectName(QStringLiteral("restartLaterButton"));
     box.setDefaultButton(later);
     box.setEscapeButton(later);
     box.exec();

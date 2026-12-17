@@ -1,0 +1,58 @@
+---
+title: "ADR 0019: Qt UI verification uses an isolated Qt Test target"
+sidebar_label: "0019 Qt UI test target"
+---
+
+# ADR 0019: Qt UI verification uses an isolated Qt Test target
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+The desktop frontend is the Qt Widgets application in `src/yuzu/`, and the
+settings restart-prompt flow added by [ADR 0018](./0018-settings-restart-requirements)
+runs through `ConfigurationShared::AskRestart`, `ConfigureDialog`, and
+`ConfigurePerGame`. Core settings comparisons already have Catch2 coverage, but
+the modal prompt, button choice, widget text, and configuration file write had
+no executable UI check.
+
+Full-window driving with Xvfb, AT-SPI, or xdotool would add an external
+automation stack, depend on a running window server and accessibility bus, and
+make focused widget checks slower and less deterministic. Most of the settings
+prompt behavior can be exercised in-process with real Qt widgets and the
+existing configuration classes.
+
+## Decision
+
+Add a dependent CMake option `YUZU_QT_UI_TESTS`, off by default and available
+only when `ENABLE_QT` and `YUZU_TESTS` are on. When enabled, CMake adds the
+`Test` component to the Qt 6 find_package call and builds the `qt-ui-tests`
+executable in `src/yuzu/CMakeLists.txt`. The executable links the existing
+`common`, `frontend_common`, `qt_common`, and `input_common` targets with
+`Qt6::Widgets` and `Qt6::Test`, and compiles the production
+`configuration_shared.cpp` and `src/yuzu/tests/settings_restart_ui.cpp`.
+
+The test `main` creates a `QTemporaryDir`, points `HOME`,
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, and the working directory
+inside it, and calls `Common::FS::CreateEdenPaths()` before constructing
+`QtConfig` or any dialog. Tests use `QTest::mouseClick`, `QTest::keyClick`,
+`QTimer::singleShot` for the modal dialog, and `QWidget::grab()` for evidence.
+The restart prompt exposes stable object names `restartRequiredDialog`,
+`restartNowButton`, and `restartLaterButton` as normal widget metadata.
+
+Evidence is written to `EGLANTINE_UI_EVIDENCE_DIR`. The project-local skill
+`.claude/skills/verify-eglantine/` documents build, doctor, drive, evidence,
+and cleanup steps and ships scripts for those operations. Full-window external
+automation remains a future option rather than part of this target.
+
+## Consequences
+
+Qt settings tests can run on headless machines with the offscreen platform and
+cannot reach the user's real configuration. Normal release and CLI-only builds
+do not require Qt Test. `YUZU_QT_UI_TESTS` must be passed explicitly in an
+existing build directory before building `qt-ui-tests`. New Qt settings flows
+should add focused cases to `qt-ui-tests` and expose stable object or
+accessible names where a selector is needed. Dialog-level journeys that need
+`MainWindow`, `Core::System`, or hardware records need a small fixture before
+they can move into this target.
