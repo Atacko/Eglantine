@@ -58,7 +58,7 @@ using VideoCommon::LoadPipelines;
 using VideoCommon::SerializePipeline;
 using Context = ShaderContext::Context;
 
-constexpr u32 CACHE_VERSION = 31;
+constexpr u32 CACHE_VERSION = 32;
 
 [[nodiscard]] Shader::IR::Program TranslateStage(ShaderContext::ShaderPools& pools,
                                                  Shader::Environment& env, u32 cfg_offset,
