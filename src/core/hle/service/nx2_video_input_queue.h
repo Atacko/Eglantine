@@ -87,9 +87,16 @@ public:
     }
     void RestoreForSaveState(std::deque<Input> packets_, std::optional<Input> refused_,
                              size_t pending_ends_) {
+        (void)pending_ends_;
         packets = std::move(packets_);
         refused = std::move(refused_);
-        pending_ends = pending_ends_;
+        // Decoded frames are not saved, so only queued end packets can still be delivered.
+        pending_ends = 0;
+        for (const auto& in : packets) {
+            if (in.end) {
+                ++pending_ends;
+            }
+        }
     }
 
 private:

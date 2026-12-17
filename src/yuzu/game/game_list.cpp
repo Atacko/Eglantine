@@ -48,6 +48,7 @@
 #ifdef EGLANTINE_NX_TOOLS
 #include "yuzu/nx_tools.h"
 #endif
+#include "core/file_sys/content_archive.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
 #include "core/loader/loader.h"
@@ -1191,6 +1192,46 @@ QModelIndex GameList::FindGame(const QString& path) const {
     return found.isValid() ? found : favorite_match;
 }
 
+namespace {
+
+bool IsBootableCandidate(Core::System& system, const FileSys::VirtualFilesystem& vfs,
+                         const QString& candidate_path, u64 program_id) {
+    const auto file = Core::GetGameFileFromPath(vfs, candidate_path.toUtf8().constData());
+    if (!file) {
+        return false;
+    }
+    const auto loader = Loader::GetLoader(system, file, program_id, 0);
+    if (!loader) {
+        return false;
+    }
+    const auto file_type = loader->GetFileType();
+    if (file_type == Loader::FileType::Error || file_type == Loader::FileType::Unknown) {
+        return false;
+    }
+    if (file_type == Loader::FileType::NCA) {
+        const FileSys::NCA nca{file};
+        if (nca.GetStatus() != Loader::ResultStatus::Success ||
+            nca.GetType() != FileSys::NCAContentType::Program) {
+            return false;
+        }
+        auto exefs = nca.GetExeFS();
+        if (exefs == nullptr) {
+            const auto update_nca = system.GetContentProvider().GetEntry(
+                FileSys::GetUpdateTitleID(nca.GetTitleId()), FileSys::ContentRecordType::Program);
+            if (update_nca != nullptr) {
+                exefs = update_nca->GetExeFS();
+            }
+        }
+        return exefs != nullptr;
+    }
+    if (Loader::IsContainerType(file_type)) {
+        return Loader::IsBootableGameContainer(file, file_type, program_id, 0);
+    }
+    return true;
+}
+
+} // namespace
+
 QString GameList::FindGamePathByProgramId(u64 program_id) const {
     if (program_id == 0) {
         return {};
@@ -1207,15 +1248,20 @@ QString GameList::FindGamePathByProgramId(u64 program_id) const {
                 const QString file_path = child->data(GameListItemPath::FullPathRole).toString();
                 const QFileInfo file_info(file_path);
                 if (file_info.exists()) {
+                    QString candidate_path;
                     if (file_info.isDir()) {
                         const QDir dir{file_path};
                         const QStringList matching_main =
                             dir.entryList({QStringLiteral("main")}, QDir::Files);
                         if (matching_main.size() == 1) {
-                            return dir.path() + QDir::separator() + matching_main[0];
+                            candidate_path = dir.path() + QDir::separator() + matching_main[0];
                         }
                     } else {
-                        return file_path;
+                        candidate_path = file_path;
+                    }
+                    if (!candidate_path.isEmpty() &&
+                        IsBootableCandidate(system, vfs, candidate_path, program_id)) {
+                        return candidate_path;
                     }
                 }
             }

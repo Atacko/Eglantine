@@ -173,6 +173,11 @@ enum class IpcResultKind : u8 {
 };
 
 struct CreationNode {
+    struct SetupCommandLog {
+        mutable std::mutex mutex;
+        std::vector<CapturedIpcRequest> commands;
+    };
+
     u64 id = 0;
     CreationKind kind{};
     std::string name;
@@ -181,6 +186,8 @@ struct CreationNode {
     IpcResultKind result_kind = IpcResultKind::None;
     u16 result_index = 0;
     u32 parent_setup_count = 0;
+    // Retained on the node so closed ancestor sessions/domain objects keep their setup commands.
+    mutable std::shared_ptr<SetupCommandLog> setup_log;
 };
 
 [[nodiscard]] std::shared_ptr<const CreationNode> MakeCreationNode(
@@ -251,9 +258,6 @@ public:
             std::scoped_lock lk{creation_mutex};
             if (index < domain_creation_nodes.size()) {
                 domain_creation_nodes[index].reset();
-            }
-            if (index < domain_setup_commands.size()) {
-                domain_setup_commands[index].clear();
             }
         } else {
             ASSERT_MSG(false, "Unexpected handler index {}", index);
@@ -329,14 +333,32 @@ public:
 
     void AddSetupCommand(u32 object_id, CapturedIpcRequest req) {
         std::scoped_lock lk{creation_mutex};
+        const auto append_to_node = [&](const std::shared_ptr<const CreationNode>& node) {
+            if (!node) {
+                return;
+            }
+            if (!node->setup_log) {
+                node->setup_log = std::make_shared<CreationNode::SetupCommandLog>();
+            }
+            std::scoped_lock log_lk{node->setup_log->mutex};
+            node->setup_log->commands.push_back(req);
+        };
         if (!is_domain || object_id == 0) {
+            append_to_node(root_creation_node);
             root_setup_commands.push_back(std::move(req));
             return;
         }
         const std::size_t idx = static_cast<std::size_t>(object_id - 1);
+        if (idx >= domain_creation_nodes.size()) {
+            domain_creation_nodes.resize(idx + 1);
+        }
         if (idx >= domain_setup_commands.size()) {
             domain_setup_commands.resize(idx + 1);
         }
+        const auto& target_node = (idx == 0 && !domain_creation_nodes[idx])
+                                      ? root_creation_node
+                                      : domain_creation_nodes[idx];
+        append_to_node(target_node);
         domain_setup_commands[idx].push_back(std::move(req));
     }
 
@@ -354,7 +376,13 @@ public:
 
     [[nodiscard]] std::vector<CapturedIpcRequest> SnapshotSetupCommands(u32 object_id) const {
         std::scoped_lock lk{creation_mutex};
-        if (!is_domain || object_id == 0) {
+        if (!is_domain) {
+            return root_setup_commands;
+        }
+        if (object_id == 0) {
+            if (!domain_setup_commands.empty() && !domain_setup_commands[0].empty()) {
+                return domain_setup_commands[0];
+            }
             return root_setup_commands;
         }
         const std::size_t idx = static_cast<std::size_t>(object_id - 1);

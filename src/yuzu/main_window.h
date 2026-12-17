@@ -528,7 +528,10 @@ private:
     void UpdateSaveStateSlotLabel();
     void UpdateDeleteSaveSlotAction();
     QString SaveStatesDisabledText() const;
-    bool ConfirmBootWithSaveState(const QString& default_prompt);
+    bool CanRunSaveStateTask() const;
+    void ResumeAfterSaveState(bool was_running);
+    bool ConfirmBootWithSaveState(u64 program_id, const QString& game_path,
+                                  const QString& default_prompt);
     void StartSaveStateTask(bool is_save, const std::filesystem::path& path, bool was_running);
     /**
      * Open (or not) the right confirm dialog based on current setting and game exit lock

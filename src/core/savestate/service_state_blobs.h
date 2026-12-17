@@ -31,7 +31,7 @@ enum Kind : u32 {
 };
 
 /// IAudioOut: AudioCore::AudioOut::System::CaptureSaveState after a version word.
-inline constexpr u32 AudioOutVersion = 3; ///< v3 adds the output sink device volume
+inline constexpr u32 AudioOutVersion = 4; ///< v3 adds device volume; v4 adds buffer event signal
 
 /// IAudioDevice: whether its events are signalled. A new IAudioDevice signals its device event,
 /// and a game that cleared it long ago reads that as an output device change.

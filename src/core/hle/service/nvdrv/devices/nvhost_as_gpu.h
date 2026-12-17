@@ -233,6 +233,8 @@ private:
         bool initialised{};
         bool absolute_big_page_limit{}; //!< Switch 2 layout: big-page limit is va_range_end
     } vm;
+    [[nodiscard]] bool CanForceOffsetLocked(u64 offset, u32 pages, u32 page_size, u32 page_size_bits,
+                                            const VM::Allocator& allocator) const;
     std::shared_ptr<Tegra::MemoryManager> gmmu;
 
     struct IoctlGetSyncRoMap {

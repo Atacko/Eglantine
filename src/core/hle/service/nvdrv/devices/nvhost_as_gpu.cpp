@@ -437,6 +437,13 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
     if ((params.flags & MappingFlags::Fixed) != MappingFlags::None) {
         allocator.AllocateFixed(static_cast<u32>(params.offset >> page_size_bits), params.pages);
     } else if (const auto forced = std::exchange(savestate_offset, std::nullopt)) {
+        if (!CanForceOffsetLocked(*forced, params.pages, params.page_size, page_size_bits,
+                                  allocator)) {
+            LOG_ERROR(Service_NVDRV,
+                      "Save state: AllocateSpace forced offset {:#x} ({:#x} pages) is invalid",
+                      *forced, params.pages);
+            return NvResult::BadValue;
+        }
         allocator.AllocateFixed(static_cast<u32>(*forced >> page_size_bits), params.pages);
         params.offset = *forced;
     } else {
@@ -462,6 +469,46 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
     };
 
     return NvResult::Success;
+}
+
+bool nvhost_as_gpu::CanForceOffsetLocked(u64 offset, u32 pages, u32 page_size, u32 page_size_bits,
+                                         const VM::Allocator& allocator) const {
+    if (offset == 0 || pages == 0 || !Common::IsAligned(offset, page_size)) {
+        return false;
+    }
+    const u64 start_page = offset >> page_size_bits;
+    const u64 va_start = allocator.GetVAStart();
+    const u64 va_limit = allocator.GetVALimit();
+    if (start_page < va_start || start_page > va_limit || pages > va_limit - start_page) {
+        return false;
+    }
+    const u64 end = offset + (static_cast<u64>(pages) << page_size_bits);
+    const auto overlaps = [offset, end](const auto& map, auto size_of) {
+        auto it = map.upper_bound(offset);
+        if (it != map.end() && it->first < end) {
+            return true;
+        }
+        if (it != map.begin()) {
+            --it;
+            if (it->first == offset || size_of(it->second) > offset - it->first) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (overlaps(allocation_map, [](const Allocation& a) { return a.size; })) {
+        return false;
+    }
+    if (overlaps(mapping_map, [this](const Mapping& m) {
+            if (m.fixed) {
+                return m.size;
+            }
+            const u32 ps = m.big_page ? vm.big_page_size : VM::YUZU_PAGESIZE;
+            return Common::AlignUp(m.size, ps);
+        })) {
+        return false;
+    }
+    return true;
 }
 
 bool nvhost_as_gpu::FreeMappingLocked(u64 offset) noexcept {
@@ -634,6 +681,13 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
 
         const u32 pages = u32(Common::AlignUp(size, page_size) >> page_size_bits);
         if (const auto forced = std::exchange(savestate_offset, std::nullopt)) {
+            if (!CanForceOffsetLocked(*forced, pages, page_size, page_size_bits, allocator)) {
+                LOG_ERROR(Service_NVDRV,
+                          "Save state: MapBufferEx forced offset {:#x} ({:#x} pages) is invalid",
+                          *forced, pages);
+                nvmap.UnpinHandle(params.handle);
+                return NvResult::BadValue;
+            }
             allocator.AllocateFixed(u32(*forced >> page_size_bits), pages);
             params.offset = *forced;
         } else {

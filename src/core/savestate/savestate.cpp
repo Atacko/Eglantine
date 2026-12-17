@@ -5,6 +5,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <limits>
+#include <system_error>
 #include <thread>
 
 #include "common/cpu_features.h"
@@ -107,6 +111,7 @@ Result CheckReady(Core::System& system, bool require_paused) {
 Result RunLoadPass(Core::System& system, std::span<const u8> body, const LoadContext& ctx) {
     Archive ar = Archive::ForRead(body);
     std::array<bool, BuiltinSubsystems.size()> seen{};
+    size_t min_index = 0;
     while (const auto tag = ar.PeekSectionTag()) {
         const Subsystem* subsystem = FindSubsystem(*tag);
         if (subsystem == nullptr) {
@@ -114,6 +119,13 @@ Result RunLoadPass(Core::System& system, std::span<const u8> body, const LoadCon
                       Common::SaveState::TagToString(*tag));
             return Result::UnknownSection;
         }
+        const size_t index = static_cast<size_t>(subsystem - BuiltinSubsystems.data());
+        if (index < min_index) {
+            LOG_ERROR(Core, "Save state: section {} is out of order or duplicated",
+                      subsystem->name);
+            return Result::Corrupt;
+        }
+        min_index = index + 1;
         Common::SaveState::SectionScope section{ar, subsystem->tag, subsystem->min_version,
                                                 subsystem->version};
         if (!section) {
@@ -126,7 +138,7 @@ Result RunLoadPass(Core::System& system, std::span<const u8> body, const LoadCon
                       ResultToString(result), ar.Error());
             return result;
         }
-        seen[static_cast<size_t>(subsystem - BuiltinSubsystems.data())] = true;
+        seen[index] = true;
     }
     if (!ar.Ok() || ar.Remaining() != 0) {
         LOG_ERROR(Core, "Save state: trailing or unreadable data: {}", ar.Error());
@@ -141,28 +153,15 @@ Result RunLoadPass(Core::System& system, std::span<const u8> body, const LoadCon
     return Result::Success;
 }
 
-Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool fresh_boot) {
-    if (const Result ready = CheckReady(system, !fresh_boot); ready != Result::Success) {
-        return ready;
-    }
-
-    Common::SaveState::FileHeader header{};
-    std::vector<u8> body_storage;
-    std::span<const u8> body;
-    // EDEN_NX2_SAVESTATE_ANY_BUILD=1 (testing, e.g. one gameplay state for an A/B of two builds):
-    // skip the build revision check. Section versions and the layout checks still apply, but a
-    // build whose saved structures changed without a version bump can misload.
-    static const bool any_build = [] {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_ANY_BUILD");
-        return value != nullptr && value[0] != '\0' && value[0] != '0';
-    }();
-    const auto check = Common::SaveState::UnpackFileView(
-        file, any_build ? std::string_view{} : std::string_view{Common::g_scm_rev}, header,
-        body_storage, body);
+Result ValidateHeader(Core::System& system, const Common::SaveState::FileHeader& header,
+                      bool any_build) {
+    const auto check = Common::SaveState::CheckFileHeader(
+        header, any_build ? std::string_view{} : std::string_view{Common::g_scm_rev});
     if (any_build && check == Common::SaveState::FileCheck::Ok &&
         Common::SaveState::ViewString(header.build_revision) != Common::g_scm_rev) {
-        LOG_WARNING(Core, "Save state: written by build {}, loading anyway (EDEN_NX2_SAVESTATE_ANY_BUILD)",
-                    Common::SaveState::ViewString(header.build_revision));
+        LOG_WARNING(
+            Core, "Save state: written by build {}, loading anyway (EDEN_NX2_SAVESTATE_ANY_BUILD)",
+            Common::SaveState::ViewString(header.build_revision));
     }
     if (check != Common::SaveState::FileCheck::Ok) {
         LOG_ERROR(Core, "Save state: {} (written by {})",
@@ -173,6 +172,39 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
     }
     if (header.program_id != system.ApplicationProcess()->GetProgramId()) {
         return Result::ProgramMismatch;
+    }
+    return Result::Success;
+}
+
+Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool fresh_boot) {
+    if (const Result ready = CheckReady(system, !fresh_boot); ready != Result::Success) {
+        return ready;
+    }
+
+    if (file.size() < sizeof(Common::SaveState::FileHeader)) {
+        LOG_ERROR(Core, "Save state: {}",
+                  Common::SaveState::FileCheckToString(Common::SaveState::FileCheck::TooShort));
+        return Result::BadFile;
+    }
+    Common::SaveState::FileHeader header{};
+    std::memcpy(&header, file.data(), sizeof(header));
+    const bool any_build = AllowAnyBuild();
+    if (const Result header_result = ValidateHeader(system, header, any_build);
+        header_result != Result::Success) {
+        return header_result;
+    }
+
+    std::vector<u8> body_storage;
+    std::span<const u8> body;
+    const auto check = Common::SaveState::UnpackFileView(
+        file, any_build ? std::string_view{} : std::string_view{Common::g_scm_rev}, header,
+        body_storage, body);
+    if (check != Common::SaveState::FileCheck::Ok) {
+        LOG_ERROR(Core, "Save state: {} (written by {})",
+                  Common::SaveState::FileCheckToString(check),
+                  Common::SaveState::ViewString(header.build_revision));
+        return check == Common::SaveState::FileCheck::BuildMismatch ? Result::BuildMismatch
+                                                                    : Result::BadFile;
     }
 
     SCOPE_EXIT {
@@ -210,20 +242,59 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
     return Result::Success;
 }
 
-Result ReadFileBytes(const std::filesystem::path& path, std::vector<u8>& out_file) {
+Result ReadFileBytes(Core::System& system, const std::filesystem::path& path, bool fresh_boot,
+                     std::vector<u8>& out_file) {
     Common::FS::IOFile in{path, Common::FS::FileAccessMode::Read,
                           Common::FS::FileType::BinaryFile};
     if (!in.IsOpen()) {
         return Result::IoError;
     }
-    out_file.resize(static_cast<size_t>(in.GetSize()));
-    if (in.ReadSpan(std::span<u8>{out_file}) != out_file.size()) {
+    if (const Result ready = CheckReady(system, !fresh_boot); ready != Result::Success) {
+        return ready;
+    }
+    const u64 file_size = in.GetSize();
+    if (file_size < sizeof(Common::SaveState::FileHeader)) {
+        return Result::BadFile;
+    }
+    Common::SaveState::FileHeader header{};
+    if (!in.ReadObject(header)) {
+        return Result::IoError;
+    }
+    if (const Result header_result = ValidateHeader(system, header, AllowAnyBuild());
+        header_result != Result::Success) {
+        return header_result;
+    }
+    const u64 payload_size = file_size - sizeof(header);
+    const bool compressed =
+        (header.flags & Common::SaveState::FileHeader::FlagBodyCompressed) != 0;
+    if (payload_size > Common::SaveState::MaxBodySize ||
+        file_size > std::numeric_limits<size_t>::max() ||
+        (!compressed && payload_size != header.body_size) ||
+        (compressed && header.body_size > Common::SaveState::MaxBodySize)) {
+        return Result::BadFile;
+    }
+    out_file.resize(static_cast<size_t>(file_size));
+    std::memcpy(out_file.data(), &header, sizeof(header));
+    const std::span<u8> payload{out_file.data() + sizeof(header),
+                                static_cast<size_t>(payload_size)};
+    if (in.ReadSpan(payload) != payload.size()) {
         return Result::IoError;
     }
     return Result::Success;
 }
 
 } // namespace
+
+bool AllowAnyBuild() {
+    // EDEN_NX2_SAVESTATE_ANY_BUILD=1 (testing, e.g. one gameplay state for an A/B of two builds):
+    // skip the build revision check. Section versions and the layout checks still apply, but a
+    // build whose saved structures changed without a version bump can misload.
+    static const bool any_build = [] {
+        const char* value = std::getenv("EDEN_NX2_SAVESTATE_ANY_BUILD");
+        return value != nullptr && value[0] != '\0' && value[0] != '0';
+    }();
+    return any_build;
+}
 
 std::string_view ResultToString(Result result) {
     switch (result) {
@@ -403,12 +474,32 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
     if (const Result result = SaveBody(system, header, body); result != Result::Success) {
         return result;
     }
-    Common::FS::IOFile out{path, Common::FS::FileAccessMode::Write,
-                           Common::FS::FileType::BinaryFile};
-    if (!out.IsOpen() || !out.WriteObject(header) ||
-        out.WriteSpan(std::span<const u8>{body}) != body.size()) {
+    std::filesystem::path temp_path = path;
+    temp_path += ".tmp";
+    bool committed = false;
+    SCOPE_EXIT {
+        if (!committed) {
+            std::error_code remove_ec;
+            std::filesystem::remove(temp_path, remove_ec);
+        }
+    };
+    {
+        Common::FS::IOFile out{temp_path, Common::FS::FileAccessMode::Write,
+                               Common::FS::FileType::BinaryFile};
+        if (!out.IsOpen() || !out.WriteObject(header) ||
+            out.WriteSpan(std::span<const u8>{body}) != body.size() || !out.Flush() ||
+            !out.Close()) {
+            return Result::IoError;
+        }
+    }
+    std::error_code rename_ec;
+    std::filesystem::rename(temp_path, path, rename_ec);
+    if (rename_ec) {
+        LOG_ERROR(Core, "Save state: failed to replace {}: {}", path.string(),
+                  rename_ec.message());
         return Result::IoError;
     }
+    committed = true;
     LOG_INFO(Core, "Save state written: {} ({} MiB)", path.string(),
              (sizeof(header) + body.size()) >> 20);
     return Result::Success;
@@ -419,7 +510,7 @@ Result LoadFromFile(Core::System& system, const std::filesystem::path& path) {
         return Result::Unsupported;
     }
     std::vector<u8> file;
-    if (const Result result = ReadFileBytes(path, file); result != Result::Success) {
+    if (const Result result = ReadFileBytes(system, path, false, file); result != Result::Success) {
         return result;
     }
     return LoadFromBuffer(system, file);
@@ -430,7 +521,7 @@ Result LoadIntoFreshProcess(Core::System& system, const std::filesystem::path& p
         return Result::Unsupported;
     }
     std::vector<u8> file;
-    if (const Result result = ReadFileBytes(path, file); result != Result::Success) {
+    if (const Result result = ReadFileBytes(system, path, true, file); result != Result::Success) {
         return result;
     }
     return LoadIntoFreshProcessBuffer(system, file);
@@ -441,11 +532,16 @@ void PrepareFreshBootLoad(Core::System& system, const std::filesystem::path& pat
     Common::FS::IOFile in{path, Common::FS::FileAccessMode::Read,
                           Common::FS::FileType::BinaryFile};
     Common::SaveState::FileHeader header{};
-    if (!in.IsOpen() || !in.ReadObject(header) || header.magic != Common::SaveState::FileHeader::Magic ||
+    if (!in.IsOpen() || !in.ReadObject(header)) {
+        return;
+    }
+    const auto check = Common::SaveState::CheckFileHeader(
+        header, AllowAnyBuild() ? std::string_view{} : std::string_view{Common::g_scm_rev});
+    if (check != Common::SaveState::FileCheck::Ok ||
         (header.flags & Common::SaveState::FileHeader::FlagHasCodeAslrOffset) == 0) {
         return;
     }
-    system.SetFreshBootCodeAslrOffset(header.code_aslr_offset);
+    system.SetFreshBootCodeAslrOffset(header.code_aslr_offset, header.program_id);
 }
 
 } // namespace Core::SaveState

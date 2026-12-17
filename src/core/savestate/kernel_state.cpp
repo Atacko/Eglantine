@@ -660,6 +660,29 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
         for (auto& thread : process.GetThreadList()) {
             current_by_id.emplace(thread.GetThreadId(), &thread);
         }
+        if (!ctx.fresh_boot) {
+            Kernel::KScopedSchedulerLock sched_lk{kernel};
+            for (const auto& [tid, thread] : current_by_id) {
+                if (thread->GetState() != Kernel::ThreadState::Waiting) {
+                    continue;
+                }
+                const auto& svc = thread->GetSvcEntrySnapshot();
+                if (!svc.valid) {
+                    continue;
+                }
+                const auto svc_id = static_cast<Kernel::Svc::SvcId>(svc.svc_number);
+                if (svc_id == Kernel::Svc::SvcId::SendSyncRequest ||
+                    svc_id == Kernel::Svc::SvcId::SendSyncRequestWithUserBuffer ||
+                    svc_id == Kernel::Svc::SvcId::SendSyncRequestLight) {
+                    // CancelWait does not dequeue the pending KSessionRequest from the server.
+                    LOG_ERROR(Core,
+                              "Save state: same-boot load refused, thread {:#x} has a pending "
+                              "IPC request (svc {:#x})",
+                              tid, svc.svc_number);
+                    return false;
+                }
+            }
+        }
     }
 
     std::unordered_map<u32, const SavedHandleEntry*> current_by_handle;
@@ -1086,6 +1109,17 @@ Result Save(Core::System& system, Archive& ar) {
                             "inside svc 0x1c; a load of this state will refuse",
                             tid);
             }
+            if (state == Kernel::ThreadState::Waiting && (!wait_is_idempotent || !svc.valid)) {
+                LOG_WARNING(Core, "Save state: refusing, thread {:#x} waits in {} (svc {:#x})",
+                            tid, WaitKindName(static_cast<u8>(wait_kind)), svc.svc_number);
+                return Result::Unsupported;
+            }
+            if (state == Kernel::ThreadState::Runnable && svc.valid &&
+                !IsPendingSvcReturnSupported(svc.svc_number)) {
+                LOG_WARNING(Core, "Save state: refusing, thread {:#x} is inside svc {:#x}", tid,
+                            svc.svc_number);
+                return Result::Unsupported;
+            }
 
             s32 v_ideal_core = 0;
             u64 v_affinity = 0;
@@ -1364,6 +1398,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
 
             const auto saved_state = static_cast<Kernel::ThreadState>(rec.state);
             const auto cur_state = thread->GetState();
+            thread->SetCvWaitRestorePending(false);
 
             if (saved_state == Kernel::ThreadState::Waiting) {
                 if (cur_state == Kernel::ThreadState::Waiting) {

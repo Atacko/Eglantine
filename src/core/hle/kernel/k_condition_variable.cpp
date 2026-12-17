@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "common/alignment.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_condition_variable.h"
@@ -410,7 +411,7 @@ void KConditionVariable::BeginSaveStateRestore() {
 }
 
 void KConditionVariable::AddSaveStateRestoreWaiter(u64 cv_key) {
-    ++m_restore_waiters[cv_key];
+    ++m_restore_waiters[Common::AlignDown(cv_key, sizeof(u32))];
 }
 
 } // namespace Kernel

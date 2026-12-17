@@ -93,7 +93,7 @@ public:
     /// only when it changes, so a fresh renderer would otherwise route nothing through them.
     void CaptureForSaveState(Common::SaveState::Archive& ar) const;
     /// Checks everything before changing anything; false (and error) on a shape mismatch.
-    bool RestoreForSaveState(Common::SaveState::Archive& ar, std::string& error);
+    bool RestoreForSaveState(Common::SaveState::Archive& ar, s32 mix_count, std::string& error);
 
     /**
      * Mark all splitters as having new connections.

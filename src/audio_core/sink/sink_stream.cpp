@@ -340,7 +340,8 @@ void SinkStream::SetPlayedSampleCountForSaveState(u64 count) {
 u64 SinkStream::GetExpectedPlayedSampleCount() {
     std::scoped_lock lk{sample_count_lock};
     auto cur_time{system.CoreTiming().GetGlobalTimeNs()};
-    auto time_delta{cur_time - last_sample_count_update_time};
+    auto time_delta{
+        (std::max)(cur_time - last_sample_count_update_time, std::chrono::nanoseconds{0})};
     auto exp_played_sample_count{min_played_sample_count + (TargetSampleRate * time_delta) / std::chrono::seconds{1}};
 
     // Add 25ms of latency in sample reporting to allow for some leeway in scheduler timings

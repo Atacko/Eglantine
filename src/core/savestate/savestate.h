@@ -40,6 +40,9 @@ enum class Result : u32 {
 
 [[nodiscard]] std::string_view ResultToString(Result result);
 
+/// Whether EDEN_NX2_SAVESTATE_ANY_BUILD allows loading states from a different build revision.
+[[nodiscard]] bool AllowAnyBuild();
+
 /// Load runs every section twice: Validate reads and checks without touching the system, Apply
 /// writes. Nothing is changed unless every section validates.
 enum class LoadPhase : u8 { Validate, Apply };

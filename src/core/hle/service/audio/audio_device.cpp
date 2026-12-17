@@ -86,11 +86,20 @@ bool IAudioDevice::RestoreSaveState(const SaveStateBlob& blob) {
     }
     Core::SaveState::ServiceBlobs::AudioDeviceState state{};
     auto ar = Common::SaveState::Archive::ForRead(blob.data);
-    if (!state.Serialize(ar)) {
+    if (!state.Serialize(ar) || ar.Remaining() != 0) {
         return false;
     }
-    // The events' signal state is put back by SVCI through the game's handles; this blob only
-    // logs what the service itself saw (diagnostic).
+    // SVCI skips same-boot loads, so restore both event signals here as well.
+    if (state.event_signaled != 0) {
+        event->Signal(system.Kernel());
+    } else {
+        event->Clear(system.Kernel());
+    }
+    if (state.notification_signaled != 0) {
+        notification_event->Signal(system.Kernel());
+    } else {
+        notification_event->Clear(system.Kernel());
+    }
     LOG_INFO(Service_Audio, "Save state: IAudioDevice saved its events as device {}, notification {}",
              state.event_signaled, state.notification_signaled);
     if (state.version >= 2) {

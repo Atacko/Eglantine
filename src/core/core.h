@@ -478,9 +478,10 @@ public:
     using FreshProcessHook = std::function<FreshProcessHookResult(System&)>;
     void RegisterFreshProcessHook(FreshProcessHook&& callback);
     /// Save states: the next application load puts its code at this ASLR offset (the one in the
-    /// state a fresh-boot load applies), instead of a random one. Consumed by that load.
-    void SetFreshBootCodeAslrOffset(std::optional<u64> offset);
-    [[nodiscard]] std::optional<u64> TakeFreshBootCodeAslrOffset();
+    /// state a fresh-boot load applies) when the booted program matches `program_id`, instead of a
+    /// random one. Consumed by that load.
+    void SetFreshBootCodeAslrOffset(std::optional<u64> offset, u64 program_id = 0);
+    [[nodiscard]] std::optional<u64> TakeFreshBootCodeAslrOffset(u64 program_id);
     [[nodiscard]] bool HasFreshProcessHook() const;
     [[nodiscard]] FreshProcessHookResult RunFreshProcessHook();
 

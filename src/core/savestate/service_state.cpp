@@ -560,8 +560,11 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     u32 kept = 0;
     for (const auto& saved : snapshot.blobs) {
         const auto live = std::ranges::find(now, key(saved), key);
+        // Always re-register pending syncpt slots after counter rewind, even when their saved
+        // targets match the live ones (RewindForSaveState adjusts existing actions relatively).
         if (live != now.end() && live->handler_name == saved.handler_name &&
-            live->kind == saved.kind && live->data == saved.data) {
+            live->kind == saved.kind && live->data == saved.data &&
+            saved.kind != ServiceBlobs::KindNx2Syncpt) {
             ++unchanged;
             continue;
         }

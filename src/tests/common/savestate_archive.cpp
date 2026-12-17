@@ -91,6 +91,8 @@ std::vector<u8> SampleBody() {
 
 template <typename T>
 void PutAt(std::vector<u8>& data, size_t offset, T value) {
+    REQUIRE(offset <= data.size());
+    REQUIRE(data.size() - offset >= sizeof(T));
     std::memcpy(data.data() + offset, &value, sizeof(T));
 }
 
@@ -680,6 +682,7 @@ TEST_CASE("SaveState file container", "[common][savestate]") {
     for (const bool compress : {false, true}) {
         INFO("compress " << compress);
         const std::vector<u8> file = PackFile(header, body, compress);
+        REQUIRE(file.size() >= sizeof(FileHeader));
         FileHeader read_header{};
         std::vector<u8> read_body;
         REQUIRE(UnpackFile(file, "abc123", read_header, read_body) == FileCheck::Ok);
@@ -725,6 +728,7 @@ TEST_CASE("SaveState file header fields", "[common][savestate]") {
     CHECK(ViewString(stored.build_version) == "Eglantine test");
 
     const std::vector<u8> packed = PackFile(header, body, true);
+    REQUIRE(packed.size() >= sizeof(FileHeader));
     std::memcpy(&stored, packed.data(), sizeof(FileHeader));
     CHECK((stored.flags & FileHeader::FlagBodyCompressed) != 0);
     CHECK(packed.size() < plain.size()); // the sample's 1000-byte run compresses
@@ -756,6 +760,7 @@ TEST_CASE("SaveState file refusals", "[common][savestate]") {
     SECTION("every magic byte is checked") {
         for (size_t i = 0; i < FileHeader::Magic.size(); ++i) {
             std::vector<u8> file = PackFile(header, body, false);
+            REQUIRE(file.size() >= sizeof(FileHeader));
             file[i] ^= 0x20;
             CHECK(UnpackFile(file, "", read_header, read_body) == FileCheck::BadMagic);
         }
@@ -763,6 +768,7 @@ TEST_CASE("SaveState file refusals", "[common][savestate]") {
 
     SECTION("a file shorter than the header") {
         const std::vector<u8> file = PackFile(header, body, false);
+        REQUIRE(file.size() >= sizeof(FileHeader));
         CHECK(UnpackFile({}, "", read_header, read_body) == FileCheck::TooShort);
         const std::span<const u8> almost{file.data(), sizeof(FileHeader) - 1};
         CHECK(UnpackFile(almost, "", read_header, read_body) == FileCheck::TooShort);
@@ -770,6 +776,7 @@ TEST_CASE("SaveState file refusals", "[common][savestate]") {
 
     SECTION("a truncated uncompressed body") {
         const std::vector<u8> file = PackFile(header, body, false);
+        REQUIRE(file.size() == sizeof(FileHeader) + body.size());
         for (const size_t cut : {size_t{1}, body.size() / 2, body.size()}) {
             const std::span<const u8> truncated{file.data(), file.size() - cut};
             CHECK(UnpackFile(truncated, "", read_header, read_body) == FileCheck::Corrupt);
@@ -790,6 +797,7 @@ TEST_CASE("SaveState file refusals", "[common][savestate]") {
 
     SECTION("a truncated compressed body") {
         const std::vector<u8> file = PackFile(header, body, true);
+        REQUIRE(file.size() > sizeof(FileHeader) + 4);
         const std::span<const u8> truncated{file.data(), file.size() - 4};
         CHECK(UnpackFile(truncated, "", read_header, read_body) == FileCheck::Corrupt);
         CHECK(read_body.empty());
@@ -801,10 +809,13 @@ TEST_CASE("SaveState file refusals", "[common][savestate]") {
         CHECK(UnpackFile(file, "", read_header, read_body) == FileCheck::Corrupt);
         PutAt<u64>(file, offsetof(FileHeader, body_size), u64{body.size() - 1});
         CHECK(UnpackFile(file, "", read_header, read_body) == FileCheck::Corrupt);
+        PutAt<u64>(file, offsetof(FileHeader, body_size), u64{1} << 40);
+        CHECK(UnpackFile(file, "", read_header, read_body) == FileCheck::Corrupt);
     }
 
     SECTION("a damaged compressed body") {
         std::vector<u8> file = PackFile(header, body, true);
+        REQUIRE(file.size() > sizeof(FileHeader));
         for (size_t i = sizeof(FileHeader); i < file.size(); ++i) {
             file[i] = 0xEE;
         }
@@ -860,6 +871,7 @@ TEST_CASE("SaveState file view", "[common][savestate]") {
     for (const bool compress : {false, true}) {
         INFO("compress " << compress);
         const std::vector<u8> file = PackFile(header, body, compress);
+        REQUIRE(file.size() >= sizeof(FileHeader));
         FileHeader read_header{};
         std::vector<u8> storage;
         std::span<const u8> view;

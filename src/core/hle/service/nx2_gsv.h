@@ -347,6 +347,7 @@ public:
             }
             auto& request = m_requests[saved.slot];
             Cancel(request);
+            event->Clear(system.Kernel());
             request.syncpoint = saved.syncpoint;
             request.value = saved.value;
             Register(saved.slot, request, event);
@@ -3018,7 +3019,7 @@ private:
             }
         }
         if (path.empty() && directory != nullptr &&
-            (m_burst_left > 0 || (m_presents % 120) == 1 ||
+            (m_burst_left > 0 || (Common::FrameCapture::Periodic() && (m_presents % 120) == 1) ||
              Common::FrameCapture::Listed(m_presents))) {
             path = fmt::format("{}/nx2-frame-{:05}.tga", directory, m_presents);
             if (m_burst_left > 0 && !m_capture_pending->load()) {
@@ -3465,6 +3466,12 @@ public:
         size_t decoded_lost = 0;
         {
             std::unique_lock lk{m_mutex};
+            if (m_worker.joinable() && !m_codec.empty() &&
+                !Tegra::Host1x::CanDetectVideoKeyframe(m_codec)) {
+                out.refusal = fmt::format("{}: codec \"{}\" cannot restart at a keyframe",
+                                          GetServiceName(), m_codec);
+                return false;
+            }
             if (m_worker.joinable() &&
                 !m_idle_cv.wait_for(lk, std::chrono::milliseconds{500}, [&] { return m_idle; })) {
                 out.refusal = fmt::format("{}: the video decoder thread didn't get idle",
@@ -3569,6 +3576,11 @@ public:
         Core::SaveState::ServiceBlobs::Nx2VideoState state{};
         auto ar = Common::SaveState::Archive::ForRead(blob.data);
         if (!state.Serialize(ar)) {
+            return false;
+        }
+        if (!state.codec.empty() && !Tegra::Host1x::CanDetectVideoKeyframe(state.codec)) {
+            LOG_ERROR(Service, "{} save state: codec \"{}\" cannot restart at a keyframe",
+                      GetServiceName(), state.codec);
             return false;
         }
         if (state.syncpoint != NoSyncpoint && !NvdrvSyncpoints().IsSyncpointAllocated(state.syncpoint)) {
@@ -4119,14 +4131,21 @@ private:
             m_ready->room.store(!m_stream_ended && m_inputs.HasRoom(), std::memory_order_relaxed);
             if (m_wait_keyframe) {
                 // After a save-state load the decoder has no reference frames: skip to a frame
-                // that decodes on its own (an end-of-stream input still goes through).
-                if (!input.end && !Tegra::Host1x::IsVideoKeyframe(m_codec, input.data)) {
+                // that decodes on its own (an end-of-stream input still goes through, and
+                // parameter sets reach the decoder without ending the wait).
+                const auto action =
+                    input.end ? Tegra::Host1x::VideoRecoveryPacket::Keyframe
+                              : Tegra::Host1x::ClassifyVideoRecoveryPacket(m_codec, input.data);
+                if (action == Tegra::Host1x::VideoRecoveryPacket::Drop) {
                     ++m_keyframe_drops;
                     continue;
                 }
-                m_wait_keyframe = false;
-                LOG_INFO(Service, "{} save state: decoding restarts at pts {} after {} inputs dropped",
-                         GetServiceName(), input.pts, m_keyframe_drops);
+                if (action == Tegra::Host1x::VideoRecoveryPacket::Keyframe) {
+                    m_wait_keyframe = false;
+                    LOG_INFO(Service,
+                             "{} save state: decoding restarts at pts {} after {} inputs dropped",
+                             GetServiceName(), input.pts, m_keyframe_drops);
+                }
             }
             std::string codec = m_codec;
             if (codec.empty() && Tegra::Host1x::IsH264Stream(input.data)) {
@@ -5129,7 +5148,8 @@ private:
                                         static_cast<u8>(image.gpu_read), 0});
             }
         }
-        if (state.memories.empty() && state.images.empty()) {
+        if (state.memories.empty() && state.images.empty() && state.next_memory == 1 &&
+            state.next_image == 1) {
             return false;
         }
         auto ar = Common::SaveState::Archive::ForWrite();

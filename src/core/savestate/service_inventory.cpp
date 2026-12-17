@@ -179,6 +179,7 @@ struct ValidatedHandleInfo {
 struct ValidatedState {
     std::unordered_map<u32, ValidatedHandleInfo> handles;
     bool has_audio_out = false;
+    bool has_audsmx_session = false;
     bool has_nx2_vi2_event = false;
     bool has_gsv_syncpt = false;
     u32 vdec_events = 0;
@@ -382,12 +383,8 @@ std::string ResolvePortName(Core::System& system, const Kernel::KClientPort* cli
     if (client_port == nullptr) {
         return {};
     }
-    const auto& service_names = system.ServiceManager().GetRegisteredServiceNames();
-    for (const auto& name : service_names) {
-        Kernel::KClientPort* port = nullptr;
-        if (system.ServiceManager().GetServicePort(&port, name).IsSuccess() && port == client_port) {
-            return name;
-        }
+    if (auto name = system.ServiceManager().FindServiceName(client_port)) {
+        return *name;
     }
     if (auto sm_port = Kernel::KObjectName::Find<Kernel::KClientPort>(system.Kernel(), "sm:");
         sm_port.GetPointerUnsafe() == client_port) {
@@ -733,13 +730,17 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
     std::unordered_map<u32, const SavedCreationNode*> node_by_id;
     node_by_id.reserve(snapshot.creation_nodes.size());
     bool has_audio_out = false;
+    bool has_audsmx_session = false;
     bool has_nx2_vi2_event = false;
     bool has_gsv_syncpt = false;
     u32 vdec_events = 0;
     u32 needed_sessions = 0;
 
     for (const auto& n : snapshot.creation_nodes) {
-        if (n.node_id == 0 || !node_by_id.emplace(n.node_id, &n).second) {
+        if (n.node_id == 0 || n.parent_node_id == n.node_id ||
+            (n.kind != static_cast<u8>(Service::CreationKind::IpcCommand) &&
+             n.parent_node_id != 0) ||
+            !node_by_id.emplace(n.node_id, &n).second) {
             LOG_ERROR(Core, "Save state: SVCI has invalid or duplicate creation node_id {}",
                       n.node_id);
             return Result::Corrupt;
@@ -747,6 +748,10 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
 
         if (n.name == "IAudioOut") {
             has_audio_out = true;
+        }
+        // The user session nx2:audsmx:u OpenUserSession returns creates the drain timer.
+        if (n.name == "nx2:audsmx:u:session") {
+            has_audsmx_session = true;
         }
         if (n.name == "nx2:vi2" && n.kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
             n.request.is_tipc != 0 &&
@@ -1018,6 +1023,7 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         g_validated = ValidatedState{
             .handles = std::move(validated_handles),
             .has_audio_out = has_audio_out,
+            .has_audsmx_session = has_audsmx_session,
             .has_nx2_vi2_event = has_nx2_vi2_event,
             .has_gsv_syncpt = has_gsv_syncpt,
             .vdec_events = vdec_events,
@@ -1034,7 +1040,6 @@ struct RebuiltNodeState {
     Kernel::KAutoObject* object = nullptr;
     u32 setup_applied = 0;
     bool owns_move_ref = false;
-    bool handle_registered = false;
 };
 
 Result ReplayOneCommand(Core::System& system, Kernel::KProcess* process,
@@ -1177,7 +1182,8 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
     std::vector<Kernel::KAutoObject*> unconsumed_move_objects;
     SCOPE_EXIT {
         for (auto& [id, st] : states) {
-            if (st.owns_move_ref && !st.handle_registered && st.object != nullptr) {
+            // RegisterAt opens its own reference; always drop the creation/move reference.
+            if (st.owns_move_ref && st.object != nullptr) {
                 st.object->Close(kernel);
             }
         }
@@ -1567,7 +1573,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                     return Result::LayoutMismatch;
                 }
                 session_instances.emplace(sh.session_instance_id, cs);
-                src_st.handle_registered = true;
             } else {
                 // Cloned KClientSession sharing the same SessionRequestManager.
                 Kernel::KScopedResourceReservation session_reservation(
@@ -1614,7 +1619,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                       o.type_name, o.handle, reg_res.raw);
             return Result::LayoutMismatch;
         }
-        st.handle_registered = true;
         // A service KEvent the guest signals: keep a pending signal the service has not consumed.
         if (o.class_token == Kernel::KEvent::GetStaticTypeObj().GetClassToken() &&
             o.is_signaled != 0) {
@@ -1797,6 +1801,13 @@ Result Save(Core::System& system, Archive& ar) {
         saved.name = raw->name;
         if (raw->kind == Service::CreationKind::IpcCommand) {
             saved.request = ConvertCapturedRequest(raw->request);
+        }
+        if (raw->setup_log) {
+            std::scoped_lock log_lk{raw->setup_log->mutex};
+            saved.setup_commands.reserve(raw->setup_log->commands.size());
+            for (const auto& cmd : raw->setup_log->commands) {
+                saved.setup_commands.push_back(ConvertCapturedRequest(cmd));
+            }
         }
         snapshot.creation_nodes.push_back(std::move(saved));
         return new_id;
@@ -2188,6 +2199,9 @@ bool MayCreateTimingEvent(std::string_view name) {
     }
     if (name == "AudioOutSampleTick") {
         return g_validated->has_audio_out;
+    }
+    if (name == "nx2:audsmx:u drain") {
+        return g_validated->has_audsmx_session;
     }
     if (name == "nx2:vi2 vsync") {
         return g_validated->has_nx2_vi2_event;

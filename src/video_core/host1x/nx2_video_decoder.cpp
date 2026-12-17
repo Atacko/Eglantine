@@ -55,55 +55,90 @@ std::optional<NvdecCommon::VideoCodec> CodecFromMime(std::string_view mime) {
 
 } // namespace
 
-bool IsVideoKeyframe(std::string_view mime, std::span<const u8> data) {
-    if (mime == "video/avc" || (mime.empty() && IsH264Stream(data))) {
-        const auto is_key_nal = [](u8 header) {
+bool CanDetectVideoKeyframe(std::string_view mime) {
+    if (mime.empty()) {
+        return true; // Empty codec only auto-detects H.264 in DecodeLoop.
+    }
+    const auto codec = CodecFromMime(mime);
+    return codec == NvdecCommon::VideoCodec::H264 ||
+           codec == NvdecCommon::VideoCodec::VP9 ||
+           codec == NvdecCommon::VideoCodec::VP8;
+}
+
+VideoRecoveryPacket ClassifyVideoRecoveryPacket(std::string_view mime, std::span<const u8> data) {
+    const std::optional<NvdecCommon::VideoCodec> codec =
+        mime.empty() ? (IsH264Stream(data) ? std::optional{NvdecCommon::VideoCodec::H264}
+                                           : std::nullopt)
+                     : CodecFromMime(mime);
+    if (codec == NvdecCommon::VideoCodec::H264) {
+        bool has_idr = false;
+        bool has_param_set = false;
+        bool has_non_idr_slice = false;
+        const auto record_nal = [&](u8 header) {
             const u8 type = header & 0x1F;
-            return type == 5 || type == 7;
+            if (type == 5) {
+                has_idr = true;
+            } else if (type == 7 || type == 8) {
+                has_param_set = true;
+            } else if (type >= 1 && type <= 4) {
+                has_non_idr_slice = true;
+            }
         };
         const bool annex_b = data.size() >= 4 && data[0] == 0 && data[1] == 0 &&
                              (data[2] == 1 || (data[2] == 0 && data[3] == 1));
         if (annex_b) {
             for (size_t i = 0; i + 3 < data.size(); ++i) {
-                if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 &&
-                    is_key_nal(data[i + 3])) {
-                    return true;
+                if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+                    record_nal(data[i + 3]);
                 }
             }
-            return false;
-        }
-        // Length-prefixed (AVCC) NAL units.
-        size_t pos = 0;
-        while (pos + 5 <= data.size()) {
-            const u32 len = (u32{data[pos]} << 24) | (u32{data[pos + 1]} << 16) |
-                            (u32{data[pos + 2]} << 8) | u32{data[pos + 3]};
-            if (len == 0 || len > data.size() - pos - 4) {
-                break;
+        } else {
+            // Length-prefixed (AVCC) NAL units.
+            size_t pos = 0;
+            while (pos + 5 <= data.size()) {
+                const u32 len = (u32{data[pos]} << 24) | (u32{data[pos + 1]} << 16) |
+                                (u32{data[pos + 2]} << 8) | u32{data[pos + 3]};
+                if (len == 0 || len > data.size() - pos - 4) {
+                    break;
+                }
+                record_nal(data[pos + 4]);
+                pos += 4 + len;
             }
-            if (is_key_nal(data[pos + 4])) {
-                return true;
-            }
-            pos += 4 + len;
         }
-        return false;
+        if (has_idr) {
+            return VideoRecoveryPacket::Keyframe;
+        }
+        if (has_param_set && !has_non_idr_slice) {
+            return VideoRecoveryPacket::ParameterSet;
+        }
+        return VideoRecoveryPacket::Drop;
     }
-    if (mime == "video/vp9") {
+    if (codec == NvdecCommon::VideoCodec::VP9) {
         if (data.empty()) {
-            return false;
+            return VideoRecoveryPacket::Drop;
         }
         const u8 b = data[0];
         if ((b >> 6) != 2) {
-            return false; // no frame marker
+            return VideoRecoveryPacket::Drop; // no frame marker
         }
         const u32 profile = ((b >> 5) & 1) | (((b >> 4) & 1) << 1);
         const u32 bit = profile == 3 ? 2 : 3; // profile 3 has a reserved bit first
         const bool show_existing = ((b >> bit) & 1) != 0;
         if (show_existing) {
-            return false;
+            return VideoRecoveryPacket::Drop;
         }
-        return ((b >> (bit - 1)) & 1) == 0; // frame_type 0: key frame
+        return ((b >> (bit - 1)) & 1) == 0 ? VideoRecoveryPacket::Keyframe
+                                           : VideoRecoveryPacket::Drop; // frame_type 0: key frame
     }
-    return true;
+    if (codec == NvdecCommon::VideoCodec::VP8) {
+        // RFC 6386 section 9.1: bit 0 is frame_type (0 = key frame), followed by 0x9d 0x01 0x2a.
+        if (data.size() >= 10 && (data[0] & 1) == 0 && data[3] == 0x9d && data[4] == 0x01 &&
+            data[5] == 0x2a) {
+            return VideoRecoveryPacket::Keyframe;
+        }
+        return VideoRecoveryPacket::Drop;
+    }
+    return VideoRecoveryPacket::Drop;
 }
 
 bool IsH264Stream(std::span<const u8> data) {

@@ -10,6 +10,7 @@
 #include <thread>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -260,6 +261,7 @@ struct RestoreResult {
     std::mutex mutex;
     std::condition_variable cv;
     bool done = false;
+    bool cancelled = false;
     bool ok = false;
     std::string why;
 };
@@ -307,6 +309,17 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
         }
         targets.push_back(*it);
     }
+    for (const auto& channel : channels) {
+        if (channel.state->initialized &&
+            std::ranges::find(snapshot.channels, channel.fd, &SavedChannel::fd) ==
+                snapshot.channels.end()) {
+            LOG_ERROR(Core,
+                      "Save state: GPUS same-boot load refused, channel fd {} initialized after "
+                      "the save",
+                      channel.fd);
+            return Result::Unsupported;
+        }
+    }
     if (ctx.phase == LoadPhase::Validate) {
         // The guest is paused: once the GPU thread has drained what was queued, it stays idle.
         Snapshot ignored;
@@ -317,11 +330,18 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
         return Result::Success;
     }
 
+    auto payload = std::make_shared<std::pair<std::vector<SavedChannel>, std::vector<u8>>>(
+        snapshot.channels, snapshot.macros);
     auto result = std::make_shared<RestoreResult>();
-    system.GPU().RunInOrder([&snapshot, targets, result] {
+    system.GPU().RunInOrder([payload, targets, result] {
+        std::scoped_lock lk{result->mutex};
+        if (result->cancelled) {
+            return;
+        }
+        const auto& [saved_channels, saved_macros] = *payload;
         std::string error;
         bool ok = true;
-        bool macros_done = snapshot.macros.empty();
+        bool macros_done = saved_macros.empty();
         for (size_t i = 0; i < targets.size() && ok; ++i) {
             auto& state = *targets[i].state;
             if (!Tegra::SaveState::IsChannelIdle(state, error)) {
@@ -334,16 +354,15 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
                 ok = false;
                 break;
             }
-            ok = Tegra::SaveState::RestoreChannel(state, snapshot.channels[i].data, error);
+            ok = Tegra::SaveState::RestoreChannel(state, saved_channels[i].data, error);
             if (ok && !macros_done) {
-                ok = Tegra::SaveState::RestoreMacros(state, snapshot.macros, error);
+                ok = Tegra::SaveState::RestoreMacros(state, saved_macros, error);
                 macros_done = ok;
             }
             if (!ok) {
                 error = fmt::format("channel fd {}: {}", targets[i].fd, error);
             }
         }
-        std::scoped_lock lk{result->mutex};
         result->done = true;
         result->ok = ok;
         result->why = std::move(error);
@@ -351,6 +370,7 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     });
     std::unique_lock lk{result->mutex};
     if (!result->cv.wait_for(lk, 5s, [&] { return result->done; })) {
+        result->cancelled = true;
         LOG_CRITICAL(Core, "Save state: GPUS same-boot restore didn't run on the GPU thread");
         return Result::LayoutMismatch;
     }
@@ -450,7 +470,9 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         return Result::LayoutMismatch;
     }
     for (const auto& e : snapshot.journal) {
-        if (e.kind < 1 || e.kind > 3 || e.device > static_cast<u8>(JournalDevice::Stub)) {
+        if (e.kind < 1 || e.kind > 3 || e.device > static_cast<u8>(JournalDevice::Stub) ||
+            (e.kind != 3 && e.inline_output_size != 0) ||
+            e.inline_output_size > IoctlJournal::MaxInlineOutputSize) {
             LOG_ERROR(Core, "Save state: GPUS journal entry for fd {} is damaged", e.fd);
             return Result::Corrupt;
         }

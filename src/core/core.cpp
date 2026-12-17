@@ -633,7 +633,11 @@ struct System::Impl {
     ExitCallback exit_callback;
     ApplicationChangedCallback application_changed_callback;
     FreshProcessHook fresh_process_hook;
-    std::optional<u64> fresh_boot_code_aslr_offset;
+    struct FreshBootCodeAslr {
+        u64 program_id;
+        u64 offset;
+    };
+    std::optional<FreshBootCodeAslr> fresh_boot_code_aslr;
 
     std::optional<Service::Services> services;
     std::optional<Core::Debugger> debugger;
@@ -1188,12 +1192,23 @@ void System::RegisterFreshProcessHook(FreshProcessHook&& callback) {
     impl->fresh_process_hook = std::move(callback);
 }
 
-void System::SetFreshBootCodeAslrOffset(std::optional<u64> offset) {
-    impl->fresh_boot_code_aslr_offset = offset;
+void System::SetFreshBootCodeAslrOffset(std::optional<u64> offset, u64 program_id) {
+    if (offset.has_value()) {
+        impl->fresh_boot_code_aslr = Impl::FreshBootCodeAslr{
+            .program_id = program_id,
+            .offset = *offset,
+        };
+    } else {
+        impl->fresh_boot_code_aslr.reset();
+    }
 }
 
-std::optional<u64> System::TakeFreshBootCodeAslrOffset() {
-    return std::exchange(impl->fresh_boot_code_aslr_offset, std::nullopt);
+std::optional<u64> System::TakeFreshBootCodeAslrOffset(u64 program_id) {
+    const auto entry = std::exchange(impl->fresh_boot_code_aslr, std::nullopt);
+    if (!entry || !SaveState::Enabled() || entry->program_id != program_id) {
+        return std::nullopt;
+    }
+    return entry->offset;
 }
 
 bool System::HasFreshProcessHook() const {

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <limits>
+
 #include <fmt/format.h>
 
 #include "common/savestate/archive.h"
@@ -252,6 +254,20 @@ FileCheck UnpackFile(std::span<const u8> file, std::string_view required_revisio
     return FileCheck::Ok;
 }
 
+FileCheck CheckFileHeader(const FileHeader& header, std::string_view required_revision) {
+    if (header.magic != FileHeader::Magic) {
+        return FileCheck::BadMagic;
+    }
+    if (header.format_version != FileHeader::CurrentFormatVersion ||
+        header.header_size != sizeof(FileHeader)) {
+        return FileCheck::UnsupportedFormat;
+    }
+    if (!required_revision.empty() && ViewString(header.build_revision) != required_revision) {
+        return FileCheck::BuildMismatch;
+    }
+    return FileCheck::Ok;
+}
+
 FileCheck UnpackFileView(std::span<const u8> file, std::string_view required_revision,
                          FileHeader& out_header, std::vector<u8>& storage,
                          std::span<const u8>& out_body) {
@@ -261,15 +277,9 @@ FileCheck UnpackFileView(std::span<const u8> file, std::string_view required_rev
         return FileCheck::TooShort;
     }
     std::memcpy(&out_header, file.data(), sizeof(FileHeader));
-    if (out_header.magic != FileHeader::Magic) {
-        return FileCheck::BadMagic;
-    }
-    if (out_header.format_version != FileHeader::CurrentFormatVersion ||
-        out_header.header_size != sizeof(FileHeader)) {
-        return FileCheck::UnsupportedFormat;
-    }
-    if (!required_revision.empty() && ViewString(out_header.build_revision) != required_revision) {
-        return FileCheck::BuildMismatch;
+    if (const FileCheck header_check = CheckFileHeader(out_header, required_revision);
+        header_check != FileCheck::Ok) {
+        return header_check;
     }
     const auto payload = file.subspan(sizeof(FileHeader));
     if ((out_header.flags & FileHeader::FlagBodyCompressed) == 0) {
@@ -279,12 +289,17 @@ FileCheck UnpackFileView(std::span<const u8> file, std::string_view required_rev
         out_body = payload;
         return FileCheck::Ok;
     }
-    storage.resize(static_cast<size_t>(out_header.body_size));
-    const size_t got = Compression::DecompressDataZSTD(payload, storage);
-    if (got != out_header.body_size) {
-        storage.clear();
+    if (out_header.body_size > MaxBodySize ||
+        out_header.body_size > std::numeric_limits<size_t>::max()) {
         return FileCheck::Corrupt;
     }
+    // Validate the zstd frame's declared content size before allocating storage.
+    auto decompressed =
+        Compression::TryDecompressDataZSTD(payload, static_cast<size_t>(out_header.body_size));
+    if (!decompressed || decompressed->size() != out_header.body_size) {
+        return FileCheck::Corrupt;
+    }
+    storage = std::move(*decompressed);
     out_body = storage;
     return FileCheck::Ok;
 }

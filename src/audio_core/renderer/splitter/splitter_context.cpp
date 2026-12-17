@@ -350,7 +350,8 @@ void SplitterContext::CaptureForSaveState(Common::SaveState::Archive& ar) const 
     ar.Do(destinations);
 }
 
-bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, std::string& error) {
+bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, s32 mix_count,
+                                          std::string& error) {
     std::vector<SavedSplitter> infos;
     std::vector<SavedDestination> destinations;
     ar.Do(infos);
@@ -359,7 +360,12 @@ bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, std::s
         error = "splitter data is damaged";
         return false;
     }
-    if (infos.size() != static_cast<size_t>(info_count) ||
+    if (ar.Remaining() != 0) {
+        error = "routing data has trailing bytes";
+        return false;
+    }
+    if (info_count < 0 || destinations_count < 0 ||
+        infos.size() != static_cast<size_t>(info_count) ||
         destinations.size() != static_cast<size_t>(destinations_count)) {
         error = fmt::format("{} splitters and {} destinations saved, this renderer has {} and {}",
                             infos.size(), destinations.size(), info_count, destinations_count);
@@ -375,6 +381,26 @@ bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, std::s
     for (const auto& d : destinations) {
         if (!valid(d.next)) {
             error = "a splitter destination links out of range";
+            return false;
+        }
+        if (d.destination_id != UnusedMixId &&
+            (d.destination_id < 0 || d.destination_id >= mix_count)) {
+            error = "a splitter destination names a mix out of range";
+            return false;
+        }
+    }
+    const auto chain_ok = [&](s32 start) {
+        s32 steps = 0;
+        for (s32 i = start; i >= 0; i = destinations[i].next) {
+            if (++steps > destinations_count) {
+                return false;
+            }
+        }
+        return true;
+    };
+    for (const auto& info : infos) {
+        if (!chain_ok(info.first_destination)) {
+            error = "a splitter destination chain loops";
             return false;
         }
     }

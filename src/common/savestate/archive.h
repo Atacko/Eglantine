@@ -193,7 +193,14 @@ enum class FileCheck {
     Corrupt,
 };
 
+// Largest save-state body size accepted when reading a file.
+inline constexpr u64 MaxBodySize = u64{16} << 30;
+
 [[nodiscard]] std::string_view FileCheckToString(FileCheck check);
+
+/// Checks the fixed header fields (magic, format, header size, optional build revision).
+[[nodiscard]] FileCheck CheckFileHeader(const FileHeader& header,
+                                        std::string_view required_revision);
 
 /// Prefixes `header` to `body`, zstd-compressing the body when `compress` is set. Fills in the
 /// size, format and flag fields of the header.

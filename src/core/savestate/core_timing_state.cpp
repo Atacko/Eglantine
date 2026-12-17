@@ -58,6 +58,10 @@ Result SerializeSnapshot(Archive& ar, Core::Timing::TimingStateSnapshot& snapsho
         ar.Do(evt.time);
         ar.Do(evt.fifo_order);
         ar.Do(evt.reschedule_time);
+        if (ar.IsReading() && ar.Ok() && evt.reschedule_time < 0) {
+            ar.Fail("CoreTiming event has negative reschedule time");
+            return Result::Corrupt;
+        }
     }
 
     return ar.Ok() ? Result::Success : Result::Corrupt;
@@ -100,8 +104,8 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     // the saved event times (and the guest counter the game saw) are that far ahead of it.
     const bool host_timed = system.CoreTiming().IsMulticore();
     const s64 now_ns = Common::g_wall_clock.GetTimeNS().count();
-    if (ctx.fresh_boot && host_timed) {
-        if (version < 2) {
+    if (host_timed) {
+        if (ctx.fresh_boot && version < 2) {
             LOG_ERROR(Core, "Save state: CoreTiming v1 has no saved host time for a fresh boot");
             return Result::Unsupported;
         }
@@ -128,7 +132,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         return Result::Success;
     }
 
-    if (ctx.fresh_boot && host_timed && wall_time_ns > now_ns) {
+    if (host_timed && wall_time_ns > now_ns) {
         const std::chrono::nanoseconds ahead{wall_time_ns - now_ns};
         if (!Common::g_wall_clock.AdvanceForSaveState(ahead)) {
             LOG_ERROR(Core, "Save state: CoreTiming couldn't move the host clock forward");
@@ -138,9 +142,9 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                  ahead.count() / 1'000'000);
     }
 
-    if (!ctx.fresh_boot && host_timed && now_ns > wall_time_ns && wall_time_ns > 0) {
-        // Same boot: the clock ran on while the game played on (and while this load ran). Put
-        // it back at the saved time so the restored events and the guest counter line up again.
+    if (host_timed && now_ns > wall_time_ns && wall_time_ns > 0) {
+        // The clock may be ahead from an earlier session or while the game played on. Put it
+        // back at the saved time so the restored events and the guest counter line up again.
         const std::chrono::nanoseconds behind{now_ns - wall_time_ns};
         if (Common::g_wall_clock.RewindForSaveState(behind)) {
             LOG_INFO(Core, "Save state: CoreTiming moved the host clock {} ms back to the saved time",

@@ -232,6 +232,7 @@ public:
     /// a replayed OpenAudioOut left stopped) starts the device session again and hands it the
     /// buffers it held; the samples are read from the restored guest memory.
     void CaptureSaveState(Common::SaveState::Archive& ar);
+    bool ValidateSaveState(Common::SaveState::Archive& ar, u32 version, std::string& error) const;
     bool RestoreSaveState(Common::SaveState::Archive& ar, u32 version, std::string& error);
     /// Save states, same-boot load: stops the device session and drops its queued buffers, so
     /// RestoreSaveState can start it again with the saved ones.

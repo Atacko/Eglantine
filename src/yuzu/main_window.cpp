@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 
 #include <boost/algorithm/string/split.hpp>
@@ -2119,22 +2120,45 @@ void MainWindow::ConnectWidgetEvents() {
         const u64 save_at = std::strtoull(test, nullptr, 10);
         const char* colon = std::strchr(test, ':');
         const u64 load_at = colon != nullptr ? std::strtoull(colon + 1, nullptr, 10) : 0;
+        struct GuiSaveStateTest {
+            enum class Step { WaitSave, WaitSaveResult, WaitLoad, Done };
+            Step step = Step::WaitSave;
+        };
+        auto test_state = std::make_shared<GuiSaveStateTest>();
         auto* timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this, timer, save_at, load_at, step = 0]() mutable {
-            if (!emulation_running || savestate_in_progress) {
+        connect(&savestate_watcher, &QFutureWatcher<Core::SaveState::Result>::finished, this,
+                [this, timer, load_at, test_state] {
+                    if (test_state->step != GuiSaveStateTest::Step::WaitSaveResult ||
+                        !savestate_is_save) {
+                        return;
+                    }
+                    if (savestate_watcher.result() == Core::SaveState::Result::Success &&
+                        load_at != 0) {
+                        test_state->step = GuiSaveStateTest::Step::WaitLoad;
+                    } else {
+                        test_state->step = GuiSaveStateTest::Step::Done;
+                        timer->stop();
+                    }
+                });
+        connect(timer, &QTimer::timeout, this, [this, timer, save_at, load_at, test_state]() {
+            if (!CanRunSaveStateTask()) {
                 return;
             }
             const u64 present = Core::g_nx2_present_count.load();
-            if (step == 0 && present >= save_at) {
+            if (test_state->step == GuiSaveStateTest::Step::WaitSave && present >= save_at) {
                 LOG_INFO(Frontend, "GUI save state test: Save State at present {}", present);
                 OnSaveState();
-                step = load_at != 0 ? 1 : 2;
-            } else if (step == 1 && present >= load_at) {
+                if (savestate_in_progress) {
+                    test_state->step = GuiSaveStateTest::Step::WaitSaveResult;
+                } else {
+                    test_state->step = GuiSaveStateTest::Step::Done;
+                    timer->stop();
+                }
+            } else if (test_state->step == GuiSaveStateTest::Step::WaitLoad &&
+                       present >= load_at) {
                 LOG_INFO(Frontend, "GUI save state test: Load State at present {}", present);
                 OnLoadState();
-                step = 2;
-            }
-            if (step == 2) {
+                test_state->step = GuiSaveStateTest::Step::Done;
                 timer->stop();
             }
         });
@@ -2485,7 +2509,9 @@ void MainWindow::UpdateMenuState() {
         action->setEnabled(emulation_running);
     }
 
-    const bool can_control_running = emulation_running && !savestate_in_progress;
+    const bool shutting_down =
+        close_pending || (QtCommon::system != nullptr && QtCommon::system->IsShuttingDown());
+    const bool can_control_running = emulation_running && !savestate_in_progress && !shutting_down;
     const bool savestates_enabled = Core::SaveState::Enabled();
     const bool savestates_off_for_game = emulation_running && !savestates_enabled;
     const bool can_savestate_running = can_control_running && savestates_enabled;
@@ -2496,7 +2522,7 @@ void MainWindow::UpdateMenuState() {
     ui->action_Load_State->setEnabled(can_savestate_running);
     ui->action_Save_State_As->setEnabled(can_savestate_running);
     ui->action_Load_State_From_File->setEnabled(!savestate_in_progress && !boot_in_progress &&
-                                                !savestates_off_for_game);
+                                                !savestates_off_for_game && !shutting_down);
     const QString savestate_tip = savestates_off_for_game ? SaveStatesDisabledText() : QString{};
     for (QAction* action : {ui->action_Save_State, ui->action_Load_State,
                             ui->action_Save_State_As, ui->action_Load_State_From_File}) {
@@ -2722,12 +2748,15 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
     }
 
     /** Exec */
-    const Core::SystemResultStatus result{
-        QtCommon::system->Load(*render_window, filename.toStdString(), params)};
-
-    if (pending_savestate.has_value()) {
-        QtCommon::system->RegisterFreshProcessHook({});
-    }
+    const Core::SystemResultStatus result = [&] {
+        SCOPE_EXIT {
+            if (pending_savestate.has_value()) {
+                QtCommon::system->RegisterFreshProcessHook({});
+                QtCommon::system->SetFreshBootCodeAslrOffset(std::nullopt);
+            }
+        };
+        return QtCommon::system->Load(*render_window, filename.toStdString(), params);
+    }();
     if (out_savestate_result != nullptr) {
         *out_savestate_result = fresh_savestate_result;
     }
@@ -3187,6 +3216,11 @@ bool MainWindow::OnShutdownBegin() {
     ui->action_Pause->setEnabled(false);
     ui->action_Restart->setEnabled(false);
     ui->action_Stop->setEnabled(false);
+    ui->action_Save_State->setEnabled(false);
+    ui->action_Load_State->setEnabled(false);
+    ui->action_Save_State_As->setEnabled(false);
+    ui->action_Load_State_From_File->setEnabled(false);
+    ui->action_Delete_Save_Slot->setEnabled(false);
 
     return true;
 }
@@ -3380,7 +3414,7 @@ void MainWindow::OnEmulationStopped() {
 }
 
 void MainWindow::ShutdownGame() {
-    if (!emulation_running) {
+    if (!emulation_running || savestate_in_progress) {
         return;
     }
 
@@ -4185,6 +4219,9 @@ void MainWindow::OnRestartGame() {
     }
 
     if (ConfirmShutdownGame()) {
+        if (savestate_in_progress) {
+            return;
+        }
         // Make a copy since ShutdownGame edits game_path
         const auto current_game = QString(current_game_path);
         ShutdownGame();
@@ -4215,6 +4252,9 @@ void MainWindow::OnStopGame() {
         return;
     }
     if (ConfirmShutdownGame()) {
+        if (savestate_in_progress) {
+            return;
+        }
         play_time_manager->Stop();
         if (OnShutdownBegin()) {
             OnShutdownBeginDialog();
@@ -4257,11 +4297,79 @@ bool ReadSaveStateHeader(const std::filesystem::path& path,
         out_error = SaveStateResultQString(Core::SaveState::Result::BadFile);
         return false;
     }
-    if (Common::SaveState::ViewString(out_header.build_revision) != Common::g_scm_rev) {
+    if (!Core::SaveState::AllowAnyBuild() &&
+        Common::SaveState::ViewString(out_header.build_revision) != Common::g_scm_rev) {
         out_error = SaveStateResultQString(Core::SaveState::Result::BuildMismatch);
         return false;
     }
     return true;
+}
+
+std::filesystem::path PerGameConfigPath(u64 program_id, const QString& game_path) {
+    const std::string config_file_name =
+        program_id == 0 ? Common::FS::PathToUTF8String(QPathToFsPath(game_path).filename())
+                        : fmt::format("{:016X}", program_id);
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "custom" /
+           Common::FS::ToU8String(fmt::format("{}.ini", config_file_name));
+}
+
+bool LoadIniFile(const std::filesystem::path& path, CSimpleIniA& ini) {
+    ini.SetUnicode(true);
+    ini.SetSpaces(false);
+    FILE* fp = nullptr;
+#ifdef _WIN32
+    _wfopen_s(&fp, path.c_str(), L"rb, ccs=UTF-8");
+#else
+    fp = std::fopen(path.c_str(), "rb");
+#endif
+    if (fp == nullptr) {
+        return false;
+    }
+    const SI_Error rc = ini.LoadFile(fp);
+    std::fclose(fp);
+    return rc >= 0;
+}
+
+bool IsSaveStatesEnabledForGame(u64 program_id, const QString& game_path) {
+    const bool global_enabled = Settings::values.save_states.GetValue(true);
+    CSimpleIniA ini;
+    if (!LoadIniFile(PerGameConfigPath(program_id, game_path), ini)) {
+        return global_enabled;
+    }
+    const char* const section = Settings::TranslateCategory(Settings::Category::Core);
+    if (ini.GetBoolValue(section, "save_states\\use_global", true)) {
+        return global_enabled;
+    }
+    if (ini.GetBoolValue(section, "save_states\\default", true)) {
+        return Settings::values.save_states.GetDefault();
+    }
+    return ini.GetBoolValue(section, "save_states", Settings::values.save_states.GetDefault());
+}
+
+bool EnableSaveStatesForGame(u64 program_id, const QString& game_path) {
+    const auto ini_path = PerGameConfigPath(program_id, game_path);
+    if (!Common::FS::CreateParentDirs(ini_path)) {
+        return false;
+    }
+    CSimpleIniA ini;
+    LoadIniFile(ini_path, ini);
+    const char* const section = Settings::TranslateCategory(Settings::Category::Core);
+    ini.SetValue(section, "save_states\\use_global", "false");
+    ini.SetValue(section, "save_states\\default", "false");
+    ini.SetValue(section, "save_states", "true");
+    FILE* fp = nullptr;
+#ifdef _WIN32
+    _wfopen_s(&fp, ini_path.c_str(), L"wb");
+#else
+    fp = std::fopen(ini_path.c_str(), "wb");
+#endif
+    if (fp == nullptr) {
+        return false;
+    }
+    CSimpleIniA::FileWriter writer(fp);
+    const SI_Error rc = ini.Save(writer, false);
+    std::fclose(fp);
+    return rc >= 0;
 }
 
 } // namespace
@@ -4302,20 +4410,48 @@ QString MainWindow::SaveStatesDisabledText() const {
               "then restart the game.");
 }
 
-bool MainWindow::ConfirmBootWithSaveState(const QString& default_prompt) {
-    const bool need_enable = !Settings::values.save_states.GetValue(true);
+bool MainWindow::CanRunSaveStateTask() const {
+    return emulation_running && QtCommon::emu_thread != nullptr && QtCommon::system != nullptr &&
+           QtCommon::system->IsPoweredOn() && !QtCommon::system->IsShuttingDown() &&
+           !close_pending && !close_confirming && !emu_thread_abandoned && !savestate_in_progress;
+}
+
+void MainWindow::ResumeAfterSaveState(bool was_running) {
+    if (!emulation_running || QtCommon::emu_thread == nullptr ||
+        QtCommon::system->IsShuttingDown() || close_pending) {
+        UpdateMenuState();
+        return;
+    }
+    const Qt::ApplicationState app_state = QGuiApplication::applicationState();
+    const bool is_inactive =
+        (app_state & (Qt::ApplicationHidden | Qt::ApplicationInactive)) != 0;
+    if (was_running) {
+        if (UISettings::values.pause_when_in_background && is_inactive) {
+            auto_paused = true;
+            UpdateMenuState();
+        } else {
+            OnStartGame();
+        }
+    } else {
+        UpdateMenuState();
+    }
+    OnAppFocusStateChanged(app_state);
+}
+
+bool MainWindow::ConfirmBootWithSaveState(u64 program_id, const QString& game_path,
+                                          const QString& default_prompt) {
+    const bool need_enable = !IsSaveStatesEnabledForGame(program_id, game_path);
     const QString prompt =
-        need_enable ? tr("Save states are off. Turn them on and restart the game with this state?")
+        need_enable ? tr("Save states are off for this game. Turn them on for this game and "
+                         "restart with this state?")
                     : default_prompt;
     if (!question(this, tr("Load Save State"), prompt)) {
         return false;
     }
-    if (need_enable) {
-        const bool was_global = Settings::values.save_states.UsingGlobal();
-        Settings::values.save_states.SetGlobal(true);
-        Settings::values.save_states.SetValue(true);
-        Settings::values.save_states.SetGlobal(was_global);
-        config->SaveAllValues();
+    if (need_enable && !EnableSaveStatesForGame(program_id, game_path)) {
+        QMessageBox::warning(this, tr("Load Save State"),
+                             tr("Could not save per-game settings for this game."));
+        return false;
     }
     return true;
 }
@@ -4329,8 +4465,7 @@ void MainWindow::OnNextSaveSlot() {
 }
 
 void MainWindow::OnDeleteSaveSlot() {
-    if (!emulation_running || QtCommon::emu_thread == nullptr ||
-        !QtCommon::system->IsPoweredOn() || savestate_in_progress) {
+    if (!CanRunSaveStateTask()) {
         return;
     }
     const u64 program_id = QtCommon::system->GetApplicationProcessProgramID();
@@ -4357,8 +4492,7 @@ void MainWindow::OnDeleteSaveSlot() {
 }
 
 void MainWindow::OnSaveState() {
-    if (!emulation_running || QtCommon::emu_thread == nullptr ||
-        !QtCommon::system->IsPoweredOn() || savestate_in_progress) {
+    if (!CanRunSaveStateTask()) {
         return;
     }
     if (!Core::SaveState::Enabled()) {
@@ -4371,8 +4505,7 @@ void MainWindow::OnSaveState() {
 }
 
 void MainWindow::OnLoadState() {
-    if (!emulation_running || QtCommon::emu_thread == nullptr ||
-        !QtCommon::system->IsPoweredOn() || savestate_in_progress) {
+    if (!CanRunSaveStateTask()) {
         return;
     }
     if (!Core::SaveState::Enabled()) {
@@ -4390,8 +4523,7 @@ void MainWindow::OnLoadState() {
 }
 
 void MainWindow::OnSaveStateAs() {
-    if (!emulation_running || QtCommon::emu_thread == nullptr ||
-        !QtCommon::system->IsPoweredOn() || savestate_in_progress) {
+    if (!CanRunSaveStateTask()) {
         return;
     }
     if (!Core::SaveState::Enabled()) {
@@ -4408,30 +4540,53 @@ void MainWindow::OnSaveStateAs() {
                                   ? slot_path
                                   : Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir) /
                                         slot_path.filename();
-    QString filename = QFileDialog::getSaveFileName(this, tr("Save State As"),
-                                                    FsPathToQString(initial_path),
-                                                    tr("Eglantine Save State (*.egss)"));
+    QFileDialog dialog(this, tr("Save State As"), FsPathToQString(initial_path),
+                       tr("Eglantine Save State (*.egss)"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setFileMode(QFileDialog::AnyFile);
+    dialog.setDefaultSuffix(QStringLiteral("egss"));
+    QString filename;
+    if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()) {
+        filename = dialog.selectedFiles().constFirst();
+    }
     if (filename.isEmpty()) {
-        if (was_running) {
-            OnStartGame();
+        if (was_running && emulation_running && QtCommon::emu_thread != nullptr &&
+            !QtCommon::system->IsShuttingDown() && !close_pending) {
+            ResumeAfterSaveState(true);
         }
         return;
     }
     if (QFileInfo(filename).suffix().isEmpty()) {
         filename += QStringLiteral(".egss");
+        if (QFileInfo::exists(filename) &&
+            !question(this, tr("Save State As"),
+                      tr("A file named \"%1\" already exists. Replace it?")
+                          .arg(QFileInfo(filename).fileName()))) {
+            if (was_running && emulation_running && QtCommon::emu_thread != nullptr &&
+                !QtCommon::system->IsShuttingDown() && !close_pending) {
+                ResumeAfterSaveState(true);
+            }
+            return;
+        }
     }
     StartSaveStateTask(true, QPathToFsPath(filename), was_running);
 }
 
 void MainWindow::OnLoadStateFromFile() {
-    if (savestate_in_progress || boot_in_progress) {
+    if (savestate_in_progress || boot_in_progress || close_pending || close_confirming ||
+        emu_thread_abandoned) {
         return;
     }
     const bool is_running_game = emulation_running && QtCommon::emu_thread != nullptr &&
                                  QtCommon::system->IsPoweredOn();
-    if (is_running_game && !Core::SaveState::Enabled()) {
-        statusBar()->showMessage(SaveStatesDisabledText(), 5000);
-        return;
+    if (is_running_game) {
+        if (QtCommon::system->IsShuttingDown()) {
+            return;
+        }
+        if (!Core::SaveState::Enabled()) {
+            statusBar()->showMessage(SaveStatesDisabledText(), 5000);
+            return;
+        }
     }
     const bool was_running = is_running_game && QtCommon::emu_thread->IsRunning();
     if (was_running) {
@@ -4456,8 +4611,9 @@ void MainWindow::OnLoadStateFromFile() {
                                                           FsPathToQString(initial_dir),
                                                           tr("Eglantine Save State (*.egss)"));
     if (filename.isEmpty()) {
-        if (was_running) {
-            OnStartGame();
+        if (was_running && emulation_running && QtCommon::emu_thread != nullptr &&
+            !QtCommon::system->IsShuttingDown() && !close_pending) {
+            ResumeAfterSaveState(true);
         }
         return;
     }
@@ -4465,6 +4621,9 @@ void MainWindow::OnLoadStateFromFile() {
     const auto path = QPathToFsPath(filename);
     if (is_running_game) {
         StartSaveStateTask(false, path, was_running);
+        return;
+    }
+    if (close_pending || boot_in_progress || savestate_in_progress) {
         return;
     }
 
@@ -4484,7 +4643,8 @@ void MainWindow::OnLoadStateFromFile() {
                          .toUpper()));
         return;
     }
-    if (ConfirmBootWithSaveState(tr("Restart the game and load this state?"))) {
+    if (ConfirmBootWithSaveState(header.program_id, game_path,
+                                 tr("Restart the game and load this state?"))) {
         auto params = ApplicationAppletParameters();
         params.program_id = header.program_id;
         BootGame(game_path, params, StartGameType::Normal, true, path);
@@ -4493,13 +4653,12 @@ void MainWindow::OnLoadStateFromFile() {
 
 void MainWindow::StartSaveStateTask(bool is_save, const std::filesystem::path& path,
                                     bool was_running) {
-    if (!emulation_running || QtCommon::emu_thread == nullptr ||
-        !QtCommon::system->IsPoweredOn() || savestate_in_progress) {
+    if (!CanRunSaveStateTask()) {
         return;
     }
     if (is_save && !path.parent_path().empty() && !Common::FS::CreateDirs(path.parent_path())) {
         if (was_running && !QtCommon::emu_thread->IsRunning()) {
-            OnStartGame();
+            ResumeAfterSaveState(true);
         }
         statusBar()->showMessage(tr("Save state failed: could not create directory"), 8000);
         return;
@@ -4553,11 +4712,7 @@ void MainWindow::OnSaveStateTaskFinished() {
              Common::FS::PathToUTF8String(state_path), Core::SaveState::ResultToString(result));
 
     if (is_save) {
-        if (was_running && emulation_running && QtCommon::emu_thread != nullptr) {
-            OnStartGame();
-        } else {
-            UpdateMenuState();
-        }
+        ResumeAfterSaveState(was_running);
         if (result == Core::SaveState::Result::Unsupported) {
             statusBar()->showMessage(
                 tr("Cannot save state right now (%1). Try again in a moment.").arg(result_text),
@@ -4571,24 +4726,20 @@ void MainWindow::OnSaveStateTaskFinished() {
     }
 
     if (result == Core::SaveState::Result::ApplyFailed) {
-        UpdateMenuState();
-        QMessageBox::critical(
-            this, tr("Load State Failed"),
-            tr("Failed to apply save state: %1\nEmulation will now stop.").arg(result_text));
         play_time_manager->Stop();
         if (QtCommon::emu_thread) {
             QtCommon::emu_thread->ForceStop();
         }
         ShutdownGame();
+        UpdateMenuState();
+        QMessageBox::critical(
+            this, tr("Load State Failed"),
+            tr("Failed to apply save state: %1\nEmulation will now stop.").arg(result_text));
         return;
     }
 
     if (result == Core::SaveState::Result::Success) {
-        if (was_running && emulation_running && QtCommon::emu_thread != nullptr) {
-            OnStartGame();
-        } else {
-            UpdateMenuState();
-        }
+        ResumeAfterSaveState(was_running);
         statusBar()->showMessage(tr("State loaded (%1)").arg(result_text), 5000);
         return;
     }
@@ -4614,6 +4765,7 @@ void MainWindow::OnSaveStateTaskFinished() {
 
         if (can_restart &&
             ConfirmBootWithSaveState(
+                target_program_id, target_game_path,
                 tr("This save state cannot be loaded while the game is running (%1).\n\n"
                    "Restart the game and load this state?")
                     .arg(result_text))) {
@@ -4625,11 +4777,7 @@ void MainWindow::OnSaveStateTaskFinished() {
         }
     }
 
-    if (was_running && emulation_running && QtCommon::emu_thread != nullptr) {
-        OnStartGame();
-    } else {
-        UpdateMenuState();
-    }
+    ResumeAfterSaveState(was_running);
     statusBar()->showMessage(tr("Load state failed: %1").arg(result_text), 8000);
 }
 
@@ -7070,7 +7218,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         }
         const bool confirmed = ConfirmClose();
         close_confirming = false;
-        if (!confirmed) {
+        if (!confirmed || savestate_in_progress) {
             event->ignore();
             return;
         }

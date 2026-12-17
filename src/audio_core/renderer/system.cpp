@@ -7,6 +7,7 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <type_traits>
@@ -479,6 +480,15 @@ std::vector<u8> System::CaptureRoutingForSaveState() {
         p.dest_splitter_id = mix.dst_splitter_id;
         mixes.push_back(p);
     }
+    for (const auto& p : pending_mixes) {
+        const auto it = std::ranges::find_if(
+            mixes, [&](const auto& existing) { return existing.mix_id == p.mix_id; });
+        if (it != mixes.end()) {
+            *it = p;
+        } else {
+            mixes.push_back(p);
+        }
+    }
     // Mixes first: a load checks them before the splitters are applied.
     auto ar = Common::SaveState::Archive::ForWrite();
     ar.Do(mixes);
@@ -501,13 +511,22 @@ bool System::RestoreRoutingForSaveState(std::span<const u8> data, std::string& e
                                 mix_context.GetCount());
             return false;
         }
+        if (p.dest_mix_id != UnusedMixId &&
+            (p.dest_mix_id < 0 || p.dest_mix_id >= mix_context.GetCount())) {
+            error = fmt::format("saved mix {} has destination mix {} out of range", p.mix_id,
+                                p.dest_mix_id);
+            return false;
+        }
+        if (p.dest_splitter_id != UnusedSplitterId &&
+            (p.dest_splitter_id < 0 ||
+             p.dest_splitter_id >= static_cast<s32>(splitter_context.GetInfoCount()))) {
+            error = fmt::format("saved mix {} has destination splitter {} out of range",
+                                p.mix_id, p.dest_splitter_id);
+            return false;
+        }
     }
-    // Splitters check everything before applying anything.
-    if (!splitter_context.RestoreForSaveState(ar, error)) {
-        return false;
-    }
-    if (ar.Remaining() != 0) {
-        error = "routing data has trailing bytes";
+    // Splitters check everything (including trailing bytes) before applying anything.
+    if (!splitter_context.RestoreForSaveState(ar, mix_context.GetCount(), error)) {
         return false;
     }
     pending_mixes = std::move(mixes);
@@ -607,6 +626,7 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
         LOG_ERROR(Service_Audio, "Failed to update MemoryPools!");
         return result;
     }
+    adopt_attached_pools = false;
 
     result = info_updater.UpdateVoiceChannelResources(voice_context);
     if (result.IsError()) {
@@ -834,8 +854,10 @@ u64 System::GenerateCommand(std::span<u8> in_command_buffer,
                                        voice_context,  mix_context,          effect_context,
                                        sink_context,   splitter_context,     perf_manager};
 
-    voice_context.SortInfo();
-    command_generator.GenerateVoiceCommands();
+    if (!adopt_attached_pools) {
+        voice_context.SortInfo();
+        command_generator.GenerateVoiceCommands();
+    }
 
     const auto start_estimated_time{drop_voice_param *
                                     static_cast<f32>(command_buffer.estimated_process_time)};
@@ -873,7 +895,9 @@ u64 System::GenerateCommand(std::span<u8> in_command_buffer,
     command_list_header->buffer_size = command_buffer.size;
     command_list_header->command_count = command_buffer.count;
 
-    voice_context.UpdateStateByDspShared();
+    if (!adopt_attached_pools) {
+        voice_context.UpdateStateByDspShared();
+    }
 
     if (render_context.behavior->IsEffectInfoVersion2Supported()) {
         effect_context.UpdateStateByDspShared();

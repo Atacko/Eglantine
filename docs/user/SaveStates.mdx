@@ -38,9 +38,25 @@ Default hotkeys can be changed in **Emulation → Configure → Hotkeys** under 
 | **Previous Save Slot** | `Shift+F1` |
 | **Next Save Slot** | `Shift+F2` |
 
+## Command-line and environment controls
+
+The SDL command-line app (`eden-cli`) supports save-state workflows through environment variables. Setting any of the first four enables save states for that run without changing your saved configuration:
+
+- `EDEN_NX2_SAVESTATE_LOAD=<file>`: boots the title and loads `<file>` into the fresh application process right before its main thread starts. Stops emulation if applying fails.
+- `EDEN_NX2_SAVESTATE_TEST=<present>:<file>`: once `<present>` presents have been shown, pauses, saves to `<file>`, loads the state back into the running session, logs both results, and resumes.
+- `EDEN_NX2_SAVESTATE_REWIND=<save present>:<load present>:<file>`: saves at `<save present>`, keeps running, and loads that state at `<load present>`.
+- `EDEN_NX2_SAVESTATE_RETRY=<presents>`: when a rewind save is refused (`save state contains unsupported objects or state`), retries every `<presents>` presents (up to 30 times) and shifts the load target by the same delay.
+
+Additional testing and diagnostic variables:
+
+- `EDEN_NX2_SS_THREAD_DUMP=<secs>[,<secs>...]`: in `eden-cli`, pauses at the given elapsed times in seconds and logs each guest thread's state, PC, and wait.
+- `EDEN_NX2_GUI_SS_TEST=<save present>:<load present>`: in the desktop app, runs the menu **Save State** and **Load State** actions for the current slot at those presents (save states must already be enabled).
+- `EDEN_NX2_SAVESTATE_ANY_BUILD=1`: skips the build-revision check when loading a state in either the desktop app or `eden-cli`. Section versions and memory-layout checks still apply, but if internal saved structures changed between builds without a version bump, the state can misload or fail mid-apply.
+
 ## Requirements and limitations
 
-- **Same build only**: save states check the build revision and only load in the exact build that wrote them.
+- **Emulated GPU path only**: save states are not supported with the **VTX-HLE** graphics path. With **VTX-HLE** active, every save and load fails with `save state contains unsupported objects or state` (waiting and retrying will not help). Switch **Graphics Path** to **Emulated GPU** in **Settings → Graphics** (or per-game **Properties → Graphics**) before starting or restarting the game.
+- **Same build only**: save states check the build revision and only load in the exact build that wrote them (unless `EDEN_NX2_SAVESTATE_ANY_BUILD=1` is set for testing).
 - **x86-64 CPU with an invariant TSC**: holding the guest clock steady across a save or load requires an x86-64 processor with an invariant Time Stamp Counter (TSC).
-- **Saving is refused while a video plays**: if a video is playing or the GPU/kernel is at a moment that cannot be serialized, saving is refused (`save state contains unsupported objects or state`). Wait a moment until playback ends and try again.
+- **Saving is refused while a video plays**: if a video is playing or the GPU/kernel is at a moment that cannot be serialized, saving is refused (`save state contains unsupported objects or state`). On the **Emulated GPU** path, wait a moment until playback ends and try again.
 - **Save duration and size**: writing a state can take 10–25 seconds and produce a 1–2 GB file; do not close the emulator while a save is in progress.

@@ -161,17 +161,35 @@ bool IAudioOut::CaptureSaveState(SaveStateBlob& out) {
     return true;
 }
 
-bool IAudioOut::RestoreSaveState(const SaveStateBlob& blob) {
+namespace {
+
+bool ValidateAudioOutBlob(const Service::SessionRequestHandler::SaveStateBlob& blob,
+                          const AudioCore::AudioOut::System& system, std::string& error) {
     if (blob.kind != Core::SaveState::ServiceBlobs::KindAudioOut) {
+        error = "wrong save state blob kind";
         return false;
     }
     auto ar = Common::SaveState::Archive::ForRead(blob.data);
     u32 version = 0;
     ar.Do(version);
-    if (version < 2 || version > Core::SaveState::ServiceBlobs::AudioOutVersion) {
+    if (!ar.Ok() || version < 2 || version > Core::SaveState::ServiceBlobs::AudioOutVersion) {
+        error = "unsupported audio out save state version";
         return false;
     }
+    return system.ValidateSaveState(ar, version, error);
+}
+
+} // namespace
+
+bool IAudioOut::RestoreSaveState(const SaveStateBlob& blob) {
     std::string error;
+    if (!ValidateAudioOutBlob(blob, impl->GetSystem(), error)) {
+        LOG_ERROR(Service_Audio, "IAudioOut save state: {}", error);
+        return false;
+    }
+    auto ar = Common::SaveState::Archive::ForRead(blob.data);
+    u32 version = 0;
+    ar.Do(version);
     if (!impl->GetSystem().RestoreSaveState(ar, version, error)) {
         LOG_ERROR(Service_Audio, "IAudioOut save state: {}", error);
         return false;
@@ -182,6 +200,11 @@ bool IAudioOut::RestoreSaveState(const SaveStateBlob& blob) {
 }
 
 bool IAudioOut::RestoreSaveStateSameBoot(const SaveStateBlob& blob) {
+    std::string error;
+    if (!ValidateAudioOutBlob(blob, impl->GetSystem(), error)) {
+        LOG_ERROR(Service_Audio, "IAudioOut save state: {}", error);
+        return false;
+    }
     // The live session holds the buffers of the timeline that went on after the save: stop it and
     // drop them, then restore as on a fresh boot.
     impl->GetSystem().ResetForSaveState();

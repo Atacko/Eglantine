@@ -12,10 +12,12 @@
 #include <charconv>
 #include <chrono>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string_view>
+#include <utility>
 #include "common/logging.h"
 #include "common/random.h"
 #include "common/settings.h"
@@ -684,7 +686,28 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
          << 12) &
         0xfff000;
     // A save state loaded into this boot needs the code where it was when the state was saved.
-    if (const auto pinned = system.TakeFreshBootCodeAslrOffset()) {
+    if (const auto pinned = system.TakeFreshBootCodeAslrOffset(metadata.GetTitleID())) {
+        const auto [code_base, as_end] = [&]() -> std::pair<u64, u64> {
+            switch (metadata.GetAddressSpaceType()) {
+            case FileSys::ProgramAddressSpaceType::Is39Bit:
+                return {0x8000'0000ULL, 1ULL << 39};
+            case FileSys::ProgramAddressSpaceType::Is36Bit:
+                return {0x800'0000ULL, 1ULL << 36};
+            case FileSys::ProgramAddressSpaceType::Is32Bit:
+            case FileSys::ProgramAddressSpaceType::Is32BitNoMap:
+                return {0x20'0000ULL, 1ULL << 32};
+            }
+            return {0, 0};
+        }();
+        const u64 code_size_u64 = static_cast<u64>(code_size);
+        if ((*pinned & (Kernel::PageSize - 1)) != 0 || code_size_u64 == 0 ||
+            as_end <= code_base || code_size_u64 > as_end - code_base ||
+            *pinned > as_end - code_base - code_size_u64 ||
+            *pinned > static_cast<u64>(std::numeric_limits<std::uintptr_t>::max())) {
+            LOG_ERROR(Loader, "Save state code ASLR offset {:#x} is invalid for this title",
+                      *pinned);
+            return {ResultStatus::ErrorUnableToParseKernelMetadata, {}};
+        }
         LOG_INFO(Loader, "Code ASLR offset {:#x} from the save state being loaded", *pinned);
         aslr_offset = static_cast<std::uintptr_t>(*pinned);
     }

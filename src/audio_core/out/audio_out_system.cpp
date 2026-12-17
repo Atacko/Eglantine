@@ -14,6 +14,8 @@
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_event.h"
+#include "core/hle/kernel/k_readable_event.h"
+#include "core/hle/kernel/k_scheduler.h"
 
 // See texture_cache/util.h
 template<typename T, size_t N>
@@ -123,16 +125,25 @@ void System::CaptureSaveState(Common::SaveState::Archive& ar) {
     buffers.DoSaveState(ar);
     // The buffers' timestamps count samples from the device's start: the restored device has to
     // continue from the same total, or nothing it plays releases them.
-    u64 played = started != 0 ? session->GetStreamPlayedSampleCountForSaveState() : 0;
+    u64 played = started != 0 ? session->GetStreamPlayedSampleCountForSaveState()
+                              : session->GetPlayedSampleCount();
     ar.Do(played);
     // v3: the output device volume lives in the sink (set through an IAudioDevice the game may
     // have closed since), so it travels with the audio out.
     f32 device_volume = system.AudioCore().GetOutputSink().GetDeviceVolume();
     ar.Do(device_volume);
+    // v4: buffer_event signal state (SVCI skips same-boot loads, and stopped sessions don't tick).
+    u8 event_signaled = 0;
+    {
+        Kernel::KScopedSchedulerLock lk{system.Kernel()};
+        event_signaled = buffer_event->GetReadableEvent().IsSignaled(system.Kernel()) ? 1 : 0;
+    }
+    ar.Do(event_signaled);
     LOG_INFO(Service_Audio,
              "Save state: audio out {} saved: started {}, volume {}, device volume {}, played {}, "
-             "{} buffers",
-             name, started, volume, device_volume, played, buffers.GetTotalBufferCount());
+             "event {}, {} buffers",
+             name, started, volume, device_volume, played, event_signaled,
+             buffers.GetTotalBufferCount());
 }
 
 void System::ResetForSaveState() {
@@ -141,6 +152,37 @@ void System::ResetForSaveState() {
         session->ClearBuffers();
         state = State::Stopped;
     }
+}
+
+bool System::ValidateSaveState(Common::SaveState::Archive& ar, u32 version,
+                               std::string& error) const {
+    u8 started = 0;
+    f32 saved_volume = 1.0f;
+    ar.Do(started);
+    ar.Do(saved_volume);
+    if (!buffers.ValidateSaveState(ar)) {
+        error = ar.Error();
+        return false;
+    }
+    u64 played = 0;
+    ar.Do(played);
+    f32 device_volume = -1.0f;
+    if (version >= 3) {
+        ar.Do(device_volume);
+    }
+    u8 event_signaled = 0;
+    if (version >= 4) {
+        ar.Do(event_signaled);
+    }
+    if (!ar.Ok()) {
+        error = ar.Error();
+        return false;
+    }
+    if (ar.Remaining() != 0) {
+        error = "audio out data has trailing bytes";
+        return false;
+    }
+    return true;
 }
 
 bool System::RestoreSaveState(Common::SaveState::Archive& ar, u32 version, std::string& error) {
@@ -159,8 +201,16 @@ bool System::RestoreSaveState(Common::SaveState::Archive& ar, u32 version, std::
     if (version >= 3) {
         ar.Do(device_volume);
     }
+    u8 event_signaled = 0;
+    if (version >= 4) {
+        ar.Do(event_signaled);
+    }
     if (!ar.Ok()) {
         error = ar.Error();
+        return false;
+    }
+    if (ar.Remaining() != 0) {
+        error = "audio out data has trailing bytes";
         return false;
     }
     if (device_volume >= 0.0f) {
@@ -177,13 +227,43 @@ bool System::RestoreSaveState(Common::SaveState::Archive& ar, u32 version, std::
         state = State::Started;
         boost::container::static_vector<AudioBuffer, BufferCount> registered{};
         buffers.GetRegisteredBuffers(registered);
-        session->AppendBuffers(FixStaticVectorADL(registered));
-        session->SetRingSize(static_cast<u32>(registered.size()));
-        for (const auto& b : registered) {
+        boost::container::static_vector<AudioBuffer, BufferCount> to_queue{};
+        const u64 frame_bytes = static_cast<u64>(channel_count) * sizeof(s16);
+        for (auto b : registered) {
+            if (played >= b.end_timestamp) {
+                continue;
+            }
+            if (played > b.start_timestamp) {
+                if (frame_bytes == 0) {
+                    continue;
+                }
+                const u64 total_frames = b.size / frame_bytes;
+                const u64 consumed_frames = played - b.start_timestamp;
+                if (consumed_frames >= total_frames) {
+                    continue;
+                }
+                const u64 consumed_bytes = consumed_frames * frame_bytes;
+                b.samples += consumed_bytes;
+                b.size -= consumed_bytes;
+            }
+            to_queue.push_back(b);
+        }
+        session->AppendBuffers(FixStaticVectorADL(to_queue));
+        session->SetRingSize(static_cast<u32>(to_queue.size()));
+        for (const auto& b : to_queue) {
             LOG_INFO(Service_Audio,
                      "Save state: audio out buffer tag {:#x} samples {:#x} size {:#x} timestamps "
                      "{}..{}",
                      b.tag, b.samples, b.size, b.start_timestamp, b.end_timestamp);
+        }
+    } else {
+        session->SetPlayedSampleCountForSaveState(played);
+    }
+    if (version >= 4) {
+        if (event_signaled != 0) {
+            buffer_event->Signal(system.Kernel());
+        } else {
+            buffer_event->Clear(system.Kernel());
         }
     }
     LOG_INFO(Service_Audio,

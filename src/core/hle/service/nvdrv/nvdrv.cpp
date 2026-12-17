@@ -234,6 +234,12 @@ bool Module::ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries, st
         }
         Ioctl command{};
         command.raw = entry.command;
+        if ((entry.kind != 3 && entry.inline_output_size != 0) ||
+            entry.inline_output_size > IoctlJournal::MaxInlineOutputSize) {
+            error = fmt::format("entry {}: invalid inline output size {}", index,
+                                entry.inline_output_size);
+            return false;
+        }
         const bool nvmap_create = device == JournalDevice::Nvmap && command.group == 0x1 &&
                                   command.cmd == 0x1;
         if (nvmap_create) {

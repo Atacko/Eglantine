@@ -200,8 +200,8 @@ public:
 //     }
 // #endif
 
-    /// Closes the file if it is opened.
-    void Close();
+    /// Closes the file if it is opened. Returns true if closed cleanly or already closed.
+    bool Close();
 
     /**
      * Checks whether the file is open.

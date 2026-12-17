@@ -2,12 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <vector>
-
-#ifdef _WIN32
-#include <windows.h>
-#include <psapi.h>
-#endif
 
 #include "common/literals.h"
 #include "common/logging.h"
@@ -29,6 +26,37 @@ using Common::SaveState::Archive;
 using namespace Common::Literals;
 
 constexpr size_t ChunkSize = 1_MiB;
+
+struct PendingChunk {
+    std::span<const u8> compressed;
+    size_t size;
+};
+
+bool AllChunksDecompress(std::span<const PendingChunk> chunks) {
+    const unsigned workers = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+    std::atomic<size_t> next{0};
+    std::atomic<bool> ok{true};
+    const auto work = [&] {
+        std::vector<u8> buffer(ChunkSize);
+        for (size_t i = next.fetch_add(1); i < chunks.size() && ok.load(std::memory_order_relaxed);
+             i = next.fetch_add(1)) {
+            const std::span<u8> data{buffer.data(), chunks[i].size};
+            if (Common::Compression::DecompressDataZSTD(chunks[i].compressed, data) !=
+                chunks[i].size) {
+                ok.store(false, std::memory_order_relaxed);
+            }
+        }
+    };
+    {
+        std::vector<std::jthread> threads;
+        threads.reserve(workers - 1);
+        for (unsigned t = 1; t < workers; ++t) {
+            threads.emplace_back(work);
+        }
+        work();
+    }
+    return ok.load();
+}
 constexpr s32 ChunkCompressionLevel = 1;
 
 enum class ChunkKind : u8 {
@@ -52,10 +80,8 @@ bool ShouldSave(const Kernel::KMemoryInfo& info) {
         state == Kernel::Svc::MemoryState::Kernel) {
         return false;
     }
-    if (!True(info.GetState() & Kernel::KMemoryState::FlagMapped)) {
-        return false;
-    }
-    return True(info.GetPermission() & Kernel::KMemoryPermission::UserRead);
+    // Include mapped blocks without UserRead (e.g. None); ReadBlock/WriteBlock use physical backing.
+    return True(info.GetState() & Kernel::KMemoryState::FlagMapped);
 }
 
 /// Visits the blocks of the process address space in address order.
@@ -138,17 +164,6 @@ void ZeroBlock(Core::System& system, Core::Memory::Memory& memory, u64 address, 
     }
     for (u64 page = address; page < address + size; page += PageSize) {
         const size_t length = static_cast<size_t>(std::min<u64>(PageSize, address + size - page));
-#ifdef _WIN32
-        if (u8* const pointer = memory.GetPointerSilent(page); pointer != nullptr) {
-            PSAPI_WORKING_SET_EX_INFORMATION info{};
-            info.VirtualAddress = pointer;
-            if (K32QueryWorkingSetEx(GetCurrentProcess(), &info, sizeof(info)) &&
-                info.VirtualAttributes.Valid == 0) {
-                memory.NotifyGpuOfWrite(page, length);
-                continue;
-            }
-        }
-#endif
         if (IsUntouched(system, memory, page, length)) {
             memory.NotifyGpuOfWrite(page, length);
             continue;
@@ -272,6 +287,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     std::vector<u8> chunk(ChunkSize);
+    std::vector<PendingChunk> pending;
     for (const auto& block : blocks) {
         for (u64 offset = 0; offset < block.size; offset += ChunkSize) {
             const size_t size = static_cast<size_t>(std::min<u64>(ChunkSize, block.size - offset));
@@ -297,6 +313,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                 return Result::Corrupt;
             }
             if (ctx.phase == LoadPhase::Validate) {
+                pending.push_back({compressed, size});
                 continue;
             }
             const std::span<u8> data{chunk.data(), size};
@@ -307,7 +324,13 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
             memory.WriteBlock(block.address + offset, data.data(), size);
         }
     }
-    return ar.Ok() ? Result::Success : Result::Corrupt;
+    if (!ar.Ok()) {
+        return Result::Corrupt;
+    }
+    if (ctx.phase == LoadPhase::Validate && !AllChunksDecompress(pending)) {
+        return Result::Corrupt;
+    }
+    return Result::Success;
 }
 
 } // namespace Core::SaveState::ProcessMemory

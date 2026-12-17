@@ -773,8 +773,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             [path = std::filesystem::path{load_state}](Core::System& system) {
                 const auto result = Core::SaveState::LoadIntoFreshProcess(system, path);
                 using HookResult = Core::System::FreshProcessHookResult;
-                if (result == Core::SaveState::Result::ApplyFailed) {
-                    // Never run a half-restored game: fail process start and quit.
+                if (result != Core::SaveState::Result::Success) {
+                    // Never run an explicitly requested fresh-boot load after refusing it.
                     LOG_CRITICAL(Frontend, "Save state fresh-boot load {}: {}; stopping emulation",
                                  path.string(), Core::SaveState::ResultToString(result));
                     savestate_apply_failed = true;
@@ -782,8 +782,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
                 }
                 LOG_INFO(Frontend, "Save state fresh-boot load {}: {}", path.string(),
                          Core::SaveState::ResultToString(result));
-                return result == Core::SaveState::Result::Success ? HookResult::Applied
-                                                                  : HookResult::NotApplied;
+                return HookResult::Applied;
             });
     }
     const Core::SystemResultStatus load_result = state->system.Load(*state->emu_window, lp.filepath, load_parameters);
@@ -1109,16 +1108,28 @@ static void RunSaveStateRewind(Core::System& system) {
     const auto result = step == 0 ? system.WriteSaveState(plan->file) : system.ReadSaveState(plan->file);
     LOG_INFO(Frontend, "Save state rewind: {} at present {}: {}", step == 0 ? "save" : "load", present,
              Core::SaveState::ResultToString(result));
-    if (step == 0 && result == Core::SaveState::Result::Unsupported && retry_every != 0 &&
-        retries < 30) {
-        ++retries;
-        save_at = present + retry_every;
-        if (load_at != 0 && load_at < 99999999) {
-            load_at = save_at + (plan->load_at - plan->save_at);
+    if (step == 1 && result == Core::SaveState::Result::ApplyFailed) {
+        step = 2;
+        savestate_apply_failed = true;
+        LOG_CRITICAL(Frontend, "Save state rewind: apply failed; stopping emulation");
+        return;
+    }
+    if (step == 0) {
+        if (result == Core::SaveState::Result::Success) {
+            step = 1;
+        } else if (result == Core::SaveState::Result::Unsupported && retry_every != 0 &&
+                   retries < 30) {
+            ++retries;
+            save_at = present + retry_every;
+            if (load_at != 0 && load_at < 99999999) {
+                load_at = save_at + (plan->load_at - plan->save_at);
+            }
+            LOG_INFO(Frontend, "Save state rewind: trying the save again at present {}", save_at);
+        } else {
+            step = 2;
         }
-        LOG_INFO(Frontend, "Save state rewind: trying the save again at present {}", save_at);
     } else {
-        ++step;
+        step = 2;
     }
     system.Run();
 }
@@ -1161,6 +1172,9 @@ static void RunThreadDump(Core::System& system) {
 
 static void RunSaveStateTest(Core::System& system) {
     RunSaveStateRewind(system);
+    if (savestate_apply_failed) {
+        return;
+    }
     RunThreadDump(system);
     static bool done = false;
     static const auto request = []() -> std::optional<std::pair<u64, std::string>> {
@@ -1194,6 +1208,11 @@ static void RunSaveStateTest(Core::System& system) {
              std::chrono::duration_cast<std::chrono::milliseconds>(mid - start).count(),
              error ? 0 : size, Core::SaveState::ResultToString(loaded),
              std::chrono::duration_cast<std::chrono::milliseconds>(end - mid).count());
+    if (loaded == Core::SaveState::Result::ApplyFailed) {
+        savestate_apply_failed = true;
+        LOG_CRITICAL(Frontend, "Save state test: apply failed; stopping emulation");
+        return;
+    }
     system.Run();
 }
 
@@ -1201,6 +1220,9 @@ extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
     SdlState *state = (SdlState *)appstate;
     RunKeyScript(state->input_subsystem, state->system);
     RunSaveStateTest(state->system);
+    if (savestate_apply_failed) {
+        return SDL_APP_FAILURE;
+    }
 #ifdef YUZU_ENABLE_MCP
     if (state->mcp_host) {
         state->mcp_host->DrainMainThread();

@@ -1649,7 +1649,16 @@ bool Maxwell3D::SaveStateShadow(Regs& out) const {
         if (front->executing_macro != 0 || !front->parameters.empty() || front->in_macro) {
             return false;
         }
-        std::memcpy(out.reg_array.data(), front->shadow.data(), sizeof(front->shadow));
+        if (front->unknown_count == 0) {
+            std::memcpy(out.reg_array.data(), front->shadow.data(), sizeof(front->shadow));
+        } else {
+            // Forwarded DMA writes updated the back's shadow while leaving the front word unknown.
+            for (size_t i = 0; i < Regs::NUM_REGS; ++i) {
+                if (!front->unknown_regs[i]) {
+                    out.reg_array[i] = front->shadow[i];
+                }
+            }
+        }
         out.shadow_ram_control = front->control;
     }
     return true;

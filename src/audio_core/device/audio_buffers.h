@@ -314,14 +314,36 @@ public:
     void DoSaveState(Common::SaveState::Archive& ar) {
         static_assert(std::is_trivially_copyable_v<AudioBuffer>);
         std::scoped_lock l{lock};
-        ar.DoBytes(buffers.data(), sizeof(buffers));
-        ar.Do(released_index);
-        ar.Do(released_count);
-        ar.Do(registered_index);
-        ar.Do(registered_count);
-        ar.Do(appended_index);
-        ar.Do(appended_count);
-        ar.Do(append_limit);
+        if (!ar.IsReading()) {
+            ar.DoBytes(buffers.data(), sizeof(buffers));
+            ar.Do(released_index);
+            ar.Do(released_count);
+            ar.Do(registered_index);
+            ar.Do(registered_count);
+            ar.Do(appended_index);
+            ar.Do(appended_count);
+            ar.Do(append_limit);
+            return;
+        }
+        SaveStateData data{};
+        if (!ReadAndValidateSaveState(ar, data)) {
+            return;
+        }
+        buffers = data.buffers;
+        released_index = data.released_index;
+        released_count = data.released_count;
+        registered_index = data.registered_index;
+        registered_count = data.registered_count;
+        appended_index = data.appended_index;
+        appended_count = data.appended_count;
+        append_limit = data.append_limit;
+    }
+
+    /// Save states: validate a saved ring without modifying the live ring.
+    bool ValidateSaveState(Common::SaveState::Archive& ar) const {
+        std::scoped_lock l{lock};
+        SaveStateData data{};
+        return ReadAndValidateSaveState(ar, data);
     }
 
     /// Save states: the buffers handed to the device session and not released yet, oldest first.
@@ -337,6 +359,54 @@ public:
     }
 
 private:
+    struct SaveStateData {
+        std::array<AudioBuffer, N> buffers{};
+        s32 released_index{};
+        s32 released_count{};
+        s32 registered_index{};
+        s32 registered_count{};
+        s32 appended_index{};
+        s32 appended_count{};
+        u32 append_limit{};
+    };
+
+    bool ReadAndValidateSaveState(Common::SaveState::Archive& ar, SaveStateData& out) const {
+        static_assert(std::is_trivially_copyable_v<AudioBuffer>);
+        ar.DoBytes(out.buffers.data(), sizeof(out.buffers));
+        ar.Do(out.released_index);
+        ar.Do(out.released_count);
+        ar.Do(out.registered_index);
+        ar.Do(out.registered_count);
+        ar.Do(out.appended_index);
+        ar.Do(out.appended_count);
+        ar.Do(out.append_limit);
+        if (!ar.Ok()) {
+            return false;
+        }
+        if (out.append_limit == 0 || out.append_limit > N || out.append_limit != append_limit) {
+            ar.Fail("audio buffer ring append_limit is out of range");
+            return false;
+        }
+        const auto limit = static_cast<s32>(out.append_limit);
+        const auto valid_index = [limit](s32 index) { return index >= 0 && index < limit; };
+        if (!valid_index(out.released_index) || !valid_index(out.registered_index) ||
+            !valid_index(out.appended_index)) {
+            ar.Fail("audio buffer ring index is out of range");
+            return false;
+        }
+        if (out.released_count < 0 || out.registered_count < 0 || out.appended_count < 0) {
+            ar.Fail("audio buffer ring count is negative");
+            return false;
+        }
+        const u64 total_count = static_cast<u64>(out.released_count) +
+                                static_cast<u64>(out.registered_count) +
+                                static_cast<u64>(out.appended_count);
+        if (total_count > out.append_limit) {
+            ar.Fail("audio buffer ring total count exceeds append_limit");
+            return false;
+        }
+        return true;
+    }
     /// Buffer lock
     mutable std::recursive_mutex lock{};
     /// The audio buffers

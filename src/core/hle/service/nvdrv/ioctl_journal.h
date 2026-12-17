@@ -53,6 +53,7 @@ public:
     };
 
     static constexpr size_t MaxEntries = 1u << 16;
+    static constexpr u32 MaxInlineOutputSize = 64u << 10;
 
     [[nodiscard]] static JournalDevice DeviceFor(std::string_view name);
 
@@ -76,6 +77,7 @@ private:
         NvmapFromId,
         NvmapAlloc,
         NvmapFree,
+        AsAllocAs,
         AsAllocSpace,
         AsFreeSpace,
         AsMap,
@@ -95,18 +97,28 @@ private:
         std::vector<u64> entries;  ///< Create, Alloc
         std::vector<u64> from_ids; ///< FromId entries not yet matched by a Free
     };
+    struct AsMapRemap {
+        s64 buffer_offset{};
+        u64 size{};
+        u64 seq{};
+    };
     struct AsMapping {
         u64 map{};
-        u64 remap{}; ///< Last MapBufferEx with the remap flag on it, 0 if none
+        std::vector<AsMapRemap> remaps; ///< MapBufferEx entries with the remap flag on it
+    };
+    struct AsRemapEntry {
+        u32 big_pages{};
+        u64 seq{};
     };
 
     mutable std::mutex mutex;
     u64 next_seq{1};
     std::map<u64, Entry> live;
     std::map<std::pair<s32, u32>, u64> settings;
-    std::map<std::pair<s32, u64>, u64> as_spaces;   ///< (fd, offset) -> AllocSpace entry
-    std::map<std::pair<s32, u64>, AsMapping> as_maps; ///< (fd, offset)
-    std::map<std::pair<s32, u32>, u64> as_remaps;   ///< (fd, as_offset_big_pages) -> Remap entry
+    std::map<s32, u32> as_big_page_sizes;              ///< fd -> vm.big_page_size
+    std::map<std::pair<s32, u64>, u64> as_spaces;      ///< (fd, offset) -> AllocSpace entry
+    std::map<std::pair<s32, u64>, AsMapping> as_maps;  ///< (fd, offset)
+    std::map<std::pair<s32, u32>, AsRemapEntry> as_remaps; ///< (fd, as_offset_big_pages)
     std::map<u32, NvmapObject> nvmap_handles;
     std::string taint;
 };

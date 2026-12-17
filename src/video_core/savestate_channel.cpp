@@ -94,10 +94,31 @@ struct SaveStateAccess {
         }
 
         if (ar.IsReading()) {
+            // Drop any split front state before publishing the restored fields so it does not
+            // survive into the next front call or resave, and ReleaseFront does not overwrite them.
+            if (m3d.front) {
+                m3d.ReleaseFront();
+            }
+            m3d.executing_macro = 0;
+            m3d.macro_params.clear();
+            if (compute.front) {
+                compute.ReleaseFront();
+            }
+            compute.native_executing_macro.reset();
+            compute.native_parameters.clear();
             m3d.shadow_state = *shadow;
             compute.native_registers = native_registers;
             compute.native_bind_pointer = bind_pointer;
             compute.native_compute_uploaded = uploaded_byte != 0;
+            if (compute.native_context) {
+                compute.native_macro = compute.native_compute_uploaded
+                                           ? &compute.native_context->compute_engine
+                                           : &compute.native_context->engine;
+                compute.native_macro_positions =
+                    compute.native_compute_uploaded
+                        ? std::span<u32>{compute.native_context->compute_positions}
+                        : std::span<u32>{compute.native_context->positions};
+            }
             for (size_t i = 0; i < types.size(); ++i) {
                 if (bound[i] == 0) {
                     pusher.subchannels[i] = nullptr;
@@ -161,6 +182,29 @@ struct SaveStateAccess {
         }
         return true;
     }
+    static bool UploadInProgress(const Engines::Upload::State& upload) {
+        if (upload.native_partial && upload.is_linear && upload.regs.line_count == 1) {
+            return upload.write_offset < upload.copy_size ||
+                   upload.flushed_offset != upload.write_offset;
+        }
+        return upload.write_offset > 0 && upload.write_offset < upload.copy_size;
+    }
+
+    static bool HasPendingUpload(const Control::ChannelState::Payload& payload, std::string& why) {
+        if (UploadInProgress(payload.maxwell_3d.upload_state)) {
+            why = "a 3D inline upload is in progress";
+            return true;
+        }
+        if (UploadInProgress(payload.kepler_compute.upload_state)) {
+            why = "a compute inline upload is in progress";
+            return true;
+        }
+        if (UploadInProgress(payload.kepler_memory.upload_state)) {
+            why = "a P2MF inline upload is in progress";
+            return true;
+        }
+        return false;
+    }
 };
 
 namespace SaveState {
@@ -184,6 +228,9 @@ bool IsChannelIdle(Control::ChannelState& channel, std::string& why) {
     }
     if (!pusher.parked_methods.empty()) {
         why = fmt::format("{} split methods parked", pusher.parked_methods.size());
+        return false;
+    }
+    if (SaveStateAccess::HasPendingUpload(*channel.payload, why)) {
         return false;
     }
     return true;
