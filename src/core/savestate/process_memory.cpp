@@ -11,6 +11,7 @@
 
 #include "common/literals.h"
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "common/zstd_compression.h"
 #include "core/core.h"
 #include "core/device_memory.h"
@@ -18,6 +19,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/memory.h"
 #include "core/savestate/process_memory.h"
+#include "video_core/savestate_channel.h"
 
 namespace Core::SaveState::ProcessMemory {
 
@@ -181,7 +183,11 @@ Result Save(Core::System& system, Archive& ar) {
     ar.Do(blocks);
 
     // ReadBlock (not ReadBlockUnsafe) so that data the GPU wrote and still holds in host caches
-    // is downloaded first.
+    // is downloaded first, without the marks a guest read would leave on those caches.
+    Tegra::SaveState::g_snapshot_reads.store(true, std::memory_order_relaxed);
+    SCOPE_EXIT {
+        Tegra::SaveState::g_snapshot_reads.store(false, std::memory_order_relaxed);
+    };
     std::vector<u8> chunk(ChunkSize);
     u64 saved_bytes = 0;
     u64 zero_bytes = 0;

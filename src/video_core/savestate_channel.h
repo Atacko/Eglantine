@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <span>
 #include <string>
 #include <vector>
@@ -25,6 +26,12 @@ namespace Tegra::SaveState {
 
 inline constexpr u32 ChannelVersion = 1;
 inline constexpr u32 MacroVersion = 1;
+
+/// Set while a save reads guest memory. The caches then flush GPU-written data the reads touch
+/// once, without the marks a guest read leaves (texture views downloaded at every render-target
+/// bind, preflushable buffer ranges): the save reads all memory, so those marks would make every
+/// render target download at every frame for the rest of the session.
+inline std::atomic<bool> g_snapshot_reads{false};
 
 /// Whether the channel has nothing queued, suspended or half-parsed. `why` says what is pending.
 [[nodiscard]] bool IsChannelIdle(Control::ChannelState& channel, std::string& why);

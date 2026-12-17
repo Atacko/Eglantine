@@ -43,6 +43,7 @@
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/memory_budget.h"
 #include "video_core/texture_cache/samples_helper.h"
+#include "video_core/savestate_channel.h"
 #include "video_core/texture_cache/texture_cache_base.h"
 #include "video_core/texture_cache/util.h"
 #include "video_core/textures/decoders.h"
@@ -1926,7 +1927,7 @@ std::optional<VideoCore::RasterizerDownloadArea> TextureCache<P>::GetFlushArea(D
         }
         area->start_address = (std::min)(area->start_address, image.cpu_addr);
         area->end_address = (std::max)(area->end_address, image.cpu_addr_end);
-        if (accurate) {
+        if (accurate || Tegra::SaveState::g_snapshot_reads.load(std::memory_order_relaxed)) {
             // A still-bound render target can be written again without queuing a download.
             area->preemtive = false;
             return;
