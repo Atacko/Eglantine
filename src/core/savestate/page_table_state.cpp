@@ -635,22 +635,31 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
 
     const auto& sl = saved.layout;
     const auto& cl = current.layout;
-    if (sl.address_space_width != cl.address_space_width ||
-        sl.address_space_start != cl.address_space_start ||
-        sl.address_space_size != cl.address_space_size ||
-        sl.heap_region_start != cl.heap_region_start ||
-        sl.heap_region_size != cl.heap_region_size ||
-        sl.alias_region_start != cl.alias_region_start ||
-        sl.alias_region_size != cl.alias_region_size ||
-        sl.alias_region_extra_size != cl.alias_region_extra_size ||
-        sl.stack_region_start != cl.stack_region_start ||
-        sl.stack_region_size != cl.stack_region_size ||
-        sl.kernel_map_region_start != cl.kernel_map_region_start ||
-        sl.kernel_map_region_size != cl.kernel_map_region_size ||
-        sl.code_region_start != cl.code_region_start ||
-        sl.code_region_size != cl.code_region_size ||
-        sl.alias_code_region_start != cl.alias_code_region_start ||
-        sl.alias_code_region_size != cl.alias_code_region_size) {
+    bool layout_differs = false;
+    const auto check_region = [&layout_differs](const char* name, u64 saved_value, u64 current_value) {
+        if (saved_value != current_value) {
+            LOG_ERROR(Core, "Save state: process {} differs: save state {:#x}, this boot {:#x}", name,
+                      saved_value, current_value);
+            layout_differs = true;
+        }
+    };
+    check_region("address_space_width", sl.address_space_width, cl.address_space_width);
+    check_region("address_space_start", sl.address_space_start, cl.address_space_start);
+    check_region("address_space_size", sl.address_space_size, cl.address_space_size);
+    check_region("heap_region_start", sl.heap_region_start, cl.heap_region_start);
+    check_region("heap_region_size", sl.heap_region_size, cl.heap_region_size);
+    check_region("alias_region_start", sl.alias_region_start, cl.alias_region_start);
+    check_region("alias_region_size", sl.alias_region_size, cl.alias_region_size);
+    check_region("alias_region_extra_size", sl.alias_region_extra_size, cl.alias_region_extra_size);
+    check_region("stack_region_start", sl.stack_region_start, cl.stack_region_start);
+    check_region("stack_region_size", sl.stack_region_size, cl.stack_region_size);
+    check_region("kernel_map_region_start", sl.kernel_map_region_start, cl.kernel_map_region_start);
+    check_region("kernel_map_region_size", sl.kernel_map_region_size, cl.kernel_map_region_size);
+    check_region("code_region_start", sl.code_region_start, cl.code_region_start);
+    check_region("code_region_size", sl.code_region_size, cl.code_region_size);
+    check_region("alias_code_region_start", sl.alias_code_region_start, cl.alias_code_region_start);
+    check_region("alias_code_region_size", sl.alias_code_region_size, cl.alias_code_region_size);
+    if (layout_differs) {
         LOG_ERROR(Core, "Save state: process address-space region bounds differ from save state");
         return Result::LayoutMismatch;
     }
