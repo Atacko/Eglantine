@@ -4173,19 +4173,12 @@ bool EnableSaveStatesForGame(u64 program_id, const QString& game_path) {
     ini.SetValue(section, "save_states\\use_global", "false");
     ini.SetValue(section, "save_states\\default", "false");
     ini.SetValue(section, "save_states", "true");
-    FILE* fp = nullptr;
-#ifdef _WIN32
-    _wfopen_s(&fp, ini_path.c_str(), L"wb");
-#else
-    fp = std::fopen(ini_path.c_str(), "wb");
-#endif
-    if (fp == nullptr) {
+    std::string contents;
+    if (ini.Save(contents, false) < 0) {
         return false;
     }
-    CSimpleIniA::FileWriter writer(fp);
-    const SI_Error rc = ini.Save(writer, false);
-    std::fclose(fp);
-    return rc >= 0;
+    return Common::FS::WriteStringToFile(ini_path, Common::FS::FileType::BinaryFile, contents) ==
+           contents.size();
 }
 
 }
