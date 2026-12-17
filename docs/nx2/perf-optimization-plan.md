@@ -358,3 +358,7 @@ GPU-bound iGPU.
 2. Keep normal page tracking. Revisit GPU-side report comparison if a profile shows material time in pending-report waits.
 3. The NVN mirror-pool cache and staging reuse, measured in MKW.
 4. Tier 4 as time allows.
+
+## Texture alias and empty-draw skips
+
+`TextureCache::SynchronizeAliases` returns without walking an image's alias list while no alias was modified after that image (`ImageBase::newest_alias_tick`), and direct draws with no vertices, or with no instances outside task/mesh pipelines, are skipped before pipeline, buffer and descriptor setup. `EDEN_NX2_ALIAS_TICK_SKIP=0` and `EDEN_NX2_SKIP_EMPTY_DRAW=0` restore the full paths for A/B runs. On the Donkey Kong Bananza opening tunnel route, the skips raised median game FPS from 22.72 to 24.90 and presents/s by 8.8% over two interleaved trials.
