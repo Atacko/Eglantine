@@ -362,3 +362,8 @@ GPU-bound iGPU.
 ## Texture alias and empty-draw skips
 
 `TextureCache::SynchronizeAliases` returns without walking an image's alias list while no alias was modified after that image (`ImageBase::newest_alias_tick`), and direct draws with no vertices, or with no instances outside task/mesh pipelines, are skipped before pipeline, buffer and descriptor setup. `EDEN_NX2_ALIAS_TICK_SKIP=0` and `EDEN_NX2_SKIP_EMPTY_DRAW=0` restore the full paths for A/B runs. On the Donkey Kong Bananza opening tunnel route, the skips raised median game FPS from 22.72 to 24.90 and presents/s by 8.8% over two interleaved trials.
+
+
+## Fast and delta draws
+
+Draws that follow a draw of the same pipeline with only light changes in between keep the previous draw's views, samplers and texture-buffer bindings while resolving every buffer again; everything else bumps a serial and takes the full path. `EDEN_NX2_FAST_DRAW=0` restores full resolves for A/B runs and `EDEN_NX2_FAST_DRAW_VERIFY=1` resolves delta candidates in full and reports pipeline/view/sampler mismatches. On the Donkey Kong Bananza opening tunnel route, the verify run checked 430,189 draws with zero pipeline, view or sampler mismatches.

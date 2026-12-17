@@ -36,6 +36,7 @@
 #include "video_core/gpu_split.h"
 #include "video_core/memory_manager.h"
 #include "video_core/nx2.h"
+#include "video_core/nx2_fast_draw.h"
 #include "video_core/nx2_perf.h"
 #include "video_core/nx2_profile.h"
 #include "video_core/nx2_sampler.h"
@@ -609,6 +610,11 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
 
 YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
     const u64 head = entry[0];
+    const auto note_engine_method = [this] {
+        if (back_engine != nullptr && !back_engine->reports_fast_draw_breaks) {
+            Nx2FastDraw::Break(Nx2FastDraw::Reason::OtherEngine);
+        }
+    };
     switch (static_cast<Kind>(head & 0xf)) {
     case Kind::Wrap:
         return 0;
@@ -616,6 +622,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         back_engine = reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]);
         return 2;
     case Kind::StateBlock: {
+        note_engine_method();
         const u32 method = static_cast<u32>((head >> 8) & 0xffff);
         const u32 count = static_cast<u32>(head >> 32);
         auto* const maxwell3d = static_cast<Tegra::Engines::Maxwell3D*>(back_engine);
@@ -624,11 +631,13 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         return 1 + (count + 1) / 2;
     }
     case Kind::StateMethod: {
+        note_engine_method();
         auto* const maxwell3d = static_cast<Tegra::Engines::Maxwell3D*>(back_engine);
         maxwell3d->ConsumeSink(*system);
         return maxwell3d->CallStateMethodRun(entry, words, true);
     }
     case Kind::Method: {
+        note_engine_method();
         if ((head & RepeatMask) != 0) [[unlikely]] {
             ExecuteRepeated(head);
             return 1;
@@ -689,6 +698,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         [[fallthrough]];
     }
     case Kind::MaxwellMethod: {
+        note_engine_method();
         const u32 method = static_cast<u32>((head >> 8) & 0xffff);
         const u32 argument = static_cast<u32>(head >> 32);
         auto* const engine = back_engine;
@@ -738,6 +748,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         return (head & HasSegment) != 0 ? 2 : 1;
     }
     case Kind::Multi: {
+        note_engine_method();
         const u32 method = static_cast<u32>((head >> 8) & 0xffff);
         const u32 amount = static_cast<u32>(head >> 32);
         const size_t data = (head & HasSegment) != 0 ? 3 : 2;
@@ -752,6 +763,9 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         return data + (amount + 1) / 2;
     }
     case Kind::Call: {
+        if ((head & FastDrawNeutral) == 0) {
+            Nx2FastDraw::Break(Nx2FastDraw::Reason::Call);
+        }
         const size_t payload = static_cast<size_t>((head >> 8) & 0xffffff);
         reinterpret_cast<void (*)(const u64*)>(entry[1])(entry + 2);
         return 2 + payload;

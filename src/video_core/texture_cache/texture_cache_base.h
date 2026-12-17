@@ -332,6 +332,10 @@ public:
                                  std::span<const SamplerId> samplers);
     void FinishReusedSampledBindings(std::span<ImageViewInOut> views);
 
+    [[nodiscard]] bool FeedbackReplaced() const noexcept {
+        return feedback_replaced;
+    }
+
     void ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> views,
                                         DepthFeedback depth_feedback = DepthFeedback::None);
 
@@ -617,6 +621,7 @@ private:
     [[nodiscard]] std::optional<DAddr> ImageCpuAddress(GPUVAddr gpu_addr, size_t size) const;
 
     bool has_deleted_images = false;
+    bool feedback_replaced = false;
     bool clearing_render_targets = false;
     bool is_rescaling = false;
     u64 total_used_memory = 0;

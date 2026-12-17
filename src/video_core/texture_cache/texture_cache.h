@@ -31,6 +31,7 @@
 #include "common/slot_vector.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dirty_flags.h"
+#include "video_core/nx2_fast_draw.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/guest_memory.h"
 #include "video_core/nx2_draw_stats.h"
@@ -758,6 +759,7 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
         return;
     }
     bool has_blacklisted = false;
+    feedback_replaced = false;
     do {
         has_deleted_images = false;
         if (blacklist) {
@@ -1023,6 +1025,7 @@ void TextureCache<P>::ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> v
         const ImageViewInfo view_info =
             image.image_view_infos[std::distance(image.image_view_ids.begin(), view_it)];
         view.id = FindOrEmplaceImageView(shadow_id, view_info);
+        feedback_replaced = true;
     }
 }
 
@@ -1664,6 +1667,7 @@ FramebufferId TextureCache<P>::GetFramebufferId(const RenderTargets& key) {
 template <class P>
 void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size, std::string_view source) {
     ForEachImageInRegion(cpu_addr, size, [this, cpu_addr, size, source](ImageId image_id, Image& image) {
+        VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
         ResourceTrace::Image("cpu-write", image, image_id.Value());
         if (ResourceTrace::Enabled() &&
             image.info.format == PixelFormat::R8G8_UNORM && image.info.size.width == 260 &&
@@ -1890,6 +1894,9 @@ void TextureCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t siz
     boost::container::small_vector<ImageId, 16> deleted_images;
     ForEachImageInRegionGPU(as_id, gpu_addr, size,
                             [&](ImageId id, Image&) { deleted_images.push_back(id); });
+    if (!deleted_images.empty()) {
+        VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Map);
+    }
     for (const ImageId id : deleted_images) {
         Image& image = slot_images[id];
         ResourceTrace::Image("gpu-unmap", image, id.Value());
@@ -4747,6 +4754,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete) {
     }
     ResourceTrace::Image("delete", image, image_id.Value());
     ++images_deleted;
+    VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
     for (auto& async_decode : async_decodes) {
         if (async_decode->image_id == image_id) {
             async_decode->cancelled = true;
@@ -5080,6 +5088,7 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
                         image.gpu_addr);
             Tegra::Nx2SparseMarkWritten(image.gpu_addr, image.guest_size_bytes);
             image.flags |= ImageFlagBits::CpuModified | ImageFlagBits::Remapped;
+            VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Invalidation);
         }
         const u64 previous_tick = image.modification_tick;
         MarkModification(image);

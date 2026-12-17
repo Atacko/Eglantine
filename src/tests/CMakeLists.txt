@@ -92,6 +92,7 @@ add_executable(tests
     video_core/resource_trace.cpp
     video_core/framebuffer_limits.cpp
     video_core/texture_alias_ticks.cpp
+    video_core/fast_draw.cpp
     video_core/memory_tracker.cpp
     video_core/nx2_perf.cpp
     video_core/nx2_perf_draw_binds.cpp
