@@ -636,6 +636,7 @@ private:
     QProgressDialog* savestate_progress = nullptr;
     bool savestate_in_progress = false;
     bool savestate_delete_confirming = false;
+    u64 emulation_stop_count = 0;
     bool savestate_was_running = false;
     bool savestate_is_save = false;
     std::filesystem::path savestate_active_path;

@@ -357,6 +357,8 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
                     Erase(seq);
                 }
                 nvmap_handles.erase(it);
+            } else {
+                object.entries.push_back(Add(make(false)));
             }
         } else if (!object.from_ids.empty()) {
             Erase(object.from_ids.back());

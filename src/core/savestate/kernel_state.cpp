@@ -1423,6 +1423,12 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                 if (NeedsPendingSvcReturn(rec) &&
                     (!ctx.fresh_boot || !thread->GetSvcEntrySnapshot().valid)) {
                     ApplyPendingSvcReturn(rec, thread->GetContext());
+                    for (size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; ++core) {
+                        if (kernel.Scheduler(core).GetSchedulerCurrentThread() == thread) {
+                            kernel.PhysicalCore(core).LoadContext(thread);
+                            break;
+                        }
+                    }
                 }
             }
 

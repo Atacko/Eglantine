@@ -1602,10 +1602,13 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                       o.type_name, o.handle, reg_res.raw);
             return Result::LayoutMismatch;
         }
-        if (o.class_token == Kernel::KEvent::GetStaticTypeObj().GetClassToken() &&
-            o.is_signaled != 0) {
+        if (o.class_token == Kernel::KEvent::GetStaticTypeObj().GetClassToken()) {
             if (auto* ev = st.object->DynamicCast<Kernel::KEvent*>()) {
-                ev->Signal(kernel);
+                if (o.is_signaled != 0) {
+                    void(ev->Signal(kernel));
+                } else {
+                    void(ev->Clear(kernel));
+                }
             }
         }
         if (o.class_token == Kernel::KReadableEvent::GetStaticTypeObj().GetClassToken()) {

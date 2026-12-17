@@ -177,7 +177,8 @@ private:
     u64 render_start_tick{};
     f32 drop_voice_param{1.0f};
     bool adopt_attached_pools{};
-    Result ReplaySavedMixes();
+    void ReplaySavedMixes();
+    Result SortReplayedMixes();
     bool CheckVoicesForSaveState(const VoiceSaveState& in, std::string& error) const;
     bool ProcessRoutingForSaveState(std::span<const u8> data, std::string& error, bool apply);
     std::vector<MixInfo::InParameter> pending_mixes;

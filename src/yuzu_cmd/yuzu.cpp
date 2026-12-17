@@ -1012,14 +1012,14 @@ static bool ParseSaveStatePresent(std::string_view field, u64& value) {
     return ec == std::errc{} && ptr == field.data() + field.size();
 }
 
-static void RunSaveStateRewind(Core::System& system) {
-    struct Plan {
-        u64 save_at;
-        u64 load_at;
-        std::string file;
-    };
-    static int step = 0;
-    static const auto plan = []() -> std::optional<Plan> {
+struct SaveStateRewindPlan {
+    u64 save_at;
+    u64 load_at;
+    std::string file;
+};
+
+static const std::optional<SaveStateRewindPlan>& GetSaveStateRewindPlan() {
+    static const auto plan = []() -> std::optional<SaveStateRewindPlan> {
         const char* value = std::getenv("EDEN_NX2_SAVESTATE_REWIND");
         if (value == nullptr || value[0] == '\0') {
             return std::nullopt;
@@ -1038,8 +1038,12 @@ static void RunSaveStateRewind(Core::System& system) {
             LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_REWIND: {}", text);
             return std::nullopt;
         }
-        return Plan{save_target, load_target, std::string{text.substr(b + 1)}};
+        return SaveStateRewindPlan{save_target, load_target, std::string{text.substr(b + 1)}};
     }();
+    return plan;
+}
+
+static const std::optional<u64>& GetSaveStateRetryEvery() {
     static const std::optional<u64> retry_every = []() -> std::optional<u64> {
         const char* value = std::getenv("EDEN_NX2_SAVESTATE_RETRY");
         if (value == nullptr || value[0] == '\0') {
@@ -1052,6 +1056,24 @@ static void RunSaveStateRewind(Core::System& system) {
         }
         return parsed;
     }();
+    return retry_every;
+}
+
+static bool SameSaveStateFile(const std::filesystem::path& a, const std::filesystem::path& b) {
+    std::error_code ec_a;
+    std::error_code ec_b;
+    const auto abs_a = std::filesystem::weakly_canonical(std::filesystem::absolute(a, ec_a), ec_a);
+    const auto abs_b = std::filesystem::weakly_canonical(std::filesystem::absolute(b, ec_b), ec_b);
+    if (ec_a || ec_b) {
+        return a.lexically_normal() == b.lexically_normal();
+    }
+    return abs_a == abs_b;
+}
+
+static void RunSaveStateRewind(Core::System& system) {
+    static int step = 0;
+    const auto& plan = GetSaveStateRewindPlan();
+    const auto& retry_every = GetSaveStateRetryEvery();
     if (!plan || !retry_every || step >= 2) {
         return;
     }
@@ -1119,6 +1141,11 @@ static void RunThreadDump(Core::System& system) {
                     break;
                 }
                 pos = comma + 1;
+                if (pos == text.size()) {
+                    LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SS_THREAD_DUMP: {}", text);
+                    out.clear();
+                    break;
+                }
             }
         }
         std::sort(out.begin(), out.end(), std::greater<>{});
@@ -1163,14 +1190,8 @@ static void RunSaveStateTest(Core::System& system) {
             return std::nullopt;
         }
         std::string file{text.substr(colon + 1)};
-        if (const char* rewind = std::getenv("EDEN_NX2_SAVESTATE_REWIND");
-            rewind != nullptr && rewind[0] != '\0') {
-            const std::string_view rewind_text{rewind};
-            const size_t a = rewind_text.find(':');
-            const size_t b = a == std::string_view::npos ? a : rewind_text.find(':', a + 1);
-            if (b != std::string_view::npos &&
-                std::filesystem::path{rewind_text.substr(b + 1)}.lexically_normal() ==
-                    std::filesystem::path{file}.lexically_normal()) {
+        if (const auto& rewind = GetSaveStateRewindPlan(); rewind && GetSaveStateRetryEvery()) {
+            if (SameSaveStateFile(rewind->file, file)) {
                 LOG_ERROR(Frontend,
                           "Ignoring EDEN_NX2_SAVESTATE_TEST: it shares its file with "
                           "EDEN_NX2_SAVESTATE_REWIND: {}",
@@ -1189,16 +1210,16 @@ static void RunSaveStateTest(Core::System& system) {
     const auto start = std::chrono::steady_clock::now();
     const auto saved = system.WriteSaveState(request->second);
     const auto mid = std::chrono::steady_clock::now();
-    const auto loaded = saved == Core::SaveState::Result::Success
-                            ? system.ReadSaveState(request->second)
-                            : saved;
+    const bool load_ran = saved == Core::SaveState::Result::Success;
+    const auto loaded = load_ran ? system.ReadSaveState(request->second) : saved;
     const auto end = std::chrono::steady_clock::now();
     std::error_code error;
-    const auto size = std::filesystem::file_size(request->second, error);
+    const auto size = load_ran ? std::filesystem::file_size(request->second, error) : 0;
     LOG_INFO(Frontend, "Save state test at present {}: save {} ({} ms, {} bytes), load {} ({} ms)",
              Core::g_nx2_present_count.load(), Core::SaveState::ResultToString(saved),
              std::chrono::duration_cast<std::chrono::milliseconds>(mid - start).count(),
-             error ? 0 : size, Core::SaveState::ResultToString(loaded),
+             error ? 0 : size,
+             load_ran ? Core::SaveState::ResultToString(loaded) : std::string_view{"skipped"},
              std::chrono::duration_cast<std::chrono::milliseconds>(end - mid).count());
     if (loaded == Core::SaveState::Result::ApplyFailed) {
         savestate_apply_failed = true;

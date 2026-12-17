@@ -2051,6 +2051,7 @@ void MainWindow::ConnectWidgetEvents() {
             Step step = Step::WaitSave;
             std::filesystem::path saved_path;
             u64 saved_program_id = 0;
+            u64 saved_stop_count = 0;
         };
         auto test_state = std::make_shared<GuiSaveStateTest>();
         auto* timer = new QTimer(this);
@@ -2069,6 +2070,7 @@ void MainWindow::ConnectWidgetEvents() {
                         test_state->saved_path = savestate_active_path;
                         test_state->saved_program_id =
                             QtCommon::system->GetApplicationProcessProgramID();
+                        test_state->saved_stop_count = emulation_stop_count;
                         test_state->step = GuiSaveStateTest::Step::WaitLoad;
                     } else {
                         test_state->step = GuiSaveStateTest::Step::Done;
@@ -2092,8 +2094,9 @@ void MainWindow::ConnectWidgetEvents() {
             } else if (test_state->step == GuiSaveStateTest::Step::WaitLoad &&
                        present >= load_at) {
                 LOG_INFO(Frontend, "GUI save state test: Load State at present {}", present);
-                if (QtCommon::system->GetApplicationProcessProgramID() !=
-                    test_state->saved_program_id) {
+                if (emulation_stop_count != test_state->saved_stop_count ||
+                    QtCommon::system->GetApplicationProcessProgramID() !=
+                        test_state->saved_program_id) {
                     LOG_ERROR(Frontend,
                               "GUI save state test did not finish: the session changed before "
                               "the load");
@@ -3209,6 +3212,7 @@ void MainWindow::OnEmulationStopped() {
     if (!emulation_running) {
         return;
     }
+    ++emulation_stop_count;
     if (emu_thread_abandoned) {
         FinishAbandonedShutdown();
         return;

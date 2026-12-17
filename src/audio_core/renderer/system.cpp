@@ -548,12 +548,17 @@ bool System::ProcessRoutingForSaveState(std::span<const u8> data, std::string& e
     return true;
 }
 
-Result System::ReplaySavedMixes() {
+void System::ReplaySavedMixes() {
     for (const auto& p : pending_mixes) {
         auto* mix = mix_context.GetInfo(p.mix_id);
         mix->in_use = true;
         mix->Update(mix_context.GetEdgeMatrix(), p, effect_context, splitter_context, behavior);
     }
+    LOG_INFO(Service_Audio, "Save state: audio renderer {} mixes replayed", pending_mixes.size());
+    pending_mixes.clear();
+}
+
+Result System::SortReplayedMixes() {
     Result result = ResultSuccess;
     if (behavior.IsSplitterSupported() && splitter_context.UsingSplitter()) {
         if (!mix_context.TSortInfo(splitter_context)) {
@@ -563,11 +568,6 @@ Result System::ReplaySavedMixes() {
     } else {
         mix_context.SortInfo();
     }
-    if (result.IsSuccess()) {
-        LOG_INFO(Service_Audio, "Save state: audio renderer {} mixes replayed",
-                 pending_mixes.size());
-    }
-    pending_mixes.clear();
     return result;
 }
 
@@ -689,12 +689,9 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
         }
     }
 
-    if (!pending_mixes.empty()) {
-        result = ReplaySavedMixes();
-        if (result.IsError()) {
-            LOG_ERROR(Service_Audio, "Failed to replay saved mixes!");
-            return result;
-        }
+    const bool replayed_mixes = !pending_mixes.empty();
+    if (replayed_mixes) {
+        ReplaySavedMixes();
     }
 
     result =
@@ -702,6 +699,14 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
     if (result.IsError()) {
         LOG_ERROR(Service_Audio, "Failed to update Mixes!");
         return result;
+    }
+
+    if (replayed_mixes) {
+        result = SortReplayedMixes();
+        if (result.IsError()) {
+            LOG_ERROR(Service_Audio, "Failed to sort replayed mixes!");
+            return result;
+        }
     }
 
     result = info_updater.UpdateSinks(sink_context, memory_pool_workbuffer, memory_pool_count);
