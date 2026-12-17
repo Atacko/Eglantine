@@ -27,6 +27,7 @@
 #include "core/arm/debug.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
+#include "core/det_mode.h"
 #include "core/debugger/debugger.h"
 #include "core/debugger/nx2_debug_tools.h"
 #include "core/device_memory.h"
@@ -265,7 +266,8 @@ struct System::Impl {
         const auto posix_time = std::chrono::system_clock::now().time_since_epoch();
         const s64 current_time =
             std::chrono::duration_cast<std::chrono::seconds>(posix_time).count();
-        const s64 target_time = current_time + time_offset;
+        const auto det_time = Core::Det::WallSeconds(system);
+        const s64 target_time = det_time ? *det_time : current_time + time_offset;
         const u64 new_time = static_cast<u64>((std::max<s64>)(0, target_time));
 
         Service::PSC::Time::SystemClockContext context{};

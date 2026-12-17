@@ -8,9 +8,11 @@
 #include <array>
 #include <cstring>
 #include <map>
+#include <vector>
 #include <opus.h>
 #include "audio_core/opus/decoder_manager.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_transfer_memory.h"
@@ -155,8 +157,7 @@ private:
                         result = ResultLibOpusInvalidPacket;
                     else {
                         output_bytes = static_cast<u32>(frames) * state.channels * 2;
-                        memory.WriteBlock(io + slot_offset + input_stride, pcm.data(),
-                                          output_bytes);
+                        WriteGuest(io + slot_offset + input_stride, pcm.data(), output_bytes);
                     }
                 }
             }
@@ -170,12 +171,27 @@ private:
             std::memcpy(completion.data() + 16, &output_bytes, 4);
             const u32 raw = result.raw;
             std::memcpy(completion.data() + 20, &raw, 4);
-            memory.WriteBlock(ring + 128 + u64{write} * 64, completion.data(), completion.size());
+            WriteGuest(ring + 128 + u64{write} * 64, completion.data(), completion.size());
             write = (write + 1) % capacity;
         }
-        memory.Write32(ring + 4, write);
-        event->Signal(system.Kernel());
+        WriteGuest(ring + 4, &write, sizeof(write));
+        if (!Core::Det::DeferReplyWrite(
+                [ev = event, &kernel = system.Kernel()] { ev->Signal(kernel); })) {
+            event->Signal(system.Kernel());
+        }
         Reply(ctx, ResultSuccess);
+    }
+    void WriteGuest(u64 address, const void* data, size_t size) {
+        if (Core::Det::ModeActive()) {
+            const auto* bytes = static_cast<const u8*>(data);
+            if (Core::Det::DeferReplyWrite(
+                    [&mem = memory, address, copy = std::vector<u8>(bytes, bytes + size)] {
+                        mem.WriteBlock(address, copy.data(), copy.size());
+                    })) {
+                return;
+            }
+        }
+        memory.WriteBlock(address, data, size);
     }
     HwacodSharedParameter layout;
     Kernel::KTransferMemory* transfer;

@@ -40,6 +40,7 @@
 #include "common/scope_exit.h"
 #include "common/thread_worker.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/exception.h"
@@ -1260,8 +1261,9 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
     }
     const auto [pair, is_new]{compute_cache.try_emplace(key)};
     auto& entry{pair->second};
+    const bool det_mode = Core::Det::ModeActive();
     const bool rebuild_async =
-        VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ComputeRebuildAsync);
+        !det_mode && VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ComputeRebuildAsync);
     if (entry.pending) {
         if (entry.pending->IsBuilt()) {
             if (entry.pipeline) {
@@ -1294,7 +1296,8 @@ ComputePipeline* PipelineCache::CurrentComputePipeline(u64& native_key) {
                     .null_pointer_slots = alt.null_pointer_slots,
                     .null_table_slots = alt.null_table_slots,
                 };
-                if (alt.pipeline && alt.pipeline->IsBuilt() && !StaleNullPointerSlot(alt_check)) {
+                if (alt.pipeline && (det_mode || alt.pipeline->IsBuilt()) &&
+                    !StaleNullPointerSlot(alt_check)) {
                     std::swap(entry.pipeline, alt.pipeline);
                     std::swap(entry.null_pointer_slots, alt.null_pointer_slots);
                     std::swap(entry.null_table_slots, alt.null_table_slots);
