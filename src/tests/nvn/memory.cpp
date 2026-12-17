@@ -1904,7 +1904,7 @@ TEST_CASE("NVN sparse bind rejection publishes no timeline dependency",
 }
 
 TEST_CASE("MKW BC3: large atlas residency fits a constrained device heap",
-          "[nvn][mkw][.vram-stress]") {
+          "[.vram-stress]") {
     auto vulkan = MakeHeadlessVulkan();
     REQUIRE(vulkan);
     REQUIRE_FALSE(vulkan->device->IsOptimalAstcSupported());
@@ -2805,7 +2805,7 @@ TEST_CASE("NVN aligned area reduction preserves crop and transfer functions",
 }
 
 TEST_CASE("MKW window filters process a saved gameplay image at display resolutions",
-          "[nvn][present-filter][.mkw-filter-capture]") {
+          "[.mkw-filter-capture]") {
     const char* input = std::getenv("EDEN_NX2_TEST_FILTER_INPUT_RGBA");
     const char* output = std::getenv("EDEN_NX2_TEST_FILTER_OUTPUT");
     if (!input || !output) {

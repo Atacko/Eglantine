@@ -36,8 +36,12 @@ if [[ -x build/bin/tests ]]; then
     printf 'binary.build/bin/tests=present\n'
     if counts=$(build/bin/tests --list-tests "[nvn]" 2>&1); then
         listed=$(printf '%s\n' "$counts" | sed -n 's/^\([0-9][0-9]*\) matching test cases*$/\1/p' | tail -1)
-        printf 'nvn_listed_tests=%s\n' "${listed:-unknown}"
-        printf 'nvn_listed_tests_note=includes hidden tests tagged [nvn]; a run of "[nvn]" skips those\n'
+        printf 'nvn_tests=%s\n' "${listed:-unknown}"
+        hidden=$(printf '%s\n' "$counts" | grep -ac '^      .*\[\.' || true)
+        if [[ "$hidden" -ne 0 ]]; then
+            printf 'doctor: %s hidden tests also carry [nvn], so "[nvn]" runs them; tag them only with their hidden tag\n' "$hidden" >&2
+            fail=1
+        fi
     else
         printf 'doctor: build/bin/tests could not list [nvn] tests\n' >&2
         printf '%s\n' "$counts" >&2

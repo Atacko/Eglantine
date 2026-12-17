@@ -51,10 +51,11 @@ loader and driver visibility.
 
 ## Tests, tags, and files
 
-- `[nvn]` tests: `nvn-doctor.sh` prints the listed count, which includes hidden
-  tests that also carry `[nvn]`. The feature files group them by ownership.
+- `[nvn]` tests: `nvn-doctor.sh` prints the count and fails if a hidden test
+  also carries `[nvn]`. The feature files group them by ownership.
 - Hidden tests: `[.compute-census]`, `[.coverage]`, `[.coverage-worker]`,
-  `[.write-back-bench]`, `[.vram-stress]`, `[.mkw-filter-capture]`.
+  `[.write-back-bench]`, `[.vram-stress]`, `[.mkw-filter-capture]`,
+  `[.bc-encode-bench]`, `[.dynarmic-fast-svc-bench]`.
 - Test target: `tests`; CTest registers one test named `tests`.
 - Cache isolation test: `src/tests/common/test_shader_cache_isolation.cpp`
   tagged `[test-cache-isolation]`.

@@ -2090,7 +2090,7 @@ TEST_CASE("Dynarmic NVN keeps census on the stock bridge", "[nvn][dynarmic-fast-
     CHECK(f.fx.bridge->SlotCalls(f.svc - Thunk::SvcBase) == 1);
 }
 
-TEST_CASE("Dynarmic scalar NVN SVC microbenchmark", "[.][nvn][dynarmic-fast-svc-bench]") {
+TEST_CASE("Dynarmic scalar NVN SVC microbenchmark", "[.dynarmic-fast-svc-bench]") {
     constexpr u32 count = 32768;
     ScalarJit stock{ScalarCommand::Scissor};
     ScalarJit fast{ScalarCommand::Scissor};

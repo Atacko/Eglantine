@@ -7,8 +7,9 @@ platform notes, GPU capability gates, gaps and evidence. Use them with
 
 Every GPU-backed test can return success while a case reports `SKIP`. Treat a
 skip as unverified coverage and record the skip text. `nvn-doctor.sh` prints
-the current count: `--list-tests "[nvn]"` counts hidden tests that also carry
-`[nvn]`, while a run of `"[nvn]"` executes only the public ones.
+the current count. Hidden tests carry only their hidden tag (`[.vram-stress]`,
+`[.bc-encode-bench]`, ...), so `"[nvn]"` never runs them; the doctor fails if one
+also carries `[nvn]`.
 
 ## Status vocabulary
 
@@ -46,7 +47,6 @@ The owning feature file holds the detail.
 | --- | --- | --- |
 | Streamline DLSS evaluation | `nvn_game_dlss.cpp` `Evaluate`/`FreeViewport` need `ENABLE_NVIDIA_DLSS` (Windows x86_64 with clang-cl or MSVC, `EGLANTINE_STREAMLINE`); `[nvn][game-dlss]` covers defaults and the DLSS fallback and skips Streamline calls on Linux | [vulkan-replay-draws.md](./vulkan-replay-draws.md) |
 | Diagnostics | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp`, `nvn_pipeline_log.*` | [vulkan-replay-draws.md](./vulkan-replay-draws.md), [pipelines-cache.md](./pipelines-cache.md) |
-| Cross-vendor failures | The MKW BC3 residency test depends on free VRAM (#1069) | [vulkan-memory-textures.md](./vulkan-memory-textures.md) |
 
 Pick the owning feature file from the source paths, run its commands, then run
 the neighboring tags that share the sink or replay path. Update the owning file
