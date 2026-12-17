@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <filesystem>
 #include <limits>
 #include <string>
@@ -226,15 +225,9 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         result != Result::Success) {
         return result;
     }
-    Result apply_result = Result::ApplyFailed;
-    try {
-        apply_result = RunLoadPass(system, body, LoadContext{LoadPhase::Apply, fresh_boot});
-    } catch (const std::exception& e) {
-        LOG_CRITICAL(Core, "Save state apply threw: {}", e.what());
-    } catch (...) {
-        LOG_CRITICAL(Core, "Save state apply threw an unknown exception");
-    }
-    if (apply_result != Result::Success) {
+    if (const Result apply_result =
+            RunLoadPass(system, body, LoadContext{LoadPhase::Apply, fresh_boot});
+        apply_result != Result::Success) {
         LOG_CRITICAL(Core, "Save state apply failed after validation: {}",
                      ResultToString(apply_result));
         return Result::ApplyFailed;

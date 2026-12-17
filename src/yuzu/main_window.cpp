@@ -4727,13 +4727,18 @@ void MainWindow::OnSaveStateTaskFinished() {
         savestate_progress = nullptr;
     }
 
-    Core::SaveState::Result result = Core::SaveState::Result::IoError;
+    const Core::SaveState::Result thrown_result = savestate_is_save
+                                                      ? Core::SaveState::Result::IoError
+                                                      : Core::SaveState::Result::ApplyFailed;
+    Core::SaveState::Result result = thrown_result;
     try {
         result = savestate_watcher.result();
     } catch (const std::exception& e) {
         LOG_ERROR(Frontend, "Save state task threw: {}", e.what());
+        result = thrown_result;
     } catch (...) {
         LOG_ERROR(Frontend, "Save state task threw an unknown exception");
+        result = thrown_result;
     }
     const bool is_save = savestate_is_save;
     const bool was_running = savestate_was_running;

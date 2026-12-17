@@ -55,12 +55,9 @@ bool AllChunksDecompress(std::span<const PendingChunk> chunks) {
     };
     {
         std::vector<std::jthread> threads;
-        try {
-            threads.reserve(workers - 1);
-            for (unsigned t = 1; t < workers; ++t) {
-                threads.emplace_back(work);
-            }
-        } catch (...) {
+        threads.reserve(workers - 1);
+        for (unsigned t = 1; t < workers; ++t) {
+            threads.emplace_back(work);
         }
         work();
     }
