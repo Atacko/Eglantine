@@ -40,8 +40,6 @@ bool VectorVfsFile::IsReadable() const {
 }
 
 std::size_t VectorVfsFile::Read(u8* data_, std::size_t length, std::size_t offset) const {
-    // An empty vector has a null data() and memcpy's pointers must not be null, even for 0 bytes.
-    // An offset past the end would also underflow the size below.
     if (length == 0 || offset >= data.size()) {
         return 0;
     }

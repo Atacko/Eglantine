@@ -92,7 +92,6 @@ public:
     }
     void Raw(void* out, size_t size) {
         if (size == 0) {
-            // An empty vector's data() may be null; memcpy must not get it.
             return;
         }
         if (!ok || size > Remaining()) {
