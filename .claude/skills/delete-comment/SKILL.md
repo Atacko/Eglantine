@@ -22,6 +22,9 @@ own.
 
 ## Rules
 
+- Never delete attributions of code taken from another project. Keep or
+  rewrite them as `Adapted from <url>` next to the code, and make sure the file
+  has that project's SPDX copyright/license lines and `LICENSES/` has the text.
 - Never delete SPDX/license headers or tool directives (`clang-format`,
   `NOLINT`, `shellcheck`, `noqa`, and similar). Leave first-line shebangs,
   generated-file banners and text inside string literals (raw strings, CMake

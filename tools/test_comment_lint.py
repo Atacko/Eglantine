@@ -37,6 +37,10 @@ class ScanTests(unittest.TestCase):
         self.assertFalse(MODULE.is_exempt("// explains the next line"))
         self.assertFalse(MODULE.is_exempt("# requires root"))
 
+    def test_attribution_needs_a_source_link(self):
+        self.assertTrue(MODULE.is_exempt("// Adapted from libnx: https://github.com/switchbrew/libnx/blob/abc/resolver.c#L190"))
+        self.assertFalse(MODULE.is_exempt("// Adapted from the old code path"))
+
     def test_shebang_only_on_first_line(self):
         self.assertTrue(MODULE.is_exempt("#!/usr/bin/env python3", 1))
         self.assertFalse(MODULE.is_exempt("#! important", 7))
