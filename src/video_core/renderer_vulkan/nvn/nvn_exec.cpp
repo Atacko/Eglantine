@@ -3859,7 +3859,8 @@ bool Recorder::RefitStandin(Storage& s, const u8* data, u64 size) {
             // The first blocks of a stand-in created over zero bytes choose its format.
             s.standin_empty = false;
             s.standin_class = channels;
-            const AstcStandin chosen = SmartStandinFor(channels, srgb, impl.smart_bc);
+            const AstcStandin chosen =
+                SmartFilterFor(s, SmartStandinFor(channels, srgb, impl.smart_bc));
             return chosen == current || Restandin(s, chosen, true);
         }
         if (!empty && !StandinHolds(current, channels)) {
@@ -3883,7 +3884,8 @@ bool Recorder::RefitStandin(Storage& s, const u8* data, u64 size) {
     // This upload was forced by an sRGB view. The draw needs the compatible image now.
     if (s.standin_srgb_view && (current == AstcStandin::Bc4 || current == AstcStandin::Bc5)) {
         s.pending_standin.reset();
-        return Restandin(s, SmartStandinFor(s.standin_class, true, impl.smart_bc));
+        return Restandin(s,
+                         SmartFilterFor(s, SmartStandinFor(s.standin_class, true, impl.smart_bc)));
     }
     return true;
 }

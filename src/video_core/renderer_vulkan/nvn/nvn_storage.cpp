@@ -718,10 +718,11 @@ void Context::Impl::ChooseSmartStandin(Storage& s) {
         return;
     }
     s.standin_class = channels;
-    SetStandin(s, SmartStandinFor(channels,
-                                  VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format) ||
-                                      s.standin_srgb_view,
-                                  smart_bc));
+    SetStandin(s, SmartFilterFor(s, SmartStandinFor(channels,
+                                                    VideoCore::Surface::IsPixelFormatSRGB(
+                                                        s.host.pixel_format) ||
+                                                        s.standin_srgb_view,
+                                                    smart_bc)));
 }
 
 void Context::Impl::SetStandin(Storage& s, AstcStandin standin) {

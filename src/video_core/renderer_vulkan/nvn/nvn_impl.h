@@ -571,6 +571,17 @@ struct Storage : std::enable_shared_from_this<Storage> {
     Tegra::Texture::ASTC::Channels standin_class{Tegra::Texture::ASTC::Channels::Rgba};
 };
 
+/// The smart BC format a storage gets. A stand-in under one BC block (width or height below 4)
+/// stays BC3: as BC1/BC4/BC5 such textures (DK Bananza's 1x1 ones, entering its first level)
+/// made the host GPU fault (VK_ERROR_DEVICE_LOST) every time, as BC3 they never did. They are a
+/// few bytes either way.
+inline AstcStandin SmartFilterFor(const Storage& s, AstcStandin standin) {
+    if (s.extent.width < 4 || s.extent.height < 4) {
+        return AstcStandin::Bc3;
+    }
+    return standin;
+}
+
 /// What an image view is created for.
 struct ViewKey {
     VkFormat format{};
