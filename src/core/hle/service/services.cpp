@@ -6,6 +6,14 @@
 
 #include "core/hle/service/services.h"
 
+#include <chrono>
+#include <thread>
+
+#include "common/logging.h"
+#include "common/settings.h"
+#include "core/det_mode.h"
+#include "core/hle/service/server_manager.h"
+
 #include "core/hle/service/acc/acc.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/aoc/addon_content_manager.h"
@@ -77,16 +85,43 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
 
     system.GetFileSystemController().CreateFactories(*system.GetFilesystem(), false);
 
-
+    const bool ordered_start =
+        Core::Det::g_mode_requested && !Settings::values.use_multi_core.GetValue();
+    u64 host_servers = ServerManager::LoopsStarted();
+    const auto wait_started = [&](std::string_view name) {
+        if (!ordered_start) {
+            return;
+        }
+        ++host_servers;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (ServerManager::LoopsStarted() < host_servers) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                LOG_ERROR(Service, "Deterministic mode: server {} did not start in 5 s", name);
+                host_servers = ServerManager::LoopsStarted();
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+    };
+    const auto start_audio_vi = [&] {
+        kernel.RunOnHostCoreProcess("audio", [&system] { Audio::LoopProcess(system); }).detach();
+        kernel.RunOnHostCoreProcess("vi", [&, token] { VI::LoopProcess(system, token); }).detach();
+    };
+    if (!ordered_start) {
+        kernel.RunOnHostCoreProcess("audio", [&system] { Audio::LoopProcess(system); }).detach();
+    }
     for (auto const& e : std::vector<std::pair<std::string_view, void (*)(Core::System&)>>{
-        {"audio",      &Audio::LoopProcess},
         {"FS",         &FileSystem::LoopProcess},
         {"ldn",        &LDN::LoopProcess},
         {"nvservices", &Nvidia::LoopProcess},
         {"bsdsocket",  &Sockets::LoopProcess},
-    })
+    }) {
         kernel.RunOnHostCoreProcess(std::string(e.first), [&system, f = e.second] { f(system); }).detach();
-    kernel.RunOnHostCoreProcess("vi",         [&, token] { VI::LoopProcess(system, token); }).detach();
+        wait_started(e.first);
+    }
+    if (!ordered_start) {
+        kernel.RunOnHostCoreProcess("vi", [&, token] { VI::LoopProcess(system, token); }).detach();
+    }
     for (auto const& e : std::vector<std::pair<std::string_view, void (*)(Core::System&)>>{
         {"sm",         &SM::LoopProcess},
         {"account",    &Account::LoopProcess},
@@ -144,6 +179,9 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
         {"gpio",        &GPIO::LoopProcess},
     })
         kernel.RunOnGuestCoreProcess(std::string(e.first), [&system, f = e.second] { f(system); });
+    if (ordered_start) {
+        start_audio_vi();
+    }
 }
 
 }

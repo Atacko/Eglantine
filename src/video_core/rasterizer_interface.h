@@ -80,6 +80,10 @@ public:
 
     virtual void ReleaseFences(bool force = true) = 0;
 
+    virtual void WaitAllFences() {
+        ReleaseFences(true);
+    }
+
     virtual void FlushAll() = 0;
 
     virtual void FlushRegion(DAddr addr, u64 size,

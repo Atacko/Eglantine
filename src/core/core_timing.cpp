@@ -20,6 +20,7 @@
 
 #include "common/settings.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/hardware_properties.h"
 
 namespace Core::Timing {
@@ -72,6 +73,7 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
     on_thread_init = std::move(on_thread_init_);
     event_fifo_id = 0;
     cpu_ticks = 0;
+    cycle_remainder = 0;
     if (is_multicore) {
         timer_thread = std::jthread([this](std::stop_token stop_token) {
             Common::SetCurrentThreadName("HostTiming");
@@ -151,14 +153,27 @@ bool CoreTiming::HasPendingEvents() const {
     return !(wait_set && event_queue.empty());
 }
 
+std::chrono::nanoseconds CoreTiming::HostSafeNow() const {
+    if (Core::Det::ModeActive() && !Core::Det::OnCpuThread()) {
+        if (const auto request_time = Core::Det::CurrentRequestTimeNs()) {
+            return std::chrono::nanoseconds{*request_time};
+        }
+    }
+    return GetGlobalTimeNs();
+}
+
 void CoreTiming::ScheduleEvent(std::chrono::nanoseconds ns_into_future,
                                const std::shared_ptr<EventType>& event_type, bool absolute_time) {
+    std::chrono::nanoseconds next_time;
     {
         std::scoped_lock scope{basic_lock};
-        const auto next_time{absolute_time ? ns_into_future : GetGlobalTimeNs() + ns_into_future};
+        next_time = absolute_time ? ns_into_future : HostSafeNow() + ns_into_future;
 
         auto h{event_queue.emplace(Event{next_time.count(), event_fifo_id++, event_type, 0})};
         (*h).handle = h;
+    }
+    if (Core::Det::ModeActive() && !Core::Det::OnCpuThread()) {
+        Core::Det::NoteHostSchedule(event_type->name, next_time.count());
     }
 
     event.Set();
@@ -168,13 +183,17 @@ void CoreTiming::ScheduleLoopingEvent(std::chrono::nanoseconds start_time,
                                       std::chrono::nanoseconds resched_time,
                                       const std::shared_ptr<EventType>& event_type,
                                       bool absolute_time) {
+    std::chrono::nanoseconds next_time;
     {
         std::scoped_lock scope{basic_lock};
-        const auto next_time{absolute_time ? start_time : GetGlobalTimeNs() + start_time};
+        next_time = absolute_time ? start_time : HostSafeNow() + start_time;
 
         auto h{event_queue.emplace(
             Event{next_time.count(), event_fifo_id++, event_type, resched_time.count()})};
         (*h).handle = h;
+    }
+    if (Core::Det::ModeActive() && !Core::Det::OnCpuThread()) {
+        Core::Det::NoteHostSchedule(event_type->name, next_time.count());
     }
 
     event.Set();
@@ -218,8 +237,58 @@ void CoreTiming::AddTicks(u64 ticks_to_add) {
     downcount -= static_cast<s64>(ticks);
 }
 
+void CoreTiming::AddExecutedCycles(u64 cycles) {
+    if (exact_cycles) {
+        cycles += cycle_remainder;
+        cycle_remainder = cycles % Core::Hardware::NUM_CPU_CORES;
+        AddTicks(cycles / Core::Hardware::NUM_CPU_CORES);
+        return;
+    }
+    AddTicks(std::max<u64>(cycles / Core::Hardware::NUM_CPU_CORES, 1));
+}
+
 void CoreTiming::Idle() {
     AddTicks(1000U);
+}
+
+bool CoreTiming::SkipToNextEvent() {
+    s64 next;
+    {
+        std::scoped_lock lock{basic_lock};
+        if (event_queue.empty()) {
+            return false;
+        }
+        next = event_queue.top().time;
+    }
+    const s64 now = GetGlobalTimeNs().count();
+    if (next <= now) {
+        return true;
+    }
+    using Ratio = Common::WallClock::CPUTickToNsRatio;
+    u64 ticks = (static_cast<u64>(next - now) * Ratio::den + Ratio::num - 1) / Ratio::num;
+    while (static_cast<s64>(Common::WallClock::CPUTickToNS(cpu_ticks + ticks)) < next) {
+        ++ticks;
+    }
+    cpu_ticks += ticks;
+    downcount -= static_cast<s64>(ticks);
+    return true;
+}
+
+std::optional<s64> CoreTiming::NextEventTime() const {
+    std::scoped_lock lock{basic_lock};
+    if (event_queue.empty()) {
+        return std::nullopt;
+    }
+    return event_queue.top().time;
+}
+
+std::string CoreTiming::NextEventName() const {
+    std::scoped_lock lock{basic_lock};
+    if (event_queue.empty()) {
+        return {};
+    }
+    const auto type = event_queue.top().type.lock();
+    return type ? type->name : std::string{"(gone)"};
 }
 
 void CoreTiming::ResetTicks() {

@@ -49,6 +49,8 @@
 #include "video_core/gpu.h"
 #include "video_core/framebuffer_config.h"
 #include "core/core_timing.h"
+#include "core/debugger/det_log.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_client_session.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/kernel.h"
@@ -96,6 +98,15 @@
 #include "core/hle/service/service.h"
 
 namespace Service {
+
+inline std::chrono::steady_clock::time_point MkwMovieNow(Core::System& system) {
+    if (Core::Det::ModeActive()) {
+        return std::chrono::steady_clock::time_point{
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                system.CoreTiming().GetGlobalTimeNs())};
+    }
+    return std::chrono::steady_clock::now();
+}
 
 template <class T>
 inline Kernel::KClientSession* CreateRawSession(Core::System& system, HLERequestContext& ctx,
@@ -1669,6 +1680,9 @@ private:
         ++m_presents;
         VideoCommon::Nx2GpuLatency::NotePresent();
         Core::g_nx2_present_count.fetch_add(1, std::memory_order_relaxed);
+        if (Core::Det::Enabled()) {
+            Core::Det::OnPresent(system);
+        }
         if (m_presents <= 4 || (m_presents % 600) == 0) {
             LOG_INFO(Service, "nx2:vi2 229 present #{} token={:#x} slot={} image={}", m_presents,
                      u64{w[2]} | (u64{w[3]} << 32), w[4], w[5]);
@@ -1916,13 +1930,12 @@ private:
 
     u32 PresentationSpeed() const {
         const u32 speed = Settings::values.use_speed_limit.GetValue() ? Settings::SpeedLimit() : 0;
-        return m_objects->mkw_movie_activity.PresentationSpeed(std::chrono::steady_clock::now(),
-                                                               speed);
+        return m_objects->mkw_movie_activity.PresentationSpeed(MkwMovieNow(system), speed);
     }
 
     bool PresentCoreClock() const {
         static constexpr bool enabled = true;
-        return enabled && kernel.IsMulticore();
+        return enabled && (kernel.IsMulticore() || Core::Det::ModeActive());
     }
 
     void PaceToVblank(u32 timing) {
@@ -1996,6 +2009,7 @@ private:
             }
             wake->cv.notify_all();
         });
+        Core::Det::GpuWaitPoint(system, "nx2-back-thread");
         std::unique_lock lk{wake->mutex};
         wake->cv.wait_for(lk, std::chrono::milliseconds{4000},
                           [&] { return wake->done || !system.IsPoweredOn(); });
@@ -2006,6 +2020,9 @@ private:
             return true;
         }
         auto& syncpoints = system.Host1x().GetSyncpointManager();
+        if (Core::Det::GpuGateArmed() && Core::Det::OnCpuThread()) {
+            return WaitForFrameDeterministic(fence_id, fence_value, unless_gpu_waits);
+        }
         const auto start = std::chrono::steady_clock::now();
         auto deadline = start + std::chrono::milliseconds{unless_gpu_waits ? 4000 : 15000};
         if (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
@@ -2086,6 +2103,27 @@ private:
                          std::chrono::steady_clock::now() - start)
                          .count());
         }
+        return syncpoints.IsReadyGuest(fence_id, fence_value);
+    }
+
+    bool WaitForFrameDeterministic(u32 fence_id, u32 fence_value, bool unless_gpu_waits) {
+        auto& syncpoints = system.Host1x().GetSyncpointManager();
+        Core::Det::GpuWindow(system, "nx2-present");
+        if (syncpoints.IsReadyGuest(fence_id, fence_value)) {
+            return true;
+        }
+        if (unless_gpu_waits && system.GPU().HasSuspendedChannels()) {
+            return false;
+        }
+        constexpr u32 MaxSlices = 15000;
+        u32 slices = 0;
+        const auto abort = [&] {
+            return !system.IsPoweredOn() ||
+                   (unless_gpu_waits && system.GPU().HasSuspendedChannels()) ||
+                   ++slices > MaxSlices;
+        };
+        WaitForFrameInGuest(fence_id, fence_value, std::chrono::steady_clock::time_point::max(),
+                            abort, std::chrono::milliseconds{1});
         return syncpoints.IsReadyGuest(fence_id, fence_value);
     }
 
@@ -2814,7 +2852,7 @@ private:
                 value = m_sync_base + ++m_handed;
             }
         }
-        m_cv.notify_one();
+        NotifyWorker();
         return {~m_syncpoint, 0, value, 0};
     }
 
@@ -2867,7 +2905,7 @@ private:
             }
             m_stream_ended = false;
         }
-        m_cv.notify_one();
+        NotifyWorker();
         const u64 id = ++m_submitted;
         TipcReplyWords(ctx, {static_cast<u32>(id), static_cast<u32>(id >> 32)});
     }
@@ -2885,7 +2923,7 @@ private:
                 CompleteHandedFences();
             }
         }
-        m_cv.notify_one();
+        NotifyWorker();
         TipcReplyWords(ctx, {});
     }
 
@@ -2907,7 +2945,10 @@ private:
         return enabled;
     }
 
-    static s64 HostTimeUs() {
+    s64 HostTimeUs() const {
+        if (Core::Det::ModeActive()) {
+            return system.CoreTiming().GetGlobalTimeNs().count() / 1000;
+        }
         return std::chrono::duration_cast<std::chrono::microseconds>(
                    std::chrono::steady_clock::now().time_since_epoch())
             .count();
@@ -2959,6 +3000,7 @@ private:
 
     void GetOutputInfo(HLERequestContext& ctx) {
         Log(ctx, "output info");
+        WaitDecodeIdle();
         std::optional<Output> output;
         {
             std::scoped_lock lk{m_mutex};
@@ -2983,6 +3025,39 @@ private:
                              0, 0, 0});
     }
 
+    void NotifyWorker() {
+        {
+            std::scoped_lock lk{m_mutex};
+            m_idle = false;
+        }
+        m_cv.notify_one();
+        WaitDecodeIdle();
+    }
+
+    void WaitDecodeIdle() {
+        if (!Core::Det::ModeActive() || !m_worker.joinable()) {
+            return;
+        }
+        std::unique_lock lk{m_mutex};
+        if (!m_idle_cv.wait_for(lk, std::chrono::seconds{5}, [this] { return m_idle; })) {
+            LOG_ERROR(Service, "{} decode thread still busy after 5 s (deterministic mode)",
+                      GetServiceName());
+        }
+    }
+
+    bool FreeImageReady() const {
+        if (m_free.empty()) {
+            return false;
+        }
+        if (!Core::Det::ModeActive()) {
+            return true;
+        }
+        const auto it = m_release_fences.find(m_free.front());
+        return it == m_release_fences.end() || it->second.syncpoint >= HostSyncpoints ||
+               system.Host1x().GetSyncpointManager().IsReadyGuest(it->second.syncpoint,
+                                                                  it->second.value);
+    }
+
     void DecodeLoop() {
         Common::SetCurrentThreadName("nx2:vdec");
         std::unique_ptr<Tegra::Host1x::Nx2VideoDecoder> decoder;
@@ -2990,10 +3065,16 @@ private:
         std::vector<u8> bytes;
         std::unique_lock lk{m_mutex};
         while (true) {
-            m_cv.wait(lk, [&] {
-                return m_quit || m_flush || (!m_decoded.empty() && !m_free.empty()) ||
+            const auto has_work = [&] {
+                return m_quit || m_flush || (!m_decoded.empty() && FreeImageReady()) ||
                        (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead);
-            });
+            };
+            while (!has_work()) {
+                m_idle = true;
+                m_idle_cv.notify_all();
+                m_cv.wait(lk);
+            }
+            m_idle = false;
             if (m_quit) {
                 return;
             }
@@ -3013,7 +3094,7 @@ private:
                 }
                 continue;
             }
-            if (!m_decoded.empty() && !m_free.empty() && !DropOvertakenFrames()) {
+            if (!m_decoded.empty() && FreeImageReady() && !DropOvertakenFrames()) {
                 m_dropped_in_a_row = 0;
                 Decoded frame = std::move(m_decoded.front());
                 m_decoded.pop_front();
@@ -3032,7 +3113,7 @@ private:
                 lk.lock();
                 if (!m_flush && frame.picture && frame.picture->frame &&
                     MkwMovieActivity::IsLargeMovie(m_movie_program_id, frame.picture->width)) {
-                    m_objects->mkw_movie_activity.RecordFrame(std::chrono::steady_clock::now());
+                    m_objects->mkw_movie_activity.RecordFrame(MkwMovieNow(system));
                 }
                 m_outputs.push_back({image, width, height, frame.pts, frame.end});
                 if (frame.end && !m_flush) {
@@ -3211,6 +3292,8 @@ private:
 
     std::mutex m_mutex;
     std::condition_variable m_cv;
+    std::condition_variable m_idle_cv;
+    bool m_idle{true};
     std::string m_codec;
     u32 m_width{};
     u32 m_height{};
@@ -3551,6 +3634,9 @@ private:
     void PollSyncpts() {
         if (m_syncpt_memory == nullptr) {
             return;
+        }
+        if (!Core::Det::HostRequestsUnresolved()) {
+            Core::Det::GpuWindow(system, "nx2-syncpt-poll");
         }
         UpdateSyncptValues();
         bool acked = false;

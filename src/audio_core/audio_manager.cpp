@@ -12,6 +12,7 @@
 #include "audio_core/audio_manager.h"
 #include "common/thread.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/hle/service/audio/errors.h"
 
 namespace AudioCore {
@@ -26,9 +27,10 @@ AudioManager::AudioManager() {
             if (events.CheckAudioEventSet(Event::Type::Max)) {
                 break;
             }
+            const bool host_runs = !Core::Det::ModeActive();
             for (size_t i = 0; i < buffer_events.size(); i++) {
                 const auto event_type = Event::Type(i);
-                if (events.CheckAudioEventSet(event_type) || timed_out) {
+                if (host_runs && (events.CheckAudioEventSet(event_type) || timed_out)) {
                     for (const auto& registration : buffer_events[i]) {
                         if (registration.func) {
                             registration.func();
@@ -84,6 +86,15 @@ void AudioManager::ClearManager(const Event::Type type, const void* owner) {
     std::scoped_lock l{lock, events.GetAudioEventLock()};
     std::erase_if(buffer_events[events.GetManagerIndex(type)],
                   [owner](const Registration& r) { return r.owner == owner; });
+}
+
+void AudioManager::RunManagerNow(const Event::Type type) {
+    std::scoped_lock l{lock, events.GetAudioEventLock()};
+    for (const auto& registration : buffer_events[events.GetManagerIndex(type)]) {
+        if (registration.func) {
+            registration.func();
+        }
+    }
 }
 
 void AudioManager::SetEvent(const Event::Type type, const bool signalled) {

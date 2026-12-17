@@ -18,6 +18,7 @@
 
 #include "common/hex_util.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/file_sys/errors.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/cmif_serialization.h"
@@ -55,12 +56,14 @@ Result IStorage::Read(
     const auto timing = StorageReadTiming::For(process && process->IsSwitch2(),
                                                process ? process->GetProgramId() : 0, override_mbps);
     if (timing.megabytes_per_second > 0) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now < next_read_tick) {
-            std::this_thread::sleep_until(next_read_tick);
-        }
         const s64 requested = (std::min)(length, static_cast<s64>(out_bytes.size()));
-        next_read_tick = std::chrono::steady_clock::now() + timing.Delay(requested);
+        if (!Core::Det::PaceCurrentReply(det_next_free_ns, timing.Delay(requested).count())) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now < next_read_tick) {
+                std::this_thread::sleep_until(next_read_tick);
+            }
+            next_read_tick = std::chrono::steady_clock::now() + timing.Delay(requested);
+        }
     }
 
     const auto returned = backend->Read(out_bytes.data(), length, offset);

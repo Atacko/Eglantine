@@ -11,6 +11,7 @@
 #include "audio_core/sink/sink_stream.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/guest_memory.h"
 #include "core/memory.h"
 
@@ -71,6 +72,7 @@ void DeviceSession::Finalize() {
 void DeviceSession::Start() {
     if (stream) {
         stream->Start();
+        det_last_ns = system.CoreTiming().HostSafeNow().count();
         system.CoreTiming().ScheduleLoopingEvent(std::chrono::nanoseconds::zero(), INCREMENT_TIME,
                                                  thread_event);
     }
@@ -86,6 +88,7 @@ void DeviceSession::Stop() {
 void DeviceSession::ClearBuffers() {
     if (stream) {
         stream->ClearQueue();
+        det_appended = det_played;
     }
 }
 
@@ -97,6 +100,7 @@ void DeviceSession::AppendBuffers(std::span<const AudioBuffer> buffers) {
             .tag = buffer.tag,
             .consumed = false,
         };
+        det_appended += new_buffer.frames;
 
         tmp_samples.resize_destructive(buffer.size / sizeof(s16));
         if (type == Sink::StreamType::In) {
@@ -131,6 +135,16 @@ u64 DeviceSession::GetPlayedSampleCount() const {
 }
 
 std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
+    if (Core::Det::ModeActive() && type == Sink::StreamType::Out) {
+        const s64 now = system.CoreTiming().GetGlobalTimeNs().count();
+        const s64 elapsed = (std::max)(now - det_last_ns, s64{0});
+        det_last_ns = now;
+        det_played = (std::min)(det_played + static_cast<u64>(elapsed) * 48000 / 1'000'000'000,
+                                det_appended.load());
+        played_sample_count = det_played + 240 * 5;
+        system.AudioCore().GetAudioManager().RunManagerNow(Event::Type::AudioOutManager);
+        return std::nullopt;
+    }
     played_sample_count = stream->GetExpectedPlayedSampleCount();
     if (type == Sink::StreamType::Out) {
         system.AudioCore().GetAudioManager().SetEvent(Event::Type::AudioOutManager, true);

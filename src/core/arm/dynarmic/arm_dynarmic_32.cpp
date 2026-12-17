@@ -15,6 +15,7 @@
 #include "core/arm/dynarmic/dynarmic_cp15.h"
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_process.h"
 #include "dynarmic/interface/jit_creation.h"
 
@@ -104,9 +105,7 @@ void DynarmicCallbacks32::CallSVC(u32 swi) {
 
 void DynarmicCallbacks32::AddTicks(u64 ticks) {
     ASSERT(!m_parent.m_uses_wall_clock && "Dynarmic ticking disabled");
-    u64 amortized_ticks = ticks / Core::Hardware::NUM_CPU_CORES;
-    amortized_ticks = std::max<u64>(amortized_ticks, 1);
-    m_parent.m_system.CoreTiming().AddTicks(amortized_ticks);
+    m_parent.m_system.CoreTiming().AddExecutedCycles(ticks);
 }
 
 u64 DynarmicCallbacks32::GetTicksRemaining() {
@@ -273,7 +272,9 @@ bool ArmDynarmic32::MakeJit(Common::PageTable* page_table) {
     default:
         break;
     }
-    if (!Settings::IsFastmemEnabled()) {
+    const bool deterministic =
+        Core::Det::g_mode_requested && !Settings::values.use_multi_core.GetValue();
+    if (!Settings::IsFastmemEnabled() || deterministic) {
         config.fastmem_pointer = std::nullopt;
         config.fastmem_exclusive_access = false;
     }

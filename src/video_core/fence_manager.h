@@ -166,6 +166,25 @@ public:
         }
     }
 
+    void WaitAllFences() {
+        if constexpr (!can_async_check) {
+            TryReleasePendingFences<true>();
+        } else {
+            std::mutex wait_mutex;
+            std::condition_variable wait_cv;
+            bool wait_finished = false;
+            std::function<void()> func([&] {
+                std::scoped_lock lk(wait_mutex);
+                wait_finished = true;
+                wait_cv.notify_all();
+            });
+            SignalFence(std::move(func), true);
+            SubmitDeferred();
+            std::unique_lock lk(wait_mutex);
+            wait_cv.wait(lk, [&wait_finished] { return wait_finished; });
+        }
+    }
+
 protected:
     explicit FenceManager(VideoCore::RasterizerInterface& rasterizer_, Tegra::GPU& gpu_,
                           TTextureCache& texture_cache_, TBufferCache& buffer_cache_,

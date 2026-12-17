@@ -8,6 +8,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -85,6 +86,8 @@ private:
 
     void SingleCoreRunGuestThread(Kernel::KernelCore& kernel);
     void SingleCoreRunIdleThread(Kernel::KernelCore& kernel);
+    void DeterministicIdle(Kernel::KernelCore& kernel);
+    void ReportDeterministicStall(Kernel::KernelCore& kernel);
 
     void GuestActivate(Kernel::KernelCore& kernel);
     void HandleInterrupt(Kernel::KernelCore& kernel);
@@ -102,6 +105,18 @@ private:
     Core::System& system;
     std::atomic<std::size_t> current_core{};
     std::size_t idle_count{};
+    std::size_t det_resume_core{Core::Hardware::NUM_CPU_CORES};
+    std::size_t det_resume_idle_count{};
+    std::size_t det_hold_steps{};
+    u64 det_progress{};
+    u64 det_claim_progress{~u64{}};
+    u64 det_claim_wakes{};
+    s64 det_stuck_ns{-1};
+    std::chrono::steady_clock::time_point det_stuck_since{};
+    std::chrono::steady_clock::time_point det_stuck_reported{};
+    u64 det_stuck_progress{};
+    std::chrono::steady_clock::time_point det_progress_since{};
+    const char* det_last_path{"none"};
     std::size_t num_cores{};
     bool is_async_gpu{};
     bool is_multicore{};

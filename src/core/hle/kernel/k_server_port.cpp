@@ -87,6 +87,10 @@ bool KServerPort::IsSignaled(KernelCore& kernel) const {
 void KServerPort::EnqueueSession(KernelCore& kernel, KServerSession* session) {
     ASSERT(!this->IsLight(kernel));
 
+    if (m_host_served.load(std::memory_order_relaxed)) {
+        session->SetHostServed();
+    }
+
     KScopedSchedulerLock sl{kernel};
 
     m_session_list.push_back(*session);

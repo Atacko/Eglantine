@@ -25,6 +25,7 @@
 #include "common/settings_enums.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
 #include "core/gpu_dirty_memory_manager.h"
@@ -189,6 +190,7 @@ struct GPU::Impl {
     }
 
     void WaitForSyncOperation(const u64 fence) {
+        Core::Det::GpuWaitPoint(system, "sync-operation");
         std::unique_lock lck{sync_request_mutex};
         sync_request_cv.wait(lck, [this, fence] { return CurrentSyncRequestFence() >= fence; });
     }
@@ -267,16 +269,22 @@ struct GPU::Impl {
         cpu_context->DoneCurrent();
     }
 
+    std::chrono::nanoseconds VideoClockNow() const {
+        if (Core::Det::ModeActive()) {
+            return system.CoreTiming().GetGlobalTimeNs();
+        }
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch());
+    }
+
     void RecordNx2VideoFrame() {
-        last_video_frame.store(std::chrono::steady_clock::now().time_since_epoch().count(),
-                               std::memory_order_relaxed);
+        last_video_frame.store(VideoClockNow().count(), std::memory_order_relaxed);
     }
 
     bool IsNx2VideoPlaying() const {
         const auto last_frame = last_video_frame.load(std::memory_order_relaxed);
         return last_frame != 0 &&
-               std::chrono::steady_clock::now().time_since_epoch() -
-                       std::chrono::steady_clock::duration{last_frame} <
+               VideoClockNow() - std::chrono::nanoseconds{last_frame} <
                    std::chrono::milliseconds{500};
     }
 
