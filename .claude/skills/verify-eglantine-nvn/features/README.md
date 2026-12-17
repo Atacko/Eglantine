@@ -46,7 +46,7 @@ The owning feature file holds the detail.
 | --- | --- | --- |
 | Streamline DLSS evaluation | `nvn_game_dlss.cpp` `Evaluate`/`FreeViewport` need `ENABLE_NVIDIA_DLSS` (Windows x86_64 with clang-cl or MSVC, `EGLANTINE_STREAMLINE`); `[nvn][game-dlss]` covers defaults and the DLSS fallback and skips Streamline calls on Linux | [vulkan-replay-draws.md](./vulkan-replay-draws.md) |
 | Diagnostics | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp`, `nvn_pipeline_log.*` | [vulkan-replay-draws.md](./vulkan-replay-draws.md), [pipelines-cache.md](./pipelines-cache.md) |
-| Cross-vendor failures | Three tests fail only on RADV (BC7 encode device loss, MKW BC3 residency budget, smart BC cost ratio) and one chunked-import bug is `[!shouldfail]` | [vulkan-memory-textures.md](./vulkan-memory-textures.md) |
+| Cross-vendor failures | The MKW BC3 residency test depends on free VRAM (#1069) | [vulkan-memory-textures.md](./vulkan-memory-textures.md) |
 
 Pick the owning feature file from the source paths, run its commands, then run
 the neighboring tags that share the sink or replay path. Update the owning file

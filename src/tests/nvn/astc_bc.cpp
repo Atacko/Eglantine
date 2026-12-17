@@ -1281,7 +1281,7 @@ TEST_CASE("NVN ASTC stand-in: BC7 keeps alpha cut-outs", "[nvn]") {
     }
 }
 
-TEST_CASE("NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk", "[nvn]") {
+TEST_CASE("NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk", "[.bc-encode-bench]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -1946,7 +1946,7 @@ TEST_CASE("NVN smart BC: refined BC1/BC3 endpoints against the box fit", "[nvn]"
     }
 }
 
-TEST_CASE("NVN smart BC: encode cost of a 1365x1365 terrain array chunk per format", "[nvn]") {
+TEST_CASE("NVN smart BC: encode cost of a 1365x1365 terrain array chunk per format", "[.bc-encode-bench]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");

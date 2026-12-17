@@ -129,6 +129,7 @@ is named explicitly:
 ./build/bin/tests "[.coverage]"
 ./build/bin/tests "[.coverage-worker]"
 ./build/bin/tests "[.write-back-bench]"
+./build/bin/tests "[.bc-encode-bench]"
 ```
 
 Run a tag expression on every Vulkan device reported by `vulkaninfo --summary`:
