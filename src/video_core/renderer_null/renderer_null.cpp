@@ -27,4 +27,4 @@ std::vector<u8> RendererNull::GetAppletCaptureBuffer() {
     return std::vector<u8>(VideoCore::Capture::TiledSize);
 }
 
-} // namespace Null
+}

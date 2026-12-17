@@ -28,10 +28,8 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create();
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -55,10 +53,8 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create(GLenum target);
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -82,10 +78,8 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create();
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -109,10 +103,8 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create();
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -159,7 +151,6 @@ public:
         return *this;
     }
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -183,7 +174,6 @@ public:
         return *this;
     }
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -204,10 +194,8 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create();
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -231,10 +219,8 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create();
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -257,13 +243,10 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create();
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
-    /// Checks if the sync has been signaled
     bool IsSignaled() const noexcept;
 
     GLsync handle = 0;
@@ -287,10 +270,8 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create();
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -314,10 +295,8 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create(GLenum target);
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
@@ -341,13 +320,11 @@ public:
         return *this;
     }
 
-    /// Creates a new internal OpenGL resource and stores the handle
     void Create();
 
-    /// Deletes the internal OpenGL resource
     void Release();
 
     GLuint handle = 0;
 };
 
-} // namespace OpenGL
+}

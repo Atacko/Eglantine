@@ -19,15 +19,9 @@
 
 namespace VideoCommon {
 
-/// Raw global memory (global accesses at an address the guest loaded from memory) on the legacy GPU
-/// path. The shader gets a table of guest GPU address ranges and the device addresses
-/// (VK_KHR_buffer_device_address) that hold them: the buffer cache buffers that were bound, and
-/// under them the guest memory of every other mapped page (imported host memory,
-/// Vulkan::RawGuestMemory). It is an extra storage buffer: u32 words, the entry count at word 0
-/// and `RawGlobalTableEntry`s from word 4 (Shader::Profile::RAW_GLOBAL_TABLE_SSBO_ENTRIES_WORD).
 struct RawGlobalRange {
-    u64 guest;  ///< First byte, in the guest GPU (or any other linear) address space
-    u64 device; ///< Address of the same byte on the other side
+    u64 guest;
+    u64 device;
     u64 size;
 };
 
@@ -41,10 +35,6 @@ static_assert(sizeof(RawGlobalTableEntry) == 24);
 inline constexpr size_t RAW_GLOBAL_TABLE_HEADER_BYTES{16};
 inline constexpr size_t RAW_GLOBAL_TABLE_MAX_ENTRIES{1u << 16};
 
-/// Sorts `ranges` by guest address and removes overlaps: where two ranges overlap the one with the
-/// lower start (the longer one at the same start) keeps the overlapped bytes. Ranges that touch in
-/// both address spaces are joined. The result is sorted and never overlaps, which the shader's
-/// binary search relies on.
 inline void FlattenRawGlobalRanges(std::vector<RawGlobalRange>& ranges) {
     std::sort(ranges.begin(), ranges.end(), [](const RawGlobalRange& lhs, const RawGlobalRange& rhs) {
         return lhs.guest != rhs.guest ? lhs.guest < rhs.guest : lhs.size > rhs.size;
@@ -77,8 +67,6 @@ inline void FlattenRawGlobalRanges(std::vector<RawGlobalRange>& ranges) {
     ranges.resize(out);
 }
 
-/// The table storage buffer content for flattened `ranges` (see FlattenRawGlobalRanges). At most
-/// RAW_GLOBAL_TABLE_MAX_ENTRIES entries are written. Returns the number of entries.
 inline size_t BuildRawGlobalTable(std::span<const RawGlobalRange> ranges, std::vector<u8>& bytes) {
     const size_t count{(std::min)(ranges.size(), RAW_GLOBAL_TABLE_MAX_ENTRIES)};
     bytes.assign(RAW_GLOBAL_TABLE_HEADER_BYTES + count * sizeof(RawGlobalTableEntry), 0);
@@ -96,8 +84,6 @@ inline size_t BuildRawGlobalTable(std::span<const RawGlobalRange> ranges, std::v
     return count;
 }
 
-/// The binary search of the shader: the number of entries whose guest base is <= `guest` (the
-/// candidate is the one before that index; 0: none).
 inline u32 RawGlobalSearch(std::span<const RawGlobalRange> ranges, u64 guest) {
     u32 low{};
     u32 high{static_cast<u32>(ranges.size())};
@@ -112,8 +98,6 @@ inline u32 RawGlobalSearch(std::span<const RawGlobalRange> ranges, u64 guest) {
     return low;
 }
 
-/// What the shader's binary search does with the table: the device address of `guest`, or 0 when
-/// no entry contains it. The reference for the SPIR-V in DefineRawGlobalMemoryFunctions.
 inline u64 TranslateRawGlobalAddress(std::span<const RawGlobalRange> ranges, u64 guest) {
     const u32 found{RawGlobalSearch(ranges, guest)};
     if (found == 0) {
@@ -124,17 +108,12 @@ inline u64 TranslateRawGlobalAddress(std::span<const RawGlobalRange> ranges, u64
     return relative < range.size ? range.device + relative : 0;
 }
 
-/// The table entry an invocation translated through last (size 0: none yet).
 struct RawGlobalLastHit {
     u64 guest{};
     u64 device{};
     u64 size{};
 };
 
-/// TranslateRawGlobalAddress with the shader's last-hit cache (Shader::Info::raw_global_last_hit,
-/// EDEN_NX2_TRY_RAWGLOBAL_FAST=1): an address inside `last` maps without the search; otherwise
-/// the search's candidate entry becomes `last`. Equal to TranslateRawGlobalAddress for every
-/// address as long as `last` is an entry of `ranges` (sorted, never overlapping) or empty.
 inline u64 TranslateRawGlobalAddressLastHit(std::span<const RawGlobalRange> ranges, u64 guest,
                                             RawGlobalLastHit& last) {
     const u64 cached{guest - last.guest};
@@ -151,16 +130,10 @@ inline u64 TranslateRawGlobalAddressLastHit(std::span<const RawGlobalRange> rang
     return relative < range.size ? range.device + relative : 0;
 }
 
-/// EDEN_NX2_TRY_RAWGLOBAL_FAST=1: shaders translate raw global addresses with the last-hit
-/// cache (HostTranslateInfo::raw_global_last_hit). Checked for every translation.
 [[nodiscard]] inline bool RawGlobalFastEnabled() {
     return Common::DiagRequest::TrySwitchEnabled("TRY_RAWGLOBAL_FAST");
 }
 
-/// Adds `fallback` ranges under `ranges` (both flattened, see FlattenRawGlobalRanges): bytes only a
-/// fallback range holds join the table, bytes both hold keep the mapping of `ranges`. The result
-/// is flattened. The legacy path's fallback is the guest memory itself (imported host memory) under
-/// the buffer cache buffers that were bound: what the GPU's own caches hold wins.
 inline void AddRawGlobalFallbackRanges(std::vector<RawGlobalRange>& ranges,
                                        std::span<const RawGlobalRange> fallback) {
     if (fallback.empty()) {
@@ -192,16 +165,12 @@ inline void AddRawGlobalFallbackRanges(std::vector<RawGlobalRange>& ranges,
     FlattenRawGlobalRanges(ranges);
 }
 
-/// Guest pages whose bytes lie at consecutive host addresses.
 struct RawHostRun {
     u64 guest;
     u8* host;
     u64 size;
 };
 
-/// Splits [guest, guest + size) (whole pages of `page_size`) into the runs of pages that follow
-/// each other on the host. `page_pointer(page)` is the host pointer of a guest page, nullptr for a
-/// page without one (left out).
 template <typename PagePointer>
 void SplitRawHostRuns(u64 guest, u64 size, u64 page_size, PagePointer&& page_pointer,
                       std::vector<RawHostRun>& out) {
@@ -223,22 +192,17 @@ void SplitRawHostRuns(u64 guest, u64 size, u64 page_size, PagePointer&& page_poi
     }
 }
 
-/// Host memory imported as device memory: [host, host + size) is at `device`.
 struct RawHostChunk {
     const u8* host;
     u64 size;
     u64 device;
 };
 
-/// A host range no chunk holds yet.
 struct RawHostSpan {
     u8* host;
     u64 size;
 };
 
-/// The table ranges of `runs` through `chunks` (sorted by host address, never overlapping),
-/// flattened. The host bytes of the runs that no chunk holds go to `uncovered`, sorted, with
-/// spans that touch or overlap joined (they are all guest-mapped memory: one import can hold them).
 [[nodiscard]] inline std::vector<RawGlobalRange> RawChunkedRanges(
     std::span<const RawHostRun> runs, std::span<const RawHostChunk> chunks,
     std::vector<RawHostSpan>& uncovered) {
@@ -248,7 +212,6 @@ struct RawHostSpan {
         u64 offset{};
         while (offset < run.size) {
             u8* const host{run.host + offset};
-            // The last chunk starting at or before `host`.
             const auto next = std::upper_bound(chunks.begin(), chunks.end(), host,
                                                [](const u8* value, const RawHostChunk& chunk) {
                                                    return value < chunk.host;
@@ -284,14 +247,6 @@ struct RawHostSpan {
     return ranges;
 }
 
-/// The imports that give `uncovered` (sorted, see RawChunkedRanges) to the table, few and bounded:
-/// each span grows by the committed host memory on its sides (`used_around(begin, end, low, high)`
-/// with offsets from `region`, see Common::HostMemory::UsedAround) up to the neighbouring chunks
-/// and its `view_size` view of `region` (Common::HostMemory::BackingViewSize). A scene's mapped
-/// pages lie scattered over the guest heap: one import per view holds the hundreds of spans in it,
-/// where one per span cost a thousand imports; an import never leaves its view (its driver time
-/// grows with the size). Extents that touch in one view are joined. Sorted, never overlapping
-/// each other or `chunks`.
 template <typename UsedAround>
 [[nodiscard]] std::vector<RawHostSpan> RawImportExtents(std::span<const RawHostSpan> uncovered,
                                                         std::span<const RawHostChunk> chunks,
@@ -322,7 +277,6 @@ template <typename UsedAround>
                 low = (std::max)(low, static_cast<u64>(last.host + last.size - region));
             }
             if (begin < low) {
-                // Already held by the previous extent.
                 begin = (std::min)(low, end);
                 continue;
             }
@@ -343,4 +297,4 @@ template <typename UsedAround>
     return extents;
 }
 
-} // namespace VideoCommon
+}

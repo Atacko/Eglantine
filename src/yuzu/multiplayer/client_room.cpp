@@ -26,7 +26,6 @@ ClientRoomWindow::ClientRoomWindow(QWidget* parent)
     ui->setupUi(this);
     ui->chat->Initialize();
 
-    // setup the callbacks for network updates
     if (auto member = Network::GetRoomMember().lock()) {
         member->BindOnRoomInformationChanged(
             [this](const Network::RoomInformation& info) { emit RoomInformationChanged(info); });
@@ -36,10 +35,8 @@ ClientRoomWindow::ClientRoomWindow(QWidget* parent)
         connect(this, &ClientRoomWindow::RoomInformationChanged, this,
                 &ClientRoomWindow::OnRoomUpdate);
         connect(this, &ClientRoomWindow::StateChanged, this, &::ClientRoomWindow::OnStateChange);
-        // Update the state
         OnStateChange(member->GetState());
     } else {
-        // TODO (jroweboy) network was not initialized?
     }
 
     connect(ui->disconnect, &QPushButton::clicked, this, &ClientRoomWindow::Disconnect);
@@ -108,7 +105,6 @@ void ClientRoomWindow::UpdateView() {
             return;
         }
     }
-    // TODO(B3N30): can't get RoomMember*, show error and close window
     close();
 }
 

@@ -77,7 +77,6 @@ public:
     }
 
     void CallSVC(u32) override {
-        // Do something.
     }
 
     void ExceptionRaised(u64, A64::Exception) override {
@@ -98,7 +97,7 @@ public:
     A64::Jit* cpu;
 };
 
-}  // namespace
+}
 
 TEST_CASE("A64: fibonacci", "[a64]") {
     MyEnvironment env;

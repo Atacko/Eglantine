@@ -130,4 +130,4 @@ void EmitIR<IR::Opcode::UnsignedSaturatedSub64>(biscuit::Assembler&, EmitContext
     ASSERT(false && "Unimplemented instruction");
 }
 
-}  // namespace Dynarmic::Backend::RV64
+}

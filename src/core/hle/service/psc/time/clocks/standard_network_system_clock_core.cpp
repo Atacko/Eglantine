@@ -42,4 +42,4 @@ bool StandardNetworkSystemClockCore::IsAccuracySufficient() {
     return false;
 }
 
-} // namespace Service::PSC::Time
+}

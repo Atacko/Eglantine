@@ -16,8 +16,6 @@ enum class BackingClass {
     Other,
 };
 
-/// Classifies the effective backing of a compute storage binding from replay state. More-specific
-/// overlays take precedence over the pool's base allocation.
 [[nodiscard]] constexpr BackingClass ClassifyBacking(bool raw_global_table, bool shadow_copy,
                                                      bool pool_mirror, bool imported_host_pool,
                                                      bool device_local_pool) noexcept {
@@ -57,4 +55,4 @@ enum class BackingClass {
     return "other";
 }
 
-} // namespace Vulkan::Nvn
+}

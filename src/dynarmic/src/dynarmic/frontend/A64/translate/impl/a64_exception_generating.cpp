@@ -7,7 +7,7 @@
 
 namespace Dynarmic::A64 {
 
-bool TranslatorVisitor::BRK(Imm<16> /*imm16*/) {
+bool TranslatorVisitor::BRK(Imm<16> ) {
     return RaiseException(Exception::Breakpoint);
 }
 
@@ -19,4 +19,4 @@ bool TranslatorVisitor::SVC(Imm<16> imm16) {
     return false;
 }
 
-}  // namespace Dynarmic::A64
+}

@@ -74,77 +74,41 @@ struct Profile {
     bool warp_size_potentially_larger_than_guest{};
 
     bool lower_left_origin_mode{};
-    /// Fragment outputs have to be declared even if they are not written to avoid undefined values.
-    /// See Ori and the Blind Forest's main menu for reference.
     bool need_declared_frag_colors{};
-    /// Prevents fast math optimizations that may cause inaccuracies
     bool need_fastmath_off{};
-    /// Some GPU vendors use a different rounding precision when calculating texture pixel
-    /// coordinates with the 16.8 format in the ImageGather instruction than the Maxwell
-    /// architecture. Applying an offset does fix this mismatching rounding behaviour.
     bool need_gather_subpixel_offset{};
 
-    /// OpFClamp is broken and OpFMax + OpFMin should be used instead
     bool has_broken_spirv_clamp{};
-    /// The Position builtin needs to be wrapped in a struct when used as an input
     bool has_broken_spirv_position_input{};
-    /// Offset image operands with an unsigned type do not work
     bool has_broken_unsigned_image_offsets{};
-    /// Signed instructions with unsigned data types are misinterpreted
     bool has_broken_signed_operations{};
-    /// Float controls break when fp16 is enabled
     bool has_broken_fp16_float_controls{};
-    /// Declaring fp32 denorm flush to zero miscompiles on some drivers
     bool has_broken_fp32_denorm_flush{};
-    /// Non-inlined task and mesh global-memory loads may return incorrect values.
     bool has_broken_mesh_global_memory_calls{};
     bool mesh_global_load_output_parameters{};
-    /// Dynamic vec4 indexing is broken on some OpenGL drivers
     bool has_gl_component_indexing_bug{};
-    /// The precise type qualifier is broken in the fragment stage of some drivers
     bool has_gl_precise_bug{};
-    /// Some drivers do not properly support floatBitsToUint when used on cbufs
     bool has_gl_cbuf_ftou_bug{};
-    /// Some drivers poorly optimize boolean variable references
     bool has_gl_bool_ref_bug{};
-    /// Ignores SPIR-V ordered vs unordered using GLSL semantics
     bool ignore_nan_fp_comparisons{};
-    /// Some drivers have broken support for OpVectorExtractDynamic on subgroup mask inputs
     bool has_broken_spirv_subgroup_mask_vector_extract_dynamic{};
     bool has_broken_spirv_subgroup_shuffle{};
-    /// The guest's HMMA.16816.F16 runs on a cooperative matrix, in compute shaders
     bool support_cooperative_hmma{};
     bool has_broken_spirv_fragment_shuffle{};
     u32 max_subgroup_size{};
 
     u32 gl_max_compute_smem_size{};
 
-    /// Maxwell and earlier nVidia architectures have broken robust support
     bool has_broken_robust{};
 
     u64 min_ssbo_alignment{};
     u32 max_user_clip_distances{};
 
-    /// VTX-HLE only: emit untracked global memory accesses through VK_KHR_buffer_device_address
-    /// (PhysicalStorageBuffer64). The device addresses come from a table of
-    /// {guest address, device address, size} entries (sorted by guest address, never overlapping)
-    /// in device memory; the driver bank (c0) holds the entry count (u32) at
-    /// RAW_GLOBAL_TABLE_OFFSET and the table's device address (u64) at
-    /// RAW_GLOBAL_TABLE_ADDRESS_OFFSET, past every word NVN2 defines in that bank (the mesh
-    /// stage's storage table ends at 0x870, the mesh-task dimensions at 0x8ec). A program
-    /// translated with HostTranslateInfo::nvn_raw_global_table_ssbo reads the table from its last
-    /// storage buffer instead: u32 words, the entry count at word 0 and the entries from
-    /// RAW_GLOBAL_TABLE_SSBO_ENTRIES_WORD. Needs int64 and the buffer device address feature.
     bool support_raw_global_memory{};
     static constexpr u32 RAW_GLOBAL_TABLE_OFFSET{0xF00};
     static constexpr u32 RAW_GLOBAL_TABLE_ADDRESS_OFFSET{0xF08};
     static constexpr u32 RAW_GLOBAL_TABLE_ENTRY_SIZE{24};
     static constexpr u32 RAW_GLOBAL_TABLE_SSBO_ENTRIES_WORD{4};
-    /// HostTranslateInfo::raw_global_store_alias (driver bank table only): ranges raw stores
-    /// also write through to. Same entry layout and order as the raw table; c0 holds its entry
-    /// count (u32), device address (u64) and guest bounds [low, high) of its entries (u64 each;
-    /// count 0 leaves them 0, so no address is inside). After the raw coverage ring's address
-    /// (RawCoverage::BANK_RING_OFFSET, 0xF10).
     static constexpr u32 RAW_GLOBAL_ALIAS_COUNT_OFFSET{0xF18};
     static constexpr u32 RAW_GLOBAL_ALIAS_ADDRESS_OFFSET{0xF20};
     static constexpr u32 RAW_GLOBAL_ALIAS_LOW_OFFSET{0xF28};
@@ -155,4 +119,4 @@ struct Profile {
     }
 };
 
-} // namespace Shader
+}

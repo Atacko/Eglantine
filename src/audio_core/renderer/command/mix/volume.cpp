@@ -10,15 +10,6 @@
 #include "common/logging.h"
 
 namespace AudioCore::Renderer {
-/**
- * Apply volume to the input mix buffer, saving to the output buffer.
- *
- * @tparam Q           - Number of bits for fixed point operations.
- * @param output       - Output mix buffer.
- * @param input        - Input mix buffer.
- * @param volume       - Volume applied to the input.
- * @param sample_count - Number of samples to process.
- */
 template <size_t Q>
 static void ApplyUniformGain(std::span<s32> output, std::span<const s32> input, const f32 volume,
                              const u32 sample_count) {
@@ -42,8 +33,6 @@ void VolumeCommand::Dump([[maybe_unused]] const AudioRenderer::CommandListProces
 }
 
 void VolumeCommand::Process(const AudioRenderer::CommandListProcessor& processor) {
-    // If input and output buffers are the same, and the volume is 1.0f, this won't do
-    // anything, so just skip.
     if (input_index == output_index && volume == 1.0f) {
         return;
     }
@@ -72,4 +61,4 @@ bool VolumeCommand::Verify(const AudioRenderer::CommandListProcessor& processor)
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

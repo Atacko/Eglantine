@@ -355,4 +355,4 @@ void EmitIR<IR::Opcode::FPVectorToUnsignedFixed64>(biscuit::Assembler&, EmitCont
     ASSERT(false && "Unimplemented instruction");
 }
 
-}  // namespace Dynarmic::Backend::RV64
+}

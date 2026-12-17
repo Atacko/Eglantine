@@ -54,4 +54,4 @@ void ExclusiveMonitor::ClearProcessor(size_t processor_id) {
     Unlock();
 }
 
-}  // namespace Dynarmic
+}

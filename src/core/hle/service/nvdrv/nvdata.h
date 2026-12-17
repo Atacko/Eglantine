@@ -82,8 +82,6 @@ enum class NvResult : u32 {
     ModuleNotPresent = 0xA000E,
 };
 
-// obtained from
-// https://github.com/skyline-emu/skyline/blob/nvdec-dev/app/src/main/cpp/skyline/services/nvdrv/devices/nvhost/ctrl.h#L47
 enum class EventState {
     Available = 0,
     Waiting = 1,
@@ -102,4 +100,4 @@ union Ioctl {
     BitField<31, 1, u32> is_out;
 };
 
-} // namespace Service::Nvidia
+}

@@ -59,7 +59,7 @@ std::optional<Font> ParseFont(View data) {
         return std::nullopt;
     }
     const std::uint32_t version = Be32(data, 0);
-    if (version != 0x00010000 && version != 0x74727565) { // 1.0 or 'true'
+    if (version != 0x00010000 && version != 0x74727565) {
         return std::nullopt;
     }
     const std::size_t count = Be16(data, 4);
@@ -80,7 +80,6 @@ std::optional<Font> ParseFont(View data) {
     return font;
 }
 
-/// The Unicode BMP character map of a font (format 4 subtable, platform 3 or 0).
 std::optional<std::map<std::uint32_t, std::uint16_t>> ReadCmap(View cmap) {
     if (cmap.size() < 4) {
         return std::nullopt;
@@ -138,8 +137,6 @@ std::optional<std::map<std::uint32_t, std::uint16_t>> ReadCmap(View cmap) {
     return std::nullopt;
 }
 
-/// A format 4 character map with one entry per character, written as a Unicode (0, 3) and a
-/// Windows (3, 1) subtable that share the same data.
 std::optional<Bytes> WriteCmap(const std::map<std::uint32_t, std::uint16_t>& map) {
     struct Segment {
         std::uint32_t start;
@@ -188,13 +185,12 @@ std::optional<Bytes> WriteCmap(const std::map<std::uint32_t, std::uint16_t>& map
         Put16(sub, segment.start);
     }
     for (const auto& segment : segments) {
-        Put16(sub, segment.start == 0xffff ? 1 : 0); // idDelta
+        Put16(sub, segment.start == 0xffff ? 1 : 0);
     }
     for (std::size_t i = 0; i < count; ++i) {
         if (segments[i].start == 0xffff) {
             Put16(sub, 0);
         } else {
-            // Offset from this idRangeOffset entry to the glyph array entry of the first character.
             Put16(sub, static_cast<std::uint32_t>((count - i) * 2 + segments[i].first_index * 2));
         }
     }
@@ -232,7 +228,6 @@ struct GlyphData {
     std::int16_t lsb;
 };
 
-/// The outline of glyph `id` and its horizontal metrics, or nullopt if missing or unreadable.
 std::optional<GlyphData> ReadGlyph(const Font& font, std::uint16_t id) {
     const View head = font.Table("head");
     const View loca = font.Table("loca");
@@ -275,7 +270,6 @@ std::optional<GlyphData> ReadGlyph(const Font& font, std::uint16_t id) {
     return glyph;
 }
 
-/// Points, contours and instruction size of a simple glyph, or nullopt for a composite one.
 struct GlyphLimits {
     std::uint16_t points;
     std::uint16_t contours;
@@ -293,7 +287,7 @@ std::optional<GlyphLimits> SimpleGlyphLimits(View outline) {
     return GlyphLimits{points, static_cast<std::uint16_t>(contours), instructions};
 }
 
-} // Anonymous namespace
+}
 
 Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t> codepoints) {
     const auto base = ParseFont(base_data);
@@ -360,14 +354,11 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
     }
     const View old_glyf = base->Table("glyf");
 
-    // glyf and loca: the old outlines untouched, the new ones appended on 4-byte boundaries.
     Bytes glyf(old_glyf.begin(), old_glyf.end());
     std::vector<std::uint32_t> offsets(old_glyphs + 1);
     for (std::size_t i = 0; i <= old_glyphs; ++i) {
         offsets[i] = long_loca ? Be32(old_loca, i * 4) : Be16(old_loca, i * 2) * 2u;
     }
-    // Glyphs start on even offsets. The table is not padded further, so that the last original glyph
-    // (an empty one in some fonts) keeps its length.
     glyf.resize((glyf.size() + 1) & ~std::size_t{1});
     offsets[old_glyphs] = static_cast<std::uint32_t>(glyf.size());
     for (const auto& item : added) {
@@ -380,7 +371,6 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
         Put32(loca, offset);
     }
 
-    // Metrics: every glyph gets a full (advance, side bearing) pair so the new advances fit.
     const auto widen = [&](View metrics, View header, std::uint16_t fallback_advance,
                            const auto& new_values) -> std::optional<Bytes> {
         const std::size_t long_count = Be16(header, 34);
@@ -424,7 +414,6 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
         if (vhea.size() < 36 || base->Table("vmtx").empty()) {
             return {};
         }
-        // The donor has no vertical metrics: a full em advance, top side bearing 0.
         std::vector<std::pair<std::uint16_t, std::int16_t>> vertical(
             added.size(), {Be16(head, 18), std::int16_t{0}});
         vmtx = widen(base->Table("vmtx"), vhea, Be16(head, 18), vertical);
@@ -433,7 +422,6 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
         }
     }
 
-    // The new glyphs follow the old ones in the order added.
     std::size_t next_glyph = old_glyphs;
     for (const auto& item : added) {
         (*base_map)[item.codepoint] = static_cast<std::uint16_t>(next_glyph++);
@@ -443,7 +431,6 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
         return {};
     }
 
-    // Tables that change; every other table is copied as it is.
     std::map<std::string, Bytes> changed;
     changed["glyf"] = std::move(glyf);
     changed["loca"] = std::move(loca);
@@ -451,7 +438,7 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
     changed["cmap"] = *cmap;
 
     Bytes new_head(head.begin(), head.end());
-    Set32(new_head, 8, 0); // checkSumAdjustment, set below
+    Set32(new_head, 8, 0);
     Set16(new_head, 50, 1);
     changed["head"] = std::move(new_head);
 
@@ -488,13 +475,11 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
 
     const View post = base->Table("post");
     if (post.size() >= 32) {
-        // Glyph names are not needed to draw text: use version 3.0, which has none.
         Bytes new_post(post.begin(), post.begin() + 32);
         Set32(new_post, 0, 0x00030000);
         changed["post"] = std::move(new_post);
     }
 
-    // Assemble the font with the tables in tag order.
     std::map<std::string, View> all = base->tables;
     for (const auto& [tag, data] : changed) {
         all[tag] = data;
@@ -530,10 +515,9 @@ Bytes MergeGlyphs(View base_data, View donor_data, std::span<const std::uint32_t
         out.insert(out.end(), data.begin(), data.end());
         out.resize((out.size() + 3) & ~std::size_t{3});
     }
-    // head.checkSumAdjustment makes the whole file sum to 0xb1b0afba.
     Set32(out, head_offset + 8, 0);
     Set32(out, head_offset + 8, 0xb1b0afba - Checksum(out));
     return out;
 }
 
-} // namespace Service::NS
+}

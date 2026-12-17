@@ -26,7 +26,6 @@ namespace Service::HID {
 class NpadAbstractedPadHolder;
 class NpadAbstractPropertiesHandler;
 
-/// Handles Npad request from HID interfaces
 class NpadAbstractNfcHandler final {
 public:
     explicit NpadAbstractNfcHandler(Kernel::KernelCore& kernel_);
@@ -60,4 +59,4 @@ private:
     NpadNfcState sensor_state{NpadNfcState::Unavailable};
     Kernel::KernelCore& kernel;
 };
-} // namespace Service::HID
+}

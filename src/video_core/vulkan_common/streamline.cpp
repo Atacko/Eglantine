@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// NVIDIA DLSS through NVIDIA Streamline, with Streamline's manual hooking.
 
 #include <algorithm>
 #include <array>
@@ -33,12 +32,9 @@
 namespace Vulkan::Streamline {
 namespace {
 
-// A custom engine names itself with its own project id; an application id from NVIDIA is only
-// needed without an engine type. Keep it fixed: the driver may key behaviour off it.
 constexpr const char* PROJECT_ID = "8d3e2f9a-6b41-4c7e-9a52-1f0c3b7d5e64";
 constexpr const wchar_t* INTERPOSER = L"sl.interposer.dll";
 constexpr const wchar_t* MODEL = L"nvngx_dlss.dll";
-// The first DLSS with preset K.
 constexpr u32 MIN_DLSS_MAJOR = 310;
 
 using Version = std::array<u32, 4>;
@@ -84,8 +80,6 @@ void LogFromStreamline(sl::LogType type, const char* message) {
     }
 }
 
-/// Where the user may put sl.interposer.dll: EDEN_STREAMLINE_DIR, the user folder's "streamline"
-/// folder, then a "streamline" folder next to the executable.
 std::vector<std::filesystem::path> SearchDirs() {
     std::vector<std::filesystem::path> dirs;
     if (const char* const dir = std::getenv("EDEN_STREAMLINE_DIR"); dir && *dir) {
@@ -132,7 +126,6 @@ std::string VersionText(const std::filesystem::path& path) {
                      : fmt::format("{}.{}.{}.{}", v[0], v[1], v[2], v[3]);
 }
 
-/// The NVIDIA app keeps every DLSS it downloads under ProgramData; pick the newest.
 std::filesystem::path FindAppModel() {
     const wchar_t* const program_data = _wgetenv(L"ProgramData");
     if (!program_data) {
@@ -160,7 +153,6 @@ std::filesystem::path FindAppModel() {
     return best_path;
 }
 
-/// Copies the NVIDIA app's DLSS into our folder as nvngx_dlss.dll, the name Streamline loads.
 std::filesystem::path UseAppModel(const DlssFiles& files) {
     const std::filesystem::path dir = UserFolder() / L"nvidia-app";
     const std::filesystem::path target = dir / MODEL;
@@ -227,7 +219,7 @@ std::vector<std::string> Names(uint32_t count, const char** names) {
     return result;
 }
 
-} // Anonymous namespace
+}
 
 std::filesystem::path UserFolder() {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::StreamlineDir);
@@ -322,8 +314,6 @@ bool Start() {
         }
     }
 
-    // Streamline's plugins come from the loader's folder or the NVIDIA app's downloads (OTA); the
-    // DLSS model from the loader's folder, else the NVIDIA app's copy.
     const wchar_t* plugin_paths[] = {state.plugin_dir.c_str(), state.model_dir.c_str()};
     const sl::Feature features[] = {sl::kFeatureDLSS};
     sl::Preferences preferences{};
@@ -367,7 +357,6 @@ bool Start() {
         Names(requirements.vkNumInstanceExtensions, requirements.vkInstanceExtensions);
     state.device_extensions =
         Names(requirements.vkNumDeviceExtensions, requirements.vkDeviceExtensions);
-    // The KHR and EXT buffer device address extensions can't both be enabled.
     const auto& device_extensions = state.device_extensions;
     if (std::ranges::find(device_extensions, VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) !=
         device_extensions.end()) {
@@ -427,7 +416,6 @@ bool AttachDevice(VkInstance instance, VkPhysicalDevice physical, VkDevice devic
         Stop();
         return false;
     }
-    // Manual hooking: Streamline does its per-frame work in these.
     const auto hook = [&](auto& function, const char* name) {
         if (const FARPROC proxy = GetProcAddress(state.module, name)) {
             function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(proxy);
@@ -466,4 +454,4 @@ const Api& GetApi() {
     return GetState().api;
 }
 
-} // namespace Vulkan::Streamline
+}

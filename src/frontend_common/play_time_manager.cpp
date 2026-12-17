@@ -94,7 +94,7 @@ std::optional<std::filesystem::path> GetCurrentUserPlayTimePath() {
     return file.WriteSpan<PlayTimeElement>(elements) == elements.size();
 }
 
-} // namespace
+}
 
 PlayTimeManager::PlayTimeManager() : running_program_id() {
     if (!ReadPlayTimeFile(database)) {
@@ -183,4 +183,4 @@ std::string PlayTimeManager::GetPlayTimeSeconds(u64 time_seconds) {
     return fmt::format("{}", time_seconds % 60);
 }
 
-} // namespace PlayTime
+}

@@ -32,7 +32,6 @@ FPT FPRecipStepFused(FPT op1, FPT op2, FPCR fpcr, FPSR& fpsr) {
     const bool zero2 = type2 == FPType::Zero;
 
     if ((inf1 && zero2) || (zero1 && inf2)) {
-        // return +2.0
         return FPValue<FPT, false, 0, 2>();
     }
 
@@ -40,7 +39,6 @@ FPT FPRecipStepFused(FPT op1, FPT op2, FPCR fpcr, FPSR& fpsr) {
         return FPInfo<FPT>::Infinity(sign1 != sign2);
     }
 
-    // result_value = 2.0 + (value1 * value2)
     const FPUnpacked result_value = FusedMulAdd(ToNormalized(false, 0, 2), value1, value2);
 
     if (result_value.mantissa == 0) {
@@ -53,4 +51,4 @@ template u16 FPRecipStepFused<u16>(u16 op1, u16 op2, FPCR fpcr, FPSR& fpsr);
 template u32 FPRecipStepFused<u32>(u32 op1, u32 op2, FPCR fpcr, FPSR& fpsr);
 template u64 FPRecipStepFused<u64>(u64 op1, u64 op2, FPCR fpcr, FPSR& fpsr);
 
-}  // namespace Dynarmic::FP
+}

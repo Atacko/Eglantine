@@ -21,7 +21,6 @@
 
 namespace Common {
 
-// Detects the RAM and Swapfile sizes
 static MemoryInfo Detect() {
     MemoryInfo mem_info{};
 
@@ -36,9 +35,6 @@ static MemoryInfo Detect() {
     struct xsw_usage vmusage;
     std::size_t sizeof_ramsize = sizeof(ramsize);
     std::size_t sizeof_vmusage = sizeof(vmusage);
-    // hw and vm are defined in sysctl.h
-    // https://github.com/apple/darwin-xnu/blob/master/bsd/sys/sysctl.h#L471
-    // sysctlbyname(const char *, void *, size_t *, void *, size_t);
     sysctlbyname("hw.memsize", &ramsize, &sizeof_ramsize, nullptr, 0);
     sysctlbyname("vm.swapusage", &vmusage, &sizeof_vmusage, nullptr, 0);
     mem_info.TotalPhysicalMemory = ramsize;
@@ -46,7 +42,6 @@ static MemoryInfo Detect() {
 #elif defined(__FreeBSD__)
     u_long physmem, swap_total;
     std::size_t sizeof_u_long = sizeof(u_long);
-    // sysctlbyname(const char *, void *, size_t *, const void *, size_t);
     sysctlbyname("hw.physmem", &physmem, &sizeof_u_long, nullptr, 0);
     sysctlbyname("vm.swap_total", &swap_total, &sizeof_u_long, nullptr, 0);
     mem_info.TotalPhysicalMemory = physmem;
@@ -69,4 +64,4 @@ const MemoryInfo& GetMemInfo() {
     return mem_info;
 }
 
-} // namespace Common
+}

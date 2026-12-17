@@ -61,7 +61,7 @@ QString SlotLabel(const VideoCore::FxEffectDesc& effect, const std::string& tech
     return name + QStringLiteral(" · ") + QString::fromStdString(technique);
 }
 
-} // Anonymous namespace
+}
 
 ConfigurePostProcessing::ConfigurePostProcessing(QWidget* parent) : QDialog(parent) {
     setWindowTitle(tr("Post-Processing Effects"));

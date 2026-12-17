@@ -83,4 +83,4 @@ std::unique_ptr<Common::Input::InputDevice> TouchFromButton::Create(
     return std::make_unique<TouchFromButtonDevice>(std::move(button), x, y);
 }
 
-} // namespace InputCommon
+}

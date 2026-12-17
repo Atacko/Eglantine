@@ -51,9 +51,7 @@ class GradientBorderCardView @JvmOverloads constructor(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
 
-        // Update border style based on theme
         if (isEdenTheme) {
-            // Gradient for Eden theme
             borderPaint.shader = LinearGradient(
                 0f,
                 0f,
@@ -64,7 +62,6 @@ class GradientBorderCardView @JvmOverloads constructor(
                 Shader.TileMode.CLAMP
             )
         } else {
-            // Solid color for other themes
             borderPaint.shader = null
             val typedValue = android.util.TypedValue()
             context.theme.resolveAttribute(
@@ -75,7 +72,6 @@ class GradientBorderCardView @JvmOverloads constructor(
             borderPaint.color = typedValue.data
         }
 
-        // Update border rect with padding for stroke
         val halfStroke = borderPaint.strokeWidth / 2
         borderRect.set(
             halfStroke,
@@ -84,7 +80,6 @@ class GradientBorderCardView @JvmOverloads constructor(
             h - halfStroke
         )
 
-        // Update path with rounded corners
         borderPath.reset()
         borderPath.addRoundRect(
             borderRect,

@@ -37,8 +37,6 @@
 #include "dynarmic/ir/microinstruction.h"
 #include "dynarmic/ir/opcodes.h"
 
-// TODO: Have ARM flags in host flags and not have them use up GPR registers unless necessary.
-// TODO: Actually implement that proper instruction selector you've always wanted to sweetheart.
 
 namespace Dynarmic::Backend::X64 {
 
@@ -117,7 +115,6 @@ int A32EmitX64::Emit(IR::Block& block, CodePtr& output) try {
 
     A32EmitContext ctx{conf, reg_alloc, block, shared_labels};
 
-    // Start emitting.
     code.align();
     const u8* const entrypoint = code.getCurr();
     code.mov(code.qword[rsp + ABI_SHADOW_SPACE + offsetof(StackLayout, abi_base_pointer)], rbp);
@@ -147,7 +144,6 @@ int A32EmitX64::Emit(IR::Block& block, CodePtr& output) try {
 
     for (auto& inst : block.instructions) {
         auto const opcode = inst.GetOpcode();
-        // Call the relevant Emit* member function.
         switch (opcode) {
 #define OPCODE(name, type, ...) case IR::Opcode::name: goto opcode_branch;
 #define A32OPC(name, type, ...) case IR::Opcode::A32##name: goto a32_branch;
@@ -163,7 +159,6 @@ opcode_branch:
         (this->*opcode_handlers[size_t(opcode)])(ctx, &inst);
         goto finish_this_inst;
 a32_branch:
-        // Update with FIRST A32 instruction
         (this->*a32_handlers[size_t(opcode) - size_t(IR::Opcode::A32SetCheckBit)])(ctx, &inst);
 finish_this_inst:
         ctx.reg_alloc.EndOfAllocScope();
@@ -237,9 +232,7 @@ void A32EmitX64::ClearFastDispatchTable() {
 }
 
 void A32EmitX64::GenTerminalHandlers() {
-    // PC ends up in edi, location_descriptor ends up in rbx
     const auto calculate_location_descriptor = [this] {
-        // This calculation has to match up with IREmitter::PushRSB
         code.mov(ebx, dword[code.ABI_JIT_PTR + offsetof(A32JitState, upper_location_descriptor)]);
         code.shl(rbx, 32);
         code.mov(ecx, MJitStateReg(A32::Reg::PC));
@@ -272,7 +265,6 @@ void A32EmitX64::GenTerminalHandlers() {
         calculate_location_descriptor();
         code.L(rsb_cache_miss);
         code.mov(r8, reinterpret_cast<u64>(fast_dispatch_table.data()));
-        //code.mov(r12d, MJitStateReg(A32::Reg::PC));
         code.mov(r12, rbx);
         if (code.HasHostFeature(HostFeature::SSE42)) {
             code.crc32(r12, r8);
@@ -409,9 +401,6 @@ void A32EmitX64::EmitA32GetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg32 tmp2 = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
     if (code.HasHostFeature(HostFeature::FastBMI2)) {
-        // Here we observe that cpsr_et and cpsr_ge are right next to each other in memory,
-        // so we load them both at the same time with one 64-bit read. This allows us to
-        // extract all of their bits together at once with one pext.
         static_assert(offsetof(A32JitState, upper_location_descriptor) + 4 == offsetof(A32JitState, cpsr_ge));
         code.mov(result.cvt64(), qword[code.ABI_JIT_PTR + offsetof(A32JitState, upper_location_descriptor)]);
         code.mov(tmp.cvt64(), 0x80808080'00000003ull);
@@ -463,11 +452,9 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
         code.and_(cpsr, 0xFFFFFDFF);
     }
 
-    // cpsr_q
     code.bt(cpsr, 27);
     code.setc(code.byte[code.ABI_JIT_PTR + offsetof(A32JitState, cpsr_q)]);
 
-    // cpsr_nzcv
     code.mov(tmp, cpsr);
     code.shr(tmp, 28);
     if (code.HasHostFeature(HostFeature::FastBMI2)) {
@@ -479,15 +466,12 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
     }
     code.mov(dword[code.ABI_JIT_PTR + offsetof(A32JitState, cpsr_nzcv)], tmp);
 
-    // cpsr_jaifm
     code.mov(tmp, cpsr);
     code.and_(tmp, 0x010001DF);
     code.mov(dword[code.ABI_JIT_PTR + offsetof(A32JitState, cpsr_jaifm)], tmp);
 
     if (code.HasHostFeature(HostFeature::FastBMI2)) {
-        // cpsr_et and cpsr_ge
         static_assert(offsetof(A32JitState, upper_location_descriptor) + 4 == offsetof(A32JitState, cpsr_ge));
-        // This mask is 0x7FFF0000, because we do not want the MSB to be sign extended to the upper dword.
         static_assert((A32::LocationDescriptor::FPSCR_MODE_MASK & ~0x7FFF0000) == 0);
 
         code.and_(qword[code.ABI_JIT_PTR + offsetof(A32JitState, upper_location_descriptor)], u32(0x7FFF0000));
@@ -495,7 +479,6 @@ void A32EmitX64::EmitA32SetCpsr(A32EmitContext& ctx, IR::Inst* inst) {
         code.pext(cpsr, cpsr, tmp);
         code.mov(tmp.cvt64(), 0x01010101'00000003ull);
         code.pdep(cpsr.cvt64(), cpsr.cvt64(), tmp.cvt64());
-        // We perform SWAR partitioned subtraction here, to negate the GE bytes.
         code.mov(tmp.cvt64(), 0x80808080'00000003ull);
         code.mov(tmp2.cvt64(), tmp.cvt64());
         code.sub(tmp.cvt64(), cpsr.cvt64());
@@ -721,15 +704,6 @@ void A32EmitX64::EmitA32BXWritePC(A32EmitContext& ctx, IR::Inst* inst) {
 
     const u64 upper_without_t = (ctx.EndLocation().SetSingleStepping(false).UniqueHash() >> 32) & 0xFFFFFFFE;
 
-    // Pseudocode:
-    // if (new_pc & 1) {
-    //    new_pc &= 0xFFFFFFFE;
-    //    cpsr.T = true;
-    // } else {
-    //    new_pc &= 0xFFFFFFFC;
-    //    cpsr.T = false;
-    // }
-    // We rely on the fact we disallow EFlag from changing within a block.
 
     if (arg.IsImmediate()) {
         const u32 new_pc = arg.GetImmediateU32();
@@ -746,7 +720,7 @@ void A32EmitX64::EmitA32BXWritePC(A32EmitContext& ctx, IR::Inst* inst) {
         code.mov(mask, new_pc);
         code.and_(mask, 1);
         code.lea(new_upper, ptr[mask.cvt64() + upper_without_t]);
-        code.lea(mask, ptr[mask.cvt64() + mask.cvt64() * 1 - 4]);  // mask = pc & 1 ? 0xFFFFFFFE : 0xFFFFFFFC
+        code.lea(mask, ptr[mask.cvt64() + mask.cvt64() * 1 - 4]);
         code.and_(new_pc, mask);
         code.mov(MJitStateReg(A32::Reg::PC), new_pc);
         code.mov(dword[code.ABI_JIT_PTR + offsetof(A32JitState, upper_location_descriptor)], new_upper);
@@ -1335,4 +1309,4 @@ void A32EmitX64::Unpatch(const IR::LocationDescriptor& location) {
     }
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

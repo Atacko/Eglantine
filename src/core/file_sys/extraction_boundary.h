@@ -25,4 +25,4 @@ struct PackProgress;
 [[nodiscard]] bool NotifyExtractionProgress(const std::function<void(const Nup::PackProgress&)>& callback,
                                             const Nup::PackProgress& progress, std::string& error);
 
-} // namespace FileSys
+}

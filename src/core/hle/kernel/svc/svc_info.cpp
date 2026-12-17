@@ -20,7 +20,6 @@
 
 namespace Kernel::Svc {
 
-/// Gets system/memory information for the current process
 Result GetInfo(Core::System& system, u64* result, InfoType info_id_type, Handle handle, u64 info_sub_id) {
     LOG_TRACE(Kernel_SVC, "called info_id={:#x}, info_sub_id={:#x}, handle={:#08x}", info_id_type, info_sub_id, handle);
     u32 info_id = u32(info_id_type);
@@ -78,10 +77,6 @@ Result GetInfo(Core::System& system, u64* result, InfoType info_id_type, Handle 
             R_SUCCEED();
         case InfoType::Nx2RegionAddress:
         case InfoType::Nx2RegionSize: {
-            // Looks like the region Switch 2 VAMM reserves address space in (titles ask for
-            // 7.5 to 60 GiB). VAMM backs it with MapPhysicalMemory, which only works in the
-            // alias region here, so hand out everything above the lower half of the base alias
-            // region, including the extra alias space Switch 2 processes get.
             auto& page_table = process->GetPageTable();
             const u64 base_size =
                 page_table.GetAliasRegionSize() - page_table.GetAliasRegionExtraSize();
@@ -94,7 +89,6 @@ Result GetInfo(Core::System& system, u64* result, InfoType info_id_type, Handle 
             R_SUCCEED();
         }
         case InfoType::Nx2RemoteMemorySize:
-            // Unknown real value; nothing backs it yet.
             *result = 0;
             LOG_WARNING(Kernel_SVC, "(STUBBED) Switch 2 InfoType 31 (remote memory size), returning 0");
             R_SUCCEED();
@@ -103,8 +97,6 @@ Result GetInfo(Core::System& system, u64* result, InfoType info_id_type, Handle 
             LOG_WARNING(Kernel_SVC, "(STUBBED) Switch 2 InfoType 32 (remote memory used), returning 0");
             R_SUCCEED();
         case InfoType::Nx2VammSize:
-            // A page granule: the SDK checks module addresses/sizes against (value - 1) and
-            // VAMM maps one granule up front. 4 KiB matches what Switch 1 kernels use.
             *result = Core::Memory::YUZU_PAGESIZE;
             LOG_WARNING(Kernel_SVC, "(STUBBED) Switch 2 InfoType 33, returning {:#x}", *result);
             R_SUCCEED();
@@ -160,7 +152,6 @@ Result GetInfo(Core::System& system, u64* result, InfoType info_id_type, Handle 
         case InfoType::AliasRegionExtraSize: {
             R_UNLESS(info_sub_id == 0, ResultInvalidCombination);
             KProcess* current_process = GetCurrentProcessPointer(system.Kernel());
-            // On Switch 2 the extra alias space is the VAMM region (ids 29/30), not the SDK's.
             *result = current_process->IsSwitch2()
                           ? 0
                           : current_process->GetPageTable().GetAliasRegionExtraSize();
@@ -187,7 +178,6 @@ Result GetInfo(Core::System& system, u64* result, InfoType info_id_type, Handle 
         } else {
             *result = Svc::InvalidHandle;
         }
-        // Yes, the kernel considers this a successful operation either way.
         R_SUCCEED();
     }
     case InfoType::RandomEntropy:
@@ -200,10 +190,10 @@ Result GetInfo(Core::System& system, u64* result, InfoType info_id_type, Handle 
         R_UNLESS(handle == InvalidHandle, ResultInvalidHandle);
         switch (InitialProcessIdRangeInfo(info_sub_id)) {
         case InitialProcessIdRangeInfo::Minimum:
-            *result = 0; //todo
+            *result = 0;
             R_SUCCEED();
         case InitialProcessIdRangeInfo::Maximum:
-            *result = 64; //todo
+            *result = 64;
             R_SUCCEED();
         default:
             R_THROW(ResultInvalidCombination);
@@ -242,16 +232,13 @@ Result GetInfo(Core::System& system, u64* result, InfoType info_id_type, Handle 
         R_SUCCEED();
     }
     case InfoType::IdleTickCount: {
-        // Verify the requested core is valid.
         const bool core_valid =
             (info_sub_id == 0xFFFFFFFFFFFFFFFF)
             || (info_sub_id == u64(system.Kernel().CurrentPhysicalCoreIndex()));
         R_UNLESS(core_valid, ResultInvalidCombination);
 
-        // Verify the input handle is invalid.
         R_UNLESS(handle == InvalidHandle, ResultInvalidHandle);
 
-        // Get the idle tick count.
         *result = system.Kernel().CurrentScheduler()->GetIdleThread()->GetCpuTime();
         R_SUCCEED();
     }
@@ -284,21 +271,16 @@ Result GetInfo(Core::System& system, u64* result, InfoType info_id_type, Handle 
         }
     }
     case InfoType::MesosphereCurrentProcess: {
-        // Verify the input handle is invalid.
         R_UNLESS(handle == InvalidHandle, ResultInvalidHandle);
 
-        // Verify the sub-type is valid.
         R_UNLESS(info_sub_id == 0, ResultInvalidCombination);
 
-        // Get the handle table.
         KProcess* current_process = GetCurrentProcessPointer(system.Kernel());
         KHandleTable& handle_table = current_process->GetHandleTable();
 
-        // Get a new handle for the current process.
         Handle tmp{};
         R_TRY(handle_table.Add(system.Kernel(), std::addressof(tmp), current_process));
 
-        // Set the output.
         *result = tmp;
         R_SUCCEED();
     }
@@ -356,7 +338,6 @@ Result GetSystemInfo(Core::System& system, uint64_t* out, SystemInfoType info_ty
 Result GetInfo64(Core::System& system, uint64_t* out, InfoType info_type, Handle handle,
                  uint64_t info_subtype) {
     const Result result = GetInfo(system, out, info_type, handle, info_subtype);
-    // EDEN_NX2_MEM_TRACE: log the memory layout and size queries of a title (diagnostics).
     static const bool trace = std::getenv("EDEN_NX2_MEM_TRACE") != nullptr;
     const u32 type = static_cast<u32>(info_type);
     if (static u32 logs{}; trace && logs < 200 && (type <= 7 || (type >= 12 && type <= 33))) {
@@ -382,4 +363,4 @@ Result GetSystemInfo64From32(Core::System& system, uint64_t* out, SystemInfoType
     R_RETURN(GetSystemInfo(system, out, info_type, handle, info_subtype));
 }
 
-} // namespace Kernel::Svc
+}

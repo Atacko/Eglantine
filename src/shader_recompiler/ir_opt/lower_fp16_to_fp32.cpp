@@ -126,7 +126,7 @@ IR::Opcode Replace(IR::Opcode op) {
         return op;
     }
 }
-} // Anonymous namespace
+}
 
 void LowerFp16ToFp32(IR::Program& program) {
     for (IR::Block* const block : program.blocks) {
@@ -136,4 +136,4 @@ void LowerFp16ToFp32(IR::Program& program) {
     }
 }
 
-} // namespace Shader::Optimization
+}

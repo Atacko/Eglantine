@@ -67,7 +67,7 @@ void Shuffle(TranslatorVisitor& v, u64 insn, const IR::U32& index, const IR::U32
     v.ir.SetPred(shfl.pred, v.ir.GetInBoundsFromOp(result));
     v.X(shfl.dest_reg, result);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::SHFL(u64 insn) {
     union {
@@ -87,4 +87,4 @@ void TranslatorVisitor::SHFL(u64 insn) {
             mask_is_imm, static_cast<u32>(flags.src_b_imm));
 }
 
-} // namespace Shader::Maxwell
+}

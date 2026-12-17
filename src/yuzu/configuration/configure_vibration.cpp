@@ -53,13 +53,9 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
         ui->checkBoxAccurateVibration->setDisabled(true);
     }
 
-    // One exclusive choice between the two rumble worlds: the accurate-vibration filter
-    // only ever shaped the regular path, so it lives visibly inside the regular side,
-    // greyed out while HD owns the rumble; the HD options grey out the other way.
     auto* regular_radio = new QRadioButton(tr("Regular rumble"));
     auto* hd_radio = new QRadioButton(tr("HD rumble"));
     const bool renhdrum_built = InputCommon::IsRenHDrumBuilt();
-    // The per-player strengths shape both worlds, so they stay above the choice
     ui->verticalLayout->addWidget(ui->vibrationStrengthGroup);
     auto* regular_sub = new QWidget;
     auto* regular_col = new QVBoxLayout(regular_sub);
@@ -83,7 +79,6 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
     connect(regular_radio, &QRadioButton::toggled, regular_sub, apply_choice);
     connect(hd_radio, &QRadioButton::toggled, hd_sub, apply_choice);
     if (renhdrum_built) {
-        // Preview the selected mode so the controller and the HD test use it immediately.
         connect(hd_radio, &QRadioButton::toggled, this, [this](bool on) {
             Settings::values.hd_rumble_enabled.SetValue(on);
             if (on) {
@@ -113,8 +108,6 @@ ConfigureVibration::ConfigureVibration(QWidget* parent, Core::HID::HIDCore& hid_
     });
     hd_col->addWidget(hd_rumble_button);
 
-    // The 15 ms packet filter above is bypassed while HD Rumble is on (renhdrum_pad paces the
-    // packets itself), so say so where the checkbox is, not only in the HD Rumble dialog.
     if (renhdrum_built) {
         ui->checkBoxAccurateVibration->setToolTip(
             tr("Not used while HD Rumble is on: the HD Rumble engine paces packets itself.\n"
@@ -195,7 +188,6 @@ void ConfigureVibration::VibrateController(Core::HID::ControllerTriggerType type
     controller->SetVibration(Core::HID::DeviceIndex::Left, vibration);
     controller->SetVibration(Core::HID::DeviceIndex::Right, vibration);
 
-    // Restore previous values
     player.vibration_enabled = old_vibration_enabled;
     player.vibration_strength = old_vibration_strength;
 }

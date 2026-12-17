@@ -19,4 +19,4 @@ void ParseCache(std::string_view data, CacheMap& timestamps, CountMap& counts);
 [[nodiscard]] std::optional<std::string> SerializeCache(const CacheMap& timestamps,
                                                         const CountMap& counts);
 
-} // namespace Core::LaunchTimestampCache
+}

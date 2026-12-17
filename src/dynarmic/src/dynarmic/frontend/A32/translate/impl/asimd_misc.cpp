@@ -92,4 +92,4 @@ bool TranslatorVisitor::asimd_VDUP_scalar(bool D, Imm<4> imm4, size_t Vd, bool Q
     return true;
 }
 
-}  // namespace Dynarmic::A32
+}

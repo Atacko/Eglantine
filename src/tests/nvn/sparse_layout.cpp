@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
-// The tile layout of sparse NVN textures and the tile state of their backing: CPU only.
 
 #include <algorithm>
 #include <array>
@@ -34,7 +33,6 @@ constexpr s32 TARGET_2D = 1;
 constexpr s32 TARGET_2D_ARRAY = 4;
 constexpr s32 FLAG_SPARSE = 0x20;
 
-/// The storage CreateTextureNow builds for a sparse texture (without a VkImage).
 Nvn::Storage MakeSparse(s32 format, u32 width, u32 height, u32 levels, u32 layers = 1,
                         bool transcode = false, PixelFormat pixel_format = PixelFormat::R8_UNORM) {
     Nvn::Storage s;
@@ -73,12 +71,11 @@ std::vector<u32> TilesIn(const Nvn::SparseLayout& layout, u64 begin, u64 end,
     return tiles;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("nvn sparse: row batching preserves every block mapping", "[nvn][sparse]") {
     constexpr u32 GRANULE = 256;
     std::vector<VkSparseImageMemoryBind> binds;
-    // Allocation boundaries, gaps, unbinds, layers, mips, and clipped edge blocks.
     for (u32 layer = 0; layer < 68; ++layer) {
         for (u32 mip = 0; mip < 3; ++mip) {
             for (u32 y = 0; y < 2; ++y) {
@@ -96,13 +93,11 @@ TEST_CASE("nvn sparse: row batching preserves every block mapping", "[nvn][spars
             }
         }
     }
-    // Compare the effective per-block bindings, independent of the number/order of records.
     const auto expand = [&](const std::vector<VkSparseImageMemoryBind>& records) {
         using Position = std::tuple<u32, u32, u32, s32, s32, s32>;
         using Mapping = std::tuple<VkDeviceMemory, u64, u32, u32, u32>;
         std::map<Position, Mapping> blocks;
         for (const auto& bind : records) {
-            // The map below has no depth: every record covers one slice.
             REQUIRE(bind.extent.depth == 1);
             for (u32 x = 0; x < bind.extent.width; x += GRANULE) {
                 const Position pos{bind.subresource.aspectMask,
@@ -197,7 +192,6 @@ TEST_CASE("nvn sparse: a tile is 64 KiB of one block row of GOB columns", "[nvn]
         u32 tile_cols;
         u32 tile_rows;
     };
-    // Block size -> tile shape in blocks (the standard sparse block shapes of the hardware).
     const std::array<Case, 4> cases{{
         {NVN_FORMAT_R8, 1, 256, 256},
         {NVN_FORMAT_RGBA8, 4, 128, 128},
@@ -212,7 +206,6 @@ TEST_CASE("nvn sparse: a tile is 64 KiB of one block row of GOB columns", "[nvn]
         CHECK(shape->tile_rows == c.tile_rows);
         CHECK(u64{shape->tile_cols} * shape->tile_rows * c.block_bytes == Nvn::SPARSE_TILE_BYTES);
     }
-    // Not tiled: smaller than one tile, not sparse, multisampled, packaged layout.
     Nvn::Storage small = MakeSparse(NVN_FORMAT_R8, 128, 128, 1);
     CHECK_FALSE(Nvn::SparseTileShape(small.desc, 1));
     Nvn::Storage plain = MakeSparse(NVN_FORMAT_R8, 1024, 1024, 1);
@@ -225,7 +218,6 @@ TEST_CASE("nvn sparse: a tile is 64 KiB of one block row of GOB columns", "[nvn]
 
 TEST_CASE("nvn sparse: single-aspect depth is tiled, depth+stencil is not", "[nvn][sparse]") {
     constexpr s32 NVN_FORMAT_DEPTH16 = 0x32;
-    // The shadow-map arrays of Mario Kart World: 512x512 depth16 layers.
     Nvn::Storage depth = MakeSparse(NVN_FORMAT_DEPTH16, 512, 512, 4, 101);
     depth.host.depth = true;
     const auto layout = Nvn::BuildSparseLayout(depth);
@@ -245,7 +237,6 @@ TEST_CASE("nvn sparse: single-aspect depth is tiled, depth+stencil is not", "[nv
 }
 
 TEST_CASE("nvn sparse: the tiled levels come first, the mip tail follows", "[nvn][sparse]") {
-    // 1024x512 R8: level 0 is 4x2 tiles, level 1 (512x256) is 2x1, the rest is the tail.
     Nvn::Storage s = MakeSparse(NVN_FORMAT_R8, 1024, 512, 5);
     const auto layout = Nvn::BuildSparseLayout(s);
     REQUIRE(layout);
@@ -270,7 +261,6 @@ TEST_CASE("nvn sparse: the tiled levels come first, the mip tail follows", "[nvn
     CHECK((next.level == 1 && next.x == 1 && next.y == 0));
     CHECK(layout->TileOffset(9) == 9 * Nvn::SPARSE_TILE_BYTES);
 
-    // The tail's pieces are the levels the tiles do not hold, offsets counted from the tail.
     const Nvn::UploadPlan tail = Nvn::PlanSparseTail(s, *layout);
     REQUIRE(tail.unsupported == nullptr);
     REQUIRE(tail.pieces.size() == 3);
@@ -281,7 +271,6 @@ TEST_CASE("nvn sparse: the tiled levels come first, the mip tail follows", "[nvn
               Nvn::TextureLevelOffset(s.desc, 2 + i) - layout->tail_offset);
     }
 
-    // Only tiled levels: no tail.
     Nvn::Storage tiled_only = MakeSparse(NVN_FORMAT_R8, 1024, 512, 2);
     const auto no_tail = Nvn::BuildSparseLayout(tiled_only);
     REQUIRE(no_tail);
@@ -289,7 +278,6 @@ TEST_CASE("nvn sparse: the tiled levels come first, the mip tail follows", "[nvn
 }
 
 TEST_CASE("nvn sparse: bytes of the storage map to their tiles and tails", "[nvn][sparse]") {
-    // Three layers of 1024x512 R8 with a tail each.
     Nvn::Storage s = MakeSparse(NVN_FORMAT_R8, 1024, 512, 4, 3);
     const auto layout = Nvn::BuildSparseLayout(s);
     REQUIRE(layout);
@@ -298,25 +286,19 @@ TEST_CASE("nvn sparse: bytes of the storage map to their tiles and tails", "[nvn
     CHECK(layout->TileCount() == 3 * layout->tiles_per_layer);
     CHECK(layout->TileOffset(layout->tiles_per_layer) == layer);
 
-    // One byte of one tile.
     CHECK(TilesIn(*layout, 70000, 70001) == std::vector<u32>{1});
-    // A range over a tile boundary takes both tiles.
     CHECK(TilesIn(*layout, 0x10000 - 1, 0x10000 + 1) == std::vector<u32>{0, 1});
-    // The last tile of layer 0 and the first one of layer 1.
     std::vector<u32> tails;
     const std::vector<u32> across =
         TilesIn(*layout, layout->tail_offset - 1, layer + 1, &tails);
     CHECK(across == std::vector<u32>{layout->tiles_per_layer - 1, layout->tiles_per_layer});
     CHECK(tails == std::vector<u32>{0});
-    // A range inside a tail names only the tail.
     tails.clear();
     CHECK(TilesIn(*layout, 2 * layer + layout->tail_offset + 5, 2 * layer + layout->tail_offset + 9,
                   &tails)
               .empty());
     CHECK(tails == std::vector<u32>{2});
-    // Past the storage nothing is left.
     CHECK(TilesIn(*layout, 3 * layer, 4 * layer).empty());
-    // The whole storage: every tile and every tail.
     tails.clear();
     CHECK(TilesIn(*layout, 0, 3 * layer, &tails).size() == layout->TileCount());
     CHECK(tails == std::vector<u32>{0, 1, 2});
@@ -363,7 +345,6 @@ TEST_CASE("nvn sparse: edge tiles are cut to the level", "[nvn][sparse]") {
 
 TEST_CASE("nvn sparse: a tile decodes like the same texels of a whole block-linear level",
           "[nvn][sparse]") {
-    // 1024x512 R8, one level: the whole level swizzled in one go is the tiles one after another.
     Nvn::Storage s = MakeSparse(NVN_FORMAT_R8, 1024, 512, 1);
     const auto layout = Nvn::BuildSparseLayout(s);
     REQUIRE(layout);
@@ -391,7 +372,6 @@ TEST_CASE("nvn sparse: a tile decodes like the same texels of a whole block-line
 }
 
 TEST_CASE("nvn sparse: transcoded formats stage decoded texels", "[nvn][sparse]") {
-    // ASTC 8x8 on a device without ASTC: a 64 KiB tile is 512x512 texels, held as RGBA8.
     Nvn::Storage s = MakeSparse(NVN_FORMAT_ASTC_8X8, 4096, 4096, 1, 1, true,
                                 PixelFormat::ASTC_2D_8X8_UNORM);
     const auto layout = Nvn::BuildSparseLayout(s);
@@ -399,7 +379,6 @@ TEST_CASE("nvn sparse: transcoded formats stage decoded texels", "[nvn][sparse]"
     CHECK(layout->tile_width == 512);
     CHECK(layout->tile_height == 512);
     CHECK(Nvn::SparseTileStagingBytes(s, *layout) == 512 * 512 * 4);
-    // Native BC1 stays blocks.
     Nvn::Storage native = MakeSparse(NVN_FORMAT_BC1, 4096, 4096, 1, 1, false,
                                      PixelFormat::BC1_RGBA_UNORM);
     const auto native_layout = Nvn::BuildSparseLayout(native);
@@ -417,7 +396,6 @@ TEST_CASE("nvn sparse: a remap marks the tiles of its range, not the storage", "
     CHECK_FALSE(backing->HasWork());
     CHECK(backing->MappedTiles() == 0);
 
-    // The pool maps tiles 2 and 3 only: a remap of tiles 1..4 marks those two as mapped.
     const auto mapped = [](u64 offset, u64 size) {
         return offset < 4 * Nvn::SPARSE_TILE_BYTES && offset + size > 2 * Nvn::SPARSE_TILE_BYTES;
     };
@@ -426,18 +404,14 @@ TEST_CASE("nvn sparse: a remap marks the tiles of its range, not the storage", "
     CHECK(backing->MappedTiles() == 2);
     CHECK(backing->HasWork());
 
-    // Tiles that were not asked about stay as they are.
     backing->Remap(0, Nvn::SPARSE_TILE_BYTES, [](u64, u64) { return true; });
     CHECK(backing->MappedTiles() == 3);
-    // Unmapping a tile that never got memory only drops its mark.
     backing->Remap(0, Nvn::SPARSE_TILE_BYTES, [](u64, u64) { return false; });
     CHECK(backing->MappedTiles() == 2);
 
-    // The tail has its own mark, off the tile count.
     backing->Remap(layout->tail_offset, layout->layer_size, [](u64, u64) { return true; });
     CHECK(backing->MappedTiles() == 2);
 
-    // Nothing is verified before a tile has memory.
     CHECK(backing->NextVerifyTile() == ~0u);
 }
 
@@ -446,11 +420,9 @@ TEST_CASE("nvn sparse: CPU writes mark only the mapped tiles they touch", "[nvn]
     auto layout = Nvn::BuildSparseLayout(s);
     REQUIRE(layout);
     const auto backing = Nvn::SparseBacking::FromLayout(*layout);
-    // Tile 1 mapped, then its work taken away (as a Prepare would).
     backing->Remap(Nvn::SPARSE_TILE_BYTES, 2 * Nvn::SPARSE_TILE_BYTES,
                    [](u64, u64) { return true; });
     CHECK(backing->HasWork());
-    // A change over unmapped tiles marks nothing that was not marked already.
     backing->ContentChanged(5 * Nvn::SPARSE_TILE_BYTES, 6 * Nvn::SPARSE_TILE_BYTES);
     CHECK(backing->MappedTiles() == 1);
 }

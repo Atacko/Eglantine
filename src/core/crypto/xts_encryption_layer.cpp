@@ -65,4 +65,4 @@ std::size_t XTSEncryptionLayer::Read(u8* data, std::size_t length, std::size_t o
 
     return total_read;
 }
-} // namespace Core::Crypto
+}

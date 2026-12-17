@@ -12,12 +12,12 @@
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace Service::Mii {
 struct DatabaseSessionMetadata;
 class MiiManager;
-} // namespace Service::Mii
+}
 
 namespace Service::AM::Frontend {
 
@@ -51,4 +51,4 @@ private:
     Mii::DatabaseSessionMetadata metadata{};
 };
 
-} // namespace Service::AM::Frontend
+}

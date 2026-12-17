@@ -43,9 +43,9 @@ IParentalControlService::IParentalControlService(Core::System& system_, Capabili
         {1017, D<&IParentalControlService::EndFreeCommunication>, "EndFreeCommunication"},
         {1018, D<&IParentalControlService::IsFreeCommunicationAvailable>, "IsFreeCommunicationAvailable"},
         {1019, D<&IParentalControlService::ConfirmLaunchApplicationPermission>, "ConfirmLaunchApplicationPermission"},
-        {1020, nullptr, "ConfirmLaunchSharedApplicationPermission"}, //20.0.0+
-        {1021, nullptr, "TryBeginFreeCommunicationForStreamPlay"}, //21.0.0+
-        {1022, nullptr, "EndFreeCommunicationForStreamPlay"}, //21.0.0+
+        {1020, nullptr, "ConfirmLaunchSharedApplicationPermission"},
+        {1021, nullptr, "TryBeginFreeCommunicationForStreamPlay"},
+        {1022, nullptr, "EndFreeCommunicationForStreamPlay"},
         {1031, D<&IParentalControlService::IsRestrictionEnabled>, "IsRestrictionEnabled"},
         {1032, D<&IParentalControlService::GetSafetyLevel>, "GetSafetyLevel"},
         {1033, nullptr, "SetSafetyLevel"},
@@ -63,8 +63,8 @@ IParentalControlService::IParentalControlService(Core::System& system_, Capabili
         {1047, nullptr, "NotifyApplicationDownloadStarted"},
         {1048, nullptr, "NotifyNetworkProfileCreated"},
         {1049, nullptr, "ResetFreeCommunicationApplicationList"},
-        {1050, nullptr, "AddToFreeCommunicationApplicationList"}, //20.0.0+
-        {1051, nullptr, "NotifyApplicationDownloadStarted"}, //20.0.0+
+        {1050, nullptr, "AddToFreeCommunicationApplicationList"},
+        {1051, nullptr, "NotifyApplicationDownloadStarted"},
         {1061, D<&IParentalControlService::ConfirmStereoVisionRestrictionConfigurable>, "ConfirmStereoVisionRestrictionConfigurable"},
         {1062, D<&IParentalControlService::GetStereoVisionRestriction>, "GetStereoVisionRestriction"},
         {1063, D<&IParentalControlService::SetStereoVisionRestriction>, "SetStereoVisionRestriction"},
@@ -101,7 +101,7 @@ IParentalControlService::IParentalControlService(Core::System& system_, Capabili
         {1472, nullptr, "CancelNetworkRequest"},
         {1473, D<&IParentalControlService::GetUnlinkedEvent>, "GetUnlinkedEvent"},
         {1474, nullptr, "ClearUnlinkedEvent"},
-        {1475, nullptr, "GetExtendedPlayTimerEvent"}, // 18.0.0+
+        {1475, nullptr, "GetExtendedPlayTimerEvent"},
         {1601, nullptr, "DisableAllFeatures"},
         {1602, nullptr, "PostEnableAllFeatures"},
         {1603, nullptr, "IsAllFeaturesDisabled"},
@@ -117,10 +117,10 @@ IParentalControlService::IParentalControlService(Core::System& system_, Capabili
         {1951, nullptr, "SetPlayTimerSettingsForDebug"},
         {1952, nullptr, "GetPlayTimerSpentTimeForTest"},
         {1953, nullptr, "SetPlayTimerAlarmDisabledForDebug"},
-        {1954, nullptr, "IsBedtimeAlarmEnabled"}, // 18.0.0+
-        {1955, nullptr, "GetBedtimeAlarmTime"}, // 18.0.0+
-        {1956, nullptr, "GetBedtimeAlarmTimeHour"}, // 18.0.0+
-        {1957, nullptr, "GetBedtimeAlarmTimeMinute"}, // 18.0.0+
+        {1954, nullptr, "IsBedtimeAlarmEnabled"},
+        {1955, nullptr, "GetBedtimeAlarmTime"},
+        {1956, nullptr, "GetBedtimeAlarmTimeHour"},
+        {1957, nullptr, "GetBedtimeAlarmTimeMinute"},
         {2001, nullptr, "RequestPairingAsync"},
         {2002, nullptr, "FinishRequestPairing"},
         {2003, nullptr, "AuthorizePairingAsync"},
@@ -136,17 +136,17 @@ IParentalControlService::IParentalControlService(Core::System& system_, Capabili
         {2013, nullptr, "SynchronizeParentalControlSettingsAsync"},
         {2014, nullptr, "FinishSynchronizeParentalControlSettings"},
         {2015, nullptr, "FinishSynchronizeParentalControlSettingsWithLastUpdated"},
-        {2016, nullptr, "RequestUpdateExemptionListAsync"}, //5.0.0+
-        {145601, D<&IParentalControlService::GetPlayTimerSettings>, "GetPlayTimerSettings"}, // 18.0.0+
-        {2017, nullptr, "AuthorizePairingAsync"}, //19.0.0+
-        {2019, nullptr, "RequestUpdateDeviceUsersBackground"}, //19.0.0+
-        {2021, nullptr, "RequestCopyPairingAsync"}, //20.0.0+
-        {2022, nullptr, "FinishRequestCopyPairing"}, //20.0.0+
-        {2023, nullptr, "IsFromPairingActiveDevice"}, //20.0.0+
-        {2024, nullptr, "RollbackCopyPairing"}, //21.0.0+
-        {3001, nullptr, "GetErrorContextChangedEvent"}, //20.0.0+
-        {145601, D<&IParentalControlService::GetPlayTimerSettings>, "GetPlayTimerSettings"}, // 18.0.0+
-        {195101, D<&IParentalControlService::SetPlayTimerSettings>, "SetPlayTimerSettingsForDebug"}, //18.0.0+
+        {2016, nullptr, "RequestUpdateExemptionListAsync"},
+        {145601, D<&IParentalControlService::GetPlayTimerSettings>, "GetPlayTimerSettings"},
+        {2017, nullptr, "AuthorizePairingAsync"},
+        {2019, nullptr, "RequestUpdateDeviceUsersBackground"},
+        {2021, nullptr, "RequestCopyPairingAsync"},
+        {2022, nullptr, "FinishRequestCopyPairing"},
+        {2023, nullptr, "IsFromPairingActiveDevice"},
+        {2024, nullptr, "RollbackCopyPairing"},
+        {3001, nullptr, "GetErrorContextChangedEvent"},
+        {145601, D<&IParentalControlService::GetPlayTimerSettings>, "GetPlayTimerSettings"},
+        {195101, D<&IParentalControlService::SetPlayTimerSettings>, "SetPlayTimerSettingsForDebug"},
     };
     // clang-format on
     RegisterHandlers(functions);
@@ -167,9 +167,6 @@ bool IParentalControlService::CheckFreeCommunicationPermissionImpl() const {
     if (!settings.is_free_communication_default_on) {
         return true;
     }
-    // TODO(ogniK): Check for blacklisted/exempted applications. Return false can happen here
-    // but as we don't have multiproceses support yet, we can just assume our application is
-    // valid for the time being
     return true;
 }
 
@@ -205,7 +202,6 @@ Result IParentalControlService::Initialize() {
         R_THROW(PCTL::ResultNoCapability);
     }
 
-    // TODO(ogniK): Recovery flag initialization for pctl:r
 
     if (program_id != 0) {
         const FileSys::PatchManager pm{program_id, system.GetFileSystemController(),
@@ -225,7 +221,6 @@ Result IParentalControlService::Initialize() {
             };
 
             if (False(capability & (Capability::System | Capability::Recovery))) {
-                // TODO(ogniK): Signal application launch event
             }
         }
     }
@@ -495,4 +490,4 @@ Result IParentalControlService::ResetConfirmedStereoVisionPermission() {
     R_SUCCEED();
 }
 
-} // namespace Service::PCTL
+}

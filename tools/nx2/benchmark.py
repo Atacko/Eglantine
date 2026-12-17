@@ -24,7 +24,6 @@ import sys
 import tempfile
 import time
 
-# Python -I omits the script directory; these modules come from this checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from debug_mcp import BUTTONS, Emulator, EmulatorError
 from benchmark_input import CAMERA, read_input
@@ -34,7 +33,6 @@ import benchmark_mkw as mkw
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_VARIANTS = {"emulated": {"gpu": "emulated"}, "hle": {"gpu": "hle"}}
-# Order matches Settings::ResolutionSetup in src/common/settings_enums.h.
 RESOLUTIONS = {scale: index for index, scale in enumerate(
     ("0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x", "3x", "4x", "5x", "6x", "7x", "8x")
 )}
@@ -388,7 +386,6 @@ def wait_for_server(process, log_path, deadline):
 
 
 def replay(client, steps, timeout):
-    # Explicit neutral sticks ensure a connected physical input does not affect a route.
     steps = [{"left_stick": [0, 0], "right_stick": [0, 0], **step} for step in steps]
     return client.call("input_sequence", {"steps": steps, "timeout_s": timeout}, timeout + 1)
 
@@ -612,7 +609,6 @@ def measure(capture_module, client, pid, out, case, name, variant, args, deadlin
         try:
             metadata["input"] = replay(client, case["measure"], remaining(deadline, timeout))
         except EmulatorError:
-            # A stalled route can still have a usable video for diagnosing where it stopped.
             try:
                 capture.stop()
             except (OSError, RuntimeError):
@@ -652,7 +648,6 @@ def run_trial(args, capture_module, seed, case, name, variant, out, metadata, sh
         isolated_config(args.config, config, profile, variant, args.resolution)
         max_seconds = case.get("max_seconds", 360)
         pid_path = scratch / "emulator.pid"
-        # GNU timeout keeps the process bounded even if the Python runner is killed.
         command = ["timeout", "--kill-after=5s", f"{max_seconds}s", "/bin/sh", "-c",
                    'ulimit -c 0; printf "%s\\n" "$$" > "$1"; shift; exec "$@"',
                    "benchmark", pid_path, args.binary, "-c", config, "-g", case["game"]]

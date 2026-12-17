@@ -17,7 +17,7 @@ layout (location = 0) out vec4 posPos;
 #define BINDING_COLOR_TEXTURE 0
 #define VERTEX_ID gl_VertexIndex
 
-#else // ^^^ Vulkan ^^^ // vvv OpenGL vvv
+#else
 
 #define BINDING_COLOR_TEXTURE 0
 #define VERTEX_ID gl_VertexID

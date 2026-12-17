@@ -38,9 +38,6 @@ public:
                               QAction* show_room, Core::System& system_);
     ~MultiplayerState();
 
-    /**
-     * Close all open multiplayer related dialogs
-     */
     void Close();
 
     void SetNotificationStatus(NotificationStatus state);
@@ -57,18 +54,10 @@ public:
 
     void retranslateUi();
 
-    /**
-     * Whether a public room is being hosted or not.
-     * When this is true, Web Services configuration should be disabled.
-     */
     bool IsHostingPublicRoom() const;
 
     void UpdateCredentials();
 
-    /**
-     * Updates the multiplayer dialogs with a new game list model.
-     * This model should be the original model of the game list.
-     */
     void UpdateGameList(QStandardItemModel* game_list);
 
 public slots:
@@ -90,7 +79,6 @@ signals:
     void NetworkError(const Network::RoomMember::Error&);
     void AnnounceFailed(const WebService::WebResult&);
     void SaveConfig();
-    /// Asks the main window to open Configuration > System > Profiles.
     void RequestProfileConfiguration();
 
 private:

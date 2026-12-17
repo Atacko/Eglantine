@@ -26,66 +26,54 @@ void EmitA32Cond(biscuit::Assembler& as, EmitContext&, IR::Cond cond, biscuit::L
 
     switch (cond) {
     case IR::Cond::EQ:
-        // Z == 1
         as.ANDI(Xscratch0, Xscratch0, 0b0100);
         as.BNEZ(Xscratch0, label);
         break;
     case IR::Cond::NE:
-        // Z = 0
         as.ANDI(Xscratch0, Xscratch0, 0b0100);
         as.BEQZ(Xscratch0, label);
         break;
     case IR::Cond::CS:
-        // C == 1
         as.ANDI(Xscratch0, Xscratch0, 0b0010);
         as.BNEZ(Xscratch0, label);
         break;
     case IR::Cond::CC:
-        // C == 0
         as.ANDI(Xscratch0, Xscratch0, 0b0010);
         as.BEQZ(Xscratch0, label);
         break;
     case IR::Cond::MI:
-        // N == 1
         as.ANDI(Xscratch0, Xscratch0, 0b1000);
         as.BNEZ(Xscratch0, label);
         break;
     case IR::Cond::PL:
-        // N == 0
         as.ANDI(Xscratch0, Xscratch0, 0b1000);
         as.BEQZ(Xscratch0, label);
         break;
     case IR::Cond::VS:
-        // V == 1
         as.ANDI(Xscratch0, Xscratch0, 0b0001);
         as.BNEZ(Xscratch0, label);
         break;
     case IR::Cond::VC:
-        // V == 0
         as.ANDI(Xscratch0, Xscratch0, 0b0001);
         as.BEQZ(Xscratch0, label);
         break;
     case IR::Cond::HI:
-        // Z == 0 && C == 1
         as.ANDI(Xscratch0, Xscratch0, 0b0110);
         as.ADDI(Xscratch1, biscuit::zero, 0b0010);
         as.BEQ(Xscratch0, Xscratch1, label);
         break;
     case IR::Cond::LS:
-        // Z == 1 || C == 0
         as.ANDI(Xscratch0, Xscratch0, 0b0110);
         as.ADDI(Xscratch1, biscuit::zero, 0b0010);
         as.BNE(Xscratch0, Xscratch1, label);
         break;
     case IR::Cond::GE:
-        // N == V
         as.ANDI(Xscratch0, Xscratch0, 0b1001);
         as.ADDI(Xscratch1, biscuit::zero, 0b1001);
         as.BEQ(Xscratch0, Xscratch1, label);
         as.BEQZ(Xscratch0, label);
         break;
     case IR::Cond::LT:
-        // N != V
         as.ANDI(Xscratch0, Xscratch0, 0b1001);
         as.ADDI(Xscratch1, biscuit::zero, 0b1000);
         as.BEQ(Xscratch0, Xscratch1, label);
@@ -93,14 +81,12 @@ void EmitA32Cond(biscuit::Assembler& as, EmitContext&, IR::Cond cond, biscuit::L
         as.BEQ(Xscratch0, Xscratch1, label);
         break;
     case IR::Cond::GT:
-        // Z == 0 && N == V
         as.ANDI(Xscratch0, Xscratch0, 0b1101);
         as.ADDI(Xscratch1, biscuit::zero, 0b1001);
         as.BEQ(Xscratch0, Xscratch1, label);
         as.BEQZ(Xscratch0, label);
         break;
     case IR::Cond::LE:
-        // Z == 1 || N != V
         as.ANDI(Xscratch0, Xscratch0, 0b1101);
         as.LI(Xscratch1, 0b11000100110010);
         as.SRLW(Xscratch0, Xscratch1, Xscratch0);
@@ -143,7 +129,6 @@ void EmitA32Terminal(biscuit::Assembler& as, EmitContext& ctx, IR::Term::LinkBlo
     as.SW(Xscratch0, offsetof(A32JitState, regs) + sizeof(u32) * 15, Xstate);
     EmitRelocation(as, ctx, LinkTarget::ReturnFromRunCode);
 
-    // TODO: Implement LinkBlock optimization
 }
 
 void EmitA32Terminal(biscuit::Assembler& as, EmitContext& ctx, IR::Term::LinkBlockFast terminal, IR::LocationDescriptor initial_location, bool) {
@@ -153,19 +138,16 @@ void EmitA32Terminal(biscuit::Assembler& as, EmitContext& ctx, IR::Term::LinkBlo
     as.SW(Xscratch0, offsetof(A32JitState, regs) + sizeof(u32) * 15, Xstate);
     EmitRelocation(as, ctx, LinkTarget::ReturnFromRunCode);
 
-    // TODO: Implement LinkBlockFast optimization
 }
 
 void EmitA32Terminal(biscuit::Assembler& as, EmitContext& ctx, IR::Term::PopRSBHint, IR::LocationDescriptor, bool) {
     EmitRelocation(as, ctx, LinkTarget::ReturnFromRunCode);
 
-    // TODO: Implement PopRSBHint optimization
 }
 
 void EmitA32Terminal(biscuit::Assembler& as, EmitContext& ctx, IR::Term::FastDispatchHint, IR::LocationDescriptor, bool) {
     EmitRelocation(as, ctx, LinkTarget::ReturnFromRunCode);
 
-    // TODO: Implement FastDispatchHint optimization
 }
 
 void EmitA32Terminal(biscuit::Assembler& as, EmitContext& ctx, IR::Term::If terminal, IR::LocationDescriptor initial_location, bool is_single_step) {
@@ -265,7 +247,6 @@ void EmitIR<IR::Opcode::A32SetRegister>(biscuit::Assembler& as, EmitContext& ctx
     auto Xvalue = ctx.reg_alloc.ReadX(args[1]);
     RegAlloc::Realize(Xvalue);
 
-    // TODO: Detect if Gpr vs Fpr is more appropriate
 
     as.SW(Xvalue, offsetof(A32JitState, regs) + sizeof(u32) * static_cast<size_t>(reg), Xstate);
 }
@@ -324,7 +305,6 @@ template<>
 void EmitIR<IR::Opcode::A32SetCpsrNZC>(biscuit::Assembler& as, EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 
-    // TODO: Add full implementation
     ASSERT(!args[0].IsImmediate() && !args[1].IsImmediate());
 
     auto Xnz = ctx.reg_alloc.ReadX(args[0]);
@@ -419,4 +399,4 @@ void EmitIR<IR::Opcode::A32SetFpscrNZCV>(biscuit::Assembler&, EmitContext&, IR::
     ASSERT(false && "Unimplemented instruction");
 }
 
-}  // namespace Dynarmic::Backend::RV64
+}

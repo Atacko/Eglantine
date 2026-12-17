@@ -17,7 +17,7 @@
 
 namespace Loader {
 class AppLoader;
-} // namespace Loader
+}
 
 namespace Service::FileSystem {
 class FileSystemController;
@@ -39,11 +39,9 @@ enum class StorageId : u8 {
     SdCard = 5,
 };
 
-// Embedded NUP add-on content has no NCA; aoc:u lists these entries and Open() serves them.
 void SetLooseAOC(std::vector<std::pair<u64, VirtualFile>> entries, u64 program_id = 0);
 [[nodiscard]] std::vector<u64> GetLooseAOCTitleIDs();
 
-/// File system interface to the RomFS archive
 class RomFSFactory {
 public:
     explicit RomFSFactory(Loader::AppLoader& app_loader, ContentProvider& provider,
@@ -62,13 +60,11 @@ public:
 private:
     VirtualFile file;
     VirtualFile packed_update_raw;
-    /// RomFS of the container's other programs (multi-program titles), by program ID.
     std::vector<std::pair<u64, VirtualFile>> program_romfs;
 
     VirtualFile base;
 
     bool updatable;
-    /// The merged RomFS with LayeredFS mods applied (not updatable: NUP containers).
     mutable VirtualFile layered_file;
     mutable std::mutex layered_mutex;
 
@@ -76,4 +72,4 @@ private:
     Service::FileSystem::FileSystemController& filesystem_controller;
 };
 
-} // namespace FileSys
+}

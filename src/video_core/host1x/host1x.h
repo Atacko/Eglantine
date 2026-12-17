@@ -12,7 +12,6 @@
 
 #include "common/common_types.h"
 
-// fd types?
 #include "video_core/host1x/nvdec.h"
 #include "video_core/host1x/vic.h"
 
@@ -24,11 +23,11 @@
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace FFmpeg {
 class Frame;
-} // namespace FFmpeg
+}
 
 namespace Tegra::Host1x {
 class Nvdec;
@@ -110,7 +109,6 @@ private:
     std::shared_ptr<FFmpeg::Frame> GetDecodeOrderLocked(s32 fd, u64 offset) {
         if (auto const it = m_frame_devices.find(fd); it != m_frame_devices.end()) {
             if (auto const it2 = it->second.m_decode_order.find(offset); it2 != it->second.m_decode_order.end()) {
-                // TODO: this "mapped" prevents us from fully embracing ankerl
                 return std::move(it->second.m_decode_order.extract(it2).mapped());
             }
         }
@@ -196,4 +194,4 @@ public:
 #endif
 };
 
-} // namespace Tegra::Host1x
+}

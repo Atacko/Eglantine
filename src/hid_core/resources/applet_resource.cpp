@@ -49,7 +49,6 @@ Result AppletResource::CreateAppletResource(u64 aruid) {
 
     data[index].shared_memory_format = shared_memory_format;
     data[index].flag.is_assigned.Assign(true);
-    // TODO: InitializeSixAxisControllerConfig(false);
     active_aruid = aruid;
     return ResultSuccess;
 }
@@ -93,7 +92,6 @@ Result AppletResource::RegisterAppletResourceUserId(u64 aruid, bool enable_input
             data_index = i;
             break;
         }
-        // TODO: Don't Handle pending delete here
         if (registration_list.flag[i] == RegistrationStatus::None ||
             registration_list.flag[i] == RegistrationStatus::PendingDelete) {
             data_index = i;
@@ -198,7 +196,6 @@ u64 AppletResource::GetIndexFromAruid(u64 aruid) {
 }
 
 Result AppletResource::DestroySevenSixAxisTransferMemory() {
-    // TODO
     return ResultSuccess;
 }
 
@@ -352,4 +349,4 @@ Result AppletResource::UnregisterCoreAppletResource() {
     return ResultSuccess;
 }
 
-} // namespace Service::HID
+}

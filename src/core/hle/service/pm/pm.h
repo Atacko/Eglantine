@@ -19,4 +19,4 @@ enum class SystemBootMode {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::PM
+}

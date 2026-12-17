@@ -137,8 +137,6 @@ void AudioRenderer::Main(std::stop_token stop_token) {
     Common::SetCurrentThreadPriority(Common::ThreadPriority::High);
     Common::SetCurrentThreadToPerformanceCores();
 
-    // TODO: Create buffer map/unmap thread + mailbox
-    // TODO: Create gMix devices, initialize them here
 
     if (mailbox.Receive(Direction::DSP) != Message::InitializeOK) {
         LOG_ERROR(Service_Audio, "ADSP Audio Renderer -- Failed to receive initialize message from host!");
@@ -147,7 +145,6 @@ void AudioRenderer::Main(std::stop_token stop_token) {
 
     mailbox.Send(Direction::Host, Message::InitializeOK);
 
-    // 0.12 seconds (2,304,000 / 19,200,000)
     constexpr u64 max_process_time{2'304'000ULL};
 
     while (!stop_token.stop_requested()) {
@@ -171,10 +168,7 @@ void AudioRenderer::Main(std::stop_token stop_token) {
                 auto& command_buffer{command_buffers[index]};
                 auto& command_list_processor{command_list_processors[index]};
 
-                // Check this buffer is valid, as it may not be used.
                 if (command_buffer.buffer != 0) {
-                    // If there are no remaining commands (from the previous list),
-                    // this is a new command list, initialize it.
                     if (command_buffer.remaining_command_count == 0) {
                         command_list_processor.Initialize(system, *command_buffer.process,
                             command_buffer.buffer,
@@ -202,7 +196,6 @@ void AudioRenderer::Main(std::stop_token stop_token) {
                         streams[index]->WaitFreeSpace(stop_token);
                     }
 
-                    // Process the command list
                     {
                         render_times_taken[index] =
                             command_list_processor.Process(index) - start_time;
@@ -224,4 +217,4 @@ void AudioRenderer::Main(std::stop_token stop_token) {
     }
 }
 
-} // namespace AudioCore::ADSP::AudioRenderer
+}

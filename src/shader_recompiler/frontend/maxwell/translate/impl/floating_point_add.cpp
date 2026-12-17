@@ -49,7 +49,7 @@ void FADD(TranslatorVisitor& v, u64 insn, const IR::F32& src_b) {
     FADD(v, insn, fadd.sat != 0, fadd.cc != 0, fadd.ftz != 0, fadd.fp_rounding, src_b,
          fadd.abs_a != 0, fadd.neg_a != 0, fadd.abs_b != 0, fadd.neg_b != 0);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::FADD_reg(u64 insn) {
     FADD(*this, insn, GetFloatReg20(insn));
@@ -78,4 +78,4 @@ void TranslatorVisitor::FADD32I(u64 insn) {
          fadd32i.abs_a != 0, fadd32i.neg_a != 0, fadd32i.abs_b != 0, fadd32i.neg_b != 0);
 }
 
-} // namespace Shader::Maxwell
+}

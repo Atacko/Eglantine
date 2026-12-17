@@ -38,4 +38,4 @@ void ArgCallback::EmitCallWithReturnPointer(BlockOfCode& code, std::function<voi
     code.CallFunction(fn);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

@@ -29,18 +29,13 @@ namespace Service::RO {
 
 namespace {
 
-// Atmosphere defines as follows:
-// Sessions = 0x03, NrrInfos = 0x40, NroInfos = 0x40
-// This may not be enough for some mods (plugin.nro dependant games) like SSBU
-// Suppose someone loads like 64 plugins of these, now what?
-constexpr size_t MaxSessions = 0x03; // No change
-constexpr size_t MaxNrrInfos = 0x100; // Up to 256 NRRs
-constexpr size_t MaxNroInfos = 0x100; // Up to 256 NROs
+constexpr size_t MaxSessions = 0x03;
+constexpr size_t MaxNrrInfos = 0x100;
+constexpr size_t MaxNroInfos = 0x100;
 
 constexpr u64 InvalidProcessId = 0xffffffffffffffffULL;
 constexpr u64 InvalidContextId = 0xffffffffffffffffULL;
 
-// Types.
 using Sha256Hash = std::array<u8, 32>;
 
 struct NroInfo {
@@ -58,7 +53,6 @@ struct NrrInfo {
     u64 nrr_heap_address;
     u64 nrr_heap_size;
 
-    // Verification.
     std::vector<Sha256Hash> hashes;
 };
 
@@ -112,7 +106,6 @@ struct ProcessContext {
     }
 
     u64 GetProgramId(Kernel::KProcess* other_process) const {
-        // Automatically select a handle, allowing for override.
         if (other_process) {
             return other_process->GetProgramId();
         } else if (m_process) {
@@ -184,7 +177,6 @@ struct ProcessContext {
     }
 
     Result ValidateHasNroHash(u64 base_address, const NroHeader* nro_header) const {
-        // Calculate hash.
         Sha256Hash hash;
         {
             const u64 size = nro_header->m_size;
@@ -195,18 +187,15 @@ struct ProcessContext {
         }
 
         for (size_t i = 0; i < MaxNrrInfos; i++) {
-            // Ensure we only check NRRs that are used.
             if (!m_nrr_in_use[i]) {
                 continue;
             }
 
-            // Locate the hash within the hash list.
             const auto hash_it = std::ranges::find(m_nrr_infos[i].hashes, hash);
             if (hash_it == m_nrr_infos[i].hashes.end()) {
                 continue;
             }
 
-            // The hash is valid!
             R_SUCCEED();
         }
 
@@ -214,17 +203,13 @@ struct ProcessContext {
     }
 
     Result ValidateNro(ModuleId* out_module_id, u64* out_rx_size, u64* out_ro_size, u64* out_rw_size, u64 base_address, u64 expected_nro_size, u64 expected_bss_size) {
-        // Ensure we have a process to work on.
         R_UNLESS(m_process != nullptr, RO::ResultInvalidProcess);
 
-        // Read the NRO header.
         NroHeader header{};
         m_process->GetMemory().ReadBlock(base_address, std::addressof(header), sizeof(header));
 
-        // Validate header.
         R_UNLESS(header.m_magic == NRO_HEADER_MAGIC, RO::ResultInvalidNro);
 
-        // Read sizes from header.
         const u64 nro_size = header.m_size;
         const u64 text_ofs = header.m_text_offset;
         const u64 text_size = header.m_text_size;
@@ -234,37 +219,28 @@ struct ProcessContext {
         const u64 rw_size = header.m_rw_size;
         const u64 bss_size = header.m_bss_size;
 
-        // Validate sizes meet expected.
         R_UNLESS(nro_size == expected_nro_size, RO::ResultInvalidNro);
         R_UNLESS(bss_size == expected_bss_size, RO::ResultInvalidNro);
 
-        // Validate all sizes are aligned.
         R_UNLESS(Common::IsAligned(text_size, Core::Memory::YUZU_PAGESIZE), RO::ResultInvalidNro);
         R_UNLESS(Common::IsAligned(ro_size, Core::Memory::YUZU_PAGESIZE), RO::ResultInvalidNro);
         R_UNLESS(Common::IsAligned(rw_size, Core::Memory::YUZU_PAGESIZE), RO::ResultInvalidNro);
         R_UNLESS(Common::IsAligned(bss_size, Core::Memory::YUZU_PAGESIZE), RO::ResultInvalidNro);
 
-        // Validate sections are in order.
         R_UNLESS(text_ofs <= ro_ofs, RO::ResultInvalidNro);
         R_UNLESS(ro_ofs <= rw_ofs, RO::ResultInvalidNro);
 
-        // Validate sections are sequential and contiguous.
         R_UNLESS(text_ofs == 0, RO::ResultInvalidNro);
         R_UNLESS(text_ofs + text_size == ro_ofs, RO::ResultInvalidNro);
         R_UNLESS(ro_ofs + ro_size == rw_ofs, RO::ResultInvalidNro);
         R_UNLESS(rw_ofs + rw_size == nro_size, RO::ResultInvalidNro);
 
-        // Verify NRO hash.
         R_TRY(this->ValidateHasNroHash(base_address, std::addressof(header)));
 
-        // Check if NRO has already been loaded.
         const ModuleId* module_id = std::addressof(header.m_module_id);
         R_UNLESS(R_FAILED(this->GetNroInfoByModuleId(nullptr, module_id)), RO::ResultAlreadyLoaded);
 
-        // Apply patches to NRO.
-        // LocateAndApplyIpsPatchesToModule(module_id, static_cast<u8*>(mapped_memory), nro_size);
 
-        // Copy to output.
         *out_module_id = *module_id;
         *out_rx_size = text_size;
         *out_ro_size = ro_size;
@@ -316,13 +292,10 @@ public:
     explicit RoContext() = default;
 
     Result RegisterProcess(Kernel::KernelCore& kernel, size_t* out_context_id, Kernel::KProcess* process, u64 process_id) {
-        // Validate process id.
         R_UNLESS(process->GetProcessId() == process_id, RO::ResultInvalidProcess);
 
-        // Check if a process context already exists.
         R_UNLESS(this->GetContextByProcessId(process_id) == nullptr, RO::ResultInvalidSession);
 
-        // Allocate a context to manage the process handle.
         *out_context_id = this->AllocateContext(kernel, process, process_id);
 
         R_SUCCEED();
@@ -341,47 +314,35 @@ public:
 
     Result RegisterModuleInfo(size_t context_id, u64 nrr_address, u64 nrr_size, NrrKind nrr_kind,
                               bool enforce_nrr_kind) {
-        // Get context.
         ProcessContext* context = this->GetContextById(context_id);
         ASSERT(context != nullptr);
 
-        // Validate address/size.
         R_TRY(ValidateAddressAndNonZeroSize(nrr_address, nrr_size));
 
-        // Check we have space for a new NRR.
         NrrInfo* nrr_info = nullptr;
         R_TRY(context->GetFreeNrrInfo(std::addressof(nrr_info)));
 
-        // Ensure we have a valid process to read from.
         Kernel::KProcess* process = context->GetProcess();
         R_UNLESS(process != nullptr, RO::ResultInvalidProcess);
 
-        // Read NRR.
         NrrHeader header{};
         process->GetMemory().ReadBlock(nrr_address, std::addressof(header), sizeof(header));
         size_t hashes_offset = header.GetHashesOffset();
         u32 num_hashes = header.GetNumHashes();
         if (process->IsSwitch2()) {
-            // Switch 2 NRRs carry 3072-bit keys and signatures: the fields after them (program
-            // id, size, kind, hash list offset and count) sit 0x180 bytes later, the hash list
-            // offset and count at 0x4c0.
             std::array<u32, 2> fields{};
             process->GetMemory().ReadBlock(nrr_address + 0x4c0, fields.data(), sizeof(fields));
             hashes_offset = fields[0];
             num_hashes = fields[1];
         }
-        // The hash list lies inside the NRR (read as a Switch 1 header, a Switch 2 one asked for
-        // 51 GB of hashes).
         R_UNLESS(hashes_offset <= nrr_size &&
                      num_hashes <= (nrr_size - hashes_offset) / sizeof(Sha256Hash),
                  RO::ResultInvalidNrr);
 
-        // Set NRR info.
         context->SetNrrInfoInUse(nrr_info, true);
         nrr_info->nrr_heap_address = nrr_address;
         nrr_info->nrr_heap_size = nrr_size;
 
-        // Read NRR hash list.
         nrr_info->hashes.resize(num_hashes);
         process->GetMemory().ReadBlock(nrr_address + hashes_offset, nrr_info->hashes.data(),
                                        sizeof(Sha256Hash) * num_hashes);
@@ -390,19 +351,15 @@ public:
     }
 
     Result UnregisterModuleInfo(size_t context_id, u64 nrr_address) {
-        // Get context.
         ProcessContext* context = this->GetContextById(context_id);
         ASSERT(context != nullptr);
 
-        // Validate address.
         R_UNLESS(Common::IsAligned(nrr_address, Core::Memory::YUZU_PAGESIZE),
                  RO::ResultInvalidAddress);
 
-        // Check the NRR is loaded.
         NrrInfo* nrr_info = nullptr;
         R_TRY(context->GetNrrInfoByAddress(std::addressof(nrr_info), nrr_address));
 
-        // Nintendo does this unconditionally, whether or not the actual unmap succeeds.
         context->SetNrrInfoInUse(nrr_info, false);
         *nrr_info = {};
 
@@ -411,11 +368,9 @@ public:
 
     Result MapManualLoadModuleMemory(Kernel::KernelCore& kernel, u64* out_address, size_t context_id, u64 nro_address,
                                      u64 nro_size, u64 bss_address, u64 bss_size) {
-        // Get context.
         ProcessContext* context = this->GetContextById(context_id);
         ASSERT(context != nullptr);
 
-        // Validate address/size.
         R_TRY(ValidateAddressAndNonZeroSize(nro_address, nro_size));
         R_TRY(ValidateAddressAndSize(bss_address, bss_size));
 
@@ -423,7 +378,6 @@ public:
         R_UNLESS(total_size >= nro_size, RO::ResultInvalidSize);
         R_UNLESS(total_size >= bss_size, RO::ResultInvalidSize);
 
-        // Check we have space for a new NRO.
         NroInfo* nro_info = nullptr;
         R_TRY(context->GetFreeNroInfo(std::addressof(nro_info)));
         nro_info->nro_heap_address = nro_address;
@@ -431,7 +385,6 @@ public:
         nro_info->bss_heap_address = bss_address;
         nro_info->bss_heap_size = bss_size;
 
-        // Map the NRO.
         R_TRY(MapNro(std::addressof(nro_info->base_address), context->GetProcess(), nro_address,
                      nro_size, bss_address, bss_size, generate_random));
         ON_RESULT_FAILURE {
@@ -439,7 +392,6 @@ public:
                      bss_address, bss_size);
         };
 
-        // Validate the NRO (parsing region extents).
         u64 rx_size = 0, ro_size = 0, rw_size = 0;
         R_TRY(context->ValidateNro(std::addressof(nro_info->module_id), std::addressof(rx_size),
                                    std::addressof(ro_size), std::addressof(rw_size),
@@ -498,22 +450,17 @@ public:
     }
 
     Result UnmapManualLoadModuleMemory(size_t context_id, u64 nro_address) {
-        // Get context.
         ProcessContext* context = this->GetContextById(context_id);
         ASSERT(context != nullptr);
 
-        // Validate address.
         R_UNLESS(Common::IsAligned(nro_address, Core::Memory::YUZU_PAGESIZE),
                  RO::ResultInvalidAddress);
 
-        // Check the NRO is loaded.
         NroInfo* nro_info = nullptr;
         R_TRY(context->GetNroInfoByAddress(std::addressof(nro_info), nro_address));
 
-        // Unmap.
         const NroInfo nro_backup = *nro_info;
         {
-            // Nintendo does this unconditionally, whether or not the actual unmap succeeds.
             context->SetNroInfoInUse(nro_info, false);
             std::memset(nro_info, 0, sizeof(*nro_info));
         }
@@ -526,7 +473,6 @@ private:
     std::array<ProcessContext, MaxSessions> process_contexts;
     std::mt19937_64 generate_random;
 
-    // Context Helpers.
     ProcessContext* GetContextById(size_t context_id) {
         if (context_id == InvalidContextId) {
             return nullptr;
@@ -546,7 +492,6 @@ private:
     }
 
     size_t AllocateContext(Kernel::KernelCore& kernel, Kernel::KProcess* process, u64 process_id) {
-        // Find a free process context.
         for (size_t i = 0; i < MaxSessions; i++) {
             ProcessContext* context = std::addressof(process_contexts[i]);
 
@@ -556,7 +501,6 @@ private:
             }
         }
 
-        // Failure to find a free context is actually an abort condition.
         UNREACHABLE();
     }
 
@@ -616,14 +560,11 @@ public:
     }
 
     Result RegisterProcessHandle(ClientProcessId client_pid, InCopyHandle<Kernel::KProcess> process) {
-        // Register the process.
         R_RETURN(m_ro->RegisterProcess(system.Kernel(), std::addressof(m_context_id), process.Get(), *client_pid));
     }
 
     Result RegisterProcessModuleInfo(ClientProcessId client_pid, u64 nrr_address, u64 nrr_size, InCopyHandle<Kernel::KProcess> process) {
-        // Validate the process.
         R_TRY(m_ro->ValidateProcess(m_context_id, *client_pid));
-        // Register the module.
         R_RETURN(m_ro->RegisterModuleInfo(m_context_id, nrr_address, nrr_size, m_nrr_kind, m_nrr_kind == NrrKind::JitPlugin));
     }
 
@@ -633,7 +574,7 @@ private:
     NrrKind m_nrr_kind{};
 };
 
-} // namespace
+}
 
 
 class IDebugMonitorInterface final : public ServiceFramework<IDebugMonitorInterface> {
@@ -663,4 +604,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::RO
+}

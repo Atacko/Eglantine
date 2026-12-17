@@ -101,13 +101,10 @@ QString GetButtonName(Common::Input::ButtonNames button_name) {
 
 void SetAnalogParam(const Common::ParamPackage& input_param, Common::ParamPackage& analog_param,
                     const std::string& button_name) {
-    // The poller returned a complete axis, so set all the buttons
     if (input_param.Has("axis_x") && input_param.Has("axis_y")) {
         analog_param = input_param;
         return;
     }
-    // Check if the current configuration has either no engine or an axis binding.
-    // Clears out the old binding and adds one with analog_from_button.
     if (!analog_param.Has("engine") || analog_param.Has("axis_x") || analog_param.Has("axis_y")) {
         analog_param = {
             {"engine", "analog_from_button"},
@@ -115,7 +112,7 @@ void SetAnalogParam(const Common::ParamPackage& input_param, Common::ParamPackag
     }
     analog_param.Set(button_name, input_param.Serialize());
 }
-} // namespace
+}
 
 ConfigureRingController::ConfigureRingController(QWidget* parent,
                                                  InputCommon::InputSubsystem* input_subsystem_,
@@ -291,7 +288,6 @@ void ConfigureRingController::EnableRingController() {
 
     ui->enable_ring_controller_button->setEnabled(false);
     ui->enable_ring_controller_button->setText(tr("Configuring"));
-    // SetPollingMode is blocking. Allow to update the button status before calling the command
     repaint();
 
     const auto result = emulated_controller->SetPollingMode(
@@ -346,8 +342,8 @@ void ConfigureRingController::HandleClick(
     QWidget::grabMouse();
     QWidget::grabKeyboard();
 
-    timeout_timer->start(2500); // Cancel after 2.5 seconds
-    poll_timer->start(25);      // Check for new inputs every 25ms
+    timeout_timer->start(2500);
+    poll_timer->start(25);
 }
 
 void ConfigureRingController::SetPollingResult(const Common::ParamPackage& params, bool abort) {
@@ -400,7 +396,6 @@ QString ConfigureRingController::ButtonToText(const Common::ParamPackage& param)
     const QString inverted = QString::fromStdString(param.Get("inverted", false) ? "!" : "");
     const auto common_button_name = input_subsystem->GetButtonName(param);
 
-    // Retrieve the names from Qt
     if (param.Get("engine", "") == "keyboard") {
         const QString button_str = GetKeyName(param.Get("code", 0));
         return QObject::tr("%1%2").arg(toggle, button_str);

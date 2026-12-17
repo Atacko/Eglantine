@@ -30,4 +30,4 @@ Result ISenderService::OpenSender(Out<SharedPointer<ISender>> out_sender, u32 se
     R_SUCCEED();
 }
 
-} // namespace Service::PSC
+}

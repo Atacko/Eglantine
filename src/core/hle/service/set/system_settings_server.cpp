@@ -59,14 +59,13 @@ void SyncGlobalRegionFromCode(SystemRegionCode region_code) {
     Settings::values.region_index.SetValue(static_cast<Settings::Region>(region_index));
 }
 
-} // Anonymous namespace
+}
 
 Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System& system,
                               GetFirmwareVersionType type) {
     constexpr u64 FirmwareVersionSystemDataId = 0x0100000000000809;
     auto& fsc = system.GetFileSystemController();
 
-    // Attempt to load version data from disk
     const FileSys::RegisteredCache* bis_system{};
     std::unique_ptr<FileSys::NCA> nca{};
     FileSys::VirtualDir romfs{};
@@ -105,8 +104,6 @@ Result GetFirmwareVersionImpl(FirmwareVersionFormat& out_firmware, Core::System&
 
     std::memcpy(&out_firmware, data.data(), sizeof(FirmwareVersionFormat));
 
-    // If the command is GetFirmwareVersion (as opposed to GetFirmwareVersion2), hardware will
-    // zero out the REVISION_MINOR field.
     if (type == GetFirmwareVersionType::Version1) {
         out_firmware.revision_minor = 0;
     }
@@ -326,23 +323,23 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
         {208, nullptr, "SetHearingProtectionSafeguardFlag"},
         {209, nullptr, "GetHearingProtectionSafeguardRemainingTime"},
         {210, nullptr, "SetHearingProtectionSafeguardRemainingTime"},
-        {221, nullptr, "GetForceMonauralOutputFlag"}, //17.0.0+
-        {222, nullptr, "SetForceMonauralOutputFlag"}, //17.0.0+
-        {251, nullptr, "GetAccountIdentificationSettings"}, //18.0.0+
-        {252, nullptr, "SetAccountIdentificationSettings"}, //18.0.0+
-        {263, nullptr, "AcquireVphymDirtyFlagEventHandle"}, //20.0.0+
-        {264, nullptr, "GetVphymDirtyFlags"}, //20.0.0+
-        {282, nullptr, "ConvertToProductModel"}, //20.0.0+
-        {283, nullptr, "ConvertToProductModelName"}, //20.0.0+
-        {289, nullptr, "GetDefaultAccountIdentificationFlagSet"}, //20.0.0+
-        {300, nullptr, "AcquirePushNotificationDirtyFlagEventHandle"}, //20.0.0+
-        {301, nullptr, "GetPushNotificationDirtyFlags"}, //20.0.0+
-        {306, nullptr, "GetPinCodeReregistrationGuideAccounts"}, //20.0.0+
-        {307, nullptr, "SetPinCodeReregistrationGuideAccounts"}, //20.0.0+
-        {315, C<&ISystemSettingsServer::GetHttpAuthConfigs>, "GetHttpAuthConfigs"}, //21.0.0+
-        {319, C<&ISystemSettingsServer::GetAccountUserSettings>, "GetAccountUserSettings"}, //21.0.0+
-        {320, nullptr, "SetAccountUserSettings"}, //21.0.0+
-        {321, C<&ISystemSettingsServer::GetDefaultAccountUserSettings>, "GetDefaultAccountUserSettings"}, //21.0.0+
+        {221, nullptr, "GetForceMonauralOutputFlag"},
+        {222, nullptr, "SetForceMonauralOutputFlag"},
+        {251, nullptr, "GetAccountIdentificationSettings"},
+        {252, nullptr, "SetAccountIdentificationSettings"},
+        {263, nullptr, "AcquireVphymDirtyFlagEventHandle"},
+        {264, nullptr, "GetVphymDirtyFlags"},
+        {282, nullptr, "ConvertToProductModel"},
+        {283, nullptr, "ConvertToProductModelName"},
+        {289, nullptr, "GetDefaultAccountIdentificationFlagSet"},
+        {300, nullptr, "AcquirePushNotificationDirtyFlagEventHandle"},
+        {301, nullptr, "GetPushNotificationDirtyFlags"},
+        {306, nullptr, "GetPinCodeReregistrationGuideAccounts"},
+        {307, nullptr, "SetPinCodeReregistrationGuideAccounts"},
+        {315, C<&ISystemSettingsServer::GetHttpAuthConfigs>, "GetHttpAuthConfigs"},
+        {319, C<&ISystemSettingsServer::GetAccountUserSettings>, "GetAccountUserSettings"},
+        {320, nullptr, "SetAccountUserSettings"},
+        {321, C<&ISystemSettingsServer::GetDefaultAccountUserSettings>, "GetDefaultAccountUserSettings"},
     };
     // clang-format on
 
@@ -353,7 +350,6 @@ ISystemSettingsServer::ISystemSettingsServer(Core::System& system_)
     m_system_settings.region_code =
         static_cast<SystemRegionCode>(::Settings::values.region_index.GetValue());
 
-    // TODO: Remove this when starter applet is fully functional
     EulaVersion eula_version{
         .version = 0x10000,
         .region_code = m_system_settings.region_code,
@@ -676,7 +672,6 @@ Result ISystemSettingsServer::SetVibrationMasterVolume(f32 vibration_master_volu
     R_SUCCEED();
 }
 
-// FIXME: implement support for the real system_settings.ini
 
 template <typename T>
 static std::vector<u8> ToBytes(const T& value) {
@@ -694,19 +689,16 @@ using Settings =
 static Settings GetSettings() {
     Settings ret;
 
-    // AM
     ret["hbloader"]["applet_heap_size"] = ToBytes(u64{0x0});
     ret["hbloader"]["applet_heap_reservation_size"] = ToBytes(u64{0x8600000});
 
-    // Time
     ret["time"]["notify_time_to_fs_interval_seconds"] = ToBytes(s32{600});
     ret["time"]["standard_network_clock_sufficient_accuracy_minutes"] =
-        ToBytes(s32{43200}); // 30 days
+        ToBytes(s32{43200});
     ret["time"]["standard_steady_clock_rtc_update_interval_minutes"] = ToBytes(s32{5});
     ret["time"]["standard_steady_clock_test_offset_minutes"] = ToBytes(s32{0});
     ret["time"]["standard_user_clock_initial_year"] = ToBytes(s32{2023});
 
-    // HID
     ret["hid"]["has_rail_interface"] = ToBytes(bool{true});
     ret["hid"]["has_sio_mcu"] = ToBytes(bool{true});
     ret["hid_debug"]["enables_debugpad"] = ToBytes(bool{true});
@@ -723,13 +715,10 @@ static Settings GetSettings() {
     ret["hid_debug"]["disabled_features_per_id"] = std::vector<u8>(0xa8);
     ret["hid_debug"]["touch_firmware_auto_update_disabled"] = ToBytes(bool{false});
 
-    // Mii
     ret["mii"]["is_db_test_mode_enabled"] = ToBytes(bool{false});
 
-    // Settings
     ret["settings_debug"]["is_debug_mode_enabled"] = ToBytes(bool{false});
 
-    // Error
     ret["err"]["applet_auto_close"] = ToBytes(bool{false});
 
     return ret;
@@ -993,11 +982,9 @@ static void Fill3DS_CRC(u32 d, char* data) {
         u8((d / 10) % 10),
         u8(d % 10),
     };
-    // Normalize to retail values
     std::array<u8, 4> retail_digits = { 1, 4, 5, 7 };
     digits[0] = retail_digits[(d % 10) % 4];
     digits[1] = 0;
-    //
     for (size_t i = 0; i < sizeof(digits); ++i)
         data[i] = char(digits[i] + '0');
     u8 sum_odd = 0, sum_even = 0;
@@ -1020,7 +1007,6 @@ Result ISystemSettingsServer::GetBatteryLot(Out<BatteryLot> out_battery_lot) {
         c.lot_number[1] = 'H';
         c.lot_number[2] = 'A';
         c.lot_number[3] = 'C';
-        // TODO: what do the letters mean?
         c.lot_number[4] = 'H';
         c.lot_number[5] = 'Z';
         c.lot_number[6] = 'Z';
@@ -1041,12 +1027,11 @@ Result ISystemSettingsServer::GetSerialNumber(Out<SerialNumber> out_console_seri
         c.serial_number[0] = 'X';
         c.serial_number[1] = 'A';
         c.serial_number[2] = [] {
-            // Adding another setting would be tedious so... let's just reuse region_index :)
             switch (::Settings::values.region_index.GetValue()) {
             case ::Settings::Region::Japan: return 'J';
             case ::Settings::Region::Usa: return 'W';
             case ::Settings::Region::Europe: return 'E';
-            case ::Settings::Region::Australia: return 'M'; //pretend its Malaysia
+            case ::Settings::Region::Australia: return 'M';
             case ::Settings::Region::China:
             case ::Settings::Region::Taiwan: return 'C';
             case ::Settings::Region::Korea: return 'K';
@@ -1196,7 +1181,6 @@ Result ISystemSettingsServer::SetDeviceNickName(
 }
 
 Result ISystemSettingsServer::GetProductModel(Out<u32> out_product_model) {
-    // Most certainly should be 1 -- definitely should not be 2, but it's worth tinkering with anyways
     u32 const product_model = 1;
     LOG_WARNING(Service_SET, "(STUBBED) called, product_model={}", product_model);
     *out_product_model = product_model;
@@ -1546,4 +1530,4 @@ Result ISystemSettingsServer::GetSettingsItemValueImpl(std::span<u8> out_value, 
     R_SUCCEED();
 }
 
-} // namespace Service::Set
+}

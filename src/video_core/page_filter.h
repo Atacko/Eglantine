@@ -14,8 +14,6 @@
 
 namespace VideoCommon {
 
-/// The 4 KiB device pages a cache has ever registered objects on. Bits are never cleared, so a
-/// clear bit proves the cache holds nothing there and an invalidation of those pages does nothing.
 class PageFilter {
 public:
     PageFilter() : words{std::make_unique<std::atomic<u64>[]>(NumWords)} {}
@@ -42,7 +40,6 @@ public:
         }
     }
 
-    /// Whether the cache may hold objects on [address, address + size).
     [[nodiscard]] bool Any(u64 address, u64 size) const {
         if (size == 0) {
             return false;
@@ -66,9 +63,9 @@ public:
 
 private:
     static constexpr u64 PageBits = 12;
-    static constexpr u64 NumWords = (u64{1} << (36 - PageBits)) / 64; // 2 MiB of bits
+    static constexpr u64 NumWords = (u64{1} << (36 - PageBits)) / 64;
     std::unique_ptr<std::atomic<u64>[]> words;
     std::atomic<bool> overflow{};
 };
 
-} // namespace VideoCommon
+}

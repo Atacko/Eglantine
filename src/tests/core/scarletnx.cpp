@@ -109,7 +109,7 @@ std::string AnonymousMappingPermissions(uintptr_t address) {
     return {};
 }
 
-} // namespace
+}
 
 int __wrap_mprotect(void* address, size_t size, int protection) {
     if (protect_fresh_image && protection == (PROT_READ | PROT_EXEC)) {
@@ -170,7 +170,6 @@ int __wrap_snx_fresh_image_load(const SnxLinkOutput* linked, SnxFreshImage* imag
         return result;
     }
 
-    // Corrupt the data descriptor's ABI without touching its relocation metadata.
     const auto& layout = linked->fresh;
     if (layout.descriptor > linked->size || linked->size - layout.descriptor < sizeof(u32)) {
         return __real_snx_fresh_image_load(linked, image, backing);
@@ -190,18 +189,18 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
     constexpr u64 Stop = Entry + 0x1000;
     constexpr u64 Tick = 0x123456789abc;
     constexpr std::array<u32, 12> code{
-        0xd53be001, // mrs x1, cntfrq_el0
-        0xd53be047, // mrs x7, cntvct_el0
-        0xf9400402, // ldr x2, [x0, #8]
-        0xf8656808, // ldr x8, [x0, x5]
-        0x3dc00400, // ldr q0, [x0, #16]
-        0x4c408c05, // ld2 {v5.2d, v6.2d}, [x0]
-        0xf8230004, // ldadd x3, x4, [x0]
-        0xc85f7c09, // ldxr x9, [x0]
-        0xc80a7c09, // stxr w10, x9, [x0]
-        0xd40008e1, // svc #0x47
-        0x91000400, // add x0, x0, #1
-        0xd65f03c0, // ret
+        0xd53be001,
+        0xd53be047,
+        0xf9400402,
+        0xf8656808,
+        0x3dc00400,
+        0x4c408c05,
+        0xf8230004,
+        0xc85f7c09,
+        0xc80a7c09,
+        0xd40008e1,
+        0x91000400,
+        0xd65f03c0,
     };
     struct Call {
         u64 pc{};
@@ -240,8 +239,6 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
     runtime.undef = +[](CPU* cpu, u64, u32) { static_cast<Call*>(cpu->thread)->exception = true; };
     runtime.brk = runtime.undef;
 
-    // Production leaves offset zero unmapped. Here it holds a distinct sentinel so the test
-    // can verify where an out-of-range address goes without intentionally faulting.
     constexpr std::array<u64, 6> InitialMemory{29, 42, 13, 97, 101, 103};
     struct Access {
         u64 address;
@@ -301,16 +298,16 @@ TEST_CASE("ScarletNX passes SVC arguments, guest CNTFRQ and confined fastmem", "
 TEST_CASE("ScarletNX matches Dynarmic's PAuth hints and authenticated returns", "[scarletnx][pauth]") {
     constexpr u64 Entry = 0x10000;
     constexpr u64 Return = Entry + 0x200;
-    constexpr u32 UndefinedWord = 0x00001234; // UDF #0x1234
+    constexpr u32 UndefinedWord = 0x00001234;
     struct Variant {
         int target;
         u32 last;
         bool undefined = false;
     };
     constexpr std::array variants{
-        Variant{SNX_RECOMPILER_A64_SWITCH, 0xd65f03c0}, // RET
-        Variant{SNX_RECOMPILER_A64_MAX, 0xd65f0bff},    // RETAA
-        Variant{SNX_RECOMPILER_A64_MAX, 0xd65f0fff},    // RETAB
+        Variant{SNX_RECOMPILER_A64_SWITCH, 0xd65f03c0},
+        Variant{SNX_RECOMPILER_A64_MAX, 0xd65f0bff},
+        Variant{SNX_RECOMPILER_A64_MAX, 0xd65f0fff},
         Variant{SNX_RECOMPILER_A64_SWITCH, 0xd65f0fff, true},
         Variant{SNX_RECOMPILER_A64_MAX, UndefinedWord, true},
     };
@@ -335,10 +332,10 @@ TEST_CASE("ScarletNX matches Dynarmic's PAuth hints and authenticated returns", 
     for (const auto [target, last, undefined] : variants) {
         CAPTURE(target, last);
         const std::array<u32, 5> code{
-            0xd503237f, // PACIBSP
-            0xaa1e03e0, // MOV X0, X30
-            0xd50323ff, // AUTIBSP
-            0xaa1e03e1, // MOV X1, X30
+            0xd503237f,
+            0xaa1e03e0,
+            0xd50323ff,
+            0xaa1e03e1,
             last,
         };
         REQUIRE(snx_recompiler_set_a64_target(compiler.get(), target) == 0);
@@ -376,20 +373,20 @@ TEST_CASE("ScarletNX keeps valid register PAuth operations as identities", "[sca
     constexpr u64 Entry = 0x10000;
     constexpr u64 Return = Entry + 0x200;
     constexpr u64 Pointer = 0xa5ff0000fedcba98;
-    constexpr u32 PacibSp = 0xdac107fe; // PACIB X30, SP
+    constexpr u32 PacibSp = 0xdac107fe;
     constexpr u32 RetX29 = 0xd65f03a0;
     constexpr std::array code{
         PacibSp,
-        0xaa1e03e0u, // MOV X0, X30
-        0xdac117feu, // AUTIB X30, SP
-        0xaa1e03e1u, // MOV X1, X30
-        0xdac127feu, // PACIZB X30
-        0xdac137feu, // AUTIZB X30
-        0xdac12bfeu, // PACDZA X30
-        0xdac13bfeu, // AUTDZA X30
-        0xaa1e03e2u, // MOV X2, X30
-        0xdac143feu, // XPACI X30
-        0xdac147feu, // XPACD X30
+        0xaa1e03e0u,
+        0xdac117feu,
+        0xaa1e03e1u,
+        0xdac127feu,
+        0xdac137feu,
+        0xdac12bfeu,
+        0xdac13bfeu,
+        0xaa1e03e2u,
+        0xdac143feu,
+        0xdac147feu,
         RetX29,
     };
     struct Fault {
@@ -450,8 +447,8 @@ TEST_CASE("ScarletNX keeps valid register PAuth operations as identities", "[sca
         CHECK(cpu.pc == Entry);
     };
     expect_undefined(SNX_RECOMPILER_A64_SWITCH, PacibSp);
-    expect_undefined(SNX_RECOMPILER_A64_MAX, 0xdac127de); // Z=1 with Rn != 31
-    expect_undefined(SNX_RECOMPILER_A64_MAX, 0xdac143de); // XPACI with reserved Rn field
+    expect_undefined(SNX_RECOMPILER_A64_MAX, 0xdac127de);
+    expect_undefined(SNX_RECOMPILER_A64_MAX, 0xdac143de);
 }
 
 TEST_CASE("ScarletNX PACGA matches the Dynarmic identity model", "[scarletnx][pauth]") {
@@ -460,13 +457,13 @@ TEST_CASE("ScarletNX PACGA matches the Dynarmic identity model", "[scarletnx][pa
     constexpr u64 Pointer = 0xfedcba9876543210;
     constexpr u64 Modifier = 0x12345678a5a5a5a5;
     constexpr u64 Stack = 0x0f0f0f0fdeadbee0;
-    constexpr u32 Observed = 0x9ad13262; // PACGA X2, X19, X17
+    constexpr u32 Observed = 0x9ad13262;
     constexpr u32 Ret = 0xd65f03c0;
     constexpr std::array code{
         Observed,
-        0x9adf3263u, // PACGA X3, X19, SP
-        0x9ad133e4u, // PACGA X4, XZR, X17
-        0x9adf327fu, // PACGA XZR, X19, SP
+        0x9adf3263u,
+        0x9ad133e4u,
+        0x9adf327fu,
         Ret,
     };
     struct Fault {
@@ -529,7 +526,7 @@ TEST_CASE("ScarletNX PACGA matches the Dynarmic identity model", "[scarletnx][pa
         CHECK(cpu.pc == Entry);
     };
     expect_undefined(SNX_RECOMPILER_A64_SWITCH, Observed);
-    expect_undefined(SNX_RECOMPILER_A64_MAX, 0x9ad13662); // Unallocated adjacent opcode
+    expect_undefined(SNX_RECOMPILER_A64_MAX, 0x9ad13662);
 }
 
 TEST_CASE("ScarletNX classifies host faults before selecting a retry", "[scarletnx][fastmem]") {
@@ -542,7 +539,6 @@ TEST_CASE("ScarletNX classifies host faults before selecting a retry", "[scarlet
     CHECK(Core::Arm64PageAccess(0x8200000f) == Access::Execute);
     CHECK(Core::Arm64PageAccess(0) == Access::Unknown);
 
-    // A Linux signal frame can contain other records before the ESR.
     std::array<u8, 32> frame{1, 0, 0, 0, 16};
     CHECK(Core::LinuxArm64PageAccess(frame) == Access::Unknown);
     constexpr std::array<u8, 16> esr{1, 0x52, 0x53, 0x45, 16, 0, 0, 0, 0x4f, 0, 0, 0x92};
@@ -647,7 +643,6 @@ TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidat
             [&](u64 address, u64& locked_generation) -> ScarletNxDispatchCache::Function {
                 ++locked;
                 if (!ScarletNxDispatchCache::IsStable(generation)) {
-                    // Model the locked reader seeing a completed invalidation and republication.
                     ++generation;
                     published = third.get();
                 }
@@ -671,7 +666,7 @@ TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidat
     CHECK(lookup(Failed).failed);
     CHECK(lookup(Failed).failed);
     CHECK(lookup(Entry).module == first.get());
-    CHECK(locked == 5); // Negative colliding lookups do not replace the positive entry.
+    CHECK(locked == 5);
 
     CHECK(lookup(Collision).module == colliding.get());
     CHECK(lookup(Collision).module == colliding.get());
@@ -679,7 +674,7 @@ TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidat
     CHECK(locked == 7);
 
     REQUIRE(snx_recompiled_invalidate(first.get(), Entry, sizeof(u32), nullptr, nullptr) == 1);
-    CHECK(lookup(Entry).entry == nullptr); // The cache may not retain the old entry pointer.
+    CHECK(lookup(Entry).entry == nullptr);
     CHECK(locked == 8);
     generation = 2;
     published = second.get();
@@ -692,26 +687,24 @@ TEST_CASE("ScarletNX dispatch cache reloads positive slots and rejects invalidat
     CHECK(generation == 4);
     CHECK(locked == 10);
     CHECK(lookup(Entry).module == third.get());
-    CHECK(locked == 10); // The positive fill used generation 4 from the locked lookup.
+    CHECK(locked == 10);
 
     const auto reads_before = reloaded;
     generation = 5;
     CHECK(lookup(Entry).module == third.get());
     CHECK(generation == 6);
     CHECK(locked == 11);
-    CHECK(reloaded == reads_before); // An already-odd generation never reloads the slot.
+    CHECK(reloaded == reads_before);
 
     generation_delta_on_reload = 2;
     published = second.get();
     CHECK(lookup(Entry).module == second.get());
     generation_delta_on_reload = 0;
     CHECK(generation == 8);
-    CHECK(locked == 12); // A full invalidation between the two reads also falls back.
+    CHECK(locked == 12);
     CHECK(lookup(Entry).module == second.get());
     CHECK(locked == 12);
 
-    // The aligned thunk and caller addresses that collided in the small cache
-    // no longer displace each other. Positive slots still follow the generation.
     REQUIRE_FALSE(cache.HasNvnCache());
     cache.EnableNvnCache();
     REQUIRE(cache.HasNvnCache());
@@ -760,19 +753,18 @@ TEST_CASE("ScarletNX shares NVN entries across modules and drops invalidated win
         return module;
     };
     constexpr std::array<u32, 5> caller_code{
-        0xaa1e03e9, // mov x9, x30
-        0xd63f0040, // blr x2
-        0x91000400, // add x0, x0, #1
-        0xaa0903fe, // mov x30, x9
-        0xd65f03c0, // ret
+        0xaa1e03e9,
+        0xd63f0040,
+        0x91000400,
+        0xaa0903fe,
+        0xd65f03c0,
     };
-    constexpr std::array<u32, 2> target_code{0xd2800540, 0xd65f03c0}; // mov x0, #42; ret
+    constexpr std::array<u32, 2> target_code{0xd2800540, 0xd65f03c0};
     const auto caller = compile(entry, caller_code);
     const auto target = compile(callee, target_code);
 
     RtAPI rt{};
     snx_runtime_defaults(&rt);
-    // Return from the simulated missing function to the instruction after BLR.
     rt.miss = +[](CPU* cpu, u64) {
         cpu->x[0] = 0;
         cpu->pc = cpu->x[30];
@@ -802,13 +794,13 @@ TEST_CASE("ScarletNX links direct calls within a batch and retires a changed cal
     constexpr u64 callee = entry + 20;
     constexpr u64 return_pc = 0x1240000;
     constexpr std::array<u32, 7> code{
-        0xaa1e03e9, // mov x9, x30
-        0x94000004, // bl callee
-        0x91000400, // add x0, x0, #1
-        0xaa0903fe, // mov x30, x9
-        0xd65f03c0, // ret
-        0x91000800, // add x0, x0, #2
-        0xd65f03c0, // ret
+        0xaa1e03e9,
+        0x94000004,
+        0x91000400,
+        0xaa0903fe,
+        0xd65f03c0,
+        0x91000800,
+        0xd65f03c0,
     };
     const snx_code_range range{entry, code.data(), sizeof(code)};
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
@@ -841,7 +833,6 @@ TEST_CASE("ScarletNX links direct calls within a batch and retires a changed cal
     CPU cpu{};
     cpu.rt = &rt;
     cpu.x[30] = return_pc;
-    // No table. Only a direct link can reach the second function.
     caller(&cpu, entry);
     CHECK(cpu.pc == return_pc);
     CHECK(cpu.x[0] == (linked ? 3 : 1));
@@ -868,7 +859,6 @@ TEST_CASE("ScarletNX links direct calls within a batch and retires a changed cal
     cpu.x[0] = 7;
     caller(&cpu, entry);
     if (linked) {
-        // The guard exits to the outer dispatch loop with the exact continuation PC.
         CHECK(cpu.pc == callee);
         CHECK(cpu.x[0] == 7);
     } else {
@@ -906,9 +896,9 @@ TEST_CASE("ScarletNX batches an additional direct callee at a larger JIT budget"
     constexpr size_t CallIndex = Core::ScarletNxDefaultJitBudget - 1;
     constexpr size_t CalleeIndex = CallIndex + 2;
     constexpr u64 Callee = Entry + CalleeIndex * sizeof(u32);
-    std::vector<u32> code(CalleeIndex + 1, 0xd503201f);    // NOP
-    code[CallIndex] = 0x94000002;                        // BL to Callee
-    code[CallIndex + 1] = code[CalleeIndex] = 0xd65f03c0; // RET
+    std::vector<u32> code(CalleeIndex + 1, 0xd503201f);
+    code[CallIndex] = 0x94000002;
+    code[CallIndex + 1] = code[CalleeIndex] = 0xd65f03c0;
     const snx_code_range range{Entry, code.data(), code.size() * sizeof(u32)};
 
     std::unique_ptr<snx_recompiler, decltype(&snx_recompiler_free)> compiler{
@@ -972,7 +962,7 @@ TEST_CASE("ScarletNX profiles cold compilation and native cache reuse", "[scarle
     snx_recompiler_set_profile(compiler.get(), profile, &counters);
 
     constexpr u64 Entry = 0x10000;
-    constexpr std::array<u32, 2> code{0xd2800540, 0xd65f03c0}; // MOVZ X0, #42; RET
+    constexpr std::array<u32, 2> code{0xd2800540, 0xd65f03c0};
     const snx_code_range range{Entry, code.data(), sizeof(code)};
     const auto compile = [&] {
         const std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)> module{
@@ -1128,7 +1118,6 @@ TEST_CASE("ScarletNX fresh image validates relocations and finalizes distinct R/
     CHECK(snx_fresh_image_load(&bad, &trial.value, &invalid_backing) == -1);
     CHECK_FALSE(file_attempted);
 
-    // Retain the mappings together without loading files.
     std::array<ResidentImage, 128> residents;
     std::unordered_set<uintptr_t> bases;
     for (auto& [image] : residents) {
@@ -1183,7 +1172,7 @@ TEST_CASE("ScarletNX fresh deltas match cached dlopen dispatch and outlive retir
     constexpr u64 Return = Entry + 0x1000;
     using Module = std::unique_ptr<snx_recompiled, decltype(&snx_recompiled_free)>;
     const auto compile = [&](u32 value) {
-        const std::array<u32, 2> code{0xd2800000 | (value << 5), 0xd65f03c0}; // MOVZ; RET
+        const std::array<u32, 2> code{0xd2800000 | (value << 5), 0xd65f03c0};
         const snx_code_range range{Entry, code.data(), sizeof(code)};
         Module module{snx_recompile_from(compiler.get(), &range, 1, &Entry, 1, code.size(), nullptr,
                                          nullptr),
@@ -1277,7 +1266,7 @@ TEST_CASE("ScarletNX prunes unreachable helpers without dropping their dependenc
         &stats);
     constexpr u64 Entry = 0x10000;
     constexpr u64 Counter = 0x123456789;
-    constexpr std::array<u32, 3> code{0xd53be040, 0x1e622820, 0xd65f03c0}; // MRS; FADD D0,D1,D2; RET
+    constexpr std::array<u32, 3> code{0xd53be040, 0x1e622820, 0xd65f03c0};
     const snx_code_range range{Entry, code.data(), sizeof(code)};
     RtAPI runtime{};
     snx_runtime_defaults(&runtime);
@@ -1303,7 +1292,6 @@ TEST_CASE("ScarletNX prunes unreachable helpers without dropping their dependenc
         cpu.rt = &runtime;
         cpu.thread = &exception;
         cpu.x[30] = Entry + 0x1000;
-        // Subnormal inputs take Sail's floating-point helper path.
         cpu.v[1].d[0] = cpu.v[2].d[0] = 1;
         REQUIRE(snx_recompiled_bind(module.get(), &cpu) == 0);
         snx_recompiled_call(module.get(), &cpu, Entry);
@@ -1531,7 +1519,7 @@ TEST_CASE("ScarletNX fresh rejections never reach dlopen, dispatch or disk",
         CHECK(outcomes[SNX_PROFILE_CACHE_WRITE] == 0);
         CHECK(AnonymousMappingPermissions(fault.injected_at).empty());
         for (const auto& file : std::filesystem::directory_iterator{cache.get()}) {
-            CHECK(file.path().extension() == ".o"); // Only the independent LLVM runtime object.
+            CHECK(file.path().extension() == ".o");
         }
     }
 }
@@ -1575,7 +1563,6 @@ TEST_CASE("ScarletNX rejects even a known cache hit without a verified W^X polic
     const pid_t child = fork();
     REQUIRE(child >= 0);
     if (child == 0) {
-        // Deny the fresh loader's personality query in this child only.
         sock_filter filter[]{
             BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
             BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_personality, 0, 1),
@@ -1641,8 +1628,8 @@ TEST_CASE("ScarletNX keeps distinct modules without retaining file handles", "[s
     for (u32 value = 1; value <= ModuleCount; ++value) {
         CAPTURE(value);
         const std::array<u32, 2> code{
-            0xd2800000 | (value << 5), // MOVZ X0, #value
-            0xd65f03c0,                // RET
+            0xd2800000 | (value << 5),
+            0xd65f03c0,
         };
         const snx_code_range range{Entry, code.data(), sizeof(code)};
         auto& module = modules.emplace_back(
@@ -1697,7 +1684,7 @@ TEST_CASE("ScarletNX Win64 completes only verified single-page stores", "[scarle
         CHECK(cpu.Rip == start + (ok ? bytes.size() : 0));
         return ok;
     };
-    CHECK(store({0x4d, 0x89, 0x04, 0x0c}, 0x1020)); // mov [r12 + rcx], r8
+    CHECK(store({0x4d, 0x89, 0x04, 0x0c}, 0x1020));
     CHECK(value[0] == cpu.R8);
     CHECK(store({0xf3, 0x41, 0x0f, 0x7f, 0x44, 0x0c, 0xf0}, 0x1010));
     CHECK(value[0] == 0x88776655);

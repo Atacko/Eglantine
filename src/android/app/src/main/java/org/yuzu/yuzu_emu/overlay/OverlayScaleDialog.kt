@@ -60,7 +60,6 @@ class OverlayScaleDialog(
 
         scaleSlider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
             override fun onStartTrackingTouch(slider: Slider) {
-                // pass
             }
 
             override fun onStopTrackingTouch(slider: Slider) {
@@ -77,12 +76,10 @@ class OverlayScaleDialog(
 
         confirmButton.setOnClickListener {
             overlayControlData.individualScale = currentScale
-            //slider value is already saved on touch dispatch but just to be sure
             onScaleChanged(currentScale)
             dismiss()
         }
 
-        // both cancel button and back gesture should revert the scale change
         cancelButton.setOnClickListener {
             onScaleChanged(originalScale)
             dismiss()
@@ -99,14 +96,13 @@ class OverlayScaleDialog(
 
         show()
 
-        // TODO: this calculation is a bit rough, improve it later on
         window?.let { window ->
             val layoutParams = window.attributes
             layoutParams.gravity = Gravity.TOP or Gravity.START
 
             val density = context.resources.displayMetrics.density
             val dialogWidthPx = (320 * density).toInt()
-            val dialogHeightPx = (400 * density).toInt() // set your estimated dialog height
+            val dialogHeightPx = (400 * density).toInt()
 
             val screenHeight = context.resources.displayMetrics.heightPixels
 

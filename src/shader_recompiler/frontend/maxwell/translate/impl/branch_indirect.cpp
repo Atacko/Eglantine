@@ -22,7 +22,7 @@ void Check(u64 insn) {
         throw NotImplementedException("LMT");
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::BRX(u64 insn) {
     Check(insn);
@@ -32,4 +32,4 @@ void TranslatorVisitor::JMX(u64 insn) {
     Check(insn);
 }
 
-} // namespace Shader::Maxwell
+}

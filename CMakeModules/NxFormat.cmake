@@ -1,27 +1,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# nxformat (https://github.com/fab918/nxformat) reads and writes .nx game
-# archives. The core uses its header-only C++ reader, vendored in
-# externals/nxformat. The Qt frontend's NX converter calls its C library to
-# convert games to .nx and to edit them. The pinned release of that library is
-# downloaded and checked here; EGLANTINE_NXFORMAT_ROOT may instead point at an
-# unpacked release, such as a local build packed by nxformat's
-# tools/package_release.py. When neither is available, the frontend is built
-# without the converter.
-#
-# The static library is linked into the executable, so there is no shared
-# library to ship: a missing one stopped Eglantine from starting. Its variant
-# without Zstandard is used, so the converter runs on Eglantine's own bundled zstd
-# and the executable holds a single copy of it.
-#
-# MinGW cannot link the Windows release, which is built with MSVC (__chkstk,
-# _fltused). MinGW builds load nxformat.dll at run time instead
-# (src/yuzu/nx_tools_loader.cpp): the DLL is copied next to the executable, and
-# Eglantine still starts without it.
-#
-# Defines the eglantine_nxformat target when the converter is built, and
-# EGLANTINE_NXFORMAT_DLL for MinGW builds.
 set(EGLANTINE_NXFORMAT_ROOT "" CACHE PATH "Unpacked nxformat release (empty: download the pinned one)")
 
 function(eglantine_find_nxformat)
@@ -57,8 +36,6 @@ function(eglantine_find_nxformat)
         if (NOT EXISTS "${root}/lib/cmake/nxformat/nxformatConfig.cmake")
             set(url "https://github.com/fab918/nxformat/releases/download/${tag}/${name}.${ext}")
             set(archive "${CMAKE_BINARY_DIR}/externals/${name}.${ext}")
-            # The hash is checked here rather than by file(DOWNLOAD), which reports a failed
-            # download as a configure error.
             file(DOWNLOAD "${url}" "${archive}" TLS_VERIFY ON STATUS status)
             list(GET status 0 code)
             if (code EQUAL 0)
@@ -96,7 +73,6 @@ function(eglantine_find_nxformat)
         set_target_properties(nxformat::static_nozstd PROPERTIES IMPORTED_GLOBAL TRUE)
         set_property(TARGET nxformat::static_nozstd APPEND PROPERTY INTERFACE_LINK_LIBRARIES zstd::zstd)
         if (MSVC)
-            # The library is built against the release DLL runtime (/MD); Debug builds use /MDd.
             set_property(TARGET nxformat::static_nozstd APPEND PROPERTY INTERFACE_LINK_OPTIONS
                 "$<$<CONFIG:Debug>:/NODEFAULTLIB:msvcrt>")
         endif()

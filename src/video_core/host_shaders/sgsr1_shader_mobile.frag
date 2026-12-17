@@ -6,7 +6,6 @@
 precision highp float;
 precision highp int;
 
-// Operation modes: RGBA -> 1, RGBY -> 3, LERP -> 4
 #define OPERATION_MODE 1
 #define EDGE_THRESHOLD (8.0 / 255.0)
 
@@ -23,17 +22,15 @@ layout(location=0) out vec4 frag_color;
 
 vec4 weightY(vec4 dx, vec4 dy, vec4 std) {
     vec4 x = ((dx * dx) + (dy * dy)) * 0.55f + std;
-    return (x - 1.f) * (x - 4.f) * 3.8125f; // approx. of (x - 1) * (x - 4)^3
+    return (x - 1.f) * (x - 4.f) * 3.8125f;
 }
 
 void main() {
     vec4 color = textureLod(sampler0, texcoord.xy, 0.0f);
-    // image coord
     vec2 icoord = (texcoord * size + vec2(-0.5f, 0.5f));
     vec2 icoord_pixel = floor(icoord);
     vec2 coord = icoord_pixel * scale;
     vec2 pl = icoord - icoord_pixel;
-    // left: 0, right: 1, upDown: 2
     mat3x4 dg = mat3x4(
         textureGather(sampler0, coord, 1),
         textureGather(sampler0, coord + vec2(2.f * scale.x, 0.0f), 1),
@@ -64,20 +61,18 @@ void main() {
             ),
             dg[0] + dg[1] + dg[2]
         );
-        // compute final y with bounds
         vec2 yb = vec2(
-            min(min(dg[0].y, dg[0].z), min(dg[1].x, dg[1].w)), // min
-            max(max(dg[0].y, dg[0].z), max(dg[1].x, dg[1].w))  // max
+            min(min(dg[0].y, dg[0].z), min(dg[1].x, dg[1].w)),
+            max(max(dg[0].y, dg[0].z), max(dg[1].x, dg[1].w))
         );
         vec2 fvy = vec2(
             w[0].x + w[0].y + w[0].z + w[0].w,
             w[1].x + w[1].y + w[1].z + w[1].w
         );
         float fy = clamp((fvy.y / fvy.x) * edge_sharpness, yb[0], yb[1]);
-        // Smooth high contrast input
         float dy = clamp(fy - color.y + mean, -23.0f / 255.0f, 23.0f / 255.0f);
         color = clamp(color + dy, 0.0f, 1.0f);
     }
-    color.w = 1.0f;  //assume alpha channel is not used
+    color.w = 1.0f;
     frag_color.xyzw = color;
 }

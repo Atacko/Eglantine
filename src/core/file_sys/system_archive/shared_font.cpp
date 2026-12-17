@@ -27,7 +27,7 @@ VirtualFile PackBFTTF(const std::array<u8, Size>& data, const std::string& name)
     return std::make_shared<VectorVfsFile>(std::move(bfttf), name);
 }
 
-} // Anonymous namespace
+}
 
 VirtualDir FontNintendoExtension() {
     return std::make_shared<VectorVfsDirectory>(
@@ -74,4 +74,4 @@ VirtualDir FontChineseSimple() {
         std::vector<VirtualDir>{});
 }
 
-} // namespace FileSys::SystemArchive
+}

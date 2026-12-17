@@ -62,4 +62,4 @@ void TranslatorVisitor::CSETP(u64 insn) {
     ir.SetPred(csetp.dest_pred_b, result_b);
 }
 
-} // namespace Shader::Maxwell
+}

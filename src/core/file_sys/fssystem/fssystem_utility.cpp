@@ -24,4 +24,4 @@ void AddCounter(void* counter_, size_t counter_size, u64 value) {
     }
 }
 
-} // namespace FileSys
+}

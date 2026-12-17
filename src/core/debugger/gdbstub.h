@@ -56,4 +56,4 @@ struct GDBStub : public DebuggerFrontend {
     bool no_ack{};
 };
 
-} // namespace Core
+}

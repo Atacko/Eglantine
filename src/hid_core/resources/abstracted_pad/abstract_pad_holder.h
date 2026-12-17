@@ -25,7 +25,6 @@ struct AbstractAssignmentHolder {
 static_assert(sizeof(AbstractAssignmentHolder) == 0x18,
               "AbstractAssignmentHolder  is an invalid size");
 
-/// This is nn::hid::server::NpadAbstractedPadHolder
 class NpadAbstractedPadHolder final {
 public:
     Result RegisterAbstractPad(IAbstractedPad* abstracted_pad);
@@ -44,4 +43,4 @@ private:
     u32 list_size{};
     NpadJoyAssignmentMode assignment_mode{NpadJoyAssignmentMode::Dual};
 };
-} // namespace Service::HID
+}

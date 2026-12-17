@@ -32,4 +32,4 @@ namespace VideoCommon {
     return (std::min)(memory_layout_size, static_cast<u32>(8_MiB));
 }
 
-} // namespace VideoCommon
+}

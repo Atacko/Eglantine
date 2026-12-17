@@ -14,7 +14,6 @@ namespace {
 using Vulkan::Nvn::CommandStream;
 namespace vk = Vulkan::vk;
 
-// The callback may run on the Vulkan worker. Record the sequence for checks on the producer.
 struct Order {
     std::atomic<u32> seen{};
     std::atomic<bool> mismatch{};
@@ -114,7 +113,6 @@ TEST_CASE("NVN command stream owns payloads and drains before direct calls", "[n
             image = {};
         }
 
-        // A raw call with no known descriptor data size must join the earlier commands.
         const u32 value = next++;
         cmd.PushDescriptorSetWithTemplateKHR({}, {}, 0, &value);
         REQUIRE(order.seen.load() == next);
@@ -125,4 +123,4 @@ TEST_CASE("NVN command stream owns payloads and drains before direct calls", "[n
     CHECK(&CommandStream::Dispatch(direct) == &direct);
 }
 
-} // namespace
+}

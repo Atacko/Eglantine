@@ -4,9 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Emulator settings by name (reflection over Settings::values.linkage), debug knobs, determinism
-// presets and the NX2 env switches in effect. Web-service credentials and the MCP server's own
-// security settings are never exposed or changed.
 
 #include <algorithm>
 #include <cctype>
@@ -23,7 +20,7 @@
 #include "mcp/tools/tool_helpers.h"
 
 #ifdef _WIN32
-#include <stdlib.h> // _environ
+#include <stdlib.h>
 #else
 extern char** environ;
 #endif
@@ -32,15 +29,12 @@ namespace Mcp {
 
 namespace {
 
-/// ASCII lower-case copy of s, for case-insensitive matching.
 std::string Lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
 }
 
-/// Settings agents may not read or change: credentials, console identity (serials), and the MCP
-/// server's own access control.
 bool Hidden(const Settings::BasicSetting& s) {
     const std::string name = Lower(s.GetLabel());
     return s.GetCategory() == Settings::Category::WebService || name.starts_with("mcp_") ||
@@ -48,7 +42,6 @@ bool Hidden(const Settings::BasicSetting& s) {
            name.find("password") != std::string::npos || name.find("serial") != std::string::npos;
 }
 
-/// Looks up a setting by its exact config key. Returns nullptr if unknown or Hidden.
 Settings::BasicSetting* Find(const std::string& name) {
     auto& by_key = Settings::values.linkage.by_key;
     const auto it = by_key.find(name);
@@ -58,8 +51,6 @@ Settings::BasicSetting* Find(const std::string& name) {
     return it->second;
 }
 
-/// Name and value of a setting (enum values by name). With detail, also its category, default,
-/// type, runtime modifiability, raw enum index, range and per-game override state.
 json SettingJson(const Settings::BasicSetting& s, bool detail) {
     json out{{"name", s.GetLabel()}, {"value", s.IsEnum() ? s.Canonicalize() : s.ToString()}};
     if (detail) {
@@ -81,7 +72,6 @@ json SettingJson(const Settings::BasicSetting& s, bool detail) {
     return out;
 }
 
-/// Sets a setting from text; enum settings also accept their names (LoadString takes indices).
 std::string SetFromString(Settings::BasicSetting& s, const std::string& value) {
     const std::string before = s.ToString();
     if (s.IsEnum() && !value.empty() && !std::isdigit(static_cast<unsigned char>(value[0]))) {
@@ -98,8 +88,6 @@ std::string SetFromString(Settings::BasicSetting& s, const std::string& value) {
     return {};
 }
 
-/// settings_list: visible settings, optionally limited to one category (case-insensitive), a
-/// name substring, or values that differ from their default.
 ToolResult SettingsList(ToolContext&, const json& args) {
     const std::string filter = Lower(args.value("filter", ""));
     const std::string category = Lower(args.value("category", ""));
@@ -125,8 +113,6 @@ ToolResult SettingsList(ToolContext&, const json& args) {
     return ToolResult::Structured(json{{"settings", std::move(list)}});
 }
 
-/// settings_get: detailed SettingJson per requested name; unknown or hidden names get an error
-/// entry instead of failing the call.
 ToolResult SettingsGet(ToolContext&, const json& args) {
     json out = json::array();
     for (const auto& n : args.at("names")) {
@@ -140,13 +126,6 @@ ToolResult SettingsGet(ToolContext&, const json& args) {
     return ToolResult::Structured(json{{"settings", std::move(out)}});
 }
 
-/**
- * Sets each name -> value pair in changes on the calling thread, logging each change on the
- * timeline. Failures are reported per entry and do not stop the others.
- * @param apply When true and a game is running, asks the host to apply the new settings.
- * @return Per-setting before/after or error, with reboot_needed if a changed setting is not
- *         runtime-modifiable. is_error is set only when a single requested change failed.
- */
 ToolResult ApplyChanges(ToolContext& ctx, const json& changes, bool apply) {
     json results = json::array();
     bool any_error = false;
@@ -191,7 +170,6 @@ ToolResult ApplyChanges(ToolContext& ctx, const json& changes, bool apply) {
         out["reboot_needed"] = true;
     }
     ToolResult r = ToolResult::Structured(std::move(out));
-    // Any failed entry fails the call; the per-entry results say which ones applied.
     r.is_error = any_error;
     return r;
 }
@@ -200,8 +178,6 @@ ToolResult SettingsSet(ToolContext& ctx, const json& args) {
     return ApplyChanges(ctx, args.at("values"), true);
 }
 
-/// debug_knobs: applies 'value', then 'set' and 'clear' bit lists, to the 16-bit knob mask.
-/// Reading is always allowed; an actual change needs MCP writes enabled.
 ToolResult DebugKnobs(ToolContext& ctx, const json& args) {
     auto& knobs = Settings::values.debug_knobs;
     const u16 before = knobs.GetValue();
@@ -219,7 +195,6 @@ ToolResult DebugKnobs(ToolContext& ctx, const json& args) {
         if (!ctx.writes_allowed) {
             return ToolResult::Error("changing knobs needs MCP writes (Tools > MCP Server > Allow Writes)");
         }
-        // Reading is free; changing needs the control lease like the other state changes.
         ControlLease::Holder holder;
         if (ctx.control != nullptr && !ctx.session_id.empty() &&
             !ctx.control->Touch(ctx.session_id, holder)) {
@@ -245,8 +220,6 @@ ToolResult DebugKnobs(ToolContext& ctx, const json& args) {
                                                 "live without rebuilding."}});
 }
 
-/// set_determinism: maps rng_seed, rtc, language and region onto their settings (enabling the
-/// seed/RTC overrides) and applies them via ApplyChanges. clear wins over rng_seed and rtc.
 ToolResult SetDeterminism(ToolContext& ctx, const json& args) {
     json changes = json::object();
     if (args.contains("rng_seed")) {
@@ -273,8 +246,6 @@ ToolResult SetDeterminism(ToolContext& ctx, const json& args) {
     return ApplyChanges(ctx, changes, true);
 }
 
-/// env_switches: the emulator's own EDEN_* environment variables, optionally narrowed by a longer
-/// prefix. Other variables are never returned (the environment can hold unrelated credentials).
 ToolResult EnvSwitches(ToolContext&, const json& args) {
     const std::string prefix = args.value("prefix", "EDEN_");
     if (!prefix.starts_with("EDEN_")) {
@@ -302,7 +273,7 @@ ToolResult EnvSwitches(ToolContext&, const json& args) {
                  "relaunch with the variable set (the GPU profiler is live: gpu_profile)."}});
 }
 
-} // namespace
+}
 
 Settings::BasicSetting* FindAgentSetting(const std::string& name) {
     return Find(name);
@@ -312,7 +283,6 @@ std::string SetSettingFromText(Settings::BasicSetting& setting, const std::strin
     return SetFromString(setting, value);
 }
 
-/// Registers the settings, debug knob, determinism and environment switch tools.
 void RegisterSettingsTools(ToolRegistry& registry) {
     registry.Add(Tool{
         .name = "settings_list",
@@ -411,4 +381,4 @@ void RegisterSettingsTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

@@ -34,7 +34,7 @@ std::array<u32, 3> FifoInstruction(u32 method, bool end, u32 predicate = 0, u32 
     field(92, 4, second_emit);
     return {bits[2], bits[1], bits[0]};
 }
-} // namespace
+}
 
 TEST_CASE("Predicated native macro pairs consume both loads before the delay slot",
           "[video_core][native_macro]") {
@@ -86,7 +86,6 @@ TEST_CASE("A native macro ADD with the zero register still clears carry for ADDC
           "[video_core][native_macro]") {
     auto overflow = FifoInstruction(0x1100, true, 0, 2);
     auto zero = FifoInstruction(0x1200, false, 0, 2);
-    // The first ADD reads load0 and load1 instead of zero. Both second lanes use ADDC.
     overflow[2] |= (4U << 20) | (5U << 25);
     overflow[1] |= 1U << 14;
     zero[1] |= 1U << 14;

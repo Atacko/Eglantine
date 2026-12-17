@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// End-to-end compute: NVN2 (Ampere) compute programs dispatched through the replay on a headless
-// Vulkan device (skipped without one). The programs are tiny, hand-assembled from encodings the
-// DK compute shaders use (S2R, IMAD.MOV.U32 from the driver bank, IMAD, IADD3, STG.E, EXIT).
 
 #include <algorithm>
 #include <array>
@@ -67,7 +64,6 @@ public:
         regions.push_back(std::move(region));
         return regions.back().data;
     }
-    /// Like the real guest memory: a range may cover several regions (host runs).
     bool Read(u64 va, void* dst, size_t size) override {
         auto* out = static_cast<u8*>(dst);
         while (size != 0) {
@@ -102,8 +98,6 @@ public:
         return Find(va, 1);
     }
 
-    // Page tracking (GuestMemory::Track), as the core's page tracker: only armed pages count, and
-    // only writes made through CpuWrite (the guest CPU), not through Write/Pointer (the HLE).
     u64 Track(u64 va, u64 size) override {
         if (!tracking) {
             return 0;
@@ -165,7 +159,6 @@ public:
         }
         return false;
     }
-    /// A guest CPU store: the bytes change and armed pages become dirty.
     void CpuWrite(u64 va, const void* src, size_t size) {
         REQUIRE(Write(va, src, size));
         for (Tracker& t : trackers) {
@@ -186,7 +179,6 @@ private:
     };
     std::vector<Tracker> trackers;
 
-    /// Bytes from `va` on that lie in one region, at most `size`; 0 when `va` is unmapped.
     size_t Chunk(u64 va, size_t size) const {
         for (const Region& region : regions) {
             if (va >= region.base && va - region.base < region.size) {
@@ -221,9 +213,6 @@ struct HeadlessVulkan {
     std::mutex submit_mutex;
 };
 
-/// The device the NVN replay runs on in the emulator: created for a Switch 2 program, which makes
-/// it enable VK_EXT_external_memory_host (pool imports; storage shadows and pool mirrors work on
-/// imported pools only). The flag is put back afterwards.
 std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
     struct ProgramFlag {
         const bool previous = Settings::CurrentProgramIsSwitch2();
@@ -257,9 +246,7 @@ std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
     }
 }
 
-// ---- record encoding ---------------------------------------------------------------------------
 
-/// Header + `payload` + trailing `extra` bytes, padded to 8.
 template <typename T>
 void Push(std::vector<u64>& list, VC::Op op, const T& payload,
           std::span<const u8> extra = {}, u16 flags = 0) {
@@ -285,7 +272,6 @@ void PushEnd(std::vector<u64>& list) {
     header->size = 8;
 }
 
-// ---- Ampere programs -----------------------------------------------------------------------------
 
 struct Inst {
     u32 w[4];
@@ -295,23 +281,18 @@ constexpr u32 Sched = 0x000fe200;
 constexpr Inst S2R(u32 rd, u32 special) {
     return {{0x00007919 | (rd << 16), 0, special << 8, 0x000e2200}};
 }
-/// IMAD.MOV.U32 rd, RZ, RZ, c[0][byte_offset]
 constexpr Inst MovC0(u32 rd, u32 byte_offset) {
     return {{0xff007624 | (rd << 16), byte_offset << 6, 0x078e00ff, Sched}};
 }
-/// IMAD rd, ra, imm, RZ
 constexpr Inst MulImm(u32 rd, u32 ra, u32 imm) {
     return {{0x00007824 | (rd << 16) | (ra << 24), imm, 0x078e02ff, Sched}};
 }
-/// IADD3 rd, ra, rb, RZ
 constexpr Inst Add(u32 rd, u32 ra, u32 rb) {
     return {{0x00007210 | (rd << 16) | (ra << 24), rb, 0x07ffe0ff, Sched}};
 }
-/// IADD3 rd, ra, imm, RZ
 constexpr Inst AddImm(u32 rd, u32 ra, u32 imm) {
     return {{0x00007810 | (rd << 16) | (ra << 24), imm, 0x07ffe0ff, Sched}};
 }
-/// STG.E.32 [ra.64], rs
 constexpr Inst Stg(u32 ra, u32 rs) {
     return {{0x00007386 | (ra << 24), rs, 0x0010a900, Sched}};
 }
@@ -331,7 +312,6 @@ struct Counts {
     u32 images{};
 };
 
-/// A compute program binary (control + code) with the driver bank layout of `counts`.
 VC::ProgramDesc MakeProgram(u64 serial, std::span<const Inst> program, Counts counts) {
     const u32 inst_bytes = static_cast<u32>(program.size() * sizeof(Inst));
     const u32 c1_offset = (inst_bytes + 0xff) / 0x100 * 0x100;
@@ -342,7 +322,7 @@ VC::ProgramDesc MakeProgram(u64 serial, std::span<const Inst> program, Counts co
     Put32(control, 0x40, c1_offset);
     Put32(control, 0x44, c1_offset);
     control[0x4c] = 12;
-    control[0x56] = 5; // compute
+    control[0x56] = 5;
     Put32(control, 0x58, 1);
     Put32(control, 0x5c, 1);
     Put32(control, 0x60, 1);
@@ -371,7 +351,6 @@ constexpr u64 POOL_CPU_CACHED = 4;
 constexpr u64 POOL_VA = 0x4000'0000;
 constexpr u64 PROGRAM = 100;
 
-/// Records BindProgram + BindStorageBuffers (slot 0) for the compute stage.
 void BindCompute(std::vector<u64>& list, u64 program, u64 storage_address, u64 storage_size) {
     Push(list, VC::Op::BindProgram,
          VC::BindProgramPayload{.program_serial = program, .stages = 1u << 5});
@@ -390,8 +369,6 @@ VC::Submission MakeSubmission(u64 seq, std::vector<u64> list, std::vector<u64> r
     return submission;
 }
 
-/// Group `i` stores (i + 100) at word i of storage buffer 0:
-///   R0 = CTAID.X; R2:R3 = c0[storage 0] + 4 * R0; STG [R2.64], R0 + 100
 std::array<Inst, 8> FillProgram(u32 storage_entry_offset) {
     return {{S2R(0, SR_CTAID_X), MovC0(2, storage_entry_offset), MovC0(3, storage_entry_offset + 4),
              MulImm(5, 0, 4), Add(2, 2, 5), AddImm(6, 0, 100), Stg(2, 6), Exit}};
@@ -412,7 +389,6 @@ void RunFill(HeadlessVulkan& vulkan, bool allow_import, bool indirect) {
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
-    // Uniform entry at 0x10, storage entry at 0x20.
     const auto program = FillProgram(0x20);
     context.CreateProgram(MakeProgram(PROGRAM, program, {.uniform = 1, .storage = 1}));
 
@@ -433,7 +409,7 @@ void RunFill(HeadlessVulkan& vulkan, bool allow_import, bool indirect) {
         INFO("group " << i);
         REQUIRE(words[i] == 100 + i);
     }
-    REQUIRE(words[GROUPS] == 0xCDCDCDCDu); // no group beyond the dispatch wrote anything
+    REQUIRE(words[GROUPS] == 0xCDCDCDCDu);
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     REQUIRE(stats.ops_failed == 0);
     REQUIRE(stats.ops_unsupported == 0);
@@ -452,7 +428,7 @@ void RunFill(HeadlessVulkan& vulkan, bool allow_import, bool indirect) {
     REQUIRE(skipped == 0);
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN compute: a dispatch runs its groups against a bound storage buffer",
           "[nvn][compute]") {
@@ -494,8 +470,6 @@ TEST_CASE("NVN compute: push constants reach the driver bank", "[nvn][compute]")
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
-    // 4 push words at 0x10, one uniform entry at 0x20, one storage entry at 0x30. The program
-    // stores push word 2 (c0+0x18) at the start of the storage buffer.
     const std::array<Inst, 6> program{{S2R(0, SR_CTAID_X), MovC0(2, 0x30), MovC0(3, 0x34),
                                        MovC0(6, 0x18), Stg(2, 6), Exit}};
     context.CreateProgram(MakeProgram(PROGRAM, program, {.push_words = 4, .uniform = 1, .storage = 1}));
@@ -529,9 +503,6 @@ TEST_CASE("NVN compute: the driver bank header holds its size and the group coun
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
-    // No push words, no uniform entry, one storage entry at 0x10: the bank is 0x20 bytes. The
-    // program stores c0+0x0, +0x4, +0x8 and +0xc into consecutive words of the storage buffer.
-    // DK's own dispatches show {bank size, group x, group y, group z} there (legacy cbuf 0).
     const std::array<Inst, 14> program{{MovC0(2, 0x10), MovC0(3, 0x14), MovC0(6, 0x0), Stg(2, 6),
                                         AddImm(2, 2, 4), MovC0(6, 0x4), Stg(2, 6),
                                         AddImm(2, 2, 4), MovC0(6, 0x8), Stg(2, 6),
@@ -597,8 +568,6 @@ TEST_CASE("NVN compute: with asynchronous shaders a dispatch waits for its pipel
         return u64{~0ull};
     };
 
-    // The very first lookup compiles (the emulated path's compute pipelines wait for their build
-    // too): the dispatch runs on its first use, nothing is skipped.
     dispatch(1);
     u32 words[GROUPS];
     std::memcpy(words, data + 0x1000, sizeof(words));
@@ -610,15 +579,9 @@ TEST_CASE("NVN compute: with asynchronous shaders a dispatch waits for its pipel
     REQUIRE(context.Stats().ops_failed == 0);
 }
 
-// ---- storage shadows (nvn_draw_shadow.cpp) -----------------------------------------------------
-//
-// A written storage range of an imported pool (up to 1 MiB) is bound through a device-local shadow;
-// the guest's bytes must hold what the GPU wrote once the submission completed, whatever happened
-// to the shadow in between.
 
 namespace {
 
-/// Group i stores (base + i) at word i of storage buffer 0.
 std::array<Inst, 8> FillProgramBase(u32 storage_entry_offset, u32 base) {
     return {{S2R(0, SR_CTAID_X), MovC0(2, storage_entry_offset), MovC0(3, storage_entry_offset + 4),
              MulImm(5, 0, 4), Add(2, 2, 5), AddImm(6, 0, base), Stg(2, 6), Exit}};
@@ -629,20 +592,17 @@ constexpr u64 PROGRAM_ARGS = 110;
 constexpr u64 PROGRAM_COPY = 111;
 constexpr u64 STORAGE_VA = POOL_VA + 0x1000;
 
-/// LDG.E rd, [ra.64] (opcode 0x981; nvdisasm: "LDG.E R4[R2.64]" for rd 4, ra 2).
 constexpr Inst LdgE(u32 rd, u32 ra) {
     return {{0x00007981 | (rd << 16) | (ra << 24), 0, 0x0c1e1900, 0x000ea800}};
 }
 constexpr u64 PROGRAM_RAW_READ = 113;
 constexpr u64 PROGRAM_RAW_WRITE = 114;
 
-/// Read a guest address carried in the push constants, then store the result through storage 0.
 std::array<Inst, 7> RawReadProgram() {
     return {{MovC0(2, 0x10), MovC0(3, 0x14), LdgE(4, 2), MovC0(8, 0x20),
              MovC0(9, 0x24), Stg(8, 4), Exit}};
 }
 
-/// Store through both the raw guest pointer and storage descriptor (which must alias one mirror).
 std::array<Inst, 8> RawWriteProgram() {
     return {{MovC0(2, 0x10), MovC0(3, 0x14), AddImm(6, 255, 0x1234), Stg(2, 6),
              MovC0(8, 0x20), MovC0(9, 0x24), Stg(8, 6), Exit}};
@@ -654,16 +614,12 @@ void PushRawAddress(std::vector<u64>& list, u64 address) {
          {reinterpret_cast<const u8*>(&address), sizeof(address)});
 }
 
-/// Group i stores word i of storage buffer 0 plus one at word i of storage buffer 1 (entries at
-/// c0[0x20] and c0[0x30]).
 std::array<Inst, 12> CopyPlusOneProgram() {
     return {{S2R(0, SR_CTAID_X), MovC0(2, 0x20), MovC0(3, 0x24), MulImm(5, 0, 4), Add(2, 2, 5),
              LdgE(4, 2), MovC0(8, 0x30), MovC0(9, 0x34), Add(8, 8, 5), AddImm(6, 4, 1), Stg(8, 6),
              Exit}};
 }
 
-/// Group i stores 100 + i at word i of storage buffer 0 and 200 + i at word i of storage buffer 1
-/// (entries at c0[0x20] and c0[0x30]).
 std::array<Inst, 13> FillTwoProgram() {
     return {{S2R(0, SR_CTAID_X), MovC0(2, 0x20), MovC0(3, 0x24), MulImm(5, 0, 4), Add(2, 2, 5),
              AddImm(6, 0, 100), Stg(2, 6), MovC0(8, 0x30), MovC0(9, 0x34), Add(8, 8, 5),
@@ -672,7 +628,6 @@ std::array<Inst, 13> FillTwoProgram() {
 
 constexpr u64 PROGRAM_TWO = 112;
 
-/// BindProgram + BindStorageBuffers (slots 0 and 1) for the compute stage.
 void BindCompute2(std::vector<u64>& list, u64 program, u64 source, u64 destination, u64 size) {
     Push(list, VC::Op::BindProgram,
          VC::BindProgramPayload{.program_serial = program, .stages = 1u << 5});
@@ -688,13 +643,6 @@ u32 WordAt(const u8* data, u64 offset) {
     return value;
 }
 
-/// A context over one CPU-cached 64 KiB pool filled with 0xCD, two fill programs (base 100 and
-/// 200), a fill program with base 1 (indirect group counts) and a copy program (word i of storage
-/// 1 = word i of storage 0 + 1). `Imported()` is false only on a device without
-/// VK_EXT_external_memory_host (or with imports switched off): the shadow and mirror paths are
-/// not taken there, only the guest bytes are checked. On a device with it the pool must import,
-/// so these tests never pass silently without taking the paths they are about. `pool_mirror`:
-/// ContextOptions::pool_mirror; the second constructor takes the whole options.
 struct ShadowRig {
     explicit ShadowRig(HeadlessVulkan& vulkan, u32 pool_mirror = 0)
         : ShadowRig(vulkan, Vulkan::Nvn::ContextOptions{.pool_mirror = pool_mirror}) {}
@@ -725,7 +673,6 @@ struct ShadowRig {
                                        PROGRAM_TWO, PROGRAM_RAW_READ, PROGRAM_RAW_WRITE, 1}));
         REQUIRE(context.Wait(seq, 60s));
     }
-    /// After a Run: whether the pool was imported (required where the device can import it).
     [[nodiscard]] bool Imported() const {
         const Vulkan::Nvn::ContextStats stats = context.Stats();
         const bool imported = stats.pools_imported != 0;
@@ -748,7 +695,7 @@ void Dispatch(std::vector<u64>& list, u64 program, u64 address, u64 size, u32 gr
     Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = groups, .y = 1, .z = 1});
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN storage shadow: dispatches over one range share a shadow and write it back once",
           "[nvn][compute]") {
@@ -767,7 +714,6 @@ TEST_CASE("NVN storage shadow: dispatches over one range share a shadow and writ
         INFO("word " << i);
         REQUIRE(WordAt(rig.data, 0x1000 + i * 4) == expected[i]);
     }
-    // The range around the written words keeps the guest's bytes (the shadow started as a copy).
     REQUIRE(WordAt(rig.data, 0x1000 + 6 * 4) == 0xCDCDCDCDu);
     REQUIRE(WordAt(rig.data, 0x1000 + 4092) == 0xCDCDCDCDu);
     REQUIRE(WordAt(rig.data, 0x0FFC) == 0xCDCDCDCDu);
@@ -821,7 +767,6 @@ TEST_CASE("NVN storage shadow: a partly overlapping range is not served from the
     }
     ShadowRig rig(*vulkan);
     std::vector<u64> list;
-    // Words 0-5 of [0x1000, 0x2000), then words 4-6 of the same bytes through [0x1010, 0x2010).
     Dispatch(list, PROGRAM, STORAGE_VA, 4096, 6);
     Dispatch(list, PROGRAM_2, STORAGE_VA + 16, 4096, 3);
     rig.Run(1, std::move(list));
@@ -854,7 +799,6 @@ TEST_CASE("NVN storage shadow: guest writes between submissions reach the next s
     for (u32 i = 0; i < 6; ++i) {
         REQUIRE(WordAt(rig.data, 0x1000 + i * 4) == 100 + i);
     }
-    // The game rewrites some of the bytes (and fills the rest of the range) after the fence.
     const u32 guest_word = 0x12345678;
     rig.memory.CpuWrite(STORAGE_VA + 4 * 8, &guest_word, sizeof(guest_word));
     rig.memory.CpuWrite(STORAGE_VA + 4 * 2, &guest_word, sizeof(guest_word));
@@ -864,7 +808,7 @@ TEST_CASE("NVN storage shadow: guest writes between submissions reach the next s
 
     REQUIRE(WordAt(rig.data, 0x1000) == 200);
     REQUIRE(WordAt(rig.data, 0x1004) == 201);
-    REQUIRE(WordAt(rig.data, 0x1008) == guest_word); // not written by the second dispatch
+    REQUIRE(WordAt(rig.data, 0x1008) == guest_word);
     REQUIRE(WordAt(rig.data, 0x100c) == 103);
     REQUIRE(WordAt(rig.data, 0x1000 + 4 * 8) == guest_word);
     REQUIRE(rig.context.Stats().ops_failed == 0);
@@ -879,7 +823,6 @@ namespace {
 constexpr u64 TEXTURE_POOL_VA = 0x1000'0000;
 constexpr u64 VERTEX_PROGRAM = 102;
 
-/// A vertex program (NVN2 control + code behind the 0x50-byte graphics header).
 VC::ProgramDesc MakeVertexProgram(u64 serial, std::span<const Inst> program) {
     const u32 header = VC::GraphicsHeaderBytes;
     const u32 inst_bytes = header + static_cast<u32>(program.size() * sizeof(Inst));
@@ -891,12 +834,12 @@ VC::ProgramDesc MakeVertexProgram(u64 serial, std::span<const Inst> program) {
     Put32(control, 0x40, c1_offset);
     Put32(control, 0x44, c1_offset);
     control[0x4c] = 12;
-    control[0x56] = 0; // vertex
+    control[0x56] = 0;
     Put32(control, 0x58, 8);
     Put32(control, 0x5c, 4);
     Put32(control, 0x60, 2);
     std::vector<u8> code(c1_offset, 0);
-    Put32(code, 0, 1u << 10); // SPH type: vertex
+    Put32(code, 0, 1u << 10);
     std::memcpy(code.data() + header, program.data(), program.size_bytes());
     VC::ProgramDesc desc{};
     desc.serial = serial;
@@ -906,14 +849,12 @@ VC::ProgramDesc MakeVertexProgram(u64 serial, std::span<const Inst> program) {
     return desc;
 }
 
-/// Every vertex stores `value` at word `word` of storage buffer 0 (the vertex driver bank holds the
-/// storage entries at c0[0x110]).
 std::array<Inst, 6> StoreProgram(u32 word, u32 value) {
     return {{MovC0(2, 0x110), MovC0(3, 0x114), AddImm(2, 2, word * 4), AddImm(6, 255, value),
              Stg(2, 6), Exit}};
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN storage shadow: a render pass writing a storage range reaches the guest bytes",
           "[nvn][compute][mkw]") {
@@ -933,9 +874,9 @@ TEST_CASE("NVN storage shadow: a render pass writing a storage range reaches the
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
-                        .flags = 1 /* CPU_NO_ACCESS */});
+                        .flags = 1 });
     VC::TextureDesc target{};
-    target.target = 1; // 2D
+    target.target = 1;
     target.format = 0x25;
     target.width = 16;
     target.height = 16;
@@ -945,9 +886,6 @@ TEST_CASE("NVN storage shadow: a render pass writing a storage range reaches the
     target.pool_serial = 2;
     target.pool_offset = 0;
     context.CreateTexture(target);
-    // Two draws of one pass store through [0x1000, 0x2000) (one shadow, the second binding is
-    // served from it); a third draw stores through [0x4000, 0x5000), which first appears in the
-    // open pass and stays in host memory.
     const auto first = StoreProgram(0, 0x1337);
     const auto second = StoreProgram(1, 0x2468);
     context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, first));
@@ -1023,10 +961,10 @@ TEST_CASE("Raw GPU addresses still resolve after a table rebuild", "[nvn][raw-ta
         rig.context.Submit(MakeSubmission(seq, std::move(list), {1, PROGRAM_RAW_READ, seq + 1}));
     };
     rig.context.CreatePool({.serial = 2, .guest_address = source_a, .size = 64_KiB,
-                            .flags = 1 /* CPU_NO_ACCESS */});
+                            .flags = 1 });
     queue_read(1, source_a, POOL_VA + 4096);
     rig.context.CreatePool({.serial = 3, .guest_address = source_b, .size = 64_KiB,
-                            .flags = 1 /* CPU_NO_ACCESS */});
+                            .flags = 1 });
     queue_read(2, source_b, POOL_VA + 8192);
     REQUIRE(rig.context.Wait(2, 60s));
     CHECK(WordAt(rig.data, 4096) == first);
@@ -1056,7 +994,7 @@ TEST_CASE("MKW first color attachment load preserves channels outside a masked c
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
                         .flags = cpu_visible ? static_cast<u32>(POOL_CPU_CACHED)
-                                             : 1u /* CPU_NO_ACCESS */});
+                                             : 1u });
     context.CreateTexture({.target = 1, .format = 0x25, .width = 16, .height = 16,
                            .depth = 1, .levels = 1, .serial = 10, .pool_serial = 2});
     std::vector<u64> list;
@@ -1090,8 +1028,6 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     FakeMemory memory;
     u8* data = memory.Add(POOL_VA, 64_KiB);
     memory.Add(TEXTURE_POOL_VA, 1_MiB);
-    // A loader still indexing the disk cache deliberately postpones new compiles.
-    // Start with an empty in-memory cache so both requests must be built here.
     auto& disk_cache = Settings::values.use_disk_shader_cache;
     const bool previous = disk_cache.GetValue();
     SCOPE_EXIT { disk_cache.SetValue(previous); };
@@ -1104,7 +1040,7 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
-                        .flags = 1 /* CPU_NO_ACCESS */});
+                        .flags = 1 });
     VC::TextureDesc target{};
     target.target = 1;
     target.format = 0x25;
@@ -1115,7 +1051,7 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     target.serial = 10;
     target.pool_serial = 2;
     context.CreateTexture(target);
-    target.format = 0x0B; // R32UI
+    target.format = 0x0B;
     target.serial = 11;
     target.pool_offset = 64_KiB;
     context.CreateTexture(target);
@@ -1143,7 +1079,6 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     auto submission = MakeSubmission(1, std::move(first), {VERTEX_PROGRAM, 10, 11, 1, 2});
 
     auto& next = submission.lists.emplace_back();
-    // Lookahead can cross buffer writes because it only reads the submitted handles.
     const u32 update = 0x4567;
     Push(next, VC::Op::UpdateUniformBuffer, VC::UpdateUniformBufferPayload{POOL_VA + 0x3000, 4},
          {reinterpret_cast<const u8*>(&update), sizeof(update)});
@@ -1165,7 +1100,6 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
     REQUIRE(context.Wait(1, 60s));
     CHECK(context.Stats().ops_failed == 0);
     CHECK(context.Stats().ops_unsupported == 0);
-    // One job at first bind and one at the following attachment format change.
     CHECK(notify.ShadersBuilding() == 2);
     CHECK(WordAt(data, 0x1000) == 0x1337);
     CHECK(WordAt(data, 0x2000) == 0x1234);
@@ -1173,9 +1107,6 @@ TEST_CASE("MKW graphics lookahead preserves live attachments across passes and l
 
 TEST_CASE("NVN draw: vertex programs read the draw's base instance from c0[0x644]",
           "[nvn][compute]") {
-    // OoT's text vertex program (f1f183d55f7989b9) indexes its glyph records with
-    // c0[0x644] + instance id: two draws of one string share the records, the second starts at
-    // its base instance. The SDK's instanced draw macros write the base instance there.
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -1184,16 +1115,16 @@ TEST_CASE("NVN draw: vertex programs read the draw's base instance from c0[0x644
     u8* data = memory.Add(POOL_VA, 64_KiB);
     std::memset(data, 0xCD, 64_KiB);
     constexpr u64 INDICES = 0x8000;
-    std::memset(data + INDICES, 0, 12); // three u32 indices 0
+    std::memset(data + INDICES, 0, 12);
     memory.Add(TEXTURE_POOL_VA, 1_MiB);
     Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
-                        .flags = 1 /* CPU_NO_ACCESS */});
+                        .flags = 1 });
     VC::TextureDesc target{};
-    target.target = 1; // 2D
+    target.target = 1;
     target.format = 0x25;
     target.width = 16;
     target.height = 16;
@@ -1203,9 +1134,6 @@ TEST_CASE("NVN draw: vertex programs read the draw's base instance from c0[0x644
     target.pool_serial = 2;
     target.pool_offset = 0;
     context.CreateTexture(target);
-    // Every vertex stores n = c0[0x644] + instance id at word n of storage buffer 0.
-    //   MOV R6, c[0x0][0x644] (the text program's own word, register changed)
-    //   ALD R7, a[0x2f8] (instance id)
     constexpr Inst MovBaseInstance{{0x00067a02, 0x00019100, 0x00000f00, Sched}};
     constexpr Inst AldInstanceId{{0xff077321, 0x0002f8ff, 0x00000000, 0x000e2800}};
     const std::array<Inst, 9> program{{MovC0(2, 0x110), MovC0(3, 0x114), MovBaseInstance,
@@ -1248,12 +1176,6 @@ TEST_CASE("NVN draw: vertex programs read the draw's base instance from c0[0x644
     }
 }
 
-// ---- pool mirrors (nvn_pool_mirror.h, nvn_draw_shadow.cpp) ---------------------------------------
-//
-// With ContextOptions::pool_mirror the storage ranges of an imported pool are served from a VRAM
-// copy of the pool that outlives command buffers: only pages that are stale in it are copied in
-// (first use, guest CPU writes the page tracker saw, replay writes through the pool's buffer), and
-// a written range goes back into the guest bytes word by word at the end of the command buffer.
 
 
 TEST_CASE("NVN storage VRAM raw aliases preserve CPU and GPU visibility", "[nvn][compute]") {
@@ -1272,16 +1194,13 @@ TEST_CASE("NVN storage VRAM raw aliases preserve CPU and GPU visibility", "[nvn]
     constexpr u64 DESTINATION = POOL_VA + 0x3000;
     constexpr u64 TARGET = POOL_VA + 0x4000;
 
-    // Create the pool mirror before the CPU modifies a source page.
     std::vector<u64> seed;
     Dispatch(seed, PROGRAM, SOURCE, 4096, 1);
     rig.Run(1, std::move(seed));
     if (!rig.Imported()) {
         SKIP("raw-global storage mirroring requires host-imported guest pools");
     }
-    // Default options enable storage VRAM on a device with the required raw-global features.
     REQUIRE(rig.context.Stats().vram_mirrors == 1);
-    // The first raw read populates every pool page that a raw pointer could address.
     std::vector<u64> warm_read;
     BindCompute(warm_read, PROGRAM_RAW_READ, DESTINATION, 4096);
     PushRawAddress(warm_read, SOURCE);
@@ -1289,7 +1208,6 @@ TEST_CASE("NVN storage VRAM raw aliases preserve CPU and GPU visibility", "[nvn]
     rig.Run(2, std::move(warm_read));
     const u64 copy_in_before_cpu_write = rig.context.Stats().vram_copy_in_bytes;
 
-    // Only the page the CPU changed should be copied in again.
     const u32 cpu_value = 0x12345678;
     rig.memory.CpuWrite(SOURCE, &cpu_value, sizeof(cpu_value));
     std::vector<u64> read;
@@ -1300,7 +1218,6 @@ TEST_CASE("NVN storage VRAM raw aliases preserve CPU and GPU visibility", "[nvn]
     REQUIRE(WordAt(rig.data, 0x3000) == cpu_value);
     CHECK(rig.context.Stats().vram_copy_in_bytes - copy_in_before_cpu_write == 4_KiB);
 
-    // Raw and descriptor stores in one dispatch alias the same device-local pool copy.
     std::vector<u64> write;
     BindCompute(write, PROGRAM_RAW_WRITE, TARGET, 4096);
     PushRawAddress(write, TARGET);
@@ -1309,7 +1226,6 @@ TEST_CASE("NVN storage VRAM raw aliases preserve CPU and GPU visibility", "[nvn]
     REQUIRE(WordAt(rig.data, 0x4000) == 0x1234);
     const u64 copy_in_after_write = rig.context.Stats().vram_copy_in_bytes;
 
-    // A later raw read must consume the GPU-written mirror without importing stale guest bytes.
     std::vector<u64> reread;
     BindCompute(reread, PROGRAM_RAW_READ, DESTINATION, 4096);
     PushRawAddress(reread, TARGET);
@@ -1340,7 +1256,6 @@ TEST_CASE("NVN pool mirror: raw-global draws keep the mirror entries live (TRY_R
         !vulkan->device->IsDescriptorAliasingSupported()) {
         SKIP("raw-global memory is unsupported on this Vulkan device");
     }
-    // Written for TRY_STORAGE_RAW_WRITE_THROUGH off (now on by default): pin it for this test.
     namespace D = Common::DiagRequest;
     struct SwitchGuard {
         bool initial = D::TrySwitchEnabled("TRY_STORAGE_RAW_WRITE_THROUGH");
@@ -1354,9 +1269,6 @@ TEST_CASE("NVN pool mirror: raw-global draws keep the mirror entries live (TRY_R
     constexpr u64 TARGET = POOL_VA + 0x4000;
     constexpr u64 RAW_A = POOL_VA + 0x8000;
     constexpr u64 RAW_B = POOL_VA + 0x9000;
-    // The same list with the switch off (every raw draw ends the entries and the raw-writing
-    // draws snapshot the pool again) and on: identical guest bytes, fewer entry round trips.
-    // EDEN_NX2_TRY_RAW_KEEP_ENTRIES is on unless the environment says 0 (the unset case).
     const char* const env = std::getenv("EDEN_NX2_TRY_RAW_KEEP_ENTRIES");
     const bool default_on = env == nullptr || *env == '\0' || std::string_view{env} != "0";
     for (const std::optional<bool> option : {std::optional<bool>{false}, std::optional<bool>{true},
@@ -1394,12 +1306,9 @@ TEST_CASE("NVN pool mirror: raw-global draws keep the mirror entries live (TRY_R
         REQUIRE(stats.ops_failed == 0);
         REQUIRE(stats.ops_unsupported == 0);
         if (keep) {
-            // One entry for the first dispatch, one whole-pool entry for both raw-writing draws.
             CHECK(stats.shadow_flush_raw == 0);
             CHECK(stats.shadow_creates == 2);
         } else {
-            // The first raw draw ends the first entry, the second ends the whole-pool entry that
-            // the first one made, and the second raw-writing draw snapshots the pool again.
             CHECK(stats.shadow_flush_raw == 2);
             CHECK(stats.shadow_creates == 3);
         }
@@ -1449,11 +1358,8 @@ TEST_CASE("NVN storage mirror: raw writes reach guest memory without whole-pool 
         REQUIRE(stats.ops_unsupported == 0);
         CHECK(stats.shadow_flush_raw == 0);
         if (write_through) {
-            // The initial descriptor range and the two small descriptor writes are snapshotted;
-            // raw writes do not add a full-pool snapshot.
             CHECK(stats.shadow_bytes_in == 3 * 4096);
         } else {
-            // The raw write snapshots the whole imported pool for the segment merge.
             CHECK(stats.shadow_bytes_in == 4096 + 64_KiB);
         }
     }
@@ -1464,7 +1370,6 @@ TEST_CASE("NVN storage VRAM refuses pools above its configured size limit", "[nv
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
-    // vtxcov 0: TRY_VTXCOV_BIGPOOL (on by default) gives an oversized pool a read-only mirror.
     ShadowRig rig(*vulkan, Vulkan::Nvn::ContextOptions{
                                 .try_storage_vram = true,
                                 .try_storage_vram_max_bytes = 32_KiB,
@@ -1503,7 +1408,6 @@ TEST_CASE("NVN storage VRAM: a written range of a refused pool goes through a co
         std::vector<u64> list;
         Dispatch(list, PROGRAM, STORAGE_VA, 4096, 6);
         Dispatch(list, PROGRAM_2, STORAGE_VA, 4096, 3);
-        // Groups 0-2 store 1, 2, 3: the indirect dispatch runs 1 x 2 x 3 groups, all with CTAID.X 0.
         Dispatch(list, PROGRAM_ARGS, ARGS, 4096, 3);
         BindCompute(list, PROGRAM_2, TARGET, 4096);
         Push(list, VC::Op::Dispatch, VC::DispatchPayload{.indirect = ARGS});
@@ -1530,8 +1434,6 @@ TEST_CASE("NVN storage VRAM: a written range of a refused pool goes through a co
         REQUIRE(stats.vram_mirrors == 0);
         REQUIRE(stats.vram_mirror_refused == 1);
         if (refused_shadow) {
-            // The two dispatches share the storage shadow; the indirect arguments' shadow goes
-            // back before the indirect dispatch reads them from the guest memory.
             CHECK(stats.shadow_creates == 3);
             CHECK(stats.shadow_skipped_no_room == 0);
             CHECK(stats.shadow_flush_conflict == 1);
@@ -1575,7 +1477,6 @@ TEST_CASE("NVN pool mirror: a written range stays in VRAM across submissions",
     if (rig.Imported()) {
         CHECK(stats.vram_mirrors == 1);
         CHECK(stats.vram_write_ranges == 2);
-        // The page was copied in once: the second submission found it current.
         CHECK(stats.vram_copy_in_bytes == 4096);
         CHECK(stats.shadow_flush_segment == 2);
         CHECK(stats.vram_write_backs_plain == 0);
@@ -1594,7 +1495,6 @@ TEST_CASE("NVN pool mirror: a page the guest CPU wrote is copied in again before
     std::vector<u64> first;
     Dispatch(first, PROGRAM, SOURCE, 4096, 6);
     rig.Run(1, std::move(first));
-    // The game rewrites one word of the range after the fence (the page tracker sees it).
     const u32 guest_word = 0x12345678;
     rig.memory.CpuWrite(SOURCE + 2 * 4, &guest_word, sizeof(guest_word));
     std::vector<u64> second;
@@ -1613,7 +1513,6 @@ TEST_CASE("NVN pool mirror: a page the guest CPU wrote is copied in again before
     REQUIRE(stats.ops_failed == 0);
     REQUIRE(stats.ops_unsupported == 0);
     if (rig.Imported()) {
-        // Source page (first use), source page again (CPU write), target page (first use).
         CHECK(stats.vram_copy_in_bytes == 3 * 4096);
         CHECK(stats.vram_bindings >= 3);
     }
@@ -1629,13 +1528,11 @@ TEST_CASE("NVN pool mirror: a guest flush only copies in the pages the guest wro
     constexpr u64 TARGET = POOL_VA + 0x3000;
     enum class After { Nothing, GuestWrite, HostWrite };
     struct Case {
-        std::optional<bool> flush_tracked; ///< unset: the switch's default decides
+        std::optional<bool> flush_tracked;
         After after;
     };
-    // EDEN_NX2_TRY_FLUSH_TRACKED is on unless the environment says 0.
     const char* const env = std::getenv("EDEN_NX2_TRY_FLUSH_TRACKED");
     const bool default_on = env == nullptr || *env == '\0' || std::string_view{env} != "0";
-    // `flush_tracked` off: a flush always makes the mirror copy the range in again.
     for (const Case test : {Case{false, After::Nothing}, Case{true, After::Nothing},
                             Case{true, After::GuestWrite}, Case{true, After::HostWrite},
                             Case{std::nullopt, After::Nothing},
@@ -1652,7 +1549,6 @@ TEST_CASE("NVN pool mirror: a guest flush only copies in the pages the guest wro
         u32 expected[] = {101, 102, 103, 104, 105, 106};
         switch (test.after) {
         case After::Nothing:
-            // The game flushes the range it did not write.
             rig.context.NotifyCpuWrite(SOURCE, 4096);
             break;
         case After::GuestWrite:
@@ -1661,7 +1557,6 @@ TEST_CASE("NVN pool mirror: a guest flush only copies in the pages the guest wro
             expected[2] = word + 1;
             break;
         case After::HostWrite:
-            // A host service's store through a host pointer: the tracker never sees it.
             REQUIRE(rig.memory.Write(SOURCE + 2 * 4, &word, sizeof(word)));
             rig.context.NotifyHostWrite(SOURCE + 2 * 4, 4);
             expected[2] = word + 1;
@@ -1678,8 +1573,6 @@ TEST_CASE("NVN pool mirror: a guest flush only copies in the pages the guest wro
         const Vulkan::Nvn::ContextStats stats = rig.context.Stats();
         REQUIRE(stats.ops_failed == 0);
         if (rig.Imported()) {
-            // Source page and target page on first use, the source page again when it was written
-            // (or flushed without the flush filter).
             const bool copied_again = !tracked || test.after != After::Nothing;
             CHECK(stats.vram_copy_in_bytes == (copied_again ? 3u : 2u) * 4096);
             if (tracked && test.after == After::Nothing) {
@@ -1700,8 +1593,6 @@ TEST_CASE("NVN pool mirror: a replay write through the pool's buffer is copied i
     constexpr u64 SOURCE = POOL_VA + 0x1000;
     constexpr u64 TARGET = POOL_VA + 0x3000;
     std::vector<u64> list;
-    // The copy program reads the source through the mirror; then a buffer clear (through the
-    // pool's own buffer) rewrites it; the second copy must read the cleared words.
     BindCompute2(list, PROGRAM_COPY, SOURCE, TARGET, 4096);
     Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 4, .y = 1, .z = 1});
     Push(list, VC::Op::ClearBuffer, VC::ClearBufferPayload{.address = SOURCE, .size = 16, .value = 7});
@@ -1728,7 +1619,6 @@ TEST_CASE("NVN pool mirror: indirect group counts a dispatch wrote are read from
     constexpr u64 ARGS = POOL_VA + 0x2000;
     constexpr u64 TARGET = POOL_VA + 0x3000;
     std::vector<u64> list;
-    // Groups 0-2 store 1, 2, 3: the indirect dispatch runs 1 x 2 x 3 groups, all with CTAID.X 0.
     Dispatch(list, PROGRAM_ARGS, ARGS, 4096, 3);
     BindCompute(list, PROGRAM_2, TARGET, 4096);
     Push(list, VC::Op::Dispatch, VC::DispatchPayload{.indirect = ARGS});
@@ -1742,7 +1632,6 @@ TEST_CASE("NVN pool mirror: indirect group counts a dispatch wrote are read from
     const Vulkan::Nvn::ContextStats stats = rig.context.Stats();
     REQUIRE(stats.ops_failed == 0);
     if (rig.Imported()) {
-        // The arguments stayed in the entry (no write-back before the dispatch read them).
         CHECK(stats.shadow_flush_conflict == 0);
         CHECK(stats.vram_bindings >= 3);
     }
@@ -1759,7 +1648,6 @@ TEST_CASE("NVN pool mirror: a copy in the same submission reads what the dispatc
     Dispatch(list, PROGRAM, STORAGE_VA, 4096, 6);
     Push(list, VC::Op::CopyBufferToBuffer,
          VC::CopyBufferToBufferPayload{.src = STORAGE_VA, .dst = POOL_VA + 0x3000, .size = 32});
-    // A later dispatch over the same range still finds the mirror current.
     Dispatch(list, PROGRAM_2, STORAGE_VA, 4096, 2);
     rig.Run(1, std::move(list));
 
@@ -1774,7 +1662,6 @@ TEST_CASE("NVN pool mirror: a copy in the same submission reads what the dispatc
     if (rig.Imported()) {
         CHECK(stats.shadow_flush_conflict == 1);
         CHECK(stats.shadow_flush_segment == 1);
-        // The copy wrote [0x3000, 0x3020) through the pool's buffer, not the mirror: no copy-in.
         CHECK(stats.vram_copy_in_bytes == 4096);
     }
 }
@@ -1801,13 +1688,9 @@ TEST_CASE("NVN pool mirror: without CPU write tracking pools stay in guest memor
     }
 }
 
-// ---- an NVN image view in another format of the texel size -------------------------------------
 
 TEST_CASE("NVN compute: an R32UI image view of an RGB9E5 texture takes the shader's stores",
           "[nvn][compute]") {
-    // OoT's in-game compute passes bind an R32UI view of an RGB9E5 texture as an image and store the
-    // shared-exponent words they pack themselves (SUST.P, one component). Vulkan stores no
-    // E5B9G9R9, so the texture's image needs STORAGE usage for the view's format.
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -1827,12 +1710,12 @@ TEST_CASE("NVN compute: an R32UI image view of an RGB9E5 texture takes the shade
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
                         .flags = partial ? static_cast<u32>(POOL_CPU_CACHED)
-                                         : 1u /* CPU_NO_ACCESS */});
+                                         : 1u });
     constexpr s32 NVN_FORMAT_RGB9E5F = 0x40;
     constexpr u16 NVN_FORMAT_R32UI = 0x0B;
     constexpr u32 WIDTH = 4;
     VC::TextureDesc texture{};
-    texture.target = 1; // 2D
+    texture.target = 1;
     texture.format = NVN_FORMAT_RGB9E5F;
     texture.width = WIDTH;
     texture.height = 1;
@@ -1849,8 +1732,6 @@ TEST_CASE("NVN compute: an R32UI image view of an RGB9E5 texture takes the shade
     view.view.format = NVN_FORMAT_R32UI;
     context.CreateTexture(view);
 
-    // Group x stores 0x88000000 + x at texel (x, 0) of image slot 0 (handle word c0[0x10]):
-    //   R0 = CTAID.X; R1 = 0; R2 = R0 + 0x88000000; SUST.P.2D.IGN [R0], R2, 0x0, 0x4
     constexpr Inst SustP2D{{0x00007b9b, 0x60000402, 0x00100f00, 0x000fe200}};
     const std::array<Inst, 5> program{
         {S2R(0, SR_CTAID_X), AddImm(1, 255, 0), AddImm(2, 0, 0x88000000), SustP2D, Exit}};
@@ -1890,7 +1771,6 @@ TEST_CASE("NVN compute: an R32UI image view of an RGB9E5 texture takes the shade
 
 namespace {
 
-// Sample the red channel at the centre of texel (group x, 0) in a four-wide texture.
 std::array<Inst, 12> SampleTextureRedProgram() {
     const std::array<Inst, 12> reader{{
         S2R(0, SR_CTAID_X),
@@ -1909,15 +1789,11 @@ std::array<Inst, 12> SampleTextureRedProgram() {
     return reader;
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN compute: an image written as a storage image is sampled in GENERAL, ordered by the "
           "game's barrier",
           "[nvn][compute]") {
-    // OoT's compute blur/mip chains: a dispatch stores a colour image (SUST.P), the game's barrier
-    // (0x11, ORDER_PRIMITIVES | INVALIDATE_TEXTURE), the next dispatch samples it (TEX.LZ), and the
-    // one after writes it again. The image stays in GENERAL (no layout transition per use), and
-    // every sample sees the store the barrier ordered before it.
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -1931,11 +1807,11 @@ TEST_CASE("NVN compute: an image written as a storage image is sampled in GENERA
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
-                        .flags = 1 /* CPU_NO_ACCESS */});
+                        .flags = 1 });
     constexpr s32 NVN_FORMAT_R32F = 0x0A;
     constexpr u32 WIDTH = 4;
     VC::TextureDesc texture{};
-    texture.target = 1; // 2D
+    texture.target = 1;
     texture.format = NVN_FORMAT_R32F;
     texture.width = WIDTH;
     texture.height = 1;
@@ -1946,18 +1822,16 @@ TEST_CASE("NVN compute: an image written as a storage image is sampled in GENERA
     texture.pool_offset = 0;
     context.CreateTexture(texture);
     VC::SamplerDesc sampler{};
-    sampler.min_filter = 0; // nearest
+    sampler.min_filter = 0;
     sampler.mag_filter = 0;
-    sampler.wrap_s = 7; // clamp-to-edge
+    sampler.wrap_s = 7;
     sampler.wrap_t = 7;
     sampler.wrap_r = 7;
     sampler.serial = 20;
     context.CreateSampler(sampler);
 
-    // Writers: group x stores the float with bits `base + x` at texel (x, 0) of image slot 0
-    // (handle c0[0x10]): R0 = CTAID.X; R1 = 0; R2 = R0 + base; SUST.P.2D.IGN [R0], R2, 0x0, 0x4.
-    constexpr u32 LOW = 0x3e800000;  // 0.25f
-    constexpr u32 HIGH = 0x3f400000; // 0.75f
+    constexpr u32 LOW = 0x3e800000;
+    constexpr u32 HIGH = 0x3f400000;
     constexpr Inst SustP2D{{0x00007b9b, 0x60000402, 0x00100f00, 0x000fe200}};
     constexpr u64 WRITE_LOW = 301;
     constexpr u64 WRITE_HIGH = 302;
@@ -1967,11 +1841,6 @@ TEST_CASE("NVN compute: an image written as a storage image is sampled in GENERA
             {S2R(0, SR_CTAID_X), AddImm(1, 255, 0), AddImm(2, 0, base), SustP2D, Exit}};
         context.CreateProgram(MakeProgram(serial, writer, {.images = 1}));
     }
-    // Reader: group x samples texture slot 0 (handle c0[0x20], after the storage entry at 0x10) at
-    // the centre of texel (x, 0) and stores the red channel at word x of storage buffer 0:
-    //   I2FP.F32.U32 R2, R0; FADD.FTZ R4, R2, 0.5; FMUL.FTZ R4, R4, 0.25; IADD3 R3, RZ, 0.5;
-    //   TEX.SCR.LZ.NODEP RZ, R4, R4, R3, 0x0, 0x8, 2D, 0x1 (OoT's blur pass word);
-    //   R6:R7 = c0[0x10] + 4 * R0; STG.E [R6], R4.
     context.CreateProgram(
         MakeProgram(READ, SampleTextureRedProgram(), {.storage = 1, .textures = 1}));
 
@@ -2024,14 +1893,12 @@ TEST_CASE("NVN compute: an image written as a storage image is sampled in GENERA
     constexpr std::string_view TRANSITIONS = "image layout transitions (one barrier entry each)";
     constexpr std::string_view IN_GENERAL = "sampled bindings left in GENERAL (no layout transition)";
 
-    // The first store creates the image and puts it in GENERAL.
     std::vector<u64> first;
     write(first, WRITE_LOW);
     submit(1, std::move(first));
     const u64 transitions = row(TRANSITIONS);
     CHECK(transitions >= 1);
 
-    // Sample, store again, sample: no layout transition; each sample sees the store before it.
     constexpr u64 OUT_LOW = POOL_VA + 0x1000;
     constexpr u64 OUT_HIGH = POOL_VA + 0x2000;
     std::vector<u64> chain;
@@ -2065,7 +1932,6 @@ TEST_CASE("NVN smart BC: the first sample uses the recompressed image view", "[n
     FakeMemory memory;
     u8* output = memory.Add(POOL_VA, 64_KiB);
     u8* astc = memory.Add(TEXTURE_POOL_VA, 1_MiB);
-    // One void-extent ASTC LDR block, with 0.5 grey and opaque alpha.
     constexpr std::array<u8, 16> block{
         0xfc, 0xfd, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
         0x00, 0x80, 0x00, 0x80, 0x00, 0x80, 0xff, 0xff,
@@ -2079,7 +1945,7 @@ TEST_CASE("NVN smart BC: the first sample uses the recompressed image view", "[n
         {.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB, .flags = POOL_CPU_CACHED});
     VC::TextureDesc texture{};
     texture.target = 1;
-    texture.format = 0x79; // RGBA_ASTC_4x4
+    texture.format = 0x79;
     texture.width = 4;
     texture.height = 4;
     texture.depth = 1;
@@ -2116,15 +1982,15 @@ TEST_CASE("NVN smart BC: the first sample uses the recompressed image view", "[n
         CHECK(observed > expected - 0.03f);
         CHECK(observed < expected + 0.03f);
     };
-    sample(1, 10, 0.5f); // BC3 key was planned before first use chose BC4.
+    sample(1, 10, 0.5f);
 
     VC::TextureDesc srgb = texture;
     srgb.serial = 11;
     srgb.view_of = texture.serial;
     srgb.view.set_format = true;
-    srgb.view.format = 0x87; // RGBA_ASTC_4x4_SRGB
+    srgb.view.format = 0x87;
     context.CreateTexture(srgb);
-    sample(2, 11, 0.214f); // the sRGB alias needs an upload into BC1 before it can sample.
+    sample(2, 11, 0.214f);
 }
 
 TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residency",
@@ -2170,7 +2036,7 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
     context.CreatePool({.serial = 3, .guest_address = VIRTUAL_VA, .size = 2_GiB, .flags = 0x200});
     VC::TextureDesc atlas{};
     atlas.target = 4;
-    atlas.format = 0x80; // ASTC 8x8
+    atlas.format = 0x80;
     atlas.flags = 0x20;
     atlas.width = atlas.height = shape.width;
     atlas.depth = shape.layers;
@@ -2254,10 +2120,8 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
         const auto samples = run({}, texture);
         CHECK(samples[0] > expected - 0.035f);
         CHECK(samples[0] < expected + 0.035f);
-        CHECK(samples[1] == 0.0f); // an unmapped tile still reads zero
+        CHECK(samples[1] == 0.0f);
     };
-    // Tiny mip copies cannot use vkCmdCopyImage when their BC blocks do not align with
-    // the destination. Preserve the surrounding texels and the raw UNORM/sRGB bits.
     fill(3 * TILE, TILE, 0xe000);
     VC::TextureDesc tiny{};
     tiny.target = 1;
@@ -2283,7 +2147,6 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
     const auto partial_samples = run(std::move(partial_list), 51);
     for (u32 i = 0; i < 4; ++i) {
         const f32 expected = i == 1 || i == 2 ? 0.875f : 0.5f;
-        // Re-encoding a mixed BC3 block can move its endpoints by several UNORM steps.
         CHECK(partial_samples[i] > expected - 0.06f);
         CHECK(partial_samples[i] < expected + 0.06f);
     }
@@ -2305,7 +2168,6 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
         CHECK(coarse_samples[1] == 0.0f);
         CHECK(coarse_samples[2] == 0.0f);
         CHECK(coarse_samples[3] == 0.0f);
-        // Re-visiting an unmapped coarse mip must retain the new GPU texels.
         CHECK(run({}, 52) == coarse_samples);
         view(53, shape.layers - 1, shape.levels - 1, false);
         partial.dst.level = shape.levels - 1;
@@ -2318,8 +2180,8 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
     }
 
     check(11, 0.5f);
-    check(12, 0.5f);   // full array layer range, including the final layer
-    check(13, 0.214f); // first sRGB alias sees the same BC bits
+    check(12, 0.5f);
+    check(13, 0.214f);
     const u64 tile_binds = shape.layers > 1 ? 4 : 2;
     if (layout->HasTail()) {
         CHECK(context.Stats().virtual_sparse_binds > tile_binds);
@@ -2334,7 +2196,6 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
     context.NotifyCpuWrite(TEXTURE_POOL_VA + TILE, TILE);
     check(11, 0.25f);
 
-    // Stream an ordinary UNORM ASTC texture into an sRGB sparse atlas without converting bits.
     VC::TextureDesc source{};
     source.target = 1;
     source.format = 0x80;
@@ -2364,14 +2225,13 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
     CHECK(copied[0] < 0.785f);
     check(13, 0.523f);
     const auto uploads = context.Stats().uploads;
-    context.MapVirtual(3, {{tile_offset, 2, TILE, TILE}}); // identical remap keeps GPU writes
+    context.MapVirtual(3, {{tile_offset, 2, TILE, TILE}});
     check(11, 0.75f);
     CHECK(context.Stats().uploads == uploads);
     context.MapVirtual(3, {{tile_offset, 0, 0, TILE}});
     check(11, 0.0f);
     check(12, shape.layers > 1 ? 0.5f : 0.0f);
 
-    // Test distinct UNORM/sRGB storages too, rather than just format aliases of one image.
     context.CreatePool(
         {.serial = 4, .guest_address = VIRTUAL_VA + 4_GiB, .size = 2_GiB, .flags = 0x200});
     VC::TextureDesc srgb_atlas = atlas;
@@ -2394,7 +2254,6 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
     const auto srgb_copied = run(std::move(list), 41);
     CHECK(srgb_copied[0] > 0.488f);
     CHECK(srgb_copied[0] < 0.558f);
-    // Reverse the copy back into the UNORM storage: no sRGB conversion in either direction.
     context.MapVirtual(3, {{tile_offset, 2, TILE, TILE}});
     copy.src = {.serial = 40};
     copy.src_region = copy.dst_region;
@@ -2405,7 +2264,6 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
     CHECK(reverse_copied[0] > 0.715f);
     CHECK(reverse_copied[0] < 0.785f);
 
-    // Guest mip tails bind the host tail and any remaining host sparse levels separately.
     if (!layout->HasTail()) {
         return;
     }
@@ -2419,11 +2277,10 @@ TEST_CASE("MKW BC3: sparse atlas sampling and streaming copies preserve residenc
     CHECK(tail_samples[0] < 0.535f);
 }
 
-// ---- SAMPLES_PASSED reports inside a render pass -----------------------------------------------
 
 namespace {
 
-constexpr u32 SAMPLES_PASSED = 1; // NVN_COUNTER_TYPE_SAMPLES_PASSED
+constexpr u32 SAMPLES_PASSED = 1;
 
 u64 StatRow(const Vulkan::Nvn::Context& context, std::string_view reason) {
     std::vector<VC::SinkStat> rows;
@@ -2436,7 +2293,7 @@ u64 StatRow(const Vulkan::Nvn::Context& context, std::string_view reason) {
     return 0;
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN occlusion: SAMPLES_PASSED reports and resets keep the render pass open",
           "[nvn][compute]") {
@@ -2452,8 +2309,6 @@ TEST_CASE("NVN occlusion: SAMPLES_PASSED reports and resets keep the render pass
             u8* data = memory.Add(POOL_VA, 64_KiB);
             std::memset(data, 0xCD, 64_KiB);
             memory.Add(TEXTURE_POOL_VA, 1_MiB);
-            // No early-submitted pieces: they end the open pass after a recording time, which
-            // depends on the machine's load (the pass counts below would change).
             Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
                                          {.allow_host_import = import,
                                           .in_pass_queries = in_pass,
@@ -2462,9 +2317,9 @@ TEST_CASE("NVN occlusion: SAMPLES_PASSED reports and resets keep the render pass
             context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                                 .flags = POOL_CPU_CACHED});
             context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
-                                .flags = 1 /* CPU_NO_ACCESS */});
+                                .flags = 1 });
             VC::TextureDesc target{};
-            target.target = 1; // 2D
+            target.target = 1;
             target.format = 0x25;
             target.width = 16;
             target.height = 16;
@@ -2474,8 +2329,6 @@ TEST_CASE("NVN occlusion: SAMPLES_PASSED reports and resets keep the render pass
             target.pool_serial = 2;
             target.pool_offset = 0;
             context.CreateTexture(target);
-            // Draws without fragments (rasterizer discard): they count 0 samples, but every one
-            // is a counted draw of the open pass.
             const std::array<Inst, 1> nothing{{Exit}};
             const auto store = StoreProgram(0, 0x1337);
             context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, nothing));
@@ -2502,13 +2355,9 @@ TEST_CASE("NVN occlusion: SAMPLES_PASSED reports and resets keep the render pass
                 Push(list, VC::Op::ResetCounter,
                      VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
             };
-            // OoT issues thousands of resets in a row outside any pass (they once overflowed the
-            // in-pass batch and lost the device).
             for (u32 i = 0; i < 2500; ++i) {
                 reset();
             }
-            // More reports in one pass than a batch holds (a query and a report per draw): it is
-            // written early, once.
             constexpr u32 MANY = Vulkan::Nvn::CounterBatch::MAX_EVENTS / 2 + 52;
             static_assert(REPORTS + 0x400 + MANY * 16 <= 64_KiB, "the reports fit in the pool");
             for (u32 i = 0; i < MANY; ++i) {
@@ -2522,7 +2371,6 @@ TEST_CASE("NVN occlusion: SAMPLES_PASSED reports and resets keep the render pass
             reset();
             draw();
             report(0x200);
-            // A draw storing into the counter of the last report: it comes after the report.
             Push(list, VC::Op::BindProgram,
                  VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM + 1, .stages = 1u << 0});
             const VC::BufferRange range{POOL_VA + REPORTS + 0x200, 256};
@@ -2541,33 +2389,27 @@ TEST_CASE("NVN occlusion: SAMPLES_PASSED reports and resets keep the render pass
             CHECK(stats.counter_reports_samples == MANY + 3);
             CHECK(WordAt(data, REPORTS + 0x400) == 0);
             CHECK(WordAt(data, REPORTS + 0x400 + (MANY - 1) * 16 + 4) == 0);
-            // Every report's 64-bit counter was written (0 samples) ...
             CHECK(WordAt(data, REPORTS) == 0);
             CHECK(WordAt(data, REPORTS + 4) == 0);
             CHECK(WordAt(data, REPORTS + 0x100) == 0);
             CHECK(WordAt(data, REPORTS + 0x104) == 0);
             CHECK(WordAt(data, REPORTS + 0x204) == 0);
-            // ... and the store of the later draw is not overwritten by its report.
             CHECK(WordAt(data, REPORTS + 0x200) == 0x1337);
-            CHECK(WordAt(data, REPORTS + 0x208) != 0xCDCDCDCDu); // the time field
+            CHECK(WordAt(data, REPORTS + 0x208) != 0xCDCDCDCDu);
             const u64 report_breaks = StatRow(context, "render_pass_break: ReportCounter");
             const u64 reset_breaks = StatRow(context, "render_pass_break: ResetCounter");
             const u64 read_breaks =
                 StatRow(context, "render_pass_break: draw reads a counter report of its pass");
             if (in_pass && host_reset) {
-                // One pass for the counted draws, written early once when its batch was full; the
-                // store draw needs the last reports written first.
                 CHECK(StatRow(context, "render_pass_begins") == 3);
                 CHECK(report_breaks == 1);
                 CHECK(reset_breaks == 0);
                 CHECK(read_breaks == 1);
-                // The full batch, the combined remaining passes' reports resolved at the store draw,
-                // and its query at the command buffer end.
                 CHECK(stats.counter_occlusion_folds == 3);
             } else {
                 CHECK(StatRow(context, "render_pass_begins") == MANY + 4);
                 CHECK(report_breaks == MANY + 3);
-                CHECK(reset_breaks == 0); // no pass is open at any reset
+                CHECK(reset_breaks == 0);
                 CHECK(read_breaks == 0);
                 CHECK(stats.counter_occlusion_folds == MANY + 4);
             }
@@ -2577,15 +2419,13 @@ TEST_CASE("NVN occlusion: SAMPLES_PASSED reports and resets keep the render pass
 
 namespace {
 
-/// Every vertex copies word 0 of storage buffer 0 to word 0 of storage buffer 1 (LDG.E.32 /
-/// STG.E.32 through the vertex driver bank's storage entries at c0[0x110] and c0[0x120]).
 std::array<Inst, 7> CopyWordProgram() {
     constexpr Inst load{{0x00007381 | (6u << 16) | (2u << 24), 0, 0x001e8900, Sched}};
     return {{MovC0(2, 0x110), MovC0(3, 0x114), MovC0(4, 0x120), MovC0(5, 0x124), load, Stg(4, 6),
              Exit}};
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN occlusion: a draw reads a report of its pass only after a game barrier ordered it",
           "[nvn][compute]") {
@@ -2606,9 +2446,9 @@ TEST_CASE("NVN occlusion: a draw reads a report of its pass only after a game ba
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
-                        .flags = 1 /* CPU_NO_ACCESS */});
+                        .flags = 1 });
     VC::TextureDesc target{};
-    target.target = 1; // 2D
+    target.target = 1;
     target.format = 0x25;
     target.width = 16;
     target.height = 16;
@@ -2625,8 +2465,6 @@ TEST_CASE("NVN occlusion: a draw reads a report of its pass only after a game ba
 
     constexpr u64 ORDERED_REPORT = 0x200;
     constexpr u64 UNORDERED_REPORT = 0x300;
-    // On another page than the reports, one page for both (a mirrored pool copies a page at its
-    // first use, which ends the pass), apart (separate storage shadows, no alias).
     constexpr u64 ORDERED_COPY = 0x3000;
     constexpr u64 UNORDERED_COPY = 0x3800;
     std::vector<u64> list;
@@ -2638,7 +2476,6 @@ TEST_CASE("NVN occlusion: a draw reads a report of its pass only after a game ba
         Push(list, VC::Op::Draw,
              VC::DrawPayload{.mode = 4, .first = 0, .count = 3, .instance_count = 1});
     };
-    // A counted draw, its report, then a draw copying the report's counter word elsewhere.
     const auto report_then_copy = [&](u64 report, u64 copy_to, bool barrier) {
         Push(list, VC::Op::BindProgram,
              VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM, .stages = 1u << 0});
@@ -2646,7 +2483,7 @@ TEST_CASE("NVN occlusion: a draw reads a report of its pass only after a game ba
         Push(list, VC::Op::ReportCounter,
              VC::ReportCounterPayload{.address = POOL_VA + report, .counter_type = SAMPLES_PASSED});
         if (barrier) {
-            Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x2}); // ORDER_FRAGMENTS
+            Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x2});
         }
         Push(list, VC::Op::BindProgram,
              VC::BindProgramPayload{.program_serial = VERTEX_PROGRAM + 1, .stages = 1u << 0});
@@ -2657,10 +2494,7 @@ TEST_CASE("NVN occlusion: a draw reads a report of its pass only after a game ba
              {reinterpret_cast<const u8*>(ranges.data()), sizeof(ranges)});
         draw();
     };
-    // The barrier orders the report: the copy draw ends the pass and reads the written count.
     report_then_copy(ORDERED_REPORT, ORDERED_COPY, true);
-    // No barrier in between: the read is not ordered after the report (as on the console), the
-    // pass stays open and the draw reads the bytes from before the report.
     report_then_copy(UNORDERED_REPORT, UNORDERED_COPY, false);
     PushEnd(list);
     context.Submit(
@@ -2670,7 +2504,6 @@ TEST_CASE("NVN occlusion: a draw reads a report of its pass only after a game ba
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     REQUIRE(stats.ops_failed == 0);
     REQUIRE(stats.ops_unsupported == 0);
-    // Which causes ended passes (shown with a failure).
     std::vector<VC::SinkStat> rows;
     context.CollectStats(rows);
     std::string causes;
@@ -2683,46 +2516,34 @@ TEST_CASE("NVN occlusion: a draw reads a report of its pass only after a game ba
     CHECK(StatRow(context, "render_pass_break: draw reads a counter report of its pass") == 1);
     CHECK(StatRow(context, "render_pass_break: Barrier") == 0);
     CHECK(StatRow(context, "render_pass_begins") == 2);
-    // Both reports were written (0 samples: rasterizer discard).
     CHECK(WordAt(data, ORDERED_REPORT) == 0);
     CHECK(WordAt(data, UNORDERED_REPORT) == 0);
     CHECK(WordAt(data, ORDERED_COPY) == 0);
     CHECK(WordAt(data, UNORDERED_COPY) == 0xCDCDCDCDu);
 }
 
-// NVN orders a dispatch after an earlier one's shader writes only behind nvnCommandBufferBarrier
-// (the game separates dependent dispatches itself: OoT's compute queue has 51 barriers for 131
-// dispatches). With ContextOptions::dispatch_order_by_barriers the replay leaves out the full
-// barrier the game did not ask for; its own commands (copies, shadows) still order after the
-// dispatches.
 TEST_CASE("NVN compute: a dispatch orders after an earlier one only behind a game barrier",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
-    constexpr u64 SOURCE = STORAGE_VA;               // pool + 0x1000: 100 + i
-    constexpr u64 DESTINATION = STORAGE_VA + 0x4000; // pool + 0x5000: 101 + i
+    constexpr u64 SOURCE = STORAGE_VA;
+    constexpr u64 DESTINATION = STORAGE_VA + 0x4000;
     constexpr u64 COPY_TO = POOL_VA + 0x9000;
     u64 barriers[2]{};
     for (const bool ordered_by_barriers : {false, true}) {
         INFO("dispatch ordering by barriers " << ordered_by_barriers);
-        // No early pieces: a piece begins a command buffer, whose first op has a barrier anyway
-        // (the pipeline compiles of the first dispatches take longer than the piece interval).
         ShadowRig rig(*vulkan, Vulkan::Nvn::ContextOptions{
                                    .early_submit = false,
                                    .dispatch_order_by_barriers = ordered_by_barriers,
                                });
         std::vector<u64> list;
         Dispatch(list, PROGRAM, SOURCE, 4096, 6);
-        // ORDER_PRIMITIVES | INVALIDATE_SHADER: the copy dispatch reads what the fill wrote.
         Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x21});
         BindCompute2(list, PROGRAM_COPY, SOURCE, DESTINATION, 4096);
         Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
-        // No barrier: the same dispatch again writes the same values (a benign race on the
-        // console as well) over the ranges the first one already uses.
         Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
-        // A copy after the dispatches with no barrier still reads what they wrote.
         Push(list, VC::Op::CopyBufferToBuffer,
              VC::CopyBufferToBufferPayload{.src = DESTINATION, .dst = COPY_TO, .size = 24});
         rig.Run(1, std::move(list));
@@ -2735,19 +2556,14 @@ TEST_CASE("NVN compute: a dispatch orders after an earlier one only behind a gam
         }
         REQUIRE(WordAt(rig.data, 0x9000 + 6 * 4) == 0xCDCDCDCDu);
         REQUIRE(rig.context.Stats().ops_failed == 0);
-        // Only the second copy dispatch followed a dispatch with nothing in between.
         CHECK(StatRow(rig.context, "dispatches after a dispatch with no barrier between (no game "
                                    "barrier, no replay command; EDEN_NX2_TRY_DISPATCH_ORDER)") == 1);
         barriers[ordered_by_barriers ? 1 : 0] =
             StatRow(rig.context, "memory barriers recorded (ALL_COMMANDS, between replayed ops)");
     }
-    // The same commands but that one barrier.
     CHECK(barriers[0] == barriers[1] + 1);
 }
 
-// The shadows of one plan cover disjoint pool ranges in their own slots: their copies in (before
-// the dispatch) and back (at the end of the command buffer) go behind one barrier per loop, so a
-// dispatch writing two shadowed ranges records as many barriers as one writing a single range.
 TEST_CASE("NVN storage shadow: the shadows of one dispatch are copied in and back behind one "
           "barrier each way",
           "[nvn][compute]") {
@@ -2755,8 +2571,8 @@ TEST_CASE("NVN storage shadow: the shadows of one dispatch are copied in and bac
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
-    constexpr u64 FIRST = STORAGE_VA;           // pool + 0x1000
-    constexpr u64 SECOND = STORAGE_VA + 0x4000; // pool + 0x5000
+    constexpr u64 FIRST = STORAGE_VA;
+    constexpr u64 SECOND = STORAGE_VA + 0x4000;
     u64 barriers[2]{};
     bool imported = true;
     for (const bool two_ranges : {false, true}) {
@@ -2788,15 +2604,11 @@ TEST_CASE("NVN storage shadow: the shadows of one dispatch are copied in and bac
         barriers[two_ranges ? 1 : 0] =
             StatRow(rig.context, "memory barriers recorded (ALL_COMMANDS, between replayed ops)");
     }
-    // Without imported pools there are no shadows: the pools' device-local mirrors upload each
-    // range behind a barrier of its own (Recorder::UploadRange).
     if (imported) {
         CHECK(barriers[1] == barriers[0]);
     }
 }
 
-// Force maximum clocks: the renderer's TurboMode only keeps the GPU busy while it is told about
-// queue submissions, and the replay submits to the queue itself.
 TEST_CASE("NVN context: the on_queue_submit hook runs after the replay's queue submissions",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -2817,9 +2629,6 @@ TEST_CASE("NVN context: the on_queue_submit hook runs after the replay's queue s
     REQUIRE(rig.context.Stats().ops_failed == 0);
 }
 
-// A shadow that a dispatch's range partly overlaps goes back to the pool first; the new shadow over
-// that range copies in the bytes the write-back wrote, so the write-back and the copy in are not
-// one batch: a barrier stays between them (one more than when the second range is elsewhere).
 TEST_CASE("NVN storage shadow: a shadow created after a conflict write-back copies in its bytes",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -2832,14 +2641,10 @@ TEST_CASE("NVN storage shadow: a shadow created after a conflict write-back copi
         INFO("second range overlaps the first " << overlapping);
         ShadowRig rig(*vulkan, Vulkan::Nvn::ContextOptions{.early_submit = false});
         std::vector<u64> list;
-        // Words 0-5 of [0x1000, 0x2000), then word 4 through [0x1010, 0x2010) (overlapping) or
-        // word 0 of [0x5000, 0x6000).
         Dispatch(list, PROGRAM, STORAGE_VA, 4096, 6);
         Dispatch(list, PROGRAM_2, overlapping ? STORAGE_VA + 16 : STORAGE_VA + 0x4000, 4096, 1);
         rig.Run(1, std::move(list));
 
-        // Word 5 lies in the second shadow and its dispatch leaves it: it reaches the pool only
-        // through that shadow's copy in (after the first one's write-back) and write-back.
         const u32 expected[] = {100, 101, 102, 103, overlapping ? 200u : 104u, 105};
         for (u32 i = 0; i < 6; ++i) {
             INFO("word " << i);
@@ -2858,18 +2663,11 @@ TEST_CASE("NVN storage shadow: a shadow created after a conflict write-back copi
         barriers[overlapping ? 1 : 0] =
             StatRow(rig.context, "memory barriers recorded (ALL_COMMANDS, between replayed ops)");
     }
-    // Overlapping: the write-back's barrier and the copy in's. Elsewhere: the copy in's only (the
-    // two write-backs at the end share one). Without imported pools there are no shadows.
     if (imported) {
         CHECK(barriers[1] == barriers[0] + 1);
     }
 }
 
-// EDEN_NX2_TRY_BARRIER_MERGE (nvn_barrier_track.h): the replay's own buffer commands skip the
-// barrier in front of them when no byte they touch conflicts with the buffer commands since the
-// last barrier. The tracker's rules are pinned in barrier_track.cpp; these run the recorder: every
-// scenario must leave the pool bytes it leaves without the switch, and the scenarios with
-// independent write-backs record fewer barriers.
 namespace {
 
 constexpr const char* BARRIER_MERGE_LEFT_OUT =
@@ -2889,7 +2687,6 @@ struct MergeRun {
     bool imported{};
 };
 
-/// One submission of `build` on a fresh rig with the given pool mirror mode and merge mode.
 template <typename Build>
 MergeRun RunWithMerge(HeadlessVulkan& vulkan, u32 pool_mirror, u32 merge, Build&& build) {
     ShadowRig rig(vulkan, Vulkan::Nvn::ContextOptions{.early_submit = false,
@@ -2910,19 +2707,17 @@ MergeRun RunWithMerge(HeadlessVulkan& vulkan, u32 pool_mirror, u32 merge, Build&
     return out;
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN barrier merge: write-backs of disjoint entries share one barrier", "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
-    // Two written ranges, then a dispatch whose range overlaps both partly: both entries go back
-    // to the pool in one loop (two merges with a barrier between them without the switch).
     const auto scenario = [](ShadowRig&, std::vector<u64>& list) {
-        Dispatch(list, PROGRAM, STORAGE_VA, 4096, 6);                // [0x1000, 0x2000): 100 + i
-        Dispatch(list, PROGRAM_2, STORAGE_VA + 0x4000, 4096, 6);     // [0x5000, 0x6000): 200 + i
-        Dispatch(list, PROGRAM, STORAGE_VA + 0x800, 0x4000, 6);      // [0x1800, 0x5800): 100 + i
+        Dispatch(list, PROGRAM, STORAGE_VA, 4096, 6);
+        Dispatch(list, PROGRAM_2, STORAGE_VA + 0x4000, 4096, 6);
+        Dispatch(list, PROGRAM, STORAGE_VA + 0x800, 0x4000, 6);
     };
     for (const u32 pool_mirror : {0u, 1u}) {
         INFO("pool mirror mode " << pool_mirror);
@@ -2942,17 +2737,14 @@ TEST_CASE("NVN barrier merge: write-backs of disjoint entries share one barrier"
         CHECK(std::memcmp(off.pool.data(), on.pool.data(), off.pool.size()) == 0);
         CHECK(off.left_out == 0);
         if (!on.imported) {
-            continue; // no shadows or mirrors without imported pools
+            continue;
         }
         CHECK(off.flush_conflicts == 2);
         CHECK(on.flush_conflicts == 2);
         if (pool_mirror == 1) {
-            // The second merge needs no barrier: its mirror, snapshot and pool bytes are not the
-            // first one's.
             CHECK(on.left_out >= 1);
             CHECK(on.barriers < off.barriers);
         } else {
-            // Plain shadows already share one barrier per loop (ShadowCopyBatch).
             CHECK(on.barriers <= off.barriers);
         }
     }
@@ -2971,18 +2763,13 @@ TEST_CASE("NVN barrier merge: overlapping commands keep their barrier and every 
         std::function<void(ShadowRig&, std::vector<u64>&)> build;
     };
     const std::array<Scenario, 4> scenarios{{
-        // A written range whose pages are copied in on first use: the snapshot reads what the
-        // copy in wrote (read after write on the mirror).
         {"copy in, then snapshot of the same pages",
          [](ShadowRig&, std::vector<u64>& list) { Dispatch(list, PROGRAM, SOURCE, 4096, 6); }},
-        // A range overlapping the first one by 16 bytes: its write-back, then the copy in and
-        // snapshot of the second range over bytes the write-back wrote.
         {"overlapping ranges",
          [](ShadowRig&, std::vector<u64>& list) {
              Dispatch(list, PROGRAM, SOURCE, 4096, 6);
              Dispatch(list, PROGRAM_2, SOURCE + 16, 4096, 3);
          }},
-        // The same range written, read by a copy dispatch, written again.
         {"write, copy, write again",
          [](ShadowRig&, std::vector<u64>& list) {
              Dispatch(list, PROGRAM, SOURCE, 4096, 6);
@@ -2990,7 +2777,6 @@ TEST_CASE("NVN barrier merge: overlapping commands keep their barrier and every 
              Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
              Dispatch(list, PROGRAM_2, SOURCE, 4096, 2);
          }},
-        // A buffer clear through the pool's own buffer between two reads of the mirror.
         {"clear through the pool's buffer between dispatches",
          [](ShadowRig&, std::vector<u64>& list) {
              BindCompute2(list, PROGRAM_COPY, SOURCE, TARGET, 4096);
@@ -3007,7 +2793,6 @@ TEST_CASE("NVN barrier merge: overlapping commands keep their barrier and every 
             const MergeRun off = RunWithMerge(*vulkan, pool_mirror, 0, scenario.build);
             const MergeRun on = RunWithMerge(*vulkan, pool_mirror, 1, scenario.build);
             CHECK(std::memcmp(off.pool.data(), on.pool.data(), off.pool.size()) == 0);
-            // Never more barriers than the commands of before: the switch only leaves some out.
             CHECK(on.barriers <= off.barriers);
             if (std::string_view{scenario.name}.starts_with("copy in") && on.imported &&
                 pool_mirror == 1) {
@@ -3030,9 +2815,6 @@ TEST_CASE("NVN barrier merge: an inline update flush that copies nothing records
     const std::array<u8, 16> second{5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0};
     for (const bool resolved : {false, true}) {
         INFO("update target in a pool " << resolved);
-        // A dispatch, then one flush of inline updates at the end of the command buffer: updates
-        // of address 0 name no buffer (nothing to copy); two updates of one pool range copy the
-        // second only (the first is rewritten whole by it).
         const auto scenario = [&](ShadowRig&, std::vector<u64>& list) {
             Dispatch(list, PROGRAM, STORAGE_VA, 4096, 6);
             const u64 address = resolved ? TARGET : 0;
@@ -3066,7 +2848,6 @@ TEST_CASE("NVN barrier merge: an inline update flush that copies nothing records
         }
         CHECK(no_copy[0] == 0);
         if (resolved) {
-            // A copy follows: the barrier in front of it stays.
             CHECK(no_copy[1] == 0);
             CHECK(barriers[1] <= barriers[0]);
         } else {
@@ -3076,18 +2857,14 @@ TEST_CASE("NVN barrier merge: an inline update flush that copies nothing records
     }
 }
 
-// A game barrier that waits for nothing but pixel work (ORDER_FRAGMENTS | INVALIDATE_TEXTURE, OoT's
-// most frequent one) leaves later dispatches unordered on the console (nvn_barrier.h). With
-// dispatch ordering by barriers it records nothing; ORDER_INDIRECT_DATA still orders a dispatch
-// that reads what the earlier one wrote.
 TEST_CASE("NVN compute: a pixel-only game barrier does not order dispatches",
           "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
-    constexpr u64 SOURCE = STORAGE_VA;               // pool + 0x1000: 100 + i
-    constexpr u64 DESTINATION = STORAGE_VA + 0x4000; // pool + 0x5000: 101 + i
+    constexpr u64 SOURCE = STORAGE_VA;
+    constexpr u64 DESTINATION = STORAGE_VA + 0x4000;
     constexpr const char* WITHOUT_WAIT =
         "game barriers outside a pass without a wait for earlier work (no "
         "ORDER_PRIMITIVES/ORDER_INDIRECT_DATA; EDEN_NX2_TRY_DISPATCH_ORDER)";
@@ -3100,10 +2877,8 @@ TEST_CASE("NVN compute: a pixel-only game barrier does not order dispatches",
                                });
         std::vector<u64> list;
         Dispatch(list, PROGRAM, SOURCE, 4096, 6);
-        // The same fill again behind a pixel-only barrier (a benign race on the console).
         Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x12});
         Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
-        // ORDER_INDIRECT_DATA | INVALIDATE_SHADER: the copy dispatch reads what the fills wrote.
         Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x28});
         BindCompute2(list, PROGRAM_COPY, SOURCE, DESTINATION, 4096);
         Push(list, VC::Op::Dispatch, VC::DispatchPayload{.x = 6, .y = 1, .z = 1});
@@ -3115,8 +2890,6 @@ TEST_CASE("NVN compute: a pixel-only game barrier does not order dispatches",
             REQUIRE(WordAt(rig.data, 0x5000 + i * 4) == 101 + i);
         }
         REQUIRE(rig.context.Stats().ops_failed == 0);
-        // Off: every game barrier orders (the commands of before). On: the pixel-only one
-        // records nothing and the second fill counts as unordered.
         CHECK(StatRow(rig.context, WITHOUT_WAIT) == (ordered_by_barriers ? 1u : 0u));
         CHECK(StatRow(rig.context, "dispatches after a dispatch with no barrier between (no game "
                                    "barrier, no replay command; EDEN_NX2_TRY_DISPATCH_ORDER)") ==
@@ -3148,9 +2921,9 @@ TEST_CASE("NVN render conditions: predicates computed ahead keep the pass open a
         context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                             .flags = POOL_CPU_CACHED});
         context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
-                            .flags = 1 /* CPU_NO_ACCESS */});
+                            .flags = 1 });
         VC::TextureDesc target{};
-        target.target = 1; // 2D
+        target.target = 1;
         target.format = 0x25;
         target.width = 16;
         target.height = 16;
@@ -3163,8 +2936,6 @@ TEST_CASE("NVN render conditions: predicates computed ahead keep the pass open a
         const auto store = StoreProgram(0, 0x1337);
         context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, store));
 
-        // Report pairs the CPU wrote (counter at +0 and at +16), as OoT's are long before the
-        // conditions that read them.
         constexpr u64 PAIRS = 0x2000;
         constexpr u64 STORES = 0x4000;
         constexpr u32 IF_EQUAL = 0;
@@ -3173,11 +2944,11 @@ TEST_CASE("NVN render conditions: predicates computed ahead keep the pass open a
             std::memcpy(data + PAIRS + index * 0x20, &a, sizeof(a));
             std::memcpy(data + PAIRS + index * 0x20 + 16, &b, sizeof(b));
         };
-        pair(0, 1, 0);      // not equal
-        pair(1, 3, 3);      // equal
-        pair(2, 5, 5);      // equal
-        pair(3, 7, 9);      // not equal
-        pair(4, 0, 0x1337); // not equal until a draw stores 0x1337 into the first counter
+        pair(0, 1, 0);
+        pair(1, 3, 3);
+        pair(2, 5, 5);
+        pair(3, 7, 9);
+        pair(4, 0, 0x1337);
 
         std::vector<u64> list;
         const VC::RenderTargetRef color{.texture = {.serial = 10, .level = 0, .layer = 0}};
@@ -3201,15 +2972,13 @@ TEST_CASE("NVN render conditions: predicates computed ahead keep the pass open a
             draw(offset);
             Push(list, VC::Op::SetRenderCondition, VC::SetRenderConditionPayload{.kind = 1});
         };
-        draw(STORES);                                 // opens the pass
-        gated_draw(IF_NOT_EQUAL, 0, STORES + 0x100); // draws
-        gated_draw(IF_NOT_EQUAL, 1, STORES + 0x200); // skipped
-        gated_draw(IF_EQUAL, 2, STORES + 0x300);     // draws
-        gated_draw(IF_EQUAL, 3, STORES + 0x400);     // skipped
-        // A draw of the pass writes the first counter of pair 4 after its predicate was computed
-        // ahead: the condition must see the store (computed again, at its own point).
+        draw(STORES);
+        gated_draw(IF_NOT_EQUAL, 0, STORES + 0x100);
+        gated_draw(IF_NOT_EQUAL, 1, STORES + 0x200);
+        gated_draw(IF_EQUAL, 2, STORES + 0x300);
+        gated_draw(IF_EQUAL, 3, STORES + 0x400);
         draw(PAIRS + 4 * 0x20);
-        gated_draw(IF_EQUAL, 4, STORES + 0x500); // draws
+        gated_draw(IF_EQUAL, 4, STORES + 0x500);
         PushEnd(list);
         context.Submit(MakeSubmission(1, std::move(list), {VERTEX_PROGRAM, 10, 1, 2}));
         REQUIRE(context.Wait(1, 60s));
@@ -3226,8 +2995,6 @@ TEST_CASE("NVN render conditions: predicates computed ahead keep the pass open a
         CHECK(WordAt(data, STORES + 0x500) == 0x1337);
         CHECK(stats.render_conditions_cpu == 0);
         const u64 condition_breaks = StatRow(context, "render_pass_break: render condition");
-        // One batch at the first condition computes all five predicates; the store drops the
-        // last one, which ends the pass once more (imported and mirrored pools alike).
         CHECK(condition_breaks == 2);
         CHECK(stats.render_conditions_gpu == 6);
         CHECK(stats.render_conditions_prefetched == 3);
@@ -3236,9 +3003,6 @@ TEST_CASE("NVN render conditions: predicates computed ahead keep the pass open a
 
 TEST_CASE("NVN draw: without render targets a draw rasterizes over NVN's no-target surface clip",
           "[nvn][compute]") {
-    // OoT draws with no colour and no depth target bound (SetRenderTargets(0, NULL, ..., NULL)).
-    // The SDK then programs a 32768 x 32768 surface clip: the draw rasterizes (its samples are
-    // counted) wherever its viewport puts it, far beyond any earlier target's size.
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -3250,8 +3014,6 @@ TEST_CASE("NVN draw: without render targets a draw rasterizes over NVN's no-targ
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
-    // One point at NDC (1/64, 1/64): the centre of pixel (32, 32) of a 64 x 64 viewport.
-    //   AST.128 a[0x70], R0 (position x, y, z, w)
     constexpr Inst AstPosition{{0xff007322, 0x00007000, 0x00000cff, 0x000fe200}};
     constexpr u32 ONE_64TH = 0x3c800000;
     constexpr u32 ONE = 0x3f800000;
@@ -3259,7 +3021,6 @@ TEST_CASE("NVN draw: without render targets a draw rasterizes over NVN's no-targ
                                      AddImm(2, 255, 0), AddImm(3, 255, ONE), AstPosition, Exit}};
     context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, point));
 
-    // The viewport ends 64 pixels short of the clip (or of the host's framebuffer limit).
     const u32 limit = (std::min)({32768u, vulkan->device->GetMaxFramebufferWidth(),
                                   vulkan->device->GetMaxFramebufferHeight()});
     const f32 corner = static_cast<f32>(limit - 128);
@@ -3309,16 +3070,16 @@ TEST_CASE("NVN draw: a sampled depth target stays readable across clears and wri
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 2_MiB,
-                        .flags = 1 /* CPU_NO_ACCESS */});
+                        .flags = 1 });
     VC::TextureDesc target{};
     target.target = 1;
-    target.format = 0x35; // D24S8
+    target.format = 0x35;
     target.width = target.height = 320;
     target.depth = target.levels = 1;
     target.serial = 10;
     target.pool_serial = 2;
     context.CreateTexture(target);
-    target.format = 0x25; // RGBA8
+    target.format = 0x25;
     target.serial = 11;
     target.pool_offset = 1_MiB;
     context.CreateTexture(target);
@@ -3327,12 +3088,10 @@ TEST_CASE("NVN draw: a sampled depth target stays readable across clears and wri
     sampler.wrap_s = sampler.wrap_t = sampler.wrap_r = 7;
     context.CreateSampler(sampler);
 
-    // The sampled depth sets the point's X position. Only a point in the expected
-    // column group passes the scissor, so a stale copy or dummy binding fails.
     constexpr Inst position{{0xff007322, 0x00007000, 0x00000cff, 0x000fe200}};
     const std::array<Inst, 9> point{{
         AddImm(4, 255, 0x3f000000), AddImm(3, 255, 0x3f000000),
-        {{0x04047b60, 0x30800803, 0x049e01ff, 0x000f4800}}, // TEX via c2[0x20]
+        {{0x04047b60, 0x30800803, 0x049e01ff, 0x000f4800}},
         AddImm(0, 4, 0), AddImm(1, 255, 0x3c800000),
         AddImm(2, 255, 0), AddImm(3, 255, 0x3f800000), position, Exit,
     }};
@@ -3354,7 +3113,6 @@ TEST_CASE("NVN draw: a sampled depth target stays readable across clears and wri
     const VC::ViewportRect viewport{0, 0, 320, 320};
     Push(list, VC::Op::SetViewports, VC::SetViewportsPayload{.first = 0, .count = 1},
          {reinterpret_cast<const u8*>(&viewport), sizeof(viewport)});
-    // Make the generated point pass the LESS test in both clip-depth conventions.
     const VC::DepthRange range{0.0f, 0.125f};
     Push(list, VC::Op::SetDepthRanges, VC::SetDepthRangesPayload{.first = 0, .count = 1},
          {reinterpret_cast<const u8*>(&range), sizeof(range)});
@@ -3365,7 +3123,6 @@ TEST_CASE("NVN draw: a sampled depth target stays readable across clears and wri
     };
     using DS = VC::DepthStencilState;
     for (u32 i = 0; i < 4; ++i) {
-        // Depth test off, read-only test, writable depth, and enabled stencil.
         auto state = DS::WithDepthTestEnable(DS::Defaults(), i != 0);
         state = DS::WithDepthWriteEnable(state, i == 0 || i == 2);
         state = DS::WithStencilTestEnable(state, i == 3);
@@ -3428,7 +3185,7 @@ TEST_CASE("NVN draw: unchanged dynamic state survives a masked clear",
     Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
                                  {.early_submit = false, .shader_refresh_interval = 0s});
     if (refresh) {
-        context.SetTitleId(0x1234); // exercise OpenCache with refresh mode, without profile files
+        context.SetTitleId(0x1234);
     }
     context.SetGuestMemory(&memory);
     context.CreatePool(
@@ -3436,7 +3193,7 @@ TEST_CASE("NVN draw: unchanged dynamic state survives a masked clear",
     context.CreatePool({.serial = 2,
                         .guest_address = TEXTURE_POOL_VA,
                         .size = 1_MiB,
-                        .flags = 1 /* CPU_NO_ACCESS */});
+                        .flags = 1 });
     VC::TextureDesc target{};
     target.target = 1;
     target.format = 0x25;
@@ -3484,7 +3241,6 @@ TEST_CASE("NVN draw: unchanged dynamic state survives a masked clear",
             for (u32 i = 0; i < 2; ++i) {
                 context.Present({.seq = ++seq, .queue = 0});
             }
-            // A present's GPU completion may precede its cache maintenance on the replay thread.
             context.Submit(MakeSubmission(++seq, {}, {}));
             REQUIRE(context.Wait(seq, 60s));
         }
@@ -3572,16 +3328,13 @@ TEST_CASE("NVN draw: asynchronous shaders skip only eligible draws on recurring 
     context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                         .flags = POOL_CPU_CACHED});
     context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 1_MiB,
-                        .flags = 1 /* CPU_NO_ACCESS */});
+                        .flags = 1 });
     constexpr u64 TARGET = 10;
     context.CreateTexture({.target = 1, .format = 0x25, .width = 64, .height = 64, .depth = 1,
                            .levels = 1, .serial = TARGET, .pool_serial = 2});
-    //   AST.128 a[0x70], R0 (position x, y, z, w)
     constexpr Inst AstPosition{{0xff007322, 0x00007000, 0x00000cff, 0x000fe200}};
     constexpr u32 ONE_64TH = 0x3c800000;
     constexpr u32 ONE = 0x3f800000;
-    // Points at the centre of pixel (32, 32) of a 64 x 64 viewport; the second program differs
-    // in its depth only, so it is a pipeline of its own.
     const auto point = [&](u32 z) {
         return std::array<Inst, 6>{{AddImm(0, 255, ONE_64TH), AddImm(1, 255, ONE_64TH),
                                     AddImm(2, 255, z), AddImm(3, 255, ONE), AstPosition, Exit}};
@@ -3591,10 +3344,9 @@ TEST_CASE("NVN draw: asynchronous shaders skip only eligible draws on recurring 
     const auto cold = point(0x3f000000);
     context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM, small));
     context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM + 1, large));
-    // Every vertex stores 0x1337 at word 0 of storage buffer 0; the header says so.
     const auto store = StoreProgram(0, 0x1337);
     VC::ProgramDesc storing = MakeVertexProgram(VERTEX_PROGRAM + 2, store);
-    storing.code[0][2] |= 0x01; // SPH word 0 bit 16: DoesGlobalStore
+    storing.code[0][2] |= 0x01;
     context.CreateProgram(storing);
     context.CreateProgram(MakeVertexProgram(VERTEX_PROGRAM + 3, cold));
 
@@ -3611,7 +3363,6 @@ TEST_CASE("NVN draw: asynchronous shaders skip only eligible draws on recurring 
     constexpr u64 REPORTS = 0x2000;
     constexpr u64 STORAGE = 0x4000;
     u64 seq = 0;
-    /// One submission: `count` points of `program` (its samples reported at REPORTS + 16 * seq).
     const auto draw = [&](u64 program, u32 count, bool discard, bool has_target) {
         ++seq;
         std::vector<u64> list;
@@ -3649,7 +3400,6 @@ TEST_CASE("NVN draw: asynchronous shaders skip only eligible draws on recurring 
     CHECK(draw(VERTEX_PROGRAM + 3, 7, false, true) == 7);
     CHECK(row("draw skipped awaiting async pipeline") == 0);
 
-    // Record a pass in successive frames to make the uncleared color target recurring.
     for (u32 frame = 0; frame < 8; ++frame) {
         context.Present({.seq = ++seq, .queue = 0});
         REQUIRE(draw(VERTEX_PROGRAM, 1, false, true) == 1);
@@ -3658,10 +3408,8 @@ TEST_CASE("NVN draw: asynchronous shaders skip only eligible draws on recurring 
     CHECK(draw(VERTEX_PROGRAM + 1, 7, false, true) == 0);
     CHECK(row("draw skipped awaiting async pipeline") == 1);
 
-    // A one-vertex draw on the same pipeline must wait for the pending compile.
     CHECK(draw(VERTEX_PROGRAM + 1, 1, false, true) == 1);
     CHECK(draw(VERTEX_PROGRAM + 1, 7, false, true) == 7);
-    // A draw that stores to memory waits whatever its size.
     draw(VERTEX_PROGRAM + 2, 7, true, true);
     CHECK(WordAt(data, STORAGE) == 0x1337);
     CHECK(row("draw skipped awaiting async pipeline") == 1);
@@ -3670,26 +3418,18 @@ TEST_CASE("NVN draw: asynchronous shaders skip only eligible draws on recurring 
     CHECK(stats.ops_unsupported == 0);
 }
 
-// ---- mirror pools: dirty guest pages, several host runs ----------------------------------------
-//
-// A pool whose guest storage the host cannot import whole (not one contiguous mapping, or no
-// import at all) gets a device-local mirror. Only the guest pages that changed since the mirror
-// last saw them are copied in, and the bytes of a range spanning several host runs are right.
 
 namespace {
 
-/// LDG.E.32 rd, [ra.64] (bit 79, a cache/ordering hint, set as Eglantine's lowering requires)
 constexpr Inst Ldg(u32 rd, u32 ra) {
     return {{0x00007381 | (rd << 16) | (ra << 24), 0, 0x001e8900, Sched}};
 }
 
-/// Group i adds 100 to word i of storage buffer 0.
 std::array<Inst, 9> AddProgram() {
     return {{S2R(0, SR_CTAID_X), MovC0(2, 0x20), MovC0(3, 0x24), MulImm(5, 0, 4), Add(2, 2, 5),
              Ldg(6, 2), AddImm(6, 6, 100), Stg(2, 6), Exit}};
 }
 
-/// Group i only reads word i of storage buffer 0.
 std::array<Inst, 7> ReadProgram() {
     return {{S2R(0, SR_CTAID_X), MovC0(2, 0x20), MovC0(3, 0x24), MulImm(5, 0, 4), Add(2, 2, 5),
              Ldg(6, 2), Exit}};
@@ -3706,7 +3446,6 @@ struct MirrorRig {
                             .flags = POOL_CPU_CACHED});
         context.CreateProgram(program);
     }
-    /// One submission: `groups` groups over the 4 KiB (or `size` bytes) at `address`.
     void Run(u64 address, u32 groups, u64 size = 4096) {
         std::vector<u64> list;
         BindCompute(list, PROGRAM, address, size);
@@ -3723,7 +3462,7 @@ struct MirrorRig {
     u64 seq{0};
 };
 
-} // namespace
+}
 
 TEST_CASE("NVN mirror pool: only the guest pages that changed are copied again",
           "[nvn][compute][mirror]") {
@@ -3732,12 +3471,11 @@ TEST_CASE("NVN mirror pool: only the guest pages that changed are copied again",
         SKIP("no Vulkan device");
     }
     MirrorRig rig(*vulkan, ReadProgram());
-    rig.memory.tracking = false; // no page tracker: every page is hashed at every use
+    rig.memory.tracking = false;
     u8* data = rig.memory.Add(POOL_VA, 64_KiB);
     std::memset(data, 0xCD, 64_KiB);
     rig.Start(64_KiB);
 
-    // First use: the page is copied in.
     rig.Run(STORAGE_VA, 6);
     Vulkan::Nvn::ContextStats stats = rig.context.Stats();
     REQUIRE(stats.pools_mirrored == 1);
@@ -3746,26 +3484,22 @@ TEST_CASE("NVN mirror pool: only the guest pages that changed are copied again",
     REQUIRE(stats.mirror_upload_bytes == 4096);
     REQUIRE(stats.mirror_upload_runs == 1);
 
-    // Same bytes in the next submission: nothing is copied.
     rig.Run(STORAGE_VA, 6);
     stats = rig.context.Stats();
     REQUIRE(stats.mirror_upload_bytes == 4096);
     REQUIRE(stats.mirror_ranges_clean == 1);
 
-    // The guest writes one word without telling anybody (CPU_UNCACHED semantics): that page, and
-    // only that page, is copied again.
     data[0x1100] = 0x5A;
     rig.Run(STORAGE_VA, 6);
     stats = rig.context.Stats();
     REQUIRE(stats.mirror_upload_bytes == 8192);
     REQUIRE(stats.mirror_upload_runs == 2);
 
-    // A range over two pages, one of them changed: one page is copied, the other is not.
-    rig.Run(STORAGE_VA, 6, 8192); // page 2 is new: copied
+    rig.Run(STORAGE_VA, 6, 8192);
     stats = rig.context.Stats();
     REQUIRE(stats.mirror_upload_bytes == 12288);
     data[0x1200] = 0x5B;
-    rig.Run(STORAGE_VA, 6, 8192); // page 1 changed, page 2 not
+    rig.Run(STORAGE_VA, 6, 8192);
     stats = rig.context.Stats();
     REQUIRE(stats.mirror_upload_bytes == 16384);
     REQUIRE(stats.mirror_upload_runs == 4);
@@ -3860,7 +3594,6 @@ TEST_CASE("NVN mirror pool: pending GPU pages skip hashes without losing later C
     REQUIRE(context.Wait(4, 20s));
     CHECK(WordAt(output, 0) == 100);
     CHECK(WordAt(output, 2048) == (written_bytes == 4096 ? 0xcdcdcdcdu : pending_word));
-    // After the GPU write-back ends, another CPU store must reach the mirror.
     const u32 cpu_word = 0x87654321;
     memory.CpuWrite(STORAGE_VA + 2048, &cpu_word, sizeof(cpu_word));
     copy(5);
@@ -3882,14 +3615,12 @@ TEST_CASE("NVN mirror pool: with the page tracker only the pages written are has
     std::memset(data, 0xCD, 64_KiB);
     rig.Start(64_KiB);
 
-    // First use: hashed and copied in.
     rig.Run(STORAGE_VA, 6, 8192);
     Vulkan::Nvn::ContextStats stats = rig.context.Stats();
     REQUIRE(stats.mirror_upload_bytes == 8192);
     REQUIRE(stats.mirror_pages_trusted == 0);
     u64 hashed = stats.mirror_pages_hashed;
     u64 trusted = stats.mirror_pages_trusted;
-    // Hashes of the last run (the pass check and the upload may each hash a changed page).
     const auto next = [&] {
         stats = rig.context.Stats();
         const u64 delta = stats.mirror_pages_hashed - hashed;
@@ -3897,13 +3628,11 @@ TEST_CASE("NVN mirror pool: with the page tracker only the pages written are has
         return delta;
     };
 
-    // Nothing was written: no page is hashed, nothing is copied.
     rig.Run(STORAGE_VA, 6, 8192);
     REQUIRE(next() == 0);
     REQUIRE(stats.mirror_upload_bytes == 8192);
     REQUIRE(stats.mirror_pages_trusted >= trusted + 2);
 
-    // A guest CPU store: that page alone is hashed and copied again, the other stays trusted.
     const u8 stored = 0x5A;
     rig.memory.CpuWrite(STORAGE_VA + 0x1100, &stored, 1);
     trusted = rig.context.Stats().mirror_pages_trusted;
@@ -3917,14 +3646,12 @@ TEST_CASE("NVN mirror pool: with the page tracker only the pages written are has
     rig.Run(STORAGE_VA, 6, 8192);
     REQUIRE(next() == 0);
 
-    // A host service's write through a host pointer, announced: that page is copied again.
     data[0x1200] = 0x5B;
     rig.context.NotifyHostWrite(STORAGE_VA + 0x200, 1);
     rig.Run(STORAGE_VA, 6, 8192);
     REQUIRE(next() >= 1);
     REQUIRE(stats.mirror_upload_bytes == 16384);
 
-    // A guest flush of the whole pool without a store keeps the pages trusted.
     rig.context.NotifyCpuWrite(POOL_VA, 64_KiB);
     rig.Run(STORAGE_VA, 6, 8192);
     REQUIRE(next() == 0);
@@ -3945,8 +3672,6 @@ TEST_CASE("NVN mirror pool: a page the GPU wrote is hashed again after its write
 
     rig.Run(STORAGE_VA, 6);
     REQUIRE(WordAt(data, 0x1000) == 100);
-    // After the write-back, a guest CPU store (via the page tracker) un-trusts the page even when
-    // writing back the pre-GPU value, so the mirror uploads the guest value and the GPU adds to it.
     const u32 zero = 0;
     rig.memory.CpuWrite(STORAGE_VA, &zero, sizeof(zero));
     rig.Run(STORAGE_VA, 6);
@@ -3976,8 +3701,6 @@ TEST_CASE("NVN mirror pool: a guest write between two uses reaches the GPU",
         REQUIRE(WordAt(data, 0x1000 + i * 4) == 1100 + i);
     }
 
-    // The guest replaces word 2 and the GPU adds 100 to what the guest holds now; the other words
-    // carry on from what the GPU wrote before.
     const u32 replaced = 5000;
     rig.memory.CpuWrite(STORAGE_VA + 2 * 4, &replaced, sizeof(replaced));
     rig.Run(STORAGE_VA, 6);
@@ -3994,11 +3717,7 @@ TEST_CASE("NVN mirror pool: a pool over two host runs is mirrored and a range ac
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
-    // Guest addresses are consecutive, the host storage is two separate allocations: no single
-    // host pointer covers the pool.
     constexpr u64 RUN = 64_KiB;
-    // The storage buffer starts 0x40 bytes (16 words) before the end of the first run; the
-    // groups 0..15 write the first run, 16..31 the second.
     constexpr u64 START = RUN - 0x40;
     constexpr u32 GROUPS = 32;
     MirrorRig rig(*vulkan, AddProgram());
@@ -4025,40 +3744,29 @@ TEST_CASE("NVN mirror pool: a pool over two host runs is mirrored and a range ac
     REQUIRE(stats.ops_failed == 0);
 }
 
-// ---- read-only pool mirrors: vertex ranges (EDEN_NX2_TRY_VTX_MIRROR) and uniform ranges ---------
-//
-// A draw's vertex and uniform ranges of an imported pool are served from a device-local mirror
-// that copies in only the stale pages of the ranges used (nvn_pool_mirror.h, PoolMirror::storage).
-// The programs place one point from a float they read, at the centre of pixel (32, 32) of a
-// 64 x 64 viewport when it is 1/64 and off the screen when it is 5: SAMPLES_PASSED reports count
-// the points that are drawn, so a stale mirror shows as a wrong count.
 
 namespace {
 
 constexpr u64 VERTEX_POOL_VA = 0x5000'0000;
-constexpr u64 PROGRAM_ATTRIBUTE = 120; ///< x = attribute 0
-constexpr u64 PROGRAM_UNIFORM = 121;   ///< x = c[3][0], the first uniform buffer's first word
-constexpr u64 PROGRAM_RAW_STORE = 122; ///< stores 5.0f through the raw pointer of its push words
-constexpr u64 PROGRAM_RAW_ATOMIC = 123; ///< adds `ATOMIC_ADD` to the word of its raw push pointer
+constexpr u64 PROGRAM_ATTRIBUTE = 120;
+constexpr u64 PROGRAM_UNIFORM = 121;
+constexpr u64 PROGRAM_RAW_STORE = 122;
+constexpr u64 PROGRAM_RAW_ATOMIC = 123;
 constexpr u64 PROGRAM_STORAGE_RAW_ATOMIC = 124;
-constexpr u64 PROGRAM_UNIFORM_XY = 125; ///< x = c[3][0x00], y = c[3][0x10]
-/// 5.0f - 1/64: added to a vertex word that holds 1/64 it makes 5.0f (the point leaves the screen).
+constexpr u64 PROGRAM_UNIFORM_XY = 125;
 constexpr u32 ATOMIC_ADD = 0x04200000;
 constexpr u32 F32_ONE_64TH = 0x3c800000;
 constexpr u32 F32_ONE = 0x3f800000;
 constexpr u32 F32_FIVE = 0x40a00000;
 constexpr u32 NVN_FORMAT_R32F = 0x0a;
 
-/// IMAD.MOV.U32 rd, RZ, RZ, c[bank][byte_offset]
 constexpr Inst MovCb(u32 rd, u32 bank, u32 byte_offset) {
     return {{0xff007624 | (rd << 16), (bank << 22) | (byte_offset << 6), 0x078e00ff, Sched}};
 }
-/// ALD rd, a[address]
 constexpr Inst AldAttribute(u32 rd, u32 address) {
     return {{0xff007321 | (rd << 16), (address << 8) | 0xff, 0x00000000, 0x000e2800}};
 }
 constexpr Inst AstPositionWord{{0xff007322, 0x00007000, 0x00000cff, 0x000fe200}};
-/// ATOMG.E.ADD.STRONG.GPU PT, rd, [ra.64], rb (nvdisasm: "ATOMG.E.ADD.STRONG.GPU PT,R7[R2],R6")
 constexpr Inst AtomgAdd(u32 rd, u32 ra, u32 rb) {
     return {{0x000073a8 | (rd << 16) | (ra << 24), rb, 0x001ee100, 0x001ea800}};
 }
@@ -4114,11 +3822,9 @@ struct VertexMirrorRig {
     void SetVertex(u32 index, u32 bits) {
         std::memcpy(vertex + index * 4, &bits, sizeof(bits));
     }
-    /// A guest CPU store (the page tracker sees it).
     void CpuSetVertex(u64 offset, u32 bits) {
         memory.CpuWrite(VERTEX_POOL_VA + offset, &bits, sizeof(bits));
     }
-    /// Binds the vertex pool's first page as stream 0 (R32F, stride 4).
     static void BindVertices(std::vector<u64>& list, u32 offset = 0, u32 stride = 4) {
         const u32 attribute = NVN_FORMAT_R32F | (offset << 8);
         Push(list, VC::Op::BindVertexAttribs, VC::BindVertexAttribsPayload{.first = 0, .count = 1},
@@ -4128,21 +3834,17 @@ struct VertexMirrorRig {
              {reinterpret_cast<const u8*>(&stream), sizeof(stream)});
         BindVertexBuffer(list, 0);
     }
-    /// Binds the page at `offset` of the vertex pool as stream 0's buffer.
     static void BindVertexBuffer(std::vector<u64>& list, u64 offset) {
         const VC::BufferRange range{VERTEX_POOL_VA + offset, 4096};
         Push(list, VC::Op::BindVertexBuffers, VC::BindVertexBuffersPayload{.first = 0, .count = 1},
              {reinterpret_cast<const u8*>(&range), sizeof(range)});
     }
-    /// Binds `size` bytes at `offset` of the vertex pool as uniform buffer 0.
     static void BindUniform(std::vector<u64>& list, u64 offset, u64 size) {
         const VC::BufferRange range{VERTEX_POOL_VA + offset, size};
         Push(list, VC::Op::BindUniformBuffers,
              VC::BindBuffersPayload{.stage = 0, .first = 0, .count = 1},
              {reinterpret_cast<const u8*>(&range), sizeof(range)});
     }
-    /// One submission: `draws` draws of `count` points of `program` after `before` (more
-    /// records), and the SAMPLES_PASSED of all of them.
     u32 Draw(u64 program, u32 count, u32 draws, const std::function<void(std::vector<u64>&)>& binds,
              const std::function<void(std::vector<u64>&)>& before = {}) {
         ++seq;
@@ -4206,7 +3908,6 @@ struct VertexMirrorRig {
         Push(list, VC::Op::UpdateUniformBuffer,
              VC::UpdateUniformBufferPayload{address, sizeof(u32)}, bytes);
     }
-    /// One compute dispatch that stores 5.0f through a raw pointer to `address`.
     void RawStore(u64 address) {
         ++seq;
         std::vector<u64> list;
@@ -4218,7 +3919,6 @@ struct VertexMirrorRig {
                                       {PROGRAM_RAW_STORE, 1, 2}));
         REQUIRE(context.Wait(seq, 60s));
     }
-    /// One compute dispatch that adds ATOMIC_ADD to the word at `address` with a raw atomic.
     void RawAtomicAdd(u64 address) {
         ++seq;
         std::vector<u64> list;
@@ -4229,7 +3929,6 @@ struct VertexMirrorRig {
         context.Submit(MakeSubmission(seq, std::move(list), {PROGRAM_RAW_ATOMIC, 1, 2}));
         REQUIRE(context.Wait(seq, 60s));
     }
-    /// One raw atomic also writes a descriptor range, promoting the raw target's pool to a mirror.
     void RawAtomicAddStorage(u64 address) {
         ++seq;
         std::vector<u64> list;
@@ -4240,9 +3939,6 @@ struct VertexMirrorRig {
         context.Submit(MakeSubmission(seq, std::move(list), {PROGRAM_STORAGE_RAW_ATOMIC, 1, 2}));
         REQUIRE(context.Wait(seq, 60s));
     }
-    /// Draws (with `expected` samples) until a read-only mirror exists: a pool is backed by the
-    /// first command that uses it and is mirrored by the first draw that finds it backed. False
-    /// when none came (a device without host import or write tracking).
     bool WarmUp(u64 program, u32 count, u32 draws, u32 expected,
                 const std::function<void(std::vector<u64>&)>& binds) {
         for (u32 attempt = 0; attempt < 4; ++attempt) {
@@ -4261,7 +3957,7 @@ struct VertexMirrorRig {
     u64 seq{0};
 };
 
-} // namespace
+}
 
 TEST_CASE("NVN draw: pipeline reuse preserves changed vertex offsets", "[nvn][compute]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -4274,7 +3970,6 @@ TEST_CASE("NVN draw: pipeline reuse preserves changed vertex offsets", "[nvn][co
         rig.SetVertex(2 * i + 1, i == 0 ? F32_ONE_64TH : F32_FIVE);
     }
 
-    // Both columns have the same attribute type. Only the first point of column two is visible.
     const auto draw_column = [&](u32 offset) {
         return rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, [&](std::vector<u64>& list) {
             VertexMirrorRig::BindVertices(list, offset, 8);
@@ -4299,7 +3994,6 @@ TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that 
             rig.SetVertex(i, F32_ONE_64TH);
         }
         const auto binds = [&](std::vector<u64>& list) { VertexMirrorRig::BindVertices(list); };
-        // Three points on screen.
         Vulkan::Nvn::ContextStats stats;
         if (mirror) {
             if (!rig.WarmUp(PROGRAM_ATTRIBUTE, 3, 1, 3, binds)) {
@@ -4308,7 +4002,6 @@ TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that 
             stats = rig.context.Stats();
             CHECK(stats.vram_mirrors == 1);
             CHECK(stats.vram_mirrors_read_only == 1);
-            // The bound range is one page: that page is copied in, not the pool.
             CHECK(stats.vram_copy_in_bytes == 4096);
         } else {
             REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 3);
@@ -4319,23 +4012,20 @@ TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that 
         REQUIRE(stats.ops_unsupported == 0);
         const u64 ranges = stats.vram_vertex_ranges;
 
-        // The guest moves one point off the screen between two submissions.
         const u64 disarmed = rig.memory.disarmed_pages;
         rig.CpuSetVertex(4, F32_FIVE);
         REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 2);
         stats = rig.context.Stats();
         if (mirror) {
-            CHECK(stats.vram_copy_in_bytes == 2 * 4096); // the written page, once more
+            CHECK(stats.vram_copy_in_bytes == 2 * 4096);
             CHECK(stats.vram_vertex_ranges == ranges + 1);
         }
-        // Nothing written: the mirror is current, no copy.
         REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 2);
         stats = rig.context.Stats();
         if (mirror) {
             CHECK(stats.vram_copy_in_bytes == 2 * 4096);
             CHECK(stats.vram_vertex_ranges == ranges + 2);
         }
-        // Copying a disarmed page back into the mirror must re-arm it for the next write.
         rig.CpuSetVertex(4, F32_ONE_64TH);
         REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 3);
         if (mirror) {
@@ -4357,7 +4047,6 @@ TEST_CASE("NVN vertex mirror: a raw global store makes the read-only mirror stal
         !vulkan->device->IsDescriptorAliasingSupported()) {
         SKIP("raw-global memory is unsupported on this Vulkan device");
     }
-    // Written for TRY_RO_MIRROR_EXACT off (now on by default): pin it for this test.
     namespace D = Common::DiagRequest;
     struct SwitchGuard {
         bool initial = D::TrySwitchEnabled("TRY_RO_MIRROR_EXACT");
@@ -4378,8 +4067,6 @@ TEST_CASE("NVN vertex mirror: a raw global store makes the read-only mirror stal
     }
     const u64 copied = rig.context.Stats().vram_copy_in_bytes;
 
-    // A shader writes the second vertex through a raw pointer: the guest bytes change, the
-    // page tracker sees nothing. The next draw must see it.
     rig.RawStore(VERTEX_POOL_VA + 4);
     REQUIRE(WordAt(rig.vertex, 4) == F32_FIVE);
     REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 2);
@@ -4402,7 +4089,6 @@ TEST_CASE("NVN vertex mirror: a written-through raw store keeps the read-only mi
         SKIP("raw-global memory is unsupported on this Vulkan device");
     }
     namespace D = Common::DiagRequest;
-    // The programs are translated with the switch (it is read at translation).
     struct SwitchGuard {
         bool initial = D::TrySwitchEnabled("TRY_RO_MIRROR_EXACT");
         SwitchGuard() {
@@ -4422,8 +4108,6 @@ TEST_CASE("NVN vertex mirror: a written-through raw store keeps the read-only mi
     }
     const u64 copied = rig.context.Stats().vram_copy_in_bytes;
 
-    // A shader writes the second vertex through a raw pointer: the guest bytes and the mirror's
-    // page both take it, so the next draw sees it from the mirror without a copy.
     rig.RawStore(VERTEX_POOL_VA + 4);
     REQUIRE(WordAt(rig.vertex, 4) == F32_FIVE);
     REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 2);
@@ -4434,13 +4118,10 @@ TEST_CASE("NVN vertex mirror: a written-through raw store keeps the read-only mi
     CHECK(stats.vram_copy_in_bytes == copied);
     CHECK(stats.vram_vertex_ranges >= 2);
 
-    // A store outside every mirror (the report pool) changes nothing in it.
     rig.RawStore(POOL_VA + 0x100);
     REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 2);
     CHECK(rig.context.Stats().vram_copy_in_bytes == copied);
 
-    // The guest CPU rewrites the third vertex (the page turns stale), then a raw store moves the
-    // first one: the page is copied in again from the guest bytes, which hold both writes.
     rig.CpuSetVertex(8, F32_FIVE);
     rig.RawStore(VERTEX_POOL_VA + 0);
     REQUIRE(WordAt(rig.vertex, 0) == F32_FIVE);
@@ -4465,7 +4146,6 @@ TEST_CASE("NVN vertex mirror: a raw atomic is written through to the read-only m
         SKIP("raw-global memory is unsupported on this Vulkan device");
     }
     namespace D = Common::DiagRequest;
-    // The programs are translated with the switch (it is read at translation).
     struct SwitchGuard {
         bool initial = D::TrySwitchEnabled("TRY_RO_MIRROR_EXACT");
         SwitchGuard() {
@@ -4485,8 +4165,6 @@ TEST_CASE("NVN vertex mirror: a raw atomic is written through to the read-only m
     }
     const u64 copied = rig.context.Stats().vram_copy_in_bytes;
 
-    // The atomic moves the second vertex off the screen in the guest word; the mirror's word takes
-    // the same addition, so the next draw sees it from the mirror without a copy.
     rig.RawAtomicAdd(VERTEX_POOL_VA + 4);
     REQUIRE(WordAt(rig.vertex, 4) == F32_FIVE);
     REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 2);
@@ -4556,9 +4234,6 @@ TEST_CASE("NVN vertex mirror: a written storage range promotes the mirror and bo
         SKIP("pool mirrors are unavailable on this device (no host import / write tracking)");
     }
 
-    // The guest rewrites a vertex of page 0; the GPU fills words 0x200.. of the same page through
-    // a storage binding (a written range: the mirror becomes a storage mirror) and then draws
-    // the vertices in the same submission.
     rig.CpuSetVertex(4, F32_FIVE);
     const auto fill = [&](std::vector<u64>& list) {
         Dispatch(list, PROGRAM, VERTEX_POOL_VA + 0x800, 256, 6);
@@ -4566,19 +4241,17 @@ TEST_CASE("NVN vertex mirror: a written storage range promotes the mirror and bo
     REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds, fill) == 2);
     for (u32 i = 0; i < 6; ++i) {
         INFO("word " << i);
-        REQUIRE(WordAt(rig.vertex, 0x800 + i * 4) == 100 + i); // the GPU's words reached the guest
+        REQUIRE(WordAt(rig.vertex, 0x800 + i * 4) == 100 + i);
     }
-    REQUIRE(WordAt(rig.vertex, 4) == F32_FIVE);                 // the guest's word survived the merge
+    REQUIRE(WordAt(rig.vertex, 4) == F32_FIVE);
     const Vulkan::Nvn::ContextStats stats = rig.context.Stats();
     CHECK(stats.vram_mirrors_promoted == 1);
     CHECK(stats.ops_failed == 0);
-    // Later draws read the page as the merge left it.
     rig.CpuSetVertex(4, F32_ONE_64TH);
     REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, binds) == 3);
     REQUIRE(WordAt(rig.vertex, 0x800 + 5 * 4) == 105);
 }
 
-// ---- vertex coverage (EDEN_NX2_NVN_VTXCOV_DIAG, EDEN_NX2_TRY_VTXCOV_*, nvn_vtxcov.h) ------------
 
 namespace {
 
@@ -4588,9 +4261,6 @@ u64 CovBinds(const Vulkan::Nvn::ContextStats& stats, VtxCov reason) {
     return stats.vtxcov_binds[static_cast<size_t>(reason)];
 }
 
-/// One submission of one pass: a draw of 3 points from page 2 of the vertex pool (bound before
-/// the pass), then a staging scan boundary and a draw of 3 points from page 0, bound only then.
-/// Returns the SAMPLES_PASSED of both.
 u32 DrawInPass(VertexMirrorRig& rig) {
     ++rig.seq;
     std::vector<u64> list;
@@ -4605,8 +4275,6 @@ u32 DrawInPass(VertexMirrorRig& rig) {
     VertexMirrorRig::BindVertexBuffer(list, 0x2000);
     Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
     Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .first = 0, .count = 3, .instance_count = 1});
-    // The span scan continues past SetRenderTargets, but stops at the following barrier.
-    // Neither changes this pass: the targets are the same and there are no shader writes.
     Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{0, 0}, {});
     Push(list, VC::Op::Barrier, VC::BarrierPayload{.bits = 0x2});
     VertexMirrorRig::BindVertexBuffer(list, 0);
@@ -4620,7 +4288,7 @@ u32 DrawInPass(VertexMirrorRig& rig) {
     return WordAt(rig.report, report_offset);
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, and served from the "
           "mirror from the next pass on with TRY_VTXCOV_INPASS",
@@ -4632,13 +4300,12 @@ TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, a
     const VtxCov unscanned = Vulkan::Nvn::Debug::Get().try_stage_span ? VtxCov::NotScanned
                                                                     : VtxCov::NotScannedTargets;
     {
-        // No pool mirrors: page 2 is in a pass of too few draws to stage, page 0 was not scanned.
         VertexMirrorRig rig(*vulkan, false, false);
         for (u32 i = 0; i < 3; ++i) {
             rig.SetVertex(i, F32_ONE_64TH);
             rig.SetVertex(0x2000 / 4 + i, F32_FIVE);
         }
-        REQUIRE(DrawInPass(rig) == 3); // the pool is backed by its first use
+        REQUIRE(DrawInPass(rig) == 3);
         REQUIRE(DrawInPass(rig) == 3);
         const Vulkan::Nvn::ContextStats before = rig.context.Stats();
         REQUIRE(DrawInPass(rig) == 3);
@@ -4647,7 +4314,6 @@ TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, a
             return CovBinds(after, reason) - CovBinds(before, reason);
         };
         if (after.pools_imported == 0) {
-            // No host import: the pool is device-local itself (Backing::Mirror).
             CHECK(delta(VtxCov::Device) == 2);
         } else {
             CHECK(delta(VtxCov::FewDraws) == 1);
@@ -4660,8 +4326,8 @@ TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, a
         INFO("inpass " << inpass);
         VertexMirrorRig rig(*vulkan, true, false, inpass ? Vulkan::Nvn::VTXCOV_INPASS : 0u);
         for (u32 i = 0; i < 3; ++i) {
-            rig.SetVertex(i, F32_ONE_64TH);               // page 0: on the screen
-            rig.SetVertex(0x2000 / 4 + i, F32_FIVE);      // page 2: off the screen
+            rig.SetVertex(i, F32_ONE_64TH);
+            rig.SetVertex(0x2000 / 4 + i, F32_FIVE);
         }
         bool mirrored = false;
         for (u32 attempt = 0; attempt < 4 && !mirrored; ++attempt) {
@@ -4671,7 +4337,6 @@ TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, a
         if (!mirrored) {
             SKIP("pool mirrors are unavailable on this device (no host import / write tracking)");
         }
-        // One more pass: with the switch, page 0 joined the prefetch set at its bind.
         REQUIRE(DrawInPass(rig) == 3);
         Vulkan::Nvn::ContextStats before = rig.context.Stats();
         REQUIRE(DrawInPass(rig) == 3);
@@ -4679,13 +4344,11 @@ TEST_CASE("NVN vertex coverage: a stream bound inside an open pass is counted, a
         const auto delta = [&](VtxCov reason) {
             return CovBinds(after, reason) - CovBinds(before, reason);
         };
-        CHECK(delta(VtxCov::Mirror) == 1); // page 2, through the pass's scan
+        CHECK(delta(VtxCov::Mirror) == 1);
         CHECK(delta(unscanned) == (inpass ? 0u : 1u));
         CHECK(delta(VtxCov::MirrorBind) == (inpass ? 1u : 0u));
         CHECK(after.ops_failed == 0);
 
-        // The guest moves a point of page 0 off the screen: the prefetch at the next pass begin
-        // copies the written page in, and the bind still finds the mirror current.
         rig.CpuSetVertex(4, F32_FIVE);
         before = rig.context.Stats();
         REQUIRE(DrawInPass(rig) == 2);
@@ -4706,7 +4369,6 @@ TEST_CASE("NVN vertex coverage: TRY_VTXCOV_BIGPOOL mirrors a pool over the stora
     }
     const auto binds = [&](std::vector<u64>& list) { VertexMirrorRig::BindVertices(list); };
     {
-        // Without the switch the 64 KiB pool is over the (test) limit of 32 KiB: no mirror.
         VertexMirrorRig rig(*vulkan, true, false, 0, 32_KiB);
         for (u32 i = 0; i < 3; ++i) {
             rig.SetVertex(i, F32_ONE_64TH);
@@ -4728,8 +4390,6 @@ TEST_CASE("NVN vertex coverage: TRY_VTXCOV_BIGPOOL mirrors a pool over the stora
         SKIP("pool mirrors are unavailable on this device (no host import / write tracking)");
     }
     CHECK(CovBinds(rig.context.Stats(), VtxCov::Mirror) >= 1);
-    // A written storage range of the pool: with TRY_STORAGE_VRAM it stays in guest memory (the
-    // mirror stays read-only) and makes the mirror's page stale; the next draw sees both writers.
     rig.CpuSetVertex(4, F32_FIVE);
     const auto fill = [&](std::vector<u64>& list) {
         Dispatch(list, PROGRAM, VERTEX_POOL_VA + 0x800, 256, 6);
@@ -4766,7 +4426,6 @@ TEST_CASE("NVN draws advance through one snapshot and observe subsequent inline 
     const auto draw = [](auto& list) {
         Push(list, VC::Op::Draw, VC::DrawPayload{.mode = 0, .count = 1, .instance_count = 1});
     };
-    // Both live values would put the point outside the viewport.
     rig.SetVertex(begin / 4, F32_FIVE);
     rig.SetVertex((begin + 256) / 4, F32_FIVE);
     for (const bool update : {false, true}) {
@@ -4800,29 +4459,25 @@ TEST_CASE("NVN uniform mirror: the first copy is the pages the bindings use, not
         SKIP("no Vulkan device");
     }
     VertexMirrorRig rig(*vulkan, false, true);
-    constexpr u64 UNIFORM = 0x5000; // page 5 of a 64 KiB pool
+    constexpr u64 UNIFORM = 0x5000;
     const u32 on_screen = F32_ONE_64TH;
     std::memcpy(rig.vertex + UNIFORM, &on_screen, sizeof(on_screen));
     const auto binds = [&](std::vector<u64>& list) {
         VertexMirrorRig::BindUniform(list, UNIFORM, 256);
     };
-    // Two draws of one pass share the binding: the first (before the pass) copies the page, the
-    // second (inside it) is served because it is current.
     if (!rig.WarmUp(PROGRAM_UNIFORM, 1, 2, 2, binds)) {
         SKIP("pool mirrors are unavailable on this device (no host import / write tracking)");
     }
     const Vulkan::Nvn::ContextStats stats = rig.context.Stats();
     REQUIRE(stats.ops_failed == 0);
     CHECK(stats.vram_mirrors == 1);
-    CHECK(stats.vram_copy_in_bytes == 4096); // one page, not the 64 KiB pool
+    CHECK(stats.vram_copy_in_bytes == 4096);
 
-    // A page nobody binds changes: nothing is copied for it, at any pass begin.
     const u32 elsewhere = 0x12345678;
     rig.memory.CpuWrite(VERTEX_POOL_VA + 0x9000, &elsewhere, sizeof(elsewhere));
     REQUIRE(rig.Draw(PROGRAM_UNIFORM, 1, 2, binds) == 2);
     CHECK(rig.context.Stats().vram_copy_in_bytes == 4096);
 
-    // The bound page changes: it is copied in again before the next pass reads it, and only it.
     rig.CpuSetVertex(UNIFORM, F32_FIVE);
     REQUIRE(rig.Draw(PROGRAM_UNIFORM, 1, 2, binds) == 0);
     CHECK(rig.context.Stats().vram_copy_in_bytes == 2 * 4096);
@@ -4915,8 +4570,6 @@ TEST_CASE("NVN inline uniform: flushed inline update plus later partial update s
         rig.CpuSetVertex(UBO_OFFSET + 0x10, F32_FIVE);
     };
 
-    // Case 1: outside an open pass — flush first inline update mid-submission, then update a
-    // different offset of the same UBO before drawing.
     reset_ubo();
     {
         std::vector<u64> list;
@@ -4933,8 +4586,6 @@ TEST_CASE("NVN inline uniform: flushed inline update plus later partial update s
         CHECK(rig.SubmitAndCount(list) == 1);
     }
 
-    // Case 2: inside an open pass — first inline update was flushed before the pass, second
-    // update arrives inside the pass; both apply without breaking the open pass.
     reset_ubo();
     {
         const auto break_count = [&]() {
@@ -4954,19 +4605,15 @@ TEST_CASE("NVN inline uniform: flushed inline update plus later partial update s
                                            .dst = POOL_VA + 0x1100,
                                            .size = 16});
         Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = SAMPLES_PASSED});
-        // Opens the render pass; +0x10 is still F32_FIVE so this first draw emits 0 samples.
         Push(list, VC::Op::Draw,
              VC::DrawPayload{.mode = 0, .first = 0, .count = 1, .instance_count = 1});
         VertexMirrorRig::PushInlineU32(list, UBO_VA + 0x10, F32_ONE_64TH);
-        // Same open pass must see both +0x00 (flushed inline) and +0x10 (pending inline).
         Push(list, VC::Op::Draw,
              VC::DrawPayload{.mode = 0, .first = 0, .count = 1, .instance_count = 1});
         CHECK(rig.SubmitAndCount(list) == 1);
         CHECK(break_count() == inline_breaks_before);
     }
 
-    // Case 3: non-inline GPU write (ClearBuffer at +0x00) + partial UpdateUniformBuffer(+0x10),
-    // both outside a pass and inside an open pass.
     reset_ubo();
     {
         std::vector<u64> list;
@@ -5006,9 +4653,8 @@ TEST_CASE("NVN inline uniform: DeviceLocal UBO pool sees prior GPU write plus in
     }
     constexpr u64 UBO_OFFSET = 0x5000;
     constexpr u64 UBO_VA = VERTEX_POOL_VA + UBO_OFFSET;
-    VertexMirrorRig rig(*vulkan, false, false, 0, std::nullopt, 1 /* POOL_CPU_NO_ACCESS */, false);
+    VertexMirrorRig rig(*vulkan, false, false, 0, std::nullopt, 1 , false);
 
-    // Outside a pass
     {
         std::vector<u64> list;
         VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM_XY, UBO_OFFSET, 256);
@@ -5023,7 +4669,6 @@ TEST_CASE("NVN inline uniform: DeviceLocal UBO pool sees prior GPU write plus in
         CHECK(rig.SubmitAndCount(list) == 1);
     }
 
-    // Inside an open pass (must flush inline updates to DeviceLocal buffer)
     {
         std::vector<u64> list;
         VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM_XY, UBO_OFFSET, 256);
@@ -5057,10 +4702,6 @@ TEST_CASE("NVN inline uniform: early submit does not split pending updates outsi
     rig.CpuSetVertex(UBO_OFFSET + 0x10, F32_FIVE);
 
     std::vector<u64> list;
-    // Compile PROGRAM_ATTRIBUTE first so elapsed time passes early_first_us before the 32-op check,
-    // then reset the occlusion counter to close the pass, queue one inline update, emit >32
-    // harmless state ops (hitting MaybeSubmitEarly while !PassOpen() && HasInlineUpdates()), queue
-    // the second inline update, and draw.
     VertexMirrorRig::PushTargetSetup(list, PROGRAM_ATTRIBUTE, UBO_OFFSET, 256);
     VertexMirrorRig::BindVertices(list);
     Push(list, VC::Op::Draw,
@@ -5088,10 +4729,8 @@ TEST_CASE("NVN inline uniform: misaligned DeviceLocal UBO preserves GPU writes p
     }
     constexpr u64 UBO_OFFSET = 0x5040;
     constexpr u64 UBO_VA = VERTEX_POOL_VA + UBO_OFFSET;
-    VertexMirrorRig rig(*vulkan, false, false, 0, std::nullopt, 1 /* POOL_CPU_NO_ACCESS */, false);
+    VertexMirrorRig rig(*vulkan, false, false, 0, std::nullopt, 1 , false);
 
-    // ClearBuffer writes F32_FIVE (off-screen) to +0x00 on the GPU while guest RAM stays 0.0f.
-    // Losing GPU bytes to stale guest RAM would draw on-screen (1 sample) instead of clipping (0).
     {
         std::vector<u64> list;
         VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM_XY, UBO_OFFSET, 256);
@@ -5104,7 +4743,6 @@ TEST_CASE("NVN inline uniform: misaligned DeviceLocal UBO preserves GPU writes p
         CHECK(rig.SubmitAndCount(list) == 0);
     }
 
-    // Outside a pass: GPU ClearBuffer sets +0x00 to 1/64, inline update sets +0x10 to 1/64.
     {
         std::vector<u64> list;
         VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM_XY, UBO_OFFSET, 256);
@@ -5119,7 +4757,6 @@ TEST_CASE("NVN inline uniform: misaligned DeviceLocal UBO preserves GPU writes p
         CHECK(rig.SubmitAndCount(list) == 1);
     }
 
-    // Inside an open pass: pass ends, inline updates flush, and GPU copy preserves both.
     {
         std::vector<u64> list;
         VertexMirrorRig::PushTargetSetup(list, PROGRAM_UNIFORM_XY, UBO_OFFSET, 256);
@@ -5166,7 +4803,7 @@ TEST_CASE("NVN compute: lazy storage upgrade and write-only GPU-only overwrite",
         context.CreatePool({.serial = 2,
                             .guest_address = TEXTURE_POOL_VA,
                             .size = 1_MiB,
-                            .flags = 1u /* CPU_NO_ACCESS */});
+                            .flags = 1u });
 
         VC::TextureDesc texture{};
         texture.target = 1;
@@ -5251,7 +4888,7 @@ TEST_CASE("NVN compute: lazy storage upgrade and write-only GPU-only overwrite",
         context.CreatePool({.serial = 2,
                             .guest_address = TEXTURE_POOL_VA,
                             .size = 1_MiB,
-                            .flags = 1u /* CPU_NO_ACCESS */});
+                            .flags = 1u });
 
         VC::TextureDesc src{};
         src.target = 1;
@@ -5340,7 +4977,7 @@ TEST_CASE("NVN bindless: layout-only BindlessPrepare skips dead transient alias 
     context.CreatePool({.serial = 2,
                         .guest_address = TEXTURE_POOL_VA,
                         .size = 1_MiB,
-                        .flags = 1u /* CPU_NO_ACCESS */});
+                        .flags = 1u });
 
     constexpr s32 NVN_FORMAT_RGBA8 = 0x25;
     VC::TextureDesc dead{};
@@ -5385,12 +5022,11 @@ TEST_CASE("NVN bindless: layout-only BindlessPrepare skips dead transient alias 
         std::memcpy(data + lane * sizeof(u32), &bindless_handle, sizeof(u32));
     }
 
-    // Vertex shader with runtime lane-indexed handle load so ShaderPass emits bindless TEX.B.
     constexpr Inst TexBLz2D{{0x04087361, 0x28000006, 0x008e01ff, Sched}};
     const std::array<Inst, 13> bindless_vert{{
         AddImm(4, 255, 0x3f000000),
         AddImm(5, 255, 0x3f000000),
-        S2R(0, 0x00 /* SR_LANEID */),
+        S2R(0, 0x00 ),
         MulImm(1, 0, 4),
         MovC0(2, 0x110),
         MovC0(3, 0x114),
@@ -5405,7 +5041,7 @@ TEST_CASE("NVN bindless: layout-only BindlessPrepare skips dead transient alias 
     std::vector<Inst> program_insns(bindless_vert.begin(), bindless_vert.end());
     program_insns.push_back(Exit);
     VC::ProgramDesc vert_desc = MakeVertexProgram(VERTEX_PROGRAM, program_insns);
-    vert_desc.code[0][2] |= 0x01; // SPH word 0 bit 16: DoesGlobalStore
+    vert_desc.code[0][2] |= 0x01;
     context.CreateProgram(std::move(vert_desc));
 
     const auto make_clear = [](u64 serial, float r, float g, float b, float a) {
@@ -5505,7 +5141,7 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     context.CreatePool({.serial = 2,
                         .guest_address = TEXTURE_POOL_VA,
                         .size = 1_MiB,
-                        .flags = 1u /* CPU_NO_ACCESS */});
+                        .flags = 1u });
 
     constexpr s32 NVN_FORMAT_RGBA8 = 0x25;
     constexpr s32 NVN_FORMAT_RGBA8_SRGB = 0x38;
@@ -5546,7 +5182,7 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     const std::array<Inst, 13> bindless_vert{{
         AddImm(4, 255, 0x3f000000),
         AddImm(5, 255, 0x3f000000),
-        S2R(0, 0x00 /* SR_LANEID */),
+        S2R(0, 0x00 ),
         MulImm(1, 0, 4),
         MovC0(2, 0x110),
         MovC0(3, 0x114),
@@ -5561,7 +5197,7 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     std::vector<Inst> program_insns(bindless_vert.begin(), bindless_vert.end());
     program_insns.push_back(Exit);
     VC::ProgramDesc vert_desc = MakeVertexProgram(VERTEX_PROGRAM, program_insns);
-    vert_desc.code[0][2] |= 0x01; // SPH word 0 bit 16: DoesGlobalStore
+    vert_desc.code[0][2] |= 0x01;
     context.CreateProgram(std::move(vert_desc));
 
     const auto append_draw = [&](std::vector<u64>& list) {
@@ -5591,7 +5227,6 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     const auto snap1 = std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 10});
     const auto sampler_snap = std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 20});
 
-    // 1. Registered before the storage has data: reads the black stand-in (0.0f).
     std::vector<u64> list1;
     append_draw(list1);
     PushEnd(list1);
@@ -5602,7 +5237,6 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     REQUIRE(context.Wait(1, 60s));
     CHECK(WordAt(data, 0x100) == 0u);
 
-    // 2. Reuses the exact same snapshot: storage becomes ready mid-submission via ClearTexture.
     std::vector<u64> list2;
     append_draw(list2);
     Push(list2, VC::Op::ClearTexture, make_clear(10, 1.0f, 0.0f, 0.0f, 1.0f), {}, 0xF);
@@ -5615,7 +5249,6 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     REQUIRE(context.Wait(2, 60s));
     CHECK(WordAt(data, 0x100) == 0x3f800000u);
 
-    // 3. View with a different format triggers pending_unrestricted_formats + format upgrade.
     VC::TextureDesc tex1_srgb = tex1;
     tex1_srgb.serial = 12;
     tex1_srgb.view_of = 10;
@@ -5638,7 +5271,6 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     CHECK(upgraded_red > 0.15f);
     CHECK(upgraded_red < 0.30f);
 
-    // 4. Destroy old textures and re-register a new texture on the same slot.
     context.Destroy(12);
     context.Destroy(10);
     const auto snap3 = std::make_shared<const std::vector<u64>>(std::vector<u64>{0, 11});
@@ -5656,7 +5288,6 @@ TEST_CASE("NVN bindless: dirty sync tracks storage readiness, format upgrade, an
     std::memcpy(&replaced_red, &replaced_word, sizeof(replaced_red));
     CHECK(std::abs(replaced_red - 0.25f) < 0.02f);
 
-    // 5. Destroy registered serial while snapshot still names it -> falls back to stand-in.
     context.Destroy(11);
     std::vector<u64> list5;
     append_draw(list5);
@@ -5743,8 +5374,6 @@ TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without h
         REQUIRE(context.Wait(seq, 20s));
     };
 
-    // Submission 1: INPUT_VA is pending and not bound via descriptors, so the raw miss ring records
-    // the miss while the load returns 0.
     {
         std::vector<u64> list;
         BindCompute(list, PROGRAM_RAW_READ, OUT_VA, 4096);
@@ -5754,8 +5383,6 @@ TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without h
         CHECK(WordAt(out, 0) == 0u);
     }
 
-    // Submission 2: polls the completed ring, demand-promotes INPUT_VA, rebuilds the raw global
-    // table, and immediately reads 0x13572468.
     {
         std::vector<u64> list;
         BindCompute(list, PROGRAM_RAW_READ, OUT_VA, 4096);
@@ -5765,7 +5392,6 @@ TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without h
         CHECK(WordAt(out, 0) == INITIAL_INPUT);
     }
 
-    // Submission 3: subsequent CPU writes to the promoted mirror pool reach the raw global table.
     constexpr u32 UPDATED_INPUT = 0x24681357;
     memory.CpuWrite(INPUT_VA, &UPDATED_INPUT, sizeof(UPDATED_INPUT));
     {
@@ -5777,8 +5403,6 @@ TEST_CASE("nvn compute: raw global memory demand-promotes mirror pools without h
         CHECK(WordAt(out, 0) == UPDATED_INPUT);
     }
 
-    // Submissions 4 & 5: pending store target MID_VA is demand-promoted on raw store miss, then
-    // receives the GPU store visible to subsequent GPU work.
     for (int pass = 0; pass < 2; ++pass) {
         std::vector<u64> list;
         Push(list, VC::Op::BindProgram,

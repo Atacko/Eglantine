@@ -46,4 +46,4 @@ Result IPowerStateRequestHandler::GetAndClearPowerStateRequest(Out<bool> out_cle
     R_SUCCEED();
 }
 
-} // namespace Service::PSC::Time
+}

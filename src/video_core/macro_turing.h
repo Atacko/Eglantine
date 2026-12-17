@@ -3,7 +3,6 @@
 
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Instruction semantics adapted from Mesa mme_tu104_sim.c and mme_tu104.c:
 // Copyright © 2022 Collabora Ltd. SPDX-License-Identifier: MIT
 #pragma once
 
@@ -17,7 +16,6 @@
 
 namespace Tegra {
 
-// TU104/GA10x MME has two ALUs and two outputs per 96-bit instruction.
 class TuringMacroInterpreter {
 public:
     using Word = std::uint32_t;
@@ -28,13 +26,10 @@ public:
         std::string_view error;
     };
 
-    // One instruction's fields, decoded once and reused while its words stay the same (macro
-    // code runs thousands of times a frame; decoding it every time was most of the interpreter).
     struct Decoded {
         std::array<Word, 3> raw{~0U, ~0U, ~0U};
         std::array<Word, 2> imm, op, dst, src_a, src_b, out_method, out_emit;
         Word pred_reg, pred_mode;
-        // Lane/output enable masks when the predicate register is non-zero / zero.
         Word mask_true, mask_false;
         bool end;
         std::array<bool, 2> load;
@@ -79,7 +74,6 @@ public:
     }
 
     template <typename Read, typename Emit>
-    // `parameters` is the load FIFO; `emit` may append to it (MME_DMA_READ_FIFOED).
     Result Execute(std::span<const Word> code, Word start,
                    std::vector<Word>& parameters, Read read, Emit emit) {
         std::array<Word, 24> regs{};
@@ -109,8 +103,6 @@ public:
                     load[i] = parameters[consumed++];
                 }
             }
-            // Both ALUs read the register file before either destination is committed: their
-            // operands are read up front. Carry chaining remains explicit between the lanes.
             const auto get = [&](Word reg, Word lane) -> Word {
                 if (reg < 24) {
                     if (!(initialized & (1U << reg))) fail("uninitialized register read");
@@ -163,8 +155,6 @@ public:
                 }
                 case 5: value = carry; break;
                 case 7:
-                    // EXTENDED: x = 0x1000 is the load barrier (Mesa mme_tu104_load_barrier),
-                    // nothing to do in a sequential interpreter.
                     if (x != 0x1000) fail("unsupported extended operation");
                     break;
                 case 8: value = Word(std::countl_zero(x)); break;
@@ -188,8 +178,6 @@ public:
                 case 22: value = read((x + y) & 0xffff); read_registers = true; break;
                 case 23:
                     if (loop_count || imm < 2) { fail("invalid loop"); break; }
-                    // The native SDK emits zero-count loops around FIFO reads.
-                    // Unlike Mesa's test simulator, these must skip the body.
                     if (x == 0) { next_pc = pc + imm; break; }
                     loop_count = x - 1; loop_start = pc; loop_end = pc + imm - 1;
                     break;
@@ -200,7 +188,6 @@ public:
                         if (offset == -4096) stopped = true;
                         else {
                             next_pc = Word(std::int32_t(pc) + offset);
-                            // Native back edges use bit 14 to suppress the
                             // fallthrough termination when the branch is taken.
                             branch_cancels_end = (imm & 0x4000) != 0;
                         }
@@ -258,15 +245,8 @@ public:
 
     using DataRam = std::array<Word, 0xc00>;
     DataRam dram{};
-    // The data RAM DREAD/DWRITE use: a channel's own copy when the caller sets one. Macro code is
-    // shared by the channels of a process, but each channel keeps its own data RAM (title 1's
-    // channels store their own QMD ring base in word 0x27).
     DataRam* active_dram{&dram};
-    // Decoded instructions by PC, re-decoded whenever their words differ.
     std::vector<Decoded> decoded;
-    // What the last Execute read besides its parameters, for the macro memo: whether it read a
-    // register (MME_READ), the data RAM words it read and wrote (address, value) in order, and
-    // whether it read a word it had written itself.
     using DataRamAccess = std::pair<Word, Word>;
     bool read_registers{};
     bool reread_data_ram{};
@@ -274,4 +254,4 @@ public:
     std::vector<DataRamAccess> data_ram_writes;
 };
 
-} // namespace Tegra
+}

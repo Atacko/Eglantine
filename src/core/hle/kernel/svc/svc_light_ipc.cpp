@@ -15,26 +15,22 @@
 namespace Kernel::Svc {
 
 Result SendSyncRequestLight(Core::System& system, Handle session_handle, u32* args) {
-    // Get the light client session from its handle.
     KScopedAutoObject session = GetCurrentProcess(system.Kernel())
         .GetHandleTable()
         .GetObject<KLightClientSession>(system.Kernel(), session_handle);
     R_UNLESS(session.IsNotNull(), ResultInvalidHandle);
 
-    // Send the request.
     R_TRY(session->SendSyncRequest(system.Kernel(), args));
 
     R_SUCCEED();
 }
 
 Result ReplyAndReceiveLight(Core::System& system, Handle session_handle, u32* args) {
-    // Get the light server session from its handle.
     KScopedAutoObject session = GetCurrentProcess(system.Kernel())
         .GetHandleTable()
         .GetObject<KLightServerSession>(system.Kernel(), session_handle);
     R_UNLESS(session.IsNotNull(), ResultInvalidHandle);
 
-    // Handle the request.
     R_TRY(session->ReplyAndReceive(system.Kernel(), args));
 
     R_SUCCEED();
@@ -56,7 +52,6 @@ Result ReplyAndReceiveLight64From32(Core::System& system, Handle session_handle,
     R_RETURN(ReplyAndReceiveLight(system, session_handle, args));
 }
 
-// Custom ABI implementation for light IPC.
 
 template <typename F>
 static void SvcWrap_LightIpc(Core::System& system, std::span<uint64_t, 8> args, F&& cb) {
@@ -91,4 +86,4 @@ void SvcWrap_ReplyAndReceiveLight64From32(Core::System& system, std::span<uint64
     SvcWrap_LightIpc(system, args, ReplyAndReceiveLight64From32);
 }
 
-} // namespace Kernel::Svc
+}

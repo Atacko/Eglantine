@@ -41,8 +41,6 @@ void HMUL2(TranslatorVisitor& v, u64 insn, Merge merge, bool sat, bool abs_a, bo
     IR::F16F32F64 lhs{v.ir.FPMul(lhs_a, lhs_b, fp_control)};
     IR::F16F32F64 rhs{v.ir.FPMul(rhs_a, rhs_b, fp_control)};
     if (precision == HalfPrecision::FMZ && !sat) {
-        // Do not implement FMZ if SAT is enabled, as it does the logic for us.
-        // On D3D9 mode, anything * 0 is zero, even NAN and infinity
         const IR::F32 zero{v.ir.Imm32(0.0f)};
         const IR::U1 lhs_zero_a{v.ir.FPEqual(lhs_a, zero)};
         const IR::U1 lhs_zero_b{v.ir.FPEqual(lhs_b, zero)};
@@ -77,7 +75,7 @@ void HMUL2(TranslatorVisitor& v, u64 insn, bool sat, bool abs_a, bool neg_a, boo
     HMUL2(v, insn, hmul2.merge, sat, abs_a, neg_a, hmul2.swizzle_a, abs_b, neg_b, swizzle_b, src_b,
           hmul2.precision);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::HMUL2_reg(u64 insn) {
     union {
@@ -139,4 +137,4 @@ void TranslatorVisitor::HMUL2_32I(u64 insn) {
           Swizzle::H1_H0, ir.Imm32(imm), hmul2.precision);
 }
 
-} // namespace Shader::Maxwell
+}

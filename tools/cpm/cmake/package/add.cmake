@@ -32,7 +32,6 @@ if (NOT DEFINED CI)
     set(CI FALSE)
 endif()
 
-# construct json
 set(object "{}")
 
 macro(add key val)
@@ -80,7 +79,6 @@ else()
         string(JSON object SET "${object}" options "${json_options}")
     endif()
 
-    # get hash
     get_package_url_object(pkg_url)
     get_package_hash("${pkg_url}" pkg_hash)
 
@@ -90,13 +88,10 @@ endif()
 
 echo("\"${KEY}\": ${object}")
 
-# now write
 get_cpmfile_content(cpmfile)
 
-# update cached cpmfile content
 string(JSON cpmfile SET "${cpmfile}" "${KEY}" "${object}")
 
-# write cached cpmfile
 get_cpmfile_path(file)
 file(WRITE ${file} "${cpmfile}")
 format_cpmfile()

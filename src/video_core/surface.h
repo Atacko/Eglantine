@@ -127,13 +127,13 @@ namespace VideoCore::Surface {
     PIXEL_FORMAT_ELEM(EAC_R11_SNORM, 4, 4, 64) \
     PIXEL_FORMAT_ELEM(EAC_R11G11_UNORM, 4, 4, 128) \
     PIXEL_FORMAT_ELEM(EAC_R11G11_SNORM, 4, 4, 128) \
-    /* Depth formats */ \
+     \
     PIXEL_FORMAT_ELEM(D32_FLOAT, 1, 1, 32) \
     PIXEL_FORMAT_ELEM(D16_UNORM, 1, 1, 16) \
     PIXEL_FORMAT_ELEM(X8_D24_UNORM, 1, 1, 32) \
-    /* Stencil formats */ \
+     \
     PIXEL_FORMAT_ELEM(S8_UINT, 1, 1, 8) \
-    /* DepthStencil formats */ \
+     \
     PIXEL_FORMAT_ELEM(D24_UNORM_S8_UINT, 1, 1, 32) \
     PIXEL_FORMAT_ELEM(S8_UINT_D24_UNORM, 1, 1, 32) \
     PIXEL_FORMAT_ELEM(D32_FLOAT_S8_UINT, 1, 1, 64)
@@ -197,7 +197,6 @@ constexpr u32 BitsPerBlock(PixelFormat format) noexcept {
     }
 }
 
-/// Returns the sizer in bytes of the specified pixel format
 constexpr u32 BytesPerBlock(PixelFormat pixel_format) {
     return BitsPerBlock(pixel_format) / CHAR_BIT;
 }
@@ -213,9 +212,6 @@ SurfaceTarget SurfaceTargetFromTextureType(Tegra::Texture::TextureType texture_t
 bool SurfaceTargetIsLayered(SurfaceTarget target);
 bool SurfaceTargetIsArray(SurfaceTarget target);
 PixelFormat PixelFormatFromDepthFormat(Tegra::DepthFormat format);
-// Returns nullopt when the format is not decoded. Callers that compute a byte size from the
-// result must use this and skip the work, because the fallback below guesses 4 bytes per
-// pixel and a wrong guess makes a pitch linear copy read past the end of the source.
 [[nodiscard]] std::optional<PixelFormat> TryPixelFormatFromRenderTargetFormat(
     Tegra::RenderTargetFormat format);
 PixelFormat PixelFormatFromRenderTargetFormat(Tegra::RenderTargetFormat format);
@@ -232,4 +228,4 @@ size_t PixelComponentSizeBitsInteger(PixelFormat format);
 std::pair<u32, u32> GetASTCBlockSize(PixelFormat format);
 u64 TranscodedAstcSize(u64 base_size, PixelFormat format);
 
-} // namespace VideoCore::Surface
+}

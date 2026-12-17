@@ -14,7 +14,6 @@
 #include "core/core_timing.h"
 #include "core/hle/kernel/k_event.h"
 
-// See texture_cache/util.h
 template<typename T, size_t N>
 #if BOOST_VERSION >= 108100 || __GNUC__ > 12
 [[nodiscard]] boost::container::static_vector<T, N> FixStaticVectorADL(const boost::container::static_vector<T, N>& v) {
@@ -161,7 +160,6 @@ void System::RegisterBuffers() {
 void System::ReleaseBuffers() {
     bool signal{buffers.ReleaseBuffers(system.CoreTiming(), *session, false)};
     if (signal) {
-        // Signal if any buffer was released, or if none are registered, we need more.
         buffer_event->Signal(system.Kernel());
     }
 }
@@ -234,4 +232,4 @@ u64 System::GetPlayedSampleCount() const {
     return session->GetPlayedSampleCount();
 }
 
-} // namespace AudioCore::AudioOut
+}

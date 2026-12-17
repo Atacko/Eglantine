@@ -25,7 +25,6 @@
 namespace VideoCommon {
 
 class UsageTracker {
-    // PAGE_SHIFT is a macro on FreeBSD
     static constexpr size_t BUFFER_BYTES_PER_BITSHIFT = 6;
     static constexpr size_t BUFFER_PAGE_SHIFT = 6 + BUFFER_BYTES_PER_BITSHIFT;
     static constexpr size_t BUFFER_PAGE_BYTES = 1 << BUFFER_PAGE_SHIFT;
@@ -79,7 +78,6 @@ public:
                 return;
             }
             bitmap_mode = true;
-            // One byte less marks the same granules without entering the sentinel page.
             TrackBitmap(interval_begin, interval_end - interval_begin - 1);
             interval_begin = interval_end = 0;
         }
@@ -91,9 +89,6 @@ private:
         if (size == 0) {
             return;
         }
-        // Tracking is idempotent until Reset: skip ranges tracked just before. Draws bind the
-        // same (often multi-megabyte) storage buffers again and again, and each Track wrote a
-        // word per 4 KiB of the range.
         for (const auto& [recent_offset, recent_size] : recent) {
             if (recent_offset == offset && recent_size == size) {
                 return;
@@ -151,7 +146,6 @@ public:
     }
 
     [[nodiscard]] std::span<const u64> Pages() const noexcept {
-        // Keep later writes visible through a span returned by this diagnostic accessor.
         bitmap_observed = true;
         if (interval_begin != interval_end) {
             TrackBitmap(interval_begin, interval_end - interval_begin - 1);
@@ -171,8 +165,6 @@ private:
         if (begin >= end) {
             return;
         }
-        // Pages in [full_begin, full_end) are all ones already (only Reset clears a page): fill
-        // around that run and grow it. Keeps tracking a multi-megabyte binding O(1) once filled.
         if (!Nx2Perf::On(Nx2Perf::Opt::UsageTracker) || end < full_begin || begin > full_end) {
             std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
             if (Nx2Perf::On(Nx2Perf::Opt::UsageTracker) && end - begin > full_end - full_begin) {
@@ -231,20 +223,17 @@ private:
 
 private:
     mutable std::vector<u64> pages;
-    // A contiguous union needs no bitmap writes until a disjoint range arrives.
     mutable u64 interval_begin{};
     mutable u64 interval_end{};
     mutable bool bitmap_mode{};
     mutable bool bitmap_observed{};
-    /// Ranges tracked last, (offset, size).
     mutable std::array<std::pair<u64, u64>, 4> recent{{{~u64{0}, 0}, {~u64{0}, 0}, {~u64{0}, 0}, {~u64{0}, 0}}};
     mutable size_t recent_cursor{};
-    mutable bool touched{}; ///< Tracked since the last Reset (Reset skips untouched trackers)
+    mutable bool touched{};
     mutable size_t touched_begin{};
     mutable size_t touched_end{};
-    /// Pages known to be all ones (FillPages).
     mutable size_t full_begin{};
     mutable size_t full_end{};
 };
 
-} // namespace VideoCommon
+}

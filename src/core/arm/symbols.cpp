@@ -123,5 +123,5 @@ std::optional<std::string> GetSymbolName(const Symbols& symbols, VAddr addr) {
     return it != symbols.cend() ? std::optional<std::string>{it->first} : std::nullopt;
 }
 
-} // namespace Symbols
-} // namespace Core
+}
+}

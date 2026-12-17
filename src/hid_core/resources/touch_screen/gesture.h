@@ -15,7 +15,6 @@
 namespace Service::HID {
 class TouchResource;
 
-/// Handles gesture request from HID interfaces
 class Gesture {
 public:
     Gesture(std::shared_ptr<TouchResource> resource);
@@ -33,4 +32,4 @@ private:
     std::shared_ptr<TouchResource> touch_resource;
 };
 
-} // namespace Service::HID
+}

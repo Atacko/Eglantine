@@ -10,8 +10,6 @@
 
 namespace FileSys {
 
-// Class that wraps multiple vfs files and concatenates them, making reads seamless. Currently
-// read-only.
 class ConcatenatedVfsFile : public VfsFile {
 private:
     struct ConcatenationEntry {
@@ -31,11 +29,8 @@ private:
 public:
     ~ConcatenatedVfsFile() override;
 
-    /// Wrapper function to allow for more efficient handling of files.size() == 0, 1 cases.
     static VirtualFile MakeConcatenatedFile(std::string&& name, std::vector<VirtualFile>&& files);
 
-    /// Convenience function that turns a map of offsets to files into a concatenated file, filling
-    /// gaps with a given filler byte.
     static VirtualFile MakeConcatenatedFile(u8 filler_byte, std::string&& name,
                                             std::vector<std::pair<u64, VirtualFile>>&& files);
 
@@ -54,4 +49,4 @@ private:
     std::string name;
 };
 
-} // namespace FileSys
+}

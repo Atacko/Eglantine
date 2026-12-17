@@ -4,13 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Switch 2 (NVN) task and mesh programs. They talk to the hardware through the stage buffer
-// (ISBE): a task program writes the number of mesh workgroups at byte 4 of its output region and
-// its payload after it; each mesh workgroup reads that region (its own index at byte 0) and
-// writes its vertices and primitives to an attribute region in groups of 32, one 32-word line per
-// attribute, plus the primitive count and 8-bit vertex indices to a map region. Here the task's
-// output region is the task payload, the mesh output regions live in workgroup memory, and the
-// epilogue (reached by every invocation, see structured_control_flow.cpp) hands them to Vulkan.
 
 #include <algorithm>
 #include <span>
@@ -45,7 +38,6 @@ Id SharedWord(EmitContext& ctx, Id array, Id index) {
     return ctx.OpAccessChain(ctx.mesh_shared_u32, array, index);
 }
 
-// Runs body under `if (condition)`.
 template <typename Func>
 void If(EmitContext& ctx, Id condition, Func&& body) {
     const Id then_label{ctx.OpLabel()};
@@ -58,10 +50,8 @@ void If(EmitContext& ctx, Id condition, Func&& body) {
     ctx.AddLabel(merge_label);
 }
 
-// Copies the lines of element `index` (a vertex or a primitive) from the attribute region.
 void CopyLines(EmitContext& ctx, Id index, u32 base, u32 num_lines,
                const std::vector<EmitContext::MeshLineTarget>& targets) {
-    // Word of line 0: base + (index / 32) * num_lines * 32 + index % 32.
     const Id group{ctx.OpShiftRightLogical(ctx.U32[1], index, ctx.Const(5U))};
     const Id slot{ctx.OpBitwiseAnd(ctx.U32[1], index, ctx.Const(31U))};
     const Id first{ctx.OpIAdd(ctx.U32[1],
@@ -85,7 +75,6 @@ void CopyLines(EmitContext& ctx, Id index, u32 base, u32 num_lines,
     }
 }
 
-// OpenGL-style clip space: z = (z + w) / 2, from the stage buffer's position lines.
 void ConvertDepth(EmitContext& ctx, Id vertex) {
     const auto& lines{ctx.mesh_info.vertex_lines};
     const auto z_line{std::ranges::find(lines, static_cast<u32>(IR::Attribute::PositionZ))};
@@ -118,8 +107,6 @@ Id WorkgroupX(EmitContext& ctx) {
     return ctx.OpCompositeExtract(ctx.U32[1], ctx.OpLoad(ctx.U32[3], ctx.workgroup_id), 0U);
 }
 
-// Mesh emulation: the task workgroup's payload (its mesh workgroup count at word 1) goes to its
-// block of the task payload buffer, for the distribution pass and the mesh workgroups.
 void ComputeTaskEpilogue(EmitContext& ctx) {
     Barrier(ctx);
     const u32 stride{ctx.runtime_info.mesh_task_payload_stride};
@@ -151,7 +138,6 @@ void TaskEpilogue(EmitContext& ctx) {
     const Id raw_count{ctx.OpLoad(ctx.U32[1], PayloadWord(ctx, ctx.Const(1U)))};
     const Id count{ctx.OpUMin(ctx.U32[1], raw_count, ctx.Const(65535U))};
     const Id one{ctx.Const(1U)};
-    // Marker for OpEmitMeshTasksEXT count, 1, 1, payload (PatchMeshInstructions).
     ctx.OpStore(count, one);
     ctx.OpStore(one, ctx.mesh_payload);
     ctx.mesh_tasks_marker = {count, one, one, ctx.mesh_payload};
@@ -162,10 +148,6 @@ Id OutputWord(EmitContext& ctx, Id index) {
                              index);
 }
 
-/// Mesh emulation (RuntimeInfo::mesh_as_compute): writes this workgroup's block of the output
-/// buffer, laid out as MeshEmulationBlockWords describes, instead of the mesh outputs. Each
-/// primitive stores PrimitiveVertices() indices (1 for a point, 2 for a line, 3 for a triangle);
-/// slots past the primitive count get the marker the vertex shader culls.
 void ComputeMeshEpilogue(EmitContext& ctx) {
     const MeshInfo& mesh{ctx.mesh_info};
     Barrier(ctx);
@@ -175,7 +157,6 @@ void ComputeMeshEpilogue(EmitContext& ctx) {
         ctx.OpCompositeExtract(ctx.U32[1], ctx.OpLoad(ctx.U32[3], ctx.workgroup_id), 0U)};
     Id block{ctx.OpIMul(ctx.U32[1], workgroup, ctx.Const(MeshEmulationBlockWords(mesh)))};
     if (Sirit::ValidId(ctx.mesh_task_args_buffer)) {
-        // With a task program the draw's blocks start where the distribution pass put them.
         block = ctx.OpIAdd(ctx.U32[1], block,
                            ctx.OpLoad(ctx.U32[1], BufferWord(ctx, ctx.mesh_task_args_buffer,
                                                              ctx.Const(MESH_EMULATION_ARGS_BASE))));
@@ -185,7 +166,6 @@ void ComputeMeshEpilogue(EmitContext& ctx) {
     const Id invocation{LocalInvocation(ctx)};
     const u32 threads{ctx.mesh_threads};
 
-    // Vertex v, line l: output word v * vertex_lines + l, from the stage buffer's line groups.
     for (u32 first = 0; first < mesh.max_vertices; first += threads) {
         const Id vertex{ctx.OpIAdd(ctx.U32[1], invocation, ctx.Const(first))};
         const auto copy = [&] {
@@ -210,8 +190,6 @@ void ComputeMeshEpilogue(EmitContext& ctx) {
             copy();
         }
     }
-    // Primitive p: its k vertex indices (map bytes 4 + k * p). Past the count: 0 0 0 for a
-    // triangle (degenerate), MESH_EMULATION_UNUSED_VERTEX for a point or a line.
     const u32 corners{mesh.PrimitiveVertices()};
     const Id unused_vertex{corners == 3 ? ctx.u32_zero_value
                                         : ctx.Const(MESH_EMULATION_UNUSED_VERTEX)};
@@ -265,7 +243,6 @@ void MeshEpilogue(EmitContext& ctx) {
     const Id count{ctx.OpUMin(ctx.U32[1], ctx.OpLoad(ctx.U32[1], ctx.mesh_primitive_count),
                               ctx.Const(mesh.max_primitives))};
     const Id max_vertices{ctx.Const(mesh.max_vertices)};
-    // Marker for OpSetMeshOutputsEXT max_vertices, count (PatchMeshInstructions).
     ctx.OpStore(max_vertices, count);
     ctx.mesh_outputs_marker = {max_vertices, count};
 
@@ -274,7 +251,6 @@ void MeshEpilogue(EmitContext& ctx) {
     const bool convert_depth{ctx.runtime_info.convert_depth_mode && !ctx.profile.support_native_ndc &&
                              Sirit::ValidId(ctx.output_position)};
     const u32 vertex_lines{static_cast<u32>(mesh.vertex_lines.size())};
-    // Points need a size per vertex: the fixed state one, unless the program writes its own.
     const bool points{mesh.PrimitiveVertices() == 1};
     const Id point_size{ctx.Const(ctx.runtime_info.fixed_state_point_size.value_or(1.0f))};
     for (u32 first = 0; first < mesh.max_vertices; first += threads) {
@@ -300,7 +276,6 @@ void MeshEpilogue(EmitContext& ctx) {
     for (u32 first = 0; first < mesh.max_primitives; first += threads) {
         const Id primitive{ctx.OpIAdd(ctx.U32[1], invocation, ctx.Const(first))};
         If(ctx, ctx.OpULessThan(ctx.U1, primitive, count), [&] {
-            // Vertex indices: map bytes 4 + primitive_vertices * primitive.
             const Id byte{ctx.OpIAdd(
                 ctx.U32[1], ctx.OpIMul(ctx.U32[1], primitive, ctx.Const(primitive_vertices)),
                 ctx.Const(4U))};
@@ -332,15 +307,14 @@ void MeshEpilogue(EmitContext& ctx) {
         });
     }
 }
-} // Anonymous namespace
+}
 
 Id EmitIsbeRead(EmitContext& ctx, Id address) {
     const Id workgroup{
         ctx.OpCompositeExtract(ctx.U32[1], ctx.OpLoad(ctx.U32[3], ctx.workgroup_id), 0U)};
     if (ctx.stage == Stage::Task) {
-        return workgroup; // the input region holds the workgroup index (VERTEX_ID)
+        return workgroup;
     }
-    // Mesh emulation with a task: a mesh workgroup's index is within its task's, not global.
     const Id own_index{Sirit::ValidId(ctx.mesh_group_index)
                            ? ctx.OpLoad(ctx.U32[1], ctx.mesh_group_index)
                            : workgroup};
@@ -350,8 +324,6 @@ Id EmitIsbeRead(EmitContext& ctx, Id address) {
                         word);
 }
 
-/// ISBERD.O: the word EmitIsbeWriteAttribute writes at that address, read back (Hookshot
-/// 67c048e068: a task program of OoT reads its payload so).
 Id EmitIsbeReadOutput(EmitContext& ctx, Id address) {
     const Id index{ctx.OpShiftRightLogical(ctx.U32[1], address, ctx.Const(2U))};
     if (ctx.stage == Stage::Task) {
@@ -380,7 +352,6 @@ void EmitIsbeWriteMapU8(EmitContext& ctx, Id address, Id value) {
 }
 
 void EmitIsbeWriteMapU32(EmitContext& ctx, const IR::Value& address, Id value) {
-    // The primitive count: the map is written from its end, so its first word is at byte 3.
     if (ctx.stage != Stage::Mesh || !address.IsImmediate() || address.U32() != 3) {
         throw NotImplementedException("32-bit stage buffer map write");
     }
@@ -388,13 +359,9 @@ void EmitIsbeWriteMapU32(EmitContext& ctx, const IR::Value& address, Id value) {
 }
 
 void EmitMeshPrologue(EmitContext& ctx) {
-    // No branches here: the entry block's label is a phi predecessor for later blocks.
     const bool as_compute{ctx.runtime_info.mesh_as_compute};
     if (ctx.stage == Stage::Task) {
         if (!as_compute) {
-            // A task that culls all its threads never writes the mesh workgroup count, and the
-            // payload starts undefined. Intel's garbage there launches enough workgroups to lose
-            // the device.
             ctx.OpStore(PayloadWord(ctx, ctx.Const(1U)), ctx.u32_zero_value);
             Barrier(ctx);
             return;
@@ -402,7 +369,6 @@ void EmitMeshPrologue(EmitContext& ctx) {
     } else if (ctx.stage != Stage::Mesh) {
         return;
     } else {
-        // Every invocation stores the zero.
         ctx.OpStore(ctx.mesh_primitive_count, ctx.u32_zero_value);
     }
     if (as_compute) {
@@ -410,12 +376,6 @@ void EmitMeshPrologue(EmitContext& ctx) {
         const u32 step{(std::max)(ctx.mesh_threads, 1U)};
         const u32 words{ctx.mesh_info.payload_words};
         if (ctx.stage == Stage::Mesh && Sirit::ValidId(ctx.mesh_group_index)) {
-            // Mesh emulation with a task: find this workgroup's task and its index within the
-            // task's mesh workgroups, and copy the task's payload into the input region. Words
-            // past the payload are clamped to its last one, so every store writes a real word.
-            // The task is the last one whose first mesh workgroup is not past this one: a
-            // branchless binary search of the offsets (tasks with no mesh workgroups share the
-            // next task's offset and lose to it), unrolled for up to 2^17 tasks.
             const Id global{WorkgroupX(ctx)};
             const Id tasks{ctx.OpLoad(ctx.U32[1], BufferWord(ctx, ctx.mesh_task_args_buffer,
                                                              ctx.Const(MESH_EMULATION_ARGS_TASKS)))};
@@ -435,7 +395,6 @@ void EmitMeshPrologue(EmitContext& ctx) {
             const Id first_group{
                 ctx.OpLoad(ctx.U32[1], BufferWord(ctx, ctx.mesh_task_offsets_buffer, task))};
             ctx.OpStore(ctx.mesh_group_index, ctx.OpISub(ctx.U32[1], global, first_group));
-            // The task wrote stride words; words past them (a larger mesh region) read zero.
             const u32 stride{(std::max)(ctx.runtime_info.mesh_task_payload_stride, 1U)};
             const Id block{ctx.OpIMul(ctx.U32[1], task, ctx.Const(stride))};
             for (u32 first = 0; first < words; first += step) {
@@ -452,16 +411,12 @@ void EmitMeshPrologue(EmitContext& ctx) {
                                          ctx.u32_zero_value));
             }
         } else {
-            // Without a task (and for the task's own output): plain workgroup memory, zeroed so
-            // words nobody writes read as zero, not garbage. Indices past the region are clamped
-            // to its last word, which is zeroed as well.
             for (u32 first = 0; first < words; first += step) {
                 ctx.OpStore(PayloadWord(ctx, ctx.OpIAdd(ctx.U32[1], invocation, ctx.Const(first))),
                             ctx.u32_zero_value);
             }
         }
         if (ctx.stage == Stage::Mesh) {
-            // Zero vertex positions in workgroup memory before the mesh program runs.
             const auto& lines{ctx.mesh_info.vertex_lines};
             const u32 num_lines{static_cast<u32>(lines.size())};
             const u32 max_vertices{ctx.mesh_info.max_vertices};
@@ -471,7 +426,6 @@ void EmitMeshPrologue(EmitContext& ctx) {
                     continue;
                 }
                 for (u32 first = 0; first < max_vertices; first += step) {
-                    // Extra invocations also zero the last vertex.
                     const Id vertex{ctx.OpUMin(ctx.U32[1],
                                                ctx.OpIAdd(ctx.U32[1], invocation, ctx.Const(first)),
                                                ctx.Const(max_vertices - 1))};
@@ -497,9 +451,6 @@ void EmitMeshEpilogue(EmitContext& ctx) {
     }
 }
 
-/// Builds the vertex shader that draws the emulation's output (see the declaration in
-/// emit_spirv.h). Points also write PointSize, and points and lines past the primitive count are
-/// moved outside the clip volume and culled with a negative ClipDistance.
 std::vector<u32> EmitMeshEmulationVertex(const Profile& profile, const MeshInfo& mesh, u32 binding,
                                          u32 args_binding, bool convert_depth, float point_size) {
     Sirit::Module module{profile.supported_spirv};
@@ -519,7 +470,6 @@ std::vector<u32> EmitMeshEmulationVertex(const Profile& profile, const MeshInfo&
     const std::array<Id, 4> default_components{zero_f, zero_f, zero_f, one_f};
     const Id default_vec4{module.ConstantComposite(vec4_type, default_components)};
 
-    // The compute pass's output buffer.
     const Id array_type{module.TypeRuntimeArray(u32_type)};
     module.Decorate(array_type, spv::Decoration::ArrayStride, 4U);
     const Id struct_type{module.TypeStruct(array_type)};
@@ -553,7 +503,6 @@ std::vector<u32> EmitMeshEmulationVertex(const Profile& profile, const MeshInfo&
     const Id position{module.AddGlobalVariable(output_vec4, spv::StorageClass::Output)};
     module.Decorate(position, spv::Decoration::BuiltIn, spv::BuiltIn::Position);
     interfaces.push_back(position);
-    // A point list needs a size per vertex.
     const u32 corners{mesh.PrimitiveVertices()};
     Id point_size_output{};
     if (corners == 1) {
@@ -561,9 +510,6 @@ std::vector<u32> EmitMeshEmulationVertex(const Profile& profile, const MeshInfo&
         module.Decorate(point_size_output, spv::Decoration::BuiltIn, spv::BuiltIn::PointSize);
         interfaces.push_back(point_size_output);
     }
-    // Points and lines past the primitive count are culled with a clip distance: a repeated
-    // index is not degenerate for them, and a position outside the view volume alone still let
-    // RADV draw such points.
     Id clip_distance{};
     if (corners != 3) {
         module.AddCapability(spv::Capability::ClipDistance);
@@ -604,8 +550,6 @@ std::vector<u32> EmitMeshEmulationVertex(const Profile& profile, const MeshInfo&
     };
     const u32 vertex_lines{static_cast<u32>(mesh.vertex_lines.size())};
     const u32 max_primitives{(std::max)(mesh.max_primitives, 1U)};
-    // Vertex i of the draw: corner i % k of primitive slot i / k (k vertices per primitive),
-    // which belongs to workgroup slot / max_primitives.
     const Id draw_vertex{module.OpBitcast(u32_type, module.OpLoad(s32_type, vertex_index))};
     const Id slot{module.OpUDiv(u32_type, draw_vertex, constant(corners))};
     const Id corner{module.OpUMod(u32_type, draw_vertex, constant(corners))};
@@ -673,14 +617,11 @@ std::vector<u32> EmitMeshEmulationVertex(const Profile& profile, const MeshInfo&
                 constant(IR::GenericAttributeElement(attribute))), value);
         }
     }
-    // OpenGL-style clip space, as the mesh epilogue's ConvertDepth: z = (z + w) / 2.
     if (convert_depth && Sirit::ValidId(position_z) && Sirit::ValidId(position_w)) {
         const Id z{module.OpFMul(f32_type, module.OpFAdd(f32_type, position_z, position_w),
                                  module.Constant(f32_type, 0.5f))};
         module.OpStore(module.OpAccessChain(output_f32, position, constant(2)), z);
     }
-    // A point or line past the primitive count: outside the clip volume (x and y beyond w), so
-    // nothing is drawn for it.
     if (corners != 3) {
         const Id outside{module.ConstantComposite(
             vec4_type, std::array<Id, 4>{module.Constant(f32_type, 2.0f),
@@ -746,7 +687,7 @@ std::vector<u32> EmitMeshEmulationDistribution(const Profile& profile) {
     interfaces.push_back(constants);
     const Id constant_u32{module.TypePointer(spv::StorageClass::PushConstant, u32_type)};
     if (profile.supported_spirv < 0x00010400) {
-        interfaces.clear(); // only Input and Output variables before SPIR-V 1.4
+        interfaces.clear();
     }
 
     const auto word = [&](Id buffer, Id index) {
@@ -771,7 +712,6 @@ std::vector<u32> EmitMeshEmulationDistribution(const Profile& profile) {
     module.OpStore(total_var, constant(0));
     module.OpStore(task_var, constant(0));
 
-    // for (task = 0; task < tasks; ++task) { offsets[task] = total; total += count; }
     const Id header{module.OpLabel()};
     const Id condition_label{module.OpLabel()};
     const Id body_label{module.OpLabel()};
@@ -800,11 +740,6 @@ std::vector<u32> EmitMeshEmulationDistribution(const Profile& profile) {
     module.OpBranch(header);
     module.AddLabel(merge);
 
-    // The draw's blocks are allocated from the arena every draw of the submission shares. The
-    // distribution passes of a render pass's draws run back to back without barriers between
-    // them (mesh-batch), so the allocation is an atomic add: a plain read and write let two
-    // draws take the same blocks and overwrite each other's triangles.
-    // The counter keeps growing past the end, so the host sees how much the submission needed.
     const Id total{module.OpLoad(u32_type, total_var)};
     const Id base{module.OpAtomicIAdd(u32_type, word(counter, constant(0)),
                                       constant(static_cast<u32>(spv::Scope::Device)), constant(0),
@@ -832,4 +767,4 @@ std::vector<u32> EmitMeshEmulationDistribution(const Profile& profile) {
     return module.Assemble();
 }
 
-} // namespace Shader::Backend::SPIRV
+}

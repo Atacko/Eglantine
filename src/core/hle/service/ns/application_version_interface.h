@@ -16,4 +16,4 @@ public:
     ~IApplicationVersionInterface() override;
 };
 
-} // namespace Service::NS
+}

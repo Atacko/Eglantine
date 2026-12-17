@@ -17,7 +17,6 @@
 
 namespace VideoCommon::Nvn {
 
-// ---- DescriptorTable ---------------------------------------------------------------------------
 
 u32 DescriptorTable::Allocate(u32 count) {
     const u32 span = std::max<u32>(256, (count + 255) & ~255U);
@@ -93,8 +92,6 @@ IdSnapshot DescriptorTable::Snapshot() {
         while (size > 0 && entries[size - 1] == 0) {
             --size;
         }
-        // Reuse one allocation per table, but only once its last reader has released it.
-        // Drop our reference first so an idle snapshot is available for this very copy.
         snapshot.reset();
         std::unique_ptr<std::vector<u64>> next;
         u64 previous{};
@@ -125,7 +122,6 @@ IdSnapshot DescriptorTable::Snapshot() {
     return IdSnapshot{snapshot};
 }
 
-// ---- Impl -----------------------------------------------------------------------------------------
 
 Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_)
     : memory{memory_}, sink{sink_}, recorded_word_pool{[] {
@@ -136,7 +132,6 @@ Recorder::Impl::Impl(GuestMemory& memory_, Sink& sink_)
       }()} {}
 
 bool Recorder::Impl::GuestRead(u64 va, void* dst, size_t size) {
-    // Fast path: a read inside one 4 KiB page goes straight through the host pointer.
     if (size <= 0x1000 && (va & 0xFFF) + size <= 0x1000) {
         if (const u8* host = memory.Pointer(va)) {
             std::memcpy(dst, host, size);
@@ -283,7 +278,6 @@ bool Recorder::Impl::ReleasePoolRef(u64 serial, u32 count) {
         if (prev <= count) {
             std::lock_guard lock{retire_mutex};
             if (owner->finalized) {
-                // Any submission whose snapshot still carries this serial must complete first.
                 owner->destroy_after = (std::max)(owner->destroy_after, next_seq.load());
                 if (!owner->in_retire_list &&
                     owner->pool_refs.load(std::memory_order_acquire) == 0) {
@@ -438,7 +432,6 @@ void Recorder::Impl::FlushDestroysLocked() {
     }
 }
 
-// ---- Programs ----------------------------------------------------------------------------------------
 
 bool Recorder::Impl::EnsureProgramLocked(ProgramObject& program, bool force) {
     if (program.created.load()) {
@@ -473,7 +466,6 @@ bool Recorder::Impl::EnsureProgramLocked(ProgramObject& program, bool force) {
     return true;
 }
 
-// ---- Textures ----------------------------------------------------------------------------------------
 
 u64 Recorder::Impl::ViewSerialFor(TextureObject& texture, const TextureViewDesc& view) {
     std::lock_guard lock{sink_mutex};
@@ -498,7 +490,6 @@ u64 Recorder::Impl::ViewSerialFor(TextureObject& texture, const TextureViewDesc&
 }
 
 u64 Recorder::Impl::AnonymousSamplerSerial(const SamplerDesc& desc) {
-    // FNV-1a over the parameters (everything but the serial).
     u64 hash = 0xCBF29CE484222325ULL;
     const auto mix = [&hash](const void* data, size_t size) {
         const auto* bytes = static_cast<const u8*>(data);
@@ -547,7 +538,6 @@ u64 Recorder::Impl::AnonymousSamplerSerial(const SamplerDesc& desc) {
     return object->serial;
 }
 
-// ---- Handle -> list map -----------------------------------------------------------------------------
 
 ListLookup Recorder::Impl::FindListLocked(u64 handle, u64 presents) {
     if (handle < SYNTHETIC_BASE) {
@@ -604,8 +594,6 @@ void Recorder::Impl::EvictSyntheticOverCapLocked(std::vector<std::shared_ptr<con
     if (synthetic_cap_bytes == 0) {
         return;
     }
-    // Lists other lists call stay (the caller may be submitted again); after this many of them
-    // the pass gives up until the next insert.
     constexpr size_t MAX_SKIPPED = 1024;
     const u64 presents = stats.presents.load(std::memory_order_relaxed);
     size_t skipped = 0;
@@ -618,7 +606,7 @@ void Recorder::Impl::EvictSyntheticOverCapLocked(std::vector<std::shared_ptr<con
         }
         const ListEntry& entry = victim->second;
         if (presents - (std::min)(presents, entry.last_used_present) < synthetic_idle_presents) {
-            break; // the rest of the order was used later
+            break;
         }
         if (entry.callers != 0) {
             if (++skipped > MAX_SKIPPED) {
@@ -639,8 +627,6 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
     std::vector<std::shared_ptr<const List>> removed;
     {
         std::lock_guard lock{lists_mutex};
-        // A recording overwrites the guest bytes of the command memory it was written into, so
-        // every older list that overlaps any of those bytes is dead.
         for (const auto& [low, high] : ranges) {
             auto it = lists.lower_bound(low);
             if (it != lists.begin()) {
@@ -680,7 +666,6 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
             stats.synthetic_lists.store(synthetic_count, std::memory_order_relaxed);
             stats.synthetic_list_bytes.store(synthetic_bytes, std::memory_order_relaxed);
             while (synthetic_lru.size() > MAX_SYNTHETIC_LISTS) {
-                // Evict the list that was submitted (or recorded) least recently, not the oldest.
                 const auto oldest = synthetic_lru.begin();
                 const auto victim = lists.find(oldest->second);
                 if (victim != lists.end()) {
@@ -691,7 +676,6 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
                 }
             }
         }
-        // After any insert: a list recorded over may have been the last caller of one.
         EvictSyntheticOverCapLocked(removed);
     }
     if (removed.empty()) {
@@ -705,7 +689,6 @@ void Recorder::Impl::InsertList(u64 handle, const std::vector<std::pair<u64, u64
     RunRetire();
 }
 
-// ---- Submission -----------------------------------------------------------------------------------------
 
 Submission::~Submission() {
     if (auto pool = word_pool.lock()) {
@@ -717,8 +700,6 @@ Submission::~Submission() {
 
 namespace {
 
-/// A read inside one 4 KiB page goes straight through the host pointer (the deferred handle and
-/// range arrays of every bind record are read this way, thousands per frame).
 bool ReadGuestFast(GuestMemory& memory, u64 va, void* dst, size_t size) {
     if (size <= 0x1000 && (va & 0xFFF) + size <= 0x1000) {
         if (const u8* host = memory.Pointer(va)) {
@@ -729,7 +710,7 @@ bool ReadGuestFast(GuestMemory& memory, u64 va, void* dst, size_t size) {
     return memory.Read(va, dst, size);
 }
 
-} // namespace
+}
 
 void Recorder::Impl::ResolveDeferred(u64* record) {
     auto* header = reinterpret_cast<RecordHeader*>(record);
@@ -742,7 +723,6 @@ void Recorder::Impl::ResolveDeferred(u64* record) {
         if (!ReadGuestFast(memory, payload->src, ranges, sizeof(BufferRange) * payload->count)) {
             ++stats.deferred_read_failed;
         } else if (op == Op::BindUniformBuffers) {
-            // The sizes the GPU sees: 256-byte units, rounded up (BindUniformBuffers at record).
             for (u32 i = 0; i < payload->count; ++i) {
                 ranges[i].size = (ranges[i].size + 0xFF) & ~u64{0xFF};
             }
@@ -778,8 +758,6 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
     const ListLookup lookup = FindListLocked(handle, presents);
     const List* const list = lookup.list;
     if (uniforms && list) {
-        // These payloads never change. Only copy addresses here; the snapshot still
-        // reads the guest bytes once all lists have been expanded.
         for (size_t offset : list->index.uniforms) {
             uniforms->Add(reinterpret_cast<const RecordHeader*>(&list->words[offset]));
         }
@@ -796,14 +774,11 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
     }
     const std::vector<u64>& words = list->words;
     if (depth == 0) {
-        // A leaf already has its final size. Only lists with calls can need the extra room.
         const size_t required = list->index.expand.empty()
                                     ? words.size()
                                     : (std::max)(words.size(), last_expanded_words);
         size_t reserve = required;
         if (recorded_word_pool && RecordedWordPool::Fits(required)) {
-            // A nested list's output varies with its callees. Reuse vectors grown by the
-            // normal doubling policy and leave some headroom on a new allocation.
             const bool nested = !list->index.expand.empty();
             const size_t limit = nested ? required * 2 : required + required / 2;
             out = recorded_word_pool->TryTake(required, limit);
@@ -910,7 +885,6 @@ u64 Recorder::Impl::FinishSubmitLocked(QueueObject& queue, Submission&& submissi
 
 void Recorder::Impl::CaptureUniformsLocked(Submission& submission) {
     const auto start = std::chrono::steady_clock::now();
-    // Read before the bytes: a submission completing meanwhile only makes the replay drop more.
     const u64 completed = completed_seq.load(std::memory_order_acquire);
     submission.uniform_snapshot = CaptureUniformSnapshot(
         snapshot_pools, snapshot_cpu, SharedUniformSnapshot(), memory,
@@ -947,15 +921,13 @@ u64 Recorder::Impl::SubmitInternal(QueueObject& queue, std::vector<u64>&& list_w
     return FinishSubmitLocked(queue, std::move(submission), std::move(actions), std::move(refs));
 }
 
-/// The guest-visible event word is written here, at completion in submission order; the replay
-/// models the word itself from the waits and signals in the record stream.
 void Recorder::Impl::ApplyAction(const Action& action) {
     ++stats.completion_actions;
     switch (action.kind) {
     case Action::Kind::SignalEvent: {
         u32 value = action.d;
         std::lock_guard event_lock{event_mutex};
-        if (action.c == 1) { // NVN_EVENT_SIGNAL_MODE_ADD
+        if (action.c == 1) {
             u32 current = 0;
             if (GuestRead(action.a, &current, sizeof(current))) {
                 value += current;
@@ -964,7 +936,6 @@ void Recorder::Impl::ApplyAction(const Action& action) {
         GuestWrite(action.a, &value, sizeof(value));
         break;
     }
-    // ReportValue and ReportCounter are written by the sink, on the GPU timeline.
     case Action::Kind::FenceSync:
         break;
     }
@@ -1033,7 +1004,6 @@ bool Recorder::Impl::QueueFinishReadyLocked(u64 seq) const {
     return it != pending.end() && it->seq == seq && it->finish_ready;
 }
 
-// ---- Recorder -----------------------------------------------------------------------------------------
 
 Recorder::Recorder(GuestMemory& memory, Sink& sink) : impl{std::make_unique<Impl>(memory, sink)} {
     SharedUniformSnapshot().Reset(UniformSnapshotMode::Off);
@@ -1108,7 +1078,6 @@ void Recorder::SetSyntheticListCap(u64 bytes, u64 idle_presents) {
 }
 
 void Recorder::Impl::PruneReinitializedLocked() {
-    // Gone (retired), or finalized through a copy of the object: the retirement covers those.
     std::erase_if(reinitialized_textures, [this](u64 serial) {
         const TextureObject* texture = textures.Get(serial);
         return texture == nullptr || texture->finalized;
@@ -1122,7 +1091,6 @@ void Recorder::Impl::PruneReinitializedLocked() {
 
 TextureHolderCounts Recorder::PublishTextureHolders() {
     Impl& s = *impl;
-    // Lists are immutable: take them under the lock and read them outside it.
     std::vector<std::pair<bool, std::shared_ptr<const List>>> lists;
     {
         std::lock_guard lock{s.lists_mutex};
@@ -1133,7 +1101,6 @@ TextureHolderCounts Recorder::PublishTextureHolders() {
             }
         }
     }
-    // Textures the game finalized that are not destroyed yet, and the re-initialised ones.
     std::unordered_map<u64, TextureHolder> holders;
     {
         std::lock_guard lock{s.retire_mutex};
@@ -1152,9 +1119,7 @@ TextureHolderCounts Recorder::PublishTextureHolders() {
             holders.emplace(serial, TextureHolder::Reinitialized);
         }
     }
-    // A finalized texture a list references lives as long as that list: a list in the game's
-    // command memory dies when the game records over it, a synthetic one only by eviction.
-    std::unordered_map<u64, u8> referenced; // serial -> 1 guest list, 2 synthetic list
+    std::unordered_map<u64, u8> referenced;
     for (const auto& [synthetic, list] : lists) {
         for (const u64 ref : list->refs) {
             const auto it = holders.find(ref);
@@ -1187,7 +1152,6 @@ TextureHolderCounts Recorder::PublishTextureHolders() {
         }
     }
     std::lock_guard lock{s.sink_mutex};
-    // The view objects go with their texture (sink_mutex guards TextureObject::views).
     TextureHolderReport report;
     report.serials.reserve(holders.size());
     for (const auto& [serial, holder] : holders) {
@@ -1204,7 +1168,6 @@ TextureHolderCounts Recorder::PublishTextureHolders() {
     return counts;
 }
 
-// ---- Device / queue --------------------------------------------------------------------------------------
 
 bool Recorder::DeviceInitialize(u64 device_va) {
     return impl->Create(impl->devices, ObjectKind::Device, device_va) != nullptr;
@@ -1275,7 +1238,7 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
             }
             impl->last_expanded_words = (std::min<size_t>)(
                 (std::max)(words.size() + 1, impl->last_expanded_words), size_t{4} << 20);
-            words.push_back(u64{8} << 32); // End record: op 0, flags 0, size 8
+            words.push_back(u64{8} << 32);
             if (RecordedWordPool::Fits(words.capacity())) {
                 submission.word_pool = impl->recorded_word_pool;
             }
@@ -1315,7 +1278,7 @@ u64 Recorder::QueueFenceSync(u64 queue_va, u64 sync_va, u32 condition, u32 flags
     *header = RecordHeader{static_cast<u16>(Op::FenceSync), 0, 8 + sizeof(FenceSyncPayload)};
     *reinterpret_cast<FenceSyncPayload*>(words.data() + 1) =
         FenceSyncPayload{sync->serial, condition, flags};
-    words[3] = u64{8} << 32; // End
+    words[3] = u64{8} << 32;
     Action action;
     action.kind = Action::Kind::FenceSync;
     action.a = sync->serial;
@@ -1332,7 +1295,7 @@ u64 Recorder::QueueWaitSync(u64 queue_va, u64 sync_va) {
     auto* header = reinterpret_cast<RecordHeader*>(words.data());
     *header = RecordHeader{static_cast<u16>(Op::WaitSync), 0, 8 + sizeof(WaitSyncPayload)};
     *reinterpret_cast<WaitSyncPayload*>(words.data() + 1) = WaitSyncPayload{sync->serial};
-    words[2] = u64{8} << 32; // End
+    words[2] = u64{8} << 32;
     return impl->SubmitInternal(*queue, std::move(words), {}, {sync->serial});
 }
 
@@ -1383,7 +1346,6 @@ bool Recorder::RequestQueueFinish(u64 seq) {
         }
         predecessor = it->finish_predecessor;
     }
-    // QueueLastSeq is published before Submit reaches the sink. Serialize with that publication.
     std::lock_guard lock{impl->sink_mutex};
     impl->sink.RequestQueueFinish(seq, predecessor);
     return true;
@@ -1418,7 +1380,6 @@ u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {
     queue->last_seq.store(seq);
     window->slot_seq[slot].store(seq);
     ++impl->stats.presents;
-    // The uniform snapshot's "written lately" is this frame or the last; re-arm once per present.
     if (impl->uniform_snapshot.load(std::memory_order_relaxed) != UniformSnapshotMode::Off) {
         RearmUniformSnapshotPools(impl->snapshot_pools, impl->snapshot_cpu, impl->memory,
                                   impl->snapshot_scratch.runs, impl->snapshot_cpu.presents + 1);
@@ -1430,7 +1391,6 @@ u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {
     return seq;
 }
 
-// ---- Completion -----------------------------------------------------------------------------------------
 
 u64 Recorder::LastSeq() const {
     return impl->next_seq.load();
@@ -1446,8 +1406,6 @@ bool Recorder::WaitForSeq(u64 seq, std::chrono::nanoseconds timeout) {
     if (done()) {
         return true;
     }
-    // NVN's "wait forever" is ~0ULL, which wraps to -1 ns as a signed duration: treat any negative
-    // timeout as infinite.
     if (timeout.count() < 0 || timeout >= std::chrono::hours{24 * 365}) {
         impl->completion_cv.wait(lock, done);
         return true;
@@ -1461,7 +1419,6 @@ void Recorder::FlushDestroys() {
     impl->FlushDestroysLocked();
 }
 
-// ---- Memory pools ----------------------------------------------------------------------------------------
 
 bool Recorder::MemoryPoolInitialize(u64 pool_va, u64 storage_va, u64 size, u32 flags) {
     MemoryPoolObject* pool = impl->Create(impl->memory_pools, ObjectKind::MemoryPool, pool_va);
@@ -1470,8 +1427,6 @@ bool Recorder::MemoryPoolInitialize(u64 pool_va, u64 storage_va, u64 size, u32 f
     }
     constexpr u32 VirtualPoolFlag = 0x200;
     if ((flags & VirtualPoolFlag) != 0 && storage_va == 0) {
-        // A virtual pool has no guest storage: give it a GPU address range of its own, so buffer
-        // addresses (pool address + offset) resolve to it and to nothing else.
         const u64 span = (size + VIRTUAL_POOL_ALIGNMENT - 1) / VIRTUAL_POOL_ALIGNMENT *
                          VIRTUAL_POOL_ALIGNMENT;
         storage_va = impl->virtual_pool_cursor.fetch_add(span ? span : VIRTUAL_POOL_ALIGNMENT);
@@ -1545,7 +1500,6 @@ void Recorder::NotifyHostWrite(u64 address, u64 size) {
 }
 
 u64 Recorder::GpuWriteMarker() {
-    // Under the sink mutex, as the commands it counts: every submit this guest thread made is in.
     std::lock_guard lock{impl->sink_mutex};
     return impl->sink.GpuWriteMarker();
 }
@@ -1571,7 +1525,6 @@ bool Recorder::FlushTextureToGuest(u64 texture_va) {
         return false;
     }
     const u64 serial = texture->serial;
-    // Not under sink_mutex: the call blocks until the replay thread has read the texture back.
     return impl->sink.FlushTextureToGuest(serial);
 }
 
@@ -1598,8 +1551,6 @@ void Recorder::MemoryPoolFinalize(u64 pool_va) {
             SharedUniformSnapshot().Forget(low, high);
         }
     }
-    // Lists recorded into the pool's memory die with it: drop them and their references, or the
-    // textures and programs they use are never destroyed (VRAM would leak across level loads).
     std::vector<std::shared_ptr<const List>> removed;
     {
         std::lock_guard lock{impl->lists_mutex};
@@ -1614,8 +1565,6 @@ void Recorder::MemoryPoolFinalize(u64 pool_va) {
             impl->ReleaseRefs(list->refs);
         }
     }
-    // Registered texture-pool slots copy descriptors by value on hardware, so TextureFinalize lets
-    // them outlive the CPU struct, but finalizing the backing memory pool unmaps their storage.
     const std::vector<u64> removed_textures = impl->texture_table.ClearIf([&](u64 tex_serial) {
         const TextureObject* texture = impl->textures.Get(tex_serial);
         return texture == nullptr || texture->desc.pool_serial == serial;
@@ -1643,7 +1592,6 @@ std::optional<PoolInfo> Recorder::QueryMemoryPool(u64 pool_va) {
     return std::nullopt;
 }
 
-// ---- Descriptor pools -------------------------------------------------------------------------------------
 
 bool Recorder::TexturePoolInitialize(u64 pool_va_of_tp, u64 memory_pool_va, s64 offset, s32 count) {
     const MemoryPoolObject* pool =
@@ -1694,8 +1642,6 @@ bool PlainView(const TextureViewDesc& view) {
 }
 
 void SetDescriptorSlot(Recorder::Impl& impl, DescriptorTable& table, u32 base, u32 id, u64 serial) {
-    // Take the pool reference before publishing `serial` so a concurrent Release/ClearIf cannot
-    // observe the slot before the reference count is incremented.
     impl.AddPoolRef(serial);
     u64 previous = 0;
     if (table.Set(base, id, serial, previous)) {
@@ -1759,7 +1705,7 @@ void WriteSamplerDescriptor(Recorder::Impl& impl, const DescriptorPoolObject& po
     }
     impl.GuestWrite(memory->address + pool.offset + u64{id} * bytes, &entry, bytes);
 }
-} // namespace
+}
 
 bool Recorder::Impl::ReadView(u64 view_va, TextureViewDesc& view) {
     std::memset(&view, 0, sizeof(view));
@@ -1815,7 +1761,7 @@ void RegisterTextureImpl(Recorder::Impl& impl, u64 texture_pool_va, s32 id, u64 
     }
     SetDescriptorSlot(impl, impl.texture_table, pool->base, static_cast<u32>(id), serial);
 }
-} // namespace
+}
 
 void Recorder::RegisterTexture(u64 texture_pool_va, s32 id, u64 texture_va, u64 view_va) {
     RegisterTextureImpl(*impl, texture_pool_va, id, texture_va, view_va, false, __func__);
@@ -1909,7 +1855,6 @@ void Recorder::RegisterSamplerParams(u64 sampler_pool_va, s32 id, const SamplerD
     SetDescriptorSlot(*impl, impl->sampler_table, pool->base, static_cast<u32>(id), serial);
 }
 
-// ---- Textures, samplers, buffers ---------------------------------------------------------------------
 
 bool Recorder::TextureInitialize(u64 texture_va, const TextureDesc& desc, u64 memory_pool_va,
                                  u64 pool_offset) {
@@ -1941,9 +1886,6 @@ bool Recorder::TextureInitialize(u64 texture_va, const TextureDesc& desc, u64 me
         impl->sink.CreateTexture(texture->desc);
     }
     if (previous) {
-        // A texture pool entry names the object at its guest address. Reinitializing that address
-        // gives it a new serial, so future submissions must resolve the same registrations to the
-        // new object (and its views), while old submissions keep their immutable snapshots.
         const auto replace_pool_serial = [&](u64 old_serial, u64 new_serial) {
             const u32 replaced = impl->texture_table.ReplaceSerial(old_serial, new_serial);
             if (replaced != 0) {
@@ -2114,7 +2056,6 @@ std::optional<u32> Recorder::TryMemoryPoolFlags(u64 pool_va) {
 }
 
 std::optional<BufferInfo> Recorder::TryGetBuffer(u64 buffer_va) {
-    // Read the tag and the game's mutable offset and size in one normal-page access.
     struct BufferFields {
         GuestTag tag;
         u64 reserved;
@@ -2158,7 +2099,6 @@ std::optional<BufferInfo> Recorder::GetBuffer(u64 buffer_va) {
                       fields[1], pool->flags};
 }
 
-// ---- Programs ---------------------------------------------------------------------------------------------
 
 namespace {
 
@@ -2182,8 +2122,6 @@ bool ReadControlSection(Recorder::Impl& impl, u64 va, ControlSection& out) {
         u16 stage = 0;
         std::memcpy(&stage, header + 0x56, 2);
         out.stage = stage < PROGRAM_STAGES ? stage : -1;
-        // [UNVERIFIED] full length of an NVN2 control section: 0x100 covers the compute c0 fields
-        // (+0xa9..+0xba); fall back to the 0x58-byte header.
         out.bytes.resize(0x100);
         if (!impl.memory.Read(va, out.bytes.data(), out.bytes.size())) {
             out.bytes.assign(header, header + sizeof(header));
@@ -2201,7 +2139,7 @@ bool ReadControlSection(Recorder::Impl& impl, u64 va, ControlSection& out) {
     return true;
 }
 
-} // namespace
+}
 
 bool Recorder::ProgramInitialize(u64 program_va) {
     return impl->Create(impl->programs, ObjectKind::Program, program_va) != nullptr;
@@ -2246,7 +2184,7 @@ bool Recorder::ProgramSetShaders(u64 program_va, std::span<const ShaderStageInpu
         }
     }
     ProgramObject* program =
-        impl->Create(impl->programs, ObjectKind::Program, program_va, /*count_reinit=*/false);
+        impl->Create(impl->programs, ObjectKind::Program, program_va, false);
     if (!program) {
         return false;
     }
@@ -2285,7 +2223,6 @@ bool Recorder::ProgramSetShaders(u64 program_va, s32 count, u64 shader_data_va) 
                                                                           static_cast<size_t>(count)});
 }
 
-// ---- Sync / events -------------------------------------------------------------------------------------
 
 bool Recorder::SyncInitialize(u64 sync_va) {
     return impl->Create(impl->syncs, ObjectKind::Sync, sync_va) != nullptr;
@@ -2298,8 +2235,6 @@ void Recorder::SyncFinalize(u64 sync_va) {
 }
 
 bool Recorder::SyncSetSignaled(u64 sync_va) {
-    // The SDK overwrites the whole sync object: an object that is not a live sync becomes one.
-    // A live sync keeps its host object (recreating it every frame would pile up objects).
     SyncObject* sync = nullptr;
     GuestTag tag{};
     if (sync_va != 0 && impl->memory.Read(sync_va, &tag, sizeof(tag)) &&
@@ -2357,7 +2292,6 @@ bool Recorder::EventInitialize(u64 event_va, u64 memory_pool_va, s64 offset) {
     }
     event->address = pool->address + static_cast<u64>(offset);
     {
-        // A new event over this memory starts from whatever the guest word holds.
         std::lock_guard lock{impl->sink_mutex};
         impl->sink.NotifyEventCpu(event->address, EventCpuChange::Forget, 0);
     }
@@ -2400,7 +2334,6 @@ void Recorder::EventSignal(u64 event_va, u32 mode, u32 value) {
                               mode == 1 ? EventCpuChange::Add : EventCpuChange::Write, value);
 }
 
-// ---- Window ------------------------------------------------------------------------------------------
 
 bool Recorder::WindowInitialize(u64 window_va, std::span<const u64> texture_vas,
                                 u32 present_interval) {
@@ -2453,4 +2386,4 @@ u64 Recorder::WindowSlotSeq(u64 window_va, u32 slot) {
     return window && slot < window->count ? window->slot_seq[slot].load() : 0;
 }
 
-} // namespace VideoCommon::Nvn
+}

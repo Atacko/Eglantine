@@ -19,7 +19,6 @@ using VideoCommon::VirtualRangeCache;
 constexpr GPUVAddr BASE = 0x100000;
 constexpr GPUVAddr HOLE = 0x10000;
 
-/// GPU memory that is contiguous, except for a device address jump HOLE into a split range.
 struct FakeMemory {
     bool split{};
     mutable int walks{};
@@ -43,7 +42,7 @@ struct FakeMemory {
     }
 };
 
-} // Anonymous namespace
+}
 
 TEST_CASE("VirtualRangeCache walks a contiguous address once for its longest size",
           "[video_core][virtual_range_cache]") {
@@ -51,10 +50,8 @@ TEST_CASE("VirtualRangeCache walks a contiguous address once for its longest siz
     VirtualRangeCache cache;
     REQUIRE(cache.Query(memory, BASE, 0x4000)->size() == 1);
     REQUIRE(memory.walks == 1);
-    // Longer: walked again, and kept.
     REQUIRE(cache.Query(memory, BASE, 0x200000)->size() == 1);
     REQUIRE(memory.walks == 2);
-    // Alternating sizes up to the longest walk nothing.
     for (int i = 0; i < 16; ++i) {
         REQUIRE(cache.Query(memory, BASE, 0x4000)->size() == 1);
         REQUIRE(cache.Query(memory, BASE, 0x200000)->size() == 1);
@@ -68,7 +65,6 @@ TEST_CASE("VirtualRangeCache walks again for ranges of a split address",
     FakeMemory memory{.split = true};
     VirtualRangeCache cache;
     REQUIRE(cache.Query(memory, BASE, HOLE * 2)->size() == 2);
-    // A prefix of a split range may be whole: the list of the longer range doesn't answer it.
     REQUIRE(cache.Query(memory, BASE, HOLE / 2)->size() == 1);
     REQUIRE(memory.walks == 2);
     REQUIRE(cache.Query(memory, BASE, HOLE * 2)->size() == 2);

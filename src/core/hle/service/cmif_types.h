@@ -24,9 +24,9 @@ class Out {
 public:
     using Type = T;
 
-    /* implicit */ Out(const Out& t) : raw(t.raw) {}
-    /* implicit */ Out(AutoOut<Type>& t) : raw(&t.raw) {}
-    /* implicit */ Out(Type* t) : raw(t) {}
+     Out(const Out& t) : raw(t.raw) {}
+     Out(AutoOut<Type>& t) : raw(&t.raw) {}
+     Out(Type* t) : raw(t) {}
     Out& operator=(const Out&) = delete;
 
     Type* Get() const {
@@ -70,7 +70,7 @@ struct ClientProcessId {
 struct ProcessId {
     explicit ProcessId() : pid() {}
     explicit ProcessId(u64 p) : pid(p) {}
-    /* implicit */ ProcessId(const ClientProcessId& c) : pid(c.pid) {}
+     ProcessId(const ClientProcessId& c) : pid(c.pid) {}
 
     bool operator==(const ProcessId& rhs) const {
         return pid == rhs.pid;
@@ -95,8 +95,8 @@ class InCopyHandle {
 public:
     using Type = T;
 
-    /* implicit */ InCopyHandle(Type* t) : raw(t) {}
-    /* implicit */ InCopyHandle() : raw() {}
+     InCopyHandle(Type* t) : raw(t) {}
+     InCopyHandle() : raw() {}
     ~InCopyHandle() = default;
 
     InCopyHandle& operator=(Type* rhs) {
@@ -129,9 +129,9 @@ class OutCopyHandle {
 public:
     using Type = T*;
 
-    /* implicit */ OutCopyHandle(const OutCopyHandle& t) : raw(t.raw) {}
-    /* implicit */ OutCopyHandle(AutoOut<Type>& t) : raw(&t.raw) {}
-    /* implicit */ OutCopyHandle(Type* t) : raw(t) {}
+     OutCopyHandle(const OutCopyHandle& t) : raw(t.raw) {}
+     OutCopyHandle(AutoOut<Type>& t) : raw(&t.raw) {}
+     OutCopyHandle(Type* t) : raw(t) {}
     OutCopyHandle& operator=(const OutCopyHandle&) = delete;
 
     Type* Get() const {
@@ -159,9 +159,9 @@ class OutMoveHandle {
 public:
     using Type = T*;
 
-    /* implicit */ OutMoveHandle(const OutMoveHandle& t) : raw(t.raw) {}
-    /* implicit */ OutMoveHandle(AutoOut<Type>& t) : raw(&t.raw) {}
-    /* implicit */ OutMoveHandle(Type* t) : raw(t) {}
+     OutMoveHandle(const OutMoveHandle& t) : raw(t.raw) {}
+     OutMoveHandle(AutoOut<Type>& t) : raw(&t.raw) {}
+     OutMoveHandle(Type* t) : raw(t) {}
     OutMoveHandle& operator=(const OutMoveHandle&) = delete;
 
     Type* Get() const {
@@ -185,14 +185,14 @@ private:
 };
 
 enum BufferAttr : int {
-    /* 0x01 */ BufferAttr_In = (1U << 0),
-    /* 0x02 */ BufferAttr_Out = (1U << 1),
-    /* 0x04 */ BufferAttr_HipcMapAlias = (1U << 2),
-    /* 0x08 */ BufferAttr_HipcPointer = (1U << 3),
-    /* 0x10 */ BufferAttr_FixedSize = (1U << 4),
-    /* 0x20 */ BufferAttr_HipcAutoSelect = (1U << 5),
-    /* 0x40 */ BufferAttr_HipcMapTransferAllowsNonSecure = (1U << 6),
-    /* 0x80 */ BufferAttr_HipcMapTransferAllowsNonDevice = (1U << 7),
+     BufferAttr_In = (1U << 0),
+     BufferAttr_Out = (1U << 1),
+     BufferAttr_HipcMapAlias = (1U << 2),
+     BufferAttr_HipcPointer = (1U << 3),
+     BufferAttr_FixedSize = (1U << 4),
+     BufferAttr_HipcAutoSelect = (1U << 5),
+     BufferAttr_HipcMapTransferAllowsNonSecure = (1U << 6),
+     BufferAttr_HipcMapTransferAllowsNonDevice = (1U << 7),
 };
 
 template <typename T, int A>
@@ -203,8 +203,8 @@ struct Buffer : public std::span<T> {
     static constexpr BufferAttr Attr = static_cast<BufferAttr>(A);
     using Type = T;
 
-    /* implicit */ Buffer(const std::span<T>& rhs) : std::span<T>(rhs) {}
-    /* implicit */ Buffer() = default;
+     Buffer(const std::span<T>& rhs) : std::span<T>(rhs) {}
+     Buffer() = default;
 
     Buffer& operator=(const std::span<T>& rhs) {
         std::span<T>::operator=(rhs);
@@ -240,7 +240,7 @@ public:
     static constexpr BufferAttr Attr = static_cast<BufferAttr>(A | BufferAttr_In | BufferAttr_FixedSize);
     using Type = const T;
 
-    /* implicit */ InLargeData(Type& t) : raw(&t) {}
+     InLargeData(Type& t) : raw(&t) {}
     ~InLargeData() = default;
 
     InLargeData& operator=(Type* rhs) {
@@ -276,9 +276,9 @@ public:
     static constexpr BufferAttr Attr = static_cast<BufferAttr>(A | BufferAttr_Out | BufferAttr_FixedSize);
     using Type = T;
 
-    /* implicit */ OutLargeData(const OutLargeData& t) : raw(t.raw) {}
-    /* implicit */ OutLargeData(Type* t) : raw(t) {}
-    /* implicit */ OutLargeData(AutoOut<T>& t) : raw(&t.raw) {}
+     OutLargeData(const OutLargeData& t) : raw(t.raw) {}
+     OutLargeData(Type* t) : raw(t) {}
+     OutLargeData(AutoOut<T>& t) : raw(&t.raw) {}
     OutLargeData& operator=(const OutLargeData&) = delete;
 
     Type* Get() const {
@@ -302,4 +302,4 @@ private:
 };
 // clang-format on
 
-} // namespace Service
+}

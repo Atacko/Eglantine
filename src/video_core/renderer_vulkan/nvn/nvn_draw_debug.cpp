@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Diagnostics of the draw path (see nvn_debug.h): draw log, per-target draw table, render target
-// dumps. Only reached when Debug::Tracing() (the environment's switches or a diag request).
 
 #include <algorithm>
 #include <filesystem>
@@ -33,7 +31,6 @@ void DrawContext::DebugSync() {
     dbg.report_pass.clear();
     dbg.report_draw.clear();
     if (request != nullptr) {
-        // A diag request bound to this frame replaces the environment's selection of it.
         dbg.draw_log = 0;
         dbg.dump_pass = request->pass;
         dbg.dump_draw = request->draw;
@@ -198,8 +195,6 @@ void DrawContext::DebugOnDraw(u32 mode) {
     stat.indexed += indexed ? 1 : 0;
     stat.vertices += static_cast<u64>(dbg_call.count) * (std::max)(dbg_call.instances, 1u);
     const bool log_this_draw = dbg.logged < dbg.draw_log;
-    // nvn-draw / EDEN_NX2_NVN_DUMP_DRAW: draw n is logged with the CPU view of its buffers; a
-    // request also writes those lines to its report file.
     const bool dump_this_draw = dbg.dump_draw != 0 && dbg.dump_draw == dbg.draw_index;
     if (!log_this_draw && !dump_this_draw) {
         return;
@@ -218,7 +213,6 @@ void DrawContext::DebugOnDraw(u32 mode) {
                                    indexed ? "indexed" : "direct", mode, dbg_call.count,
                                    dbg_call.instances, dbg_call.first);
     if (host->HostConditional()) {
-        // GPU predicate (occlusion): the GPU may discard this draw.
         line += " rc=cond";
     }
     if (dbg_call.indexed) {
@@ -289,7 +283,6 @@ void DrawContext::DebugOnDraw(u32 mode) {
             const BufferBinding& b = stages[stage].storage[slot];
             if (b.address != 0) {
                 line += fmt::format("{}.{}:{:#x}/{:#x}", stage, slot, b.address, b.size);
-                // Where the buffer lives: backing 1 imported host memory, 2 mirror, 3 device local.
                 BufferRef ref;
                 if (ResolveBuffer(b.address, 4, false, ref, ShadowPolicy::Ignore) && ref.pool) {
                     line += fmt::format("@{}/{:#x}", static_cast<s32>(ref.pool->backing),
@@ -315,7 +308,6 @@ void DrawContext::DebugOnDraw(u32 mode) {
     line += fmt::format("] inline_updates={} fallbacks=[{}]", inline_updates.size(), dbg_notes);
     emit(line);
     if (dump_this_draw) {
-        // EDEN_NX2_NVN_DUMP_DRAW: the CPU view of the draw's vertex and uniform buffers.
         const auto floats = [&](const char* what, u32 id, u64 address, u64 size) {
             std::string text = fmt::format("[nvn] draw data f{} #{} {} {} @{:#x} size {:#x}:", dbg.frame,
                                            dbg.draw_index, what, id, address, size);
@@ -418,4 +410,4 @@ void DrawContext::DiagFlushTextures() {
     }
 }
 
-} // namespace Vulkan::Nvn
+}

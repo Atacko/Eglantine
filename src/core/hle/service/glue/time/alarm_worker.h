@@ -53,4 +53,4 @@ private:
     StandardSteadyClockResource& m_steady_clock_resource;
 };
 
-} // namespace Service::Glue::Time
+}

@@ -22,7 +22,7 @@ struct MaxwellDeviceMethods {
     }
 };
 
-} // namespace Tegra
+}
 
 template struct Core::DeviceMemoryManagerAllocator<Tegra::MaxwellDeviceTraits>;
 template class Core::DeviceMemoryManager<Tegra::MaxwellDeviceTraits>;

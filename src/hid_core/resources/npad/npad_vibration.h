@@ -44,4 +44,4 @@ private:
     std::shared_ptr<Service::Set::ISystemSettingsServer> m_set_sys;
 };
 
-} // namespace Service::HID
+}

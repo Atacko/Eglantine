@@ -52,7 +52,7 @@ constexpr int NUM_BUTTONS_NS = BUTTON_NS_END - BUTTON_NS_BEGIN;
 
 extern const std::array<const char*, NumButtons> mapping;
 
-} // namespace NativeButton
+}
 
 namespace NativeAnalog {
 enum Values : int {
@@ -66,7 +66,7 @@ constexpr int STICK_HID_BEGIN = LStick;
 constexpr int STICK_HID_END = NumAnalogs;
 
 extern const std::array<const char*, NumAnalogs> mapping;
-} // namespace NativeAnalog
+}
 
 namespace NativeTrigger {
 enum Values : int {
@@ -78,7 +78,7 @@ enum Values : int {
 
 constexpr int TRIGGER_HID_BEGIN = LTrigger;
 constexpr int TRIGGER_HID_END = NumTriggers;
-} // namespace NativeTrigger
+}
 
 namespace NativeVibration {
 enum Values : int {
@@ -93,7 +93,7 @@ constexpr int VIBRATION_HID_END = NumVibrations;
 constexpr int NUM_VIBRATIONS_HID = NumVibrations;
 
 extern const std::array<const char*, NumVibrations> mapping;
-}; // namespace NativeVibration
+};
 
 namespace NativeMotion {
 enum Values : int {
@@ -108,7 +108,7 @@ constexpr int MOTION_HID_END = NumMotions;
 constexpr int NUM_MOTIONS_HID = NumMotions;
 
 extern const std::array<const char*, NumMotions> mapping;
-} // namespace NativeMotion
+}
 
 namespace NativeMouseButton {
 enum Values {
@@ -126,7 +126,7 @@ constexpr int MOUSE_HID_END = NumMouseButtons;
 constexpr int NUM_MOUSE_HID = NumMouseButtons;
 
 extern const std::array<const char*, NumMouseButtons> mapping;
-} // namespace NativeMouseButton
+}
 
 namespace NativeMouseWheel {
 enum Values {
@@ -137,7 +137,7 @@ enum Values {
 };
 
 extern const std::array<const char*, NumMouseWheels> mapping;
-} // namespace NativeMouseWheel
+}
 
 namespace NativeKeyboard {
 enum Keys {
@@ -354,7 +354,7 @@ constexpr int KEYBOARD_MODS_HID_BEGIN = LeftControl;
 constexpr int KEYBOARD_MODS_HID_END = NumKeyboardMods;
 constexpr int NUM_KEYBOARD_MODS_HID = NumKeyboardMods;
 
-} // namespace NativeKeyboard
+}
 
 using AnalogsRaw = std::array<std::string, NativeAnalog::NumAnalogs>;
 using ButtonsRaw = std::array<std::string, NativeButton::NumButtons>;
@@ -396,8 +396,6 @@ struct PlayerInput {
     u32 button_color_right;
     std::string profile_name;
 
-    // This is meant to tell the Android frontend whether to use a device's built-in vibration
-    // motor or a controller's vibrations.
     bool use_system_vibrator;
 };
 
@@ -410,4 +408,4 @@ struct TouchscreenInput {
     u32 diameter_y;
     u32 rotation_angle;
 };
-} // namespace Settings
+}

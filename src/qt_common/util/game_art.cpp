@@ -30,7 +30,7 @@ bool Save(const QString& path, const QByteArray& image) {
     return file.commit();
 }
 
-} // namespace
+}
 
 QString HeroPath(u64 program_id) {
     return ArtDir(program_id) + QStringLiteral("/hero.img");
@@ -60,4 +60,4 @@ void RemoveIcon(u64 program_id) {
     QFile::remove(IconPath(program_id));
 }
 
-} // namespace QtCommon::GameArt
+}

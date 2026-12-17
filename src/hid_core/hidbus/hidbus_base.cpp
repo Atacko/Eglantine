@@ -74,4 +74,4 @@ Kernel::KReadableEvent& HidbusBase::GetSendCommandAsycEvent() const {
     return send_command_async_event->GetReadableEvent();
 }
 
-} // namespace Service::HID
+}

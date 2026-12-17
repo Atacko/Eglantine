@@ -34,7 +34,6 @@ u32 ReadU16(std::span<const u8> bytes, size_t offset) {
     return value;
 }
 
-// Sampler ids are 12 bits wide: keys 1..0xFFE name records, 0xFFF means "unknown" (overflow).
 constexpr u32 UnknownHandleKey = 0xFFF;
 
 Shader::Ampere::LoweringOptions MakeLoweringOptions(ShaderStage stage,
@@ -113,13 +112,9 @@ std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& bin
         std::memcpy(header.data(), binary.code.data() + offset, SphBytes);
     }
 
-    // Capture, as LowerNativeCode does: instruction by instruction until the program completes.
     Capture capture;
     bool complete = false;
     static_assert(sizeof(Instruction) == 4 * sizeof(u32));
-    // The driver's size footer: the last eight instructions of the instruction area are
-    // `MOV RZ, 0x12345678` then `MOV RZ, <inst_bytes>`. It is believed only when the size names
-    // exactly the place it sits at; the program ends before it.
     constexpr u32 FooterInstructions = 8;
     constexpr u32 FooterMagic = 0x12345678;
     const auto is_mov_rz = [](const Instruction& instruction, u32 immediate) {
@@ -162,7 +157,7 @@ std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& bin
     return result;
 }
 
-} // namespace
+}
 
 std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string& error) {
     if (control.size() < MinimumControlBytes) {
@@ -234,7 +229,6 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
         layout.end_offset = layout.image_offset + layout.image_count * HandleStride;
         layout.total_matches = layout.end_offset == layout.declared_total;
         if (layout.declared_total == 0 && layout.end_offset == layout.push_constant_offset) {
-            // Metadata-free compute sections use the fixed SSBO bank window.
             layout.storage_offset = StorageBufferBase(ShaderStage::Compute);
             layout.storage_count = StorageBufferSlots;
             layout.end_offset = layout.storage_offset + layout.storage_count * StorageBufferStride;
@@ -337,21 +331,12 @@ NvnEnvironment::NvnEnvironment(std::shared_ptr<const LoweredNvnProgram> lowered_
     std::memcpy(&sph, lowered->sph.data(), sizeof(sph));
     texture_bound = lowered->texture_bound;
     if (lowered->stage == ShaderStage::Geometry) {
-        // The mask is the post-VTG skip mask of the Maxwell channel (a set bit skips an
-        // attribute), which NVN does not carry; all-zero would make every attribute of the
-        // attribute space (instance id, point coordinate, front face, ...) a pass-through input
-        // and declare built-ins the stage cannot read. A pass-through geometry stage forwards the
-        // position and the generic attributes.
         gp_passthrough_mask.fill(~0u);
         for (u32 attribute = 28; attribute < 160; ++attribute) {
             gp_passthrough_mask[attribute / 32] &= ~(1u << (attribute % 32));
         }
     }
     if (lowered->stage == ShaderStage::Task || lowered->stage == ShaderStage::Mesh) {
-        // What the SDK writes to SET_MESH_SHADER_A/B and SET_MESH_INIT_SHADER for the pipeline,
-        // and the per-primitive output map: the SPH of the pass-through geometry program the SDK
-        // binds with a mesh program whose control section names one (none: no per-primitive
-        // outputs, the geometry pipeline is disabled).
         mesh_registers = options.mesh_registers;
         if (lowered->primitive_header) {
             static_assert(sizeof(mesh_primitive_header) == SphBytes);
@@ -437,7 +422,6 @@ u32 NvnEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
         return 0;
     }
     const u32 key = RecordHandle({cbuf_index, cbuf_offset});
-    // A separate sampler word holds the id in bits 20..31.
     if (cbuf_index == HandleBank && cbuf_offset >= SeparateSamplerBase) {
         return SeparateSamplerWord(key);
     }
@@ -522,8 +506,6 @@ std::array<u32, 3> NvnEnvironment::WorkgroupSize() const {
 }
 
 bool NvnEnvironment::HasHLEMacroState() const {
-    // Vertex programs read the draw's base instance and task and mesh programs the draw index of
-    // a multi-draw from words the draw macros write into the driver bank.
     return stage == Shader::Stage::VertexB || stage == Shader::Stage::Task ||
            stage == Shader::Stage::Mesh;
 }
@@ -533,15 +515,9 @@ std::optional<Shader::ReplaceConstant> NvnEnvironment::GetReplaceConstBuffer(u32
     if (bank != DriverBank) {
         return std::nullopt;
     }
-    // The instanced draw macros write the base instance to the driver bank
-    // (DriverBaseInstanceOffset); the host draw passes it as firstInstance (an indirect draw: the
-    // record's baseInstance word), which Vulkan hands to the vertex stage as BaseInstance.
     if (stage == Shader::Stage::VertexB && offset == DriverBaseInstanceOffset) {
         return Shader::ReplaceConstant::BaseInstance;
     }
-    // The mesh-task multi-draw macros write the draw index to the driver bank before every draw
-    // (DriverDrawIdOffset); Vulkan hands it to the task and mesh stages as DrawIndex (0 for a
-    // single draw).
     if ((stage == Shader::Stage::Task || stage == Shader::Stage::Mesh) &&
         offset == DriverDrawIdOffset) {
         return Shader::ReplaceConstant::DrawID;
@@ -554,7 +530,6 @@ Shader::NvnBufferWindow NvnEnvironment::NvnComputeBufferWindow() const {
         return {};
     }
     const ComputeDriverLayout& layout = lowered->control.compute;
-    // Uniform entries are followed by storage entries; cover both (and anything between them).
     u32 begin = ~0U;
     u32 end = 0;
     const auto add = [&](u32 offset, u32 count) {
@@ -639,11 +614,11 @@ Shader::HostTranslateInfo MakeReferenceHostInfo() {
     info.support_int64 = true;
     info.support_snorm_render_buffer = true;
     info.support_viewport_index_layer = true;
-    info.support_geometry_shader_passthrough = false; // matches the profile: no NV extension
+    info.support_geometry_shader_passthrough = false;
     info.support_conditional_barrier = true;
-    info.skip_rescaling_pass = !Settings::values.resolution_info.active; // host_translate_info.h
+    info.skip_rescaling_pass = !Settings::values.resolution_info.active;
     info.ApplyDescriptorLimitPolicy();
     return info;
 }
 
-} // namespace VideoCommon::Nvn
+}

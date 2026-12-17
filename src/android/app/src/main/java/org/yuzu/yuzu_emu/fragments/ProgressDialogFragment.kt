@@ -84,7 +84,6 @@ class ProgressDialogFragment : DialogFragment() {
                     )
 
                     else -> {
-                        // Do nothing
                     }
                 }
                 taskViewModel.clear()
@@ -114,8 +113,6 @@ class ProgressDialogFragment : DialogFragment() {
         }
     }
 
-    // By default, the ProgressDialog will immediately dismiss itself upon a button being pressed.
-    // Setting the OnClickListener again after the dialog is shown overrides this behavior.
     override fun onResume() {
         super.onResume()
         val alertDialog = dialog as AlertDialog

@@ -112,7 +112,6 @@ set(SHADER_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_uint8.comp
     ${CMAKE_CURRENT_SOURCE_DIR}/vulkan_vertex_repack.comp
 
-    # Snapdragon Game Super Resolution
     ${CMAKE_CURRENT_SOURCE_DIR}/sgsr1_shader.vert
     ${CMAKE_CURRENT_SOURCE_DIR}/sgsr1_shader_mobile.frag
     ${CMAKE_CURRENT_SOURCE_DIR}/sgsr1_shader_mobile_edge_direction.frag
@@ -123,10 +122,8 @@ set(SHADER_FILES
 )
 
 if (HAIKUOS)
-    # glslangValidator WILL crash, glslang will not
     set(GLSLANGVALIDATOR "glslang")
 else()
-    # Normal sane platform who doesn't have a CRASHING glslangValidator
     find_program(GLSLANGVALIDATOR "glslangValidator")
 endif()
 
@@ -145,14 +142,11 @@ set(HOST_SHADERS_INCLUDE ${SHADER_INCLUDE} PARENT_SCOPE)
 set(INPUT_FILE ${CMAKE_CURRENT_SOURCE_DIR}/source_shader.h.in)
 set(HEADER_GENERATOR ${CMAKE_CURRENT_SOURCE_DIR}/StringShaderHeader.cmake)
 
-# Check if `--quiet` is available on host's glslangValidator version
-# glslangValidator prints to STDERR iff an unrecognized flag is passed to it
 execute_process(
     COMMAND
         ${GLSLANGVALIDATOR} ${QUIET_FLAG}
     ERROR_VARIABLE
         GLSLANG_ERROR
-    # STDOUT variable defined to silence unnecessary output during CMake configuration
     OUTPUT_VARIABLE
         GLSLANG_OUTPUT
 )
@@ -165,7 +159,6 @@ endif()
 foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
     get_filename_component(FILENAME ${SOURCE_FILE} NAME)
     string(REPLACE "." "_" SHADER_NAME ${FILENAME})
-    # Skip generating source headers on Vulkan exclusive files
     if (NOT ${FILENAME} MATCHES "vulkan.*")
         set(SOURCE_HEADER_FILE ${SHADER_DIR}/${SHADER_NAME}.h)
         add_custom_command(
@@ -177,11 +170,9 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
                 ${SOURCE_FILE}
             DEPENDS
                 ${INPUT_FILE}
-                # HEADER_GENERATOR should be included here but msbuild seems to assume it's always modified
         )
         set(SHADER_HEADERS ${SHADER_HEADERS} ${SOURCE_HEADER_FILE})
     endif()
-    # Skip compiling to SPIR-V OpenGL exclusive files
     if (NOT ${FILENAME} MATCHES "opengl.*")
         set(SPIRV_DEPENDS)
         if (FILENAME STREQUAL "astc_bc.comp")
@@ -207,8 +198,6 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
     endif()
 endforeach()
 
-# NVN needs the same LDR rounding and padding for both of its ASTC upload paths.
-# Build the variants from the shared shaders without changing the renderer pipelines.
 foreach(FILENAME IN ITEMS astc_decoder.comp astc_bc.comp)
     string(REPLACE "." "_" SHADER_NAME "nvn_${FILENAME}")
     string(TOUPPER "${SHADER_NAME}_SPV" SPIRV_VARIABLE_NAME)
@@ -227,8 +216,6 @@ foreach(FILENAME IN ITEMS astc_decoder.comp astc_bc.comp)
     list(APPEND SHADER_HEADERS ${SPIRV_HEADER_FILE})
 endforeach()
 
-# Integer variants of the MSAA conversion shaders. They only differ from the float
-# source in the sampler and output types, so they are generated from it via defines.
 set(SHADER_TYPE_VARIANTS
     "convert_msaa_to_non_msaa.frag|sint|isampler2DMS|ivec4"
     "convert_msaa_to_non_msaa.frag|uint|usampler2DMS|uvec4"
@@ -265,10 +252,6 @@ foreach(VARIANT IN ITEMS ${SHADER_TYPE_VARIANTS})
     set(SHADER_HEADERS ${SHADER_HEADERS} ${VARIANT_HEADER_FILE})
 endforeach()
 
-# AMD FidelityFX Super Resolution 3.1 upscaler (externals/FidelityFX-SDK, unmodified): the SDK's
-# Vulkan pass files, compiled for render-size motion vectors and reference Lanczos in two profiles
-# (reversed depth with HDR colour; "_ldr": standard depth with tonemapped colour), plus the
-# sharpening and the no-wave-operation SPD variants.
 set(FSR3_GPU_DIR ${CMAKE_SOURCE_DIR}/externals/FidelityFX-SDK/include/FidelityFX/gpu)
 set(FSR3_PASS_DIR ${CMAKE_SOURCE_DIR}/externals/FidelityFX-SDK/shaders/fsr3upscaler)
 file(GLOB FSR3_GPU_FILES ${FSR3_GPU_DIR}/*.h ${FSR3_GPU_DIR}/fsr1/*.h ${FSR3_GPU_DIR}/spd/*.h
@@ -353,7 +336,6 @@ foreach(FILEPATH IN ITEMS ${FIDELITYFX_FILES})
             ${SOURCE_FILE}
         DEPENDS
             ${INPUT_FILE}
-            # HEADER_GENERATOR should be included here but msbuild seems to assume it's always modified
     )
     set(SHADER_HEADERS ${SHADER_HEADERS} ${SOURCE_HEADER_FILE})
 endforeach()

@@ -75,11 +75,7 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     m_scene = new QGraphicsScene;
     ui->image->setScene(m_scene);
 
-    // setup
 
-    // Byte reversing here is incredibly wack, but basically the way I've implemented it
-    // is such that when you view it, it will match the folder name always.
-    // TODO: Add UUID changing
     if (!m_editing) {
         ui->uuid->setText(QString::fromStdString(uuid.RawString()).toUpper());
     } else {
@@ -98,8 +94,6 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     setImage(GetIcon(uuid));
     updateRevertButton();
 
-    // 20 characters to match the lobby nickname limit; verifyUser() also holds the name to the
-    // 32 byte profile field, because a character can take more than one byte
     QRegularExpressionValidator* username_validator =
         new QRegularExpressionValidator(QRegularExpression(QStringLiteral(".{1,20}")), this);
     ui->username->setValidator(username_validator);
@@ -110,7 +104,6 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
 
     verifyUser();
 
-    // Connections
     connect(ui->uuid, &QLineEdit::textEdited, this, &::NewUserDialog::verifyUser);
     connect(ui->username, &QLineEdit::textEdited, this, &::NewUserDialog::verifyUser);
 
@@ -122,7 +115,6 @@ void NewUserDialog::setup(Common::UUID uuid, const std::string& username, const 
     connect(this, &NewUserDialog::isDefaultAvatarChanged, this, &NewUserDialog::updateRevertButton);
     connect(this, &QDialog::accepted, this, &NewUserDialog::dispatchUser);
 
-    // dialog
     avatar_dialog = new ProfileAvatarDialog(this);
 }
 
@@ -148,7 +140,6 @@ void NewUserDialog::selectImage() {
         return;
     }
 
-    // Profile image must be 256x256
     QPixmap image(file);
     if (image.width() != 256 || image.height() != 256) {
         image = image.scaled(256, 256, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
@@ -172,7 +163,6 @@ void NewUserDialog::setAvatar() {
 bool NewUserDialog::LoadAvatarData() {
     constexpr u64 AvatarImageDataId = 0x010000000000080AULL;
 
-    // Attempt to load avatar data archive from installed firmware
     auto* bis_system = QtCommon::system->GetFileSystemController().GetSystemNANDContents();
     if (!bis_system) {
         QMessageBox::warning(this, tr("No firmware available"),
@@ -227,7 +217,6 @@ bool NewUserDialog::LoadAvatarData() {
         return false;
     }
 
-    // Load the image data into the dialog
     avatar_dialog->LoadImages(images);
     return true;
 }
@@ -336,7 +325,6 @@ void NewUserDialog::verifyUser() {
 
     const bool uuid_good = ui->uuid->hasAcceptableInput();
     const bool username_shape_good = ui->username->hasAcceptableInput();
-    // The name is stored in a fixed 32 byte field, and one character is not always one byte
     const bool username_fits = static_cast<std::size_t>(ui->username->text().toUtf8().size()) <=
                                Service::Account::profile_username_size;
     const bool username_good = username_shape_good && username_fits;
@@ -365,11 +353,9 @@ void NewUserDialog::verifyUser() {
     }
 }
 
-// TODO: Move UUID
 void NewUserDialog::dispatchUser() {
     QByteArray bytes = QByteArray::fromHex(ui->uuid->text().toLatin1());
 
-    // convert to 16 u8's
     std::array<u8, 16> uuid_arr;
     std::copy_n(reinterpret_cast<const u8*>(bytes.constData()), 16, uuid_arr.begin());
 

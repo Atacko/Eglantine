@@ -25,7 +25,6 @@ namespace Settings {
 struct GamePreset;
 }
 
-// Lists a game's recommended settings next to the values in use, each with a checkbox to pick it.
 class RecommendedSettingsList : public QWidget {
     Q_OBJECT
 
@@ -34,11 +33,9 @@ public:
                                      QWidget* parent = nullptr);
     ~RecommendedSettingsList() override;
 
-    // Re-reads the values in use.
     void Refresh();
 
     std::set<std::string> SelectedKeys() const;
-    // Whether any recommendation differs from the value in use.
     bool HasChanges() const;
     void SetAllChecked(bool checked);
 
@@ -51,13 +48,10 @@ private:
     std::vector<std::pair<std::string, QCheckBox*>> rows;
 };
 
-// Asks whether to apply a game's recommended settings, listing each one next to the value in use
-// so the user can pick which to take.
 class RecommendedSettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
-    // exec() results; QDialog::Rejected means the window was closed.
     enum Choice { Apply = QDialog::Accepted, Keep = QDialog::Accepted + 1 };
 
     explicit RecommendedSettingsDialog(const Settings::GamePreset& preset, bool can_save,

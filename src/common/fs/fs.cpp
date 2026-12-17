@@ -19,7 +19,6 @@ namespace Common::FS {
 
 namespace fs = std::filesystem;
 
-// File Operations
 
 bool NewFile(const fs::path& path, u64 size) {
     if (!ValidatePath(path)) {
@@ -169,7 +168,6 @@ std::shared_ptr<IOFile> FileOpen(const fs::path& path, FileAccessMode mode, File
     return io_file;
 }
 
-// Directory Operations
 
 bool CreateDir(const fs::path& path) {
     if (!ValidatePath(path)) {
@@ -330,7 +328,6 @@ bool RemoveDirContentsRecursively(const fs::path& path) {
 
     std::error_code ec;
 
-    // TODO (Morph): Replace this with recursive_directory_iterator once it's fixed in MSVC.
     for (const auto& entry : fs::directory_iterator(path, ec)) {
         if (ec) {
             LOG_ERROR(Common_Filesystem,
@@ -348,8 +345,6 @@ bool RemoveDirContentsRecursively(const fs::path& path) {
             break;
         }
 
-        // TODO (Morph): Remove this when MSVC fixes recursive_directory_iterator.
-        // recursive_directory_iterator throws an exception despite passing in a std::error_code.
         if (entry.status().type() == fs::file_type::directory) {
             return RemoveDirContentsRecursively(entry.path());
         }
@@ -428,15 +423,12 @@ void IterateDirEntries(const std::filesystem::path& path, const DirEntryCallable
 
     std::error_code ec;
     bool callback_error = false;
-    // Range-for and status() use the throwing overloads, and nothing above the callers catches a
-    // filesystem_error (the game list worker runs on a thread pool thread), so step with ec.
     for (fs::directory_iterator it(path, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code status_ec;
         const auto type = it->status(status_ec).type();
         if ((True(filter & DirEntryFilter::File) && type == fs::file_type::regular)
         || (True(filter & DirEntryFilter::Directory) && type == fs::file_type::directory)) {
             if (!callback(*it)) {
-                // The callback asks to stop (e.g. the game list worker is being stopped).
                 callback_error = true;
                 break;
             }
@@ -466,16 +458,12 @@ void IterateDirEntriesRecursively(const std::filesystem::path& path, const DirEn
 
     std::error_code ec;
     bool callback_error = false;
-    // MSVC should now be fixed... right... right?!?!?!
-    // Skip directories we may not open (C:\System Volume Information and the like) instead of
-    // throwing from the range-for increment when the iterator descends into one.
     for (fs::recursive_directory_iterator it(path, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code status_ec;
         const auto type = it->status(status_ec).type();
         if ((True(filter & DirEntryFilter::File) && type == fs::file_type::regular)
         || (True(filter & DirEntryFilter::Directory) && type == fs::file_type::directory)) {
             if (!callback(*it)) {
-                // The callback asks to stop (e.g. the game list worker is being stopped).
                 callback_error = true;
                 break;
             }
@@ -488,7 +476,6 @@ void IterateDirEntriesRecursively(const std::filesystem::path& path, const DirEn
     }
 }
 
-// Generic Filesystem Operations
 
 bool Exists(const fs::path& path) {
     std::error_code ec;
@@ -620,4 +607,4 @@ u64 GetTotalSpaceSize(const fs::path& path) {
     return space_info.capacity;
 }
 
-} // namespace Common::FS
+}

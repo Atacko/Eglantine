@@ -15,7 +15,6 @@
 namespace Service::HID {
 class NpadVibration;
 
-/// Handles Npad request from HID interfaces
 class NpadGcVibrationDevice final : public NpadVibrationBase {
 public:
     explicit NpadGcVibrationDevice();
@@ -34,4 +33,4 @@ public:
 private:
     u32 adapter_slot;
 };
-} // namespace Service::HID
+}

@@ -33,4 +33,4 @@ private:
     Result GetSize(Out<u64> out_size);
 };
 
-} // namespace Service::FileSystem
+}

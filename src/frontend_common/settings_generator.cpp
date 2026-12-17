@@ -11,7 +11,6 @@ namespace FrontendCommon {
 
 void GenerateSettings() {
     auto gen = Common::Random::GetMT19937();
-    // Web Token
     if (Settings::values.eden_token.GetValue().empty()) {
         static constexpr const size_t token_length = 48;
         static constexpr const frozen::string token_set = "abcdefghijklmnopqrstuvwxyz";
@@ -24,8 +23,6 @@ void GenerateSettings() {
         Settings::values.eden_token.SetValue(result);
     }
 
-    // Randomly generated number because, well, we fill the rest automagically ;)
-    // Other serial parts are filled by Region_Index
     std::uniform_int_distribution<u32> distribution(1, (std::numeric_limits<u32>::max)());
     if (Settings::values.serial_unit.GetValue() == 0)
         Settings::values.serial_unit.SetValue(distribution(gen));

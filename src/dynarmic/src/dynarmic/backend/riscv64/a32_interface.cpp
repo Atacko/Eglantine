@@ -114,7 +114,6 @@ struct Jit::Impl final {
 
 private:
     void RequestCacheInvalidation() {
-        // UNREACHABLE();
 
         invalidate_entire_cache = false;
         invalid_cache_ranges.clear();
@@ -206,4 +205,4 @@ std::string Jit::Disassemble() const {
     return impl->Disassemble();
 }
 
-}  // namespace Dynarmic::A32
+}

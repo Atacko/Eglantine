@@ -33,4 +33,4 @@ std::unique_ptr<WindowAdaptPass> MakeAlignedArea(const Device& device, VkFormat 
                                                 bool push_descriptor);
 std::unique_ptr<WindowAdaptPass> MakeMmpx(const Device& device, VkFormat frame_format, bool push_descriptor = false);
 
-} // namespace Vulkan
+}

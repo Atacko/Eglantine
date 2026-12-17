@@ -8,14 +8,12 @@ add_executable(dynarmic_tests
     fp/mantissa_util_tests.cpp
     fp/unpacked_tests.cpp
     rand_int.h
-    # A32
     A32/test_arm_instructions.cpp
     A32/test_coprocessor.cpp
     A32/test_svc.cpp
     A32/test_thumb_instructions.cpp
     A32/testenv.h
     decoder_tests.cpp
-    # A64
     A64/a64.cpp
     A64/fibonacci.cpp
     A64/fp_min_max.cpp
@@ -31,12 +29,10 @@ if (DYNARMIC_TESTS_USE_UNICORN)
     target_sources(dynarmic_tests PRIVATE
         fuzz_util.cpp
         fuzz_util.h
-        # A32
         A32/fuzz_arm.cpp
         A32/fuzz_thumb.cpp
         unicorn_emu/a32_unicorn.cpp
         unicorn_emu/a32_unicorn.h
-        # A64
         A64/fuzz_with_unicorn.cpp
         A64/verify_unicorn.cpp
         unicorn_emu/a64_unicorn.cpp
@@ -66,9 +62,6 @@ endif()
 
 include(CreateDirectoryGroups)
 
-#
-# dynarmic_print_info
-#
 add_executable(dynarmic_print_info
     print_info.cpp
 )
@@ -83,9 +76,6 @@ target_include_directories(dynarmic_print_info PRIVATE . ../src)
 target_compile_options(dynarmic_print_info PRIVATE ${DYNARMIC_CXX_FLAGS})
 target_compile_definitions(dynarmic_print_info PRIVATE FMT_USE_USER_DEFINED_LITERALS=1)
 
-#
-# dynarmic_test_generator
-#
 add_executable(dynarmic_test_generator
     fuzz_util.cpp
     fuzz_util.h
@@ -104,9 +94,6 @@ target_include_directories(dynarmic_test_generator PRIVATE . ../src)
 target_compile_options(dynarmic_test_generator PRIVATE ${DYNARMIC_CXX_FLAGS})
 target_compile_definitions(dynarmic_test_generator PRIVATE FMT_USE_USER_DEFINED_LITERALS=1)
 
-#
-# dynarmic_test_reader
-#
 add_executable(dynarmic_test_reader
     test_reader.cpp
 )
@@ -121,7 +108,6 @@ target_include_directories(dynarmic_test_reader PRIVATE . ../src)
 target_compile_options(dynarmic_test_reader PRIVATE ${DYNARMIC_CXX_FLAGS})
 target_compile_definitions(dynarmic_test_reader PRIVATE FMT_USE_USER_DEFINED_LITERALS=1)
 
-#
 create_target_directory_groups(dynarmic_tests)
 
 target_link_libraries(dynarmic_tests PRIVATE dynarmic Catch2::Catch2WithMain fmt::fmt)

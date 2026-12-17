@@ -115,7 +115,6 @@ IR::F64 UnpackCbuf(TranslatorVisitor& v, u64 insn) {
 }
 
 void TranslateF2I(TranslatorVisitor& v, u64 insn, const IR::F16F32F64& src_a) {
-    // F2I is used to convert from a floating point value to an integer
     const F2I f2i{insn};
 
     const bool denorm_cares{f2i.src_format != SrcFormat::F16 && f2i.src_format != SrcFormat::F64 &&
@@ -206,7 +205,7 @@ void TranslateF2I(TranslatorVisitor& v, u64 insn, const IR::F16F32F64& src_a) {
         throw NotImplementedException("F2I CC");
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::F2I_reg(u64 insn) {
     union {
@@ -253,4 +252,4 @@ void TranslatorVisitor::F2I_imm(u64) {
     throw NotImplementedException("{}", Opcode::F2I_imm);
 }
 
-} // namespace Shader::Maxwell
+}

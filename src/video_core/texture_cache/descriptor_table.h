@@ -38,8 +38,6 @@ public:
     }
 
     void Invalidate() noexcept {
-        // Cleared on the next read: the texture cache invalidates every channel's tables for
-        // each image it deletes, dozens of times a frame while its collector runs.
         invalidated = true;
         ++binding_generation;
     }
@@ -54,9 +52,6 @@ public:
         const GPUVAddr gpu_addr = current_gpu_addr + index * sizeof(T);
         const u64 page_offset = gpu_addr & Core::Memory::YUZU_PAGEMASK;
         std::pair<T, bool> result;
-        // This runs for every texture and sampler of every draw. An entry within one page is
-        // contiguous in host memory, so cache the host page pointer across descriptors in the
-        // same 4 KiB page while the GPU page table mapping serial is unchanged.
         if (page_offset + sizeof(T) <= Core::Memory::YUZU_PAGESIZE) [[likely]] {
             if constexpr (requires {
                               gpu_memory.GetID();
@@ -180,13 +175,10 @@ public:
         ++binding_generation;
         current_gpu_addr = gpu_addr;
         current_limit = limit;
-        // Mario Brothership reallocates a lot of times, so use aggressive pre-alloc sizes
-        // std::vector<T> by default uses quadratic growth, but that isn't even enough to satisfy brothership
         const size_t num_descriptors = ((limit + 0x80000) & (~0x7ffff)) + 1;
         read_descriptors.resize(Common::DivCeil(num_descriptors, 64U));
         ClearReadDescriptors();
         invalidated = false;
-        //
         descriptors.resize(num_descriptors);
         bound_ids.resize(num_descriptors, Id{0});
     }
@@ -197,7 +189,7 @@ public:
     GPUVAddr current_gpu_addr{};
     u32 current_limit{};
     u64 binding_generation{};
-    bool invalidated{}; ///< read_descriptors is to be cleared before the next read
+    bool invalidated{};
 
 private:
     static constexpr size_t PageCacheSize = 16;
@@ -211,7 +203,6 @@ private:
 
     void ClearReadDescriptors() noexcept {
         page_cache = {};
-        // Reserved capacity is not addressable. A later limit increase clears its new range.
         const size_t words = (std::min)(read_descriptors.size(), size_t{current_limit} / 64 + 1);
         std::fill_n(read_descriptors.begin(), words, u64{0});
         const size_t ids = (std::min)(bound_ids.size(), size_t{current_limit} + 1);
@@ -219,4 +210,4 @@ private:
     }
 };
 
-} // namespace VideoCommon
+}

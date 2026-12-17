@@ -228,7 +228,6 @@ def describe(entry):
     return f"{ids}: {entry.get('stage', '?')} {entry.get('object', '(no name)')}"
 
 
-# --- commands ---------------------------------------------------------------------------------
 
 def command_status(args):
     upload = False
@@ -287,7 +286,6 @@ def command_add(args):
     if not entry.get("key") and not entry.get("hash"):
         sys.exit("give --key (native program key) and/or --hash (shader hash), 16 hex digits")
     folder = args.repo if args.to_repo else args.local
-    # The local copy always carries the repo's entries too, so it can replace a stale checkout's.
     base = load_title(folder, title) if args.to_repo else merge(load_title(args.repo, title),
                                                                 load_title(folder, title))
     catalog = merge(base, {"programs": [entry]})

@@ -23,8 +23,6 @@ constexpr char KEY_VALUE_SEPARATOR_ESCAPE[] = "$0";
 constexpr char PARAM_SEPARATOR_ESCAPE[] = "$1";
 constexpr char ESCAPE_CHARACTER_ESCAPE[] = "$2";
 
-/// A placeholder for empty param packages to avoid empty strings
-/// (they may be recognized as "not set" by some frontend libraries like qt)
 constexpr char EMPTY_PLACEHOLDER[] = "[empty]";
 
 ParamPackage::ParamPackage(const std::string& serialized) {
@@ -71,7 +69,7 @@ std::string ParamPackage::Serialize() const {
         result += key_value[0] + KEY_VALUE_SEPARATOR + key_value[1] + PARAM_SEPARATOR;
     }
 
-    result.pop_back(); // discard the trailing PARAM_SEPARATOR
+    result.pop_back();
     return result;
 }
 
@@ -140,4 +138,4 @@ void ParamPackage::Clear() {
     data.clear();
 }
 
-} // namespace Common
+}

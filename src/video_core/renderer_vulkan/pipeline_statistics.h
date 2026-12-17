@@ -35,4 +35,4 @@ private:
     std::vector<Stats> collected_stats;
 };
 
-} // namespace Vulkan
+}

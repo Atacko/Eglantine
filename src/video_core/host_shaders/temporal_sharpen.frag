@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// RCAS (FidelityFX FSR 1's contrast-adaptive sharpening) on the DLSS stand-in's result, before the
-// game post-processes it. The input is linear HDR; RCAS's limits assume 0 to 1, so it sharpens in
-// the stand-in's range-compressed space.
 
 #version 460 core
 #extension GL_ARB_separate_shader_objects : enable
@@ -14,8 +11,7 @@
 layout(binding = 0) uniform sampler2D InputTexture;
 
 layout(push_constant) uniform PushConstants {
-    // The vertex stage's texture scale and offset come first.
-    layout(offset = 16) uvec4 Const0; // FsrRcasCon
+    layout(offset = 16) uvec4 Const0;
 };
 
 layout(location = 0) in vec2 texcoord;

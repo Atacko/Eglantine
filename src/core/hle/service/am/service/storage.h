@@ -35,4 +35,4 @@ private:
     const std::shared_ptr<LibraryAppletStorage> m_impl;
 };
 
-} // namespace Service::AM
+}

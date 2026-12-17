@@ -19,9 +19,6 @@ namespace AudioCore::ADSP::OpusDecoder {
 namespace {
 constexpr u32 OpusStreamCountMax = 255;
 
-// opus_multistream_decoder_get_size of libopus built without the DRED/OSCE neural features: the
-// stream layout header, then one decoder per stream, each aligned to 8 bytes. See
-// OpusDecodeObject's sizes for why this must not come from the host libopus.
 constexpr u32 MultiStreamHeaderSize = 272;
 constexpr u32 AlignedMonoDecoderSize = 18472;
 constexpr u32 AlignedStereoDecoderSize = 27240;
@@ -32,8 +29,6 @@ struct LibOpusMSDecoderDeleter {
     }
 };
 
-// The libopus state of each work buffer is kept on the host, as its real size may exceed the
-// work buffer size we report.
 std::mutex decoders_mutex;
 std::unordered_map<const OpusMultiStreamDecodeObject*,
                    std::unique_ptr<LibOpusMSDecoder, LibOpusMSDecoderDeleter>>
@@ -44,7 +39,7 @@ bool IsValidStreamCounts(u32 total_stream_count, u32 stereo_stream_count) {
            static_cast<s32>(stereo_stream_count) >= 0 &&
            stereo_stream_count <= total_stream_count;
 }
-} // namespace
+}
 
 u32 OpusMultiStreamDecodeObject::GetWorkBufferSize(u32 total_stream_count,
                                                    u32 stereo_stream_count) {
@@ -163,4 +158,4 @@ s32 OpusMultiStreamDecodeObject::Decode(u32& out_sample_count, u64 output_data,
     return opus_multistream_decoder_ctl(decoder, OPUS_GET_FINAL_RANGE_REQUEST, &final_range);
 }
 
-} // namespace AudioCore::ADSP::OpusDecoder
+}

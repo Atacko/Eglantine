@@ -61,7 +61,7 @@ namespace {
     return IR::U32{v.ir.Select(in_bounds, v.ir.LoadLocal(word_offset), v.ir.Imm32(0U))};
 }
 
-} // Anonymous namespace
+}
 
 IR::U64 TranslatorVisitor::PackU64Gpr(u32 reg) {
     if (reg == 255U) {
@@ -271,7 +271,6 @@ void TranslatorVisitor::RED(const Instruction& insn) {
         break;
     case 3U:
     case 4U:
-        // Maxwell AtomOpNotApplicable: INC/DEC for U32/S32 in RED is a no-op read.
         (void)ir.LoadGlobal32(address);
         break;
     case 5U:
@@ -607,8 +606,6 @@ void TranslatorVisitor::ISBE(const Instruction& insn) {
             return;
         }
         IR::U32 value = ir.IsbeRead(addr);
-        // The task shader reads its launch index. Without a task shader, the mesh shader
-        // receives the launch index directly. Child mesh groups use their task's payload.
         if (env.IsNvnHleProgram() && (stage == Stage::Task || env.MeshRegisters()[2] == 0)) {
             const auto first = ir.GetCbuf(ir.Imm32(0), MeshDriverOffset(
                 0, VideoCommon::Nvn::DriverMeshFirstOffset));
@@ -633,4 +630,4 @@ void TranslatorVisitor::ISBE(const Instruction& insn) {
     }
 }
 
-} // namespace Shader::Ampere
+}

@@ -133,4 +133,4 @@ Result ISystemAppletProxy::GetGlobalStateController(
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

@@ -1,18 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Upscaling of the NVN replay. Two callers write a rectangle of one texture from a rectangle of
-// another, and both run through `RunUpscale`:
-//   * a game's upscaling network, the NDSR compute dispatch (`UpscaleNetwork`: DK's, OoT's), which
-//     the replay replaces; it binds only a colour image (OoT: a packed copy of the scene, so the
-//     scene colour is traced back through the compute chain), so the host makes the motion
-//     vectors and the exposure DLSS needs, and uses the scene's depth when the game's passes
-//     show which one it is;
-//   * the game's own nvnCommandBufferEvaluateDlss (Op::EvaluateDlss, `EvaluateDlssOp`), where the
-//     game supplies depth, motion vectors, jitter, exposure and the history reset.
-// The user's upscaler setting decides what writes the output: DLSS when it was asked for and can
-// evaluate; FSR1 or bilinear otherwise, a failed DLSS evaluation included, so a texture the game
-// expects to be written never stays unwritten.
 
 #include <algorithm>
 #include <array>
@@ -45,19 +33,17 @@ namespace Vulkan::Nvn {
 
 namespace {
 
-/// One line the first time each stage replaces a game's own upscale (`what`).
 void LogUpscaleStage(std::string_view what, const char* stage) {
     static Common::BootCounter boot;
     static std::set<std::pair<std::string, std::string>> logged;
     if (boot.First()) {
-        logged.clear(); // the first line of a new boot
+        logged.clear();
     }
     if (logged.emplace(what, stage).second) {
         LOG_INFO(Render_Vulkan, "[nvn] {} replaced by {} stage", what, stage);
     }
 }
 
-/// One line the first time a game's upscaling network is replaced by a stage at an input size.
 void LogNetworkReplacement(const char* stage, const VideoCore::Upscaler::Rect& input,
                            const VideoCore::Upscaler::Rect& output, std::string_view basis,
                            bool decodes_srgb) {
@@ -113,27 +99,22 @@ void NoteUpscale(Context::Impl& impl, const auto& job, const char* stage) {
     impl.upscaled_output_height = job.output_rect.height;
 }
 
-/// The format an image is read or written as: the view's, when the game's view reinterprets it.
 [[nodiscard]] VkFormat ViewFormat(const Texture& texture, VkFormat requested) {
     return requested != VK_FORMAT_UNDEFINED ? requested : texture.host.format;
 }
 
-/// The push constants of full_screen_triangle.vert: the source rectangle within the source image,
-/// normalized to its extent.
 struct UpscaleDecodePushConstants {
     std::array<f32, 2> tex_scale;
     std::array<f32, 2> tex_offset;
 };
 static_assert(sizeof(UpscaleDecodePushConstants) == 16);
 
-/// The per-recording descriptor set of the decode pass, kept alive until its command buffer has
-/// completed.
 struct UpscaleDecodeDescriptors {
     vk::DescriptorPool pool;
     vk::DescriptorSets sets;
 };
 
-} // namespace
+}
 
 UpscaleDecodePipelines::UpscaleDecodePipelines(const Device& device) {
     vert = BuildShader(device, FULL_SCREEN_TRIANGLE_VERT_SPV);
@@ -301,7 +282,6 @@ VkPipeline UpscaleDecodePipelines::Get(const Device& device, VkRenderPass render
 bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
                                const VideoCore::Upscaler::Rect* input_rect_override) {
 #ifdef EGLANTINE_STREAMLINE
-    // DLSS needs the game's depth and motion vectors (a network replacement has neither).
     if (impl.game_dlss_failed || job.host_inputs || job.depth.texture == nullptr ||
         job.motion_vectors.texture == nullptr || !GameDlss::Available()) {
         return false;
@@ -362,8 +342,6 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
         return false;
     }
 
-    // DLSS writes its own RGBA16F image (the game's output may be of any format and only a
-    // rectangle of it is written); it is copied into the output rectangle below.
     constexpr VkFormat TargetFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
     constexpr VkImageUsageFlags TargetUsage =
         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
@@ -418,7 +396,6 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
     state.render = render;
     state.output = output;
     state.last_evaluation = evaluation;
-    // Networks the game finalized long ago (each Initialize is a new viewport).
     if (impl.game_dlss.size() > 8) {
         for (auto it = impl.game_dlss.begin(); it != impl.game_dlss.end();) {
             if (evaluation - it->second.last_evaluation > 600) {
@@ -455,7 +432,6 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
     }
     host->HostFlushBarrier();
     const vk::CommandBuffer cmd = host->HostCmd();
-    // The target's previous contents are never read: DLSS writes all of it.
     cmd.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                         0,
                         target_barrier(0, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
@@ -480,16 +456,13 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
     request.reset = reset;
     request.depth_inverted = job.depth_inverted;
     request.hdr_color = job.hdr_color;
-    // HDR colour without an exposure texture: DLSS measures the exposure itself.
     request.auto_exposure =
         job.auto_exposure || (job.hdr_color && request.exposure.image == VK_NULL_HANDLE);
     request.motion_vectors_jittered = job.motion_vectors_jittered;
     CommandStream::Drain();
     const bool evaluated = GameDlss::Evaluate(*cmd, request);
-    // DLSS bound its own pipelines and descriptors on the command buffer.
     bound_pipeline = VK_NULL_HANDLE;
     if (!evaluated) {
-        // One failure is the device's or the runtime's: the fallback stage writes from now on.
         impl.game_dlss_failed = true;
         return false;
     }
@@ -517,7 +490,6 @@ bool DrawContext::EvaluateDlss(const UpscaleJob& job, bool dlaa,
     host->HostNoteTouched(output_texture.storage);
     return true;
 #else
-    // No NVIDIA DLSS runtime in this build: the caller's FSR1 / bilinear stage writes the output.
     static_cast<void>(job);
     static_cast<void>(dlaa);
     static_cast<void>(input_rect_override);
@@ -645,8 +617,6 @@ bool DrawContext::UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_vi
         .clearValueCount = 0,
         .pClearValues = nullptr,
     };
-    // A render pass has no external dependency with the sync diet: order it after the commands
-    // that just wrote the source/output.
     host->HostBarrierBeforePass();
     vk::CommandBuffer cmd = host->HostCmd();
     cmd.BeginRenderPass(begin, VK_SUBPASS_CONTENTS_INLINE);
@@ -689,8 +659,6 @@ bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
                                                 job.input.layer, 1};
     const VkImageSubresourceLayers output_layers{VK_IMAGE_ASPECT_COLOR_BIT, job.output.level,
                                                  job.output.layer, 1};
-    // BlitImage reads the raw image format without a VkImageView; format reinterpretation
-    // (such as UNORM -> sRGB on movie frames) must go through FSR1's sampled view.
     if (!use_fsr && job.input.format != VK_FORMAT_UNDEFINED &&
         job.input.format != input.storage->host.format) {
         use_fsr = true;
@@ -804,14 +772,10 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
     auto backend = VideoCore::Upscaler::SelectBackend(setting, false);
     if ((job.game_dlss || job.prefer_dlss) &&
         (setting == Settings::Upscaler::Auto || setting == Settings::Upscaler::Game)) {
-        // The game's own DLSS is the game's upscaler: the real DLSS (DLAA at 1:1) stands in for
-        // it; DK's NDSR has no such counterpart (its network is not NGX's).
         backend = same_extent ? VideoCore::Upscaler::Backend::Dlaa
                               : VideoCore::Upscaler::Backend::Dlss;
     }
     if (job.host_inputs) {
-        // A network replacement fed its scaled twin: at ratio 1 DLSS is DLAA (a two-pixel twin
-        // overhang, OoT 854x480 at 3X, is cropped), whatever DLSS/Auto setting asked for it.
         backend = VideoCore::Upscaler::PromoteNearNativeToDlaa(
             backend, job.input_rect.width, job.input_rect.height, job.output_rect.width,
             job.output_rect.height);
@@ -819,9 +783,6 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
     const bool dlss_requested = backend == VideoCore::Upscaler::Backend::Dlss ||
                                 backend == VideoCore::Upscaler::Backend::Dlaa;
     bool dlaa_input_too_large = false;
-    // The stage that actually writes the output: DLSS when it can evaluate; otherwise FSR1 for
-    // FSR and for a DLSS request that cannot run (unsupported device, missing runtime, a failed
-    // evaluation); bilinear only when the user asked for it. The output is always written.
     if (dlss_requested) {
         const bool dlaa = backend == VideoCore::Upscaler::Backend::Dlaa;
         if (dlaa) {
@@ -835,8 +796,6 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
                     return true;
                 }
             } else if (choice == DlaaRequestStage::DlaaCrop) {
-                // Keep the top/left origin: cropping only the right/bottom excess preserves the
-                // scene's pixel centres instead of shifting the image by half a texel.
                 VideoCore::Upscaler::Rect cropped = job.input_rect;
                 cropped.width = job.output_rect.width;
                 cropped.height = job.output_rect.height;
@@ -850,9 +809,6 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
                     return true;
                 }
             } else {
-                // Deliberately retain the old path for a substantially larger input. Downsampling
-                // before DLAA needs its own history/motion-vector design; FSR1 is not hidden as
-                // DLAA and the transition log names the actual sizes.
                 dlaa_input_too_large = true;
             }
         } else if (EvaluateDlss(job, false)) {
@@ -875,8 +831,6 @@ bool DrawContext::RunUpscale(const UpscaleJob& job, const char*& stage) {
     if (!use_fsr) {
         return false;
     }
-    // FSR records nothing when it fails (no view of the input): a plain bilinear blit still
-    // writes the output.
     stage = "bilinear (FSR unavailable)";
     return UpscaleWithoutDlss(job, false);
 }
@@ -916,8 +870,6 @@ VideoCore::Upscaler::Backend DrawContext::SelectedUpscaleBackend(
     Settings::Upscaler requested) const {
     const bool setting_allows_tensor =
         requested == Settings::Upscaler::Auto || requested == Settings::Upscaler::Game;
-    // The game's own network needs cooperative matrices, which Eglantine's lowering does not
-    // use: the network is always replaced.
     static_cast<void>(setting_allows_tensor);
     constexpr bool tensor_supported = false;
     return VideoCore::Upscaler::SelectBackend(requested, tensor_supported);
@@ -994,7 +946,6 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
     const u32 input_id = VideoCommon::Nvn::TextureIdOf(static_cast<u32>(bound.combined[0]));
     const std::shared_ptr<Texture> network_input = TextureOfId(input_id);
     const std::shared_ptr<Texture> output = TextureOfId(output_id);
-    // Images are created lazily; HostEnsureContents below creates them after this check.
     if (!network_input || !output || !network_input->storage || !output->storage) {
         static Common::BootCounter resource_logged;
         if (resource_logged.First()) {
@@ -1006,8 +957,6 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
         }
         return false;
     }
-    // The scene colour the network consumes: its input, or what an earlier compute dispatch
-    // packed it from.
     const auto is_colour = [&](u64 serial) {
         const auto it = impl.textures.find(serial);
         if (it == impl.textures.end() || !it->second || !it->second->storage) {
@@ -1042,7 +991,6 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
         }
         return false;
     }
-    // The scene's depth: the depth of the last pass that drew into that colour, at its size.
     std::shared_ptr<Texture> depth;
     if (const auto it = impl.pass_depth_of_color.find(colour->serial);
         it != impl.pass_depth_of_color.end()) {
@@ -1057,7 +1005,6 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
             depth = texture->second;
         }
     }
-    // As EvaluateDlss: the output's other texels survive unless the rectangle covers the level.
     const bool covers_output = output_rect.x == 0 && output_rect.y == 0 &&
                                output->storage->levels == 1 && output->storage->layers == 1 &&
                                output_rect.width == output->desc.width &&
@@ -1082,14 +1029,9 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
     job.output_rect = output_rect;
     job.host_inputs = true;
     job.decode_srgb = decodes_srgb;
-    // The Resolution setting: the scene was drawn at the scaled size, and the upscaler is fed the
-    // twin (and the depth twin) with the rectangle in its pixels; anything the twins cannot serve
-    // leaves the guest-sized images, and the log line says why. A twin the output's size or
-    // smaller (DLSS), or larger by at most DlaaCropSlack (DLAA crops it: OoT's 854x480 at 3X is
-    // 2562x1440 for a 2560x1440 output), is evaluated as it is.
     const Rescale::Factor factor = impl.RescaleFactor();
     std::array<std::shared_ptr<Texture>, 2> twins;
-    std::string basis = "native"; // 1X: nothing else to say
+    std::string basis = "native";
     if (factor.Active()) {
         const Rescale::Rect scaled = Rescale::ScaleRect(
             factor, {static_cast<s32>(input_rect.x), static_cast<s32>(input_rect.y),
@@ -1109,7 +1051,6 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
             job.input.texture = twins[0].get();
             job.input_rect = {static_cast<u32>(scaled.x), static_cast<u32>(scaled.y), scaled.width,
                               scaled.height};
-            // Depth must match the colour's size: its twin, or none (the far plane).
             const char* depth_refusal = nullptr;
             if (depth && UpscaleTwinOf(*depth, 0, twins[1], &depth_refusal) && twins[1] != nullptr) {
                 job.depth.texture = twins[1].get();
@@ -1164,9 +1105,6 @@ bool DrawContext::UpscaleMovieNetwork(Texture& input, Texture& output) {
     job.output.x = 0;
     job.output.y = 0;
     job.host_inputs = true;
-    // The decoded movie frames carry sRGB bytes in an A8B8G8R8_UNORM texture while the upscale
-    // target's storage is A8B8G8R8_SRGB. Reinterpreting the input view as sRGB lets FSR1 decode
-    // to linear before filtering and lets BlitImage re-encode to sRGB accurately.
     if (input.storage->host.format == VK_FORMAT_A8B8G8R8_UNORM_PACK32 &&
         output.storage->host.format == VK_FORMAT_A8B8G8R8_SRGB_PACK32) {
         job.input.format = VK_FORMAT_A8B8G8R8_SRGB_PACK32;
@@ -1183,9 +1121,8 @@ bool DrawContext::UpscaleMovieNetwork(Texture& input, Texture& output) {
 }
 
 void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
-    // The textures stay alive for the whole op, whatever the replay retires meanwhile.
     std::array<std::shared_ptr<Texture>, 6> held;
-    std::array<std::shared_ptr<Texture>, 4> twins; ///< the scaled twins evaluated instead
+    std::array<std::shared_ptr<Texture>, 4> twins;
     const auto resolve = [&](size_t slot, const VC::RenderTargetRef& ref, UpscaleImage& image) {
         image = {};
         if (ref.texture.serial == 0) {
@@ -1217,7 +1154,6 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
     resolve(4, p.bias, job.bias);
     resolve(5, p.exposure, job.exposure);
 
-    // An image is read or written in one single-sample 2D level and layer of its texture.
     const auto usable = [](const UpscaleImage& image) {
         const Storage& storage = *image.texture->storage;
         return image.level < storage.levels && image.layer < storage.layers &&
@@ -1237,9 +1173,6 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
                                      job.output.layer));
         return;
     }
-    // The SDK forwards the rectangles unchecked (OoT sdk+0x65a4e0) and a GPU drops writes outside
-    // an image, so the part of the output inside its level is written, from the matching part of
-    // the input.
     const VideoCore::Upscaler::GameRect game_input{p.input_base.x, p.input_base.y, p.input_width,
                                                    p.input_height};
     const VideoCore::Upscaler::GameRect game_output{p.output_base.x, p.output_base.y,
@@ -1276,12 +1209,6 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
     job.input.y = job.input_rect.y;
     job.output.x = job.output_rect.x;
     job.output.y = job.output_rect.y;
-    // Resolution scaling: the game's colour, depth and (low-resolution) motion vectors were drawn
-    // at the scaled size, and DLSS takes any input size up to the output's: it is evaluated on the
-    // twins, with the rectangles, the jitter and the motion scale in their pixels, so the output
-    // is rebuilt from more samples. Anything else (an input that is not a current twin, an input
-    // larger than the output, a depth or motion vector image drawn at the guest size) leaves every
-    // image at the guest size: EnsureContents makes the guest-sized images current.
     const bool motion_low_res = (p.flags & VC::DLSS_FLAG_MV_LOW_RES) != 0;
     const Rescale::Factor factor = impl.RescaleFactor();
     const VideoCore::Upscaler::Rect guest_input_rect = job.input_rect;
@@ -1331,11 +1258,6 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
         host->HostFailed("EvaluateDlss", "the input and the output are the same image");
         return;
     }
-    // NGX flags as the SDK forwards them (Initialize, OoT sdk+0x659e40).
-    // The inputs that only help DLSS: one that cannot be used is left out, and the evaluation
-    // then falls back to a plain upscale (DLSS needs the depth and the motion vectors). Their
-    // rectangles follow the input rectangle (the motion vectors the output one when they are at
-    // full resolution), moved as clipping moved it.
     const auto optional = [&](UpscaleImage& image, s64 x, s64 y, u32 width, u32 height,
                               const char* name) {
         if (image.texture == nullptr) {
@@ -1361,11 +1283,9 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
     const s64 input_dy = s64{job.input_rect.y} - p.input_base.y;
     const s64 output_dx = s64{job.output_rect.x} - p.output_base.x;
     const s64 output_dy = s64{job.output_rect.y} - p.output_base.y;
-    // NGX's motion vectors are at the output resolution unless they are low-res ones.
     const VideoCore::Upscaler::Rect& motion_rect = motion_low_res ? job.input_rect : job.output_rect;
     job.motion_width = motion_rect.width;
     job.motion_height = motion_rect.height;
-    // (A scaled evaluation reads the low-resolution images at their scaled positions.)
     const bool motion_scaled = dlss_scaled && motion_low_res;
     optional(job.motion_vectors,
              motion_scaled ? scaled_at(p.motion_vector_base.x + input_dx)
@@ -1378,7 +1298,6 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
     optional(job.bias, scaled_at(p.bias_base.x + input_dx), scaled_at(p.bias_base.y + input_dy),
              job.input_rect.width, job.input_rect.height, "bias mask");
     optional(job.exposure, 0, 0, 1, 1, "exposure");
-    // The output's other texels survive unless the rectangle covers the whole level.
     const Storage& output_storage = *job.output.texture->storage;
     const bool covers_output =
         job.output_rect.x == 0 && job.output_rect.y == 0 && output_storage.levels == 1 &&
@@ -1390,20 +1309,15 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
         return;
     }
 
-    // The jitter is in pixels of the input and the game's vectors in pixels of its own render size:
-    // in a scaled evaluation both are in scaled pixels.
     const f32 input_pixels = dlss_scaled ? factor.UpFactor() : 1.0f;
     const f32 motion_pixels = motion_scaled ? factor.UpFactor() : 1.0f;
     job.jitter[0] = p.jitter[0] * input_pixels;
     job.jitter[1] = p.jitter[1] * input_pixels;
-    // The game's scale takes its vectors to pixels of the motion vector rectangle (NGX's MV
-    // scale); Streamline's takes them to normalized units of that rectangle.
     job.motion_scale[0] = p.motion_scale[0] * motion_pixels / static_cast<f32>(job.motion_width);
     job.motion_scale[1] = p.motion_scale[1] * motion_pixels / static_cast<f32>(job.motion_height);
     job.pre_exposure = p.pre_exposure;
     job.reset = p.history_reset != 0;
     job.depth_inverted = (p.flags & VC::DLSS_FLAG_DEPTH_INVERTED) != 0;
-    // NVN's bit 0 is NGX IsHDR inverted: clear means HDR colour.
     job.hdr_color = (p.flags & VC::DLSS_FLAG_LDR) == 0;
     job.auto_exposure = (p.flags & VC::DLSS_FLAG_AUTO_EXPOSURE) != 0;
     job.motion_vectors_jittered = (p.flags & VC::DLSS_FLAG_MV_JITTERED) != 0;
@@ -1422,4 +1336,4 @@ void DrawContext::EvaluateDlssOp(const VC::EvaluateDlssPayload& p) {
     LogUpscaleStage("game DLSS evaluation", stage);
 }
 
-} // namespace Vulkan::Nvn
+}

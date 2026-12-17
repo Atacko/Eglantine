@@ -67,8 +67,6 @@ struct ResolutionScalingInfo {
 };
 
 #ifndef CANNOT_EXPLICITLY_INSTANTIATE
-// Instantiate the classes elsewhere (settings.cpp) to reduce compiler/linker work
-// TODO(crueter): Move new enums here
 #define SETTING(TYPE, RANGED) extern template class Setting<TYPE, RANGED>
 #define SWITCHABLE(TYPE, RANGED) extern template class SwitchableSetting<TYPE, RANGED>
 
@@ -107,21 +105,12 @@ SWITCHABLE(u32, false);
 SWITCHABLE(u8, false);
 SWITCHABLE(u8, true);
 
-// Used in UISettings
-// TODO see if we can move this to uisettings.h
 SWITCHABLE(ConfirmStop, true);
 
 #undef SETTING
 #undef SWITCHABLE
 #endif
 
-/**
- * The InputSetting class allows for getting a reference to either the global or custom members.
- * This is required as we cannot easily modify the values of user-defined types within containers
- * using the SetValue() member function found in the Setting class. The primary purpose of this
- * class is to store an array of 10 PlayerInput structs for both the global and custom setting and
- * allows for easily accessing and modifying both settings.
- */
 template <typename Type>
 class InputSetting final {
 public:
@@ -142,9 +131,9 @@ public:
     }
 
 private:
-    bool use_global{true}; ///< The setting's global state
-    Type global{};         ///< The setting
-    Type custom{};         ///< The custom setting value
+    bool use_global{true};
+    Type global{};
+    Type custom{};
 };
 
 struct TouchFromButtonMap {
@@ -155,7 +144,6 @@ struct TouchFromButtonMap {
 struct Values {
     Linkage linkage{};
 
-    // Applet
     SwitchableSetting<AppletMode> cabinet_applet_mode{linkage, AppletMode::LLE, "cabinet_applet_mode",
                                             Category::LibraryApplet};
     SwitchableSetting<AppletMode> controller_applet_mode{linkage, AppletMode::HLE, "controller_applet_mode",
@@ -188,7 +176,6 @@ struct Values {
                                             Category::LibraryApplet};
     SwitchableSetting<bool> enable_overlay{linkage, false, "enable_overlay", Category::LibraryApplet};
 
-    // Audio
     SwitchableSetting<AudioEngine> sink_id{linkage,
 #ifdef __ANDROID__
                                            AudioEngine::Sdl3,
@@ -218,7 +205,6 @@ struct Values {
     Setting<bool, false> dump_audio_commands{
                                              linkage, false, "dump_audio_commands", Category::Audio, Specialization::Default, false};
 
-    // Core
     SwitchableSetting<bool> use_multi_core{linkage, true, "use_multi_core", Category::Core};
     SwitchableSetting<MemoryLayout, true> memory_layout_mode{linkage,
                                                              MemoryLayout::Memory_4Gb,
@@ -260,13 +246,11 @@ struct Values {
                                              true,
                                              true};
 
-    // The currently used speed mode.
     Setting<SpeedMode> current_speed_mode{linkage, SpeedMode::Standard, "current_speed_mode", Category::Core, Specialization::Default, false, true};
 
     SwitchableSetting<bool> sync_core_speed{linkage, false, "sync_core_speed", Category::Core,
                                             Specialization::Default};
 
-    // Cpu
     SwitchableSetting<CpuBackend, true> cpu_backend{linkage,
 #ifdef HAS_NCE
                                                     CpuBackend::Nce,
@@ -357,7 +341,6 @@ struct Values {
     SwitchableSetting<bool> cpuopt_unsafe_ignore_global_monitor{
                                                                 linkage, true, "cpuopt_unsafe_ignore_global_monitor", Category::CpuUnsafe};
 
-    // Renderer
     SwitchableSetting<RendererBackend, true> renderer_backend{linkage,
 #if defined(__sun__) || defined(__managarm__)
         RendererBackend::OpenGL_GLSL,
@@ -366,9 +349,6 @@ struct Values {
 #endif
         "backend", Category::Renderer};
     SwitchableSetting<u32> vulkan_device{linkage, 0, "vulkan_device", Category::Renderer, Specialization::RuntimeList};
-    // Which GPU path runs a Switch 2 game's NVN graphics: the emulated Maxwell GPU (the default)
-    // or VTX-HLE, the NVN high-level emulation. Read when the game boots (the NVN hooks and the
-    // Vulkan device features depend on it), so it is not runtime modifiable. See ResolveNvnHle().
     SwitchableSetting<GraphicsPath> graphics_path{linkage,
                                                   GraphicsPath::Emulated,
                                                   "graphics_path",
@@ -376,9 +356,6 @@ struct Values {
                                                   Specialization::Default,
                                                   true,
                                                   false};
-    // VTX-HLE: occlusion queries run inside render passes, so a result the game
-    // asks for no longer ends the pass (needs Vulkan's host query reset). Read when the NVN
-    // context starts. On: OoT's ~2000 reports a frame ended as many passes (VTX-HLE 7.7 -> 9.9 fps).
     SwitchableSetting<bool> nvn_in_pass_queries{linkage,
                                                 true,
                                                 "nvn_in_pass_queries",
@@ -386,11 +363,6 @@ struct Values {
                                                 Specialization::Default,
                                                 true,
                                                 false};
-    // VTX-HLE: graphics pipelines are built from VK_EXT_graphics_pipeline_library parts that are
-    // compiled once and fast-linked while the whole pipeline is compiled in the background. With
-    // use_asynchronous_shaders the parts and links of draws that may be skipped run on the async
-    // workers (the draw waits), else on the replay thread. Read when the Vulkan device and the
-    // NVN pipeline cache are created.
     SwitchableSetting<bool> nvn_pipeline_library{linkage,
                                                  true,
                                                  "nvn_pipeline_library",
@@ -398,10 +370,6 @@ struct Values {
                                                  Specialization::Default,
                                                  true,
                                                  false};
-    // VTX-HLE: a render pass carries no external subpass dependencies (each was a full
-    // ALL_COMMANDS sync before and after the pass); the replay's explicit barrier between a pass
-    // and the next op stays the one sync at the boundary. Read when the NVN pipeline cache is
-    // created (its render passes are made with it). See nvn/DESIGN.md "Pass boundary syncs".
     SwitchableSetting<bool> nvn_sync_diet{linkage,
                                           true,
                                           "nvn_sync_diet",
@@ -410,13 +378,10 @@ struct Values {
                                           true,
                                           false};
 
-    // VTX-HLE diagnostic/workaround: start without disk caches and recompile shaders every minute.
-    // Read at game start; synchronous compilation keeps the refresh from losing one-time draws.
     SwitchableSetting<bool> nvn_shader_refresh{
         linkage, false, "nvn_shader_refresh", Category::Renderer, Specialization::Default,
         true,    false};
 
-    // Graphics Settings
     ResolutionScalingInfo resolution_info{};
     SwitchableSetting<ResolutionSetup> resolution_setup{linkage, ResolutionSetup::Res1X,
                                                         "resolution_setup", Category::Renderer};
@@ -453,7 +418,6 @@ struct Values {
                                                            Specialization::Percentage,
                                                        true,
                                                        true};
-    // NVIDIA DLSS (through NVIDIA Streamline) in place of a game's DLSS.
     SwitchableSetting<bool> nvidia_dlss{linkage, false, "nvidia_dlss", Category::Renderer};
     SwitchableSetting<DlssQuality> nvidia_dlss_quality{linkage,
                                                        DlssQuality::Quality,
@@ -573,8 +537,6 @@ struct Values {
 
     SwitchableSetting<bool> use_asynchronous_gpu_emulation{linkage, true, "use_asynchronous_gpu_emulation",
                                                            Category::Renderer};
-    // *nix platforms may have issues with the borderless windowed fullscreen mode.
-    // Default to exclusive fullscreen on these platforms for now.
     SwitchableSetting<FullscreenMode, true> fullscreen_mode{linkage,
 #ifdef _WIN32
                                                             FullscreenMode::Borderless,
@@ -632,8 +594,6 @@ struct Values {
                                                            VramUsageMode::Conservative,
                                                            "vram_usage_mode",
                                                            Category::RendererAdvanced};
-    // Video memory kept free of the driver's budget, in MiB. -1: automatic (an eighth of the
-    // budget, at most 1 GiB). Used for the reported VRAM and the texture cache's margin.
     SwitchableSetting<int, true> vram_reserve_mib{linkage,
                                                   -1,
                                                   -1,
@@ -673,16 +633,11 @@ struct Values {
                                                                true,
                                                                true};
 
-    // BC3 by default: GPUs without ASTC otherwise keep ASTC textures as RGBA8, four times the
-    // VRAM (Mario Kart World: 7.3-7.8 GB of an 8 GB card, the rest paged into system RAM).
     SwitchableSetting<AstcRecompression, true> astc_recompression{linkage,
                                                                   AstcRecompression::Bc3,
                                                                   "astc_recompression",
                                                                   Category::RendererAdvanced};
 
-    // VTX-HLE only: with the BC3 stand-in kind, hold each ASTC texture in the BC format its
-    // channels need (BC4 luminance, BC5 luminance+alpha, BC1 opaque colour, BC3 the rest) instead
-    // of BC3 everywhere. EDEN_NX2_NVN_SMART_BC overrides it; the parts have their own env switches.
     SwitchableSetting<bool> nvn_smart_bc{linkage, true, "nvn_smart_bc",
                                          Category::RendererAdvanced};
 
@@ -705,29 +660,16 @@ struct Values {
         linkage, true, "use_vulkan_driver_pipeline_cache", Category::RendererAdvanced,
         Specialization::Default};
 
-    // How task/mesh draws run on a device with VK_EXT_mesh_shader: Native uses its task and mesh
-    // stages, ComputeFallback the compute path a device without it uses, Auto the fallback on AMD
-    // drivers and the native stages elsewhere (Vulkan::Device::RemoveUnsuitableExtensions).
-    // Replaces the use_mesh_shaders bool; Config::MigrateMeshShaderSetting maps its old value.
     SwitchableSetting<MeshShaderMode> mesh_shader_mode{linkage, MeshShaderMode::Auto,
                                                        "mesh_shader_mode",
                                                        Category::RendererAdvanced};
 
-    // VK_EXT_graphics_pipeline_library: graphics pipelines that share shaders link library
-    // parts compiled once (vk_pipeline_library). Off while it is measured; EDEN_NX2_GPL=0/1
-    // overrides it. Applied when the Vulkan device is created (game start).
     SwitchableSetting<bool> graphics_pipeline_library{linkage, false, "graphics_pipeline_library",
                                                       Category::RendererAdvanced};
 
-    // Lowers native vertex programs from Ampere SASS to Maxwell before translating them, rather
-    // than using the direct Ampere frontend. The same lowering is picked automatically for a
-    // program whose direct translation is rejected or whose pipeline fails to build.
     SwitchableSetting<bool> force_maxwell_vertex{linkage, false, "force_maxwell_vertex",
                                                  Category::RendererAdvanced};
 
-    // Linux: the NVIDIA or Mesa driver's shader cache in a folder of our own
-    // (ConfigureDriverShaderCache),
-    // with its size limit in GiB. Applied at startup, before anything loads a driver.
     Setting<bool> private_driver_shader_cache{linkage, true, "private_driver_shader_cache",
                                               Category::RendererAdvanced, Specialization::Paired};
     Setting<u32, true> driver_shader_cache_size{linkage,
@@ -741,10 +683,6 @@ struct Values {
                                                 false,
                                                 &private_driver_shader_cache};
 
-    // Guest memory of uploaded textures and buffers, which the host GPU holds a copy of
-    // (HostMemory::HintCold): Always pages it out at each pass, which lowers RAM use but stalls the
-    // GPU threads (Mario Kart World: 60-700 ms every 600 frames); WhenRamIsLow only marks it to be
-    // reclaimed first, and pages it out while the system is short of memory.
     Setting<ColdHintMode> cold_hint_mode{linkage,
                                          ColdHintMode::WhenRamIsLow,
                                          "cold_hint_mode",
@@ -759,7 +697,6 @@ struct Values {
     SwitchableSetting<bool> use_video_framerate{linkage, false, "use_video_framerate",
                                                 Category::RendererAdvanced};
 
-    // Mario Kart World: select a fixed or dynamic in-game frame-rate mode (loader/nso.cpp).
     SwitchableSetting<bool> mkw_30fps{linkage, false, "mkw_30fps", Category::RendererAdvanced};
     SwitchableSetting<bool> mkw_dynamic_fps{linkage, false, "mkw_dynamic_fps",
                                             Category::RendererAdvanced};
@@ -799,7 +736,6 @@ struct Values {
                                                  true};
 #endif
 
-    // Renderer Hacks //
     SwitchableSetting<GpuClock> gpu_clock{linkage,
                                           GpuClock::Boost,
                                           "fast_gpu_time",
@@ -890,7 +826,6 @@ struct Values {
     Setting<bool> enable_renderdoc_hotkey{linkage, false, "renderdoc_hotkey",
                                           Category::RendererDebug};
 #if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
-    // Debug override for automatic BCn patching detection
     Setting<bool> patch_old_qcom_drivers{linkage, false, "patch_old_qcom_drivers",
                                          Category::RendererDebug};
 #endif
@@ -900,7 +835,6 @@ struct Values {
                                                          true,
                                                          true};
 
-    // System
     SwitchableSetting<Language, true> language_index{linkage,
                                                      Language::EnglishAmerican,
                                                      "language_index",
@@ -909,7 +843,6 @@ struct Values {
     SwitchableSetting<TimeZone, true> time_zone_index{linkage, TimeZone::Auto, "time_zone_index", Category::System};
     Setting<u32> serial_battery{linkage, 0, "serial_battery", Category::Debugging};
     Setting<u32> serial_unit{linkage, 0, "serial_unit", Category::Debugging};
-    // Measured in seconds since epoch
     SwitchableSetting<bool> custom_rtc_enabled{linkage, false, "custom_rtc_enabled", Category::System, Specialization::Paired, true, true};
     SwitchableSetting<s64> custom_rtc{
                                       linkage, 0,    "custom_rtc",       Category::System, Specialization::Time,
@@ -941,11 +874,9 @@ struct Values {
                                                    true,
                                                    true};
 
-    // Controls
     InputSetting<std::array<PlayerInput, 10>> players;
     Setting<bool> disable_wgi_xinput{
         linkage, false, "disable_wgi_xinput", Category::Controls, Specialization::Default,
-// Only read/write disable_wgi_xinput on Windows platforms
 #ifdef _WIN32
         true
 #else
@@ -954,7 +885,6 @@ struct Values {
     };
     Setting<bool> enable_raw_input{
         linkage, false, "enable_raw_input", Category::Controls, Specialization::Default,
-// Only read/write enable_raw_input on Windows platforms
 #ifdef _WIN32
         true
 #else
@@ -970,28 +900,12 @@ struct Values {
     SwitchableSetting<bool> enable_accurate_vibrations{linkage, false, "enable_accurate_vibrations",
                                                        Category::Controls};
 
-    // RenHDrum HD Rumble (Switch Pro Controller / Joy-Con) and DualSense haptics. Defaults are
-    // Ryuhdr 0.2.6's recommended mode. Read by the SDL driver on every vibration, so a change in
-    // the HD Rumble dialog applies to connected controllers right away.
     Setting<bool> hd_rumble_enabled{linkage, true, "hd_rumble_enabled", Category::Controls};
-    // How many times the HD Rumble dialog's no-controller warning was acknowledged: its
-    // button counts down 10 s the first time, 5 s the second, and stops counting after that.
-    // Only this count persists; the warning itself shows once per launch when the dialog is
-    // opened with no compatible controller connected.
     Setting<int> hd_rumble_warn_count{linkage, 0, "hd_rumble_warn_count", Category::Controls};
-    // Switch 2 rumble Mode last sent by the guest (commands 213 / 214): 2 = Mode 2, anything else
-    // is played as Switch 1. Written by the HID service, read by the RenHDrum pad driver. Not a
-    // user setting and not saved.
     std::atomic<int> nx2_active_mode{0};
-    // Set by the input layer when the RenHDrum library is actually loaded; never saved. HD Rumble
-    // can be enabled in the config with no library next to the emulator, in which case the standard
-    // rumble runs and the 15 ms packet filter has to stay in place.
     Setting<bool> renhdrum_available{linkage, false, "renhdrum_available", Category::Controls,
                                      Specialization::Default, false};
-    // Amplitude gain in percent for everything RenHDrum plays. Switchable: some Switch 2 games
-    // (Ocarina of Time) send amplitudes below 0.1 that the Joy-Con 2 still plays strongly.
     SwitchableSetting<int> hd_rumble_gain{linkage, 100, "hd_rumble_gain", Category::Controls};
-    // 0-100: lifts weak vibrations more than strong ones (power curve after the gain).
     SwitchableSetting<int> hd_rumble_low_boost{linkage, 0, "hd_rumble_low_boost",
                                                Category::Controls};
     Setting<int> hd_rumble_usb_interval_ms{linkage, 15, "hd_rumble_usb_interval_ms", Category::Controls};
@@ -1007,19 +921,13 @@ struct Values {
     Setting<bool> hd_rumble_bt_fast{linkage, true, "hd_rumble_bt_fast", Category::Controls};
     Setting<bool> hd_rumble_bt_crisp_notes{linkage, true, "hd_rumble_bt_crisp_notes",
                                            Category::Controls};
-    // RenHDrum 0.5.0 options-table rows that had no Eglantine setting yet.
-    // Bluetooth basic mode: 0 = Detailed (5 ms envelope), 1 = Compatible (plain, every adapter).
     Setting<int> hd_rumble_bt_mode{linkage, 0, "hd_rumble_bt_mode", Category::Controls};
-    // Transport switches. usb_no_queue and auto_slow only bite with the patched SDL transport;
-    // with stock SDL the driver clears them, as it already does for the transport modes.
     Setting<bool> hd_rumble_usb_no_queue{linkage, true, "hd_rumble_usb_no_queue",
                                          Category::Controls};
     Setting<bool> hd_rumble_frequency_both_bands{linkage, true, "hd_rumble_frequency_both_bands",
                                                  Category::Controls};
     Setting<bool> hd_rumble_usb_auto_slow{linkage, true, "hd_rumble_usb_auto_slow",
                                           Category::Controls};
-    // RenHDrum 0.5.0 HD Haptics: the controller speaker and the L2/R2 trigger kick react to the
-    // rumble. Host-side only: the speaker and trigger blocks are sent by the pad driver.
     Setting<bool> dualsense_hd_haptics{linkage, true, "dualsense_hd_haptics", Category::Controls};
     Setting<int> dualsense_speaker_volume{linkage, 60, "dualsense_speaker_volume",
                                           Category::Controls};
@@ -1030,12 +938,9 @@ struct Values {
                                         Category::Controls};
     Setting<bool> xbox_rumble_enabled{linkage, true, "xbox_rumble_enabled", Category::Controls};
     Setting<int> xbox_motor_strength{linkage, 100, "xbox_motor_strength", Category::Controls};
-    // 0: RenHDrum's four-motor mix, 1: direct (low band to the big motor, high band to the small)
     Setting<int> xbox_rumble_mode{linkage, 0, "xbox_rumble_mode", Category::Controls};
-    // Direct mode: share of the high band added to the big motor, and the kick on a sudden rise
     Setting<int> xbox_detail_mix{linkage, 50, "xbox_detail_mix", Category::Controls};
     Setting<int> xbox_hit_accents{linkage, 50, "xbox_hit_accents", Category::Controls};
-    // Direct mode: share of the high band sent to the trigger motors (left side LT, right RT)
     Setting<int> xbox_trigger_mix{linkage, 20, "xbox_trigger_mix", Category::Controls};
 
     SwitchableSetting<bool> motion_enabled{linkage, true, "motion_enabled", Category::Controls};
@@ -1091,7 +996,6 @@ struct Values {
 
     Setting<bool> random_amiibo_id{linkage, false, "random_amiibo_id", Category::Controls};
 
-    // Data Storage
     Setting<bool> use_virtual_sd{linkage, true, "use_virtual_sd", Category::DataStorage};
     Setting<bool> gamecard_inserted{linkage, false, "gamecard_inserted", Category::DataStorage};
     Setting<bool> gamecard_current_game{linkage, false, "gamecard_current_game",
@@ -1102,17 +1006,13 @@ struct Values {
                                              Category::DataStorage};
     std::vector<std::string> external_content_dirs;
 
-    // Debugging
     bool record_frame_times;
     Setting<bool> use_gdbstub{linkage, false, "use_gdbstub", Category::Debugging};
     Setting<u16> gdbstub_port{linkage, 6543, "gdbstub_port", Category::Debugging};
-    // Built-in MCP server (see tools/mcp/README.md). Loopback only, off by default.
     Setting<bool> enable_mcp_server{linkage, false, "enable_mcp_server", Category::Debugging};
     Setting<u16> mcp_port{linkage, 6544, "mcp_port", Category::Debugging};
     Setting<bool> mcp_allow_writes{linkage, false, "mcp_allow_writes", Category::Debugging};
     Setting<std::string> mcp_token{linkage, std::string{}, "mcp_token", Category::Debugging};
-    // NX2 debug server (docs/nx2/debug-mcp.mdx) on 127.0.0.1:<port> at each game start, unless
-    // EDEN_NX2_DEBUG_SERVER is set. The mcp_ prefix keeps both hidden from MCP agents.
     Setting<bool> mcp_debug_server{linkage, false, "mcp_debug_server", Category::Debugging};
     Setting<u16> mcp_debug_server_port{linkage, 6545, "mcp_debug_server_port",
                                        Category::Debugging};
@@ -1121,8 +1021,8 @@ struct Values {
                                                 "program_args",
                                                 Category::Debugging,
                                                 Specialization::Default,
-                                                true,    // save_ - persist in config file
-                                                false};  // runtime_modifiable_ - startup-only
+                                                true,
+                                                false};
     Setting<bool> dump_exefs{linkage, false, "dump_exefs", Category::Debugging};
     Setting<bool> dump_nso{linkage, false, "dump_nso", Category::Debugging};
     Setting<bool> dump_guest_shaders{
@@ -1151,7 +1051,6 @@ struct Values {
     Setting<bool> perform_vulkan_check{linkage, true, "perform_vulkan_check", Category::Debugging};
     Setting<bool> disable_web_applet{linkage, true, "disable_web_applet", Category::Debugging};
 
-    // GPU Logging
     Setting<GpuLogLevel> gpu_log_level{linkage, GpuLogLevel::Off, "gpu_log_level",
                                        Category::Debugging};
     Setting<bool> gpu_log_vulkan_calls{linkage, true, "gpu_log_vulkan_calls", Category::Debugging};
@@ -1172,18 +1071,15 @@ struct Values {
                                            true,
                                            true};
 
-    // Miscellaneous
     Setting<std::string> log_filter{linkage, "*:Info", "log_filter", Category::Miscellaneous};
     Setting<bool> log_flush_line{linkage, false, "flush_line", Category::Miscellaneous, Specialization::Default, true, true};
     Setting<bool> censor_username{linkage, true, "censor_username", Category::Miscellaneous};
     Setting<bool> first_launch{linkage, true, "first_launch", Category::Miscellaneous};
 
-    // Network
     Setting<std::string> network_interface{linkage, std::string(), "network_interface",
                                            Category::Network};
     SwitchableSetting<bool> airplane_mode{linkage, true, "airplane_mode", Category::Network};
 
-    // WebService
     Setting<std::string> web_api_url{linkage, "api.ynet-fun.xyz", "web_api_url",
                                      Category::WebService};
     Setting<std::string> eden_username{linkage, "Eglantine", "eden_username",
@@ -1191,10 +1087,8 @@ struct Values {
     Setting<std::string> eden_token{linkage, "",
                                     "eden_token", Category::WebService};
 
-    // Add-Ons
     std::map<u64, std::vector<std::string>> disabled_addons;
 
-    // Per-game overrides
     bool use_squashed_iterated_blend;
 
 };
@@ -1229,7 +1123,6 @@ bool IsNceEnabled();
 void SetCurrentProgramID(u64 program_id);
 u64 GetCurrentProgramID();
 
-// Whether the program being loaded is a Switch 2 one (set by the core before the GPU starts).
 void SetCurrentProgramIsSwitch2(bool is_switch2);
 bool CurrentProgramIsSwitch2();
 
@@ -1250,12 +1143,8 @@ struct NvnHleChoice {
 [[nodiscard]] const char* NvnHleReasonText(NvnHleReason reason);
 [[nodiscard]] bool EmulatedBindlessTable();
 
-// The ASTC recompression in effect: astc_recompression, unless the renderer picked another one
-// for the running program (the configuration is left as is). The core clears it on load.
 AstcRecompression GetAstcRecompression();
 
-// The video memory to keep free of a driver budget: vram_reserve_mib, or with -1 an eighth of
-// the budget, at most 1 GiB. Never more than the budget.
 u64 GetVramReserve(u64 budget);
 void SetAstcRecompressionOverride(std::optional<AstcRecompression> recompression);
 
@@ -1265,9 +1154,7 @@ bool IsDockedMode();
 
 float Volume();
 
-// speed limit ops
 u16 SpeedLimit();
-// The frame rate frame_pacing_mode caps the game at (0: none). VTX-HLE paces its presents with it.
 u32 FrameRateCap();
 void SetSpeedMode(const SpeedMode &mode);
 void ToggleStandardMode();
@@ -1283,10 +1170,9 @@ void TranslateNx2ResolutionInfo(Nx2RenderTarget target, bool docked, ResolutionS
 std::optional<Nx2RenderTarget> MatchingNx2RenderTarget(ResolutionSetup setup, bool docked);
 void UpdateRescalingInfo();
 
-// Restore the global state of all applicable settings in the Values struct
 void RestoreGlobalState(bool is_powered_on);
 
 bool IsConfiguringGlobal();
 void SetConfiguringGlobal(bool is_global);
 
-} // namespace Settings
+}

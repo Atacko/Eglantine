@@ -34,7 +34,6 @@ public:
         return false;
     }
 
-    // Data processing - Immediate - PC relative addressing
     virtual bool ADR(Imm<2> immlo, Imm<19> immhi, Reg Rd) {
         return false;
     }
@@ -42,7 +41,6 @@ public:
         return false;
     }
 
-    // Data processing - Immediate - Add/Sub (with tag)
     virtual bool ADDG(Imm<6> offset_imm, Imm<4> tag_offset, Reg Rn, Reg Rd) {
         return false;
     }
@@ -50,7 +48,6 @@ public:
         return false;
     }
 
-    // Data processing - Immediate - Add/Sub
     virtual bool ADD_imm(bool sf, Imm<2> shift, Imm<12> imm12, Reg Rn, Reg Rd) {
         return false;
     }
@@ -64,7 +61,6 @@ public:
         return false;
     }
 
-    // Data processing - Immediate - Logical
     virtual bool AND_imm(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, Reg Rd) {
         return false;
     }
@@ -78,7 +74,6 @@ public:
         return false;
     }
 
-    // Data processing - Immediate - Move Wide
     virtual bool MOVN(bool sf, Imm<2> hw, Imm<16> imm16, Reg Rd) {
         return false;
     }
@@ -89,7 +84,6 @@ public:
         return false;
     }
 
-    // Data processing - Immediate - Bitfield
     virtual bool SBFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, Reg Rd) {
         return false;
     }
@@ -121,17 +115,14 @@ public:
         return false;
     }
 
-    // Data processing - Immediate - Extract
     virtual bool EXTR(bool sf, bool N, Reg Rm, Imm<6> imms, Reg Rn, Reg Rd) {
         return false;
     }
 
-    // Conditional branch
     virtual bool B_cond(Imm<19> imm19, Cond cond) {
         return false;
     }
 
-    // Exception generation
     virtual bool SVC(Imm<16> imm16) {
         return false;
     }
@@ -157,7 +148,6 @@ public:
         return false;
     }
 
-    // System
     virtual bool MSR_imm(Imm<3> op1, Imm<4> CRm, Imm<3> op2) {
         return false;
     }
@@ -261,7 +251,6 @@ public:
         return false;
     }
 
-    // System - Flag manipulation instructions
     virtual bool CFINV() {
         return false;
     }
@@ -275,7 +264,6 @@ public:
         return false;
     }
 
-    // System - Flag format instructions
     virtual bool XAFlag() {
         return false;
     }
@@ -283,7 +271,6 @@ public:
         return false;
     }
 
-    // SYS: Data Cache
     virtual bool DC_IVAC(Reg Rt) {
         return false;
     }
@@ -312,7 +299,6 @@ public:
         return false;
     }
 
-    // SYS: Instruction Cache
     virtual bool IC_IALLU() {
         return false;
     }
@@ -323,7 +309,6 @@ public:
         return false;
     }
 
-    // Unconditional branch (Register)
     virtual bool BR(Reg Rn) {
         return false;
     }
@@ -352,7 +337,6 @@ public:
         return false;
     }
 
-    // Unconditional branch (immediate)
     virtual bool B_uncond(Imm<26> imm26) {
         return false;
     }
@@ -360,7 +344,6 @@ public:
         return false;
     }
 
-    // Compare and branch (immediate)
     virtual bool CBZ(bool sf, Imm<19> imm19, Reg Rt) {
         return false;
     }
@@ -374,7 +357,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Advanced SIMD Load/Store multiple structures
     virtual bool STx_mult_1(bool Q, Imm<4> opcode, Imm<2> size, Reg Rn, Vec Vt) {
         return false;
     }
@@ -388,7 +370,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Advanced SIMD Load/Store single structures
     virtual bool ST1_sngl_1(bool Q, Imm<2> upper_opcode, bool S, Imm<2> size, Reg Rn, Vec Vt) {
         return false;
     }
@@ -470,7 +451,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Load/Store Exclusive
     virtual bool STXR(Imm<2> size, Reg Rs, Reg Rn, Reg Rt) {
         return false;
     }
@@ -520,7 +500,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Load register (literal)
     virtual bool LDR_lit_gen(bool opc_0, Imm<19> imm19, Reg Rt) {
         return false;
     }
@@ -534,7 +513,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Load/Store no-allocate pair
     virtual bool STNP_LDNP_gen(Imm<1> upper_opc, Imm<1> L, Imm<7> imm7, Reg Rt2, Reg Rn, Reg Rt) {
         return false;
     }
@@ -542,7 +520,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Load/Store register pair
     virtual bool STP_LDP_gen(Imm<2> opc, bool not_postindex, bool wback, Imm<1> L, Imm<7> imm7,
                              Reg Rt2, Reg Rn, Reg Rt) {
         return false;
@@ -561,7 +538,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Load/Store register (immediate)
     virtual bool STRx_LDRx_imm_1(Imm<2> size, Imm<2> opc, Imm<9> imm9, bool not_postindex, Reg Rn,
                                  Reg Rt) {
         return false;
@@ -599,7 +575,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Load/Store register (unprivileged)
     virtual bool STTRB(Imm<9> imm9, Reg Rn, Reg Rt) {
         return false;
     }
@@ -628,7 +603,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Atomic memory options
     virtual bool LDADDB(bool A, bool R, Reg Rs, Reg Rn, Reg Rt) {
         return false;
     }
@@ -720,7 +694,6 @@ public:
         return false;
     }
 
-    // ARMv8.1+ forms decoded for Switch 2 code (must match TranslatorVisitor in dynarmic's impl.h)
     virtual bool AtomicMemOp(Imm<2> size, bool A, bool R, Reg Rs, Imm<4> op, Reg Rn, Reg Rt) {
         return false;
     }
@@ -746,7 +719,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Load/Store register (register offset)
     virtual bool STRx_reg(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3> option, bool S, Reg Rn,
                           Reg Rt) {
         return false;
@@ -764,7 +736,6 @@ public:
         return false;
     }
 
-    // Loads and stores - Load/Store memory tags
     virtual bool STG_1(Imm<9> imm9, Reg Rn) {
         return false;
     }
@@ -811,12 +782,10 @@ public:
         return false;
     }
 
-    // Loads and stores - Load/Store register (pointer authentication)
     virtual bool LDRA(bool M, bool S, Imm<9> imm9, bool W, Reg Rn, Reg Rt) {
         return false;
     }
 
-    // Data Processing - Register - 2 source
     virtual bool UDIV(bool sf, Reg Rm, Reg Rn, Reg Rd) {
         return false;
     }
@@ -857,7 +826,6 @@ public:
         return false;
     }
 
-    // Data Processing - Register - 1 source
     virtual bool RBIT_int(bool sf, Reg Rn, Reg Rd) {
         return false;
     }
@@ -889,7 +857,6 @@ public:
         return false;
     }
 
-    // Data Processing - Register - Logical (shifted register)
     virtual bool AND_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd) {
         return false;
     }
@@ -915,7 +882,6 @@ public:
         return false;
     }
 
-    // Data Processing - Register - Add/Sub (shifted register)
     virtual bool ADD_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd) {
         return false;
     }
@@ -929,7 +895,6 @@ public:
         return false;
     }
 
-    // Data Processing - Register - Add/Sub (shifted register)
     virtual bool ADD_ext(bool sf, Reg Rm, Imm<3> option, Imm<3> imm3, Reg Rn, Reg Rd) {
         return false;
     }
@@ -943,7 +908,6 @@ public:
         return false;
     }
 
-    // Data Processing - Register - Add/Sub (with carry)
     virtual bool ADC(bool sf, Reg Rm, Reg Rn, Reg Rd) {
         return false;
     }
@@ -957,7 +921,6 @@ public:
         return false;
     }
 
-    // Data Processing - Register - Conditional compare
     virtual bool CCMN_reg(bool sf, Reg Rm, Cond cond, Reg Rn, Imm<4> nzcv) {
         return false;
     }
@@ -971,7 +934,6 @@ public:
         return false;
     }
 
-    // Data Processing - Register - Conditional select
     virtual bool CSEL(bool sf, Reg Rm, Cond cond, Reg Rn, Reg Rd) {
         return false;
     }
@@ -985,7 +947,6 @@ public:
         return false;
     }
 
-    // Data Processing - Register - 3 source
     virtual bool MADD(bool sf, Reg Rm, Reg Ra, Reg Rn, Reg Rd) {
         return false;
     }
@@ -1011,7 +972,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - AES
     virtual bool AESE(Vec Vn, Vec Vd) {
         return false;
     }
@@ -1025,7 +985,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SHA
     virtual bool SHA1C(Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1057,12 +1016,10 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Scalar copy
     virtual bool DUP_elt_1(Imm<5> imm5, Vec Vn, Vec Vd) {
         return false;
     }
 
-    // Data Processing - FP and SIMD - Scalar three
     virtual bool FMULX_vec_1(Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1118,7 +1075,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Two register misc FP16
     virtual bool FCVTNS_1(Vec Vn, Vec Vd) {
         return false;
     }
@@ -1180,7 +1136,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Two register misc
     virtual bool FCVTNS_2(bool sz, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1242,7 +1197,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Scalar two register misc FP16
     virtual bool FCVTNS_3(bool Q, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1301,7 +1255,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Scalar two register misc
     virtual bool FCVTNS_4(bool Q, bool sz, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1360,7 +1313,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Scalar three same extra
     virtual bool SQRDMLAH_vec_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1374,7 +1326,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Scalar two-register misc
     virtual bool SUQADD_1(Imm<2> size, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1421,7 +1372,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Scalar pairwise
     virtual bool ADDP_pair(Imm<2> size, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1456,7 +1406,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Scalar three different
     virtual bool SQDMLAL_vec_1(Imm<2> size, Reg Rm, Reg Rn, Vec Vd) {
         return false;
     }
@@ -1467,7 +1416,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Scalar three same
     virtual bool SQADD_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1535,7 +1483,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Scalar shift by immediate
     virtual bool SSHR_1(Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1609,7 +1556,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Scalar x indexed element
     virtual bool SQDMLAL_elt_1(Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn,
                                Vec Vd) {
         return false;
@@ -1663,7 +1609,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Table Lookup
     virtual bool TBL(bool Q, Vec Vm, Imm<2> len, size_t Vn, Vec Vd) {
         return false;
     }
@@ -1671,7 +1616,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Permute
     virtual bool UZP1(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1691,12 +1635,10 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Extract
     virtual bool EXT(bool Q, Vec Vm, Imm<4> imm4, Vec Vn, Vec Vd) {
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Copy
     virtual bool DUP_elt_2(bool Q, Imm<5> imm5, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1716,7 +1658,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Three same
     virtual bool FMULX_vec_3(bool Q, Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1790,7 +1731,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Three same extra
     virtual bool SDOT_vec(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1804,7 +1744,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Two register misc
     virtual bool REV64_asimd(bool Q, Imm<2> size, Vec Vn, Vec Vd) {
         return false;
     }
@@ -1977,7 +1916,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD across lanes
     virtual bool SADDLV(bool Q, Imm<2> size, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2024,7 +1962,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD three different
     virtual bool SADDL(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2104,7 +2041,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD three same
     virtual bool SHADD(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2349,7 +2285,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD modified immediate
     virtual bool MOVI(bool Q, bool op, Imm<1> a, Imm<1> b, Imm<1> c, Imm<4> cmode, Imm<1> d,
                       Imm<1> e, Imm<1> f, Imm<1> g, Imm<1> h, Vec Vd) {
         return false;
@@ -2363,7 +2298,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD Shift by immediate
     virtual bool SSHR_2(bool Q, Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2449,7 +2383,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SIMD vector x indexed element
     virtual bool SMLAL_elt(bool Q, Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn,
                            Vec Vd) {
         return false;
@@ -2571,7 +2504,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Cryptographic three register
     virtual bool SM3TT1A(Vec Vm, Imm<2> imm2, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2585,7 +2517,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SHA512 three register
     virtual bool SHA512H(Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2611,7 +2542,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Cryptographic four register
     virtual bool EOR3(Vec Vm, Vec Va, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2622,7 +2552,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - SHA512 two register
     virtual bool SHA512SU0(Vec Vn, Vec Vd) {
         return false;
     }
@@ -2630,7 +2559,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Conversion between floating point and fixed point
     virtual bool SCVTF_float_fix(bool sf, Imm<2> type, Imm<6> scale, Reg Rn, Vec Vd) {
         return false;
     }
@@ -2644,7 +2572,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Conversion between floating point and integer
     virtual bool FCVTNS_float(bool sf, Imm<2> type, Vec Vn, Reg Rd) {
         return false;
     }
@@ -2689,7 +2616,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Floating point data processing
     virtual bool FMOV_float(Imm<2> type, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2739,7 +2665,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Floating point compare
     virtual bool FCMP_float(Imm<2> type, Vec Vm, Vec Vn, bool cmp_with_zero) {
         return false;
     }
@@ -2747,12 +2672,10 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Floating point immediate
     virtual bool FMOV_float_imm(Imm<2> type, Imm<8> imm8, Vec Vd) {
         return false;
     }
 
-    // Data Processing - FP and SIMD - Floating point conditional compare
     virtual bool FCCMP_float(Imm<2> type, Vec Vm, Cond cond, Vec Vn, Imm<4> nzcv) {
         return false;
     }
@@ -2760,7 +2683,6 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Floating point data processing two register
     virtual bool FMUL_float(Imm<2> type, Vec Vm, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2789,12 +2711,10 @@ public:
         return false;
     }
 
-    // Data Processing - FP and SIMD - Floating point conditional select
     virtual bool FCSEL_float(Imm<2> type, Vec Vm, Cond cond, Vec Vn, Vec Vd) {
         return false;
     }
 
-    // Data Processing - FP and SIMD - Floating point data processing three register
     virtual bool FMADD_float(Imm<2> type, Vec Vm, Vec Va, Vec Vn, Vec Vd) {
         return false;
     }
@@ -2809,4 +2729,4 @@ public:
     }
 };
 
-} // namespace Core
+}

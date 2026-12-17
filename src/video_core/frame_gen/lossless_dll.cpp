@@ -415,7 +415,7 @@ template <typename Map>
     return LosslessStatus::Ok;
 }
 
-} // Anonymous namespace
+}
 
 std::filesystem::path GetLosslessDllPath() {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::LosslessDir) / LOSSLESS_DLL_FILE;
@@ -521,4 +521,4 @@ bool RemoveInstalledLosslessDll() {
     return Common::FS::RemoveFile(path);
 }
 
-} // namespace VideoCore::FrameGen
+}

@@ -9,7 +9,7 @@
 
 namespace {
 constexpr Vulkan::FramebufferSize APPLE_LIMITS{16384, 16384, 2048};
-} // Anonymous namespace
+}
 
 TEST_CASE("Attachment-less framebuffers stay within the device limits",
           "[video_core][framebuffer_limits]") {

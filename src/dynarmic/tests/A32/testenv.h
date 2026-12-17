@@ -28,7 +28,7 @@ public:
 
 #ifdef _MSC_VER
 #    pragma warning(push)
-#    pragma warning(disable : 4309)  // C4309: 'static_cast': truncation of constant value
+#    pragma warning(disable : 4309)
 #endif
     static constexpr InstructionType infinite_loop = static_cast<InstructionType>(infinite_loop_u32);
 #ifdef _MSC_VER
@@ -57,7 +57,7 @@ public:
             std::memcpy(&value, &code_mem[vaddr / sizeof(InstructionType)], sizeof(u32));
             return value;
         }
-        return infinite_loop_u32;  // B .
+        return infinite_loop_u32;
     }
 
     u64 MemoryRead(u32 vaddr, size_t size) override {
@@ -107,12 +107,12 @@ public:
         }
     }
 
-    void CallSVC(std::uint32_t /*swi*/) override {
-        UNREACHABLE(); //ASSERT(false && "CallSVC({})", swi);
+    void CallSVC(std::uint32_t ) override {
+        UNREACHABLE();
     }
 
-    void ExceptionRaised(u32 /*pc*/, Dynarmic::A32::Exception /*exception*/) override {
-        UNREACHABLE(); //ASSERT(false && "ExceptionRaised({:08x}) code = {:08x}", pc, *MemoryReadCode(pc));
+    void ExceptionRaised(u32 , Dynarmic::A32::Exception ) override {
+        UNREACHABLE();
     }
 
     void AddTicks(std::uint64_t ticks) override {
@@ -191,12 +191,12 @@ public:
         return true;
     }
 
-    void CallSVC(std::uint32_t /*swi*/) override {
-        UNREACHABLE(); //ASSERT(false && "CallSVC({})", swi);
+    void CallSVC(std::uint32_t ) override {
+        UNREACHABLE();
     }
 
-    void ExceptionRaised(std::uint32_t /*pc*/, Dynarmic::A32::Exception) override {
-        UNREACHABLE(); //ASSERT(false && "ExceptionRaised({:016x})", pc);
+    void ExceptionRaised(std::uint32_t , Dynarmic::A32::Exception) override {
+        UNREACHABLE();
     }
 
     void AddTicks(std::uint64_t ticks) override {

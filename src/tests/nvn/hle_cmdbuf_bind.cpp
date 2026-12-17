@@ -13,8 +13,6 @@
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/record.h"
 
-// Command buffer state and bind bodies (functions_cmdbuf_bind.cpp): each test records through the
-// registered NVN bodies, submits the list and inspects the records the sink receives.
 namespace {
 
 using namespace VideoCommon::Nvn;
@@ -30,7 +28,6 @@ Arg F(float value) {
 
 constexpr u64 SCRATCH = Rig::SCRATCH;
 
-// NVNshaderStage values.
 constexpr u64 STAGE_VERTEX = 0;
 constexpr u64 STAGE_FRAGMENT = 4;
 
@@ -58,18 +55,15 @@ struct BindRig {
         REQUIRE(rig.recorder.TextureInitialize(va, desc, POOL, offset));
     }
 
-    /// Ends the recording; returns the command handle for Submit.
     u64 End() {
         return rig.recorder.EndRecording(CMD);
     }
 
-    /// Submits an ended recording; returns the submitted (expanded) list.
     const std::vector<u64>& Submit(u64 handle) {
         REQUIRE(rig.recorder.QueueSubmitCommands(QUEUE, std::array{handle}) != 0);
         return rig.sink.submissions.back().lists.at(0);
     }
 
-    /// Ends the recording and submits it; returns the submitted (expanded) list.
     const std::vector<u64>& Submit() {
         return Submit(End());
     }
@@ -101,7 +95,7 @@ u32 Bits(float value) {
     return std::bit_cast<u32>(value);
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn hle bind: state objects pass their kind and in-place bytes", "[nvn]") {
     BindRig f;
@@ -119,19 +113,15 @@ TEST_CASE("nvn hle bind: state objects pass their kind and in-place bytes", "[nv
     }};
     std::array<std::array<u8, 16>, 6> contents{};
     for (u32 k = 0; k < 6; ++k) {
-        // 16 bytes of per-kind data in the object slot; only the first STATE_OBJECT_SIZES[k] bytes
-        // belong to the state, the rest must not be recorded.
         for (u32 i = 0; i < 16; ++i) {
             contents[k][i] = static_cast<u8>(0x10 * (k + 1) + i);
         }
         f.rig.memory.Put(Rig::Obj(10 + k), contents[k]);
         f.rig.Call(cases[k].name, {I(BindRig::CMD), I(Rig::Obj(10 + k))});
     }
-    // The game reuses the state object after the call.
     for (u32 k = 0; k < 6; ++k) {
         f.rig.memory.Put(Rig::Obj(10 + k), std::array<u8, 16>{});
     }
-    // An unreadable state pointer records nothing and does not throw.
     f.rig.Call("nvnCommandBufferBindBlendState", {I(BindRig::CMD), I(0)});
 
     const std::vector<u64>& list = f.Submit();
@@ -151,14 +141,12 @@ TEST_CASE("nvn hle bind: program, vertex state and vertex buffers", "[nvn]") {
     REQUIRE(f.rig.recorder.ProgramInitialize(Rig::Obj(40)));
     f.rig.Call("nvnCommandBufferBindProgram",
                {I(BindRig::CMD), I(Rig::Obj(40)), I(0xFFFF'FFFF'0000'001FULL)});
-    // A program pointer without a tag records nothing.
     f.rig.Call("nvnCommandBufferBindProgram", {I(BindRig::CMD), I(Rig::Obj(41)), I(1)});
 
     f.rig.memory.Put(SCRATCH, std::array<u32, 2>{0xAAAA0001, 0xBBBB0002});
     f.rig.Call("nvnCommandBufferBindVertexAttribState", {I(BindRig::CMD), I(2), I(SCRATCH)});
     f.rig.memory.Put(SCRATCH + 0x40, std::array<u32, 4>{16, 0, 32, 1});
     f.rig.Call("nvnCommandBufferBindVertexStreamState", {I(BindRig::CMD), I(2), I(SCRATCH + 0x40)});
-    // More states than NVN has attribute slots: dropped and counted.
     f.rig.Call("nvnCommandBufferBindVertexAttribState", {I(BindRig::CMD), I(17), I(SCRATCH)});
 
     f.rig.Call("nvnCommandBufferBindVertexBuffer",
@@ -175,7 +163,7 @@ TEST_CASE("nvn hle bind: program, vertex state and vertex buffers", "[nvn]") {
     REQUIRE(programs.size() == 1);
     const auto* program = RecordPayload<BindProgramPayload>(programs[0]);
     CHECK(program->program_serial != 0);
-    CHECK(program->stages == 0x1F); // the int argument, not its upper register half
+    CHECK(program->stages == 0x1F);
     CHECK(stats.tag_mismatch >= 1);
 
     const auto attribs = Find(list, Op::BindVertexAttribs);
@@ -212,7 +200,6 @@ TEST_CASE("nvn hle bind: program, vertex state and vertex buffers", "[nvn]") {
 
 TEST_CASE("nvn hle bind: uniform and storage buffers, immediate and deferred", "[nvn]") {
     BindRig f;
-    // The stage is an int: the upper half of x1 is garbage the body must not read.
     f.rig.Call("nvnCommandBufferBindUniformBuffer",
                {I(BindRig::CMD), I(0xDEAD'BEEF'0000'0004ULL), I(2), I(Rig::STORAGE + 0x1000),
                 I(0x100)});
@@ -226,7 +213,6 @@ TEST_CASE("nvn hle bind: uniform and storage buffers, immediate and deferred", "
     f.rig.Call("nvnCommandBufferBindStorageBuffers",
                {I(BindRig::CMD), I(STAGE_FRAGMENT), I(0), I(2), I(SCRATCH)});
 
-    // Deferred: the ranges are read again at submit.
     f.rig.memory.Put(SCRATCH + 0x100, std::array<u64, 2>{Rig::STORAGE + 0x40, 4});
     f.rig.Call("nvnCommandBufferBindUniformBuffersDeferred",
                {I(BindRig::CMD), I(STAGE_VERTEX), I(5), I(1), I(SCRATCH + 0x100)});
@@ -249,11 +235,11 @@ TEST_CASE("nvn hle bind: uniform and storage buffers, immediate and deferred", "
     CHECK(ubos->first == 1);
     CHECK(ubos->count == 3);
     CHECK(TrailingArray<BufferRange>(ubos)[2].address == Rig::STORAGE + 0x30);
-    CHECK(TrailingArray<BufferRange>(ubos)[2].size == 0x100); // 3 rounded up to 256 bytes
+    CHECK(TrailingArray<BufferRange>(ubos)[2].size == 0x100);
     const auto* ubo_deferred = RecordPayload<BindBuffersPayload>(uniforms[2]);
     CHECK(ubo_deferred->first == 5);
     CHECK(TrailingArray<BufferRange>(ubo_deferred)[0].address == Rig::STORAGE + 0x50);
-    CHECK(TrailingArray<BufferRange>(ubo_deferred)[0].size == 0x100); // re-read 5, rounded
+    CHECK(TrailingArray<BufferRange>(ubo_deferred)[0].size == 0x100);
 
     const auto storages = Find(list, Op::BindStorageBuffers);
     REQUIRE(storages.size() == 3);
@@ -267,7 +253,7 @@ TEST_CASE("nvn hle bind: uniform and storage buffers, immediate and deferred", "
     CHECK(TrailingArray<BufferRange>(ssbos)[1].address == Rig::STORAGE + 0x20);
     const auto* ssbo_deferred = RecordPayload<BindBuffersPayload>(storages[2]);
     CHECK(ssbo_deferred->first == 6);
-    CHECK(TrailingArray<BufferRange>(ssbo_deferred)[0].size == 5); // storage sizes stay raw
+    CHECK(TrailingArray<BufferRange>(ssbo_deferred)[0].size == 5);
 }
 
 TEST_CASE("nvn hle bind: texture handles go to the right op, slot and stage", "[nvn]") {
@@ -275,7 +261,6 @@ TEST_CASE("nvn hle bind: texture handles go to the right op, slot and stage", "[
     const u64 combined = 0x00030002ULL | (u64{7} << 20);
     f.rig.Call("nvnCommandBufferBindTexture",
                {I(BindRig::CMD), I(STAGE_FRAGMENT), I(5), I(combined)});
-    // Bits above 32 never reach the GPU (EA FC binds separate textures with bit 32 set).
     f.rig.Call("nvnCommandBufferBindSeparateTexture",
                {I(BindRig::CMD), I(STAGE_VERTEX), I(3), I(0x1'0000'01D1ULL)});
     f.rig.Call("nvnCommandBufferBindSeparateSampler",
@@ -326,11 +311,9 @@ TEST_CASE("nvn hle bind: texture handle arrays, counts and deferred reads", "[nv
                {I(BindRig::CMD), I(STAGE_VERTEX), I(4), I(2), I(SCRATCH)});
     f.rig.Call("nvnCommandBufferBindSeparateSamplers",
                {I(BindRig::CMD), I(STAGE_VERTEX), I(1), I(1), I(SCRATCH + 0x10)});
-    // More handles than a command can carry: dropped and counted.
     f.rig.Call("nvnCommandBufferBindTextures",
                {I(BindRig::CMD), I(STAGE_FRAGMENT), I(0), I(33), I(SCRATCH)});
 
-    // Deferred variants: the handles are read at submit.
     f.rig.memory.Put(SCRATCH + 0x100, std::array<u64, 2>{0x11, 0x22});
     f.rig.Call("nvnCommandBufferBindTexturesDeferred",
                {I(BindRig::CMD), I(STAGE_FRAGMENT), I(8), I(2), I(SCRATCH + 0x100)});
@@ -360,7 +343,7 @@ TEST_CASE("nvn hle bind: texture handle arrays, counts and deferred reads", "[nv
     CHECK(deferred->first == 8);
     REQUIRE(deferred->count == 2);
     CHECK(TrailingArray<u64>(deferred)[0] == 0x33);
-    CHECK(TrailingArray<u64>(deferred)[1] == (u64{0x44} << 20)); // texture 0 stays 0, sampler 0x44
+    CHECK(TrailingArray<u64>(deferred)[1] == (u64{0x44} << 20));
 
     const auto images = Find(list, Op::BindImages);
     REQUIRE(images.size() == 2);
@@ -379,7 +362,6 @@ TEST_CASE("nvn hle bind: texture handle arrays, counts and deferred reads", "[nv
     const auto samplers = Find(list, Op::BindSeparateSamplers);
     REQUIRE(samplers.size() == 2);
     CHECK(RecordPayload<BindHandlesPayload>(samplers[0])->first == 1);
-    // The handle read from SCRATCH + 0x10 is handles[2]: sampler id 3.
     CHECK(TrailingArray<u64>(RecordPayload<BindHandlesPayload>(samplers[0]))[0] == (u64{3} << 20));
     CHECK(RecordPayload<BindHandlesPayload>(samplers[1])->first == 11);
     CHECK(TrailingArray<u64>(RecordPayload<BindHandlesPayload>(samplers[1]))[0] ==
@@ -401,7 +383,6 @@ TEST_CASE("nvn hle bind: texture and sampler pools rebase later handles", "[nvn]
     f.rig.Call("nvnCommandBufferSetSamplerPool", {I(BindRig::CMD), I(Rig::Obj(23))});
     f.rig.Call("nvnCommandBufferBindTexture",
                {I(BindRig::CMD), I(STAGE_FRAGMENT), I(0), I(4 | (u64{3} << 20))});
-    // Not a pool: nothing recorded.
     f.rig.Call("nvnCommandBufferSetTexturePool", {I(BindRig::CMD), I(Rig::Obj(50))});
 
     const std::vector<u64>& list = f.Submit();
@@ -440,13 +421,10 @@ TEST_CASE("nvn hle bind: render targets", "[nvn]") {
     f.rig.memory.Put(SCRATCH + 0x20, std::array<u64, 2>{SCRATCH + 0x100, 0});
     f.rig.Call("nvnCommandBufferSetRenderTargets",
                {I(BindRig::CMD), I(2), I(SCRATCH), I(SCRATCH + 0x20), I(Rig::Obj(12)), I(0)});
-    // Depth only, no view arrays.
     f.rig.Call("nvnCommandBufferSetRenderTargets",
                {I(BindRig::CMD), I(0), I(0), I(0), I(Rig::Obj(12)), I(0)});
-    // Colors only.
     f.rig.Call("nvnCommandBufferSetRenderTargets",
                {I(BindRig::CMD), I(1), I(SCRATCH), I(0), I(0), I(0)});
-    // Counts outside 0..8 are clamped, as in nxnative.
     f.rig.Call("nvnCommandBufferSetRenderTargets",
                {I(BindRig::CMD), I(12), I(SCRATCH + 0x200), I(0), I(0), I(0)});
     f.rig.Call("nvnCommandBufferSetRenderTargets",
@@ -488,7 +466,7 @@ TEST_CASE("nvn hle bind: render targets", "[nvn]") {
     CHECK(too_many->color_count == 8);
     CHECK(too_many->has_depth == 0);
     for (u32 i = 0; i < 8; ++i) {
-        CHECK(TrailingArray<RenderTargetRef>(too_many)[i].texture.serial == 0); // empty slots
+        CHECK(TrailingArray<RenderTargetRef>(too_many)[i].texture.serial == 0);
     }
     const auto* negative = RecordPayload<SetRenderTargetsPayload>(records[4]);
     CHECK(negative->color_count == 0);
@@ -502,7 +480,6 @@ TEST_CASE("nvn hle bind: clear colors keep float, int and uint bit patterns", "[
     f.rig.Call("nvnCommandBufferClearColori", {I(BindRig::CMD), I(1), I(SCRATCH + 0x20), I(0x5)});
     f.rig.memory.Put(SCRATCH + 0x40, std::array<u32, 4>{0xFFFFFFFFu, 0x80000000u, 7, 0});
     f.rig.Call("nvnCommandBufferClearColorui", {I(BindRig::CMD), I(0), I(SCRATCH + 0x40), I(0x8)});
-    // Unreadable values: nothing recorded.
     f.rig.Call("nvnCommandBufferClearColor", {I(BindRig::CMD), I(0), I(0), I(0xF)});
 
     const std::vector<u64>& list = f.Submit();
@@ -540,7 +517,6 @@ TEST_CASE("nvn hle bind: depth stencil clear decodes the boolean byte", "[nvn]")
     BindRig f;
     f.rig.Call("nvnCommandBufferClearDepthStencil",
                {I(BindRig::CMD), F(0.5f), I(0xAB01), I(0x12), I(0xFF)});
-    // NVNboolean is one byte: the garbage above bit 7 is not part of it.
     f.rig.Call("nvnCommandBufferClearDepthStencil",
                {I(BindRig::CMD), F(1.0f), I(0x100), I(0xFFFF'FFFFULL), I(0)});
 
@@ -561,7 +537,6 @@ TEST_CASE("nvn hle bind: depth stencil clear decodes the boolean byte", "[nvn]")
 
 TEST_CASE("nvn hle bind: viewports, scissors and depth ranges", "[nvn]") {
     BindRig f;
-    // The single forms take ints and record floats (viewport) or ints (scissor) at index 0.
     f.rig.Call("nvnCommandBufferSetViewport", {I(BindRig::CMD), I(10), I(0xFFFF'FFFFULL), I(1920), I(1080)});
     f.rig.Call("nvnCommandBufferSetScissor", {I(BindRig::CMD), I(0xFFFF'FFFBULL), I(6), I(7), I(8)});
     f.rig.Call("nvnCommandBufferSetDepthRange", {I(BindRig::CMD), F(0.25f), F(0.75f)});
@@ -572,7 +547,6 @@ TEST_CASE("nvn hle bind: viewports, scissors and depth ranges", "[nvn]") {
     f.rig.Call("nvnCommandBufferSetScissors", {I(BindRig::CMD), I(1), I(2), I(SCRATCH + 0x40)});
     f.rig.memory.Put(SCRATCH + 0x80, std::array<float, 4>{0.f, 0.5f, 0.125f, 1.f});
     f.rig.Call("nvnCommandBufferSetDepthRanges", {I(BindRig::CMD), I(3), I(2), I(SCRATCH + 0x80)});
-    // Beyond the 16 viewports: dropped.
     f.rig.Call("nvnCommandBufferSetViewports", {I(BindRig::CMD), I(15), I(2), I(SCRATCH)});
 
     const RecorderStats stats = f.rig.recorder.Stats();
@@ -626,10 +600,8 @@ TEST_CASE("nvn hle bind: viewports, scissors and depth ranges", "[nvn]") {
 
 TEST_CASE("nvn hle bind: viewport swizzles narrow the 32-bit enums to one byte", "[nvn]") {
     BindRig f;
-    // Two viewports, x/y/z/w each: identity for the first, flipped y / negated z, w for the second.
     f.rig.memory.Put(SCRATCH, std::array<u32, 8>{0, 2, 4, 6, 1, 3, 5, 7});
     f.rig.Call("nvnCommandBufferSetViewportSwizzles", {I(BindRig::CMD), I(1), I(2), I(SCRATCH)});
-    // Out of range: dropped.
     f.rig.Call("nvnCommandBufferSetViewportSwizzles", {I(BindRig::CMD), I(15), I(2), I(SCRATCH)});
 
     const std::vector<u64>& list = f.Submit();
@@ -664,7 +636,6 @@ TEST_CASE("nvn hle bind: stencil face, which and value", "[nvn]") {
 
 TEST_CASE("nvn hle bind: polygon offset floats and blend color", "[nvn]") {
     BindRig f;
-    // Three floats after the command buffer pointer: v0, v1, v2.
     f.rig.Call("nvnCommandBufferSetPolygonOffsetClamp",
                {I(BindRig::CMD), F(1.5f), F(-2.0f), F(0.125f)});
     f.rig.memory.Put(SCRATCH, std::array<float, 4>{0.1f, 0.2f, 0.3f, 0.4f});
@@ -690,7 +661,6 @@ TEST_CASE("nvn hle bind: polygon offset floats and blend color", "[nvn]") {
 
 TEST_CASE("nvn hle bind: rasterizer switches", "[nvn]") {
     BindRig f;
-    // NVNboolean arguments: only the low byte counts.
     f.rig.Call("nvnCommandBufferSetDepthClamp", {I(BindRig::CMD), I(0x101)});
     f.rig.Call("nvnCommandBufferSetDepthClamp", {I(BindRig::CMD), I(0x100)});
     f.rig.Call("nvnCommandBufferSetAlphaRef", {I(BindRig::CMD), F(0.5f)});
@@ -724,8 +694,8 @@ TEST_CASE("nvn hle bind: rasterizer switches", "[nvn]") {
 
     const auto conditions = Find(list, Op::SetRenderCondition);
     REQUIRE(conditions.size() == 3);
-    CHECK(RecordPayload<SetRenderConditionPayload>(conditions[0])->kind == 2); // render disabled
-    CHECK(RecordPayload<SetRenderConditionPayload>(conditions[1])->kind == 1); // render enabled
+    CHECK(RecordPayload<SetRenderConditionPayload>(conditions[0])->kind == 2);
+    CHECK(RecordPayload<SetRenderConditionPayload>(conditions[1])->kind == 1);
     const auto* conditional = RecordPayload<SetRenderConditionPayload>(conditions[2]);
     CHECK(conditional->kind == 0);
     CHECK(conditional->mode == 1);
@@ -734,7 +704,6 @@ TEST_CASE("nvn hle bind: rasterizer switches", "[nvn]") {
 
 TEST_CASE("nvn hle bind: the provoking vertex mode is the SET_PROVOKING_VERTEX bit", "[nvn]") {
     BindRig f;
-    // The SDK writes the mode into the method's data unmasked; the register is bit 0 (1 = last).
     f.rig.Call("nvnCommandBufferSetProvokingVertexMode", {I(BindRig::CMD), I(0)});
     f.rig.Call("nvnCommandBufferSetProvokingVertexMode", {I(BindRig::CMD), I(1)});
     f.rig.Call("nvnCommandBufferSetProvokingVertexMode", {I(BindRig::CMD), I(2)});
@@ -756,7 +725,7 @@ TEST_CASE("nvn hle bind: accepted-and-ignored switches record nothing", "[nvn]")
     f.rig.Call("nvnCommandBufferSetDepthClamp", {I(BindRig::CMD), I(1)});
 
     const std::vector<u64>& list = f.Submit();
-    CHECK(RecordCount(list) == 1); // only the depth clamp
+    CHECK(RecordCount(list) == 1);
     const auto clamps = Find(list, Op::SetDepthClamp);
     REQUIRE(clamps.size() == 1);
     CHECK(RecordPayload<EnablePayload>(clamps[0])->enable == 1);
@@ -768,7 +737,6 @@ TEST_CASE("nvn hle bind: binds outside a recording are counted and dropped", "[n
     const RecorderStats before = f.rig.recorder.Stats();
     f.rig.Call("nvnCommandBufferSetDepthClamp", {I(BindRig::CMD), I(1)});
     f.rig.Call("nvnCommandBufferBindVertexBuffer", {I(BindRig::CMD), I(0), I(Rig::STORAGE), I(16)});
-    // Not a command buffer at all.
     f.rig.Call("nvnCommandBufferSetDepthClamp", {I(Rig::Obj(60)), I(1)});
     const RecorderStats after = f.rig.recorder.Stats();
     CHECK(after.records_dropped == before.records_dropped + 3);
@@ -777,7 +745,6 @@ TEST_CASE("nvn hle bind: binds outside a recording are counted and dropped", "[n
 
 namespace {
 
-/// Gives the program at `program_va` one 16-byte NVN2 code area per stage of `stage_mask`.
 void SetProgramStages(BindRig& f, u64 program_va, u32 stage_mask) {
     std::vector<ShaderStageInput> inputs;
     for (u16 stage = 0; stage < 6; ++stage) {
@@ -803,7 +770,7 @@ void SetProgramStages(BindRig& f, u64 program_va, u32 stage_mask) {
     REQUIRE(f.rig.recorder.ProgramSetShaders(program_va, inputs));
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn hle bind: BindProgram follows the driver's stage rules", "[nvn]") {
     BindRig f;
@@ -811,19 +778,14 @@ TEST_CASE("nvn hle bind: BindProgram follows the driver's stage rules", "[nvn]")
     const u64 compute = Rig::Obj(41);
     REQUIRE(f.rig.recorder.ProgramInitialize(graphics));
     REQUIRE(f.rig.recorder.ProgramInitialize(compute));
-    SetProgramStages(f, graphics, 0x3); // vertex + fragment
+    SetProgramStages(f, graphics, 0x3);
     SetProgramStages(f, compute, 0x20);
 
-    // A mask narrower than the program: the driver copies the whole program, both stages bind.
     f.rig.Call("nvnCommandBufferBindProgram", {I(BindRig::CMD), I(graphics), I(0x1)});
-    // Mask stages the program lacks are recorded with it (the replay finds no code: unbound).
     f.rig.Call("nvnCommandBufferBindProgram", {I(BindRig::CMD), I(graphics), I(0x1C)});
-    // An empty mask does nothing, with or without a program.
     f.rig.Call("nvnCommandBufferBindProgram", {I(BindRig::CMD), I(graphics), I(0)});
     f.rig.Call("nvnCommandBufferBindProgram", {I(BindRig::CMD), I(0), I(0)});
-    // NULL unbinds the mask's stages.
     f.rig.Call("nvnCommandBufferBindProgram", {I(BindRig::CMD), I(0), I(0x1F)});
-    // Compute in the mask: compute path, no widening; the mask's graphics stages unbind.
     f.rig.Call("nvnCommandBufferBindProgram", {I(BindRig::CMD), I(compute), I(0x21)});
 
     const RecorderStats stats = f.rig.recorder.Stats();
@@ -867,7 +829,6 @@ TEST_CASE("nvn hle bind: vertex stream strides keep the driver's 12 bits", "[nvn
     BindRig f;
     f.rig.memory.Put(SCRATCH, std::array<u32, 6>{0x1010, 0, 0xFFF, 2, 0xFFFF'F004u, 0});
     f.rig.Call("nvnCommandBufferBindVertexStreamState", {I(BindRig::CMD), I(3), I(SCRATCH)});
-    // More streams than NVN has: dropped and counted.
     f.rig.Call("nvnCommandBufferBindVertexStreamState", {I(BindRig::CMD), I(17), I(SCRATCH)});
 
     const RecorderStats stats = f.rig.recorder.Stats();
@@ -898,12 +859,10 @@ TEST_CASE("nvn hle bind: uniform buffer sizes are the driver's 256-byte units", 
                                                   0, Rig::STORAGE + 0x600, 0xFF});
     f.rig.Call("nvnCommandBufferBindUniformBuffers",
                {I(BindRig::CMD), I(STAGE_FRAGMENT), I(0), I(3), I(SCRATCH)});
-    // Deferred: the sizes read at submit are rounded too.
     f.rig.memory.Put(SCRATCH + 0x100, std::array<u64, 2>{Rig::STORAGE + 0x700, 0x10});
     f.rig.Call("nvnCommandBufferBindUniformBuffersDeferred",
                {I(BindRig::CMD), I(STAGE_FRAGMENT), I(4), I(1), I(SCRATCH + 0x100)});
     f.rig.memory.Put(SCRATCH + 0x100, std::array<u64, 2>{Rig::STORAGE + 0x800, 0x1F01});
-    // Storage buffers keep the raw size (the driver passes it through).
     f.rig.Call("nvnCommandBufferBindStorageBuffer",
                {I(BindRig::CMD), I(STAGE_VERTEX), I(0), I(Rig::STORAGE + 0x900), I(0x44)});
 

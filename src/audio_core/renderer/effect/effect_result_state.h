@@ -13,4 +13,4 @@ struct EffectResultState {
     std::array<u8, 0x80> state;
 };
 
-} // namespace AudioCore::Renderer
+}

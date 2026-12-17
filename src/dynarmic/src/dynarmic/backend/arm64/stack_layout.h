@@ -16,7 +16,7 @@ namespace Dynarmic::Backend::Arm64 {
 
 #ifdef _MSC_VER
 #    pragma warning(push)
-#    pragma warning(disable : 4324)  // Structure was padded due to alignment specifier
+#    pragma warning(disable : 4324)
 #endif
 
 constexpr std::size_t SpillCount = 64;
@@ -49,4 +49,4 @@ struct alignas(16) StackLayout {
 
 static_assert(sizeof(StackLayout) % 16 == 0);
 
-}  // namespace Dynarmic::Backend::Arm64
+}

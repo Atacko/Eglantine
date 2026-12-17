@@ -17,7 +17,6 @@ std::shared_ptr<Common::DynamicLibrary> OpenLibrary(
     [[maybe_unused]] Core::Frontend::GraphicsContext* context) {
     LOG_DEBUG(Render_Vulkan, "Looking for a Vulkan library");
 #if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
-    // Android manages its Vulkan driver from the frontend.
     return context->GetDriverLibrary();
 #else
     auto library = std::make_shared<Common::DynamicLibrary>();
@@ -31,7 +30,6 @@ std::shared_ptr<Common::DynamicLibrary> OpenLibrary(
                                    "/opt/homebrew/lib/libvulkan.1.dylib",
                                    "/opt/homebrew/opt/molten-vk/lib/libMoltenVK.dylib",
                                    "/usr/local/lib/libvulkan.1.dylib"};
-    // Check if a path to a specific Vulkan library has been specified.
     for (const auto& library_path : library_paths) {
         if (library_path && library->Open(library_path)) {
             break;
@@ -41,7 +39,6 @@ std::shared_ptr<Common::DynamicLibrary> OpenLibrary(
     std::string filename = Common::DynamicLibrary::GetVersionedFilename("vulkan", 1);
     LOG_DEBUG(Render_Vulkan, "Trying Vulkan library: {}", filename);
     if (!library->Open(filename.c_str())) {
-        // Android devices may not have libvulkan.so.1, only libvulkan.so.
         filename = Common::DynamicLibrary::GetVersionedFilename("vulkan");
         LOG_DEBUG(Render_Vulkan, "Trying Vulkan library (second attempt): {}", filename);
         void(library->Open(filename.c_str()));
@@ -51,4 +48,4 @@ std::shared_ptr<Common::DynamicLibrary> OpenLibrary(
 #endif
 }
 
-} // namespace Vulkan
+}

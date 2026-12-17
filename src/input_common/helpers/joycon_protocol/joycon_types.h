@@ -4,10 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Based on dkms-hid-nintendo implementation, CTCaer joycon toolkit and dekuNukem reverse
-// engineering https://github.com/nicman23/dkms-hid-nintendo/blob/master/src/hid-nintendo.c
-// https://github.com/CTCaer/jc_toolkit
-// https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering
 
 #pragma once
 
@@ -36,7 +32,7 @@ enum class ControllerType : u8 {
     Left = 0x01,
     Right = 0x02,
     Pro = 0x03,
-    Dual = 0x05, // TODO: Verify this id
+    Dual = 0x05,
     LarkHvc1 = 0x07,
     LarkHvc2 = 0x08,
     LarkNesLeft = 0x09,
@@ -219,11 +215,11 @@ enum class GyroSensitivity : u8 {
     DPS250,
     DPS500,
     DPS1000,
-    DPS2000, // Default
+    DPS2000,
 };
 
 enum class AccelerometerSensitivity : u8 {
-    G8, // Default
+    G8,
     G4,
     G2,
     G16,
@@ -231,12 +227,12 @@ enum class AccelerometerSensitivity : u8 {
 
 enum class GyroPerformance : u8 {
     HZ833,
-    HZ208, // Default
+    HZ208,
 };
 
 enum class AccelerometerPerformance : u8 {
     HZ200,
-    HZ100, // Default
+    HZ100,
 };
 
 enum class MCUCommand : u8 {
@@ -349,14 +345,13 @@ enum class IrsResolution {
 };
 
 enum class IrsResolutionCode : u8 {
-    Size320x240 = 0x00, // Full pixel array
-    Size160x120 = 0x50, // Sensor Binning [2 X 2]
-    Size80x60 = 0x64,   // Sensor Binning [4 x 2] and Skipping [1 x 2]
-    Size40x30 = 0x69,   // Sensor Binning [4 x 2] and Skipping [2 x 4]
-    Size20x15 = 0x6A,   // Sensor Binning [4 x 2] and Skipping [4 x 4]
+    Size320x240 = 0x00,
+    Size160x120 = 0x50,
+    Size80x60 = 0x64,
+    Size40x30 = 0x69,
+    Size20x15 = 0x6A,
 };
 
-// Size of image divided by 300
 enum class IrsFragments : u8 {
     Size20x15 = 0x00,
     Size40x30 = 0x03,
@@ -417,7 +412,6 @@ struct MotionCalibration {
     std::array<MotionSensorCalibration, 3> gyro;
 };
 
-// Basic motion data containing data from the sensors and a timestamp in microseconds
 struct MotionData {
     float gyro_x{};
     float gyro_y{};
@@ -428,14 +422,12 @@ struct MotionData {
     u64 delta_timestamp{};
 };
 
-// Output from SPI read command containing user calibration magic
 struct MagicSpiCalibration {
     CalibrationMagic first;
     CalibrationMagic second;
 };
 static_assert(sizeof(MagicSpiCalibration) == 0x2, "MagicSpiCalibration is an invalid size");
 
-// Output from SPI read command containing left joystick calibration
 struct JoystickLeftSpiCalibration {
     std::array<u8, 3> max;
     std::array<u8, 3> center;
@@ -444,7 +436,6 @@ struct JoystickLeftSpiCalibration {
 static_assert(sizeof(JoystickLeftSpiCalibration) == 0x9,
               "JoystickLeftSpiCalibration is an invalid size");
 
-// Output from SPI read command containing right joystick calibration
 struct JoystickRightSpiCalibration {
     std::array<u8, 3> center;
     std::array<u8, 3> min;
@@ -742,7 +733,7 @@ static_assert(sizeof(VibrationPacket) == 0xA, "VibrationPacket is an invalid siz
 struct SubCommandPacket {
     OutputReport output_report;
     u8 packet_counter;
-    INSERT_PADDING_BYTES(0x8); // This contains vibration data
+    INSERT_PADDING_BYTES(0x8);
     union {
         SubCommand sub_command;
         MCUSubCommand mcu_sub_command;
@@ -764,11 +755,11 @@ struct SubCommandResponse {
     SubCommand sub_command;
     union {
         std::array<u8, 0x30> command_data;
-        SpiAddress spi_address;              // Reply from SPI_FLASH_READ subcommand
-        ExternalDeviceId external_device_id; // Reply from GET_EXTERNAL_DEVICE_INFO subcommand
-        DeviceInfo device_info;              // Reply from REQ_DEV_INFO subcommand
+        SpiAddress spi_address;
+        ExternalDeviceId external_device_id;
+        DeviceInfo device_info;
     };
-    u8 crc; // This is never used
+    u8 crc;
 };
 static_assert(sizeof(SubCommandResponse) == 0x40, "SubCommandResponse is an invalid size");
 #pragma pack(pop)
@@ -793,4 +784,4 @@ struct JoyconCallbacks {
     std::function<void(const std::vector<u8>&, IrsResolution)> on_camera_data;
 };
 
-} // namespace InputCommon::Joycon
+}

@@ -3,17 +3,6 @@
 
 #version 450
 
-// NVN HLE (Vulkan::Nvn::CounterEngine). One invocation, one scratch buffer.
-//   mode 2:     accumulator at word `acc` (64-bit) += the query result at words base+10..11.
-//   mode 3:     resolve of a CounterBatch: `count` events, 2 bits each in `program` (0 = the next
-//               query result of the area at words base.. is added, 1 = reset to 0, 2 = the
-//               running total is stored as the next report value at words out..), starting from
-//               and ending in the accumulator at word `acc`.
-//   mode 4:     `count` render conditions in consecutive 64-byte slots from word `base`
-//               (NVN_CONDITIONAL_RENDER_MODE_RENDER_IF_EQUAL, or _NOT_EQUAL when bit i of
-//               `program` is set). The two 64-bit counters of slot i's report pair were copied to
-//               its words 0..1 and 4..5; the predicate (1 = render) is stored at its word 8 for
-//               VK_EXT_conditional_rendering.
 
 layout(local_size_x = 1) in;
 

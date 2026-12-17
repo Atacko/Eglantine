@@ -23,4 +23,4 @@ static inline size_t GetInitialProcessBinarySize() {
     return InitialProcessBinarySizeMax;
 }
 
-} // namespace Kernel
+}

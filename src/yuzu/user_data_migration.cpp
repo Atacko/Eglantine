@@ -6,7 +6,6 @@
 
 // Copyright Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
 
 #include <QMap>
 #include <QMessageBox>
@@ -21,7 +20,6 @@
 #include "user_data_migration.h"
 #include "yuzu/migration_dialog.h"
 
-// Needs to be included at the end due to https://bugreports.qt.io/browse/QTBUG-73263
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
@@ -41,7 +39,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// The copy can't be stopped part way, so Escape and the close button must not hide the dialog.
 class CopyProgressDialog : public QProgressDialog {
 public:
     using QProgressDialog::QProgressDialog;
@@ -63,9 +60,6 @@ bool IsWithin(const fs::path& path, const fs::path& root) {
     return !relative.empty() && *relative.begin() != "..";
 }
 
-// Copies each tree over its destination, replacing files already there: the sources are the
-// folders in use, the destinations only hold what Eglantine created on its own. Checks for space
-// first, and on failure removes every file and folder it created. Returns an error message.
 QString CopyTrees(const std::vector<std::pair<fs::path, fs::path>>& trees, const fs::path& eden_dir,
                   CopyProgress& progress) {
     std::vector<fs::path> created;
@@ -144,15 +138,10 @@ QString CopyTrees(const std::vector<std::pair<fs::path, fs::path>>& trees, const
     return QString();
 }
 
-} // namespace
+}
 
 UserDataMigrator::UserDataMigrator(QMainWindow* main_window) {
-    // NOTE: Logging is not initialized yet, do not produce logs here.
 
-    // Check migration if config directory does not exist
-    // TODO: ProfileManager messes with us a bit here, and force-creates the
-    // /nand/system/save/8000000000000010/su/avators/profiles.dat file. Find a way to reorder
-    // operations and have it create after this guy runs.
     if (!std::filesystem::is_directory(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir))) {
         ShowMigrationPrompt(main_window);
     }
@@ -165,10 +154,8 @@ void UserDataMigrator::ShowMigrationPrompt(QMainWindow* main_window) {
     MigrationDialog migration_prompt;
     migration_prompt.setWindowTitle(QObject::tr("Migration"));
 
-    // mutually exclusive
     QButtonGroup* group = new QButtonGroup(&migration_prompt);
 
-    // MACRO MADNESS, indeed
 
 #define BUTTON(clazz, name, text, tooltip, checkState)                                             \
     clazz* name = new clazz(&migration_prompt);                                                    \
@@ -201,18 +188,15 @@ void UserDataMigrator::ShowMigrationPrompt(QMainWindow* main_window) {
         return;
     }
 
-    // makes my life easier
     qRegisterMetaType<Emulator>();
 
     QString prompt_text = Lookup(MigrationPromptPrefix);
 
-    // natural language processing is a nightmare
     for (const Emulator& emu : found) {
         prompt_text = prompt_text % QStringLiteral("\n ") % emu.name();
 
         QAbstractButton* button = migration_prompt.addButton(emu.name());
 
-        // This is cursed, but it's actually the most efficient way by a mile
         button->setProperty("emulator", QVariant::fromValue(emu));
     }
 
@@ -249,7 +233,6 @@ void UserDataMigrator::ShowMigrationCancelledMessage(QMainWindow* main_window) {
 
 void UserDataMigrator::MigrateUserData(QMainWindow* main_window, const bool clear_shader_cache,
                                        const MigrationWorker::MigrationStrategy strategy) {
-    // Create a dialog to let the user know it's migrating
     QProgressDialog* progress = new QProgressDialog(main_window);
     progress->setWindowTitle(QObject::tr("Migrating"));
     progress->setLabelText(QObject::tr("Migrating, this may take a while..."));
@@ -305,7 +288,6 @@ void UserDataMigrator::ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& 
     for (const Emulator& emu : legacy_emus) {
         const fs::path legacy_dir = emu.get_user_dir();
         std::error_code ec;
-        // Linked migrations share the folder on purpose.
         if (!fs::is_directory(legacy_dir, ec) || fs::equivalent(legacy_dir, eden_dir, ec)) {
             continue;
         }
@@ -325,7 +307,6 @@ void UserDataMigrator::ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& 
         return;
     }
 
-    // Group by old root so each root is shown once, followed by the folder names under it.
     QMap<QString, QStringList> folders_by_root;
     for (const Move& move : moves) {
         QString name =
@@ -361,7 +342,6 @@ void UserDataMigrator::ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& 
         return;
     }
 
-    // Copy each folder once; a folder inside another one is copied with it.
     std::vector<std::pair<fs::path, fs::path>> trees;
     for (const Move& move : moves) {
         const bool covered = std::any_of(moves.begin(), moves.end(), [&](const Move& other) {

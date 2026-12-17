@@ -31,7 +31,6 @@ Value::Value(f64 value) noexcept : type{Type::F64}, imm_f64{value} {}
 
 IR::Type Value::Type() const noexcept {
     if (IsPhi()) {
-        // The type of a phi node is stored in its flags
         return inst->Flags<IR::Type>();
     }
     if (IsIdentity()) {
@@ -94,4 +93,4 @@ bool Value::operator!=(const Value& other) const {
     return !operator==(other);
 }
 
-} // namespace Shader::IR
+}

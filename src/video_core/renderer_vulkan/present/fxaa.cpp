@@ -60,7 +60,6 @@ void FXAA::CreateShaders(const Device& device) {
 }
 
 void FXAA::CreateDescriptorPool(const Device& device) {
-    // 2 descriptors, 1 descriptor set per image
     m_descriptor_pool = CreateWrappedDescriptorPool(device, 2 * m_image_count, m_image_count);
 }
 
@@ -145,4 +144,4 @@ void FXAA::Draw(const Device& device, Scheduler& scheduler, size_t image_index, 
     *inout_image_view = *image.image_view;
 }
 
-} // namespace Vulkan
+}

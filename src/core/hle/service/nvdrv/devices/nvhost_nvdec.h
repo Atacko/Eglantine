@@ -27,4 +27,4 @@ public:
     void OnClose(DeviceFD fd) override;
 };
 
-} // namespace Service::Nvidia::Devices
+}

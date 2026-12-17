@@ -21,4 +21,4 @@ bool ClearMixBufferCommand::Verify(const AudioRenderer::CommandListProcessor& pr
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

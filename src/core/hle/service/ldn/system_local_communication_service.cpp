@@ -56,4 +56,4 @@ Result ISystemLocalCommunicationService::InitializeSystem2() {
     R_SUCCEED();
 }
 
-} // namespace Service::LDN
+}

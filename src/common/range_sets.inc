@@ -34,10 +34,6 @@ using RangeSetsAllocator =
                                boost::details::pool::default_mutex, 1024, 2048>;
 }
 
-// Sorted, disjoint, non-touching ranges in one array. The buffer cache looks these up tens of
-// thousands of times a frame and most lookups miss; sets stay small (Ocarina of Time: ~200 ranges
-// at a subtract, 763 at most), so moving a few hundred bytes on an insert costs less than tree
-// nodes from a locked pool.
 template <typename AddressType>
 struct RangeSet<AddressType>::RangeSetImpl {
     struct Range {
@@ -47,7 +43,6 @@ struct RangeSet<AddressType>::RangeSetImpl {
     using Iterator = typename std::vector<Range>::iterator;
     using ConstIterator = typename std::vector<Range>::const_iterator;
 
-    /// The first range ending after `address`, the first that could overlap what starts there.
     ConstIterator FirstEndingAfter(AddressType address) const {
         return std::upper_bound(
             m_ranges.begin(), m_ranges.end(), address,
@@ -59,7 +54,6 @@ struct RangeSet<AddressType>::RangeSetImpl {
         if (end_address <= base_address) {
             return;
         }
-        // Ranges that touch the new one join it: the first ending at or after its start...
         auto first = std::lower_bound(
             m_ranges.begin(), m_ranges.end(), base_address,
             [](const Range& range, AddressType value) { return range.upper < value; });
@@ -67,7 +61,6 @@ struct RangeSet<AddressType>::RangeSetImpl {
             m_ranges.push_back(Range{base_address, end_address});
             return;
         }
-        // ...up to the first starting after its end.
         const auto last = std::upper_bound(
             first, m_ranges.end(), end_address,
             [](AddressType value, const Range& range) { return value < range.lower; });
@@ -97,7 +90,6 @@ struct RangeSet<AddressType>::RangeSetImpl {
         const bool keep_left = left_lower < base_address;
         const bool keep_right = end_address < right_upper;
         if (keep_left && keep_right && last - first == 1) {
-            // Cut out of the middle of one range: it becomes two.
             first->upper = base_address;
             m_ranges.insert(last, Range{end_address, right_upper});
             return;
@@ -164,10 +156,6 @@ struct OverlapRangeSet<AddressType>::OverlapRangeSetImpl {
         AddressType end_address = base_address + static_cast<AddressType>(size);
         IntervalType interval{base_address, end_address};
         m_split_ranges_set += std::make_pair(interval, -amount);
-        // One pass, erasing the segments that dropped to zero or below in address order (the
-        // search restarted after every erase: quadratic in the segments of the range, and the
-        // GPU fencing thread does this for each downloaded buffer range while holding the buffer
-        // cache's lock). Erasing a node leaves the other iterators valid.
         auto it = m_split_ranges_set.lower_bound(interval);
         const auto end_it = m_split_ranges_set.upper_bound(interval);
         while (it != end_it) {
@@ -240,8 +228,6 @@ template <typename AddressType>
 RangeSet<AddressType>::RangeSet(RangeSet&& other) {
     m_impl = std::make_unique<RangeSet<AddressType>::RangeSetImpl>();
     m_impl->m_ranges = std::move(other.m_impl->m_ranges);
-    // A moved-from container is only "valid but unspecified". Callers hand ranges over by
-    // moving and then keep adding to the source (BufferCache::AccumulateFlushes).
     other.m_impl->m_ranges.clear();
 }
 
@@ -368,4 +354,4 @@ void OverlapRangeSet<AddressType>::ForEachInRange(AddressType base_address, size
     m_impl->ForEachInRange(base_address, size, std::move(func));
 }
 
-} // namespace Common
+}

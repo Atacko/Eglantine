@@ -64,7 +64,6 @@ public:
     IR::Cond GetImmediateCond() const;
     IR::AccType GetImmediateAccType() const;
 
-    // Only valid if not immediate
     HostLoc::Kind CurrentLocationKind(RegAlloc& reg_alloc) const;
     bool IsInGpr(RegAlloc& reg_alloc) const {
         return !IsImmediate() && CurrentLocationKind(reg_alloc) == HostLoc::Kind::Gpr;
@@ -375,4 +374,4 @@ void RAReg<T>::Realize() {
     }
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

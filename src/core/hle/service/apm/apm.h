@@ -20,4 +20,4 @@ public:
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::APM
+}

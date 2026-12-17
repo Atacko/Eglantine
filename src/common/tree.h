@@ -3,25 +3,9 @@
 // SPDX-FileCopyrightText: 2002 Niels Provos <provos@citi.umich.edu>
 // SPDX-License-Identifier: BSD-2-Clause
 
-/* $NetBSD: tree.h,v 1.8 2004/03/28 19:38:30 provos Exp $ */
-/* $OpenBSD: tree.h,v 1.7 2002/10/17 21:51:54 art Exp $ */
-/* $FreeBSD$ */
 
 #pragma once
 
-/*
- * This file defines data structures for red-black trees.
- *
- * A red-black tree is a binary search tree with the node color as an
- * extra attribute.  It fulfills a set of conditions:
- * - every search path from the root to a leaf consists of the
- *   same number of black nodes,
- * - each red node (except for the root) has a black parent,
- * - each leaf node is black.
- *
- * Every operation on a red-black tree is bounded as O(lg n).
- * The maximum height of a red-black tree is 2lg (n+1).
- */
 
 #include <cstdint>
 
@@ -721,4 +705,4 @@ constexpr T* RB_MAX(RBHead<T>& head) {
     return parent;
 }
 
-} // namespace Common::freebsd
+}

@@ -12,8 +12,6 @@
 
 namespace Core::Memory {
 
-/// Guest page ranges protected until their first CPU read. The caller holds read_trap_mutex
-/// except for the lock-free Empty() check. All ranges are half-open, in pages.
 class RasterizerReadTraps {
 public:
     bool Empty() const {
@@ -22,8 +20,6 @@ public:
 
     template <typename IsCached, typename Protect>
     void Arm(u64 first, u64 end, IsCached&& cached, Protect&& protect) {
-        // Whole images are rearmed even if only a few pages were read. Skip the protected
-        // ranges and collect new runs separately so insertion cannot invalidate the walk.
         boost::container::small_vector<std::pair<u64, u64>, 4> runs;
         const auto collect = [&](u64 begin, u64 limit) {
             u64 start = begin;
@@ -69,4 +65,4 @@ private:
     std::atomic<bool> empty{true};
 };
 
-} // namespace Core::Memory
+}

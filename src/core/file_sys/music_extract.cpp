@@ -47,7 +47,6 @@ struct Entry {
 struct Collected {
     std::vector<Entry> entries;
     std::string game_title;
-    // NUP/package cover art (PNG or JPEG bytes), embedded into every track.
     std::vector<u8> icon;
 };
 
@@ -93,9 +92,6 @@ VirtualDir FindSubdirCI(const VirtualDir& dir, std::string_view name) {
     return nullptr;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Loose folder dumps
-// -------------------------------------------------------------------------------------
 
 std::optional<std::filesystem::path> FindChildCI(const std::filesystem::path& parent,
                                                  std::string_view name) {
@@ -103,8 +99,6 @@ std::optional<std::filesystem::path> FindChildCI(const std::filesystem::path& pa
     if (!std::filesystem::is_directory(parent, ec)) {
         return std::nullopt;
     }
-    // Walk with explicit error codes: the range-for's increment throws on an I/O
-    // error, and nothing above catches filesystem_error.
     const auto lower = Lower(name);
     const std::filesystem::directory_iterator end{};
     for (auto it = std::filesystem::directory_iterator(parent, ec); !ec && it != end;
@@ -143,7 +137,6 @@ void CollectFromStreamDir(const VirtualDir& stream_dir, std::map<std::string, En
 
 bool CollectLoose(const std::filesystem::path& dump_root, RealVfsFilesystem& vfs,
                   const std::string& program_index, Collected& collected, std::string& error) {
-    // Collect the selected program's base and updates in order so newer streams replace older ones.
     std::vector<std::filesystem::path> romfs_dirs;
     const auto append_romfs = [&](const std::filesystem::path& storage) {
         auto program = std::optional{storage};
@@ -197,8 +190,6 @@ bool CollectLoose(const std::filesystem::path& dump_root, RealVfsFilesystem& vfs
                                  merged);
         }
     }
-    // No music streams is a valid, recognized dump: the caller reports "no
-    // music" rather than "unsupported source".
     collected.entries.reserve(merged.size());
     for (auto& [name, entry] : merged) {
         collected.entries.push_back(std::move(entry));
@@ -211,9 +202,6 @@ bool CollectLoose(const std::filesystem::path& dump_root, RealVfsFilesystem& vfs
     return true;
 }
 
-// ---------------------------------------------------------------------------------------------
-// NUP archives
-// -------------------------------------------------------------------------------------
 
 bool CollectNup(const std::string& game_path, RealVfsFilesystem& vfs, Collected& collected,
                 std::string& error) {
@@ -234,8 +222,6 @@ bool CollectNup(const std::string& game_path, RealVfsFilesystem& vfs, Collected&
         return false;
     }
 
-    // The romfs the game would see: the base package overlaid with the newest update,
-    // or the update alone when the container is a standalone update.
     VirtualDir merged;
     if (const auto base = container.FindBasePackage()) {
         merged = container.GetRomFSDir(*base);
@@ -257,7 +243,6 @@ bool CollectNup(const std::string& game_path, RealVfsFilesystem& vfs, Collected&
     const auto resource = FindSubdirCI(sound, "Resource");
     const auto stream = FindSubdirCI(resource, "Stream");
     if (stream == nullptr) {
-        // A valid archive; this game just stores no stream music.
         return true;
     }
     std::map<std::string, Entry> merged_files;
@@ -316,19 +301,10 @@ bool Collect(const std::string& game_path, RealVfsFilesystem& vfs, Collected& co
     return CollectLoose(*root, vfs, index, collected, error);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Track classification and clean names
-// -------------------------------------------------------------------------------------
 
-// A stream name split into its underscore tokens with the category markers
-// (BGM, Dm, ExampleMelody) peeled off the front. Demo music can hide behind the
-// song prefix - "BGM_Dm_*" belongs to the same cutscene family as the plain
-// "Dm_*" - so the peel keeps going past BGM.
 struct NameParts {
-    // Owned copies: the source string lives only inside ParseName, so views into
-    // it would dangle the moment the function returns.
     std::vector<std::string> tokens;
-    bool demo{}; // a Dm marker was peeled off
+    bool demo{};
 };
 
 NameParts ParseName(const std::string& entry_name) {
@@ -336,7 +312,7 @@ NameParts ParseName(const std::string& entry_name) {
         EndsWithCI(entry_name, ".bwav") ? entry_name.substr(0, entry_name.size() - 5) : entry_name;
     NameParts parts;
     std::size_t start = 0;
-    bool real = false; // a non-marker token has been seen
+    bool real = false;
     for (std::size_t i = 0; i <= stem.size(); ++i) {
         if (i != stem.size() && stem[i] != '_') {
             continue;
@@ -362,13 +338,11 @@ Kind KindOf(const std::string& name) {
     if (parts.demo && !parts.tokens.empty() && Lower(parts.tokens.front()) == "title") {
         return Kind::Title;
     }
-    // Layers the game mixes live: close/far ambience, vocal or noise stems, final-lap variants.
     for (const std::string_view marker : {"_Close_", "_Far_", "_Noise", "_Pad", "_Vocal_", "_FL"}) {
         if (stem.find(marker) != std::string::npos) {
             return Kind::Stems;
         }
     }
-    // Sequenced parts: intros, loops, jingles, outros and A/B/C sections.
     static constexpr std::array SegmentMarkers{
         "_Intro",  "_Loop", "_Jingle", "_Outro", "_OneShot", "_Prerace",
     };
@@ -387,8 +361,6 @@ Kind KindOf(const std::string& name) {
     return Kind::Bgm;
 }
 
-// Folder spelling of each kind, in Kind order; matches the checkboxes in the
-// extraction dialog so the disk layout reads like the choices behind it.
 constexpr std::array<std::string_view, KindCount> KindFolders{
     "Music", "Cutscenes", "Title", "Segments", "Stems",
 };
@@ -399,9 +371,6 @@ bool SafeComponent(std::string_view name) {
            name.find('\\') == std::string_view::npos;
 }
 
-// The output folder is kind/area components joined with '/', the file name one
-// component. Both trace back to the game's stream names, so both are checked
-// before anything is written below the chosen output directory.
 bool SafeOutputPath(const std::string& folder, const std::string& file_name) {
     if (!SafeComponent(file_name)) {
         return false;
@@ -419,8 +388,6 @@ bool SafeOutputPath(const std::string& folder, const std::string& file_name) {
     return true;
 }
 
-// Walks a folder's components below the output root once and remembers the
-// folders proven clean; true only when a component turns out to be a symlink.
 bool FolderHasSymlink(const std::filesystem::path& out_dir,
                       const std::filesystem::path& folder,
                       std::set<std::filesystem::path>& clean_folders) {
@@ -441,19 +408,12 @@ bool FolderHasSymlink(const std::filesystem::path& out_dir,
     return false;
 }
 
-// ---------------------------------------------------------------------------------------------
-// BWAV (NintendoWare wave), laid out as vgmstream reads it:
-//   0x00 "BWAV", 0x04 BOM, 0x0e channel count, then a 0x4C block per channel from 0x10.
-// ---------------------------------------------------------------------------------------------
 
 constexpr std::size_t ChannelBlockSize = 0x4C;
 constexpr u16 CodecPcm16 = 0;
 constexpr u16 CodecDsp = 1;
 constexpr u16 CodecNxOpus = 2;
 
-// Cap on one track's decoded PCM: far past anything a real game ships (the
-// longest known track decodes to ~60 MB), small enough that a corrupt header
-// claiming billions of samples cannot exhaust the machine before it is caught.
 constexpr u64 kMaxPcmBytes = 1ull << 30;
 
 struct BwavChannel {
@@ -540,8 +500,6 @@ bool ParseBwav(std::span<const u8> data, BwavInfo& info, std::string& note) {
         }
     }
     if (info.channels > 1) {
-        // vgmstream: the second channel's data offset sits at 0x8C; the per-channel stride
-        // is the difference to the first channel's data start.
         const u32 second_channel = ReadU32(data, 0x8C);
         info.interleave = second_channel > info.channel[0].data_start
                               ? second_channel - info.channel[0].data_start
@@ -554,9 +512,6 @@ s16 Clamp16(s32 sample) {
     return static_cast<s16>(std::clamp(sample, -0x8000, 0x7FFF));
 }
 
-// Byte offset of a channel's data, in the block-interleaved layout vgmstream reads:
-// blocks of `interleave` bytes, cycling through the channels. When one block holds the
-// whole channel (the usual case in these dumps) it degenerates to a contiguous read.
 std::size_t InterleavedOffset(u16 channels, u32 interleave, u16 channel,
                               std::size_t byte_in_channel) {
     if (interleave == 0 || channels <= 1) {
@@ -568,12 +523,6 @@ std::size_t InterleavedOffset(u16 channels, u32 interleave, u16 channel,
            within;
 }
 
-// One channel of Nintendo DSP 4-bit ADPCM. 8-byte frames: a header byte (scale in the
-// low nibble, coefficient index in the high one) followed by 14 samples as signed
-// nibbles, high nibble first, decoded exactly as vgmstream does.
-// Channel positions follow vgmstream: every channel is relative to channel 0's data
-// start (the per-channel +0x34 fields hold the same absolute offsets, so mixing them
-// with the interleave stride would double-count it).
 void DecodeDspChannel(std::span<const u8> data, const BwavChannel& channel, u32 base_start,
                       u16 channel_index, u16 channels, u32 interleave, std::span<s16> out) {
     s32 hist1 = channel.hist1;
@@ -610,7 +559,6 @@ void DecodeDspChannel(std::span<const u8> data, const BwavChannel& channel, u32 
             }
         }
     }
-    // Zero-fill anything the stored data does not cover.
     std::fill(out.begin() + done, out.end(), s16{});
 }
 
@@ -630,12 +578,6 @@ void DecodePcm16Channel(std::span<const u8> data, const BwavChannel& channel, u3
     std::fill(out.begin() + done, out.end(), s16{});
 }
 
-// ---------------------------------------------------------------------------------------------
-// NXOpus (Nintendo Switch Opus, BWAV codec 2), laid out as vgmstream reads it. Every
-// BWAV channel block points at its own Opus stream: a 0x80000001 "basic info" chunk,
-// then a 0x80000004 "data info" chunk whose region is a series of packets, each with a
-// big-endian size in an 8-byte header.
-// ---------------------------------------------------------------------------------------------
 
 struct NxOpusStream {
     u16 channels{};
@@ -655,8 +597,6 @@ u32 ReadU32BE(std::span<const u8> data, std::size_t offset) {
 
 bool ParseNxOpus(std::span<const u8> data, u32 stream_start, NxOpusStream& stream,
                  std::string& note) {
-    // The offsets and sizes come straight from the file, so widen before adding:
-    // a crafted chunk must not wrap a 32-bit sum past the bounds checks below.
     const std::size_t start = static_cast<std::size_t>(stream_start);
     if (start + 0x28 > data.size()) {
         note = "NXOpus header out of range";
@@ -674,7 +614,6 @@ bool ParseNxOpus(std::span<const u8> data, u32 stream_start, NxOpusStream& strea
         note = fmt::format("NXOpus: bad channel count {}", stream.channels);
         return false;
     }
-    // Opus decodes at 48 kHz; games that stored another rate still play 48 kHz audio.
     if (stream.sample_rate != 48000) {
         stream.sample_rate = 48000;
     }
@@ -754,10 +693,6 @@ bool DecodeBwav(std::span<const u8> data, DecodedTrack& out, std::string& note) 
         note = "no samples";
         return false;
     }
-    // The header's sample count drives every allocation below, so bound it
-    // before trusting it: PCM16 and DSP samples must physically fit in the
-    // stream (which also rejects truncated tracks), and no track may ask for
-    // more than a gigabyte of decoded audio.
     u64 needed = 0;
     for (const BwavChannel& channel : info.channel) {
         if (channel.codec == CodecPcm16) {
@@ -774,10 +709,6 @@ bool DecodeBwav(std::span<const u8> data, DecodedTrack& out, std::string& note) 
     out.sample_rate = static_cast<u32>(info.channel[0].sample_rate);
     out.channels = info.channels;
     out.pcm.assign(static_cast<std::size_t>(num_samples) * info.channels, 0);
-    // DSP and PCM channels are positioned from channel 0's data start (the per-channel
-    // +0x34 fields hold the same absolute offsets, so mixing them with the interleave
-    // stride would double-count it). NXOpus channels instead each own a full Opus stream
-    // at their +0x34 offset, and one stream can carry several audio channels.
     const u32 base_start = info.channel[0].data_start;
     u16 track_channel = 0;
     for (u16 ch = 0; ch < info.channels; ++ch) {
@@ -831,9 +762,6 @@ bool DecodeBwav(std::span<const u8> data, DecodedTrack& out, std::string& note) 
     return true;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Clean output names and embedded metadata
-// -------------------------------------------------------------------------------------
 
 bool IsAllDigits(std::string_view value) {
     return !value.empty() &&
@@ -842,16 +770,9 @@ bool IsAllDigits(std::string_view value) {
            });
 }
 
-// "BGM_XXX_YYY_0005" becomes folder "XXX" and title "YYY": the category markers
-// are dropped by ParseName, a single trailing numeric token is peeled off as the
-// cue id, the remaining tokens join with spaces, and a lone token lands directly
-// in the kind folder.
 struct CleanName {
     std::string folder;
     std::string title;
-    // The cue id peeled off the title. It folds back in when another stream
-    // cleans to the same name, so "Scene 0001" and "Scene 0002" keep their own
-    // identities instead of becoming "Scene 1" and "Scene 2".
     std::string cue;
 };
 
@@ -882,7 +803,6 @@ CleanName CleanNameFor(const std::string& entry_name) {
     return clean;
 }
 
-// What gets embedded into every written track.
 struct TrackTags {
     std::string title;
     std::string artist;
@@ -891,7 +811,6 @@ struct TrackTags {
     std::string_view cover_mime{};
 };
 
-// PNG and JPEG headers carry the pixel size; the OpusTags picture block wants it.
 void ImageInfo(std::span<const u8> data, std::string_view& mime, u32& width, u32& height) {
     mime = {};
     width = height = 0;
@@ -926,7 +845,6 @@ void ImageInfo(std::span<const u8> data, std::string_view& mime, u32& width, u32
     }
 }
 
-// ID3v2.4 with synch-safe sizes, written into the WAV "id3 " chunk.
 void PutSynchsafe(std::string& out, u32 value) {
     out.push_back(static_cast<char>((value >> 21) & 0x7F));
     out.push_back(static_cast<char>((value >> 14) & 0x7F));
@@ -936,7 +854,7 @@ void PutSynchsafe(std::string& out, u32 value) {
 
 void PutId3TextFrame(std::string& out, std::string_view id, std::string_view text) {
     std::string payload;
-    payload.push_back('\x03'); // UTF-8
+    payload.push_back('\x03');
     payload.append(text);
     payload.push_back('\0');
     out.append(id);
@@ -959,11 +877,11 @@ std::string MakeId3v2(const TrackTags& tags) {
     }
     if (!tags.cover.empty() && !tags.cover_mime.empty()) {
         std::string payload;
-        payload.push_back('\x03'); // UTF-8
+        payload.push_back('\x03');
         payload.append(tags.cover_mime);
         payload.push_back('\0');
-        payload.push_back('\x03'); // front cover
-        payload.push_back('\0');  // empty description
+        payload.push_back('\x03');
+        payload.push_back('\0');
         payload.append(reinterpret_cast<const char*>(tags.cover.data()), tags.cover.size());
         frames.append("APIC");
         PutSynchsafe(frames, static_cast<u32>(payload.size()));
@@ -980,9 +898,6 @@ std::string MakeId3v2(const TrackTags& tags) {
     return out;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Output writers
-// -------------------------------------------------------------------------------------
 
 bool WriteWav(const std::filesystem::path& path, const DecodedTrack& track,
               const TrackTags& tags) {
@@ -993,8 +908,6 @@ bool WriteWav(const std::filesystem::path& path, const DecodedTrack& track,
     const std::string id3 = MakeId3v2(tags);
     const u32 id3_chunk = static_cast<u32>(id3.size()) + (id3.size() % 2);
     const u32 data_size = static_cast<u32>(track.pcm.size() * sizeof(s16));
-    // Everything after the RIFF header: "WAVE", the fmt chunk, the data chunk
-    // and the id3 chunk.
     const u32 riff_size = 4 + (8 + 16) + (8 + data_size) + (8 + id3_chunk);
     const u32 byte_rate = track.sample_rate * track.channels * 2;
     const u16 block_align = track.channels * 2;
@@ -1025,18 +938,13 @@ bool WriteWav(const std::filesystem::path& path, const DecodedTrack& track,
             out.write("\0", 1);
         }
     }
-    // The final flush can still fail (disk full); check it, not just the writes.
     out.close();
     return out.good();
 }
 
-// -------------------------------------------------------------------------------------------
-// Ogg Opus output (RFC 7845). The encoder always runs at 48 kHz - Opus is a 48 kHz
-// codec - and the stream's original rate is kept in the OpusHead for reference.
-// -------------------------------------------------------------------------------------
 
 constexpr u32 OpusRate = 48000;
-constexpr std::size_t OpusFrameSamples = 960; // 20 ms
+constexpr std::size_t OpusFrameSamples = 960;
 
 void PutLE16(std::string& out, u16 value) {
     out.push_back(static_cast<char>(value & 0xFF));
@@ -1049,8 +957,6 @@ void PutLE32(std::string& out, u32 value) {
     }
 }
 
-// The Ogg page CRC: the non-reflected CRC-32 with polynomial 0x04c11db7, no final
-// xor, computed over the header with the CRC field zeroed plus the page body.
 u32 OggCrcUpdate(u32 crc, const u8* data, std::size_t size) {
     static const auto table = [] {
         std::array<u32, 256> out{};
@@ -1069,22 +975,16 @@ u32 OggCrcUpdate(u32 crc, const u8* data, std::size_t size) {
     return crc;
 }
 
-// Pages packets out to a file (RFC 3533). A packet bigger than a page's lacing
-// capacity - the tags packet when the cover art is large - is split across
-// pages with the continued flag; audio packets (20 ms each) never span.
 class OggWriter {
 public:
     OggWriter(std::ofstream& file, u32 stream_serial, u16 pre_skip)
         : out(file), serial(stream_serial), preskip(pre_skip) {}
 
-    // A header packet (OpusHead, OpusTags); its pages carry granule 0.
     bool WriteHeader(std::string_view packet) {
         header_pages = true;
         return Place(reinterpret_cast<const u8*>(packet.data()), packet.size()) && FlushPage();
     }
 
-    // A whole audio packet; a page closes once its body fills up, its granule
-    // counting the samples of every packet completed so far.
     bool AddAudio(std::string_view packet, std::size_t samples) {
         header_pages = false;
         pending_samples += static_cast<s64>(samples);
@@ -1101,10 +1001,6 @@ public:
     }
 
 private:
-    // Lacing values for the whole packet: runs of 255 closed by a remainder
-    // (0 when the size is a whole multiple of 255). A packet larger than a
-    // page's 255-entry lacing table spans pages, the continued flag set on
-    // each page that starts inside it.
     bool Place(const u8* data, std::size_t size) {
         std::vector<u8> values;
         std::size_t left = size;
@@ -1146,8 +1042,6 @@ private:
         std::memcpy(header.data() + 14, &serial, sizeof(serial));
         std::memcpy(header.data() + 18, &page_sequence, sizeof(page_sequence));
         header[26] = static_cast<u8>(lacing.size());
-        // The CRC covers the header with the CRC field zeroed, then the lacing table
-        // and the body (RFC 3533 6.1).
         u32 crc = OggCrcUpdate(0, header.data(), header.size());
         crc = OggCrcUpdate(crc, lacing.data(), lacing.size());
         crc = OggCrcUpdate(crc, reinterpret_cast<const u8*>(body.data()), body.size());
@@ -1179,8 +1073,6 @@ private:
     std::string body;
 };
 
-// Linear interpolation on the way up, box averaging on the way down: enough for
-// feeding a lossy encoder whose sources are DSP- or Opus-compressed already.
 std::vector<s16> ResampleTo48k(const std::vector<s16>& pcm, u16 channels, u32 from_rate) {
     if (from_rate == OpusRate || channels == 0 || pcm.empty()) {
         return pcm;
@@ -1252,7 +1144,6 @@ std::string Base64(const std::string& data) {
     return out;
 }
 
-// The OpusTags cover picture uses the FLAC picture block layout inside base64.
 std::string MakePictureBlock(std::span<const u8> cover, std::string_view mime, u32 width,
                              u32 height) {
     std::string out;
@@ -1261,14 +1152,14 @@ std::string MakePictureBlock(std::span<const u8> cover, std::string_view mime, u
             out.push_back(static_cast<char>((value >> shift) & 0xFF));
         }
     };
-    put_be32(3); // front cover
+    put_be32(3);
     put_be32(static_cast<u32>(mime.size()));
     out.append(mime);
-    put_be32(0); // empty description
+    put_be32(0);
     put_be32(width);
     put_be32(height);
-    put_be32(24); // depth
-    put_be32(0);  // colors
+    put_be32(24);
+    put_be32(0);
     put_be32(static_cast<u32>(cover.size()));
     out.append(reinterpret_cast<const char*>(cover.data()), cover.size());
     return out;
@@ -1318,8 +1209,6 @@ bool WriteOpus(const std::filesystem::path& path, const DecodedTrack& track,
         return false;
     }
 
-    // Mono and stereo through the plain encoder; wider layouts as uncoupled
-    // multistream so every channel survives.
     int opus_error = OPUS_OK;
     using EncoderPtr = std::unique_ptr<OpusEncoder, void (*)(OpusEncoder*)>;
     using MsEncoderPtr = std::unique_ptr<OpusMSEncoder, void (*)(OpusMSEncoder*)>;
@@ -1341,8 +1230,6 @@ bool WriteOpus(const std::filesystem::path& path, const DecodedTrack& track,
     if (opus_error != OPUS_OK || (!encoder && !ms_encoder)) {
         return false;
     }
-    // Game audio through a lossy encoder: 96 kbps stereo keeps the mix transparent
-    // at a fraction of the WAV size.
     const opus_int32 bitrate = track.channels == 1   ? 64000
                                : track.channels == 2 ? 96000
                                                     : 48000 * track.channels;
@@ -1357,22 +1244,20 @@ bool WriteOpus(const std::filesystem::path& path, const DecodedTrack& track,
     const u16 preskip = static_cast<u16>(std::clamp<opus_int32>(lookahead, 0, 0xFFFF));
 
     std::string head = "OpusHead";
-    head.push_back('\x01'); // version
+    head.push_back('\x01');
     head.push_back(static_cast<char>(track.channels));
     PutLE16(head, preskip);
-    PutLE32(head, track.sample_rate); // informational
-    PutLE16(head, 0);                 // output gain
+    PutLE32(head, track.sample_rate);
+    PutLE16(head, 0);
     if (mapping.empty()) {
         head.push_back('\x00');
     } else {
-        // Family 1: uncoupled streams, one per channel, identity mapping.
         head.push_back('\x01');
         head.push_back(static_cast<char>(mapping.size()));
         head.push_back('\x00');
         head.append(reinterpret_cast<const char*>(mapping.data()), mapping.size());
     }
 
-    // Players trim through the granule position, so one stream's serial is enough.
     const u32 serial =
         static_cast<u32>(Common::CityHash64(tags.title.data(), tags.title.size()) ^ pcm.size()) |
         1;
@@ -1385,8 +1270,6 @@ bool WriteOpus(const std::filesystem::path& path, const DecodedTrack& track,
     std::vector<s16> frame(OpusFrameSamples * track.channels);
     for (std::size_t start = 0; start < frames; start += OpusFrameSamples) {
         const std::size_t count = std::min(OpusFrameSamples, frames - start);
-        // The tail is zero-padded into a whole 20 ms frame; the granule position
-        // keeps the true sample count so the padding never plays.
         std::fill(frame.begin(), frame.end(), s16{});
         std::memcpy(frame.data(), pcm.data() + start * track.channels,
                     count * track.channels * sizeof(s16));
@@ -1408,7 +1291,6 @@ bool WriteOpus(const std::filesystem::path& path, const DecodedTrack& track,
         }
     }
     const bool ok = writer.Finish();
-    // The final flush can still fail (disk full); check it, not just the writes.
     out.close();
     return ok && out.good();
 }
@@ -1454,13 +1336,11 @@ u64 TrackDigest(const std::vector<s16>& pcm) {
                               pcm.size() * sizeof(s16));
 }
 
-// Duplicate detection keys on the PCM plus the playback shape: the same bytes
-// at a different sample rate or channel count are not the same track.
 std::tuple<u64, u32, u16> TrackKey(const DecodedTrack& track) {
     return {TrackDigest(track.pcm), track.sample_rate, track.channels};
 }
 
-} // namespace
+}
 
 std::string_view KindName(Kind kind) {
     switch (kind) {
@@ -1490,7 +1370,6 @@ bool ScanMusic(const std::string& game_path, SourceInfo& info) {
     info.game_title = collected.game_title;
     info.stream_count = collected.entries.size();
     info.cover = collected.icon;
-    // Replace, not accumulate: the caller may reuse one SourceInfo.
     info.kind_counts.fill(0);
     info.stream_bytes = 0;
     for (const auto& entry : collected.entries) {
@@ -1526,8 +1405,6 @@ Result ExtractMusic(const std::string& game_path, const Options& options,
         }
         return Result::NoMusic;
     }
-    // Drop the streams of unselected kinds so the totals, the output names and the
-    // manifest describe exactly what gets written.
     for (std::size_t index = collected.entries.size(); index-- > 0;) {
         if (!options.kinds[static_cast<std::size_t>(KindOf(collected.entries[index].name))]) {
             collected.entries.erase(collected.entries.begin() +
@@ -1542,8 +1419,6 @@ Result ExtractMusic(const std::string& game_path, const Options& options,
         return Result::NoMusic;
     }
 
-    // Bail before touching the destination: an already-cancelled run must not
-    // truncate an existing manifest or overwrite earlier tracks.
     if (cancel != nullptr && cancel->load()) {
         return Result::Cancelled;
     }
@@ -1564,9 +1439,6 @@ Result ExtractMusic(const std::string& game_path, const Options& options,
         state.bytes_total += entry.file != nullptr ? entry.file->GetSize() : 0;
     }
 
-    // Output naming: a kind folder first (Music, Cutscenes, Title, Segments,
-    // Stems), an area subfolder from the first remaining token, and the stream's
-    // cue id in place of a counter when several streams clean to the same name.
     struct OutputPlan {
         std::string folder;
         std::string title;
@@ -1593,8 +1465,6 @@ Result ExtractMusic(const std::string& game_path, const Options& options,
         }
         out.title = std::move(clean.title);
         out.cue = std::move(clean.cue);
-        // Case-folded keys: on a case-insensitive volume two spellings of one
-        // name are the same file, so the collision logic must see them as one.
         ++name_groups[{Lower(out.folder), Lower(out.title)}];
         cleans.push_back(std::move(out));
     }
@@ -1608,13 +1478,9 @@ Result ExtractMusic(const std::string& game_path, const Options& options,
         const auto key = std::make_pair(Lower(folder), Lower(title));
         std::string display = title;
         if (name_groups[key] > 1) {
-            // Collisions fold the stream's own cue id back in when it has one;
-            // a plain counter only when nothing distinguishes the names.
             display = cue.empty() ? fmt::format("{} {}", title, ++name_seen[key])
                                   : fmt::format("{} {}", title, cue);
         }
-        // Differently-marked streams can still clean to the same display name in
-        // Flat mode; number whatever is left.
         const std::string base = display;
         u32 extra = 1;
         while (!used_names.emplace(std::make_pair(Lower(folder), Lower(display))).second) {
@@ -1624,15 +1490,11 @@ Result ExtractMusic(const std::string& game_path, const Options& options,
         if (SafeOutputPath(plan.folder, display)) {
             plan.file_name = fmt::format("{}{}", display, extension);
         } else {
-            // The dump controls its stream names; refuse anything that could
-            // escape the output folder instead of writing it.
             plan.file_name.clear();
         }
         plans.push_back(std::move(plan));
     }
 
-    // The same tags go into every track; only the title changes. The cover comes
-    // from the chosen file, or from the NUP/package icon when none was chosen.
     TrackTags base_tags;
     base_tags.artist = collected.game_title.empty()
                            ? "Original OST"
@@ -1644,8 +1506,6 @@ Result ExtractMusic(const std::string& game_path, const Options& options,
     ImageInfo(base_tags.cover, base_tags.cover_mime, cover_width, cover_height);
 
     Summary summary;
-    // manifest.csv is a fresh regular file or the run fails: an unopenable or
-    // linked path must not silently drop the extraction record.
     std::string manifest_error;
     std::error_code manifest_link_ec;
     const auto manifest_path = options.out_dir / "manifest.csv";
@@ -1823,4 +1683,4 @@ Result ExtractMusic(const std::string& game_path, const Options& options,
     return Result::Success;
 }
 
-} // namespace FileSys::Music
+}

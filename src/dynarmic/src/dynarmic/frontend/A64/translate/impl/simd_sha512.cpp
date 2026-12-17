@@ -147,7 +147,7 @@ IR::U128 SM4Hash(IREmitter& ir, Vec Vn, Vec Vd, SM4RotationType type) {
 
     return roundresult;
 }
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::SHA512SU0(Vec Vn, Vec Vd) {
     const IR::U128 x = ir.GetQ(Vn);
@@ -234,11 +234,8 @@ bool TranslatorVisitor::SM3PARTW1(Vec Vm, Vec Vn, Vec Vd) {
     const IR::U128 eor_d_n = ir.VectorEor(d, n);
 
     const IR::U128 result_low_three_words = [&] {
-        // Move the top-most 3 words down one element (i.e. [3, 2, 1, 0] -> [0, 3, 2, 1])
         const IR::U128 shuffled_m = ir.VectorRotateWholeVectorRight(m, 32);
 
-        // We treat the uppermost word as junk data and don't touch/use it explicitly for now.
-        // Given we don't do anything with it yet, the fact we EOR into it doesn't matter.
         return ir.VectorEor(eor_d_n, ir.VectorRotateLeft(32, shuffled_m, 15));
     }();
 
@@ -249,7 +246,6 @@ bool TranslatorVisitor::SM3PARTW1(Vec Vm, Vec Vn, Vec Vd) {
             const IR::U32 low_result_word = ir.VectorGetElement(32, result, 0);
             const IR::U32 top_result_word = ir.Eor(top_eor_d_n, ir.RotateRight(low_result_word, ir.Imm8(17)));
 
-            // Now the uppermost word is well-defined data.
             result = ir.VectorSetElement(32, result, 3, top_result_word);
         }
 
@@ -297,4 +293,4 @@ bool TranslatorVisitor::SM4EKEY(Vec Vm, Vec Vn, Vec Vd) {
     return true;
 }
 
-}  // namespace Dynarmic::A64
+}

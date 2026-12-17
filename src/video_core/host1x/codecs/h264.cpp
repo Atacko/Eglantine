@@ -65,7 +65,6 @@ std::optional<std::span<const u8>> H264::ComposeFrame() {
 
     is_first_frame = false;
 
-    // Encode header
     H264BitWriter writer{};
     writer.WriteU(1, 24);
     writer.WriteU(0, 1);
@@ -85,7 +84,7 @@ std::optional<std::span<const u8>> H264::ComposeFrame() {
     writer.WriteUe(0);
     writer.WriteUe(0);
     writer.WriteBit(current_context.qpprime_y_zero_transform_bypass_flag.Value() != 0);
-    writer.WriteBit(false); // Scaling matrix present flag
+    writer.WriteBit(false);
 
     writer.WriteUe(
         static_cast<u32>(current_context.h264_parameter_set.log2_max_frame_num_minus4.Value()));
@@ -122,12 +121,11 @@ std::optional<std::span<const u8>> H264::ComposeFrame() {
     }
 
     writer.WriteBit(current_context.h264_parameter_set.flags.direct_8x8_inference.Value() != 0);
-    writer.WriteBit(false); // Frame cropping flag
-    writer.WriteBit(false); // VUI parameter present flag
+    writer.WriteBit(false);
+    writer.WriteBit(false);
 
     writer.End();
 
-    // H264 PPS
     writer.WriteU(1, 24);
     writer.WriteU(0, 1);
     writer.WriteU(3, 2);
@@ -157,7 +155,7 @@ std::optional<std::span<const u8>> H264::ComposeFrame() {
     writer.WriteBit(current_context.h264_parameter_set.redundant_pic_cnt_present_flag != 0);
     writer.WriteBit(current_context.h264_parameter_set.transform_8x8_mode_flag != 0);
 
-    writer.WriteBit(true); // pic_scaling_matrix_present_flag
+    writer.WriteBit(true);
 
     for (s32 index = 0; index < 6; index++) {
         writer.WriteBit(true);
@@ -214,15 +212,12 @@ void H264BitWriter::WriteScalingList(std::span<const u8> list, s32 start, s32 co
     if (count == 16) {
         u8 last_scale = 8;
         for (s32 index = 0; index < count; index++) {
-            // libavcodec has a zig zag LUT, but we dont need it, just use a magic
-            // constant which is a packing of 4 bits for each component of the table
             const u8 value = list[start + ((0xfeb7adc963258410 >> (index * 4)) & 0xf)];
             const s32 delta_scale = s32(value - last_scale);
             WriteSe(delta_scale);
             last_scale = value;
         }
     } else {
-        // ZigZag LUTs from libavcodec: this is the famous zigzag pattern found in the ffmpeg logo itself!
         static constexpr std::array<u8, 64> scan{
             0,  1,  8,  16, 9,  2,  3,  10,
             17, 24, 32, 25, 18, 11, 4,
@@ -309,4 +304,4 @@ void H264BitWriter::Flush() {
     buffer = 0;
     buffer_pos = 0;
 }
-} // namespace Tegra::Decoders
+}

@@ -40,4 +40,4 @@ private:
     KEvent* m_parent{};
 };
 
-} // namespace Kernel
+}

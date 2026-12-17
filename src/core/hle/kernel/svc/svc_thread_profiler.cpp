@@ -57,4 +57,4 @@ Result GetLastThreadInfo64From32(Core::System& system, ilp32::LastThreadContext*
     R_SUCCEED();
 }
 
-} // namespace Kernel::Svc
+}

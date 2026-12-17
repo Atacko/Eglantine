@@ -27,26 +27,19 @@ enum class CheatVmOpcodeType : u32 {
     PerformArithmeticStatic = 7,
     BeginKeypressConditionalBlock = 8,
 
-    // These are not implemented by Gateway's VM.
     PerformArithmeticRegister = 9,
     StoreRegisterToAddress = 10,
     Reserved11 = 11,
 
-    // This is a meta entry, and not a real opcode.
-    // This is to facilitate multi-nybble instruction decoding.
     ExtendedWidth = 12,
 
-    // Extended width opcodes.
     BeginRegisterConditionalBlock = 0xC0,
     SaveRestoreRegister = 0xC1,
     SaveRestoreRegisterMask = 0xC2,
     ReadWriteStaticRegister = 0xC3,
 
-    // This is a meta entry, and not a real opcode.
-    // This is to facilitate multi-nybble instruction decoding.
     DoubleExtendedWidth = 0xF0,
 
-    // Double-extended width opcodes.
     PauseProcess = 0xFF0,
     ResumeProcess = 0xFF1,
     DebugLog = 0xFFF,
@@ -75,7 +68,6 @@ enum class RegisterArithmeticType : u32 {
     LeftShift = 3,
     RightShift = 4,
 
-    // These are not supported by Gateway's VM.
     LogicalAnd = 5,
     LogicalOr = 6,
     LogicalNot = 7,
@@ -266,7 +258,6 @@ struct CheatVmOpcode {
 
 class DmntCheatVm {
 public:
-    /// Helper Type for DmntCheatVm <=> yuzu Interface
     class Callbacks {
     public:
         virtual ~Callbacks();
@@ -317,7 +308,6 @@ private:
     void SkipConditionalBlock(bool is_if);
     void ResetState();
 
-    // For implementing the DebugLog opcode.
     void DebugLog(u32 log_id, u64 value);
 
     void LogOpcode(const CheatVmOpcode& opcode);
@@ -327,4 +317,4 @@ private:
                                       MemoryAccessType mem_type, u64 rel_address);
 };
 
-}; // namespace Core::Memory
+};

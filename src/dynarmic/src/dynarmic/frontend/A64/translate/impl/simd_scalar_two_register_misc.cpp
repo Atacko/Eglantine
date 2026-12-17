@@ -82,7 +82,7 @@ bool SaturatedNarrow(TranslatorVisitor& v, Imm<2> size, Vec Vn, Vec Vd, Narrowin
     v.V_scalar(64, Vd, v.ir.VectorGetElement(64, result, 0));
     return true;
 }
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::ABS_1(Imm<2> size, Vec Vn, Vec Vd) {
     if (size != 0b11) {
@@ -328,4 +328,4 @@ bool TranslatorVisitor::USQADD_1(Imm<2> size, Vec Vn, Vec Vd) {
     return true;
 }
 
-}  // namespace Dynarmic::A64
+}

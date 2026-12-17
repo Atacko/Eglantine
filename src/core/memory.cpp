@@ -60,9 +60,6 @@ static inline bool AddressSpaceContains(const Common::PageTable& table, const Co
     return addr + size >= addr && addr + size <= max_addr;
 }
 
-// Implementation class used to keep the specifics of the memory subsystem hidden
-// from outside classes. This also allows modification to the internals of the memory
-// subsystem without needing to rebuild all files that make use of the memory interface.
 struct Memory::Impl final : PageClaimSink {
     explicit Impl(Core::System& system_) : system{system_} {}
 
@@ -96,9 +93,6 @@ struct Memory::Impl final : PageClaimSink {
         if (current_page_table->fastmem_arena) {
             host_buffer->Map(GetInteger(base), GetInteger(target) - DramMemoryMap::Base, size, perms, separate_heap);
         }
-        // Tracked contents changed with the mapping; their claims go back on the new pages, after
-        // the host mapping that reset their protection. Only remaps of the tracked (current)
-        // table move its claims.
         if (&page_table == current_page_table && !page_tracker_state.Empty()) [[unlikely]] {
             std::scoped_lock lk{read_trap_mutex};
             page_tracker_state.OnRemap(GetInteger(base) >> YUZU_PAGEBITS,
@@ -355,10 +349,6 @@ struct Memory::Impl final : PageClaimSink {
         return GetContiguousSpan(addr, size);
     }
 
-    /// Who writes: the guest or one of its services (Safe: device caches and the page tracker see
-    /// it), a host writer that only skips the device caches (Unsafe: the page tracker still sees
-    /// it, because the guest's memory changed) or the HLE's own result write-back (Untracked:
-    /// the mirror that holds the bytes already has them).
     enum class WriteMode : u8 { Safe, Unsafe, Untracked };
 
     bool WriteBlockImpl(const Common::ProcessAddress addr, const void* buffer, const std::size_t size, WriteMode mode) {
@@ -382,8 +372,6 @@ struct Memory::Impl final : PageClaimSink {
         });
     }
 
-    /// Memory changed through a raw pointer or a landed store: tracked pages turn dirty and lose
-    /// their write trap. The device caches are not told.
     void NotifyHostWrite(u64 vaddr, size_t size) {
         if (size == 0 || page_tracker_state.Empty()) [[likely]] {
             return;
@@ -437,8 +425,6 @@ struct Memory::Impl final : PageClaimSink {
 
     Result InvalidateDataCache(Common::ProcessAddress dest_addr, std::size_t size) {
         auto on_rasterizer = [&](const Common::ProcessAddress current_vaddr, const std::size_t offset, const std::size_t block_size) {
-            // dc ivac: Invalidate to point of coherency
-            // GPU flush -> CPU invalidate
             HandleRasterizerDownload(GetInteger(current_vaddr), block_size);
         };
         return PerformCacheOperation(dest_addr, size, on_rasterizer);
@@ -446,8 +432,6 @@ struct Memory::Impl final : PageClaimSink {
 
     Result StoreDataCache(Common::ProcessAddress dest_addr, std::size_t size) {
         auto on_rasterizer = [&](const Common::ProcessAddress current_vaddr, const std::size_t offset, const std::size_t block_size) {
-            // dc cvac: Store to point of coherency
-            // CPU flush -> GPU invalidate
             HandleCacheStore(GetInteger(current_vaddr), block_size);
         };
         return PerformCacheOperation(dest_addr, size, on_rasterizer);
@@ -455,8 +439,6 @@ struct Memory::Impl final : PageClaimSink {
 
     Result FlushDataCache(Common::ProcessAddress dest_addr, std::size_t size) {
         auto on_rasterizer = [&](const Common::ProcessAddress current_vaddr, const std::size_t offset, const std::size_t block_size) {
-            // dc civac: Store to point of coherency, and invalidate from cache
-            // CPU flush -> GPU invalidate
             HandleCacheStore(GetInteger(current_vaddr), block_size);
         };
         return PerformCacheOperation(dest_addr, size, on_rasterizer);
@@ -473,8 +455,6 @@ struct Memory::Impl final : PageClaimSink {
             host_buffer->Protect(vaddr, size, perm);
         }
 
-        // Iterate over a contiguous CPU address space, marking/unmarking the region.
-        // The region is at a granularity of CPU pages.
 
         const u64 num_pages = ((vaddr + size - 1) >> YUZU_PAGEBITS) - (vaddr >> YUZU_PAGEBITS) + 1;
 
@@ -483,14 +463,12 @@ struct Memory::Impl final : PageClaimSink {
             auto& entry = current_page_table->entries.GetUnchecked(vaddr >> YUZU_PAGEBITS);
             const auto [pointer, type, block] = entry.PointerTypeBlock(true);
             if (debug) {
-                // Switch page type to debug if now debug
                 switch (type) {
                 case Common::PageType::Unmapped:
                     ASSERT(false && "Attempted to mark unmapped pages as debug");
                     break;
                 case Common::PageType::RasterizerCachedMemory:
                 case Common::PageType::DebugMemory:
-                    // Page is already marked.
                     break;
                 case Common::PageType::Memory:
                     entry.MarkDebug(pointer, block);
@@ -499,14 +477,12 @@ struct Memory::Impl final : PageClaimSink {
                     UNREACHABLE();
                 }
             } else {
-                // Switch page type to non-debug if now non-debug
                 switch (type) {
                 case Common::PageType::Unmapped:
                     ASSERT(false && "Attempted to mark unmapped pages as non-debug");
                     break;
                 case Common::PageType::RasterizerCachedMemory:
                 case Common::PageType::Memory:
-                    // Don't mess with already non-debug or rasterizer memory.
                     break;
                 case Common::PageType::DebugMemory: {
                     entry.Store(false, Common::PageType::Memory, block, pointer);
@@ -527,8 +503,6 @@ struct Memory::Impl final : PageClaimSink {
             MarkRegionClaim(vaddr, size, PageClaim{.device = cached}, false);
             return;
         }
-        // With the page tracker on, page types change under the trap lock, so the tracker never
-        // acts on a page whose cached state changed after it looked at it.
         const u64 page_begin = vaddr >> YUZU_PAGEBITS;
         const u64 page_end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
         std::scoped_lock lk{read_trap_mutex};
@@ -536,33 +510,24 @@ struct Memory::Impl final : PageClaimSink {
             MarkRegionClaim(vaddr, size, PageClaim{.device = cached}, true);
             return;
         }
-        // Pages the tracker holds stay cached for it when the device releases them.
         page_tracker_state.SetDeviceCached(page_begin, page_end, cached);
     }
 
-    /// Whether the device memory manager caches the page: only it sets the page type on pages
-    /// the tracker does not cover. Called with read_trap_mutex held.
     bool DeviceCached(u64 page) const override {
         return page < current_page_table->entries.size() &&
                std::as_const(current_page_table->entries)[page].Type() ==
                    Common::PageType::RasterizerCachedMemory;
     }
 
-    /// The page tracker's decision for [page_begin, page_end). Called with read_trap_mutex held.
     void ApplyClaim(u64 page_begin, u64 page_end, PageClaim claim) override {
         MarkRegionClaim(page_begin << YUZU_PAGEBITS, (page_end - page_begin) << YUZU_PAGEBITS,
                         claim, true);
     }
 
-    /// Gives the pages of [vaddr, vaddr + size) the page type and host protection of `claim`:
-    /// guest accesses to a cached page take the slow path (writes always, reads under reactive
-    /// flushing or an access trap).
     void MarkRegionClaim(u64 vaddr, u64 size, PageClaim claim, bool trap_locked) {
         const bool cached = claim.Cached();
         if (current_page_table->fastmem_arena) {
             Common::MemoryPermission perm{};
-            // EDEN_NX2_NO_REACTIVE=1 drops the read traps on Switch 2 programs. Opt-in: without
-            // them a CPU read of GPU-written memory can see stale data.
             static const bool nx2_no_reactive = [] {
                 const char* value = std::getenv("EDEN_NX2_NO_REACTIVE");
                 return value != nullptr && value[0] == '1';
@@ -576,8 +541,6 @@ struct Memory::Impl final : PageClaimSink {
             if (!cached) {
                 perm |= Common::MemoryPermission::Write;
             }
-            // EDEN_NX2_PROTECT_STATS=1: how many protection changes the tracker makes, and what
-            // they cost, per 5 s (diagnostic).
             static const bool stats_enabled = std::getenv("EDEN_NX2_PROTECT_STATS") != nullptr;
             const bool spikes = VideoCommon::Nx2Spikes::Counting();
             const auto stats_start = stats_enabled || spikes
@@ -626,10 +589,6 @@ struct Memory::Impl final : PageClaimSink {
             }
         }
 
-        // Iterate over a contiguous CPU address space, which corresponds to the specified GPU
-        // address space, marking the region as un/cached. The region is marked un/cached at a
-        // granularity of CPU pages, hence why we iterate on a CPU page basis (note: GPU page size
-        // is different). This assumes the specified GPU address region is contiguous as well.
 
         const u64 num_pages = ((vaddr + size - 1) >> YUZU_PAGEBITS) - (vaddr >> YUZU_PAGEBITS) + 1;
         current_page_table->entries.CommitRegion(vaddr >> YUZU_PAGEBITS, (vaddr >> YUZU_PAGEBITS) + num_pages);
@@ -637,40 +596,27 @@ struct Memory::Impl final : PageClaimSink {
             auto& entry = current_page_table->entries.GetUnchecked(vaddr >> YUZU_PAGEBITS);
             const Common::PageType page_type = entry.Type();
             if (cached) {
-                // Switch page type to cached if now cached
                 switch (page_type) {
                 case Common::PageType::Unmapped:
-                    // It is not necessary for a process to have this region mapped into its address
-                    // space, for example, a system module need not have a VRAM mapping.
                     break;
                 case Common::PageType::DebugMemory:
                 case Common::PageType::Memory:
                     entry.MarkRasterizerCached();
                     break;
                 case Common::PageType::RasterizerCachedMemory:
-                    // There can be more than one GPU region mapped per CPU region, so it's common
-                    // that this area is already marked as cached.
                     break;
                 default:
                     UNREACHABLE();
                 }
             } else {
-                // Switch page type to uncached if now uncached
                 switch (page_type) {
                 case Common::PageType::Unmapped: // NOLINT(bugprone-branch-clone)
-                    // It is not necessary for a process to have this region mapped into its address
-                    // space, for example, a system module need not have a VRAM mapping.
                     break;
                 case Common::PageType::DebugMemory:
                 case Common::PageType::Memory:
-                    // There can be more than one GPU region mapped per CPU region, so it's common
-                    // that this area is already unmarked as cached.
                     break;
                 case Common::PageType::RasterizerCachedMemory: {
                     if (auto [ptr, _, block] = entry.PointerTypeBlock(true); ptr == 0) {
-                        // It's possible that this function has been called while updating the
-                        // pagetable after unmapping a VMA. In that case the underlying VMA will no
-                        // longer exist, and we should just leave the pagetable entry blank.
                         entry.Store(false, Common::PageType::Unmapped, block, 0);
                     } else {
                         entry.Store(false, Common::PageType::Memory, block, ptr);
@@ -684,10 +630,6 @@ struct Memory::Impl final : PageClaimSink {
         }
     }
 
-    /// Read traps replace reactive flushing's blanket read protection of every cached page: only
-    /// pages the GPU writes are protected, and each one only until its first read
-    /// (EDEN_NX2_READ_TRAPS=0 turns them off). Under NCE every fault is taken as a write, so they
-    /// are not used there.
     bool ReadTrapsEnabled() const {
         static const bool disabled = [] {
             const char* value = std::getenv("EDEN_NX2_READ_TRAPS");
@@ -700,7 +642,6 @@ struct Memory::Impl final : PageClaimSink {
 
     void RasterizerArmReadTraps(u64 vaddr, u64 size) {
         if (Settings::values.use_reactive_flushing.GetValue()) {
-            // Clean cached read areas also need invalidation when reactive flushing is enabled.
             read_trap_generation.fetch_add(1, std::memory_order_release);
         }
         if (vaddr == 0 || size == 0 || !AddressSpaceContains(*current_page_table, vaddr, size) ||
@@ -715,14 +656,12 @@ struct Memory::Impl final : PageClaimSink {
             return entries[page].Type() == Common::PageType::RasterizerCachedMemory;
         };
         armed_read_traps.Arm(first, end, cached, [&](u64 lower, u64 upper) {
-            // Reads that hit a cached read area must not skip the flush of a new trap.
             read_trap_generation.fetch_add(1, std::memory_order_release);
             host_buffer->Protect(lower << YUZU_PAGEBITS, (upper - lower) << YUZU_PAGEBITS,
                                  Common::MemoryPermission{});
         });
     }
 
-    /// Takes read permission away again from armed pages that were just cached again.
     void ProtectArmedPages(u64 vaddr, u64 size, bool trap_locked) {
         if (armed_read_traps.Empty()) {
             return;
@@ -739,7 +678,6 @@ struct Memory::Impl final : PageClaimSink {
         });
     }
 
-    /// A slow-path read of a cached page: its trap, if any, has done its job.
     void DisarmReadTraps(u64 vaddr, size_t size) {
         if (armed_read_traps.Empty()) {
             return;
@@ -749,7 +687,6 @@ struct Memory::Impl final : PageClaimSink {
         const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
         armed_read_traps.Disarm(first, end, [&](u64 lower, u64 upper) {
             for (u64 page = lower; page < upper; ++page) {
-                // Writes stay trapped, and reads too if the page tracker awaits an access.
                 if (page_tracker_state.Empty() || !page_tracker_state.AccessArmed(page)) {
                     host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE,
                                          Common::MemoryPermission::Read);
@@ -759,15 +696,6 @@ struct Memory::Impl final : PageClaimSink {
         });
     }
 
-    /**
-     * Maps a region of pages as a specific type.
-     *
-     * @param page_table The page table to use to perform the mapping.
-     * @param base       The base address to begin mapping at.
-     * @param size       The total size of the range in bytes.
-     * @param target     The target address to begin mapping from.
-     * @param type       The page type to map the memory as.
-     */
     void MapPages(Common::PageTable& page_table, Common::ProcessAddress base_address, u64 size,
                   Common::PhysicalAddress target, Common::PageType type) {
         auto base = GetInteger(base_address);
@@ -831,10 +759,8 @@ struct Memory::Impl final : PageClaimSink {
 
     template<typename F, typename G>
     [[nodiscard]] u8* GetPointerImpl(u64 vaddr, F&& on_unmapped, G&& on_rasterizer) const {
-        // AARCH64 masks the upper 16 bit of all memory accesses
         vaddr &= 0xffffffffffffULL;
         if (AddressSpaceContains(*current_page_table, vaddr, 1)) [[likely]] {
-            // Avoid adding any extra logic to this fast-path block
             const auto raw = current_page_table->entries[vaddr >> YUZU_PAGEBITS].Raw();
             if (auto pointer = Common::PageTable::PageEntryData::ExtractPointer(raw); pointer) [[likely]] {
                 return reinterpret_cast<u8*>(pointer + vaddr);
@@ -897,16 +823,10 @@ struct Memory::Impl final : PageClaimSink {
         return base;
     }
 
-    /// @brief Reads a particular data type out of memory at the given virtual address.
-    /// @param vaddr The virtual address to read the data type from.
-    /// @tparam T The data type to read out of memory.
-    /// @returns The instance of T read from the specified virtual address.
     template <typename T>
     inline T Read(Common::ProcessAddress vaddr) noexcept requires(std::is_trivially_copyable_v<T>) {
         const u64 addr = GetInteger(vaddr);
         if (auto const ptr = GetPointerImpl(addr, [addr]() {
-            // A guest spinning on a bad pointer reads unmapped memory tens of thousands of times
-            // a second: keep the first ones and then a sample.
             static std::atomic<u64> unmapped_reads{};
             if (const u64 count = unmapped_reads.fetch_add(1); count < 1000 || count % 100000 == 0) {
                 LOG_ERROR(HW_Memory, "Unmapped Read{} @ {:#016x} (#{})", sizeof(T) * 8, addr, count);
@@ -915,9 +835,6 @@ struct Memory::Impl final : PageClaimSink {
         }, [&]() {
             HandleRasterizerDownload(addr, sizeof(T));
         }); ptr) [[likely]] {
-            // It may be tempting to rewrite this particular section to use "reinterpret_cast";
-            // afterall, it's trivially copyable so surely it can be copied ov- Alignment.
-            // Remember, alignment. memcpy() will deal with all the alignment extremely fast.
             T result{};
             std::memcpy(&result, ptr, sizeof(T));
             return result;
@@ -925,9 +842,6 @@ struct Memory::Impl final : PageClaimSink {
         return T{};
     }
 
-    /// @brief Writes a particular data type to memory at the given virtual address.
-    /// @param vaddr The virtual address to write the data type to.
-    /// @tparam T The data type to write to memory.
     template <typename T>
     inline void Write(Common::ProcessAddress vaddr, const T data) noexcept requires(std::is_trivially_copyable_v<T>) {
         const u64 addr = GetInteger(vaddr);
@@ -990,8 +904,6 @@ struct Memory::Impl final : PageClaimSink {
         return true;
     }
 
-    /// Several guest cores often touch adjacent NVN buffer pages together. A protection change
-    /// usually finishes before a blocked thread could resume. Bound the spin for longer operations.
     std::unique_lock<std::mutex> LockPageTracker() {
         std::unique_lock lock{read_trap_mutex, std::try_to_lock};
         if (!lock.owns_lock()) {
@@ -1006,10 +918,6 @@ struct Memory::Impl final : PageClaimSink {
         return lock;
     }
 
-    /// Runs the access-trap callbacks of tracked pages in [vaddr, vaddr + size) on this thread,
-    /// before the access lands, without the trap lock. Returns whether the device caches still
-    /// have to see the access (a page there is untracked or device cached). A faulting store
-    /// will be retried, so publish its dirty state under the same lock before returning.
     bool TrackerAccess(u64 vaddr, size_t size, bool retry_write = false) {
         if (size == 0) {
             return true;
@@ -1038,21 +946,16 @@ struct Memory::Impl final : PageClaimSink {
         }
         auto lk = LockPageTracker();
         page_tracker_state.FinishAccess(hits);
-        // The callbacks ran without the lock and may have changed the tracking (untracked or
-        // device-cached pages): decide on the state the access lands in.
         return retry_write ? page_tracker_state.OnWrite(page_begin, page_end)
                            : page_tracker_state.NeedsDevicePath(page_begin, page_end);
     }
 
-    /// A cached page is about to be written: access traps there call back first.
     void TrackerPreWrite(u64 vaddr, size_t size) {
         if (page_tracker_state.HasAccessTraps()) [[unlikely]] {
             TrackerAccess(vaddr, size);
         }
     }
 
-    /// A guest write to cached pages: tracked pages turn dirty and lose their write trap. Returns
-    /// whether the device caches still have to see the write.
     bool TrackerWrite(u64 vaddr, size_t size) {
         if (size == 0) {
             return true;
@@ -1063,9 +966,6 @@ struct Memory::Impl final : PageClaimSink {
                                           ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1);
     }
 
-    /// A store to cached pages is about to land: access traps call back first, and the device
-    /// caches see it unless only the page tracker caches those pages. The page tracker counts the
-    /// store once it landed (NotifyHostWrite), so a collect in between cannot miss it.
     void RasterizerPreWrite(VAddr v_address, size_t size) {
         if (!page_tracker_state.Empty() && !TrackerAccess(v_address, size)) [[unlikely]] {
             return;
@@ -1073,7 +973,6 @@ struct Memory::Impl final : PageClaimSink {
         HandleRasterizerWrite(v_address, size);
     }
 
-    /// A data cache clean of cached pages: the page tracker and the device caches see a write.
     void HandleCacheStore(VAddr v_address, size_t size) {
         if (!page_tracker_state.Empty() && !TrackerWrite(v_address, size)) [[unlikely]] {
             return;
@@ -1083,8 +982,6 @@ struct Memory::Impl final : PageClaimSink {
 
     void HandleRasterizerDownload(VAddr v_address, size_t size) {
         if (!page_tracker_state.Empty()) [[unlikely]] {
-            // Access traps call back first. Pages only the tracker caches have nothing for the
-            // device caches to flush.
             if (!TrackerAccess(v_address, size)) {
                 return;
             }
@@ -1096,8 +993,6 @@ struct Memory::Impl final : PageClaimSink {
         }
         const size_t core = system.GetCurrentHostThreadID();
         if (core >= Core::Hardware::NUM_CPU_CORES) {
-            // A service thread has no slot in the arrays below, and it does not use a slot of a
-            // core. It keeps no area, so it asks on each read.
             if (static std::atomic_flag logged; !logged.test_and_set(std::memory_order_relaxed)) {
                 LOG_INFO(HW_Memory, "Read of cached guest memory from a thread that is not a core");
             }
@@ -1131,11 +1026,10 @@ struct Memory::Impl final : PageClaimSink {
             v_address, []() {}, []() {});
         constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
         const size_t core = (std::min)(system.GetCurrentHostThreadID(),
-                                     sys_core); // any other calls threads go to syscore.
+                                     sys_core);
         if (!gpu_device_memory) [[unlikely]] {
             gpu_device_memory = &system.Host1x().MemoryManager();
         }
-        // Guard on sys_core;
         if (core == sys_core) [[unlikely]] {
             sys_core_guard.lock();
         }
@@ -1153,7 +1047,6 @@ struct Memory::Impl final : PageClaimSink {
                 return;
             }
             if (current_area.last_address != subaddress) {
-                // Short circuit the need to check for address/size
                 auto const do_collection = (address != 0 && size != 0)
                     && system.GPU().OnCPUWrite(address, size);
                 if (do_collection) {
@@ -1174,11 +1067,10 @@ struct Memory::Impl final : PageClaimSink {
     void InvalidateGPUMemory(u8* p, size_t size) {
         constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
         const size_t core = (std::min)(system.GetCurrentHostThreadID(),
-                                     sys_core); // any other calls threads go to syscore.
+                                     sys_core);
         if (!gpu_device_memory) [[unlikely]] {
             gpu_device_memory = &system.Host1x().MemoryManager();
         }
-        // Guard on sys_core;
         if (core == sys_core) [[unlikely]] {
             sys_core_guard.lock();
         }
@@ -1200,7 +1092,6 @@ struct Memory::Impl final : PageClaimSink {
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
     RasterizerReadTraps armed_read_traps;
-    /// Guards read traps, and page types and the page tracker while the tracker is enabled.
     std::mutex read_trap_mutex;
     std::atomic<bool> page_tracker_enabled{};
     PageTrackerState page_tracker_state{*this};
@@ -1309,7 +1200,6 @@ bool Memory::TryReadNormalPage(Common::ProcessAddress addr, void* dst, size_t si
         address - backing > buffer.BackingSize() - size) {
         return false;
     }
-    // The physical backing stays mapped for the lifetime of this process's device memory.
     std::memcpy(dst, reinterpret_cast<const void*>(address), size);
     return std::bit_cast<u64>(mapping) == std::bit_cast<u64>(entry.Raw());
 }
@@ -1463,8 +1353,6 @@ bool Memory::InvalidateNCE(Common::ProcessAddress vaddr, size_t size) {
     if (rasterizer) {
         bool device_path = true;
         if (!impl->page_tracker_state.Empty()) [[unlikely]] {
-            // The store runs again after this returns: access traps call back before it, and a
-            // tracked page turns dirty and writable.
             device_path = impl->TrackerAccess(GetInteger(vaddr), size, true);
         }
         if (device_path) {
@@ -1543,7 +1431,7 @@ void CollectPageRuns(u64 va, u64 size, std::mutex& mutex,
     }
 }
 
-} // Anonymous namespace
+}
 
 void PageTracker::CollectDirty(u64 id, u64 va, u64 size, std::vector<std::pair<u64, u64>>& runs) {
     CollectPageRuns(va, size, impl.read_trap_mutex, runs, [&](u64 begin, u64 end) {
@@ -1609,4 +1497,4 @@ void PageTracker::DisarmAccessTrap(u64 id, u64 va, u64 size) {
                                          ((va + size - 1) >> YUZU_PAGEBITS) + 1);
 }
 
-} // namespace Core::Memory
+}

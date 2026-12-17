@@ -7,4 +7,4 @@ namespace AndroidSettings {
 
 Values values;
 
-} // namespace AndroidSettings
+}

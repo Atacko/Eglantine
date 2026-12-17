@@ -15,7 +15,7 @@ void WriteSample(Tegra::Decoders::VpxRangeEncoder& encoder, unsigned seed, int c
         encoder.Write(bit, probability);
     }
 }
-} // namespace
+}
 
 TEST_CASE("VP9 range encoder preserves the legacy bitstream", "[vp9]") {
     Tegra::Decoders::VpxRangeEncoder encoder;

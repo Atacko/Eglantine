@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// SDL will break our main function in yuzu-cmd if we don't define this before adding SDL.h
 #define SDL_MAIN_HANDLED
 #include <SDL3/SDL.h>
 
@@ -104,7 +103,6 @@ void SdlConfig::ReadSdlPlayerValues(const std::size_t player_index) {
         const auto profile_name =
             ReadStringSetting(std::string(player_prefix).append("profile_name"));
         if (profile_name.empty()) {
-            // Use the global input config
             player = Settings::values.players.GetValue(true)[player_index];
             player.profile_name = "";
             return;
@@ -213,7 +211,6 @@ void SdlConfig::SaveSdlPlayerValues(const std::size_t player_index) {
 
     const auto& player = Settings::values.players.GetValue()[player_index];
     if (IsCustomConfig() && player.profile_name.empty()) {
-        // No custom profile selected
         return;
     }
 

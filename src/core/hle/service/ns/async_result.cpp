@@ -14,7 +14,7 @@ IAsyncResult::IAsyncResult(Core::System& system_, Service::Event* event_)
     static const FunctionInfo functions[] = {
         {0, nullptr, "Get"},
         {1, D<&IAsyncResult::Cancel>, "Cancel"},
-        {2, nullptr, "GetErrorContext"}, // 4.0.0+
+        {2, nullptr, "GetErrorContext"},
     };
     // clang-format on
 
@@ -32,4 +32,4 @@ Result IAsyncResult::Cancel() {
     R_SUCCEED();
 }
 
-} // namespace Service::NS
+}

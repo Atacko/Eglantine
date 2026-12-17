@@ -39,7 +39,7 @@ bool Silent(std::span<const s16> samples) {
     return std::ranges::all_of(samples, [](s16 sample) { return sample == 0; });
 }
 
-} // namespace
+}
 
 TEST_CASE("Audio output conceals short gaps and fades out during a longer stall", "[audio_core]") {
     Core::System system;

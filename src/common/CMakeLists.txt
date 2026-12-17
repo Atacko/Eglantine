@@ -5,7 +5,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # SPDX-FileCopyrightText: 2018 yuzu Emulator Project SPDX-License-Identifier:
-# GPL-2.0-or-later
 
 if(DEFINED ENV{AZURECIREPO})
     set(BUILD_REPOSITORY $ENV{AZURECIREPO})
@@ -20,11 +19,6 @@ if(DEFINED ENV{DISPLAYVERSION})
     set(DISPLAY_VERSION $ENV{DISPLAYVERSION})
 endif()
 
-# The display identity: what the window title and the About dialog show. CI
-# writes it next to the GIT-* files GetSCMRev reads (.github/actions/setup-build
-# for the plain legs, the Nix job's "Write SCM files" step for the flake). A
-# local build has no such file and falls back to the version composed from those
-# files, so nothing here can produce an empty title.
 set(EGLANTINE_DISPLAY_VERSION "")
 if(EXISTS "${CMAKE_SOURCE_DIR}/GIT-DISPLAY")
     file(READ "${CMAKE_SOURCE_DIR}/GIT-DISPLAY" EGLANTINE_DISPLAY_VERSION)
@@ -33,15 +27,11 @@ elseif(DEFINED ENV{DISPLAYVERSION})
     set(EGLANTINE_DISPLAY_VERSION $ENV{DISPLAYVERSION})
 endif()
 
-# Where the binary came from, when the packaging layer wants to say so (the Nix
-# package sets this to "nix"). Rendered in parentheses after the identity.
 set(EGLANTINE_BUILD_FLAVOUR "")
 if(DEFINED ENV{EGLANTINE_FLAVOUR})
     set(EGLANTINE_BUILD_FLAVOUR $ENV{EGLANTINE_FLAVOUR})
 endif()
 
-# Both values end up inside C string literals. Git allows quotes and backslashes
-# in a ref name, and configure_file would paste them through verbatim.
 foreach(_var EGLANTINE_DISPLAY_VERSION EGLANTINE_BUILD_FLAVOUR)
     if(${_var})
         string(REPLACE "\\" "\\\\" ${_var} "${${_var}}")
@@ -51,7 +41,6 @@ endforeach()
 
 include(GenerateSCMRev)
 
-# Keep exception-enabled implementations at the remaining library boundaries.
 add_library(common_exception_boundary OBJECT
     exception_boundary.cpp
     exception_boundary.h
@@ -270,12 +259,9 @@ endif()
 if(MSVC)
     target_compile_options(
         common
-        PRIVATE /we4242 # 'identifier': conversion from 'type1' to 'type2', possible
-        # loss of data
-        /we4254 # 'operator': conversion from 'type1:field_bits' to
-        # 'type2:field_bits', possible loss of data
-        /we4800 # Implicit conversion from 'type' to bool. Possible
-        # information loss
+        PRIVATE /we4242
+        /we4254
+        /we4800
     )
 else()
     set_source_files_properties(
@@ -284,7 +270,6 @@ else()
         COMPILE_OPTIONS
         "-Wno-implicit-fallthrough;-Wno-missing-declarations;-Wno-missing-field-initializers")
 
-    # Get around GCC failing with intrinsics in Debug
     if(CXX_GCC AND CMAKE_BUILD_TYPE MATCHES "Debug")
         set_property(
             SOURCE stb.cpp
@@ -300,8 +285,6 @@ if(CXX_CLANG)
     target_compile_definitions(
         common
         PRIVATE
-        # Clang 14 and earlier have errors when explicitly instantiating
-        # Settings::Setting
         $<$<VERSION_LESS:$<CXX_COMPILER_VERSION>,15>:CANNOT_EXPLICITLY_INSTANTIATE>)
 endif()
 
@@ -320,13 +303,11 @@ endif()
 target_link_libraries(common PUBLIC fmt::fmt stb::headers Threads::Threads)
 target_link_libraries(common PRIVATE lz4::lz4 zstd::zstd)
 
-# Please refer to src/common/demangle.cpp
 if (WIN32)
     target_link_libraries(common PRIVATE LLVM::Demangle)
 endif()
 
 if(ANDROID)
-    # For ASharedMemory_create
     target_link_libraries(common PRIVATE android)
 endif()
 

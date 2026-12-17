@@ -10,8 +10,6 @@ layout(binding = 0) uniform sampler2D color_texture;
 void main() {
     vec2 image_size = vec2(textureSize(color_texture, 0));
     vec2 footprint = (abs(dFdx(frag_tex_coord)) + abs(dFdy(frag_tex_coord))) * image_size;
-    // The replay selects this pass only for exact 1:1, 2:1 and 4:1 integer crop ratios.
-    // A linear sample covers one or two texels. A 4:1 axis combines two adjacent pairs.
     bool wide = footprint.x > 3.0;
     bool tall = footprint.y > 3.0;
     vec2 dx = vec2(1.0 / image_size.x, 0.0);

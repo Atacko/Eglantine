@@ -24,7 +24,6 @@ void CompressBCN(std::span<const uint8_t> data, uint32_t width, uint32_t height,
         for (u32 y = 0; y < height; y += 4) {
             auto compress_row = [z, y, width, height, plane_dim, f, data, output]() {
                 for (u32 x = 0; x < width; x += 4) {
-                    // Gather 4x4 block of RGBA texels
                     u8 input_colors[4][4][4];
                     bool any_alpha = false;
 
@@ -83,4 +82,4 @@ void CompressBC3(std::span<const uint8_t> data, uint32_t width, uint32_t height,
                            });
 }
 
-} // namespace Tegra::Texture::BCN
+}

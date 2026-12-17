@@ -23,4 +23,4 @@ private:
     Result HasAccountRestrictedRightsInRunningApplications(Out<bool> out_is_restricted);
 };
 
-} // namespace Service::NS
+}

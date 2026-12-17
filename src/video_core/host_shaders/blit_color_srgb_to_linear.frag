@@ -8,8 +8,6 @@ layout(binding = 0) uniform sampler2D tex;
 layout(location = 0) in vec2 texcoord;
 layout(location = 0) out vec4 color;
 
-// Copy of an sRGB-encoded source into a linear destination: the piecewise sRGB decode on the
-// color channels, alpha unchanged.
 void main() {
     const vec4 value = textureLod(tex, texcoord, 0);
     const vec3 low = value.rgb / 12.92;

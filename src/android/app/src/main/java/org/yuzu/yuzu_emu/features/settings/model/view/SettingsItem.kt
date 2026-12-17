@@ -25,13 +25,6 @@ import org.yuzu.yuzu_emu.network.NetDataValidators
 import org.yuzu.yuzu_emu.utils.LosslessScalingHelper
 import org.yuzu.yuzu_emu.utils.NativeConfig
 
-/**
- * ViewModel abstraction for an Item in the RecyclerView powering SettingsFragments.
- * Each one corresponds to a [AbstractSetting] object, so this class's subclasses
- * should vaguely correspond to those subclasses. There are a few with multiple analogues
- * and a few with none (Headers, for example, do not correspond to anything in the ini
- * file.)
- */
 abstract class SettingsItem(
     val setting: AbstractSetting,
     @StringRes val titleId: Int,
@@ -57,12 +50,10 @@ abstract class SettingsItem(
 
     val isEditable: Boolean
         get() {
-            // Can't change docked mode toggle when using handheld mode
             if (setting.key == BooleanSetting.USE_DOCKED_MODE.key) {
                 return NativeInput.getStyleIndex(0) != NpadStyleIndex.Handheld
             }
 
-            // Can't edit enable_qlaunch_button if firmware is not available
             if (setting.key == BooleanSetting.ENABLE_QLAUNCH_BUTTON.key) {
                 return NativeLibrary.isFirmwareAvailable()
             }
@@ -73,22 +64,18 @@ abstract class SettingsItem(
                 return false
             }
 
-            // A frame rate target moves the multiplier on its own
             if (setting.key == IntSetting.RENDERER_FRAME_GEN_MULTIPLIER.key &&
                 frameGenTargetRate != 0
             ) {
                 return false
             }
 
-            // Can't edit settings that aren't saveable in per-game config even if they are switchable
             if (NativeConfig.isPerGameConfigLoaded() && !setting.isSaveable) {
                 return false
             }
 
             if (!NativeLibrary.isRunning()) return true
 
-            // Prevent editing settings that were modified in per-game config while editing global
-            // config
             if (!NativeConfig.isPerGameConfigLoaded() && !setting.global) {
                 return false
             }
@@ -158,12 +145,10 @@ abstract class SettingsItem(
             override fun reset() {}
         }
 
-        // Extension for putting SettingsItems into a hashmap without repeating yourself
         fun HashMap<String, SettingsItem>.put(item: SettingsItem) {
             put(item.setting.key, item)
         }
 
-        // List of all general
         val settingsItems = HashMap<String, SettingsItem>().apply {
             put(StringInputSetting(StringSetting.DEVICE_NAME, titleId = R.string.device_name))
             put(
@@ -999,7 +984,6 @@ abstract class SettingsItem(
                     descriptionId = R.string.renderer_debug_description
                 )
             )
-            // BCn texture patching debug override
             put(
                 SwitchSetting(
                     BooleanSetting.RENDERER_PATCH_OLD_QCOM_DRIVERS,
@@ -1032,7 +1016,6 @@ abstract class SettingsItem(
                 )
             )
 
-            // GPU Logging settings
             put(
                 SingleChoiceSetting(
                     ByteSetting.GPU_LOG_LEVEL,
@@ -1129,7 +1112,6 @@ abstract class SettingsItem(
             }
             put(SwitchSetting(fastmem, R.string.fastmem))
 
-            // Applet Settings
             put(
                 SingleChoiceSetting(
                     IntSetting.SWKBD_APPLET,

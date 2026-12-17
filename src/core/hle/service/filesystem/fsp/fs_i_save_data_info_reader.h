@@ -50,4 +50,4 @@ private:
     u64 next_entry_index = 0;
 };
 
-} // namespace Service::FileSystem
+}

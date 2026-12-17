@@ -35,7 +35,6 @@ constexpr DAddr c = 16 * HIGH_PAGE_SIZE;
 
 class RasterizerInterface {
 public:
-    /// The upload walk hashes hot pages through this; the tests have no guest memory to read.
     template <typename T>
     T* GetPointer(DAddr) {
         return nullptr;
@@ -93,7 +92,7 @@ private:
     size_t update_calls = 0;
 };
 
-} // Anonymous namespace
+}
 
 using MemoryTracker = VideoCommon::MemoryTrackerBase<RasterizerInterface>;
 
@@ -669,12 +668,10 @@ TEST_CASE("Rasterizer read traps handle fragmented images", "[cpu_readback][read
 
 TEST_CASE("Consumed read traps rearm on the next GPU write", "[cpu_readback][read_traps]") {
     VideoCommon::ReadTrapTracker traps;
-    // A GPU write protects both pages; repeated writes need no second core notification.
     REQUIRE(traps.Arm(c, PAGE * 2));
     REQUIRE_FALSE(traps.Arm(c, PAGE * 2));
     REQUIRE_FALSE(traps.Arm(c, PAGE));
 
-    // The first CPU read consumes only its page. The next GPU write must notify the core again.
     traps.Subtract(c, PAGE);
     REQUIRE_FALSE(traps.Arm(c + PAGE, PAGE));
     REQUIRE(traps.Arm(c, PAGE));
@@ -682,7 +679,6 @@ TEST_CASE("Consumed read traps rearm on the next GPU write", "[cpu_readback][rea
     traps.Subtract(c, PAGE);
     REQUIRE(traps.Arm(c, PAGE));
 
-    // Unmapping the whole buffer must forget both pages before a later mapping reuses them.
     traps.Subtract(c, PAGE * 2);
     REQUIRE(traps.Arm(c, PAGE * 2));
 }
@@ -694,14 +690,12 @@ TEST_CASE("A GPU write notifies the core of its unarmed pages only", "[cpu_readb
     REQUIRE(traps.Arm(c, PAGE * 4, collect));
     REQUIRE(parts == std::vector<Range>{{c, PAGE * 4}});
 
-    // CPU reads consumed the second and the last page: a rewrite of the buffer arms just those.
     traps.Subtract(c + PAGE, PAGE);
     traps.Subtract(c + PAGE * 3, PAGE);
     parts.clear();
     REQUIRE(traps.Arm(c, PAGE * 4, collect));
     REQUIRE(parts == std::vector<Range>{{c + PAGE, PAGE}, {c + PAGE * 3, PAGE}});
 
-    // A write that also reaches past the armed range notifies the new part.
     traps.Subtract(c, PAGE);
     parts.clear();
     REQUIRE(traps.Arm(c, PAGE * 6, collect));
@@ -784,8 +778,6 @@ TEST_CASE("MemoryTracker: cached writes preserve tracking counts") {
 }
 
 TEST_CASE("MemoryTracker: a clean range stays clean across other writes", "[video_core][nx2_perf]") {
-    // Writes elsewhere and GPU marks move the global epochs, but an upload walk over a range
-    // without CPU bits finds nothing and changes no page counts.
     RasterizerInterface rasterizer;
     MemoryTracker tracker{rasterizer};
     tracker.UnmarkRegionAsCpuModified(c, WORD * 2);
@@ -889,7 +881,6 @@ TEST_CASE("MemoryTracker: a repeated CPU write promotes only the cached pages it
     tracker.ForEachDirtyUploadRange(c, WORD, record);
     CHECK(uploads == std::vector<Range>{{start, 2 * PAGE}});
     CHECK(rasterizer.Count(start) == 1);
-    // The upload walk protects the entire query, including the still-pending page.
     CHECK(rasterizer.Count(c + WORD - 1) == 1);
 
     uploads.clear();
@@ -927,11 +918,9 @@ TEST_CASE("MemoryTracker: repeated CPU writes restore tracking after each upload
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
     Core::DeviceMemory device_memory;
     Tegra::MaxwellDeviceMemoryManager manager(device_memory);
-    // empty should be a no-op
     std::vector<std::pair<DAddr, size_t>> empty;
     manager.UpdatePagesCachedBatch(empty, 1);
 
-    // small ranges should be accepted and not crash
     std::vector<std::pair<DAddr, size_t>> ranges;
     ranges.emplace_back(0, Core::Memory::YUZU_PAGESIZE);
     ranges.emplace_back(Core::Memory::YUZU_PAGESIZE, Core::Memory::YUZU_PAGESIZE);

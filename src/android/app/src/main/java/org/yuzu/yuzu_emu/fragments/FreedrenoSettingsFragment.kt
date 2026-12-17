@@ -87,7 +87,6 @@ class FreedrenoSettingsFragment : Fragment() {
     }
 
     private fun setupAdapters() {
-        // Setup presets adapter (horizontal list)
         presetAdapter = FreedrenoPresetAdapter { preset ->
             applyPreset(preset)
         }
@@ -97,10 +96,9 @@ class FreedrenoSettingsFragment : Fragment() {
         }
         presetAdapter.submitList(FreedrenoPresets.ALL_PRESETS)
 
-        // Setup current settings adapter (vertical list)
         settingsAdapter = FreedrenoVariableAdapter(requireContext()) { variable, onDelete ->
             onDelete()
-            loadCurrentSettings() // Refresh list after deletion
+            loadCurrentSettings()
         }
         binding.listFreedrenoSettings.apply {
             adapter = settingsAdapter
@@ -109,10 +107,8 @@ class FreedrenoSettingsFragment : Fragment() {
     }
 
     private fun loadCurrentSettings() {
-        // Load all currently set environment variables
         val variables = mutableListOf<FreedrenoVariable>()
 
-        // Common variables to check
         val commonVars = listOf(
             "TU_DEBUG", "FD_MESA_DEBUG", "IR3_SHADER_DEBUG",
             "FD_RD_DUMP", "FD_RD_DUMP_FRAMES", "FD_RD_DUMP_TESTNAME",
@@ -167,10 +163,8 @@ class FreedrenoSettingsFragment : Fragment() {
     }
 
     private fun applyPreset(preset: org.yuzu.yuzu_emu.utils.FreedrenoPreset) {
-        // Clear all first for consistency
         NativeFreedrenoConfig.clearAllFreedrenoEnv()
 
-        // Apply all variables in the preset
         for ((varName, varValue) in preset.variables) {
             NativeFreedrenoConfig.setFreedrenoEnv(varName, varValue)
         }
@@ -203,9 +197,6 @@ private fun showSnackbar(message: String) {
     }
 }
 
-/**
- * Data class representing a Freedreno environment variable.
- */
 data class FreedrenoVariable(
     val name: String,
     val value: String

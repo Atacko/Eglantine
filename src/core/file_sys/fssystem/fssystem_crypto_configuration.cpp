@@ -47,7 +47,7 @@ void GenerateKey(void* dst_key, size_t dst_key_size, const void* src_key, size_t
                      reinterpret_cast<u8*>(dst_key), Core::Crypto::Op::Decrypt);
 }
 
-} // namespace
+}
 
 const NcaCryptoConfiguration& GetCryptoConfiguration() {
     static const NcaCryptoConfiguration configuration = {
@@ -65,4 +65,4 @@ const NcaCryptoConfiguration& GetCryptoConfiguration() {
     return configuration;
 }
 
-} // namespace FileSys
+}

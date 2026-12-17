@@ -117,4 +117,4 @@ Result IDisplayController::ReleaseLastApplicationCaptureSharedBuffer() {
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

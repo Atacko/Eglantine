@@ -35,4 +35,4 @@ private:
     OGLProgram blit_color_to_color_frag;
 };
 
-} // namespace OpenGL
+}

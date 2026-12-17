@@ -86,4 +86,4 @@ Result SystemClock::GetOperationEventReadableHandle(
     R_SUCCEED();
 }
 
-} // namespace Service::PSC::Time
+}

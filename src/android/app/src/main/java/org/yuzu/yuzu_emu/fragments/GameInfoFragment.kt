@@ -43,7 +43,6 @@ class GameInfoFragment : Fragment() {
         returnTransition = MaterialSharedAxis(MaterialSharedAxis.X, false)
         reenterTransition = MaterialSharedAxis(MaterialSharedAxis.X, false)
 
-        // Check for an up-to-date version string
         args.game.version = GameMetadata.getVersion(args.game.path, true)
     }
 

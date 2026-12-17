@@ -32,7 +32,7 @@ void DMUL(TranslatorVisitor& v, u64 insn, const IR::F64& src_b) {
 
     v.D(dmul.dest_reg, v.ir.FPMul(src_a, src_b, control));
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::DMUL_reg(u64 insn) {
     DMUL(*this, insn, GetDoubleReg20(insn));
@@ -46,4 +46,4 @@ void TranslatorVisitor::DMUL_imm(u64 insn) {
     DMUL(*this, insn, GetDoubleImm20(insn));
 }
 
-} // namespace Shader::Maxwell
+}

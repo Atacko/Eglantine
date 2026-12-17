@@ -13,4 +13,4 @@ namespace FileSys::SystemArchive {
 
 VirtualDir SystemVersion();
 
-} // namespace FileSys::SystemArchive
+}

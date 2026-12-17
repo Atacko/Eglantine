@@ -50,4 +50,4 @@ Result IReadOnlyApplicationRecordInterface::ListApplicationRecord(
                                                                         entry_offset));
 }
 
-} // namespace Service::NS
+}

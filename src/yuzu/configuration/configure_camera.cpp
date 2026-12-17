@@ -60,7 +60,6 @@ void ConfigureCamera::PreviewCamera() {
         }
     }
 
-    // Clear previous frame
     auto blank_image = QImage(320, 240, QImage::Format::Format_RGB32);
     blank_image.fill(Qt::black);
     DisplayCapturedFrame(0, blank_image);
@@ -82,11 +81,9 @@ void ConfigureCamera::PreviewCamera() {
 
     camera_timer = std::make_unique<QTimer>();
     connect(camera_timer.get(), &QTimer::timeout, [this] {
-        // If the camera doesn't capture, test for virtual cameras
         if (pending_snapshots > 5) {
             is_virtual_camera = true;
         }
-        // Virtual cameras like obs need to reset the camera every capture
         if (is_virtual_camera) {
             camera->stop();
             camera->start();
@@ -122,7 +119,6 @@ void ConfigureCamera::RetranslateUI() {
 void ConfigureCamera::ApplyConfiguration() {
     std::string current_device = input_devices[ui->ir_sensor_combo_box->currentIndex()];
 #ifdef _WIN32
-    // for whatever reason replacing with / isn't enough so we use | for saving
     std::replace(current_device.begin(), current_device.end(), '\\', '|');
 #endif
     Settings::values.ir_sensor_device.SetValue(current_device);

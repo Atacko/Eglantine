@@ -45,11 +45,6 @@ enum class ComponentType : u32 {
 
 namespace {
 
-/*
- * Note: Use generate_converters.py to generate the structs and searches for new render target
- * formats and copy paste them to this file in order to update. just call "python
- * generate_converters.py" and get the code from the output. modify the file to add new formats.
- */
 
 constexpr std::array<f32, 256> SRGB_TO_RGB_LUT = {
     0.000000e+00f, 3.035270e-04f, 6.070540e-04f, 9.105810e-04f, 1.214108e-03f, 1.517635e-03f,
@@ -141,7 +136,7 @@ constexpr std::array<f32, 256> RGB_TO_SRGB_LUT = {
     9.843225e-01f, 9.860808e-01f, 9.878350e-01f, 9.895850e-01f, 9.913309e-01f, 9.930727e-01f,
     9.948106e-01f, 9.965444e-01f, 9.982741e-01f, 1.000000e+00f};
 
-} // namespace
+}
 
 struct R32G32B32A32_FLOATTraits {
     static constexpr size_t num_components = 4;
@@ -278,7 +273,6 @@ struct R16G16B16X16_FLOATTraits {
         Swizzle::R, Swizzle::G, Swizzle::B, Swizzle::None};
 };
 
-// The converter extracts packed channels starting at the least significant bit.
 struct A8R8G8B8_UNORMTraits {
     static constexpr size_t num_components = 4;
     static constexpr std::array<ComponentType, num_components> component_types = {
@@ -654,7 +648,6 @@ static u16 EncodeHalf(f32 value) {
     if (half_exponent <= 0) {
         return static_cast<u16>(sign | round_even(mantissa | 0x800000, 14 - half_exponent));
     }
-    // Addition carries into the exponent when the rounded fraction reaches 1.0.
     const u32 magnitude = (static_cast<u32>(half_exponent) << 10) + round_even(mantissa, 13);
     return static_cast<u16>(sign | magnitude);
 }
@@ -727,8 +720,6 @@ private:
 
     static constexpr std::array<u32, num_components> component_mask = GetComponentsMask();
 
-    // We are forcing inline so the compiler can SIMD the conversations, since it may do 4 function
-    // calls, it may fail to detect the benefit of inlining.
     template <size_t which_component>
     FORCE_INLINE void ConvertToComponent(u32 which_word, f32& out_component) {
         const u32 value = (which_word >> bound_offsets[which_component]) &
@@ -745,7 +736,6 @@ private:
             constexpr size_t mantissa_mask =
                 ~((1ULL << (fp32_mantissa_bits - fp16_mantissa_bits)) - 1ULL);
             tmp = tmp & static_cast<u32>(mantissa_mask);
-            // TODO: force the exponent within the range of half float. Not needed in UNORM / SNORM
             return std::bit_cast<f32>(tmp);
         };
         const auto from_fp_n = [&sign_extend](u32 base_value, size_t bits, size_t mantissa) {
@@ -803,8 +793,6 @@ private:
         }
     }
 
-    // We are forcing inline so the compiler can SIMD the conversations, since it may do 4 function
-    // calls, it may fail to detect the benefit of inlining.
     template <size_t which_component>
     FORCE_INLINE void ConvertFromComponent(u32& which_word, f32 in_component) {
         const auto insert_to_word = [&]<typename T>(T new_word) {
@@ -1269,4 +1257,4 @@ Converter* ConverterFactory::BuildConverter(RenderTargetFormat format) {
     }
 }
 
-} // namespace Tegra::Engines::Blitter
+}

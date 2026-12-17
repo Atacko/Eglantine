@@ -29,7 +29,6 @@ struct ApplicationInfo {
 };
 static_assert(sizeof(ApplicationInfo) == 0x30, "ApplicationInfo has incorrect size.");
 
-// This is nn::pctl::RestrictionSettings
 struct RestrictionSettings {
     u8 rating_age;
     bool sns_post_restriction;
@@ -37,15 +36,13 @@ struct RestrictionSettings {
 };
 static_assert(sizeof(RestrictionSettings) == 0x3, "RestrictionSettings has incorrect size.");
 
-// This is nn::pctl::PlayTimerSettingsOld
 struct PlayTimerSettingsOld {
     std::array<u32, 13> settings;
 };
 static_assert(sizeof(PlayTimerSettingsOld) == 0x34, "PlayTimerSettingsOld has incorrect size.");
 
-// This is nn::pctl::PlayTimerSettings
 struct PlayTimerSettings {
-    std::array<u32, 17> settings; //21.0.0+ now takes 0x44
+    std::array<u32, 17> settings;
 };
 static_assert(sizeof(PlayTimerSettings) == 0x44, "PlayTimerSettings has incorrect size.");
 
@@ -60,7 +57,6 @@ enum class PlayTimerDisplayState : u8 {
     NotConfigured = 7,
 };
 
-// This is nn::pctl::PlayTimerRemainingTimeDisplayInfo
 struct PlayTimerRemainingTimeDisplayInfo {
     PlayTimerDisplayState state;
     INSERT_PADDING_BYTES(0x7);
@@ -70,4 +66,4 @@ struct PlayTimerRemainingTimeDisplayInfo {
 static_assert(sizeof(PlayTimerRemainingTimeDisplayInfo) == 0x18,
               "PlayTimerRemainingTimeDisplayInfo has incorrect size.");
 
-} // namespace Service::PCTL
+}

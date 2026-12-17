@@ -6,11 +6,6 @@ package org.yuzu.yuzu_emu.utils
 import android.content.SharedPreferences
 
 object PreferenceUtil {
-    /**
-     * Retrieves a shared preference value and then deletes the value in storage.
-     * @param key Associated key for the value in this preferences instance
-     * @return Typed value associated with [key]. Null if no such key exists.
-     */
     inline fun <reified T> SharedPreferences.migratePreference(key: String): T? {
         if (!this.contains(key)) {
             return null

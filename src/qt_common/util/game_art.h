@@ -8,7 +8,6 @@
 
 #include "common/common_types.h"
 
-/// User-chosen artwork per game, stored under <eden dir>/game_art/<program id>/.
 namespace QtCommon::GameArt {
 
 QString HeroPath(u64 program_id);
@@ -22,4 +21,4 @@ bool SaveIcon(u64 program_id, const QByteArray& image);
 void RemoveHero(u64 program_id);
 void RemoveIcon(u64 program_id);
 
-} // namespace QtCommon::GameArt
+}

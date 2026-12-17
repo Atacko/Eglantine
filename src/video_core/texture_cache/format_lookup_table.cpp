@@ -42,7 +42,7 @@ constexpr u32 Hash(TextureFormat format, ComponentType component, bool is_srgb =
     return Hash(format, component, component, component, component, is_srgb);
 }
 
-} // Anonymous namespace
+}
 
 PixelFormat PixelFormatFromTextureInfo(TextureFormat format, ComponentType red, ComponentType green,
                                        ComponentType blue, ComponentType alpha,
@@ -198,7 +198,6 @@ PixelFormat PixelFormatFromTextureInfo(TextureFormat format, ComponentType red, 
         return PixelFormat::BC6H_SFLOAT;
     case Hash(TextureFormat::BC6H_U16, FLOAT):
         return PixelFormat::BC6H_UFLOAT;
-    /* ETC2 */
     case Hash(TextureFormat::ETC2_RGB, UNORM, LINEAR):
         return PixelFormat::ETC2_RGB_UNORM;
     case Hash(TextureFormat::ETC2_RGB_PTA, UNORM, LINEAR):
@@ -211,7 +210,6 @@ PixelFormat PixelFormatFromTextureInfo(TextureFormat format, ComponentType red, 
         return PixelFormat::ETC2_RGB_PTA_SRGB;
     case Hash(TextureFormat::ETC2_RGBA, UNORM, SRGB):
         return PixelFormat::ETC2_RGBA_SRGB;
-    /* EAC */
     case Hash(TextureFormat::EAC, UNORM):
         return PixelFormat::EAC_R11_UNORM;
     case Hash(TextureFormat::EAC, SNORM):
@@ -220,7 +218,6 @@ PixelFormat PixelFormatFromTextureInfo(TextureFormat format, ComponentType red, 
         return PixelFormat::EAC_R11G11_UNORM;
     case Hash(TextureFormat::EACX2, SNORM):
         return PixelFormat::EAC_R11G11_SNORM;
-    /* ASTC */
     case Hash(TextureFormat::ASTC_2D_4X4, UNORM, LINEAR):
         return PixelFormat::ASTC_2D_4X4_UNORM;
     case Hash(TextureFormat::ASTC_2D_4X4, UNORM, SRGB):
@@ -287,4 +284,4 @@ PixelFormat PixelFormatFromTextureInfo(TextureFormat format, ComponentType red, 
     return PixelFormat::A8B8G8R8_UNORM;
 }
 
-} // namespace VideoCommon
+}

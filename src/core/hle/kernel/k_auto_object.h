@@ -95,12 +95,10 @@ public:
 
     static KAutoObject* Create(KAutoObject* ptr);
 
-    // Destroy is responsible for destroying the auto object's resources when ref_count hits zero.
     virtual void Destroy(KernelCore& kernel) {
         UNIMPLEMENTED();
     }
 
-    // Finalize is responsible for cleaning up resource, but does not destroy the object.
     virtual void Finalize(KernelCore& kernel) {}
 
     virtual KProcess* GetOwner() const {
@@ -138,7 +136,6 @@ public:
     }
 
     bool Open(KernelCore& kernel) {
-        // Atomically increment the reference count, only if it's positive.
         u32 cur_ref_count = m_ref_count.load(std::memory_order_acquire);
         do {
             if (cur_ref_count == 0)
@@ -149,14 +146,12 @@ public:
     }
 
     void Close(KernelCore& kernel) {
-        // Atomically decrement the reference count, not allowing it to become negative.
         u32 cur_ref_count = m_ref_count.load(std::memory_order_acquire);
         do {
             if (cur_ref_count == 0)
                 return;
             ASSERT(cur_ref_count > 0);
         } while (!m_ref_count.compare_exchange_weak(cur_ref_count, cur_ref_count - 1, std::memory_order_acq_rel));
-        // If ref count hits 1, destroy the object.
         if (cur_ref_count == 1) {
             this->Destroy(kernel);
             KAutoObject::UnregisterWithKernel(kernel, this);
@@ -232,11 +227,9 @@ public:
         requires(std::derived_from<T, U> || std::derived_from<U, T>)
     constexpr KScopedAutoObject(KScopedAutoObject<U>&& rhs) {
         if constexpr (std::derived_from<U, T>) {
-            // Upcast.
             m_obj = rhs.m_obj;
             rhs.m_obj = nullptr;
         } else {
-            // Downcast.
             T* derived = nullptr;
             if (rhs.m_obj != nullptr) {
                 derived = rhs.m_obj->template DynamicCast<T*>();
@@ -309,4 +302,4 @@ private:
     }
 };
 
-} // namespace Kernel
+}

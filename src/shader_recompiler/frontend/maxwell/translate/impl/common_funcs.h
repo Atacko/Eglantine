@@ -26,4 +26,4 @@ namespace Shader::Maxwell {
 
 [[nodiscard]] IR::U32 ApplyLUT(IR::IREmitter& ir, const IR::U32& a, const IR::U32& b,
                                const IR::U32& c, u64 ttbl);
-} // namespace Shader::Maxwell
+}

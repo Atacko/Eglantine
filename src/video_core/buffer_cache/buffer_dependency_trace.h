@@ -12,8 +12,6 @@
 
 namespace VideoCommon {
 
-// Declared buffer-range observations, not shader byte-access or complete alias provenance.
-// The buffer-cache mutex protects this diagnostic; it never changes synchronization.
 class BufferDependencyTrace {
 public:
     enum class Producer : u32 { Unknown, Compute, Graphics, Other, Clean };
@@ -64,7 +62,6 @@ public:
         Split(end);
         ranges.erase(ranges.lower_bound(begin), ranges.lower_bound(end));
         if (ranges.size() >= max_ranges) {
-            // Forgetting history must produce unknown observations, never independence.
             ranges.clear();
             ++resets;
         }
@@ -73,7 +70,6 @@ public:
             return;
         }
         ranges.emplace(begin, Range{end, origin});
-        // Splits can temporarily add two entries. Keep the persistent bound exact.
         if (ranges.size() > max_ranges) {
             ranges.clear();
             ranges.emplace(begin, Range{end, origin});
@@ -93,7 +89,6 @@ public:
         }
     }
 
-    // Call once for each exact GPU-dirty subrange, before this dispatch marks any writes.
     void ReadDirty(DAddr begin, u64 size, Input input, u64 frame, bool cpu_dirty) {
         if (!active_shader || !Valid(begin, size)) {
             return;
@@ -192,4 +187,4 @@ private:
     std::map<Edge, Stats> pending, edges;
 };
 
-} // namespace VideoCommon
+}

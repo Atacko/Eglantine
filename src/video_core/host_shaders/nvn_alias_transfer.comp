@@ -5,15 +5,6 @@
 
 #extension GL_EXT_shader_8bit_storage : require
 
-// NVN HLE (Vulkan::Nvn::AliasTransferGpu). Moves the bytes two textures of different shapes share
-// in a memory pool from one image to the other, the way the memory would: every texel of a piece
-// (one level of one layer of a texture, as copied tightly into the scratch buffer) is placed at the
-// byte offset its texture's layout gives it in the pool (Switch 2 block-linear GOBs, the same
-// addressing as Tegra::Texture::UnswizzleTexture with native tiling, or linear rows), inside a
-// window of the pool's bytes.
-//   mode 0 (scatter): tightly copied texel bytes -> window.
-//   mode 1 (gather):  window -> tightly copied texel bytes (only texels inside the window).
-// One invocation per texel; all byte moves are exclusive to their texel, so no atomics.
 
 layout(local_size_x = 16, local_size_y = 8, local_size_z = 1) in;
 
@@ -27,21 +18,19 @@ layout(std430, binding = 1) buffer MemoryWords {
 
 layout(push_constant) uniform PushConstants {
     uint mode;
-    uint tight_offset;  // byte offset of the piece's tight texels in `bytes`
-    uint window_offset; // byte offset of the window in `bytes`
+    uint tight_offset;
+    uint window_offset;
     uint window_size;
-    int piece_base;     // byte offset of the piece's first byte relative to the window start
+    int piece_base;
     uint cols;
     uint rows;
     uint slices;
-    uint bpp;           // bytes per texel
-    uint tile_h;        // log2 of the block height in GOBs
-    uint tile_d;        // log2 of the block depth in GOBs
-    uint pitch;         // linear: bytes per row, 0 = block-linear
+    uint bpp;
+    uint tile_h;
+    uint tile_d;
+    uint pitch;
 } pc;
 
-// GOB offsets of Tegra::Texture (SWIZZLE_X_BITS = 0b100101111, SWIZZLE_Y_BITS = 0b011010000)
-// with the Switch 2 adjustment of bits 5 and 6 (NativeGobOffset).
 uint BlockLinearOffset(uint xb, uint y, uint z) {
     const uint stride = pc.cols * pc.bpp;
     const uint gobs_in_x = (stride + 63u) >> 6;
@@ -71,9 +60,6 @@ void main() {
     }
     const uint index = (z * pc.rows + y) * pc.cols + x;
     const uint tight = pc.tight_offset + index * pc.bpp;
-    // In Switch 2 GOB order, bits 0..3 of BlockLinearOffset(xb, y, z) equal (xb & 15u), and
-    // flipping bits 5..6 preserves bits 0..3. Thus for any power-of-two texel size bpp <= 16,
-    // x * bpp is aligned to bpp so all bpp bytes of a texel stay contiguous in one 16-byte row.
     if (pc.bpp != 0u && (pc.bpp & (pc.bpp - 1u)) == 0u && pc.bpp <= 16u) {
         const uint base_offset =
             (pc.pitch != 0u) ? (y * pc.pitch + x * pc.bpp) : BlockLinearOffset(x * pc.bpp, y, z);

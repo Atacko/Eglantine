@@ -1,5 +1,4 @@
 #!/bin/zsh
-# Quick MKW cold run to the cup load: $1 = binary tag, $2 = run label. ~85 s.
 S=/tmp/claude-1000/-home-kraibse-clones-Eglantine/04a8eba2-8305-4b0f-95cb-81edb1d67030/scratchpad
 D=$S/mkwlab
 C=~/.cache/eglantine/shader/0400c3f00006e000/mkw_zero_depth_v1

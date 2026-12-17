@@ -16,9 +16,6 @@
 
 namespace AudioCore::ADSP::OpusDecoder {
 namespace {
-// opus_decoder_get_size of libopus built without the DRED/OSCE neural features. Games size their
-// work buffers from what we report, so it must not depend on how the host libopus was built: with
-// those features it is several times larger, and games run out of their audio memory budget.
 constexpr u32 MonoDecoderSize = 18468;
 constexpr u32 StereoDecoderSize = 27236;
 
@@ -28,8 +25,6 @@ struct LibOpusDecoderDeleter {
     }
 };
 
-// The libopus state of each work buffer is kept on the host, as its real size may exceed the
-// work buffer size we report.
 std::mutex decoders_mutex;
 std::unordered_map<const OpusDecodeObject*, std::unique_ptr<LibOpusDecoder, LibOpusDecoderDeleter>>
     decoders;
@@ -37,7 +32,7 @@ std::unordered_map<const OpusDecodeObject*, std::unique_ptr<LibOpusDecoder, LibO
 bool IsValidChannelCount(u32 channel_count) {
     return channel_count == 1 || channel_count == 2;
 }
-} // namespace
+}
 
 u32 OpusDecodeObject::GetWorkBufferSize(u32 channel_count) {
     if (!IsValidChannelCount(channel_count)) {
@@ -150,4 +145,4 @@ s32 OpusDecodeObject::Decode(u32& out_sample_count, u64 output_data, u64 output_
     return opus_decoder_ctl(decoder, OPUS_GET_FINAL_RANGE_REQUEST, &final_range);
 }
 
-} // namespace AudioCore::ADSP::OpusDecoder
+}

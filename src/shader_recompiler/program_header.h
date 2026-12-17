@@ -25,8 +25,6 @@ enum class PixelImap : u8 {
     ScreenLinear = 3,
 };
 
-// Documentation in:
-// http://download.nvidia.com/open-gpu-doc/Shader-Program-Header/1/Shader-Program-Header.html
 struct ProgramHeader {
     union {
         BitField<0, 5, u32> sph_type;
@@ -62,14 +60,14 @@ struct ProgramHeader {
 
     union {
         BitField<0, 12, u32> max_output_vertices;
-        BitField<12, 8, u32> store_req_start; // NOTE: not used by geometry shaders.
+        BitField<12, 8, u32> store_req_start;
         BitField<20, 4, u32> reserved;
-        BitField<24, 8, u32> store_req_end; // NOTE: not used by geometry shaders.
+        BitField<24, 8, u32> store_req_end;
     } common4;
 
     union {
         struct {
-            INSERT_PADDING_BYTES_NOINIT(3); // ImapSystemValuesA
+            INSERT_PADDING_BYTES_NOINIT(3);
 
             union {
                 BitField<0, 1, u8> primitive_array_id;
@@ -85,7 +83,7 @@ struct ProgramHeader {
 
             std::array<u8, 16> imap_generic_vector;
 
-            INSERT_PADDING_BYTES_NOINIT(2); // ImapColor
+            INSERT_PADDING_BYTES_NOINIT(2);
             union {
                 BitField<0, 8, u16> clip_distances;
                 BitField<8, 1, u16> point_sprite_s;
@@ -96,9 +94,9 @@ struct ProgramHeader {
                 BitField<14, 1, u16> instance_id;
                 BitField<15, 1, u16> vertex_id;
             };
-            INSERT_PADDING_BYTES_NOINIT(5); // ImapFixedFncTexture[10]
-            INSERT_PADDING_BYTES_NOINIT(1); // ImapReserved
-            INSERT_PADDING_BYTES_NOINIT(3); // OmapSystemValuesA
+            INSERT_PADDING_BYTES_NOINIT(5);
+            INSERT_PADDING_BYTES_NOINIT(1);
+            INSERT_PADDING_BYTES_NOINIT(3);
 
             union {
                 BitField<0, 1, u8> primitive_array_id;
@@ -114,7 +112,7 @@ struct ProgramHeader {
 
             std::array<u8, 16> omap_generic_vector;
 
-            INSERT_PADDING_BYTES_NOINIT(2); // OmapColor
+            INSERT_PADDING_BYTES_NOINIT(2);
 
             union {
                 BitField<0, 8, u16> clip_distances;
@@ -127,8 +125,8 @@ struct ProgramHeader {
                 BitField<15, 1, u16> vertex_id;
             } omap_systemc;
 
-            INSERT_PADDING_BYTES_NOINIT(5); // OmapFixedFncTexture[10]
-            INSERT_PADDING_BYTES_NOINIT(1); // OmapReserved
+            INSERT_PADDING_BYTES_NOINIT(5);
+            INSERT_PADDING_BYTES_NOINIT(1);
 
             [[nodiscard]] std::array<bool, 4> InputGeneric(size_t index) const noexcept {
                 const int data{imap_generic_vector[index >> 1] >> ((index % 2) * 4)};
@@ -152,7 +150,7 @@ struct ProgramHeader {
         } vtg;
 
         struct {
-            INSERT_PADDING_BYTES_NOINIT(3); // ImapSystemValuesA
+            INSERT_PADDING_BYTES_NOINIT(3);
 
             union {
                 BitField<0, 1, u8> primitive_array_id;
@@ -176,10 +174,10 @@ struct ProgramHeader {
                 u8 raw;
             } imap_generic_vector[32];
 
-            INSERT_PADDING_BYTES_NOINIT(2);  // ImapColor
-            INSERT_PADDING_BYTES_NOINIT(2);  // ImapSystemValuesC
-            INSERT_PADDING_BYTES_NOINIT(10); // ImapFixedFncTexture[10]
-            INSERT_PADDING_BYTES_NOINIT(2);  // ImapReserved
+            INSERT_PADDING_BYTES_NOINIT(2);
+            INSERT_PADDING_BYTES_NOINIT(2);
+            INSERT_PADDING_BYTES_NOINIT(10);
+            INSERT_PADDING_BYTES_NOINIT(2);
 
             struct {
                 u32 target;
@@ -220,4 +218,4 @@ struct ProgramHeader {
 };
 static_assert(sizeof(ProgramHeader) == 0x50, "Incorrect structure size");
 
-} // namespace Shader
+}

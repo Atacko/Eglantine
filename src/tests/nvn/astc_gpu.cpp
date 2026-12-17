@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The GPU ASTC decoder of the NVN replay (nvn_astc_gpu.h) against what the guest's bytes mean:
-// block-linear (Switch 2 GOB order) void-extent ASTC blocks, each with its own colour, over several
-// layers and levels of a texture whose sides are not block multiples. Needs a GPU (SKIP without).
 
 #include <algorithm>
 #include <array>
@@ -63,11 +60,10 @@ std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
     }
 }
 
-/// A void-extent LDR block (spec 'Void-Extent Blocks') of one colour, 16 bits per channel.
 std::array<u8, 16> VoidExtentBlock(const std::array<u16, 4>& rgba) {
-    u64 low = 0x1FC;                  // block mode: void extent
-    low |= u64{3} << 10;              // reserved bits are ones
-    low |= u64{0x1FFF} << 12;         // no extent: every coordinate field is all ones
+    u64 low = 0x1FC;
+    low |= u64{3} << 10;
+    low |= u64{0x1FFF} << 12;
     low |= u64{0x1FFF} << 25;
     low |= u64{0x1FFF} << 38;
     low |= u64{0x1FFF} << 51;
@@ -85,7 +81,7 @@ u8 ToUnorm8(u16 value) {
     return static_cast<u8>(std::lround(static_cast<double>(value) / 65535.0 * 255.0));
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of every level and layer",
           "[nvn]") {
@@ -99,8 +95,6 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
         SKIP("the device cannot run the GPU ASTC decoder");
     }
 
-    // ASTC 4x4 UNORM (NVN format 0x79), 2D array: 70x45 texels is 18x12 blocks, the next levels
-    // are not block multiples either, and the layout picks a block height per level.
     constexpr s32 FORMAT = 0x79;
     constexpr u32 WIDTH = 70;
     constexpr u32 HEIGHT = 45;
@@ -123,8 +117,6 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
     REQUIRE(block.bytes == 16);
     REQUIRE(layout.layers == LAYERS);
 
-    // Guest bytes: every block of every level and layer gets its own random colour, swizzled the
-    // way the game stores it.
     std::mt19937 random(1234);
     std::vector<u8> guest(static_cast<size_t>(layout.size) + 4096, 0);
     struct Expected {
@@ -132,7 +124,7 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
         u32 layer;
         u32 width;
         u32 height;
-        std::vector<u8> texels; // RGBA8, tightly packed
+        std::vector<u8> texels;
     };
     std::vector<Expected> expected;
     std::vector<AstcGpuDecoder::Level> levels;
@@ -211,8 +203,6 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
         std::memcpy(input.Mapped().data(), guest.data(), guest.size());
         input.Flush();
 
-        // The image as the replay creates an sRGB ASTC stand-in: a format without storage support
-        // of its own, written through UNORM views.
         vk::Image image = allocator.CreateImage(VkImageCreateInfo{
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .pNext = nullptr,
@@ -232,7 +222,6 @@ TEST_CASE("NVN ASTC GPU: block-linear blocks decode into the right texels of eve
             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
         });
 
-        // One download buffer holds every (level, layer) region back to back.
         u64 download_size = 0;
         std::vector<VkBufferImageCopy> regions;
         for (const Expected& texels : expected) {

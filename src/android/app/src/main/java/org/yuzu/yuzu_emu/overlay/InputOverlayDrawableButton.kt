@@ -18,15 +18,6 @@ import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.features.settings.model.IntSetting
 import org.yuzu.yuzu_emu.overlay.model.OverlayControlData
 
-/**
- * Custom [BitmapDrawable] that is capable
- * of storing it's own ID.
- *
- * @param res                [Resources] instance.
- * @param defaultStateBitmap [Bitmap] to use with the default state Drawable.
- * @param pressedStateBitmap [Bitmap] to use with the pressed state Drawable.
- * @param button             [NativeButton] for this type of button.
- */
 class InputOverlayDrawableButton(
     res: Resources,
     defaultStateBitmap: Bitmap,
@@ -34,10 +25,8 @@ class InputOverlayDrawableButton(
     val button: NativeButton,
     val overlayControlData: OverlayControlData
 ) {
-    // The ID value what motion event is tracking
     var trackId: Int
 
-    // The drawable position on the screen
     private var buttonPositionX = 0
     private var buttonPositionY = 0
 
@@ -61,11 +50,6 @@ class InputOverlayDrawableButton(
         height = this.defaultStateBitmap.intrinsicHeight
     }
 
-    /**
-     * Updates button status based on the motion event.
-     *
-     * @return true if value was changed
-     */
     fun updateStatus(event: MotionEvent): Boolean {
         val pointerIndex = event.actionIndex
         val xPosition = event.getX(pointerIndex).toInt()

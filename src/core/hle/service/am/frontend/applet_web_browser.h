@@ -48,7 +48,6 @@ private:
 
     std::optional<std::vector<u8>> GetInputTLVData(WebArgInputTLVType input_tlv_type);
 
-    // Initializers for the various types of browser applets
     void InitializeShop();
     void InitializeLogin();
     void InitializeOffline();
@@ -58,7 +57,6 @@ private:
     void InitializeLobby();
     void InitializeLhub();
 
-    // Executors for the various types of browser applets
     void ExecuteShop();
     void ExecuteLogin();
     void ExecuteOffline();
@@ -86,4 +84,4 @@ private:
     std::string external_url;
 };
 
-} // namespace Service::AM::Frontend
+}

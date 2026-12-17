@@ -37,13 +37,10 @@ enum class HostFeature : u32 {
     GFNI = 1ULL << 21,
     WAITPKG = 1ULL << 22,
 
-    // Zen-based BMI2
     FastBMI2 = 1ULL << 23,
 
-    // Orthographic AVX512 features on 128 and 256 vectors
     AVX512_Ortho = AVX512F | AVX512VL,
 
-    // Orthographic AVX512 features for both 32-bit and 64-bit floats
     AVX512_OrthoFloat = AVX512_Ortho | AVX512DQ,
 };
 
@@ -67,4 +64,4 @@ constexpr HostFeature operator&=(HostFeature& result, HostFeature f) {
     return result = (result & f);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

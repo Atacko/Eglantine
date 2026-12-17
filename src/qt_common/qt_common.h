@@ -15,13 +15,12 @@
 #include "core/file_sys/vfs/vfs_real.h"
 
 enum class StartGameType {
-    Normal, // Can use custom configuration
-    Global, // Only uses global configuration
+    Normal,
+    Global,
 };
 
 namespace QtCommon {
 
-// TODO: Remove QWidget dependency
 extern QWidget* rootObject;
 
 extern std::unique_ptr<Core::System> system;
@@ -45,19 +44,12 @@ void SetupHID();
 const QString tr(const char* str);
 const QString tr(const std::string& str);
 
-// TODO: Find a better place for these
 
-/// Convert a size in bytes into a readable format (KiB, MiB, etc.)
 [[nodiscard]] QString ReadableByteSize(qulonglong size);
 
-/**
- * Creates a circle pixmap from a specified color
- * @param color The color the pixmap shall have
- * @return QPixmap circle pixmap
- */
 [[nodiscard]] QPixmap CreateCirclePixmapFromColor(const QColor& color);
 
 
 
 std::filesystem::path GetEdenCommand();
-} // namespace QtCommon
+}

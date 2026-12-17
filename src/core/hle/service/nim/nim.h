@@ -14,4 +14,4 @@ namespace Service::NIM {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::NIM
+}

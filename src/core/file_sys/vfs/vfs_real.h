@@ -58,7 +58,6 @@ private:
     ReferenceListType closed_references;
     std::mutex list_lock;
     size_t num_open_files{};
-    // TODO: Workaround for improper dtor() ordering on clang + FreeBSD
     bool in_dtor = false;
 
 private:
@@ -78,7 +77,6 @@ private:
     void RemoveReferenceFromListLocked(FileReference& reference);
 };
 
-// An implementation of VfsFile that represents a file on the user's computer.
 class RealVfsFile : public VfsFile {
     friend class RealVfsDirectory;
     friend class RealVfsFilesystem;
@@ -103,13 +101,11 @@ private:
 
     RealVfsFilesystem& base;
     std::unique_ptr<FileReference> reference;
-    // Only the path: a loose RomFS keeps one of these per file (title 1: 206k).
     std::string path;
     std::optional<u64> size;
     OpenMode perms;
 };
 
-// An implementation of VfsDirectory that represents a directory on the user's computer.
 class RealVfsDirectory : public VfsDirectory {
     friend class RealVfsFilesystem;
 
@@ -151,4 +147,4 @@ private:
     OpenMode perms;
 };
 
-} // namespace FileSys
+}

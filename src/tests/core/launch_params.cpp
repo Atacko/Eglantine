@@ -27,7 +27,7 @@ Core::LaunchParams ParseArgs(Core::System& system, std::initializer_list<const c
     return Core::ParseLaunchParams(system, static_cast<int>(argv.size()), argv.data(), nullptr);
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Launch params: shortcut tokens map to long options", "[core][launch]") {
     REQUIRE(std::string_view{Core::LaunchShortcutLongOption("-qlaunch")} == "--qlaunch");

@@ -64,4 +64,4 @@ Result KReadableEvent::Reset(KernelCore& kernel) {
     R_SUCCEED();
 }
 
-} // namespace Kernel
+}

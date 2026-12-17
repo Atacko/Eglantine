@@ -85,4 +85,4 @@ private:
     bool allocation_failed{};
 };
 
-} // namespace Vulkan
+}

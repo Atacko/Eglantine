@@ -23,21 +23,17 @@ public:
     virtual ~IFile() {}
 
     Result Read(size_t* out, s64 offset, void* buffer, size_t size, const ReadOption& option) {
-        // Check that we have an output pointer
         R_UNLESS(out != nullptr, ResultNullptrArgument);
 
-        // If we have nothing to read, just succeed
         if (size == 0) {
             *out = 0;
             R_SUCCEED();
         }
 
-        // Check that the read is valid
         R_UNLESS(buffer != nullptr, ResultNullptrArgument);
         R_UNLESS(offset >= 0, ResultOutOfRange);
         R_UNLESS(Common::CanAddWithoutOverflow<s64>(offset, size), ResultOutOfRange);
 
-        // Do the read
         R_RETURN(this->DoRead(out, offset, buffer, size, option));
     }
 
@@ -55,7 +51,6 @@ public:
     }
 
     Result Write(s64 offset, const void* buffer, size_t size, const WriteOption& option) {
-        // Handle the zero-size case
         if (size == 0) {
             if (option.HasFlushFlag()) {
                 R_TRY(this->Flush());
@@ -63,7 +58,6 @@ public:
             R_SUCCEED();
         }
 
-        // Check the write is valid
         R_UNLESS(buffer != nullptr, ResultNullptrArgument);
         R_UNLESS(offset >= 0, ResultOutOfRange);
         R_UNLESS(Common::CanAddWithoutOverflow<s64>(offset, size), ResultOutOfRange);
@@ -88,10 +82,8 @@ public:
 protected:
     Result DryRead(size_t* out, s64 offset, size_t size, const ReadOption& option,
                    OpenMode open_mode) {
-        // Check that we can read
         R_UNLESS(static_cast<u32>(open_mode & OpenMode::Read) != 0, ResultReadNotPermitted);
 
-        // Get the file size, and validate our offset
         s64 file_size = 0;
         R_TRY(this->DoGetSize(std::addressof(file_size)));
         R_UNLESS(offset <= file_size, ResultOutOfRange);
@@ -101,21 +93,17 @@ protected:
     }
 
     Result DrySetSize(s64 size, OpenMode open_mode) {
-        // Check that we can write
         R_UNLESS(static_cast<u32>(open_mode & OpenMode::Write) != 0, ResultWriteNotPermitted);
         R_SUCCEED();
     }
 
     Result DryWrite(bool* out_append, s64 offset, size_t size, const WriteOption& option,
                     OpenMode open_mode) {
-        // Check that we can write
         R_UNLESS(static_cast<u32>(open_mode & OpenMode::Write) != 0, ResultWriteNotPermitted);
 
-        // Get the file size
         s64 file_size = 0;
         R_TRY(this->DoGetSize(&file_size));
 
-        // Determine if we need to append
         *out_append = false;
         if (file_size < offset + static_cast<s64>(size)) {
             R_UNLESS(static_cast<u32>(open_mode & OpenMode::AllowAppend) != 0,
@@ -140,7 +128,6 @@ private:
     }
 
     Result DoFlush() {
-        // Exists for SDK compatibiltity -- No need to flush file.
         R_SUCCEED();
     }
 
@@ -167,4 +154,4 @@ private:
     VirtualFile backend;
 };
 
-} // namespace FileSys::Fsa
+}

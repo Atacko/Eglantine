@@ -134,9 +134,6 @@ void RegAlloc::DefineAsExisting(IR::Inst* inst, Argument& arg) {
 }
 
 void RegAlloc::AssertNoMoreUses() const {
-    // TODO: Re-enable this assert once all register allocation issues are fixed
-    // const auto is_empty = [](const auto& i) { return i.IsCompletelyEmpty(); };
-    // ASSERT(std::all_of(hostloc_info.begin(), hostloc_info.end(), is_empty));
 }
 
 template<HostLoc::Kind kind>
@@ -222,7 +219,6 @@ u32 RegAlloc::RealizeReadImpl(const IR::Value& value) {
 
 u32 RegAlloc::RealizeWriteImpl(const IR::Inst* value, HostLoc::Kind required_kind) {
     if (value == nullptr) {
-        // Scratch register allocation
         if (required_kind == HostLoc::Kind::Gpr) {
             const u32 idx = AllocateRegister(gpr_order, GprOffset);
             SpillGpr(idx);
@@ -361,4 +357,4 @@ HostLocInfo& RegAlloc::ValueInfo(const IR::Inst* value) {
     UNREACHABLE();
 }
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

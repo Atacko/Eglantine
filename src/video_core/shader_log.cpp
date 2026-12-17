@@ -28,12 +28,11 @@ namespace VideoCommon::ShaderLog {
 
 namespace detail {
 std::atomic<bool> g_enabled{false};
-} // namespace detail
+}
 
 namespace {
 
 constexpr u64 DefaultCapMegabytes = 1024;
-/// shaders.jsonl is bounded on its own (lines are a few hundred bytes to a few KB).
 constexpr u64 MaxJsonlBytes = 256ULL << 20;
 constexpr u32 SessionJsonEveryPipelines = 64;
 constexpr auto DeferWait = std::chrono::milliseconds(30);
@@ -173,7 +172,6 @@ public:
         if (writer.joinable()) {
             writer.join();
         }
-        // The session object outlives the game (see g_session): free what only it needed.
         {
             std::scoped_lock lock{claim_mutex};
             programs_claimed = {};
@@ -185,7 +183,6 @@ public:
     }
 
 private:
-    // -- writer thread ---------------------------------------------------------------------
 
     void Run() {
         std::deque<PipelineJob> deferred;
@@ -196,21 +193,17 @@ private:
             {
                 std::unique_lock lock{queue_mutex};
                 if (queue.empty() && !deferred.empty() && !stopping) {
-                    // Pipelines whose program record has not arrived yet: give it a moment.
                     queue_cv.wait_for(lock, DeferWait,
                                       [this] { return !queue.empty() || stopping; });
                     final_defer = queue.empty();
                 } else if (queue.empty() && deferred.empty() && !stopping) {
                     FlushStreams();
-                    // Wake now and then to refresh session.json: the run may be killed, not stopped.
                     idle_timeout = !queue_cv.wait_for(lock, SessionRefresh,
                                                       [this] { return !queue.empty() || stopping; });
                 }
                 if (queue.empty()) {
-                    // Read under queue_mutex; a Stop during the drain is seen next iteration.
                     const bool stop_now = stopping;
                     if (stop_now || final_defer) {
-                        // Nothing more is coming (or the wait ran out): write what is deferred.
                         lock.unlock();
                         while (!deferred.empty()) {
                             WritePipeline(deferred.front());
@@ -232,7 +225,6 @@ private:
             }
             if (auto* program = std::get_if<ProgramJob>(&job)) {
                 WriteProgram(*program);
-                // A deferred pipeline may have been waiting for exactly this one.
                 for (size_t i = 0; i < deferred.size();) {
                     if (!MissingProgram(deferred[i])) {
                         WritePipeline(deferred[i]);
@@ -251,9 +243,6 @@ private:
             }
         }
         WriteSessionJson(true);
-        // The session is over: release the file (the session object outlives the game, and an open
-        // handle keeps the session folder from being moved or removed until the next session).
-        // jsonl is opened by EnsureDirectory (possibly on another thread) before dir_ready is set.
         if (dir_ready.load(std::memory_order_acquire)) {
             jsonl.close();
         }
@@ -269,7 +258,6 @@ private:
     }
 
     void FlushStreams() {
-        // Until dir_ready, EnsureDirectory may be opening jsonl on another thread.
         if (dir_ready.load(std::memory_order_acquire) && jsonl.is_open()) {
             jsonl.flush();
         }
@@ -310,7 +298,6 @@ private:
         const std::string base_name = fmt::format("{:016x}-{}-{}", title, session_build, stamp);
         std::error_code error;
         std::filesystem::create_directories(root, error);
-        // A game restarted within the same second gets "-2", "-3"... instead of sharing a session.
         for (u32 attempt = 1; !error; ++attempt) {
             directory = root / (attempt == 1 ? base_name : fmt::format("{}-{}", base_name, attempt));
             if (std::filesystem::create_directory(directory, error) || attempt == 100) {
@@ -330,7 +317,6 @@ private:
                       (directory / "shaders.jsonl").string());
         }
         LOG_INFO(Render_Vulkan, "[shader-log] writing {}", directory.string());
-        // session.json is written by the writer thread only (its counters are writer-only).
         dir_ready.store(true, std::memory_order_release);
         return true;
     }
@@ -492,7 +478,6 @@ private:
     }
 
 public:
-    /// Creates the session directory on first use (any thread); empty when it cannot be made.
     std::filesystem::path Directory() {
         return EnsureDirectory() ? directory : std::filesystem::path{};
     }
@@ -519,13 +504,10 @@ private:
     bool stopping{};
     std::thread writer;
 
-    // Set once under dir_mutex (EnsureDirectory); read-only afterwards.
     std::mutex dir_mutex;
     std::atomic<bool> dir_ready{false};
     std::filesystem::path directory;
     bool directory_failed{};
-    // Writer thread only (session_title / session_build: set once in EnsureDirectory, published
-    // by dir_ready).
     u64 session_title{};
     std::string session_build;
     std::ofstream jsonl;
@@ -541,10 +523,7 @@ private:
 };
 
 std::atomic<u64> g_frame{0};
-// The running session; null between games. Ended sessions are leaked on purpose (their large
-// containers are freed by Stop): a hotkey or diag request on another thread may still hold one.
 std::atomic<Session*> g_session{nullptr};
-// Serialises Start/Stop (game start and shutdown).
 std::mutex g_lifecycle_mutex;
 
 Session* Current() noexcept {
@@ -557,7 +536,7 @@ bool EnvEnabled(bool& set) {
     return set && std::atoi(text) != 0;
 }
 
-} // namespace
+}
 
 void Start() {
     std::scoped_lock lock{g_lifecycle_mutex};
@@ -566,7 +545,6 @@ void Start() {
     }
     bool env_set = false;
     const bool env_on = EnvEnabled(env_set);
-    // EDEN_NX2_SHADER_LOG only: VTX-HLE starts the session (Nvn::Context).
     if (!env_set || !env_on) {
         return;
     }
@@ -703,4 +681,4 @@ std::string Quote(std::string_view text) {
     return out;
 }
 
-} // namespace VideoCommon::ShaderLog
+}

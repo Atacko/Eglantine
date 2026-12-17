@@ -12,18 +12,12 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 
-// All the constants in this file come from <https://switchbrew.org/wiki/Error_codes>
 
-/**
- * Identifies the module which caused the error. Error codes can be propagated through a call
- * chain, meaning that this doesn't always correspond to the module where the API call made is
- * contained.
- */
 enum class ErrorModule : u32 {
     Common = 0,
     Kernel = 1,
     FS = 2,
-    OS = 3, // used for Memory, Thread, Mutex, Nvidia
+    OS = 3,
     HTCS = 4,
     NCM = 5,
     DD = 6,
@@ -217,7 +211,6 @@ enum class ErrorModule : u32 {
     Coral = 815
 };
 
-/// Encapsulates a Horizon OS error code, allowing it to be separated into its constituent fields.
 union Result {
     u32 raw;
 
@@ -268,42 +261,11 @@ static_assert(std::is_trivial_v<Result>);
     return !operator==(a, b);
 }
 
-// Convenience functions for creating some common kinds of errors:
 
-/// The default success `Result`.
 constexpr Result ResultSuccess(0);
 
-/**
- * Placeholder result code used for unknown error codes.
- *
- * @note This should only be used when a particular error code
- *       is not known yet.
- */
 constexpr Result ResultUnknown(UINT32_MAX);
 
-/**
- * A ResultRange defines an inclusive range of error descriptions within an error module.
- * This can be used to check whether the description of a given Result falls within the range.
- * The conversion function returns a Result with its description set to description_start.
- *
- * An example of how it could be used:
- * \code
- * constexpr ResultRange ResultCommonError{ErrorModule::Common, 0, 9999};
- *
- * Result Example(int value) {
- *     const Result result = OtherExample(value);
- *
- *     // This will only evaluate to true if result.module is ErrorModule::Common and
- *     // result.description is in between 0 and 9999 inclusive.
- *     if (ResultCommonError.Includes(result)) {
- *         // This returns Result{ErrorModule::Common, 0};
- *         return ResultCommonError;
- *     }
- *
- *     return ResultSuccess;
- * }
- * \endcode
- */
 class ResultRange {
 public:
     consteval ResultRange(ErrorModule module, u32 description_start, u32 description_end_)
@@ -383,7 +345,6 @@ constexpr bool EvaluateResultNotIncluded(const Result& r) {
 
 template <typename T>
 constexpr void UpdateCurrentResultReference(T result_reference, Result result) = delete;
-// Intentionally not defined
 
 template <>
 constexpr void UpdateCurrentResultReference<Result&>(Result& result_reference, Result result) {
@@ -392,7 +353,7 @@ constexpr void UpdateCurrentResultReference<Result&>(Result& result_reference, R
 
 template <>
 constexpr void UpdateCurrentResultReference<const Result>(Result result_reference, Result result) {}
-} // namespace ResultImpl
+}
 
 #define DECLARE_CURRENT_RESULT_REFERENCE_AND_STORAGE(COUNTER_VALUE)                                \
     [[maybe_unused]] constexpr bool CONCAT2(HasPrevRef_, COUNTER_VALUE) =                          \
@@ -431,7 +392,6 @@ constexpr void UpdateCurrentResultReference<const Result>(Result result_referenc
 
 constexpr inline Result __TmpCurrentResultReference = ResultSuccess;
 
-/// Returns a result.
 #define R_RETURN(res_expr)                                                                         \
     {                                                                                              \
         const Result _tmp_r_throw_rc = (res_expr);                                                 \
@@ -440,13 +400,10 @@ constexpr inline Result __TmpCurrentResultReference = ResultSuccess;
         return _tmp_r_throw_rc;                                                                    \
     }
 
-/// Returns ResultSuccess()
 #define R_SUCCEED() R_RETURN(ResultSuccess)
 
-/// Throws a result.
 #define R_THROW(res_expr) R_RETURN(res_expr)
 
-/// Evaluates a boolean expression, and returns a result unless that expression is true.
 #define R_UNLESS(expr, res)                                                                        \
     {                                                                                              \
         if (!(expr)) {                                                                             \
@@ -454,7 +411,6 @@ constexpr inline Result __TmpCurrentResultReference = ResultSuccess;
         }                                                                                          \
     }
 
-/// Evaluates an expression that returns a result, and returns the result if it would fail.
 #define R_TRY(res_expr)                                                                            \
     {                                                                                              \
         const auto _tmp_r_try_rc = (res_expr);                                                     \
@@ -463,7 +419,6 @@ constexpr inline Result __TmpCurrentResultReference = ResultSuccess;
         }                                                                                          \
     }
 
-/// Evaluates a boolean expression, and succeeds if that expression is true.
 #define R_SUCCEED_IF(expr) R_UNLESS(!(expr), ResultSuccess)
 
 #define R_TRY_CATCH(res_expr)                                                                      \

@@ -18,4 +18,4 @@ void VsyncManager::SignalVsync(Kernel::KernelCore& kernel) {
     }
 }
 
-} // namespace Service::VI
+}

@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-FileCopyrightText: Copyright 2010 The Android Open Source Project
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Parts of this implementation were based on:
-// https://cs.android.com/android/platform/superproject/+/android-5.1.1_r38:frameworks/native/libs/gui/ConsumerBase.cpp
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -45,7 +43,6 @@ void ConsumerBase::AbandonLocked() {
     for (int i = 0; i < BufferQueueDefs::NUM_BUFFER_SLOTS; i++) {
         this->FreeBufferLocked(i);
     }
-    // disconnect from the BufferQueue
     consumer->Disconnect();
     consumer = nullptr;
 }
@@ -72,7 +69,6 @@ void ConsumerBase::OnBuffersReleased() {
     LOG_DEBUG(Service_Nvnflinger, "called");
 
     if (is_abandoned) {
-        // Nothing to do if we're already abandoned.
         return;
     }
 
@@ -110,8 +106,6 @@ Status ConsumerBase::AddReleaseFenceLocked(s32 slot,
                                            const Fence& fence) {
     LOG_DEBUG(Service_Nvnflinger, "slot={}", slot);
 
-    // If consumer no longer tracks this graphic_buffer, we can safely
-    // drop this fence, as it will never be received by the producer.
 
     if (!StillTracking(slot, graphic_buffer)) {
         return Status::NoError;
@@ -124,9 +118,6 @@ Status ConsumerBase::AddReleaseFenceLocked(s32 slot,
 
 Status ConsumerBase::ReleaseBufferLocked(s32 slot,
                                          const std::shared_ptr<GraphicBuffer>& graphic_buffer) {
-    // If consumer no longer tracks this graphic_buffer (we received a new
-    // buffer on the same slot), the buffer producer is definitely no longer
-    // tracking it.
 
     if (!StillTracking(slot, graphic_buffer)) {
         return Status::NoError;
@@ -153,4 +144,4 @@ bool ConsumerBase::StillTracking(s32 slot,
             slots[slot].graphic_buffer->Handle() == graphic_buffer->Handle());
 }
 
-} // namespace Service::android
+}

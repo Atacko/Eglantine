@@ -35,7 +35,6 @@ ProgramWarmup::Signature ProgramWarmup::Describe(const StageProgram& vertex,
 }
 
 ProgramWarmup::Interface<16> ProgramWarmup::Locations(Interface<16> key) {
-    // Each four-bit field describes the components read from one vertex attribute.
     for (auto& byte : key.inputs) {
         byte = ((byte & 0x0f) ? 0x01 : 0) | ((byte & 0xf0) ? 0x10 : 0);
     }
@@ -52,8 +51,6 @@ void ProgramWarmup::Record(std::vector<Choice>& choices, const GraphicsRequest& 
             return;
         }
     }
-    // Highly variable interfaces are poor predictors. Bound the search and the
-    // amount of fixed state retained for each one.
     if (choices.size() < MAX_CHOICES) {
         choices.push_back({{request.state, request.targets}, 1});
     }
@@ -90,8 +87,6 @@ std::optional<ProgramWarmup::Recipe> ProgramWarmup::Find(const Signature& signat
     if (!vertex || vertex->targets == fragment->targets) {
         return vertex ? *vertex : *fragment;
     }
-    // The same mesh can be shaded into different targets. Interpolation and
-    // outputs indicate the pass, while vertex inputs determine attribute types.
     Recipe recipe = *fragment;
     recipe.state.attributes = vertex->state.attributes;
     recipe.state.stream_stride = vertex->state.stream_stride;
@@ -111,7 +106,6 @@ void ProgramWarmup::Enqueue(const Stages& stages, const std::shared_ptr<const vo
         attempted.size() >= MAX_ATTEMPTS) {
         return;
     }
-    // Retain no program bytes. A program freed before its turn costs no translation.
     if (pending.size() == MAX_CANDIDATES) {
         pending.pop_front();
     }
@@ -119,7 +113,6 @@ void ProgramWarmup::Enqueue(const Stages& stages, const std::shared_ptr<const vo
 }
 
 std::optional<ProgramWarmup::Work> ProgramWarmup::Next() {
-    // Keep the shared lock short even if a whole level has just been unloaded.
     for (size_t i = 0; i < SCAN_LIMIT && !pending.empty(); ++i) {
         auto candidate = std::move(pending.back());
         pending.pop_back();
@@ -144,4 +137,4 @@ std::optional<ProgramWarmup::Work> ProgramWarmup::Next() {
     return {};
 }
 
-} // namespace Vulkan::Nvn::Detail
+}

@@ -47,4 +47,4 @@ bool Starlink::SetCommand(std::span<const u8> data) {
     return false;
 }
 
-} // namespace Service::HID
+}

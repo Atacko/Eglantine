@@ -25,7 +25,7 @@ namespace VideoCommon::PathDiff {
 
 namespace detail {
 std::atomic<bool> g_enabled{false};
-} // namespace detail
+}
 
 namespace {
 
@@ -74,7 +74,6 @@ std::optional<Spec> SpecFromEnvironment() {
     std::string error;
     std::optional<Spec> spec = ParseSpec(text, error);
     if (!spec) {
-        // Runs before the log is set up: stderr.
         std::fprintf(stderr, "[pathdiff] EDEN_NX2_PATHDIFF=%s: %s; path diff off\n", text,
                      error.c_str());
         return std::nullopt;
@@ -87,7 +86,6 @@ std::optional<Spec> SpecFromEnvironment() {
     return spec;
 }
 
-/// Reads the environment once, before any path asks Enabled().
 [[maybe_unused]] const bool g_initialized = [] {
     State& state = GetState();
     state.spec = SpecFromEnvironment();
@@ -147,11 +145,10 @@ std::string Quote(std::string_view text) {
 }
 
 u32 NormalizedSwizzle(u32 value, u32 component) {
-    // VK_COMPONENT_SWIZZLE_IDENTITY is the component itself (R = 3 ... A = 6).
     return value == 0 ? component + 3 : value;
 }
 
-} // Anonymous namespace
+}
 
 std::string_view PathName(Path path) noexcept {
     return path == Path::Emulated ? "emulated" : "hle";
@@ -230,7 +227,6 @@ u64 CodeKey(std::span<const u8> code, u32 header_bytes) {
         Instruction instruction;
         std::memcpy(&instruction, code.data() + size_t{index} * sizeof(Instruction),
                     sizeof(instruction));
-        // The driver's size footer (MOV RZ, 0x12345678; MOV RZ, <inst_bytes>) ends the program.
         if (index != 0 && is_mov_rz(native.back(), 0x12345678U) &&
             is_mov_rz(instruction,
                       header_bytes + (index + 7) * static_cast<u32>(sizeof(Instruction)))) {
@@ -441,8 +437,6 @@ std::filesystem::path Write(const Capture& capture) {
     const std::vector<u8> blob = Blob(capture);
     const std::string json = ToJson(capture, blob_name);
     const std::filesystem::path json_path = directory / (base + ".json");
-    // The blob first and the JSON (which names it) only after it: a JSON file means a complete
-    // capture.
     const auto write_file = [](const std::filesystem::path& path, const char* data, size_t size) {
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         file.write(data, static_cast<std::streamsize>(size));
@@ -469,4 +463,4 @@ std::filesystem::path Write(const Capture& capture) {
     return json_path;
 }
 
-} // namespace VideoCommon::PathDiff
+}

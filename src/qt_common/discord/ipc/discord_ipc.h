@@ -15,14 +15,12 @@
 
 namespace DiscordRPC::Ipc {
 
-/// The subset of Discord's activity object this frontend needs.
 enum class StatusDisplayType : int {
     Name = 0,
     State = 1,
     Details = 2,
 };
 
-/// A clickable link shown under the presence. Discord displays at most two.
 struct Button {
     std::string label;
     std::string url;
@@ -35,18 +33,11 @@ struct Activity {
     std::string large_text;
     std::string small_image;
     std::string small_text;
-    /// Unix seconds, as accepted by SET_ACTIVITY.
     std::int64_t start_timestamp{};
     StatusDisplayType status_display_type{StatusDisplayType::Name};
     std::vector<Button> buttons;
 };
 
-/// Minimal client for Discord's local RPC channel. It owns a background thread
-/// that finds a running Discord client, performs the handshake and keeps the
-/// requested presence in sync, reconnecting with backoff when Discord restarts.
-///
-/// Frames carry an 8-byte little-endian header (opcode, payload length) followed
-/// by a JSON payload.
 class Client {
 public:
     explicit Client(std::string application_id);
@@ -55,8 +46,6 @@ public:
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
 
-    /// Queues a presence update. Repeated calls replace the pending one, so
-    /// the last call before the socket becomes writable wins.
     void SetActivity(const Activity& activity);
     void ClearActivity();
 
@@ -111,4 +100,4 @@ private:
     TimePoint last_received{};
 };
 
-} // namespace DiscordRPC::Ipc
+}

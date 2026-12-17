@@ -17,7 +17,7 @@ class ConfigureVibration;
 namespace Core::HID {
 enum class ControllerTriggerType;
 class HIDCore;
-} // namespace Core::HID
+}
 
 class ConfigureVibration : public QDialog {
     Q_OBJECT
@@ -38,13 +38,10 @@ private:
 
     static constexpr std::size_t NUM_PLAYERS = 8;
 
-    /// Groupboxes encapsulating the vibration strength spinbox.
     std::array<QGroupBox*, NUM_PLAYERS> vibration_groupboxes;
 
-    /// Spinboxes representing the vibration strength percentage.
     std::array<QSpinBox*, NUM_PLAYERS> vibration_spinboxes;
 
-    /// Callback index to stop the controllers events
     std::array<int, NUM_PLAYERS> controller_callback_key;
 
     Core::HID::HIDCore& hid_core;

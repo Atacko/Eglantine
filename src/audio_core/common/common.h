@@ -53,7 +53,6 @@ enum class Channels : u32 {
     BackRight,
 };
 
-// These are used by Delay, Reverb and I3dl2Reverb prior to Revision 11.
 enum class OldChannels : u32 {
     FrontLeft,
     FrontRight,
@@ -138,4 +137,4 @@ constexpr size_t GetSampleFormatByteSize(SampleFormat format) {
     }
 }
 
-} // namespace AudioCore
+}

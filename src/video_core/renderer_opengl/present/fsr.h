@@ -36,4 +36,4 @@ private:
     OGLTexture rcas_tex;
 };
 
-} // namespace OpenGL
+}

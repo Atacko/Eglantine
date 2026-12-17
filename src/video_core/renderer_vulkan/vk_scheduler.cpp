@@ -87,7 +87,6 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
         VideoCommon::GpuSplit::CheckOwner("Scheduler::Flush");
     }
     VideoCommon::Nx2Profile::AddFlush();
-    // When flushing, we only send data to the worker thread; no waiting is necessary.
     const u64 signal_value = SubmitExecution(signal_semaphore, wait_semaphore);
     AllocateNewContext();
     last_flush = std::chrono::steady_clock::now();
@@ -95,11 +94,6 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
 }
 
 bool Scheduler::DeferFlush() {
-    // Fences come one per compute release: ~11,500 a second in Hyrule Warriors: Age of
-    // Imprisonment fights, each a queue submission (~22,000 a second with the others), which
-    // kept the Vulkan worker busy submitting. Batched within 500 us: ~10-15% more fps there.
-    // Command list copies after dispatches were ~9,000 more a second, of which the front waited
-    // for about 5%.
     static const s64 interval_us = [] {
         const char* value = std::getenv("EDEN_NX2_FENCE_FLUSH_US");
         if (value != nullptr) {
@@ -133,8 +127,6 @@ void Scheduler::FlushDeferred() {
     if (tick == 0) {
         return;
     }
-    // Outside the back, a flush would record its submit closure into a chunk the back owns.
-    // Wait for the recorded tick: CurrentTick() can advance while the back submits it.
     auto& split = VideoCommon::GpuSplit::Get();
     if (!VideoCommon::GpuSplit::OnBackThread() && split.BackRunning()) {
         if (WaitSubmitted(tick) || split.BackRunning()) {
@@ -150,9 +142,6 @@ bool Scheduler::WaitSubmitted(u64 tick) {
     }
     auto& split = VideoCommon::GpuSplit::Get();
     split.RequestIdleHook();
-    // No time limit: the back can spend seconds on one entry (a large shader's translation),
-    // and a fence reported as submitted before it is would release its downloads too early.
-    // Woken by SubmitExecution (it was a 50 us sleep poll, ~1 ms per check on Windows).
     const auto start = std::chrono::steady_clock::now();
     for (;;) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
@@ -197,7 +186,6 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
             return;
         }
     }
-    // When finishing, we need to wait for the submission to have executed on the device.
     const u64 presubmit_tick = CurrentTick();
     SubmitExecution(signal_semaphore, wait_semaphore);
     Wait(presubmit_tick);
@@ -207,13 +195,11 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
 void Scheduler::WaitWorker() {
     DispatchWork();
 
-    // Ensure the queue is drained.
     {
         std::unique_lock ql{queue_mutex};
         event_cv.wait(ql, [this] { return work_queue.empty(); });
     }
 
-    // Now wait for execution to finish.
     std::scoped_lock el{execution_mutex};
 }
 
@@ -222,15 +208,12 @@ void Scheduler::DispatchWork() {
         VideoCommon::GpuSplit::CheckOwner("Scheduler::DispatchWork");
     }
     if (uploads_pending) {
-        // The worker must receive everything recorded so far.
         FlushUploads();
     }
     if (pass_held) {
         ReleasePass();
     }
     if (chunk && !chunk->Empty()) {
-        // Waking the worker is a system call (~2% of the GPU thread at one dispatch per 8
-        // draws): skip it while the worker is still busy, it pops the queue before waiting.
         bool wake;
         {
             std::scoped_lock ql{queue_mutex};
@@ -287,7 +270,6 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
         values[i] = clear_values[i];
     }
     const bool after_compute = std::exchange(compute_writes_pending, false);
-    // A pass that begins with a clear writes its attachments before any draw.
     render_pass_depth_written = clear_value_count != 0;
     HoldPass();
     Record([this, renderpass, framebuffer_handle, render_area, values, clear_value_count,
@@ -309,8 +291,6 @@ void Scheduler::BeginRenderPassImpl(const Framebuffer* framebuffer, VkRenderPass
             .pClearValues = clear_value_count != 0 ? values.data() : nullptr,
         };
         if (after_compute) {
-            // Draws read compute output as indirect arguments, vertices and resources; nothing
-            // else orders those reads after the dispatch.
             static constexpr VkMemoryBarrier COMPUTE_TO_GRAPHICS{
                 .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                 .pNext = nullptr,
@@ -407,7 +387,6 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer) {
         render_area.height == state.render_area.height) {
         return;
     }
-    // Ends any active pass and realizes a deferred clear
     EndRenderPass();
     BeginRenderPassImpl(framebuffer, renderpass, nullptr, 0);
 }
@@ -461,29 +440,21 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
         {
             std::unique_lock lk{queue_mutex};
 
-            // Wait for work.
             event_cv.wait(lk, stop_token, [&] {
                 worker_waiting = !TryPopQueue(work);
                 return !worker_waiting;
             });
             worker_waiting = false;
 
-            // If we've been asked to stop, we're done.
             if (stop_token.stop_requested()) {
                 break;
             }
 
-            // Exchange lock ownership so that we take the execution lock before
-            // the queue lock goes out of scope. This allows us to force execution
-            // to complete in the next step.
             void(std::exchange(lk, std::unique_lock{execution_mutex}));
 
-            // Perform the work, tracking whether the chunk was a submission
-            // before executing.
             const bool has_submit = work->HasSubmit();
             work->ExecuteAll(current_cmdbuf, *this);
 
-            // If the chunk was a submission, reallocate the command buffer.
             if (has_submit) {
                 AllocateWorkerCommandBuffer();
             }
@@ -499,7 +470,6 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
         {
             std::scoped_lock rl{reserve_mutex};
 
-            // Recycle the chunk back to the reserve.
             chunk_reserve.emplace_back(std::move(work));
         }
     }
@@ -514,7 +484,6 @@ void Scheduler::AllocateWorkerCommandBuffer() {
         const char* value = std::getenv("EDEN_VK_COMPUTE_BIND_CACHE");
         return value == nullptr || value[0] != '0';
     }();
-    // Recorded commands copy the wrapper but share the primary command buffer's binding state.
     current_cmdbuf = vk::CommandBuffer(command_pool->Commit(), device.GetDispatchLoader(),
                                        reuse_compute_bindings ? &worker_compute_binding : nullptr);
     current_cmdbuf.Begin({
@@ -545,7 +514,6 @@ vk::CommandBuffer Scheduler::EnsureUploadCommandBuffer() {
             .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
             .pInheritanceInfo = nullptr,
         });
-        // Order reordered uploads after all commands from earlier submissions on this queue.
         current_upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
     }
@@ -554,7 +522,6 @@ vk::CommandBuffer Scheduler::EnsureUploadCommandBuffer() {
 
 u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     if (Nx2Sync::HostImportChunks()) {
-        // One startup barrier, before any queue submission can race a host import.
         master_semaphore->HostImportWarmup().Close();
     }
     if (uploads_pending) {
@@ -594,7 +561,6 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
                                                    wait_semaphore, signal_value);
         }
         if (result == VK_SUCCESS) {
-            // Log successful queue submission
             if (GPU::Logging::IsActive() &&
                 Settings::values.gpu_log_vulkan_calls.GetValue()) {
                 GPU::Logging::GPULogger::GetInstance().LogVulkanCall(
@@ -612,14 +578,12 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
     commands_pending = false;
     chunk->MarkSubmit();
     DispatchWork();
-    // Handed to the worker: wakes threads in WaitSubmitted.
     submitted_ticks.AdvanceAtLeast(master_semaphore->CurrentTick());
     deferred_flush_tick.store(0, std::memory_order_release);
     return signal_value;
 }
 
 void Scheduler::AllocateNewContext() {
-    // Enable counters once again. These are disabled when a command buffer is finished.
 }
 
 void Scheduler::InvalidateState() {
@@ -631,8 +595,6 @@ void Scheduler::InvalidateState() {
 }
 
 void Scheduler::EndPendingOperations() {
-    // Pause, don't reset: a submission can land between a guest's counter reset and its report,
-    // and resetting here would drop the samples counted so far (the report then reads too low).
     query_cache->CounterClose(VideoCommon::QueryType::ZPassPixelCount64);
     EndRenderPass();
 }
@@ -656,7 +618,6 @@ void Scheduler::EndRenderPass()
 
         query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
 
-        // Log render pass end
         if (GPU::Logging::IsActive() &&
             Settings::values.gpu_log_vulkan_calls.GetValue()) {
             GPU::Logging::GPULogger::GetInstance().LogRenderPassEnd();
@@ -691,7 +652,6 @@ void Scheduler::EndRenderPass()
                                        0, XFB_OUTPUT_BARRIER);
             }
             if (wfi_stages != 0) {
-                // The guest's wait-for-idle (RasterizerVulkan::WaitForIdle) from inside the pass.
                 static constexpr VkMemoryBarrier WFI_BARRIER{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -718,10 +678,8 @@ std::unique_ptr<Scheduler::CommandChunk> Scheduler::TakeReserveChunk() {
     std::scoped_lock rl{reserve_mutex};
 
     if (chunk_reserve.empty()) {
-        // If we don't have anything reserved, we need to make a new chunk.
         return std::make_unique<CommandChunk>();
     }
-    // Otherwise, we can just take from the reserve.
     std::unique_ptr<CommandChunk> reserved = std::move(chunk_reserve.back());
     chunk_reserve.pop_back();
     return reserved;
@@ -729,26 +687,21 @@ std::unique_ptr<Scheduler::CommandChunk> Scheduler::TakeReserveChunk() {
 
 namespace {
 bool PassHoldEnabled() {
-    // EDEN_NX2_MESH_HOIST=0: end the render pass at every emulated mesh draw, as before.
     static const bool enabled = [] {
         const char* value = std::getenv("EDEN_NX2_MESH_HOIST");
         return value == nullptr || value[0] != '0';
     }();
     return enabled;
 }
-} // namespace
+}
 
 void Scheduler::HoldPass() {
-    // Only without VK_EXT_mesh_shader: mesh draws are emulated with compute dispatches then.
     if (!PassHoldEnabled() || device.IsExtMeshShaderSupported()) {
         return;
     }
     if (pass_held) {
         ReleasePass();
     }
-    // Batched copies recorded before the pass belong before its hoisted uploads. Flushed later,
-    // they would land in the pass's chunks behind them: Elden Ring's cloth DMA copies then read
-    // their staging after the next frame's upload over it.
     if (uploads_pending) {
         FlushUploads();
     }
@@ -760,7 +713,6 @@ void Scheduler::HoldPass() {
 }
 
 bool Scheduler::HoldFullPassChunk() {
-    // About 256 KiB of commands: past that the worker would sit idle too long behind the pass.
     static constexpr size_t MaxHeldPassChunks = 8;
     if (pass_chunks.size() >= MaxHeldPassChunks) {
         ReleasePass();
@@ -776,7 +728,6 @@ void Scheduler::ReleasePass() {
     if (!chunk->Empty()) {
         pass_chunks.push_back(std::move(chunk));
     }
-    // The barriers around and between the stages of the work recorded before the pass.
     const auto barrier_chunk = [this](VkAccessFlags src_access, VkAccessFlags dst_access,
                                       VkPipelineStageFlags src_stages,
                                       VkPipelineStageFlags dst_stages) {
@@ -798,7 +749,6 @@ void Scheduler::ReleasePass() {
     bool any_compute = false;
     constexpr size_t upload_stage = static_cast<size_t>(PrePassStage::Upload);
     if (!pre_pass_chunks[upload_stage].empty()) {
-        // Uploads: after what earlier passes, dispatches and copies read and wrote.
         pre_pass.push_back(barrier_chunk(
             VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
             VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -815,14 +765,10 @@ void Scheduler::ReleasePass() {
             continue;
         }
         if (!any_compute) {
-            // The programs read what earlier passes, dispatches and copies wrote (foliage
-            // instance lists, for one).
             pre_pass.push_back(barrier_chunk(
                 VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                 vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT));
         } else {
-            // The distribution reads the task output and writes the mesh dispatch and draw
-            // arguments (and the arena counter the host reads after the submission).
             pre_pass.push_back(barrier_chunk(
                 VK_ACCESS_SHADER_WRITE_BIT,
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
@@ -847,9 +793,6 @@ void Scheduler::ReleasePass() {
         pre_pass.insert(pre_pass.begin(), std::move(mark));
     }
     if (any_stage) {
-        // The pass's draws read the mesh output in their vertex shaders and their vertex counts
-        // as indirect arguments, and the uploads as vertices, indices, uniforms and storage in
-        // any stage.
         pre_pass.push_back(barrier_chunk(
             VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
@@ -875,4 +818,4 @@ void Scheduler::ReleasePass() {
     }
 }
 
-} // namespace Vulkan
+}

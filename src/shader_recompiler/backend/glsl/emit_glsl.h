@@ -20,4 +20,4 @@ namespace Shader::Backend::GLSL {
     return EmitGLSL(profile, {}, program, binding);
 }
 
-} // namespace Shader::Backend::GLSL
+}

@@ -44,4 +44,4 @@ void PresentFrameGen::GenerateInto(const Device& device, Frame& destination, siz
     static_cast<void>(generation);
 }
 
-} // namespace Vulkan::Nvn
+}

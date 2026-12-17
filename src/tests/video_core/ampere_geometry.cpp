@@ -26,10 +26,10 @@ constexpr u32 Sched = 0x000fe200;
 constexpr Instruction exit_inst{{0x0000794d, 0, 0x03800000, 0}};
 
 constexpr std::array<Instruction, 5> geometry_program{{
-    {{0x0004734e, 0, 0, 0}},         // LEPC R4
-    {{0x00017923, 0, 0, 0}},         // ISBERD R1, [R0]
-    {{0x00027324, 0xff, 0x4000, 0}}, // OUT.EMIT R2, R0, RZ
-    {{0x02037924, 0, 0x8000, 0}},    // OUT.CUT R3, R2, 0
+    {{0x0004734e, 0, 0, 0}},
+    {{0x00017923, 0, 0, 0}},
+    {{0x00027324, 0xff, 0x4000, 0}},
+    {{0x02037924, 0, 0x8000, 0}},
     exit_inst,
 }};
 
@@ -95,7 +95,7 @@ bool HasOpcode(const Shader::IR::Program& program, Shader::IR::Opcode op) {
     }
     return false;
 }
-} // namespace
+}
 
 TEST_CASE("Ampere geometry program counter uses the native address", "[video_core][ampere]") {
     const Instruction nop{{0x00007918, 0, 0, 0}};

@@ -32,7 +32,6 @@ enum HelperFn {
     Memcpy,
     Memmove,
     Memset,
-    // sm64
     PanicForPlugin,
     AbortImpl,
     UnexpectedImpl,
@@ -40,8 +39,8 @@ enum HelperFn {
 };
 
 constexpr std::array<u8, 8> SVC0_ARM64 = {
-    0x01, 0x00, 0x00, 0xd4, // svc  #0
-    0xc0, 0x03, 0x5f, 0xd6, // ret
+    0x01, 0x00, 0x00, 0xd4,
+    0xc0, 0x03, 0x5f, 0xd6,
 };
 constexpr size_t STACK_ALIGN = 16;
 
@@ -69,7 +68,7 @@ public:
         return cached_code_page.inst[(vaddr & Core::Memory::YUZU_PAGEMASK) / sizeof(u32)];
     }
     void InstructionSynchronizationBarrierRaised() override {
-        last_code_addr = u64(-1); //reset back, force refetch
+        last_code_addr = u64(-1);
     }
     u64 MemoryRead(u64 vaddr, size_t size) override {
         switch (size) {
@@ -184,16 +183,10 @@ public:
     }
 
     bool FixupRelocations() {
-        // The loaded NRO file has ELF relocations that must be processed before it can run.
-        // Normally this would be processed by RTLD, but in HLE context, we don't have
-        // the linker available, so we have to do it ourselves.
         const VAddr mod_offset{callbacks->MemoryRead(4, sizeof(u32))};
         if (callbacks->MemoryRead(mod_offset, sizeof(u32)) != Common::MakeMagic('M', 'O', 'D', '0'))
             return false;
 
-        // For more info about dynamic entries, see the ELF ABI specification:
-        // https://refspecs.linuxbase.org/elf/gabi4+/ch5.dynamic.html
-        // https://refspecs.linuxbase.org/elf/gabi4+/ch4.reloc.html
         VAddr dynamic_offset{mod_offset + callbacks->MemoryRead(mod_offset + 4, sizeof(u32))};
         VAddr rela_dyn = 0, relr_dyn = 0;
         size_t num_rela = 0, num_relr = 0;
@@ -228,12 +221,10 @@ public:
                 callbacks->MemoryWrite(where, callbacks->MemoryRead(where, sizeof(u64)) + relocbase, sizeof(u64));
             };
             if ((relr & 1) == 0) {
-                // where pointer
                 relr_where = relocbase + relr;
                 incr(relr_where);
                 relr_where += sizeof(Elf64_Addr);
             } else {
-                // bitmap
                 for (int bit = 1; bit < 64; bit++) {
                     if ((relr & (1ULL << bit)) != 0) {
                         incr(relr_where + i * sizeof(Elf64_Addr));
@@ -253,8 +244,6 @@ public:
     }
 
     void InsertStack() {
-        // Allocate enough space to avoid any reasonable risk of
-        // overflowing the stack during plugin execution
         const u64 pad_amount = Common::AlignUp(local_memory.size(), STACK_ALIGN) - local_memory.size();
         local_memory.insert(local_memory.end(), (4096 * 32) + pad_amount, 0);
         top_of_stack = local_memory.size();
@@ -273,16 +262,6 @@ public:
     }
 
     void SetupArguments() {
-        // The first 8 integer registers are used for the first 8 integer
-        // arguments. Floating-point arguments are not handled at this time.
-        //
-        // If a function takes more than 8 arguments, then stack space is reserved
-        // for the remaining arguments, and the remaining arguments are inserted in
-        // ascending memory order, each argument aligned to an 8-byte boundary. The
-        // stack pointer must remain aligned to 16 bytes.
-        //
-        // For more info, see the AArch64 ABI PCS:
-        // https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst
         for (size_t i = 0; i < 8 && i < argument_stack.size(); i++)
             jit->SetRegister(i, argument_stack[i]);
         if (argument_stack.size() > 8) {
@@ -291,7 +270,6 @@ public:
                 callbacks->MemoryWrite(new_sp + (i - 8) * sizeof(u64), argument_stack[i], sizeof(u64));
             jit->SetSP(new_sp);
         }
-        // Reset the call state for the next invocation
         argument_stack.clear();
         heap_pointer = top_of_stack;
     }
@@ -307,10 +285,7 @@ public:
     }
 
     VAddr AddHeap(const void* data, size_t size) {
-        // Require all heap data types to have the same alignment as the
-        // stack pointer, for compatibility
         const size_t num_bytes = Common::AlignUp(size, STACK_ALIGN);
-        // Make additional memory space if required
         if (heap_pointer + num_bytes > local_memory.size()) {
             local_memory.insert(local_memory.end(), (heap_pointer + num_bytes) - local_memory.size(), 0);
         }
@@ -354,16 +329,6 @@ public:
 };
 
 void DynarmicCallbacks64::CallSVC(u32 swi) {
-    // Service calls are used to implement helper functionality.
-    //
-    // The most important of these is the _stop helper, which transfers control
-    // from the plugin back to HLE context to return a value. However, a few more
-    // are also implemented to reduce the need for direct ARM implementations of
-    // basic functionality, like memory operations.
-    //
-    // When we receive a helper request, the swi number will be zero, and the call
-    // will have originated from an address we know is a helper function. Otherwise,
-    // the plugin may be trying to issue a service call, which we shouldn't handle.
 
     if (swi != 0) {
         LOG_CRITICAL(Service_JIT, "plugin issued unknown service call {}", swi);
@@ -391,7 +356,6 @@ void DynarmicCallbacks64::CallSVC(u32 swi) {
         for (size_t i = 0; i < n; i++)
             MemoryWrite(dest + i, u8(c), sizeof(u8));
     } else if (pc == parent.helpers[size_t(HelperFn::Resolve)]) {
-        // X0 contains a char* for a symbol to resolve
         const auto name{MemoryReadCString(parent.jit->GetRegister(0))};
         parent.jit->SetRegister(0, u64(parent.GetHelper(name)));
     } else if (pc == parent.helpers[size_t(HelperFn::Stop)]) {
@@ -399,7 +363,6 @@ void DynarmicCallbacks64::CallSVC(u32 swi) {
     } else if (pc == parent.helpers[size_t(HelperFn::Panic)]) {
         LOG_CRITICAL(Service_JIT, "plugin panicked!");
         parent.jit->HaltExecution();
-    // SM64
     } else if (pc == parent.helpers[size_t(HelperFn::PanicForPlugin)]) {
         LOG_CRITICAL(Service_JIT, "plugin panicked!");
         parent.jit->HaltExecution();
@@ -454,4 +417,4 @@ void JITContext::GetHeap(VAddr location, void* data, size_t size) {
     impl->GetHeap(location, data, size);
 }
 
-} // namespace Service::JIT
+}

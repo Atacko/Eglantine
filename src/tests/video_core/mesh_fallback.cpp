@@ -100,7 +100,6 @@ std::vector<u32> Bindings(const std::vector<u32>& code) {
     return bindings;
 }
 
-// EDEN_MESH_FALLBACK_TEST_OUTPUT=<dir>: write the modules for spirv-val.
 void Dump(const std::vector<u32>& code, std::string_view name) {
     const char* const directory{std::getenv("EDEN_MESH_FALLBACK_TEST_OUTPUT")};
     if (!directory) {
@@ -133,8 +132,6 @@ Profile MakeProfile() {
     return profile;
 }
 
-// A one-triangle mesh program (or the task program launching it), as the frontend lowers them.
-// With lane_id the mesh program writes its lane as the vertex's first attribute word.
 std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
                              Profile profile = MakeProfile(), bool lane_id = false,
                              bool ballot = false) {
@@ -164,7 +161,7 @@ std::vector<u32> EmitProgram(Stage stage, bool as_compute, bool with_task,
         ir.IsbeWriteMapU8(ir.Imm32(4), ir.Imm32(0));
         ir.IsbeWriteMapU32(ir.Imm32(3), ir.Imm32(1));
     } else {
-        ir.IsbeWriteAttribute(ir.Imm32(4), ir.Imm32(1)); // one mesh workgroup
+        ir.IsbeWriteAttribute(ir.Imm32(4), ir.Imm32(1));
     }
     ir.Epilogue();
 
@@ -282,7 +279,7 @@ void RequireNoMeshShading(const std::vector<u32>& code) {
     REQUIRE_FALSE(UsesStorageClass(code, spv::StorageClass::TaskPayloadWorkgroupEXT));
     REQUIRE_FALSE(HasVariable(code, spv::StorageClass::Output));
 }
-} // Anonymous namespace
+}
 
 TEST_CASE("SPIR-V emission reports rejection without changing its outputs", "[spirv]") {
     IR::Program fragment{};
@@ -351,7 +348,6 @@ TEST_CASE("Mesh fallback emits mesh programs as compute shaders writing storage 
 
 TEST_CASE("Mesh fallback programs use compute subgroup support",
           "[video_core][spirv][mesh_fallback]") {
-    // A device without VK_EXT_mesh_shader reports subgroup support for compute, not mesh.
     Profile profile{MakeProfile()};
     profile.supported_subgroup_stages = 1U << static_cast<u32>(Stage::Compute);
     const std::vector<u32> code{EmitProgram(Stage::Mesh, true, false, profile, true)};
@@ -399,7 +395,7 @@ bool HasDecoration(const std::vector<u32>& code, spv::Decoration decoration) {
                inst.operands[1] == static_cast<u32>(decoration);
     });
 }
-} // Anonymous namespace
+}
 
 TEST_CASE("Native mesh ballots use host subgroup lanes and export primitive culling",
           "[video_core][spirv][mesh_fallback]") {
@@ -526,8 +522,6 @@ TEST_CASE("Mesh fallback fragment shader omits PerPrimitiveEXT for emulated mesh
 }
 
 TEST_CASE("Global memory helpers stay inlined in mesh programs", "[video_core][spirv][mesh_fallback]") {
-    // As calls, NVIDIA mixes up the results of consecutive vector loads in mesh programs (the
-    // Forest Temple ladder was lit black); other stages keep them as calls for compile time.
     constexpr u32 dont_inline{static_cast<u32>(spv::FunctionControlMask::DontInline)};
     const std::vector<u32> mesh{GlobalVectorLoadControls(Stage::Mesh)};
     REQUIRE_FALSE(mesh.empty());

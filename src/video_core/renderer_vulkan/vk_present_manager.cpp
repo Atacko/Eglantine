@@ -121,7 +121,7 @@ bool CanBlitToSwapchain(const vk::PhysicalDevice& physical_device, VkFormat form
     };
 }
 
-} // Anonymous namespace
+}
 
 PresentManager::PresentManager(const vk::Instance& instance_,
                                Core::Frontend::EmuWindow& render_window_,
@@ -242,8 +242,6 @@ void PresentManager::PresentSubmitted(Frame* frame) {
 }
 
 void PresentManager::ReturnFrame(Frame* frame) {
-    // GetRenderFrame reset the frame's fence; an empty submission signals it again so the next
-    // GetRenderFrame of this frame does not wait forever.
     const VkSubmitInfo submit_info{
         .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
         .pNext = nullptr,
@@ -387,7 +385,6 @@ void PresentManager::WaitPresent() {
         return;
     }
 
-    // Wait for the present queue to be empty and any held frame to transition to swapchain_mutex
     {
         std::unique_lock queue_lock{queue_mutex};
         wake_present_hold = true;
@@ -396,9 +393,6 @@ void PresentManager::WaitPresent() {
         wake_present_hold = false;
     }
 
-    // The above condition will be satisfied when the last frame is taken from the queue.
-    // To ensure that frame has been presented as well take hold of the swapchain
-    // mutex.
     std::scoped_lock swapchain_lock{swapchain_mutex};
 }
 
@@ -425,10 +419,8 @@ void PresentManager::PresentThread(std::stop_token token) {
 
     while (!token.stop_requested()) {
         std::unique_lock lock{queue_mutex};
-        // Wait for presentation frames
         frame_cv.wait(lock, token, [this] { return !present_queue.empty(); });
         if (!token.stop_requested()) {
-            // Take the frame and notify anyone waiting
             Frame* frame = present_queue.front();
             present_queue.pop_front();
             presenting_frame = true;
@@ -448,9 +440,6 @@ void PresentManager::PresentThread(std::stop_token token) {
                 has_last_real_arrival = true;
             }
 
-            // VRR half-period pacing: generated frame 0 presents immediately; subsequent generated
-            // frames in the same batch and the real frame that follows are spaced evenly across
-            // the smoothed base period outside both queue_mutex and swapchain_mutex.
             Clock::time_point hold_until = now;
             if (frame->is_generated) {
                 if (frame->generation_index > 0 && has_pending_generated) {
@@ -489,9 +478,6 @@ void PresentManager::PresentThread(std::stop_token token) {
             presenting_frame = false;
             frame_cv.notify_all();
 
-            // By exchanging the lock ownership we take the swapchain lock
-            // before the queue lock goes out of scope. This way the swapchain
-            // lock in WaitPresent is guaranteed to occur after here.
             void(std::exchange(lock, std::unique_lock{swapchain_mutex}));
             CopyToSwapchain(frame);
 
@@ -537,7 +523,6 @@ void PresentManager::PresentThread(std::stop_token token) {
                 cadence_window_start = done_now;
             }
 
-            // Free the frame for reuse
             std::scoped_lock fl{free_mutex};
             free_queue.push_back(frame);
             free_cv.notify_one();
@@ -554,9 +539,6 @@ VkResult PresentManager::RecreateSwapchain(Frame* frame) {
 }
 
 void PresentManager::SetImageCount() {
-    // We cannot have more than 7 images in flight at any given time.
-    // FRAMES_IN_FLIGHT is 8, and the cache TICKS_TO_DESTROY is 8.
-    // Mali drivers will give us 6.
 #ifdef HAS_LSFG
     const size_t generations = Settings::FrameGenMaxGenerations();
     const size_t queued_composites = Settings::values.frame_gen_queue_target.GetValue() + 1;
@@ -794,8 +776,6 @@ void PresentManager::SubmitToSwapchain(Frame* frame) {
         VK_PIPELINE_STAGE_TRANSFER_BIT,
     };
 
-    // A frame the scheduler did not render (VTX-HLE) also signals the present timeline: the next
-    // acquire with this present semaphore waits for this submission instead of a renderer tick.
     const VkSemaphore present_timeline =
         frame->renderer_paced ? VK_NULL_HANDLE : swapchain.PresentTimeline();
     const bool signal_timeline = present_timeline != VK_NULL_HANDLE;
@@ -822,7 +802,6 @@ void PresentManager::SubmitToSwapchain(Frame* frame) {
         .pSignalSemaphores = signal_semaphores.data(),
     };
 
-    // Submit the image copy/blit to the swapchain
     VkResult submit_result;
     {
         std::scoped_lock submit_lock{scheduler.submit_mutex};
@@ -840,7 +819,6 @@ void PresentManager::SubmitToSwapchain(Frame* frame) {
     case VK_ERROR_OUT_OF_DATE_KHR:
         break;
     case VK_ERROR_SURFACE_LOST_KHR:
-        // The copy already owns the frame fence; retry with the next frame.
         LOG_DEBUG(Render_Vulkan, "Surface lost after swapchain copy (frame {}x{})", frame->width,
                   frame->height);
         surface_needs_recreation = true;
@@ -851,4 +829,4 @@ void PresentManager::SubmitToSwapchain(Frame* frame) {
     }
 }
 
-} // namespace Vulkan
+}

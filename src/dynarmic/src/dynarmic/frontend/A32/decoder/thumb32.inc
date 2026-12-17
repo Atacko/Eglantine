@@ -1,16 +1,10 @@
-// Load/Store Multiple
-//INST(thumb32_SRS_1,          "SRS",                      "1110100000-0--------------------")
-//INST(thumb32_RFE_2,          "RFE",                      "1110100000-1--------------------")
 INST(thumb32_STMIA,          "STMIA/STMEA",              "1110100010W0nnnn0iiiiiiiiiiiiiii")
 INST(thumb32_POP,            "POP",                      "1110100010111101iiiiiiiiiiiiiiii")
 INST(thumb32_LDMIA,          "LDMIA/LDMFD",              "1110100010W1nnnniiiiiiiiiiiiiiii")
 INST(thumb32_PUSH,           "PUSH",                     "11101001001011010iiiiiiiiiiiiiii")
 INST(thumb32_STMDB,          "STMDB/STMFD",              "1110100100W0nnnn0iiiiiiiiiiiiiii")
 INST(thumb32_LDMDB,          "LDMDB/LDMEA",              "1110100100W1nnnniiiiiiiiiiiiiiii")
-//INST(thumb32_SRS_1,          "SRS",                      "1110100110-0--------------------")
-//INST(thumb32_RFE_2,          "RFE",                      "1110100110-1--------------------")
 
-// Load/Store Dual, Load/Store Exclusive, Table Branch
 INST(thumb32_STREX,          "STREX",                    "111010000100nnnnttttddddiiiiiiii")
 INST(thumb32_LDREX,          "LDREX",                    "111010000101nnnntttt1111iiiiiiii")
 INST(thumb32_STRD_imm_1,     "STRD (imm)",               "11101000U110nnnnttttssssiiiiiiii")
@@ -19,8 +13,8 @@ INST(thumb32_LDRD_lit_1,     "LDRD (lit)",               "11101000U1111111ttttss
 INST(thumb32_LDRD_lit_2,     "LDRD (lit)",               "11101001U1W11111ttttssssiiiiiiii")
 INST(thumb32_LDRD_imm_1,     "LDRD (imm)",               "11101000U111nnnnttttssssiiiiiiii")
 INST(thumb32_LDRD_imm_2,     "LDRD (imm)",               "11101001U1W1nnnnttttssssiiiiiiii")
-INST(thumb32_STL,            "STL",                      "111010001100nnnntttt111110101111") // v8
-INST(thumb32_LDA,            "LDA",                      "111010001101nnnntttt111110101111") // v8
+INST(thumb32_STL,            "STL",                      "111010001100nnnntttt111110101111")
+INST(thumb32_LDA,            "LDA",                      "111010001101nnnntttt111110101111")
 INST(thumb32_STREXB,         "STREXB",                   "111010001100nnnntttt11110100dddd")
 INST(thumb32_STREXH,         "STREXH",                   "111010001100nnnntttt11110101dddd")
 INST(thumb32_STREXD,         "STREXD",                   "111010001100nnnnttttuuuu0111dddd")
@@ -30,7 +24,6 @@ INST(thumb32_LDREXB,         "LDREXB",                   "111010001101nnnntttt11
 INST(thumb32_LDREXH,         "LDREXH",                   "111010001101nnnntttt111101011111")
 INST(thumb32_LDREXD,         "LDREXD",                   "111010001101nnnnttttuuuu01111111")
 
-// Data Processing (Shifted Register)
 INST(thumb32_TST_reg,        "TST (reg)",                "111010100001nnnn0vvv1111vvttmmmm")
 INST(thumb32_AND_reg,        "AND (reg)",                "11101010000Snnnn0vvvddddvvttmmmm")
 INST(thumb32_BIC_reg,        "BIC (reg)",                "11101010001Snnnn0vvvddddvvttmmmm")
@@ -49,7 +42,6 @@ INST(thumb32_CMP_reg,        "CMP (reg)",                "111010111011nnnn0vvv11
 INST(thumb32_SUB_reg,        "SUB (reg)",                "11101011101Snnnn0vvvddddvvttmmmm")
 INST(thumb32_RSB_reg,        "RSB (reg)",                "11101011110Snnnn0vvvddddvvttmmmm")
 
-// Data Processing (Modified Immediate)
 INST(thumb32_TST_imm,        "TST (imm)",                "11110v000001nnnn0vvv1111vvvvvvvv")
 INST(thumb32_AND_imm,        "AND (imm)",                "11110v00000Snnnn0vvvddddvvvvvvvv")
 INST(thumb32_BIC_imm,        "BIC (imm)",                "11110v00001Snnnn0vvvddddvvvvvvvv")
@@ -67,7 +59,6 @@ INST(thumb32_CMP_imm,        "CMP (imm)",                "11110v011011nnnn0vvv11
 INST(thumb32_SUB_imm_1,      "SUB (imm)",                "11110v01101Snnnn0vvvddddvvvvvvvv")
 INST(thumb32_RSB_imm,        "RSB (imm)",                "11110v01110Snnnn0vvvddddvvvvvvvv")
 
-// Data Processing (Plain Binary Immediate)
 INST(thumb32_ADR_t3,         "ADR",                      "11110i10000011110iiiddddiiiiiiii")
 INST(thumb32_ADD_imm_2,      "ADD (imm)",                "11110i100000nnnn0iiiddddiiiiiiii")
 INST(thumb32_MOVW_imm,       "MOVW (imm)",               "11110i100100iiii0iiiddddiiiiiiii")
@@ -84,8 +75,6 @@ INST(thumb32_BFC,            "BFC",                      "11110011011011110iiidd
 INST(thumb32_BFI,            "BFI",                      "111100110110nnnn0iiiddddii0bbbbb")
 INST(thumb32_UBFX,           "UBFX",                     "111100111100nnnn0iiiddddii0wwwww")
 
-// Branches and Miscellaneous Control
-//INST(thumb32_MSR_banked,     "MSR (banked)",             "11110011100-----10-0------1-----")
 INST(thumb32_MSR_reg,        "MSR (reg)",                "11110011100Rnnnn1000mmmm00000000")
 
 INST(thumb32_NOP,            "NOP",                      "11110011101011111000000000000000")
@@ -94,34 +83,23 @@ INST(thumb32_WFE,            "WFE",                      "1111001110101111100000
 INST(thumb32_WFI,            "WFI",                      "11110011101011111000000000000011")
 INST(thumb32_SEV,            "SEV",                      "11110011101011111000000000000100")
 INST(thumb32_SEVL,           "SEVL",                     "11110011101011111000000000000101")
-//INST(thumb32_DBG,            "DBG",                      "111100111010----10-0-0001111----")
-//INST(thumb32_CPS,            "CPS",                      "111100111010----10-0------------")
 
-//INST(thumb32_ENTERX,         "ENTERX",                   "111100111011----10-0----0001----")
-//INST(thumb32_LEAVEX,         "LEAVEX",                   "111100111011----10-0----0000----")
 INST(thumb32_CLREX,          "CLREX",                    "11110011101111111000111100101111")
 INST(thumb32_DSB,            "DSB",                      "1111001110111111100011110100oooo")
 INST(thumb32_DMB,            "DMB",                      "1111001110111111100011110101oooo")
 INST(thumb32_ISB,            "ISB",                      "1111001110111111100011110110oooo")
 
 INST(thumb32_BXJ,            "BXJ",                      "111100111100mmmm1000111100000000")
-//INST(thumb32_ERET,           "ERET",                     "11110011110111101000111100000000")
-//INST(thumb32_SUBS_pc_lr,     "SUBS PC, LR",              "111100111101111010001111--------")
 
-//INST(thumb32_MRS_banked,     "MRS (banked)",             "11110011111-----10-0------1-----")
 INST(thumb32_MRS_reg,        "MRS (reg)",                "11110011111R11111000dddd00000000")
-//INST(thumb32_HVC,            "HVC",                      "111101111110----1000------------")
-//INST(thumb32_SMC,            "SMC",                      "111101111111----1000000000000000")
-INST(thumb32_UDF,            "UDF",                      "111101111111----1010------------") // v6T2
+INST(thumb32_UDF,            "UDF",                      "111101111111----1010------------")
 
-// Branch instructions
-INST(thumb32_BL_imm,         "BL (imm)",                 "11110Svvvvvvvvvv11j1jvvvvvvvvvvv") // v4T
-INST(thumb32_BLX_imm,        "BLX (imm)",                "11110Svvvvvvvvvv11j0jvvvvvvvvvvv") // v5T
+INST(thumb32_BL_imm,         "BL (imm)",                 "11110Svvvvvvvvvv11j1jvvvvvvvvvvv")
+INST(thumb32_BLX_imm,        "BLX (imm)",                "11110Svvvvvvvvvv11j0jvvvvvvvvvvv")
 INST(thumb32_B,              "B",                        "11110Svvvvvvvvvv10j1jvvvvvvvvvvv")
 INST(thumb32_UDF,            "Invalid decoding",         "11110-111-------10-0------------")
 INST(thumb32_B_cond,         "B (cond)",                 "11110Sccccvvvvvv10i0ivvvvvvvvvvv")
 
-// Store Single Data Item
 INST(thumb32_STRB_imm_1,     "STRB (imm)",               "111110000000nnnntttt1PU1iiiiiiii")
 INST(thumb32_STRB_imm_2,     "STRB (imm)",               "111110000000nnnntttt1100iiiiiiii")
 INST(thumb32_STRB_imm_3,     "STRB (imm)",               "111110001000nnnnttttiiiiiiiiiiii")
@@ -138,7 +116,6 @@ INST(thumb32_STR_imm_3,      "STR (imm)",                "111110001100nnnnttttii
 INST(thumb32_STRT,           "STRT",                     "111110000100nnnntttt1110iiiiiiii")
 INST(thumb32_STR_reg,        "STR (reg)",                "111110000100nnnntttt000000iimmmm")
 
-// Load Byte and Memory Hints
 INST(thumb32_PLD_lit,        "PLD (lit)",                "11111000U00111111111iiiiiiiiiiii")
 INST(thumb32_PLD_lit,        "PLD (lit)",                "11111000U01111111111iiiiiiiiiiii")
 INST(thumb32_PLD_reg,        "PLD (reg)",                "1111100000W1nnnn1111000000iimmmm")
@@ -159,7 +136,6 @@ INST(thumb32_LDRSBT,         "LDRSBT",                   "111110010001nnnntttt11
 INST(thumb32_LDRSB_imm8,     "LDRSB (imm8)",             "111110010001nnnntttt1PUWiiiiiiii")
 INST(thumb32_LDRSB_imm12,    "LDRSB (imm12)",            "111110011001nnnnttttiiiiiiiiiiii")
 
-// Load Halfword and Memory Hints
 INST(thumb32_LDRH_lit,       "LDRH (lit)",               "11111000U0111111ttttiiiiiiiiiiii")
 INST(thumb32_LDRH_reg,       "LDRH (reg)",               "111110000011nnnntttt000000iimmmm")
 INST(thumb32_LDRHT,          "LDRHT",                    "111110000011nnnntttt1110iiiiiiii")
@@ -175,14 +151,12 @@ INST(thumb32_NOP,            "NOP",                      "111110011011----1111--
 INST(thumb32_LDRSH_imm8,     "LDRSH (imm8)",             "111110010011nnnntttt1PUWiiiiiiii")
 INST(thumb32_LDRSH_imm12,    "LDRSH (imm12)",            "111110011011nnnnttttiiiiiiiiiiii")
 
-// Load Word
 INST(thumb32_LDR_lit,        "LDR (lit)",                "11111000U1011111ttttiiiiiiiiiiii")
 INST(thumb32_LDRT,           "LDRT",                     "111110000101nnnntttt1110iiiiiiii")
 INST(thumb32_LDR_reg,        "LDR (reg)",                "111110000101nnnntttt000000iimmmm")
 INST(thumb32_LDR_imm8,       "LDR (imm8)",               "111110000101nnnntttt1PUWiiiiiiii")
 INST(thumb32_LDR_imm12,      "LDR (imm12)",              "111110001101nnnnttttiiiiiiiiiiii")
 
-// Data Processing (register)
 INST(thumb32_LSL_reg,        "LSL (reg)",                "11111010000Smmmm1111dddd0000ssss")
 INST(thumb32_LSR_reg,        "LSR (reg)",                "11111010001Smmmm1111dddd0000ssss")
 INST(thumb32_ASR_reg,        "ASR (reg)",                "11111010010Smmmm1111dddd0000ssss")
@@ -200,7 +174,6 @@ INST(thumb32_SXTAB,          "SXTAB",                    "111110100100nnnn1111dd
 INST(thumb32_UXTB,           "UXTB",                     "11111010010111111111dddd10rrmmmm")
 INST(thumb32_UXTAB,          "UXTAB",                    "111110100101nnnn1111dddd10rrmmmm")
 
-// Parallel Addition and Subtraction (signed)
 INST(thumb32_SADD16,         "SADD16",                   "111110101001nnnn1111dddd0000mmmm")
 INST(thumb32_SASX,           "SASX",                     "111110101010nnnn1111dddd0000mmmm")
 INST(thumb32_SSAX,           "SSAX",                     "111110101110nnnn1111dddd0000mmmm")
@@ -220,7 +193,6 @@ INST(thumb32_SHSUB16,        "SHSUB16",                  "111110101101nnnn1111dd
 INST(thumb32_SHADD8,         "SHADD8",                   "111110101000nnnn1111dddd0010mmmm")
 INST(thumb32_SHSUB8,         "SHSUB8",                   "111110101100nnnn1111dddd0010mmmm")
 
-// Parallel Addition and Subtraction (unsigned)
 INST(thumb32_UADD16,         "UADD16",                   "111110101001nnnn1111dddd0100mmmm")
 INST(thumb32_UASX,           "UASX",                     "111110101010nnnn1111dddd0100mmmm")
 INST(thumb32_USAX,           "USAX",                     "111110101110nnnn1111dddd0100mmmm")
@@ -240,7 +212,6 @@ INST(thumb32_UHSUB16,        "UHSUB16",                  "111110101101nnnn1111dd
 INST(thumb32_UHADD8,         "UHADD8",                   "111110101000nnnn1111dddd0110mmmm")
 INST(thumb32_UHSUB8,         "UHSUB8",                   "111110101100nnnn1111dddd0110mmmm")
 
-// Miscellaneous Operations
 INST(thumb32_QADD,           "QADD",                     "111110101000nnnn1111dddd1000mmmm")
 INST(thumb32_QDADD,          "QDADD",                    "111110101000nnnn1111dddd1001mmmm")
 INST(thumb32_QSUB,           "QSUB",                     "111110101000nnnn1111dddd1010mmmm")
@@ -252,7 +223,6 @@ INST(thumb32_REVSH,          "REVSH",                    "111110101001nnnn1111dd
 INST(thumb32_SEL,            "SEL",                      "111110101010nnnn1111dddd1000mmmm")
 INST(thumb32_CLZ,            "CLZ",                      "111110101011nnnn1111dddd1000mmmm")
 
-// Multiply, Multiply Accumulate, and Absolute Difference
 INST(thumb32_MUL,            "MUL",                      "111110110000nnnn1111dddd0000mmmm")
 INST(thumb32_MLA,            "MLA",                      "111110110000nnnnaaaadddd0000mmmm")
 INST(thumb32_MLS,            "MLS",                      "111110110000nnnnaaaadddd0001mmmm")
@@ -270,7 +240,6 @@ INST(thumb32_SMMLS,          "SMMLS",                    "111110110110nnnnaaaadd
 INST(thumb32_USAD8,          "USAD8",                    "111110110111nnnn1111dddd0000mmmm")
 INST(thumb32_USADA8,         "USADA8",                   "111110110111nnnnaaaadddd0000mmmm")
 
-// Long Multiply, Long Multiply Accumulate, and Divide
 INST(thumb32_SMULL,          "SMULL",                    "111110111000nnnnllllhhhh0000mmmm")
 INST(thumb32_SDIV,           "SDIV",                     "111110111001nnnn1111dddd1111mmmm")
 INST(thumb32_UMULL,          "UMULL",                    "111110111010nnnnllllhhhh0000mmmm")
@@ -282,7 +251,6 @@ INST(thumb32_SMLSLD,         "SMLSLD",                   "111110111101nnnnllllhh
 INST(thumb32_UMLAL,          "UMLAL",                    "111110111110nnnnllllhhhh0000mmmm")
 INST(thumb32_UMAAL,          "UMAAL",                    "111110111110nnnnllllhhhh0110mmmm")
 
-// Coprocessor
 INST(thumb32_MCRR,           "MCRR",                     "111o11000100uuuuttttppppooooMMMM")
 INST(thumb32_MRRC,           "MRRC",                     "111o11000101uuuuttttppppooooMMMM")
 INST(thumb32_STC,            "STC",                      "111o110pudw0nnnnDDDDppppvvvvvvvv")

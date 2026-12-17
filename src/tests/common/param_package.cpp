@@ -35,4 +35,4 @@ TEST_CASE("ParamPackage", "[common]") {
     REQUIRE(copy.Get("numeric_prefix", 0) == 12);
 }
 
-} // namespace Common
+}

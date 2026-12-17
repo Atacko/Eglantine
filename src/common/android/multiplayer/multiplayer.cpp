@@ -49,7 +49,6 @@ bool AndroidMultiplayer::NetworkInit() {
     }
 
     if (auto member = Network::GetRoomMember().lock()) {
-        // register the network structs to use in slots and signals
         member->BindOnStateChanged([this](const Network::RoomMember::State &state) {
             if (state == Network::RoomMember::State::Joined ||
                 state == Network::RoomMember::State::Moderator) {
@@ -171,7 +170,6 @@ NetPlayStatus AndroidMultiplayer::NetPlayCreateRoom(const std::string &ipaddress
         return NetPlayStatus::CREATE_ROOM_ERROR;
     }
 
-    // Placeholder game info
     const AnnounceMultiplayerRoom::GameInfo game{
             .name = preferredGameName,
             .id = preferredGameId,
@@ -185,7 +183,6 @@ NetPlayStatus AndroidMultiplayer::NetPlayCreateRoom(const std::string &ipaddress
         return NetPlayStatus::CREATE_ROOM_ERROR;
     }
 
-    // public announce session
     if (isPublic) {
         if (auto session = announce_multiplayer_session.lock()) {
             WebService::WebResult result = session->Register();
@@ -200,11 +197,9 @@ NetPlayStatus AndroidMultiplayer::NetPlayCreateRoom(const std::string &ipaddress
         }
     }
 
-    // Failsafe timer to avoid joining before creation
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     std::string token;
-    // TODO(alekpop): properly handle the compile definition, it's not working right
 #ifdef ENABLE_WEB_SERVICE
     LOG_INFO(WebService, "Web Service enabled");
     if (isPublic) {
@@ -227,7 +222,6 @@ NetPlayStatus AndroidMultiplayer::NetPlayCreateRoom(const std::string &ipaddress
     member->Join(username, ipaddress.c_str(), static_cast<u16>(port), 0, Network::NoPreferredIP,
                  password, token);
 
-    // Failsafe timer to avoid joining before creation
     for (int i = 0; i < 5; i++) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         if (member->GetState() == Network::RoomMember::State::Joined ||
@@ -236,7 +230,6 @@ NetPlayStatus AndroidMultiplayer::NetPlayCreateRoom(const std::string &ipaddress
         }
     }
 
-    // If join failed while room is created, clean up the room
     room->Destroy();
     return NetPlayStatus::CREATE_ROOM_ERROR;
 }
@@ -260,7 +253,6 @@ NetPlayStatus AndroidMultiplayer::NetPlayJoinRoom(const std::string &ipaddress, 
     member->Join(username, ipaddress.c_str(), static_cast<u16>(port), 0, Network::NoPreferredIP,
                  password, "");
 
-    // Wait a bit for the connection and join process to complete
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
 
     if (member->GetState() == Network::RoomMember::State::Joined ||
@@ -323,10 +315,8 @@ std::vector<std::string> AndroidMultiplayer::NetPlayRoomInfo() {
     if (auto room = Network::GetRoomMember().lock()) {
         auto members = room->GetMemberInformation();
         if (!members.empty()) {
-            // name and max players
             auto room_info = room->GetRoomInformation();
             info_list.push_back(room_info.name + "|" + std::to_string(room_info.member_slots));
-            // all members
             for (const auto &member: members) {
                 info_list.push_back(member.nickname);
             }
@@ -354,14 +344,12 @@ bool AndroidMultiplayer::NetPlayIsHostedRoom() {
 
 void AndroidMultiplayer::NetPlayLeaveRoom() {
     if (auto room = Network::GetRoom().lock()) {
-        // if you are in a room, leave it
         if (auto member = Network::GetRoomMember().lock()) {
             member->Leave();
         }
 
         ClearChat();
 
-        // if you are hosting a room, also stop hosting
         if (room->GetState() == Network::Room::State::Open) {
             room->Destroy();
         }
@@ -416,12 +404,10 @@ std::vector<std::string> AndroidMultiplayer::NetPlayGetBanList() {
     if (auto room = Network::GetRoom().lock()) {
         auto [username_bans, ip_bans] = room->GetBanList();
 
-        // Add username bans
         for (const auto &username: username_bans) {
             ban_list.push_back(username);
         }
 
-        // Add IP bans
         for (const auto &ip: ip_bans) {
             ban_list.push_back(ip);
         }

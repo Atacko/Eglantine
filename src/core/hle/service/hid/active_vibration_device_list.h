@@ -39,4 +39,4 @@ private:
     std::shared_ptr<ResourceManager> resource_manager;
 };
 
-} // namespace Service::HID
+}

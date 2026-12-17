@@ -18,11 +18,9 @@ u32 Mip(u32 size, u32 level) {
     return (std::max)(size >> level, 1u);
 }
 
-} // Anonymous namespace
+}
 
 std::optional<SparseLayout> BuildSparseLayout(const Storage& s) {
-    // Colour and single-aspect depth (D16, D32F: the guest and host texel layouts are the same);
-    // depth+stencil formats are not.
     if (s.type != VK_IMAGE_TYPE_2D || s.samples != VK_SAMPLE_COUNT_1_BIT || s.layers == 0 ||
         s.host.stencil || s.host.guest_layout_differs) {
         return std::nullopt;
@@ -56,7 +54,7 @@ std::optional<SparseLayout> BuildSparseLayout(const Storage& s) {
         entry.first_tile = tiles;
         entry.offset = offset;
         if (TextureLevelOffset(s.desc, level) != offset) {
-            return std::nullopt; // the layout walk disagrees with the tile walk
+            return std::nullopt;
         }
         tiles += entry.tiles_x * entry.tiles_y;
         offset += static_cast<u64>(entry.tiles_x) * entry.tiles_y * SPARSE_TILE_BYTES;
@@ -149,4 +147,4 @@ UploadPlan PlanSparseTail(const Storage& s, const SparseLayout& layout) {
     return plan;
 }
 
-} // namespace Vulkan::Nvn
+}

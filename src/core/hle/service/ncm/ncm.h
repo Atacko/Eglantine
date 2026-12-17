@@ -14,4 +14,4 @@ namespace Service::NCM {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::NCM
+}

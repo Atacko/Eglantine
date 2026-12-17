@@ -20,7 +20,7 @@ void AppendBytes(void* context, void* data, int size) {
     const u8* bytes = static_cast<const u8*>(data);
     out->insert(out->end(), bytes, bytes + size);
 }
-} // namespace
+}
 
 bool WritePng(const std::filesystem::path& path, u32 width, u32 height, std::span<const u8> rgba) {
     if (width == 0 || height == 0 || rgba.size() < static_cast<size_t>(width) * height * 4) {
@@ -86,4 +86,4 @@ std::string JsonEscape(std::string_view text) {
     return result;
 }
 
-} // namespace Common::DiagRequest
+}

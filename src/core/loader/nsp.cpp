@@ -56,13 +56,10 @@ AppLoader_NSP::AppLoader_NSP(FileSys::VirtualFile file_,
 AppLoader_NSP::~AppLoader_NSP() = default;
 
 FileType AppLoader_NSP::IdentifyType(const FileSys::VirtualFile& nsp_file) {
-    // .nsz is NSP-compatible; return NSZ so the game list shows the right type.
     if (nsp_file->GetName().ends_with(".nsz")) {
         return FileType::NSZ;
     }
 
-    // PFS0-shaped .xcz containers are handled by this loader too; report XCZ so the game
-    // list does not show them as NSP. XCI-shaped .xcz is identified by AppLoader_XCI.
     if (nsp_file->GetName().ends_with(".xcz")) {
         return FileType::XCZ;
     }
@@ -73,19 +70,15 @@ FileType AppLoader_NSP::IdentifyType(const FileSys::VirtualFile& nsp_file) {
         return FileType::Error;
     }
 
-    // Extracted Type case
     if (nsp.IsExtractedType() && nsp.GetExeFS() != nullptr &&
         FileSys::IsDirectoryExeFS(nsp.GetExeFS())) {
         return FileType::NSP;
     }
 
-    // Non-extracted NSPs can legitimately contain only update/DLC content.
-    // Identify the container format itself; bootability is validated by Load().
     if (!nsp.GetNCAs().empty()) {
         return FileType::NSP;
     }
 
-    // Fallback when NCAs couldn't be parsed (e.g. missing keys) but the PFS still contains NCAs.
     for (const auto& entry : nsp.GetFiles()) {
         if (entry == nullptr) {
             continue;
@@ -157,23 +150,19 @@ AppLoader_NSP::LoadResult AppLoader_NSP::Load(Kernel::KProcess& process, Core::S
 }
 
 ResultStatus AppLoader_NSP::VerifyIntegrity(std::function<bool(size_t, size_t)> progress_callback) {
-    // Extracted-type NSPs can't be verified.
     if (nsp->IsExtractedType()) {
         return ResultStatus::ErrorIntegrityVerificationNotImplemented;
     }
 
-    // Get list of all NCAs.
     const auto ncas = nsp->GetNCAsCollapsed();
 
     size_t total_size = 0;
     size_t processed_size = 0;
 
-    // Loop over NCAs, collecting the total size to verify.
     for (const auto& nca : ncas) {
         total_size += nca->GetBaseFile()->GetSize();
     }
 
-    // Loop over NCAs again, verifying each.
     for (const auto& nca : ncas) {
         AppLoader_NCA loader_nca(nca->GetBaseFile());
 
@@ -306,4 +295,4 @@ ResultStatus AppLoader_NSP::ReadNSOModules(Modules& modules) {
     return secondary_loader->ReadNSOModules(modules);
 }
 
-} // namespace Loader
+}

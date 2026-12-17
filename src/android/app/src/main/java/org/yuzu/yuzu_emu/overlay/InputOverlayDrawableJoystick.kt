@@ -19,19 +19,6 @@ import org.yuzu.yuzu_emu.features.input.model.NativeButton
 import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.features.settings.model.IntSetting
 
-/**
- * Custom [BitmapDrawable] that is capable
- * of storing it's own ID.
- *
- * @param res                [Resources] instance.
- * @param bitmapOuter        [Bitmap] which represents the outer non-movable part of the joystick.
- * @param bitmapInnerDefault [Bitmap] which represents the default inner movable part of the joystick.
- * @param bitmapInnerPressed [Bitmap] which represents the pressed inner movable part of the joystick.
- * @param rectOuter          [Rect] which represents the outer joystick bounds.
- * @param rectInner          [Rect] which represents the inner joystick bounds.
- * @param joystick           The [NativeAnalog] this Drawable represents.
- * @param button             The [NativeButton] this Drawable represents.
- */
 class InputOverlayDrawableJoystick(
     res: Resources,
     bitmapOuter: Bitmap,
@@ -43,7 +30,6 @@ class InputOverlayDrawableJoystick(
     val button: NativeButton,
     val prefId: String
 ) {
-    // The ID value what motion event is tracking
     var trackId = -1
 
     var xAxis = 0f
@@ -72,7 +58,6 @@ class InputOverlayDrawableJoystick(
 
     private var pressedState = false
 
-    // TODO: Add button support
     val buttonStatus: Int
         get() = ButtonState.RELEASED
     var bounds: Rect
@@ -81,7 +66,6 @@ class InputOverlayDrawableJoystick(
             outerBitmap.bounds = bounds
         }
 
-    // Nintendo joysticks have y axis inverted
     val realYAxis: Float
         get() = -yAxis
 
@@ -184,7 +168,6 @@ class InputOverlayDrawableJoystick(
             val oldXAxis = xAxis
             val oldYAxis = yAxis
 
-            // Clamp the circle pad input to a circle
             val angle = atan2(axisY.toDouble(), axisX.toDouble()).toFloat()
             var radius = sqrt((axisX * axisX + axisY * axisY).toDouble()).toFloat()
             if (radius > 1.0f) {

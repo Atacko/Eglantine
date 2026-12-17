@@ -19,4 +19,4 @@ void DefaultMiiEditApplet::ShowMiiEdit(const MiiEditCallback& callback) const {
     callback();
 }
 
-} // namespace Core::Frontend
+}

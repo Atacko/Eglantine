@@ -37,4 +37,4 @@ std::shared_ptr<FileSys::NCA> RomFsController::OpenBaseNca(u64 title_id,
     return factory->GetEntry(title_id, storage_id, type);
 }
 
-} // namespace Service::FileSystem
+}

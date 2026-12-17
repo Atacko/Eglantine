@@ -26,11 +26,6 @@ namespace {
 
 [[nodiscard]] bool InitializeAudio() {
     if (!SDL_WasInit(SDL_INIT_AUDIO)) {
-        // See https://github.com/PCSX2/pcsx2/pull/12312
-        // "SDL and cubeb backends previously resulted in different names for the output which
-        // caused them be identified as different applications by the OS."
-        //
-        // Keep in sync with cubeb_sink.cpp name.
         SDL_SetHint("SDL_AUDIO_DEVICE_APP_NAME", "yuzu Latency Getter");
 #ifdef __ANDROID__
         SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, "openslES", SDL_HINT_OVERRIDE);
@@ -68,24 +63,10 @@ SDL_AudioDeviceID FindAudioDeviceByName(const std::string& device_name, bool cap
     SDL_free(devices);
     return selected;
 }
-} // Anonymous namespace
+}
 
-/**
- * SDL sink stream, responsible for sinking samples to hardware.
- */
 class SDLSinkStream final : public SinkStream {
 public:
-    /**
-     * Create a new sink stream.
-     *
-     * @param device_channels_ - Number of channels supported by the hardware.
-     * @param system_channels_ - Number of channels the audio systems expect.
-     * @param output_device    - Name of the output device to use for this stream.
-     * @param input_device     - Name of the input device to use for this stream.
-     * @param type_            - Type of this stream.
-     * @param system_          - Core system.
-     * @param event            - Event used only for audio renderer, signalled on buffer consume.
-     */
     SDLSinkStream(u32 device_channels_, u32 system_channels_, const std::string& output_device,
                   const std::string& input_device, StreamType type_, Core::System& system_)
         : SinkStream{system_, type_},
@@ -244,14 +225,6 @@ private:
         }
     }
 
-    /**
-     * Main callback from SDL. Either expects samples from us (audio render/audio out), or will
-     * provide samples to be copied (audio in).
-     *
-     * @param userdata - Custom data pointer passed along, points to a SDLSinkStream.
-     * @param stream   - Buffer of samples to be filled or read.
-     * @param len      - Length of the stream in bytes.
-     */
     static void DataCallback(void* userdata, SDL_AudioStream* stream, int additional_amount,
                              int total_amount) {
         auto* impl = static_cast<SDLSinkStream*>(userdata);
@@ -312,8 +285,6 @@ private:
 
 SDLSink::SDLSink(std::string_view target_device_name) {
     if (InitializeAudio()) {
-        // One sink is created per direction (output and input), each with that direction's device
-        // name, so the name selects whichever stream asks for it.
         if (target_device_name != auto_device_name && !target_device_name.empty()) {
             output_device = target_device_name;
             input_device = target_device_name;
@@ -369,7 +340,7 @@ void SDLSink::SetSystemVolume(f32 volume) {
 
 std::vector<std::string> ListSDLSinkDevices(bool capture) {
     if (!InitializeAudio())
-        return {}; //no devices
+        return {};
 
     std::vector<std::string> device_list;
     int device_count = 0;
@@ -390,45 +361,9 @@ std::vector<std::string> ListSDLSinkDevices(bool capture) {
     return device_list;
 }
 
-/* REVERSION to 3833 - function GetSDLLatency() REINTRODUCED FROM 3833 - DIABLO 3 FIX */
 u32 GetSDLLatency() {
     return TargetSampleCount * 2;
 }
 
-// REVERTED back to 3833 - Below function IsSDLSuitable() removed, reverting to GetSDLLatency() above. - DIABLO 3 FIX
-/*
-bool IsSDLSuitable() {
-#if !defined(HAVE_SDL3)
-    return false;
-#else
-    // Check SDL can init
-    if (!InitializeAudio()!
-        return false;
 
-    // We can set any latency frequency we want with SDL, so no need to check that.
-
-    // Check we can open a device with standard parameters
-    SDL_AudioSpec spec;
-    spec.freq = TargetSampleRate;
-    spec.channels = 2u;
-    spec.format = AUDIO_S16SYS;
-    spec.samples = TargetSampleCount * 2;
-    spec.callback = nullptr;
-    spec.userdata = nullptr;
-
-    SDL_AudioSpec obtained;
-    auto device = SDL_OpenAudioDevice(nullptr, false, &spec, &obtained, false);
-
-    if (device == 0) {
-        LOG_ERROR(Audio_Sink, "SDL failed to open a device, it is not suitable. Error: {}",
-                  SDL_GetError());
-        return false;
-    }
-
-    SDL_CloseAudioDevice(device);
-    return true;
-#endif
 }
-*/
-
-} // namespace AudioCore::Sink

@@ -154,4 +154,4 @@ void SurfaceFlinger::DestroyBufferQueue(s32 consumer_binder_id, s32 producer_bin
     m_server.UnregisterBinder(consumer_binder_id);
 }
 
-} // namespace Service::Nvnflinger
+}

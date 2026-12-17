@@ -16,4 +16,4 @@ public:
     ~ISystemUpdateControl() override;
 };
 
-} // namespace Service::NS
+}

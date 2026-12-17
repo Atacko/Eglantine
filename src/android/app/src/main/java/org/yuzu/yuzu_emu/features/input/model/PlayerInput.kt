@@ -23,8 +23,6 @@ data class PlayerInput(
 
     var useSystemVibrator: Boolean
 ) {
-    // It's recommended to use the generated equals() and hashCode() methods
-    // when using arrays in a data class
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (javaClass != other?.javaClass) return false

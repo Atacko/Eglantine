@@ -50,7 +50,6 @@ public:
     bool IsLight(KernelCore& kernel) const;
     bool IsServerClosed(KernelCore& kernel) const;
 
-    // Overridden virtual functions.
     void Destroy(KernelCore& kernel) override;
     bool IsSignaled(KernelCore& kernel) const override;
 
@@ -64,4 +63,4 @@ private:
     KPort* m_parent{};
 };
 
-} // namespace Kernel
+}

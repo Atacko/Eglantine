@@ -71,4 +71,4 @@ inline std::optional<PlainUnswizzleParameters> MakePlainUnswizzleParameters(cons
     };
 }
 
-} // namespace VideoCommon
+}

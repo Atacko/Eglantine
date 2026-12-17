@@ -23,16 +23,13 @@ else()
     message(FATAL_ERROR "Unsupported cross compiler type ${CROSS_COMPILER}")
 endif()
 
-# search programs in the host environment
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 
-# search headers and libraries in the target environment
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 
 set(CMAKE_FIND_ROOT_PATH ${CMAKE_SYSROOT})
 
-# sanity checks
 if (NOT IS_DIRECTORY ${CMAKE_SYSROOT})
     message(FATAL_ERROR "Invalid sysroot ${CMAKE_SYSROOT}."
         "Double-check your CROSS_TARGET and CROSS_PLATFORM.")

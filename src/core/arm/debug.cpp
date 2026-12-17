@@ -23,12 +23,10 @@ namespace {
 
 std::optional<std::string> GetNameFromThreadType64(Core::Memory::Memory& memory,
                                                    const Kernel::KThread& thread) {
-    // Read thread type from TLS
     const VAddr tls_thread_type{memory.Read64(thread.GetTlsAddress() + 0x1f8)};
     const VAddr argument_thread_type{thread.GetArgument()};
 
     if (argument_thread_type && tls_thread_type != argument_thread_type) {
-        // Probably not created by nnsdk, no name available.
         return std::nullopt;
     }
 
@@ -45,7 +43,6 @@ std::optional<std::string> GetNameFromThreadType64(Core::Memory::Memory& memory,
     }
 
     if (!name_pointer) {
-        // No name provided.
         return std::nullopt;
     }
 
@@ -54,12 +51,10 @@ std::optional<std::string> GetNameFromThreadType64(Core::Memory::Memory& memory,
 
 std::optional<std::string> GetNameFromThreadType32(Core::Memory::Memory& memory,
                                                    const Kernel::KThread& thread) {
-    // Read thread type from TLS
     const VAddr tls_thread_type{memory.Read32(thread.GetTlsAddress() + 0x1fc)};
     const VAddr argument_thread_type{thread.GetArgument()};
 
     if (argument_thread_type && tls_thread_type != argument_thread_type) {
-        // Probably not created by nnsdk, no name available.
         return std::nullopt;
     }
 
@@ -76,7 +71,6 @@ std::optional<std::string> GetNameFromThreadType32(Core::Memory::Memory& memory,
     }
 
     if (!name_pointer) {
-        // No name provided.
         return std::nullopt;
     }
 
@@ -135,10 +129,6 @@ std::vector<BacktraceEntry> GetAArch64Backtrace(Kernel::KProcess* process,
 
     out.push_back({"", 0, pc, 0, ""});
 
-    // fp (= x29) points to the previous frame record.
-    // Frame records are two words long:
-    // fp+0 : pointer to previous frame record
-    // fp+8 : value of lr for frame
     for (size_t i = 0; i < 256; i++) {
         out.push_back({"", 0, lr, 0, ""});
         if (!fp || (fp % 4 != 0) || !memory.IsValidVirtualAddressRange(fp, 16)) {
@@ -161,10 +151,6 @@ std::vector<BacktraceEntry> GetAArch32Backtrace(Kernel::KProcess* process,
 
     out.push_back({"", 0, pc, 0, ""});
 
-    // fp (= r11) points to the last frame record.
-    // Frame records are two words long:
-    // fp+0 : pointer to previous frame record
-    // fp+4 : value of lr for frame
     for (size_t i = 0; i < 256; i++) {
         out.push_back({"", 0, lr, 0, ""});
         if (!fp || (fp % 4 != 0) || !memory.IsValidVirtualAddressRange(fp, 8)) {
@@ -179,7 +165,7 @@ std::vector<BacktraceEntry> GetAArch32Backtrace(Kernel::KProcess* process,
     return out;
 }
 
-} // namespace
+}
 
 std::optional<std::string> GetThreadName(const Kernel::KThread* thread) {
     auto* process = thread->GetOwnerProcess();
@@ -232,7 +218,6 @@ Kernel::KProcessAddress GetModuleEnd(const Kernel::KProcess* process,
     VAddr cur_addr{GetInteger(base)};
     auto& page_table = process->GetPageTable();
 
-    // Expect: r-x Code (.text)
     R_ASSERT(page_table.QueryInfo(std::addressof(mem_info), std::addressof(page_info), cur_addr));
     svc_mem_info = mem_info.GetSvcMemoryInfo();
     cur_addr = svc_mem_info.base_address + svc_mem_info.size;
@@ -241,7 +226,6 @@ Kernel::KProcessAddress GetModuleEnd(const Kernel::KProcess* process,
         return cur_addr - 1;
     }
 
-    // Expect: r-- Code (.rodata)
     R_ASSERT(page_table.QueryInfo(std::addressof(mem_info), std::addressof(page_info), cur_addr));
     svc_mem_info = mem_info.GetSvcMemoryInfo();
     cur_addr = svc_mem_info.base_address + svc_mem_info.size;
@@ -250,14 +234,12 @@ Kernel::KProcessAddress GetModuleEnd(const Kernel::KProcess* process,
         return cur_addr - 1;
     }
 
-    // Expect: rw- CodeData (.data)
     R_ASSERT(page_table.QueryInfo(std::addressof(mem_info), std::addressof(page_info), cur_addr));
     svc_mem_info = mem_info.GetSvcMemoryInfo();
     cur_addr = svc_mem_info.base_address + svc_mem_info.size;
     return cur_addr - 1;
 }
 
-/// Maps the base address of each executable code region in the process to its module name.
 Loader::AppLoader::Modules FindModules(Kernel::KProcess* process) {
     Loader::AppLoader::Modules modules;
 
@@ -265,7 +247,6 @@ Loader::AppLoader::Modules FindModules(Kernel::KProcess* process) {
     auto& memory = process->GetMemory();
     VAddr cur_addr = 0;
 
-    // Look for executable sections in Code or AliasCode regions.
     while (true) {
         Kernel::KMemoryInfo mem_info{};
         Kernel::Svc::PageInfo page_info{};
@@ -276,9 +257,6 @@ Loader::AppLoader::Modules FindModules(Kernel::KProcess* process) {
         if (svc_mem_info.permission == Kernel::Svc::MemoryPermission::ReadExecute &&
             (svc_mem_info.state == Kernel::Svc::MemoryState::Code ||
              svc_mem_info.state == Kernel::Svc::MemoryState::AliasCode)) {
-            // Try to read the module name from its path, right after the code:
-            // {u32 0, s32 length, path} on Switch 1; Switch 2 modules start with a versioned
-            // header {u32 1, u32, u32, u32 0, s32 length, path}.
             constexpr s32 PathLengthMax = 0x200;
             struct {
                 u32 zero;
@@ -294,10 +272,8 @@ Loader::AppLoader::Modules FindModules(Kernel::KProcess* process) {
                 std::memcpy(&module_path, raw.data() + (version == 1 ? 0x0C : 0),
                             sizeof(module_path));
                 if (module_path.zero == 0 && module_path.path_length > 0) {
-                    // Truncate module name.
                     module_path.path[PathLengthMax - 1] = '\0';
 
-                    // Ignore leading directories.
                     char* path_pointer = module_path.path.data();
                     char* path_end =
                         path_pointer + (std::min)(PathLengthMax, module_path.path_length);
@@ -310,14 +286,12 @@ Loader::AppLoader::Modules FindModules(Kernel::KProcess* process) {
                         }
                     }
 
-                    // Insert output.
                     modules.emplace(svc_mem_info.base_address,
                                     std::string_view(path_pointer, path_end));
                 }
             }
         }
 
-        // Check if we're done.
         const uintptr_t next_address = svc_mem_info.base_address + svc_mem_info.size;
         if (next_address <= cur_addr) {
             break;
@@ -330,18 +304,14 @@ Loader::AppLoader::Modules FindModules(Kernel::KProcess* process) {
 }
 
 Kernel::KProcessAddress FindMainModuleEntrypoint(Kernel::KProcess* process) {
-    // Do we have any loaded executable sections?
     auto modules = FindModules(process);
 
     if (modules.size() >= 2) {
-        // If we have two or more, the first one is rtld and the second is main.
         return std::next(modules.begin())->first;
     } else if (!modules.empty()) {
-        // If we only have one, this is the main module.
         return modules.begin()->first;
     }
 
-    // As a last resort, use the start of the code region.
     return GetInteger(process->GetPageTable().GetCodeRegionStart());
 }
 
@@ -368,4 +338,4 @@ std::vector<BacktraceEntry> GetBacktrace(const Kernel::KThread* thread) {
     return GetBacktraceFromContext(thread->GetOwnerProcess(), ctx);
 }
 
-} // namespace Core
+}

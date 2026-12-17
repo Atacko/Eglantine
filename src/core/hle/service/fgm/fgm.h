@@ -14,4 +14,4 @@ namespace Service::FGM {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::FGM
+}

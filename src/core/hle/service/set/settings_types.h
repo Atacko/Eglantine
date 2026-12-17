@@ -21,7 +21,6 @@
 namespace Service::Set {
 using SettingItemName = std::array<u8, 0x48>;
 
-/// This is nn::settings::system::AudioOutputMode
 enum class AudioOutputMode : u32 {
     ch_1,
     ch_2,
@@ -29,7 +28,6 @@ enum class AudioOutputMode : u32 {
     ch_7_1,
 };
 
-/// This is nn::settings::system::AudioOutputModeTarget
 enum class AudioOutputModeTarget : u32 {
     None,
     Hdmi,
@@ -39,19 +37,16 @@ enum class AudioOutputModeTarget : u32 {
     Type4,
 };
 
-/// This is nn::settings::system::AudioVolumeTarget
 enum class AudioVolumeTarget : u32 {
     Speaker,
     Headphone,
 };
 
-/// This is nn::settings::system::ClockSourceId
 enum class ClockSourceId : u32 {
     NetworkSystemClock,
     SteadyClock,
 };
 
-/// This is nn::settings::system::CmuMode
 enum class CmuMode : u32 {
     None,
     ColorInvert,
@@ -59,20 +54,17 @@ enum class CmuMode : u32 {
     GrayScale,
 };
 
-/// This is nn::settings::system::ChineseTraditionalInputMethod
 enum class ChineseTraditionalInputMethod : u32 {
     Unknown0 = 0,
     Unknown1 = 1,
     Unknown2 = 2,
 };
 
-/// Indicates the current theme set by the system settings
 enum class ColorSet : u32 {
     BasicWhite = 0,
     BasicBlack = 1,
 };
 
-/// This is nn::settings::system::ConsoleSleepPlan
 enum class ConsoleSleepPlan : u32 {
     Sleep1Hour,
     Sleep2Hour,
@@ -82,20 +74,17 @@ enum class ConsoleSleepPlan : u32 {
     Never,
 };
 
-/// This is nn::settings::system::ErrorReportSharePermission
 enum class ErrorReportSharePermission : u32 {
     NotConfirmed,
     Granted,
     Denied,
 };
 
-/// This is nn::settings::system::EulaVersionClockType
 enum class EulaVersionClockType : u32 {
     NetworkSystemClock,
     SteadyClock,
 };
 
-/// This is nn::settings::factory::RegionCode
 enum class FactoryRegionCode : u32 {
     Japan,
     Usa,
@@ -106,7 +95,6 @@ enum class FactoryRegionCode : u32 {
     Taiwan,
 };
 
-/// This is nn::settings::system::FriendPresenceOverlayPermission
 enum class FriendPresenceOverlayPermission : u8 {
     NotConfirmed,
     NoDisplay,
@@ -119,7 +107,6 @@ enum class GetFirmwareVersionType {
     Version2,
 };
 
-/// This is nn::settings::system::HandheldSleepPlan
 enum class HandheldSleepPlan : u32 {
     Sleep1Min,
     Sleep3Min,
@@ -129,7 +116,6 @@ enum class HandheldSleepPlan : u32 {
     Never,
 };
 
-/// This is nn::settings::system::HdmiContentType
 enum class HdmiContentType : u32 {
     None,
     Graphics,
@@ -156,7 +142,6 @@ enum class KeyboardLayout : u32 {
     ChineseTraditional = 14,
 };
 
-// This is nn::settings::Language
 enum class Language : u32 {
     Japanese,
     AmericanEnglish,
@@ -180,7 +165,6 @@ enum class Language : u32 {
     Thai
 };
 
-/// This is "nn::settings::LanguageCode", which is a NUL-terminated string stored in a u64.
 enum class LanguageCode : u64 {
     JA = 0x000000000000616A,
     EN_US = 0x00000053552D6E65,
@@ -204,33 +188,28 @@ enum class LanguageCode : u64 {
     TH = 0x0000000000006874,
 };
 
-/// This is nn::settings::system::NotificationVolume
 enum class NotificationVolume : u32 {
     Mute,
     Low,
     High,
 };
 
-/// This is nn::settings::system::PrimaryAlbumStorage
 enum class PrimaryAlbumStorage : u32 {
     Nand,
     SdCard,
 };
 
-/// Indicates the current console is a retail or kiosk unit
 enum class QuestFlag : u8 {
     Retail = 0,
     Kiosk = 1,
 };
 
-/// This is nn::settings::system::RgbRange
 enum class RgbRange : u32 {
     Auto,
     Full,
     Limited,
 };
 
-/// This is nn::settings::system::RegionCode
 enum class SystemRegionCode : u32 {
     Japan,
     Usa,
@@ -240,13 +219,11 @@ enum class SystemRegionCode : u32 {
     China,
 };
 
-/// This is nn::settings::system::TouchScreenMode
 enum class TouchScreenMode : u32 {
     Stylus,
     Standard,
 };
 
-/// This is nn::settings::system::TvResolution
 enum class TvResolution : u32 {
     Auto,
     Resolution1080p,
@@ -305,7 +282,6 @@ static constexpr std::array<std::pair<LanguageCode, KeyboardLayout>, 20> languag
     {LanguageCode::TH, KeyboardLayout::EnglishUsInternational}
 }};
 
-/// This is nn::settings::system::AccountNotificationFlag
 struct AccountNotificationFlag {
     union {
         u32 raw{};
@@ -317,13 +293,11 @@ struct AccountNotificationFlag {
 };
 static_assert(sizeof(AccountNotificationFlag) == 4, "AccountNotificationFlag is an invalid size");
 
-/// This is nn::settings::system::AccountSettings
 struct AccountSettings {
     u32 flags;
 };
 static_assert(sizeof(AccountSettings) == 4, "AccountSettings is an invalid size");
 
-/// This is nn::settings::system::DataDeletionFlag
 struct DataDeletionFlag {
     union {
         u32 raw{};
@@ -333,7 +307,6 @@ struct DataDeletionFlag {
 };
 static_assert(sizeof(DataDeletionFlag) == 4, "DataDeletionFlag is an invalid size");
 
-/// This is nn::settings::system::InitialLaunchFlag
 struct InitialLaunchFlag {
     union {
         u32 raw{};
@@ -345,7 +318,6 @@ struct InitialLaunchFlag {
 };
 static_assert(sizeof(InitialLaunchFlag) == 4, "InitialLaunchFlag is an invalid size");
 
-/// This is nn::settings::system::SleepFlag
 struct SleepFlag {
     union {
         u32 raw{};
@@ -356,7 +328,6 @@ struct SleepFlag {
 };
 static_assert(sizeof(SleepFlag) == 4, "TvFlag is an invalid size");
 
-/// This is nn::settings::system::NotificationFlag
 struct NotificationFlag {
     union {
         u32 raw{};
@@ -378,7 +349,6 @@ struct PlatformConfig {
 };
 static_assert(sizeof(PlatformConfig) == 0x4, "PlatformConfig is an invalid size");
 
-/// This is nn::settings::system::TvFlag
 struct TvFlag {
     union {
         u32 raw{};
@@ -391,7 +361,6 @@ struct TvFlag {
 };
 static_assert(sizeof(TvFlag) == 4, "TvFlag is an invalid size");
 
-/// This is nn::settings::system::UserSelectorFlag
 struct UserSelectorFlag {
     union {
         u32 raw{};
@@ -402,7 +371,6 @@ struct UserSelectorFlag {
 };
 static_assert(sizeof(UserSelectorFlag) == 4, "UserSelectorFlag is an invalid size");
 
-/// This is nn::settings::system::AccountNotificationSettings
 struct AccountNotificationSettings {
     Common::UUID uid;
     AccountNotificationFlag flags;
@@ -413,20 +381,17 @@ struct AccountNotificationSettings {
 static_assert(sizeof(AccountNotificationSettings) == 0x18,
               "AccountNotificationSettings is an invalid size");
 
-/// This is nn::settings::system::AccountUserSettings (stubbed)
 struct AccountUserSettings {
     std::array<u8, 0x40> data;
 };
 static_assert(sizeof(AccountUserSettings) == 0x40,
               "AccountUserSettings is an invalid size");
 
-/// This is nn::settings::factory::BatteryLot
 struct BatteryLot {
     std::array<char, 0x18> lot_number;
 };
 static_assert(sizeof(BatteryLot) == 0x18, "BatteryLot is an invalid size");
 
-/// This is nn::settings::system::EulaVersion
 struct EulaVersion {
     u32 version;
     SystemRegionCode region_code;
@@ -453,7 +418,6 @@ static_assert(sizeof(FirmwareVersionFormat) == 0x100, "FirmwareVersionFormat is 
 static_assert(std::is_trivial_v<FirmwareVersionFormat>,
               "FirmwareVersionFormat type must be trivially copyable.");
 
-/// This is nn::settings::system::HomeMenuScheme
 struct HomeMenuScheme {
     u32 main;
     u32 back;
@@ -463,7 +427,6 @@ struct HomeMenuScheme {
 };
 static_assert(sizeof(HomeMenuScheme) == 0x14, "HomeMenuScheme is incorrect size");
 
-/// This is nn::settings::system::InitialLaunchSettings
 struct InitialLaunchSettings {
     InitialLaunchFlag flags;
     INSERT_PADDING_BYTES(0x4);
@@ -480,14 +443,12 @@ struct InitialLaunchSettingsPacked {
 static_assert(sizeof(InitialLaunchSettingsPacked) == 0x1C,
               "InitialLaunchSettingsPacked is incorrect size");
 
-/// This is nn::settings::system::NotificationTime
 struct NotificationTime {
     u32 hour;
     u32 minute;
 };
 static_assert(sizeof(NotificationTime) == 0x8, "NotificationTime is an invalid size");
 
-/// This is nn::settings::system::NotificationSettings
 struct NotificationSettings {
     NotificationFlag flags;
     NotificationVolume volume;
@@ -496,13 +457,11 @@ struct NotificationSettings {
 };
 static_assert(sizeof(NotificationSettings) == 0x18, "NotificationSettings is an invalid size");
 
-/// This is nn::settings::factory::SerialNumber
 struct SerialNumber {
     std::array<char, 0x18> serial_number;
 };
 static_assert(sizeof(SerialNumber) == 0x18, "SerialNumber is an invalid size");
 
-/// This is nn::settings::system::SleepSettings
 struct SleepSettings {
     SleepFlag flags;
     HandheldSleepPlan handheld_sleep_plan;
@@ -510,7 +469,6 @@ struct SleepSettings {
 };
 static_assert(sizeof(SleepSettings) == 0xc, "SleepSettings is incorrect size");
 
-/// This is nn::settings::system::TvSettings
 struct TvSettings {
     TvFlag flags;
     TvResolution tv_resolution;
@@ -523,7 +481,6 @@ struct TvSettings {
 };
 static_assert(sizeof(TvSettings) == 0x20, "TvSettings is an invalid size");
 
-/// This is nn::settings::system::RebootlessSystemUpdateVersion
 struct RebootlessSystemUpdateVersion {
     u32 version;
     u8 reserved[0x1c];
@@ -532,4 +489,4 @@ struct RebootlessSystemUpdateVersion {
 static_assert(sizeof(RebootlessSystemUpdateVersion) == 0x40,
               "RebootlessSystemUpdateVersion is an invalid size");
 
-} // namespace Service::Set
+}

@@ -14,4 +14,4 @@ namespace Service::PSC {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::PSC
+}

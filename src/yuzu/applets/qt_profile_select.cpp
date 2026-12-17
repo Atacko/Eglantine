@@ -49,7 +49,7 @@ QPixmap GetIcon(Common::UUID uuid) {
 
     return icon.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
-} // Anonymous namespace
+}
 
 QtProfileSelectionDialog::QtProfileSelectionDialog(
     Core::System& system, QWidget* parent,
@@ -89,8 +89,6 @@ QtProfileSelectionDialog::QtProfileSelectionDialog(
     item_model->insertColumns(0, 1);
     item_model->setHeaderData(0, Qt::Horizontal, tr("Users"));
 
-    // We must register all custom types with the Qt Automoc system so that we are able to use it
-    // with signals/slots. In this case, QList falls under the umbrella of custom types.
     qRegisterMetaType<QList<QStandardItem*>>("QList<QStandardItem*>");
 
     layout->setContentsMargins(0, 0, 0, 0);
@@ -135,7 +133,6 @@ QtProfileSelectionDialog::~QtProfileSelectionDialog() {
 };
 
 int QtProfileSelectionDialog::exec() {
-    // Skip profile selection when there's only one.
     if (profile_manager.GetUserCount() == 1) {
         user_index = 0;
         return QDialog::Accepted;

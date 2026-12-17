@@ -21,7 +21,7 @@ constexpr size_t Index(Opt opt) {
     return static_cast<size_t>(opt);
 }
 
-} // namespace
+}
 
 TEST_CASE("Nx2Perf pending_wake is on by default and off under SAFE", "[nx2_perf]") {
     REQUIRE(opt_names[Index(Opt::PendingWake)] == "pending_wake");
@@ -54,7 +54,6 @@ TEST_CASE("diag_draw_lite: folded draws equal the synchronous Touch and Note cal
     std::mt19937_64 rng(7);
     for (int i = 0; i < 6000; ++i) {
         if (i == 3000) {
-            // A key registered mid-run: the pending draws keep the keys of their generation.
             sync.RegisterProgram(0x2000, 0xdef);
             lite.RegisterProgram(0x2000, 0xdef);
         }

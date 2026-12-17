@@ -134,4 +134,4 @@ Result ILibraryAppletProxy::GetGlobalStateController(
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

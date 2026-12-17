@@ -37,14 +37,13 @@ std::string_view ExtractName(std::size_t& out_name_size, std::string_view data,
 
     out_name_size = end_index - start_index;
 
-    // Clamp name if it's too big
     if (out_name_size > sizeof(CheatDefinition::readable_name)) {
         end_index = start_index + sizeof(CheatDefinition::readable_name);
     }
 
     return data.substr(start_index, end_index - start_index);
 }
-} // Anonymous namespace
+}
 
 StandardVmCallbacks::StandardVmCallbacks(System& system_, const CheatProcessMetadata& metadata_)
     : metadata{metadata_}, system{system_} {}
@@ -65,7 +64,6 @@ Kernel::KProcess* StandardVmCallbacks::GetProcess() const {
 void StandardVmCallbacks::MemoryReadUnsafe(VAddr address, void* data, u64 size) {
     auto* const process = this->GetProcess();
 
-    // Return zero on invalid address
     if (process == nullptr || !IsAddressInRange(address) ||
         !process->GetMemory().IsValidVirtualAddress(address)) {
         std::memset(data, 0, size);
@@ -78,7 +76,6 @@ void StandardVmCallbacks::MemoryReadUnsafe(VAddr address, void* data, u64 size) 
 void StandardVmCallbacks::MemoryWriteUnsafe(VAddr address, const void* data, u64 size) {
     auto* const process = this->GetProcess();
 
-    // Skip invalid memory write address
     if (process == nullptr || !IsAddressInRange(address) ||
         !process->GetMemory().IsValidVirtualAddress(address)) {
         return;
@@ -145,7 +142,7 @@ bool StandardVmCallbacks::IsAddressInRange(VAddr in) const {
                   "the cheat may be incorrect. However, this may be normal early in execution if "
                   "the game has not properly set up yet.",
                   in);
-        return false; ///< Invalid addresses will hard crash
+        return false;
     }
 
     return true;
@@ -302,4 +299,4 @@ void CheatEngine::FrameCallback(std::chrono::nanoseconds ns_late) {
     vm.Execute(metadata);
 }
 
-} // namespace Core::Memory
+}

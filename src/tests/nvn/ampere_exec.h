@@ -1,17 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Executes Ampere (Switch 2) instruction sequences on a real GPU through the same pipeline the
-// games use: native Ampere frontend -> SPIR-V -> Vulkan compute. Tests compare the
-// outputs with a CPU reference of the instruction's hardware semantics.
-//
-// Every dispatched group is one case: it loads eight input words (R8..R15) from its slot of storage
-// buffer 0, runs the test body, and stores R16..R23 back into the slot. Slots are 128 bytes: inputs
-// at +0x00, outputs at +0x40. Bodies are Ampere instruction words (the encodings the DK shaders
-// contain, verified with nvdisasm); registers below R8 and above R23 are the harness's or the
-// body's scratch.
-//
-// Skipped (the Rig is null) without a Vulkan device.
 
 #pragma once
 
@@ -50,25 +39,18 @@ constexpr u32 SR_CTAID_X = 0x25;
 constexpr Inst S2R(u32 rd, u32 special) {
     return {{0x00007919 | (rd << 16), 0, special << 8, 0x000e2200}};
 }
-/// IMAD.MOV.U32 rd, RZ, RZ, c[0][byte_offset]
 constexpr Inst MovC0(u32 rd, u32 byte_offset) {
     return {{0xff007624 | (rd << 16), byte_offset << 6, 0x078e00ff, Sched}};
 }
-/// IMAD rd, ra, imm, RZ
 constexpr Inst MulImm(u32 rd, u32 ra, u32 imm) {
     return {{0x00007824 | (rd << 16) | (ra << 24), imm, 0x078e02ff, Sched}};
 }
-/// IADD3 rd, ra, rb, RZ
 constexpr Inst Add(u32 rd, u32 ra, u32 rb) {
     return {{0x00007210 | (rd << 16) | (ra << 24), rb, 0x07ffe0ff, Sched}};
 }
-/// LDG.E.32 rd, [ra.64 + offset]
 constexpr Inst Ldg(u32 rd, u32 ra, u32 offset) {
-    // Bit 79 (a cache/ordering hint) set as in the games' own loads: Eglantine's lowering only
-    // accepts that form.
     return {{0x00007381 | (rd << 16) | (ra << 24), offset << 8, 0x001e8900, Sched}};
 }
-/// STG.E.32 [ra.64 + offset], rs
 constexpr Inst Stg(u32 ra, u32 offset, u32 rs) {
     return {{0x00007386 | (ra << 24), rs | (offset << 8), 0x0010a900, Sched}};
 }
@@ -184,7 +166,6 @@ void PushRecord(std::vector<u64>& list, VC::Op op, const T& payload,
     }
 }
 
-/// A ready-to-run GPU. Programs run one at a time; `Run` is not thread safe.
 class Rig {
 public:
     static std::unique_ptr<Rig> Create() {
@@ -196,10 +177,9 @@ public:
     }
 
     struct Result {
-        std::string error; // empty when the program ran
+        std::string error;
         std::vector<std::array<u32, OutputWords>> outputs;
     };
-    /// One sampled image, sampler, and uniform-buffer handle word for a texture execution test.
     struct SampledTexture {
         VC::TextureDesc texture;
         VC::SamplerDesc sampler;
@@ -209,8 +189,6 @@ public:
     };
 
 
-    /// Runs `body` once per input. The body sees the inputs in R8..R15 and returns results in
-    /// R16..R23. Every byte of the storage buffer starts as 0xCD.
     Result Run(std::span<const Inst> body, std::span<const Words> inputs,
                const SampledTexture* sampled_texture = nullptr) {
         using namespace std::chrono_literals;
@@ -220,7 +198,6 @@ public:
             return result;
         }
         if (sampled_texture) {
-            // The handle word's uniform range must stay clear of the inputs and inside the pool.
             const u64 storage_end = kStorageOffset + inputs.size() * SlotBytes;
             const u64 uniform_begin = sampled_texture->uniform_offset;
             if (uniform_begin > kPoolSize - 0x40 ||
@@ -230,7 +207,6 @@ public:
             }
         }
         std::vector<Inst> program;
-        // R0 = group id; R2:R3 = storage base + R0 * SlotBytes; R8..R15 = inputs.
         program.push_back(S2R(0, SR_CTAID_X));
         program.push_back(MovC0(2, kStorageEntry));
         program.push_back(MovC0(3, kStorageEntry + 4));
@@ -337,7 +313,7 @@ private:
     static constexpr u64 kPoolVa = 0x4000'0000;
     static constexpr u64 kPoolSize = 16ull * 1024 * 1024;
     static constexpr u64 kStorageOffset = 0x1000;
-    static constexpr u32 kStorageEntry = 0x20; // c0: header 0x10, one uniform entry, then storage 0
+    static constexpr u32 kStorageEntry = 0x20;
     static constexpr u64 kPoolCpuCached = 4;
 
     explicit Rig(std::unique_ptr<HeadlessVulkan> vulkan_) : vulkan(std::move(vulkan_)) {
@@ -364,12 +340,12 @@ private:
         Put32(control, 0x40, c1_offset);
         Put32(control, 0x44, c1_offset);
         control[0x4c] = 12;
-        control[0x56] = 5; // compute
+        control[0x56] = 5;
         Put32(control, 0x58, 1);
         Put32(control, 0x5c, 1);
         Put32(control, 0x60, 1);
-        control[0xb1] = 1; // one uniform entry
-        control[0xb2] = 1; // one storage entry
+        control[0xb1] = 1;
+        control[0xb2] = 1;
         const u32 total = 0x10 + 2 * 0x10;
         control[0xba] = static_cast<u8>(total);
         control[0xbb] = static_cast<u8>(total >> 8);
@@ -391,4 +367,4 @@ private:
     u64 next_seq = 0;
 };
 
-} // namespace AmpereExec
+}

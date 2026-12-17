@@ -11,11 +11,8 @@
 
 namespace DiscordRPC::Ipc {
 
-/// Directories searched for a Discord IPC socket, in connection order.
 [[nodiscard]] std::vector<std::string> GetSocketPaths();
 
-/// A blocking client socket for Discord's local IPC channel: a Unix domain
-/// socket on POSIX and a named pipe on Windows.
 class Socket {
 public:
     Socket() = default;
@@ -32,11 +29,8 @@ public:
 
     bool Write(std::string_view data);
 
-    /// Reads whatever is available. Returns the byte count, 0 on end of
-    /// stream, -1 on error, or -2 if no data is available right now.
     [[nodiscard]] std::ptrdiff_t Read(void* data, std::size_t size);
 
-    /// Waits until the socket has data, reached end of stream, or errored.
     [[nodiscard]] bool WaitReadable(std::chrono::milliseconds timeout);
 
 private:
@@ -47,4 +41,4 @@ private:
 #endif
 };
 
-} // namespace DiscordRPC::Ipc
+}

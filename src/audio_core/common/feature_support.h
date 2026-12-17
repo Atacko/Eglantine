@@ -65,7 +65,6 @@ enum class SupportTags {
     SplitterDestinationV2b,
     VoiceInParameterV2,
 
-    // Not a real tag, just here to get the count.
     Size
 };
 
@@ -132,4 +131,4 @@ constexpr bool CheckValidRevision(u32 user_revision) {
            (IsNativeRevision(user_revision) ? NativeCurrentRevision : CurrentRevision);
 };
 
-} // namespace AudioCore
+}

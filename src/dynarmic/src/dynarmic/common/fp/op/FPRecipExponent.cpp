@@ -29,7 +29,7 @@ FPT DetermineExponentValue(size_t value) {
         return static_cast<FPT>(mcl::bit::get_bits<10, 14>(value));
     }
 }
-}  // Anonymous namespace
+}
 
 template<typename FPT>
 FPT FPRecipExponent(FPT op, FPCR fpcr, FPSR& fpsr) {
@@ -43,13 +43,11 @@ FPT FPRecipExponent(FPT op, FPCR fpcr, FPSR& fpsr) {
     const FPT sign_bits = FPInfo<FPT>::Zero(sign);
     const FPT exponent = DetermineExponentValue<FPT>(op);
 
-    // Zero and denormals
     if (exponent == 0) {
         const FPT max_exponent = mcl::bit::ones<FPT>(FPInfo<FPT>::exponent_width) - 1;
         return FPT(sign_bits | (max_exponent << FPInfo<FPT>::explicit_mantissa_width));
     }
 
-    // Infinities and normals
     const FPT negated_exponent = FPT(~exponent);
     const FPT adjusted_exponent = FPT(negated_exponent << FPInfo<FPT>::explicit_mantissa_width) & FPInfo<FPT>::exponent_mask;
     return FPT(sign_bits | adjusted_exponent);
@@ -59,4 +57,4 @@ template u16 FPRecipExponent<u16>(u16 op, FPCR fpcr, FPSR& fpsr);
 template u32 FPRecipExponent<u32>(u32 op, FPCR fpcr, FPSR& fpsr);
 template u64 FPRecipExponent<u64>(u64 op, FPCR fpcr, FPSR& fpsr);
 
-}  // namespace Dynarmic::FP
+}

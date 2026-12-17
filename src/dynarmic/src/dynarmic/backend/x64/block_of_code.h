@@ -42,55 +42,34 @@ public:
     BlockOfCode(RunCodeCallbacks cb, JitStateInfo jsi, size_t total_code_size, std::function<void(BlockOfCode&)> rcp);
     BlockOfCode(const BlockOfCode&) = delete;
 
-    /// Call when external emitters have finished emitting their preludes.
     void PreludeComplete();
 
-    /// Change permissions to RW. This is required to support systems with W^X enforced.
     void EnableWriting();
-    /// Change permissions to RX. This is required to support systems with W^X enforced.
     void DisableWriting();
 
-    /// Clears this block of code and resets code pointer to beginning.
     void ClearCache();
-    /// Calculates how much space is remaining to use.
     size_t SpaceRemaining() const;
-    /// Ensure at least codesize bytes of code cache memory are committed at the current code_ptr.
     [[nodiscard]] bool EnsureMemoryCommitted(size_t codesize);
 
-    /// Runs emulated code from code_ptr.
     HaltReason RunCode(void* jit_state, CodePtr code_ptr) const;
-    /// Runs emulated code from code_ptr for a single cycle.
     HaltReason StepCode(void* jit_state, CodePtr code_ptr) const;
-    /// Code emitter: Returns to dispatcher
     void ReturnFromRunCode(bool mxcsr_already_exited = false);
-    /// Code emitter: Returns to dispatcher, forces return to host
     void ForceReturnFromRunCode(bool mxcsr_already_exited = false);
-    /// Code emitter: Makes guest MXCSR the current MXCSR
     void SwitchMxcsrOnEntry();
-    /// Code emitter: Makes saved host MXCSR the current MXCSR
     void SwitchMxcsrOnExit();
-    /// Code emitter: Enter standard ASIMD MXCSR region
     void EnterStandardASIMD();
-    /// Code emitter: Leave standard ASIMD MXCSR region
     void LeaveStandardASIMD();
-    /// Code emitter: Updates cycles remaining my calling cb.AddTicks and cb.GetTicksRemaining
-    /// @note this clobbers ABI caller-save registers
     void UpdateTicks();
-    /// Code emitter: Performs a block lookup based on current state
-    /// @note this clobbers ABI caller-save registers
     void LookupBlock();
 
-    /// Code emitter: Load required flags for conditional cond from rax into host rflags
     void LoadRequiredFlagsForCondFromRax(IR::Cond cond);
 
-    /// @brief Code emitter: Calls the function
     template<typename F>
         requires std::is_pointer_v<F> && std::is_function_v<std::remove_pointer_t<F>>
     void CallFunction(F fn) {
         ::Common::X64::CallFarFunction(*this, fn);
     }
 
-    /// @brief Code emitter: Calls the lambda. Lambda must not have any captures.
     template<typename Lambda>
     void CallLambda(Lambda l) {
         ::Common::X64::CallFarFunction(*this, Common::FptrCast(l));
@@ -135,16 +114,12 @@ public:
 
     void int3() { db(0xCC); }
 
-    /// Allocate memory of `size` bytes from the same block of memory the code is in.
-    /// This is useful for objects that need to be placed close to or within code.
-    /// The lifetime of this memory is the same as the code around it.
     void* AllocateFromCodeSpace(size_t size);
 
     void SetCodePtr(CodePtr code_ptr);
     void EnsurePatchLocationSize(CodePtr begin, size_t size);
 
     static const Xbyak::Reg64 ABI_JIT_PTR;
-    // ABI registers
 #ifdef _WIN32
     static const Xbyak::Reg64 ABI_RETURN;
     static const Xbyak::Reg64 ABI_PARAM1;
@@ -188,4 +163,4 @@ private:
     void GenRunCode(std::function<void(BlockOfCode&)> rcp);
 };
 
-}  // namespace Dynarmic::Backend::X64
+}

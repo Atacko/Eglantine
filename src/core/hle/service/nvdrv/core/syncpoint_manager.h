@@ -13,7 +13,7 @@
 
 namespace Tegra::Host1x {
 class Host1x;
-} // namespace Tegra::Host1x
+}
 
 namespace Service::Nvidia::NvCore {
 
@@ -28,86 +28,44 @@ enum class ChannelType : u32 {
     Max = 7
 };
 
-/**
- * @brief SyncpointManager handles allocating and accessing host1x syncpoints, these are cached
- * versions of the HW syncpoints which are intermittently synced
- * @note Refer to Chapter 14 of the Tegra X1 TRM for an exhaustive overview of them
- * @url https://http.download.nvidia.com/tegra-public-appnotes/host1x.html
- * @url
- * https://github.com/Jetson-TX1-AndroidTV/android_kernel_jetson_tx1_hdmi_primary/blob/jetson-tx1/drivers/video/tegra/host/nvhost_syncpt.c
- */
 class SyncpointManager final {
 public:
     explicit SyncpointManager(Tegra::Host1x::Host1x& host1x);
     ~SyncpointManager();
 
-    /**
-     * @brief Checks if the given syncpoint is both allocated and below the number of HW syncpoints
-     */
     bool IsSyncpointAllocated(u32 id) const;
 
-    /**
-     * @brief Finds a free syncpoint and reserves it
-     * @return The ID of the reserved syncpoint
-     */
     u32 AllocateSyncpoint(bool client_managed);
 
-    /**
-     * @url
-     * https://github.com/Jetson-TX1-AndroidTV/android_kernel_jetson_tx1_hdmi_primary/blob/8f74a72394efb871cb3f886a3de2998cd7ff2990/drivers/gpu/host1x/syncpt.c#L259
-     */
     bool HasSyncpointExpired(u32 id, u32 threshold) const;
 
     bool IsFenceSignalled(NvFence fence) const {
         return HasSyncpointExpired(fence.id, fence.value);
     }
 
-    /**
-     * @brief Atomically increments the maximum value of a syncpoint by the given amount
-     * @return The new max value of the syncpoint
-     */
     u32 IncrementSyncpointMaxExt(u32 id, u32 amount);
 
-    /**
-     * @return The minimum value of the syncpoint
-     */
     u32 ReadSyncpointMinValue(u32 id);
 
-    /**
-     * @brief Synchronises the minimum value of the syncpoint to with the GPU
-     * @return The new minimum value of the syncpoint
-     */
     u32 UpdateMin(u32 id);
 
-    /**
-     * @brief Frees the usage of a syncpoint.
-     */
     void FreeSyncpoint(u32 id);
 
-    /**
-     * @return A fence that will be signalled once this syncpoint hits its maximum value
-     */
     NvFence GetSyncpointFence(u32 id);
 
     static constexpr std::array<u32, static_cast<u32>(ChannelType::Max)> channel_syncpoints{
-        0x0,  // `MsEnc` is unimplemented
-        0xC,  // `VIC`
-        0x0,  // `GPU` syncpoints are allocated per-channel instead
-        0x36, // `NvDec`
-        0x0,  // `Display` is unimplemented
-        0x37, // `NvJpg`
-        0x0,  // `TSec` is unimplemented
+        0x0,
+        0xC,
+        0x0,
+        0x36,
+        0x0,
+        0x37,
+        0x0,
     };        //!< Maps each channel ID to a constant syncpoint
 
 private:
-    /**
-     * @note reservation_lock should be locked when calling this
-     */
     u32 ReserveSyncpoint(u32 id, bool client_managed);
 
-    /**
-     * @return The ID of the first free syncpoint
-     */
     u32 FindFreeSyncpoint();
 
     struct SyncpointInfo {
@@ -131,4 +89,4 @@ private:
     Tegra::Host1x::Host1x& host1x;
 };
 
-} // namespace Service::Nvidia::NvCore
+}

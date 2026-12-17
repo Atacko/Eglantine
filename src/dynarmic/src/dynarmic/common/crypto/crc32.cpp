@@ -16,7 +16,6 @@ namespace Dynarmic::Common::Crypto::CRC32 {
 
 using CRC32Table = std::array<u32, 256>;
 
-// CRC32 algorithm that uses polynomial 0x1EDC6F41
 constexpr CRC32Table castagnoli_table{
     {0x00000000, 0xF26B8303, 0xE13B70F7, 0x1350F3F4,
      0xC79A971F, 0x35F1141C, 0x26A1E7E8, 0xD4CA64EB,
@@ -83,7 +82,6 @@ constexpr CRC32Table castagnoli_table{
      0x79B737BA, 0x8BDCB4B9, 0x988C474D, 0x6AE7C44E,
      0xBE2DA0A5, 0x4C4623A6, 0x5F16D052, 0xAD7D5351}};
 
-// CRC32 algorithm that uses polynomial 0x04C11DB7
 constexpr CRC32Table iso_table{
     {0x00000000, 0x77073096, 0xEE0E612C, 0x990951BA,
      0x076DC419, 0x706AF48F, 0xE963A535, 0x9E6495A3,
@@ -166,4 +164,4 @@ u32 ComputeCRC32ISO(u32 crc, u64 value, int length) {
     return ComputeCRC32(iso_table, crc, value, length);
 }
 
-}  // namespace Dynarmic::Common::Crypto::CRC32
+}

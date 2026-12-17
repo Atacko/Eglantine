@@ -11,10 +11,6 @@
 namespace Service::Mii {
 class StoreData;
 
-// This is nn::mii::Ver3StoreData
-// Based on citra HLE::Applets::MiiData and PretendoNetwork.
-// https://github.com/citra-emu/citra/blob/master/src/core/hle/applets/mii_selector.h#L48
-// https://github.com/PretendoNetwork/mii-js/blob/master/mii.js#L299
 
 struct NfpStoreDataExtension {
     void SetFromStoreData(const StoreData& store_data);
@@ -160,4 +156,4 @@ public:
 static_assert(sizeof(Ver3StoreData) == 0x60, "Ver3StoreData is an invalid size");
 #pragma pack(pop)
 
-}; // namespace Service::Mii
+};

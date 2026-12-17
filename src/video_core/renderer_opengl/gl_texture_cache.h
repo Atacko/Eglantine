@@ -132,7 +132,6 @@ public:
     FormatProperties FormatInfo(VideoCommon::ImageType type, GLenum internal_format) const;
 
     bool HasNativeBgr() const noexcept {
-        // OpenGL does not have native support for the BGR internal format
         return false;
     }
 
@@ -149,7 +148,6 @@ public:
     }
 
     void BarrierFeedbackLoop() const noexcept {
-        // OpenGL does not require a barrier for attachment feedback loops.
     }
 
 private:
@@ -387,4 +385,4 @@ struct TextureCacheParams {
 
 using TextureCache = VideoCommon::TextureCache<TextureCacheParams>;
 
-} // namespace OpenGL
+}

@@ -17,8 +17,6 @@ struct EndRenderPassBarriers {
     u32 count{};
 };
 
-/// Builds post-render-pass image barriers scoped to each attachment's actual aspect mask
-/// (color vs depth/stencil) so depth-only passes do not serialize color stages or accesses.
 [[nodiscard]] inline EndRenderPassBarriers BuildEndRenderPassBarriers(
     u32 num_images, const std::array<VkImage, 9>& images,
     const std::array<VkImageSubresourceRange, 9>& ranges) noexcept {
@@ -72,4 +70,4 @@ struct EndRenderPassBarriers {
     return result;
 }
 
-} // namespace Vulkan
+}

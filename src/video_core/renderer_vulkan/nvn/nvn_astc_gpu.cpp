@@ -18,7 +18,6 @@
 namespace Vulkan::Nvn {
 namespace {
 
-/// The push constant block of astc_decoder.comp.
 struct PushConstants {
     std::array<u32, 2> block_dims;
     u32 layer_stride;
@@ -42,10 +41,9 @@ static_assert(offsetof(DirectBcConstants, mips) == 76);
 constexpr u32 BINDING_INPUT = 0;
 constexpr u32 BINDING_OUTPUT = 1;
 
-/// ASTC blocks are 16 bytes; the stride of a row of blocks decides how many GOBs a tile row has.
 constexpr u32 ASTC_BLOCK_BYTES = 16;
 
-} // Anonymous namespace
+}
 
 u32 AstcGpuDecoder::Level::TileRowTexels() const {
     return block_height << (Tegra::Texture::GOB_SIZE_Y_SHIFT + tile_height);
@@ -153,10 +151,6 @@ AstcGpuDecoder::AstcGpuDecoder(const Device& device_) : device{device_} {
             .basePipelineHandle = {},
             .basePipelineIndex = 0,
         },
-        // The decoder is compiled on NvnAstcInit while the replay and present threads create their
-        // own pipelines. VkPipelineCache is externally synchronized, so the shared static cache
-        // cannot be used here without serializing all of them. This one small pipeline does not
-        // justify that lock (or its contention with the game's pipeline preloading).
         VK_NULL_HANDLE);
 }
 
@@ -202,8 +196,6 @@ void AstcGpuDecoder::DispatchLevel(vk::CommandBuffer cmd, VkBuffer input, u64 in
         },
     }};
     cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0, writes);
-    // The shader's addressing is block_linear_unswizzle_2d's: a row of blocks is `stride`
-    // bytes (rounded up to whole 64-byte GOB columns), a tile is 2^tile_height GOBs tall.
     const u32 x_shift = Tegra::Texture::GOB_SIZE_SHIFT + level.tile_height + level.tile_depth;
     const PushConstants constants{
         .block_dims = {level.block_width, level.block_height},
@@ -264,8 +256,6 @@ std::vector<vk::ImageView> AstcGpuDecoder::Record(vk::CommandBuffer cmd, VkBuffe
 }
 
 bool AstcBcTranscoder::Supported(const Device& device) {
-    // The proprietary AMD driver produces incorrect blocks in the fused shader (#969).
-    // Keep the same restriction as TextureCacheRuntime, including support for RADV.
     return device.GetDriverID() != VK_DRIVER_ID_AMD_PROPRIETARY &&
            AstcGpuDecoder::Supported(device) && BcGpuEncoder::Supported(device);
 }
@@ -326,9 +316,6 @@ AstcBcTranscoder::MipBatch AstcBcTranscoder::PlanMips(
                (chunk.height + level.block_height - 1) / level.block_height == level.rows;
     };
     const bool whole = ((base.block_width | base.block_height) & 3U) == 0;
-    // All input blocks are in the first GOB row, so the row stride can differ.
-    // The other address parameters must agree. Leave bands, split layers and
-    // irregular chains on their original independent dispatches.
     const u64 work = whole ? u64{base.columns} * base.rows
                            : BcBlocksSize(first.width, first.height, 1, 1);
     if (work > 64 || base.rows > 8 || !work || first.x || first.y ||
@@ -404,7 +391,6 @@ u32 AstcBcTranscoder::PlanLayers(std::span<const AstcGpuDecoder::Level> levels,
 }
 
 u64 AstcBcTranscoder::ScratchBytes(std::span<const BcChunk> chunks, u32 block_bytes) const {
-    // Match the untile scratch limit so the buffer can return to the same free list.
     const u64 limit = (std::min)(max_range, u64{32} << 20);
     u64 total = 0;
     for (const auto& chunk : chunks) {
@@ -437,7 +423,6 @@ bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo inpu
     std::array<VkBufferImageCopy, 32> regions;
     for (size_t i = 0; i < chunks.size();) {
         if (reuse) {
-            // Finish reading the previous batch before the next batch overwrites its blocks.
             cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                 0, VkMemoryBarrier{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                                                    .srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
@@ -504,8 +489,6 @@ bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo inpu
                 const bool whole_blocks = ((bw | bh) & 3U) == 0;
                 const u32 columns = whole_blocks ? part.columns : (chunk.width + 3) / 4;
                 const u32 rows = whole_blocks ? part.rows : (chunk.height + 3) / 4;
-                // Match the 8x8 group of the NVN variant. Narrow levels share
-                // lanes across rows instead of launching a wave per short row.
                 cmd.Dispatch((columns + 7) / 8, (rows + 7) / 8, part.layers * slices);
             }
             const u32 copy_count = (std::max)(slices, mips.levels);
@@ -533,4 +516,4 @@ bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo inpu
     return true;
 }
 
-} // namespace Vulkan::Nvn
+}

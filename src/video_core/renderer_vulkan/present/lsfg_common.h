@@ -224,4 +224,4 @@ private:
 [[nodiscard]] vk::Sampler CreateLsfgSampler(const Device& device, VkSamplerAddressMode address_mode,
                                             VkCompareOp compare_op, bool white_border);
 
-} // namespace Vulkan
+}

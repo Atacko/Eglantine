@@ -13,20 +13,6 @@ namespace Shader::Optimization {
 
 namespace {
 void AddingByteSwapsWorkaround(IR::Block& block, IR::Inst& inst) {
-    /*
-     * Workaround for an NVIDIA bug seen in Super Mario RPG
-     *
-     * We are looking for this pattern:
-     *   %lhs_bfe = BitFieldUExtract %factor_a, #0, #16
-     *   %lhs_mul = IMul32 %lhs_bfe, %factor_b           // potentially optional?
-     *   %lhs_shl = ShiftLeftLogical32 %lhs_mul, #16
-     *   %rhs_bfe = BitFieldUExtract %factor_a, #16, #16
-     *   %result  = IAdd32 %lhs_shl, %rhs_bfe
-     *
-     * And replacing the IAdd32 with a BitwiseOr32
-     *   %result  = BitwiseOr32 %lhs_shl, %rhs_bfe
-     *
-     */
     IR::Inst* const lhs_shl{inst.Arg(0).TryInstRecursive()};
     IR::Inst* const rhs_bfe{inst.Arg(1).TryInstRecursive()};
     if (!lhs_shl || !rhs_bfe) {
@@ -63,7 +49,7 @@ void AddingByteSwapsWorkaround(IR::Block& block, IR::Inst& inst) {
     inst.ReplaceUsesWith(ir.BitwiseOr(IR::U32{inst.Arg(0)}, IR::U32{inst.Arg(1)}));
 }
 
-} // Anonymous namespace
+}
 
 void VendorWorkaroundPass(IR::Program& program) {
     for (IR::Block* const block : program.post_order_blocks) {
@@ -119,4 +105,4 @@ bool HasBrokenPattern(const IR::Program& program) {
     return false;
 }
 
-} // namespace Shader::Optimization
+}

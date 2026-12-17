@@ -18,8 +18,6 @@ class QMenu;
 class QSlider;
 class QToolButton;
 
-/// The bar above the game list, after Ryubing's: view mode buttons, icon size and show-names on
-/// the left; sort, search and the customize button on the right.
 class GameListSearchField : public QWidget {
     Q_OBJECT
 
@@ -31,14 +29,11 @@ public:
 
     void clear();
     void setFocus();
-    /// Places a widget at the bar's end.
     void AddTrailingWidget(QWidget* widget);
-    /// The icon-only, checkable Customize button beside the sort drop-down.
     QToolButton* CustomizeButton() const {
         return customize_button;
     }
 
-    /// Brings the view controls in line with the current settings and sort order.
     void SyncState(Settings::GameListMode mode, int sort_column, Qt::SortOrder sort_order);
 
 signals:
@@ -63,7 +58,6 @@ private:
         QString edit_filter_text_old;
 
     protected:
-        // EventFilter in order to process systemkeys while editing the searchfield
         bool eventFilter(QObject* obj, QEvent* event) override;
     };
     int visible;

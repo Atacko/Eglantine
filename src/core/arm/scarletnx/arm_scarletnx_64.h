@@ -14,13 +14,6 @@
 
 namespace Core {
 
-/// Runs A64 code recompiled by ScarletNX.
-///
-/// A recompiled guest function is a host function that returns when the guest function returns,
-/// so guest calls nest on the host stack and an SVC cannot return from the generated code. Guest
-/// code therefore runs on a coroutine of this core, which the SVC and interrupt hooks suspend.
-/// When the kernel next runs the same thread with the same context, the coroutine resumes;
-/// otherwise its host frames are dropped and execution restarts at the new pc through dispatch.
 class ArmScarletNx64 final : public ArmInterface {
 public:
     explicit ArmScarletNx64(std::shared_ptr<ScarletNxProcess> process);
@@ -61,7 +54,6 @@ private:
     }
     static const RtAPI* Runtime();
 
-    // Runtime hooks called by the generated code.
     static void Svc(CPU* cpu, u32 imm);
     bool TryScalarSvc(u32 svc);
     static void Undefined(CPU* cpu, u64 pc, u32 word);
@@ -81,7 +73,6 @@ private:
     std::unique_ptr<ScarletNxDispatchCache> m_dispatch_cache;
     const ScarletNxSharedDispatch* m_nvn_dispatch{};
 
-    // The context the kernel reads and writes; m_cpu holds it while guest code runs.
     Kernel::Svc::ThreadContext m_ctx{};
     u64 m_tpidrro{};
     CPU m_cpu{};
@@ -91,7 +82,6 @@ private:
     std::atomic<bool> m_interrupt{};
     Kernel::KThread* m_scalar_thread{};
 
-    // The coroutine, and what it was suspended in, when it can be resumed.
     boost::context::detail::fcontext_t m_guest{};
     boost::context::detail::fcontext_t m_host{};
     u8* m_stack{};
@@ -104,4 +94,4 @@ private:
     ScarletNxFaultScope m_fault_scope{};
 };
 
-} // namespace Core
+}

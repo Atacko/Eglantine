@@ -17,35 +17,25 @@ KSession::KSession(KernelCore& kernel)
 KSession::~KSession() = default;
 
 void KSession::Initialize(KernelCore& kernel, KClientPort* client_port, uintptr_t name) {
-    // Increment reference count.
-    // Because reference count is one on creation, this will result
-    // in a reference count of two. Thus, when both server and client are closed
-    // this object will be destroyed.
     this->Open(kernel);
 
-    // Create our sub sessions.
     KAutoObject::Create(std::addressof(m_server));
     KAutoObject::Create(std::addressof(m_client));
 
-    // Initialize our sub sessions.
     m_server.Initialize(this);
     m_client.Initialize(this);
 
-    // Set state and name.
     this->SetState(State::Normal);
     m_name = name;
 
-    // Set our owner process.
     m_process = GetCurrentProcessPointer(kernel);
     m_process->Open(kernel);
 
-    // Set our port.
     m_port = client_port;
     if (m_port != nullptr) {
         m_port->Open(kernel);
     }
 
-    // Mark initialized.
     m_initialized = true;
 }
 
@@ -71,10 +61,9 @@ void KSession::OnClientClosed(KernelCore& kernel) {
 }
 
 void KSession::PostDestroy(KernelCore& kernel, uintptr_t arg) {
-    // Release the session count resource the owner process holds.
     KProcess* owner = reinterpret_cast<KProcess*>(arg);
     owner->GetResourceLimit()->Release(kernel, LimitableResource::SessionCountMax, 1);
     owner->Close(kernel);
 }
 
-} // namespace Kernel
+}

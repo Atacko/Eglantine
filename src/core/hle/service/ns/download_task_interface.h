@@ -20,4 +20,4 @@ private:
     Result DisableAutoCommit();
 };
 
-} // namespace Service::NS
+}

@@ -10,7 +10,6 @@
 
 namespace Kernel::Svc {
 
-/// Exits the current process
 void ExitProcess(Core::System& system) {
     auto* current_process = GetCurrentProcessPointer(system.Kernel());
 
@@ -21,33 +20,25 @@ void ExitProcess(Core::System& system) {
     system.Exit();
 }
 
-/// Gets the ID of the specified process or a specified thread's owning process.
 Result GetProcessId(Core::System& system, u64* out_process_id, Handle handle) {
     LOG_DEBUG(Kernel_SVC, "called handle={:#08x}", handle);
 
-    // Get the object from the handle table.
     KScopedAutoObject obj = GetCurrentProcess(system.Kernel())
         .GetHandleTable()
         .GetObject<KAutoObject>(system.Kernel(), Handle(handle));
     R_UNLESS(obj.IsNotNull(), ResultInvalidHandle);
 
-    // Get the process from the object.
     KProcess* process = nullptr;
     if (KProcess* p = obj->DynamicCast<KProcess*>(); p != nullptr) {
-        // The object is a process, so we can use it directly.
         process = p;
     } else if (KThread* t = obj->DynamicCast<KThread*>(); t != nullptr) {
-        // The object is a thread, so we want to use its parent.
         process = reinterpret_cast<KThread*>(obj.GetPointerUnsafe())->GetOwnerProcess();
     } else {
-        // TODO(bunnei): This should also handle debug objects before returning.
         UNIMPLEMENTED_MSG("Debug objects not implemented");
     }
 
-    // Make sure the target process exists.
     R_UNLESS(process != nullptr, ResultInvalidHandle);
 
-    // Get the process id.
     *out_process_id = process->GetId();
 
     R_SUCCEED();
@@ -58,7 +49,6 @@ Result GetProcessList(Core::System& system, s32* out_num_processes, u64 out_proc
     LOG_DEBUG(Kernel_SVC, "called. out_process_ids={:#016x}, out_process_ids_size={}",
               out_process_ids, out_process_ids_size);
 
-    // If the supplied size is negative or greater than INT32_MAX / sizeof(u64), bail.
     if ((out_process_ids_size & 0xF0000000) != 0) {
         LOG_ERROR(Kernel_SVC,
                   "Supplied size outside [0, 0x0FFFFFFF] range. out_process_ids_size={}",
@@ -196,4 +186,4 @@ Result GetProcessInfo64From32(Core::System& system, int64_t* out_info, Handle pr
     R_RETURN(GetProcessInfo(system, out_info, process_handle, info_type));
 }
 
-} // namespace Kernel::Svc
+}

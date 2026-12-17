@@ -22,7 +22,6 @@ void EmitIdentity(EmitContext&, IR::Inst& inst, const IR::Value& value) {
 }
 
 void EmitConditionRef(EmitContext& ctx, IR::Inst& inst, const IR::Value& value) {
-    // Fake one usage to get a real register out of the condition
     inst.DestructiveAddUsage(1);
     const Register ret{ctx.reg_alloc.Define(inst)};
     const ScalarS32 input{ctx.reg_alloc.Consume(value)};
@@ -87,4 +86,4 @@ void EmitUnpackDouble2x32(EmitContext& ctx, IR::Inst& inst, Register value) {
     ctx.Add("UP64 {}.xy,{}.x;", inst, value);
 }
 
-} // namespace Shader::Backend::GLASM
+}

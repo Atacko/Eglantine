@@ -27,4 +27,4 @@ struct KAddressSpaceInfo final {
     const Type type{};
 };
 
-} // namespace Kernel
+}

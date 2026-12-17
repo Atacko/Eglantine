@@ -14,18 +14,11 @@
 #include "common/logging.h"
 
 namespace Core {
-extern std::atomic<u64> g_nx2_present_count; // core.h
+extern std::atomic<u64> g_nx2_present_count;
 }
 
 namespace VideoCommon::Nx2Hazard {
 
-// EDEN_NX2_HAZARD=1 (log only): finds guest memory the GPU back thread reads for one frame after
-// the guest already rewrote it for a later one (what a present that doesn't wait for its own
-// frame allows), and GPU-written bytes the buffer cache drops because a guest write touched the
-// same 64-byte unit.
-// Epoch = the number of presents the guest had made. A guest write is stamped with the epoch it
-// happened in; each submitted command list carries the epoch it was submitted in and the back
-// knows the epoch of the list it runs. A read of a range stamped with a later epoch is a hazard.
 
 enum class Site : u32 {
     UniformFast,
@@ -52,7 +45,6 @@ inline constexpr const char* SiteNames[] = {
     return enabled;
 }
 
-/// EDEN_NX2_HAZARD=2 logs every hazard, not the first few.
 [[nodiscard]] inline bool Verbose() {
     static const bool verbose = [] {
         const char* value = std::getenv("EDEN_NX2_HAZARD");
@@ -67,7 +59,6 @@ inline std::atomic<u64> g_back_epoch{0};
     return Core::g_nx2_present_count.load(std::memory_order_relaxed);
 }
 
-/// The back (or the single GPU thread) is about to run a command list submitted in `epoch`.
 inline void SetListEpoch(u64 epoch) {
     g_back_epoch.store(epoch, std::memory_order_relaxed);
 }
@@ -76,7 +67,7 @@ namespace Detail {
 constexpr u64 TableBits = 22;
 constexpr u64 EpochBits = 24;
 constexpr u64 EpochMask = (u64{1} << EpochBits) - 1;
-constexpr u64 MaxUnits = 1024; ///< 64 KiB checked per read
+constexpr u64 MaxUnits = 1024;
 
 inline std::atomic<u64>* Table() {
     static std::atomic<u64>* const table = static_cast<std::atomic<u64>*>(
@@ -92,7 +83,6 @@ struct Counters {
 };
 inline Counters g_counters;
 
-/// Newest write epoch stamped on a unit of [addr, addr + size), 0 when none; fills `newest_unit`.
 inline u64 NewestWrite(DAddr addr, u64 size, u64& newest_unit) {
     std::atomic<u64>* const table = Table();
     const u64 first = addr >> 6;
@@ -107,9 +97,8 @@ inline u64 NewestWrite(DAddr addr, u64 size, u64& newest_unit) {
     }
     return newest;
 }
-} // namespace Detail
+}
 
-/// A guest write to memory the rasterizer caches (any thread).
 inline void NoteGuestWrite(DAddr addr, u64 size) {
     if (!Enabled()) {
         return;
@@ -124,7 +113,6 @@ inline void NoteGuestWrite(DAddr addr, u64 size) {
     }
 }
 
-/// The back reads guest memory [addr, addr + size) for the list it runs.
 inline void CheckRead(Site site, DAddr addr, u64 size) {
     if (!Enabled()) {
         return;
@@ -149,7 +137,6 @@ inline void CheckRead(Site site, DAddr addr, u64 size) {
     }
 }
 
-/// Guest bytes read for a texture upload (volume only).
 inline void CountRead(Site site, u64 size) {
     if (!Enabled()) {
         return;
@@ -159,7 +146,6 @@ inline void CountRead(Site site, u64 size) {
     Detail::g_counters.read_bytes[index].fetch_add(size, std::memory_order_relaxed);
 }
 
-/// A guest write overlaps GPU-written bytes the buffer cache holds (their download is dropped).
 inline void NoteGpuModifiedWrite(Site site, DAddr addr, u64 size) {
     if (!Enabled()) {
         return;
@@ -178,7 +164,6 @@ inline void NoteGpuModifiedWrite(Site site, DAddr addr, u64 size) {
     }
 }
 
-/// One line per site that saw anything (called with the present statistics).
 inline void LogSummary() {
     if (!Enabled()) {
         return;
@@ -197,4 +182,4 @@ inline void LogSummary() {
     }
 }
 
-} // namespace VideoCommon::Nx2Hazard
+}

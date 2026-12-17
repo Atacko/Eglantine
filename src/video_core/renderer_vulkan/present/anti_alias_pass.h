@@ -19,4 +19,4 @@ public:
     virtual void Draw(const Device& device, Scheduler& scheduler, size_t image_index, VkImage* inout_image, VkImageView* inout_image_view) = 0;
 };
 
-} // namespace Vulkan
+}

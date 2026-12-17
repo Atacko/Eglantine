@@ -9,7 +9,6 @@
 
 namespace Service::Glue {
 
-// This is nn::err::context::IContextRegistrar
 class IContextRegistrar : public ServiceFramework<IContextRegistrar> {
 public:
     IContextRegistrar(Core::System& system_) : ServiceFramework{system_, "IContextRegistrar"} {
@@ -86,4 +85,4 @@ void ECTX_AW::CreateContextRegistrar(HLERequestContext& ctx) {
     rb.PushIpcInterface<IContextRegistrar>(ctx, system);
 }
 
-} // namespace Service::Glue
+}

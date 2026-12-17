@@ -137,7 +137,6 @@ private:
                     std::vector<u8> packet(length);
                     memory.ReadBlock(io + slot_offset, packet.data(), packet.size());
                     std::vector<s16> pcm(max_frames * state.channels);
-                    // Hardware Opus packets carry an eight-byte big-endian size/range header.
                     const u8* data = packet.data();
                     u32 count = length;
                     if (length >= 8) {
@@ -272,4 +271,4 @@ private:
     }
     AudioCore::OpusDecoder::OpusDecoderManager impl;
 };
-} // namespace Service::Audio
+}

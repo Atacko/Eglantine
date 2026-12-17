@@ -28,7 +28,6 @@ enum class LogSeverity : u8 {
     Fatal = 4,
 };
 
-// To keep flags out of hashing as well as the payload size
 struct LogPacketHeaderEntry {
     u64_le pid{};
     u64_le tid{};
@@ -37,7 +36,7 @@ struct LogPacketHeaderEntry {
 
     auto operator<=>(const LogPacketHeaderEntry&) const = default;
 };
-} // namespace Service::LM
+}
 
 namespace std {
 template <>
@@ -51,7 +50,7 @@ struct hash<Service::LM::LogPacketHeaderEntry> {
         return seed;
     }
 };
-} // namespace std
+}
 
 namespace Service::LM {
 namespace {
@@ -71,7 +70,7 @@ std::string_view NameOf(LogSeverity severity) {
         return "UNKNOWN";
     }
 }
-} // Anonymous namespace
+}
 
 enum class LogDestination : u32 {
     TargetManager = 1 << 0,
@@ -94,8 +93,8 @@ public:
         static const FunctionInfo functions[] = {
             {0, &ILogger::Log, "Log"},
             {1, &ILogger::SetDestination, "SetDestination"},
-            {2, &ILogger::StubReplyZeroed, "TransmitHashedLog"}, //20.0.0+
-            {3, &ILogger::StubReplyZeroed, "DevNotify"}, //20.0.0+
+            {2, &ILogger::StubReplyZeroed, "TransmitHashedLog"},
+            {3, &ILogger::StubReplyZeroed, "DevNotify"},
             {11, &ILogger::StubReplyInterface, "Unknown11"},
         };
         RegisterHandlers(functions);
@@ -106,7 +105,6 @@ private:
         std::size_t offset{};
         const auto data = ctx.ReadBuffer();
 
-        // This function only succeeds - Get that out of the way
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
 
@@ -133,7 +131,6 @@ private:
         } else {
             const auto entry_iter = entries.find(entry);
 
-            // Append to existing entry
             if (entry_iter == entries.cend()) {
                 LOG_ERROR(Service_LM, "Log entry does not exist!");
                 return;
@@ -214,7 +211,6 @@ private:
     }
 
     void ParseLog(const LogPacketHeaderEntry entry, std::span<const u8> log_data) {
-        // Possible entries
         std::optional<std::string> text_log;
         std::optional<u32> line_number;
         std::optional<std::string> file_name;
@@ -384,4 +380,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::LM
+}

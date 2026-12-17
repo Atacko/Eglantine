@@ -83,4 +83,4 @@ Result EphemeralNetworkSystemClockContextWriter::Write(const SystemClockContext&
     R_SUCCEED();
 }
 
-} // namespace Service::PSC::Time
+}

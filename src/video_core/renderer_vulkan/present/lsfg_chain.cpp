@@ -18,7 +18,7 @@ constexpr u32 FIXED_DESCRIPTOR_SETS = 64;
 constexpr u32 DESCRIPTOR_SETS_PER_SLOT = 112;
 constexpr size_t FIRST_DELTA_LEVEL = 4;
 
-} // Anonymous namespace
+}
 
 LsfgChain::LsfgChain(const Device& device, MemoryAllocator& memory_allocator,
                      const LsfgShaders& shaders, VkExtent2D extent, VkFormat format,
@@ -100,4 +100,4 @@ void LsfgChain::DispatchGeneration(vk::CommandBuffer cmdbuf, u64 frame_count,
     generate.Dispatch(cmdbuf, frame_count, slot, target, image, extent);
 }
 
-} // namespace Vulkan
+}

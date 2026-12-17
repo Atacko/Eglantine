@@ -58,4 +58,4 @@ private:
     HID::HIDCore& hid_core;
 };
 
-} // namespace Core::Frontend
+}

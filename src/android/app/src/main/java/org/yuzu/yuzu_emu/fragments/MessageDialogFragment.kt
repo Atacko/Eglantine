@@ -114,34 +114,6 @@ class MessageDialogFragment : DialogFragment() {
         private const val NEGATIVE_BUTTON_TITLE_ID = "NegativeButtonTitleId"
         private const val NEGATIVE_BUTTON_TITLE_STRING = "NegativeButtonTitleString"
 
-        /**
-         * Creates a new [MessageDialogFragment] instance.
-         * @param activity Activity that will hold a [MessageDialogViewModel] instance if using
-         * [positiveAction] or [negativeAction].
-         * @param titleId String resource ID that will be used for the title. [titleString] used if 0.
-         * @param titleString String that will be used for the title. No title is set if empty.
-         * @param descriptionId String resource ID that will be used for the description.
-         * [descriptionString] used if 0.
-         * @param descriptionString String that will be used for the description.
-         * No description is set if empty.
-         * @param helpLinkId String resource ID that contains a help link. Will be added as a neutral
-         * button with the title R.string.help.
-         * @param dismissible Whether the dialog is dismissible or not. Typically used to ensure that
-         * the user clicks on one of the dialog buttons before closing.
-         * @param positiveButtonTitleId String resource ID that will be used for the positive button.
-         * [positiveButtonTitleString] used if 0.
-         * @param positiveButtonTitleString String that will be used for the positive button.
-         * android.R.string.close used if empty. android.R.string.ok will be used if [positiveAction]
-         * is not null.
-         * @param positiveAction Lambda to run when the positive button is clicked.
-         * @param showNegativeButton Normally the negative button isn't shown if there is no
-         * [negativeAction] set. This can override that behavior to always show a button.
-         * @param negativeButtonTitleId String resource ID that will be used for the negative button.
-         * [negativeButtonTitleString] used if 0.
-         * @param negativeButtonTitleString String that will be used for the negative button.
-         * android.R.string.cancel used if empty.
-         * @param negativeAction Lambda to run when the negative button is clicked
-         */
         fun newInstance(
             activity: FragmentActivity? = null,
             titleId: Int = 0,

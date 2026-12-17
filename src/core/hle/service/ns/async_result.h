@@ -16,4 +16,4 @@ private:
     Service::Event* event{};
 };
 
-} // namespace Service::NS
+}

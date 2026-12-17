@@ -146,4 +146,4 @@ Result IAudioIn::FlushAudioInBuffers(Out<bool> out_flushed) {
     R_SUCCEED();
 }
 
-} // namespace Service::Audio
+}

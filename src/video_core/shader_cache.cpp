@@ -90,7 +90,6 @@ std::vector<u64> ShaderCache::RefreshDebugRejections(bool unrejected) {
         std::scoped_lock lock{rejected_mutex};
         rejected_native.clear();
     }
-    // shader_infos may point at removed programs: every channel must refresh its stages.
     for (const size_t id : active_channel_ids) {
         channel_storage[id].maxwell3d.dirty.flags[VideoCommon::Dirty::Shaders] = true;
     }
@@ -122,8 +121,6 @@ u64 ShaderCache::ComputeNativeKey() {
 ShaderCache::ShaderCache(Tegra::MaxwellDeviceMemoryManager& device_memory_)
     : device_memory{device_memory_} {}
 
-// Task and mesh programs are translated with the mesh registers and the header of the pass-through
-// geometry program (per-primitive outputs), so pipelines are keyed by them too.
 u64 ShaderCache::MeshStateHash() const {
     using Regs = Tegra::Engines::Maxwell3D::Regs;
     const auto& regs{maxwell3d->regs};
@@ -152,7 +149,6 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
     const bool mesh{native && maxwell3d->regs.IsMeshEnabled()};
     const size_t memory_id = gpu_memory->GetID();
     const u64 map_serial = gpu_memory->GetMapSerial();
-    // Read before anything is resolved: a program dropped meanwhile moved it on.
     const u64 code_epoch = Tegra::g_nx2_code_epoch.load(std::memory_order_acquire);
     nx2_resolved_epoch = 0;
     nx2_code_ranges = {};
@@ -172,7 +168,6 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
             continue;
         }
         if (mesh && program == Tegra::Engines::Maxwell3D::Regs::ShaderType::Geometry) {
-            // A header without code: the mesh program's environment reads its output map.
             shader_infos[index].reset();
             unique_hashes[index] = 0;
             continue;
@@ -189,8 +184,6 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
             return false;
         }
         if (!shader_info && native && IsRejected(*cpu_shader_addr)) {
-            // A rejected program fails the same way every time it is bound: skip its draws
-            // without rethrowing (two C++ throws each time cost ~1-2% of the GPU thread).
             maxwell3d->GetNativeMacroEngine().native_execution_failed = true;
             last_shaders_valid = false;
             return false;
@@ -200,8 +193,6 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
             const GPUVAddr program_address{native ? shader_addr : base_addr};
             const bool legacy{LegacyVertexLowering(unique_hashes[index])};
             try {
-                // Native programs are lowered while the environment is built (once: the
-                // ShaderInfo keeps the result for the pipeline's environments).
                 RethrowIfRejected(*cpu_shader_addr);
                 GraphicsEnvironment env{*maxwell3d, *gpu_memory, program, program_address,
                                         start_address, {}, legacy};
@@ -212,8 +203,6 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
                     program == Tegra::Engines::Maxwell3D::Regs::ShaderType::VertexB};
                 if (native && vertex && !legacy &&
                     RequestLegacyVertexLowering(unique_hashes[index])) {
-                    // The direct Ampere frontend rejected this vertex program: retry it through
-                    // the Maxwell lowering instead of remembering the rejection.
                     LOG_WARNING(HW_GPU,
                                 "Native vertex shader {:016x} rejected, retrying with Maxwell "
                                 "lowering",
@@ -229,8 +218,6 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
                     }
                 } else {
                     RememberRejection(*cpu_shader_addr);
-                    // Once per program: which stage slot it is bound to, its header and the slot's
-                    // registers (to tell how a pipeline with task/mesh programs is set up).
                     static std::unordered_set<GPUVAddr> described;
                     if (native && described.insert(shader_addr).second) {
                         std::array<u32, 5> header{};
@@ -257,7 +244,6 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
         if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::MacroReadWriterSet)) {
             const std::optional<DAddr> code{cpu_shader_addr ? cpu_shader_addr
                                                             : gpu_memory->GpuToCpuAddress(shader_addr)};
-            // No range: nothing can be proven for these programs (nx2_resolved_epoch stays 0).
             code_ranges_known &= code.has_value();
             nx2_code_ranges[index] = {code ? *code : 0,
                                       code ? (std::max<u64>)(shader_info->size_bytes, 1) : 0};
@@ -276,12 +262,10 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
     if (!native.native_turing) throw;
     native.native_execution_failed = true;
     last_shaders_valid = false;
-    // Each rejected program is logged once (the draws that use it keep failing quietly).
     static std::unordered_set<std::string> logged;
     if (logged.insert(error.what()).second) {
         LOG_ERROR(HW_GPU, "Native graphics shader rejected: {}", error.what());
     }
-    // Once: show what the vertex stage has bound, to find where an unbound bank's data lives.
     static std::vector<std::string> dumped_errors;
     if (const std::string what{error.what()};
         what.find("constant buffer") != std::string::npos && dumped_errors.size() < 12 &&
@@ -343,7 +327,6 @@ bool ShaderCache::IsRejected(VAddr addr) {
 void ShaderCache::RememberRejection(VAddr addr) {
     std::scoped_lock lock{rejected_mutex};
     rejected_native.emplace(addr, std::current_exception());
-    // InnerInvalidation skips pages the filter never saw; a rewrite here must still drop this.
     page_filter.Mark(addr, 1);
     rejected_lowest.store((std::min)(rejected_lowest.load(std::memory_order_relaxed), addr),
                           std::memory_order_relaxed);
@@ -393,7 +376,6 @@ bool ShaderCache::DropShader(u64 unique_hash) {
     {
         std::scoped_lock lock{lookup_mutex};
         for (const auto& [addr, entry] : lookup_cache) {
-            // Only the direct code is dropped: once lowered to Maxwell, retrying it would loop.
             if (entry->data->unique_hash == unique_hash && entry->data->lowered_native &&
                 !entry->data->lowered_native->native.empty()) {
                 ranges.emplace_back(entry->addr_start, entry->addr_end);
@@ -476,8 +458,6 @@ void ShaderCache::Register(const std::shared_ptr<const ShaderInfo>& data, VAddr 
 
 void ShaderCache::InvalidatePagesInRegion(VAddr addr, size_t size) {
     const VAddr addr_end = addr + size;
-    // Rejected programs are few and in a few places: look at them only for writes that can
-    // reach them (this runs for every inline upload and pre-draw invalidation).
     if (addr_end > rejected_lowest.load(std::memory_order_relaxed) &&
         addr <= rejected_highest.load(std::memory_order_relaxed)) {
         std::scoped_lock lock{rejected_mutex};
@@ -499,7 +479,6 @@ void ShaderCache::RemovePendingShaders() {
     if (marked_for_removal.empty()) {
         return;
     }
-    // Remove duplicates
     std::ranges::sort(marked_for_removal);
     marked_for_removal.erase(std::unique(marked_for_removal.begin(), marked_for_removal.end()),
                              marked_for_removal.end());
@@ -530,7 +509,6 @@ void ShaderCache::InvalidatePageEntries(std::vector<Entry*>& entries, VAddr addr
     }
     if (invalidated) {
         invalidation_serial.fetch_add(1, std::memory_order_release);
-        // Every MacroReadWriterSet proof made before this may name a program that changed.
         Tegra::Nx2BumpCodeEpoch();
     }
 }
@@ -566,8 +544,6 @@ std::shared_ptr<const ShaderInfo> ShaderCache::MakeShaderInfo(GenericEnvironment
         info->unique_hash = *cached_hash;
         info->size_bytes = env.CachedSizeBytes();
     } else {
-        // Slow path, not really hit on commercial games
-        // Build a control flow graph to get the real shader size
         Shader::ObjectPool<Shader::Maxwell::Flow::Block> flow_block;
         Shader::Maxwell::Flow::CFG cfg{env, flow_block, env.StartAddress()};
         info->unique_hash = env.CalculateHash();
@@ -581,4 +557,4 @@ std::shared_ptr<const ShaderInfo> ShaderCache::MakeShaderInfo(GenericEnvironment
     return info;
 }
 
-} // namespace VideoCommon
+}

@@ -17,15 +17,12 @@ enum class DisplayResolution : u32 {
     UndockedHeight = 720,
 };
 
-/// Permission level for a particular VI service instance
 enum class Permission {
     User,
     System,
     Manager,
 };
 
-/// A policy type that may be requested via GetDisplayService and
-/// GetDisplayServiceWithProxyNameExchange
 enum class Policy : u32 {
     User,
     Compositor,
@@ -50,21 +47,15 @@ enum class NintendoScaleMode : u32 {
 using DisplayName = std::array<char, 0x40>;
 
 struct DisplayInfo {
-    /// The name of this particular display.
     DisplayName display_name{"Default"};
 
-    /// Whether or not the display has a limited number of layers.
     u8 has_limited_layers{1};
     INSERT_PADDING_BYTES(7);
 
-    /// Indicates the total amount of layers supported by the display.
-    /// @note This is only valid if has_limited_layers is set.
     u64 max_layers{1};
 
-    /// Maximum width in pixels.
     u64 width{1920};
 
-    /// Maximum height in pixels.
     u64 height{1080};
 };
 static_assert(sizeof(DisplayInfo) == 0x60, "DisplayInfo has wrong size");
@@ -92,4 +83,4 @@ private:
 };
 static_assert(sizeof(NativeWindow) == 0x28, "NativeWindow has wrong size");
 
-} // namespace Service::VI
+}

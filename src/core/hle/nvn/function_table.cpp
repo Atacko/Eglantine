@@ -16,10 +16,10 @@ constexpr std::array function_names{
     std::string_view{"nvnTextureGetNvRmSurfaceNVX"},
 };
 
-} // namespace
+}
 
 std::span<const std::string_view> FunctionNames() {
     return function_names;
 }
 
-} // namespace Core::NvnHle
+}

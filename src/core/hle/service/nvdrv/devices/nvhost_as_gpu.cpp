@@ -39,8 +39,6 @@ nvhost_as_gpu::nvhost_as_gpu(Core::System& system_, Module& module_, NvCore::Con
 
 nvhost_as_gpu::~nvhost_as_gpu() {
     Nx2GpuMemoryRegistry::Get().RemoveListener(this);
-    // Leave shared ranges to the process's other address spaces; like this address space's own
-    // ranges, one nobody else maps stays allocated.
     for (const auto& [key, range] : nx2_device_ranges) {
         if (range.shared) {
             Nx2GpuMemoryRegistry::Get().ReleaseDeviceRange(range.asid, key.first, key.second);
@@ -143,8 +141,6 @@ void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
                   gpu_address, size);
         return;
     }
-    // The same CPU range is often mapped twice (at its own address and in a sparse region), so
-    // reuse its SMMU mapping.
     Nx2DeviceRange range{};
     if (const auto it = nx2_device_ranges.find({cpu_address, size}); it != nx2_device_ranges.end()) {
         range = it->second;
@@ -159,7 +155,6 @@ void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
             }
             return address;
         };
-        // EDEN_NX2_PRIVATE_DEVICE_RANGES=1 (A/B aid): a range per address space.
         static const bool private_ranges = std::getenv("EDEN_NX2_PRIVATE_DEVICE_RANGES") != nullptr;
         if (private_ranges) {
             range = {allocate(), false};
@@ -177,8 +172,6 @@ void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
     const DAddr device_address = range.address;
     nx2_device_ranges[{cpu_address, size}] = range;
     Nx2GpuMemoryRegistry::Get().RecordDeviceRange(cpu_address, size, device_address);
-    // On the GPU thread, like unmaps: a GMMU map takes the texture cache lock, and the callers hold
-    // nx2:gpu locks that the GPU thread takes under that lock (sparse blocks backed on write).
     system.GPU().MapInOrder(
         gpu_address, size, [gmmu = gmmu, gpu_address, device_address, size] {
             gmmu->Map(gpu_address, device_address, size, Tegra::PTEKind::PITCH, false);
@@ -192,7 +185,6 @@ void nvhost_as_gpu::Nx2Unmap(u64 gpu_address, u64 size) {
     if (!gmmu) {
         return;
     }
-    // The GPU thread may still be running command lists that use the range.
     system.GPU().RunInOrder([gmmu = gmmu, gpu_address, size] { gmmu->Unmap(gpu_address, size); });
     LOG_DEBUG(Service_NVDRV, "Switch 2 GPU unmapping {:#x}+{:#x}", gpu_address, size);
 }
@@ -207,12 +199,11 @@ void nvhost_as_gpu::Nx2Release(u64 cpu_address, u64 size) {
     nx2_device_ranges.erase(it);
     if (range.shared &&
         !Nx2GpuMemoryRegistry::Get().ReleaseDeviceRange(range.asid, cpu_address, size)) {
-        return; // another address space of the process still maps it
+        return;
     }
     auto* session = container.GetSession(nx2_session);
     auto* const mapper = range.heap && session != nullptr ? session->mapper.get() : nullptr;
     auto& smmu = system.Host1x().MemoryManager();
-    // Queued after the GPU unmaps of the range, so the GPU thread is done with it.
     system.GPU().RunInOrder([&smmu, mapper, range, cpu_address, size] {
         if (range.heap) {
             if (mapper != nullptr) {
@@ -240,7 +231,6 @@ void nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
         }
         const DAddr device_address = it->second.second;
         nx2_sparse_ranges.erase(it);
-        // After the command lists that may still use it.
         system.GPU().RunInOrder([gmmu = gmmu, &smmu, gpu_address, size, device_address,
                                  device_size] {
             gmmu->Unmap(gpu_address, size);
@@ -256,7 +246,6 @@ void nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
         return;
     }
     nx2_sparse_ranges[gpu_address] = {size, device_address};
-    // On the GPU thread, as in Nx2Map.
     system.GPU().MapInOrder(
         gpu_address, size, [gmmu = gmmu, gpu_address, device_address, size] {
             gmmu->Map(gpu_address, device_address, size, Tegra::PTEKind::PITCH, false);
@@ -295,8 +284,6 @@ void nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
     if (size > region_size || gpu_address - start > region_size - size) {
         return;
     }
-    // In GPU-thread order: command lists submitted before the request still see the old tile.
-    // Publish cached writes before changing either translation or its device backing.
     const DAddr device = device_address + (gpu_address - start);
     const auto canonical = cpu_address != 0
                                ? Nx2GpuMemoryRegistry::Get().DeviceAddressOf(cpu_address, size)
@@ -321,10 +308,6 @@ void nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
 
 void nvhost_as_gpu::OnClose(DeviceFD fd) {}
 
-// NVGPU_AS_IOCTL_GET_SYNC_RO_MAP: Switch 2 NvRm (with characteristics flag 26) asks for the
-// read-only syncpoint shim, a GPU page whose u32 at id * sync_size reads as that syncpoint's
-// value; NVN waits on syncpoints through it and asserts without one. Same scheme as
-// changes.patch, placed on the last page of the VA range.
 NvResult nvhost_as_gpu::GetSyncRoMap(IoctlGetSyncRoMap& params) {
     std::scoped_lock lock(mutex);
     if (!vm.initialised || !gmmu) {
@@ -370,15 +353,11 @@ NvResult nvhost_as_gpu::AllocAsEx(IoctlAllocAsEx& params) {
         vm.va_range_start = params.big_page_size << VM::VA_START_SHIFT;
     }
 
-    // If this is unspecified then default values should be used
     if (params.va_range_start) {
         vm.va_range_start = params.va_range_start;
         vm.va_range_split = params.va_range_split;
         vm.va_range_end = params.va_range_end;
         if (vm.va_range_split == 0) {
-            // Switch 2 NvRm (flags 5, no big page size) asks for small pages over the whole range
-            // and then reserves 4 KiB VA up to 512 GiB. Keep a small big-page region past the end
-            // so both allocators stay valid.
             vm.va_range_split = vm.va_range_end;
             vm.va_range_end += 4ULL << 30;
             vm.absolute_big_page_limit = true;
@@ -393,8 +372,6 @@ NvResult nvhost_as_gpu::AllocAsEx(IoctlAllocAsEx& params) {
     vm.small_page_allocator.emplace(start_pages, end_pages);
 
     const auto start_big_pages{static_cast<u32>(vm.va_range_split >> vm.big_page_size_bits)};
-    // The Switch 1 layout passes the big-page region length as the limit (so the limit stays above
-    // the start there); a split past the region length needs the absolute end instead.
     const auto end_big_pages{static_cast<u32>(
         (vm.absolute_big_page_limit ? vm.va_range_end : vm.va_range_end - vm.va_range_split) >>
         vm.big_page_size_bits)};
@@ -472,8 +449,6 @@ bool nvhost_as_gpu::FreeMappingLocked(u64 offset) noexcept {
             allocator.Free(u32(mapping.offset >> page_size_bits), u32(aligned_size >> page_size_bits));
         }
         nvmap.UnpinHandle(mapping.handle);
-        // Sparse mappings shouldn't be fully unmapped, just returned to their sparse state
-        // Only FreeSpace can unmap them fully
         if (mapping.sparse_alloc) {
             gmmu->MapSparse(offset, mapping.size, mapping.big_page);
         } else {
@@ -500,7 +475,6 @@ NvResult nvhost_as_gpu::FreeSpace(IoctlFreeSpace& params) {
             if (!FreeMappingLocked(mapping_offset))
                 return NvResult::BadValue;
 
-        // Unset sparse flag if required
         if (allocation.sparse)
             gmmu->Unmap(params.offset, allocation.size);
 
@@ -573,7 +547,6 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
         return NvResult::BadValue;
     }
 
-    // Remaps a subregion of an existing mapping to a different PA
     if ((params.flags & MappingFlags::Remap) != MappingFlags::None) {
         if (auto const it = mapping_map.find(params.offset); it != mapping_map.end()) {
             auto const mapping = it->second;
@@ -659,8 +632,6 @@ NvResult nvhost_as_gpu::UnmapBuffer(IoctlUnmapBuffer& params) {
             allocator.Free(u32(mapping.offset >> page_size_bits), u32(mapping.size >> page_size_bits));
         }
 
-        // Sparse mappings shouldn't be fully unmapped, just returned to their sparse state
-        // Only FreeSpace can unmap them fully
         if (mapping.sparse_alloc) {
             gmmu->MapSparse(params.offset, mapping.size, mapping.big_page);
         } else {
@@ -740,4 +711,4 @@ Kernel::KEvent* nvhost_as_gpu::QueryEvent(u32 event_id) {
     return nullptr;
 }
 
-} // namespace Service::Nvidia::Devices
+}

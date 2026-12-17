@@ -38,7 +38,6 @@ void ParseCache(std::string_view data, CacheMap& timestamps, CountMap& counts) {
                     counts[key] = value["launch_count"].get<u64>();
                 }
             } else if (value.is_number_integer()) {
-                // Legacy format: raw timestamp only
                 timestamps[key] = value.get<s64>();
             }
         }
@@ -63,4 +62,4 @@ std::optional<std::string> SerializeCache(const CacheMap& timestamps, const Coun
     return std::nullopt;
 }
 
-} // namespace Core::LaunchTimestampCache
+}

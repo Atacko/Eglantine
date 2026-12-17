@@ -150,4 +150,4 @@ struct StoreDataElement {
 };
 static_assert(sizeof(StoreDataElement) == 0x48, "StoreDataElement has incorrect size.");
 
-}; // namespace Service::Mii
+};

@@ -18,7 +18,6 @@ static std::pair<u32, u32> ClipToScreen(u32 x, u32 y, const Common::Rectangle<u3
 }
 
 EmuWindow::EmuWindow() {
-    // TODO: Find a better place to set this.
     config.min_client_area_size =
         std::make_pair(Layout::MinimumSize::Width, Layout::MinimumSize::Height);
     active_config = config;
@@ -70,4 +69,4 @@ void EmuWindow::UpdateFramebufferLayoutLocked(u32 width, u32 height) {
                          : Layout::DefaultFrameLayout(width, height);
 }
 
-} // namespace Core::Frontend
+}

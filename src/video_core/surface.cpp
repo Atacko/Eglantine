@@ -207,8 +207,6 @@ std::optional<PixelFormat> TryPixelFormatFromRenderTargetFormat(Tegra::RenderTar
     case Tegra::RenderTargetFormat::R8_UINT:
         return PixelFormat::R8_UINT;
     default:
-        // The caller decides what to do with a format we cannot decode. Fermi2D has to skip
-        // the copy, see SurfaceFormatIsDecodable users.
         return std::nullopt;
     }
 }
@@ -217,9 +215,6 @@ PixelFormat PixelFormatFromRenderTargetFormat(Tegra::RenderTargetFormat format) 
     if (const auto decoded = TryPixelFormatFromRenderTargetFormat(format)) {
         return *decoded;
     }
-    // An unrecognised format here usually means a caller passed a surface descriptor whose
-    // format field was not decoded, not that the format itself is impossible. Log a bounded
-    // number of distinct values and fall back, exactly as the decoded cases do.
     static std::mutex mutex;
     static std::set<u32> logged;
     {
@@ -263,7 +258,6 @@ SurfaceType GetFormatType(PixelFormat pixel_format) {
         return SurfaceType::DepthStencil;
     }
 
-    // TODO(Subv): Implement the other formats
     ASSERT(false);
 
     return SurfaceType::Invalid;
@@ -508,4 +502,4 @@ u64 TranscodedAstcSize(u64 base_size, PixelFormat format) {
     }
 }
 
-} // namespace VideoCore::Surface
+}

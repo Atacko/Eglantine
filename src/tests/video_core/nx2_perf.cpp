@@ -17,7 +17,7 @@ constexpr size_t Index(Opt opt) {
     return static_cast<size_t>(opt);
 }
 
-} // namespace
+}
 
 TEST_CASE("Nx2Perf default mask keeps every switch on", "[nx2_perf]") {
     REQUIRE(ParseOffMask(false, "", "") == u64{0});

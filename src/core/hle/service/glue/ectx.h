@@ -35,4 +35,4 @@ private:
     void CreateContextRegistrar(HLERequestContext& ctx);
 };
 
-} // namespace Service::Glue
+}

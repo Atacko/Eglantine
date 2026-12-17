@@ -243,7 +243,7 @@ struct BcEncoderPushConstants {
     u32 width;
     u32 height;
     u32 bc3;
-    u32 out_offset; // in 8-byte units
+    u32 out_offset;
 };
 
 struct QueriesPrefixScanPushConstants {
@@ -256,7 +256,7 @@ struct QueriesPrefixScanPushConstants {
 struct ConditionalRenderingResolvePushConstants {
     u32 compare_to_zero;
 };
-} // Anonymous namespace
+}
 
 ComputePass::ComputePass(const Device& device_, Scheduler& scheduler, DescriptorPool& descriptor_pool,
                          vk::Span<VkDescriptorSetLayoutBinding> bindings,
@@ -462,7 +462,6 @@ void PlainUnswizzlePass::Dispatch(VkBuffer source, VkDeviceSize offset, VkBuffer
     const void* data = descriptor_queue.UpdateData();
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([this, data, parameters](vk::CommandBuffer cmdbuf) {
-        // The shared output may still be read by an earlier buffer-to-image copy.
         const VkMemoryBarrier before{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
@@ -814,15 +813,12 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
         cmdbuf.PipelineBarrier(src_stage, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, image_barrier);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, vk_pipeline);
     });
-    // With trimmed host levels the input holds each layer's mip chain from host_level_offset on
-    // (see TextureCache::UploadImageContents), so its layer stride is that tail's size.
     const u32 input_layer_stride =
         skip != 0 ? info.layer_stride -
                         static_cast<u32>(VideoCommon::FullUploadSwizzles(info)[skip].buffer_offset)
                   : info.layer_stride;
     const size_t input_size = skip != 0 ? size_t{input_layer_stride} * info.resources.layers
                                         : guest_size_bytes;
-    // Only some layers: one dispatch per layer and level, into that layer's own view.
     for (size_t i = 0; i < target.layers.size(); ++i) {
         for (const VideoCommon::SwizzleParameters& swizzle : swizzles) {
             const size_t layer_offset = i * input_layer_stride;
@@ -872,7 +868,6 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
             target.level_view(swizzle.level - static_cast<s32>(skip)));
         const void* const descriptor_data{compute_pass_descriptor_queue.UpdateData()};
 
-        // To unswizzle the ASTC data
         auto params = MakeBlockLinearSwizzle2DParams(swizzle, info);
         params.layer_stride = input_layer_stride;
         ASSERT(params.origin == (std::array<u32, 3>{0, 0, 0}));
@@ -925,8 +920,6 @@ void ASTCDecoderPass::AssembleInto(const VideoCommon::ImageInfo& info, u32 skip,
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, dst_stage, 0, image_barrier);
     });
     scheduler.InvalidateDescriptorBuffer();
-    // Each decode ends with a submit to the host GPU. Measured here
-    // (count and time per 5 s); EDEN_NX2_ASTC_FLUSH=0 waits for the host GPU to go idle instead.
     static const bool flush_only = [] {
         const char* value = std::getenv("EDEN_NX2_ASTC_FLUSH");
         return value == nullptr || value[0] != '0';
@@ -1057,10 +1050,6 @@ VkPipeline AstcBcPass::PipelineFor(u32 kind, bool refine) {
     if (pipelines[slot]) {
         return **pipelines[slot];
     }
-    // The kind and the refined fit are the module's specialisation constants (astc_bc.glsl's
-    // ASTC_BC_KIND and ASTC_BC_REFINE), so the driver drops every other kind and the refined path
-    // from this pipeline: the shader a level runs is a fifth of the size of one that carried all
-    // of them, and fits in more waves per SIMD for it.
     const std::array<u32, 2> values{kind & 0xFU, refine ? 1U : 0U};
     const std::array<VkSpecializationMapEntry, 2> entries{{
         {0U, 0U, sizeof(u32)},
@@ -1085,9 +1074,6 @@ void AstcBcPass::Run(const AstcBcPushConstants& params, u32 kind, bool refine, u
     compute_pass_descriptor_queue.AddBuffer(output, output_offset, output_size);
     const void* const descriptor_data{compute_pass_descriptor_queue.UpdateData()};
     const VkPipeline vk_pipeline = PipelineFor(kind, refine);
-    // A footprint of whole 4x4 blocks makes an invocation an ASTC block, which walks the blocks
-    // inside it (astc_bc.glsl's PerAstcBlock); anything else makes an invocation one 4x4 block.
-    // 64 invocations to a workgroup row, a workgroup row a 256-texel row, z the layer.
     const bool aligned = ((params.block_w | params.block_h) & 3U) == 0U;
     const u32 invocation_columns = aligned ? params.blocks_x : Common::DivCeil(params.width, 4U);
     const u32 invocation_rows = aligned ? params.blocks_y : Common::DivCeil(params.height, 4U);
@@ -1107,23 +1093,23 @@ constexpr u32 BL3D_BINDING_INPUT_BUFFER  = 0;
 constexpr u32 BL3D_BINDING_OUTPUT_BUFFER = 1;
 
 struct alignas(16) BlockLinearUnswizzle3DPushConstants {
-    u32 blocks_dim[3];           // Offset 0
-    u32 bytes_per_block_log2;    // Offset 12
+    u32 blocks_dim[3];
+    u32 bytes_per_block_log2;
 
-    u32 origin[3];               // Offset 16
-    u32 slice_size;              // Offset 28
+    u32 origin[3];
+    u32 slice_size;
 
-    u32 block_size;              // Offset 32
-    u32 x_shift;                 // Offset 36
-    u32 block_height;            // Offset 40
-    u32 block_height_mask;       // Offset 44
+    u32 block_size;
+    u32 x_shift;
+    u32 block_height;
+    u32 block_height_mask;
 
-    u32 block_depth;             // Offset 48
-    u32 block_depth_mask;        // Offset 52
-    s32 _pad;                    // Offset 56
+    u32 block_depth;
+    u32 block_depth_mask;
+    s32 _pad;
 
-    s32 destination[3];          // Offset 60
-    s32 _pad_end;                // Offset 72
+    s32 destination[3];
+    s32 _pad_end;
 };
 static_assert(sizeof(BlockLinearUnswizzle3DPushConstants) <= 128);
 
@@ -1136,7 +1122,7 @@ BlockLinearUnswizzle3DPass::BlockLinearUnswizzle3DPass(
         std::array<VkDescriptorSetLayoutBinding, 2>{{
     {
         .binding = BL3D_BINDING_INPUT_BUFFER,
-        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, // block-linear input
+        .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         .descriptorCount = 1,
         .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT,
         .pImmutableSamplers = nullptr,
@@ -1184,7 +1170,6 @@ BlockLinearUnswizzle3DPass::BlockLinearUnswizzle3DPass(
 
 BlockLinearUnswizzle3DPass::~BlockLinearUnswizzle3DPass() = default;
 
-// God have mercy on my soul
 void BlockLinearUnswizzle3DPass::Unswizzle(
     Image& image,
     const StagingBufferRef& swizzled,
@@ -1195,7 +1180,6 @@ void BlockLinearUnswizzle3DPass::Unswizzle(
 
     const u32 MAX_BATCH_SLICES = (std::min)(z_count, image.info.size.depth);
 
-    // Allocate or grow to cover this batch's slice count
     image.AllocateComputeUnswizzleBuffer(MAX_BATCH_SLICES);
 
     ASSERT(swizzles.size() == 1);
@@ -1226,11 +1210,11 @@ void BlockLinearUnswizzle3DPass::UnswizzleChunk(
     BlockLinearUnswizzle3DPushConstants pc{};
     pc.origin[0] = params.origin[0];
     pc.origin[1] = params.origin[1];
-    pc.origin[2] = z_start; // Current chunk's Z start
+    pc.origin[2] = z_start;
 
     pc.destination[0] = params.destination[0];
     pc.destination[1] = params.destination[1];
-    pc.destination[2] = 0; // Shader writes to start of output buffer
+    pc.destination[2] = 0;
 
     pc.bytes_per_block_log2 = params.bytes_per_block_log2;
     pc.slice_size           = params.slice_size;
@@ -1243,7 +1227,7 @@ void BlockLinearUnswizzle3DPass::UnswizzleChunk(
 
     pc.blocks_dim[0] = blocks_x;
     pc.blocks_dim[1] = blocks_y;
-    pc.blocks_dim[2] = z_count; // Only process the count
+    pc.blocks_dim[2] = z_count;
 
     compute_pass_descriptor_queue.Acquire(scheduler, 3);
     compute_pass_descriptor_queue.AddBuffer(swizzled.buffer,
@@ -1287,7 +1271,6 @@ void BlockLinearUnswizzle3DPass::UnswizzleChunk(
         cmdbuf.PushConstants(*layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
         cmdbuf.Dispatch(gx, gy, gz);
 
-        // Single barrier for compute -> transfer (buffer ready, image transition)
         const VkBufferMemoryBarrier buffer_barrier{
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -1300,7 +1283,6 @@ void BlockLinearUnswizzle3DPass::UnswizzleChunk(
             .size = barrier_size,
         };
 
-        // Image layout transition
         const VkImageMemoryBarrier pre_barrier{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -1316,7 +1298,6 @@ void BlockLinearUnswizzle3DPass::UnswizzleChunk(
             .subresourceRange = {aspect, 0, 1, 0, 1},
         };
 
-        // Single barrier handles both buffer and image
         cmdbuf.PipelineBarrier(
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -1324,19 +1305,17 @@ void BlockLinearUnswizzle3DPass::UnswizzleChunk(
             nullptr, buffer_barrier, pre_barrier
         );
 
-        // Copy chunk to correct Z position in image
         const VkBufferImageCopy copy{
-            .bufferOffset = 0, // Read from start of staging buffer
+            .bufferOffset = 0,
             .bufferRowLength = 0,
             .bufferImageHeight = 0,
             .imageSubresource = {aspect, 0, 0, 1},
-            .imageOffset = {0, 0, static_cast<s32>(z_start)}, // Write to correct Z
+            .imageOffset = {0, 0, static_cast<s32>(z_start)},
             .imageExtent = {image_width, image_height, z_count},
         };
         cmdbuf.CopyBufferToImage(out_buffer, dst_image,
                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
 
-        // Post-copy transition
         const VkImageMemoryBarrier post_barrier{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -1360,4 +1339,4 @@ void BlockLinearUnswizzle3DPass::UnswizzleChunk(
     scheduler.InvalidateDescriptorBuffer();
 }
 
-} // namespace Vulkan
+}

@@ -12,4 +12,4 @@ namespace Service::NFP {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::NFP
+}

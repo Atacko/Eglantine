@@ -42,14 +42,11 @@ bool IsProtected(const fs::path& relative) {
     });
 }
 
-// Eglantine only ships plain ASCII names, and only those convert to a narrow string on every
-// Windows code page without throwing.
 bool IsAscii(const fs::path& path) {
     return std::ranges::all_of(path.native(),
                                [](auto ch) { return static_cast<unsigned>(ch) < 0x80u; });
 }
 
-// A rename can fail for a moment on Windows while a virus scanner holds the file.
 void Move(const fs::path& from, const fs::path& to, std::error_code& ec) {
     fs::create_directories(to.parent_path(), ec);
     if (ec) {
@@ -79,7 +76,6 @@ std::set<fs::path> ReadManifest(const fs::path& install_dir) {
             line.pop_back();
         }
         const fs::path relative{line};
-        // has_root_path, not is_relative: on Windows "/x" and "\x" are relative to the drive.
         if (!line.empty() && !relative.has_root_path() &&
             std::ranges::none_of(relative, [](const fs::path& part) {
                 return part == ".." || part == ".";
@@ -96,7 +92,7 @@ struct Step {
     bool placed_new;
 };
 
-} // namespace
+}
 
 #ifdef _WIN32
 Lock::Lock(const fs::path& path)
@@ -115,8 +111,6 @@ bool Lock::Held() const {
 }
 #else
 Lock::Lock(const fs::path& path) : handle(open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666)) {
-    // Another user of a shared folder created it, so this one may only read it. flock takes an
-    // exclusive lock through a read-only descriptor on local filesystems.
     if (handle < 0 && errno == EACCES) {
         handle = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     }
@@ -138,7 +132,6 @@ bool Lock::Held() const {
 #endif
 
 fs::path LockPath(const fs::path& target) {
-    // Hidden, so Install never takes it for a file of the version while the helper holds it open.
     return target.parent_path() / fs::path{"."}.concat(target.filename().native()).concat(".lock");
 }
 
@@ -235,7 +228,6 @@ bool HasPendingBackup(const fs::path& install_dir) {
     if (!fs::exists(pending_backup, ec)) {
         return static_cast<bool>(ec);
     }
-    // Anything that cannot be listed counts as holding files, so it is never removed unseen.
     const fs::directory_iterator it{pending_backup, ec};
     return ec || it != fs::directory_iterator{};
 }
@@ -260,14 +252,11 @@ bool Install(const fs::path& staging, const fs::path& install_dir, std::error_co
     if (ec) {
         return false;
     }
-    // An empty staging folder would otherwise read as a version with no files.
     if (new_files.empty()) {
         ec = std::make_error_code(std::errc::invalid_argument);
         return false;
     }
 
-    // A fresh update is the whole new version. A backup brings its own manifest, which lists the
-    // whole version it holds, while its files are only the ones that changed.
     const fs::path manifest_name{ManifestName};
     auto target_manifest = ReadManifest(staging);
     if (target_manifest.empty()) {
@@ -293,7 +282,6 @@ bool Install(const fs::path& staging, const fs::path& install_dir, std::error_co
 
     const auto backup = install_dir / BackupName;
     const auto pending_backup = install_dir / PendingBackupName;
-    // Empty, as HasPendingBackup said, or not there at all.
     fs::remove(pending_backup, ec);
     if (ec) {
         return false;
@@ -303,10 +291,6 @@ bool Install(const fs::path& staging, const fs::path& install_dir, std::error_co
         return false;
     }
 
-    // Without a manifest from an earlier update, record the files that are there now, so that
-    // restoring this backup knows the whole version it brings back. Only folders the new version
-    // also ships are read: a restore makes this list the installed manifest, and the next update
-    // removes what it lists, so a folder of the user's own must never end up in it.
     if (installed_manifest.empty()) {
         std::set<fs::path> shipped_folders;
         for (const auto& relative : new_files) {
@@ -358,7 +342,6 @@ bool Install(const fs::path& staging, const fs::path& install_dir, std::error_co
                 restored = restored && !undo_ec;
             }
         }
-        // A file that could not be put back has its only copy in the pending backup.
         if (restored) {
             fs::remove_all(pending_backup, ignored);
         }
@@ -395,7 +378,6 @@ bool Install(const fs::path& staging, const fs::path& install_dir, std::error_co
         steps.back().placed_new = true;
     }
 
-    // The new version is in place, so a backup that cannot be swapped no longer fails the install.
     std::error_code cleanup_ec;
     fs::remove_all(backup, cleanup_ec);
     fs::rename(pending_backup, backup, cleanup_ec);
@@ -427,4 +409,4 @@ std::string StripPathListEntries(std::string_view list, std::string_view dir) {
     return result;
 }
 
-} // namespace UpdateInstaller
+}

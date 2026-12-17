@@ -18,17 +18,14 @@ bool TranslatorVisitor::EmitVfpVectorOperation(bool sz, ExtReg d, ExtReg n, ExtR
         return UnpredictableInstruction();
     }
 
-    // VFP register banks are 8 single-precision registers in size.
     const size_t register_bank_size = sz ? 4 : 8;
     size_t vector_length = ir.current_location.FPSCR().Len();
     const size_t vector_stride = *ir.current_location.FPSCR().Stride();
 
-    // Unpredictable case
     if (vector_stride * vector_length > register_bank_size) {
         return UnpredictableInstruction();
     }
 
-    // Scalar case
     if (vector_length == 1) {
         if (vector_stride != 1) {
             return UnpredictableInstruction();
@@ -38,10 +35,6 @@ bool TranslatorVisitor::EmitVfpVectorOperation(bool sz, ExtReg d, ExtReg n, ExtR
         return true;
     }
 
-    // The VFP register file is divided into banks each containing:
-    // * eight single-precision registers, or
-    // * four double-precision registers.
-    // VFP vector instructions access these registers in a circular manner.
     const auto bank_increment = [register_bank_size](ExtReg reg, size_t stride) -> ExtReg {
         const auto reg_number = static_cast<size_t>(reg);
         const auto bank_index = reg_number % register_bank_size;
@@ -50,8 +43,6 @@ bool TranslatorVisitor::EmitVfpVectorOperation(bool sz, ExtReg d, ExtReg n, ExtR
         return static_cast<ExtReg>(next_reg_number);
     };
 
-    // The first and fifth banks in the register file are scalar banks.
-    // All the other banks are vector banks.
     const auto belongs_to_scalar_bank = [](ExtReg reg) -> bool {
         return (reg >= ExtReg::D0 && reg <= ExtReg::D3)
             || (reg >= ExtReg::D16 && reg <= ExtReg::D19)
@@ -62,7 +53,6 @@ bool TranslatorVisitor::EmitVfpVectorOperation(bool sz, ExtReg d, ExtReg n, ExtR
     const bool m_is_scalar = belongs_to_scalar_bank(m);
 
     if (d_is_scalar) {
-        // If destination register is in a scalar bank, the operands and results are all scalars.
         vector_length = 1;
     }
 
@@ -86,8 +76,6 @@ bool TranslatorVisitor::EmitVfpVectorOperation(bool sz, ExtReg d, ExtReg m, cons
     });
 }
 
-// VADD<c>.F64 <Dd>, <Dn>, <Dm>
-// VADD<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VADD(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -105,8 +93,6 @@ bool TranslatorVisitor::vfp_VADD(Cond cond, bool D, size_t Vn, size_t Vd, bool s
     });
 }
 
-// VSUB<c>.F64 <Dd>, <Dn>, <Dm>
-// VSUB<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VSUB(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -124,8 +110,6 @@ bool TranslatorVisitor::vfp_VSUB(Cond cond, bool D, size_t Vn, size_t Vd, bool s
     });
 }
 
-// VMUL<c>.F64 <Dd>, <Dn>, <Dm>
-// VMUL<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VMUL(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -143,8 +127,6 @@ bool TranslatorVisitor::vfp_VMUL(Cond cond, bool D, size_t Vn, size_t Vd, bool s
     });
 }
 
-// VMLA<c>.F64 <Dd>, <Dn>, <Dm>
-// VMLA<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VMLA(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -163,8 +145,6 @@ bool TranslatorVisitor::vfp_VMLA(Cond cond, bool D, size_t Vn, size_t Vd, bool s
     });
 }
 
-// VMLS<c>.F64 <Dd>, <Dn>, <Dm>
-// VMLS<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VMLS(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -183,8 +163,6 @@ bool TranslatorVisitor::vfp_VMLS(Cond cond, bool D, size_t Vn, size_t Vd, bool s
     });
 }
 
-// VNMUL<c>.F64 <Dd>, <Dn>, <Dm>
-// VNMUL<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VNMUL(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -202,8 +180,6 @@ bool TranslatorVisitor::vfp_VNMUL(Cond cond, bool D, size_t Vn, size_t Vd, bool 
     });
 }
 
-// VNMLA<c>.F64 <Dd>, <Dn>, <Dm>
-// VNMLA<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VNMLA(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -222,8 +198,6 @@ bool TranslatorVisitor::vfp_VNMLA(Cond cond, bool D, size_t Vn, size_t Vd, bool 
     });
 }
 
-// VNMLS<c>.F64 <Dd>, <Dn>, <Dm>
-// VNMLS<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VNMLS(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -242,8 +216,6 @@ bool TranslatorVisitor::vfp_VNMLS(Cond cond, bool D, size_t Vn, size_t Vd, bool 
     });
 }
 
-// VDIV<c>.F64 <Dd>, <Dn>, <Dm>
-// VDIV<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VDIV(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -261,8 +233,6 @@ bool TranslatorVisitor::vfp_VDIV(Cond cond, bool D, size_t Vn, size_t Vd, bool s
     });
 }
 
-// VFNMS<c>.F64 <Dd>, <Dn>, <Dm>
-// VFNMS<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VFNMS(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -281,8 +251,6 @@ bool TranslatorVisitor::vfp_VFNMS(Cond cond, bool D, size_t Vn, size_t Vd, bool 
     });
 }
 
-// VFNMA<c>.F64 <Dd>, <Dn>, <Dm>
-// VFNMA<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VFNMA(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -301,8 +269,6 @@ bool TranslatorVisitor::vfp_VFNMA(Cond cond, bool D, size_t Vn, size_t Vd, bool 
     });
 }
 
-// VFMA<c>.F64 <Dd>, <Dn>, <Dm>
-// VFMA<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VFMA(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -321,8 +287,6 @@ bool TranslatorVisitor::vfp_VFMA(Cond cond, bool D, size_t Vn, size_t Vd, bool s
     });
 }
 
-// VFMS<c>.F64 <Dd>, <Dn>, <Dm>
-// VFMS<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VFMS(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -341,8 +305,6 @@ bool TranslatorVisitor::vfp_VFMS(Cond cond, bool D, size_t Vn, size_t Vd, bool s
     });
 }
 
-// VSEL<c>.F64 <Dd>, <Dn>, <Dm>
-// VSEL<c>.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VSEL(bool D, Imm<2> cc, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     const Cond cond = concatenate(cc, Imm<1>{cc.Bit<0>() != cc.Bit<1>()}, Imm<1>{0}).ZeroExtend<Cond>();
 
@@ -358,8 +320,6 @@ bool TranslatorVisitor::vfp_VSEL(bool D, Imm<2> cc, size_t Vn, size_t Vd, bool s
     });
 }
 
-// VMAXNM.F64 <Dd>, <Dn>, <Dm>
-// VMAXNM.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VMAXNM(bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     const auto d = ToExtReg(sz, Vd, D);
     const auto n = ToExtReg(sz, Vn, N);
@@ -373,8 +333,6 @@ bool TranslatorVisitor::vfp_VMAXNM(bool D, size_t Vn, size_t Vd, bool sz, bool N
     });
 }
 
-// VMINNM.F64 <Dd>, <Dn>, <Dm>
-// VMINNM.F32 <Sd>, <Sn>, <Sm>
 bool TranslatorVisitor::vfp_VMINNM(bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm) {
     const auto d = ToExtReg(sz, Vd, D);
     const auto n = ToExtReg(sz, Vn, N);
@@ -388,7 +346,6 @@ bool TranslatorVisitor::vfp_VMINNM(bool D, size_t Vn, size_t Vd, bool sz, bool N
     });
 }
 
-// VMOV<c>.32 <Dd[0]>, <Rt>
 bool TranslatorVisitor::vfp_VMOV_u32_f64(Cond cond, size_t Vd, Reg t, bool D) {
     if (t == Reg::PC) {
         return UnpredictableInstruction();
@@ -407,7 +364,6 @@ bool TranslatorVisitor::vfp_VMOV_u32_f64(Cond cond, size_t Vd, Reg t, bool D) {
     return true;
 }
 
-// VMOV<c>.32 <Rt>, <Dn[0]>
 bool TranslatorVisitor::vfp_VMOV_f64_u32(Cond cond, size_t Vn, Reg t, bool N) {
     if (t == Reg::PC) {
         return UnpredictableInstruction();
@@ -423,7 +379,6 @@ bool TranslatorVisitor::vfp_VMOV_f64_u32(Cond cond, size_t Vn, Reg t, bool N) {
     return true;
 }
 
-// VMOV<c> <Sn>, <Rt>
 bool TranslatorVisitor::vfp_VMOV_u32_f32(Cond cond, size_t Vn, Reg t, bool N) {
     if (t == Reg::PC) {
         return UnpredictableInstruction();
@@ -438,7 +393,6 @@ bool TranslatorVisitor::vfp_VMOV_u32_f32(Cond cond, size_t Vn, Reg t, bool N) {
     return true;
 }
 
-// VMOV<c> <Rt>, <Sn>
 bool TranslatorVisitor::vfp_VMOV_f32_u32(Cond cond, size_t Vn, Reg t, bool N) {
     if (t == Reg::PC) {
         return UnpredictableInstruction();
@@ -453,7 +407,6 @@ bool TranslatorVisitor::vfp_VMOV_f32_u32(Cond cond, size_t Vn, Reg t, bool N) {
     return true;
 }
 
-// VMOV<c> <Sm>, <Sm1>, <Rt>, <Rt2>
 bool TranslatorVisitor::vfp_VMOV_2u32_2f32(Cond cond, Reg t2, Reg t, bool M, size_t Vm) {
     const auto m = ToExtReg(false, Vm, M);
     if (t == Reg::PC || t2 == Reg::PC || m == ExtReg::S31) {
@@ -469,7 +422,6 @@ bool TranslatorVisitor::vfp_VMOV_2u32_2f32(Cond cond, Reg t2, Reg t, bool M, siz
     return true;
 }
 
-// VMOV<c> <Rt>, <Rt2>, <Sm>, <Sm1>
 bool TranslatorVisitor::vfp_VMOV_2f32_2u32(Cond cond, Reg t2, Reg t, bool M, size_t Vm) {
     const auto m = ToExtReg(false, Vm, M);
     if (t == Reg::PC || t2 == Reg::PC || m == ExtReg::S31) {
@@ -489,7 +441,6 @@ bool TranslatorVisitor::vfp_VMOV_2f32_2u32(Cond cond, Reg t2, Reg t, bool M, siz
     return true;
 }
 
-// VMOV<c> <Dm>, <Rt>, <Rt2>
 bool TranslatorVisitor::vfp_VMOV_2u32_f64(Cond cond, Reg t2, Reg t, bool M, size_t Vm) {
     const auto m = ToExtReg(true, Vm, M);
     if (t == Reg::PC || t2 == Reg::PC || m == ExtReg::S31) {
@@ -505,7 +456,6 @@ bool TranslatorVisitor::vfp_VMOV_2u32_f64(Cond cond, Reg t2, Reg t, bool M, size
     return true;
 }
 
-// VMOV<c> <Rt>, <Rt2>, <Dm>
 bool TranslatorVisitor::vfp_VMOV_f64_2u32(Cond cond, Reg t2, Reg t, bool M, size_t Vm) {
     const auto m = ToExtReg(true, Vm, M);
     if (t == Reg::PC || t2 == Reg::PC || m == ExtReg::S31) {
@@ -526,14 +476,12 @@ bool TranslatorVisitor::vfp_VMOV_f64_2u32(Cond cond, Reg t2, Reg t, bool M, size
     return true;
 }
 
-// VMOV<c>.32 <Dn[x]>, <Rt>
 bool TranslatorVisitor::vfp_VMOV_from_i32(Cond cond, Imm<1> i, size_t Vd, Reg t, bool D) {
     if (!VFPConditionPassed(cond)) {
         return true;
     }
 
     if (t == Reg::R15) {
-        // TODO: v8 removes UPREDICTABLE for R13
         return UnpredictableInstruction();
     }
 
@@ -548,14 +496,12 @@ bool TranslatorVisitor::vfp_VMOV_from_i32(Cond cond, Imm<1> i, size_t Vd, Reg t,
     return true;
 }
 
-// VMOV<c>.16 <Dn[x]>, <Rt>
 bool TranslatorVisitor::vfp_VMOV_from_i16(Cond cond, Imm<1> i1, size_t Vd, Reg t, bool D, Imm<1> i2) {
     if (!VFPConditionPassed(cond)) {
         return true;
     }
 
     if (t == Reg::R15) {
-        // TODO: v8 removes UPREDICTABLE for R13
         return UnpredictableInstruction();
     }
 
@@ -570,14 +516,12 @@ bool TranslatorVisitor::vfp_VMOV_from_i16(Cond cond, Imm<1> i1, size_t Vd, Reg t
     return true;
 }
 
-// VMOV<c>.8 <Dn[x]>, <Rt>
 bool TranslatorVisitor::vfp_VMOV_from_i8(Cond cond, Imm<1> i1, size_t Vd, Reg t, bool D, Imm<2> i2) {
     if (!VFPConditionPassed(cond)) {
         return true;
     }
 
     if (t == Reg::R15) {
-        // TODO: v8 removes UPREDICTABLE for R13
         return UnpredictableInstruction();
     }
 
@@ -592,14 +536,12 @@ bool TranslatorVisitor::vfp_VMOV_from_i8(Cond cond, Imm<1> i1, size_t Vd, Reg t,
     return true;
 }
 
-// VMOV<c>.32 <Rt>, <Dn[x]>
 bool TranslatorVisitor::vfp_VMOV_to_i32(Cond cond, Imm<1> i, size_t Vn, Reg t, bool N) {
     if (!VFPConditionPassed(cond)) {
         return true;
     }
 
     if (t == Reg::R15) {
-        // TODO: v8 removes UPREDICTABLE for R13
         return UnpredictableInstruction();
     }
 
@@ -613,14 +555,12 @@ bool TranslatorVisitor::vfp_VMOV_to_i32(Cond cond, Imm<1> i, size_t Vn, Reg t, b
     return true;
 }
 
-// VMOV<c>.{U16,S16} <Rt>, <Dn[x]>
 bool TranslatorVisitor::vfp_VMOV_to_i16(Cond cond, bool U, Imm<1> i1, size_t Vn, Reg t, bool N, Imm<1> i2) {
     if (!VFPConditionPassed(cond)) {
         return true;
     }
 
     if (t == Reg::R15) {
-        // TODO: v8 removes UPREDICTABLE for R13
         return UnpredictableInstruction();
     }
 
@@ -635,14 +575,12 @@ bool TranslatorVisitor::vfp_VMOV_to_i16(Cond cond, bool U, Imm<1> i1, size_t Vn,
     return true;
 }
 
-// VMOV<c>.{U8,S8} <Rt>, <Dn[x]>
 bool TranslatorVisitor::vfp_VMOV_to_i8(Cond cond, bool U, Imm<1> i1, size_t Vn, Reg t, bool N, Imm<2> i2) {
     if (!VFPConditionPassed(cond)) {
         return true;
     }
 
     if (t == Reg::R15) {
-        // TODO: v8 removes UPREDICTABLE for R13
         return UnpredictableInstruction();
     }
 
@@ -657,8 +595,6 @@ bool TranslatorVisitor::vfp_VMOV_to_i8(Cond cond, bool U, Imm<1> i1, size_t Vn, 
     return true;
 }
 
-// VDUP<c>.{8,16,32} <Qd>, <Rt>
-// VDUP<c>.{8,16,32} <Dd>, <Rt>
 bool TranslatorVisitor::vfp_VDUP(Cond cond, Imm<1> B, bool Q, size_t Vd, Reg t, bool D, Imm<1> E) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -685,8 +621,6 @@ bool TranslatorVisitor::vfp_VDUP(Cond cond, Imm<1> B, bool Q, size_t Vd, Reg t, 
     return true;
 }
 
-// VMOV<c>.F64 <Dd>, #<imm>
-// VMOV<c>.F32 <Sd>, #<imm>
 bool TranslatorVisitor::vfp_VMOV_imm(Cond cond, bool D, Imm<4> imm4H, size_t Vd, bool sz, Imm<4> imm4L) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -715,8 +649,6 @@ bool TranslatorVisitor::vfp_VMOV_imm(Cond cond, bool D, Imm<4> imm4H, size_t Vd,
     return true;
 }
 
-// VMOV<c>.F64 <Dd>, <Dm>
-// VMOV<c>.F32 <Sd>, <Sm>
 bool TranslatorVisitor::vfp_VMOV_reg(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -730,8 +662,6 @@ bool TranslatorVisitor::vfp_VMOV_reg(Cond cond, bool D, size_t Vd, bool sz, bool
     });
 }
 
-// VABS<c>.F64 <Dd>, <Dm>
-// VABS<c>.F32 <Sd>, <Sm>
 bool TranslatorVisitor::vfp_VABS(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -747,8 +677,6 @@ bool TranslatorVisitor::vfp_VABS(Cond cond, bool D, size_t Vd, bool sz, bool M, 
     });
 }
 
-// VNEG<c>.F64 <Dd>, <Dm>
-// VNEG<c>.F32 <Sd>, <Sm>
 bool TranslatorVisitor::vfp_VNEG(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -764,8 +692,6 @@ bool TranslatorVisitor::vfp_VNEG(Cond cond, bool D, size_t Vd, bool sz, bool M, 
     });
 }
 
-// VSQRT<c>.F64 <Dd>, <Dm>
-// VSQRT<c>.F32 <Sd>, <Sm>
 bool TranslatorVisitor::vfp_VSQRT(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -781,10 +707,6 @@ bool TranslatorVisitor::vfp_VSQRT(Cond cond, bool D, size_t Vd, bool sz, bool M,
     });
 }
 
-// VCVTB<c>.f32.f16 <Dd>, <Dm>
-// VCVTB<c>.f64.f16 <Dd>, <Dm>
-// VCVTB<c>.f16.f32 <Dd>, <Dm>
-// VCVTB<c>.f16.f64 <Dd>, <Dm>
 bool TranslatorVisitor::vfp_VCVTB(Cond cond, bool D, bool op, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -813,10 +735,6 @@ bool TranslatorVisitor::vfp_VCVTB(Cond cond, bool D, bool op, size_t Vd, bool sz
     }
 }
 
-// VCVTT<c>.f32.f16 <Dd>, <Dm>
-// VCVTT<c>.f64.f16 <Dd>, <Dm>
-// VCVTT<c>.f16.f32 <Dd>, <Dm>
-// VCVTT<c>.f16.f64 <Dd>, <Dm>
 bool TranslatorVisitor::vfp_VCVTT(Cond cond, bool D, bool op, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -845,8 +763,6 @@ bool TranslatorVisitor::vfp_VCVTT(Cond cond, bool D, bool op, size_t Vd, bool sz
     }
 }
 
-// VCMP{E}.F32 <Sd>, <Sm>
-// VCMP{E}.F64 <Dd>, <Dm>
 bool TranslatorVisitor::vfp_VCMP(Cond cond, bool D, size_t Vd, bool sz, bool E, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -863,8 +779,6 @@ bool TranslatorVisitor::vfp_VCMP(Cond cond, bool D, size_t Vd, bool sz, bool E, 
     return true;
 }
 
-// VCMP{E}.F32 <Sd>, #0.0
-// VCMP{E}.F64 <Dd>, #0.0
 bool TranslatorVisitor::vfp_VCMP_zero(Cond cond, bool D, size_t Vd, bool sz, bool E) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -885,8 +799,6 @@ bool TranslatorVisitor::vfp_VCMP_zero(Cond cond, bool D, size_t Vd, bool sz, boo
     return true;
 }
 
-// VRINTR.{F16,F32} <Sd>, <Sm>
-// VRINTR.F64 <Dd>, <Dm>
 bool TranslatorVisitor::vfp_VRINTR(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -902,8 +814,6 @@ bool TranslatorVisitor::vfp_VRINTR(Cond cond, bool D, size_t Vd, bool sz, bool M
     return true;
 }
 
-// VRINTZ.{F16,F32} <Sd>, <Sm>
-// VRINTZ.F64 <Dd>, <Dm>
 bool TranslatorVisitor::vfp_VRINTZ(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -919,8 +829,6 @@ bool TranslatorVisitor::vfp_VRINTZ(Cond cond, bool D, size_t Vd, bool sz, bool M
     return true;
 }
 
-// VRINTX.{F16,F32} <Sd>, <Sm>
-// VRINTX.F64 <Dd>, <Dm>
 bool TranslatorVisitor::vfp_VRINTX(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -936,14 +844,12 @@ bool TranslatorVisitor::vfp_VRINTX(Cond cond, bool D, size_t Vd, bool sz, bool M
     return true;
 }
 
-// VCVT<c>.F64.F32 <Dd>, <Sm>
-// VCVT<c>.F32.F64 <Sd>, <Dm>
 bool TranslatorVisitor::vfp_VCVT_f_to_f(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
     }
 
-    const auto d = ToExtReg(!sz, Vd, D);  // Destination is of opposite size to source
+    const auto d = ToExtReg(!sz, Vd, D);
     const auto m = ToExtReg(sz, Vm, M);
     const auto reg_m = ir.GetExtendedRegister(m);
     const auto rounding_mode = ir.current_location.FPSCR().RMode();
@@ -959,8 +865,6 @@ bool TranslatorVisitor::vfp_VCVT_f_to_f(Cond cond, bool D, size_t Vd, bool sz, b
     return true;
 }
 
-// VCVT.F32.{S32,U32} <Sd>, <Sm>
-// VCVT.F64.{S32,U32} <Sd>, <Dm>
 bool TranslatorVisitor::vfp_VCVT_from_int(Cond cond, bool D, size_t Vd, bool sz, bool is_signed, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -986,8 +890,6 @@ bool TranslatorVisitor::vfp_VCVT_from_int(Cond cond, bool D, size_t Vd, bool sz,
     return true;
 }
 
-// VCVT.F32.{S16,U16,S32,U32} <Sdm>, <Sdm>
-// VCVT.F64.{S16,U16,S32,U32} <Ddm>, <Ddm>
 bool TranslatorVisitor::vfp_VCVT_from_fixed(Cond cond, bool D, bool U, size_t Vd, bool sz, bool sx, Imm<1> i, Imm<4> imm4) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -1018,8 +920,6 @@ bool TranslatorVisitor::vfp_VCVT_from_fixed(Cond cond, bool D, bool U, size_t Vd
     return true;
 }
 
-// VCVT{,R}.U32.F32 <Sd>, <Sm>
-// VCVT{,R}.U32.F64 <Sd>, <Dm>
 bool TranslatorVisitor::vfp_VCVT_to_u32(Cond cond, bool D, size_t Vd, bool sz, bool round_towards_zero, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -1034,8 +934,6 @@ bool TranslatorVisitor::vfp_VCVT_to_u32(Cond cond, bool D, size_t Vd, bool sz, b
     return true;
 }
 
-// VCVT{,R}.S32.F32 <Sd>, <Sm>
-// VCVT{,R}.S32.F64 <Sd>, <Dm>
 bool TranslatorVisitor::vfp_VCVT_to_s32(Cond cond, bool D, size_t Vd, bool sz, bool round_towards_zero, bool M, size_t Vm) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -1050,8 +948,6 @@ bool TranslatorVisitor::vfp_VCVT_to_s32(Cond cond, bool D, size_t Vd, bool sz, b
     return true;
 }
 
-// VCVT.{S16,U16,S32,U32}.F32 <Sdm>, <Sdm>
-// VCVT.{S16,U16,S32,U32}.F64 <Ddm>, <Ddm>
 bool TranslatorVisitor::vfp_VCVT_to_fixed(Cond cond, bool D, bool U, size_t Vd, bool sz, bool sx, Imm<1> i, Imm<4> imm4) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -1086,8 +982,6 @@ bool TranslatorVisitor::vfp_VCVT_to_fixed(Cond cond, bool D, bool U, size_t Vd, 
     return true;
 }
 
-// VRINT{A,N,P,M}.F32 <Sd>, <Sm>
-// VRINT{A,N,P,M}.F64 <Dd>, <Dm>
 bool TranslatorVisitor::vfp_VRINT_rm(bool D, size_t rm, size_t Vd, bool sz, bool M, size_t Vm) {
     const std::array rm_lookup{
         FP::RoundingMode::ToNearest_TieAwayFromZero,
@@ -1107,8 +1001,6 @@ bool TranslatorVisitor::vfp_VRINT_rm(bool D, size_t rm, size_t Vd, bool sz, bool
     });
 }
 
-// VCVT{A,N,P,M}.F32 <Sd>, <Sm>
-// VCVT{A,N,P,M}.F64 <Sd>, <Dm>
 bool TranslatorVisitor::vfp_VCVT_rm(bool D, size_t rm, size_t Vd, bool sz, bool U, bool M, size_t Vm) {
     const std::array rm_lookup{
         FP::RoundingMode::ToNearest_TieAwayFromZero,
@@ -1129,7 +1021,6 @@ bool TranslatorVisitor::vfp_VCVT_rm(bool D, size_t rm, size_t Vd, bool sz, bool 
     });
 }
 
-// VMSR FPSCR, <Rt>
 bool TranslatorVisitor::vfp_VMSR(Cond cond, Reg t) {
     if (t == Reg::PC) {
         return UnpredictableInstruction();
@@ -1139,7 +1030,6 @@ bool TranslatorVisitor::vfp_VMSR(Cond cond, Reg t) {
         return true;
     }
 
-    // TODO: Replace this with a local cache.
     ir.PushRSB(ir.current_location.AdvancePC(4).AdvanceIT());
 
     ir.UpdateUpperLocationDescriptor();
@@ -1149,14 +1039,12 @@ bool TranslatorVisitor::vfp_VMSR(Cond cond, Reg t) {
     return false;
 }
 
-// VMRS <Rt>, FPSCR
 bool TranslatorVisitor::vfp_VMRS(Cond cond, Reg t) {
     if (!VFPConditionPassed(cond)) {
         return true;
     }
 
     if (t == Reg::R15) {
-        // This encodes ASPR_nzcv access
         const auto nzcv = ir.GetFpscrNZCV();
         ir.SetCpsrNZCVRaw(nzcv);
     } else {
@@ -1166,7 +1054,6 @@ bool TranslatorVisitor::vfp_VMRS(Cond cond, Reg t) {
     return true;
 }
 
-// VPOP.{F32,F64} <list>
 bool TranslatorVisitor::vfp_VPOP(Cond cond, bool D, size_t Vd, bool sz, Imm<8> imm8) {
     const ExtReg d = ToExtReg(sz, Vd, D);
     const size_t regs = sz ? imm8.ZeroExtend() >> 1 : imm8.ZeroExtend();
@@ -1207,7 +1094,6 @@ bool TranslatorVisitor::vfp_VPOP(Cond cond, bool D, size_t Vd, bool sz, Imm<8> i
     return true;
 }
 
-// VPUSH.{F32,F64} <list>
 bool TranslatorVisitor::vfp_VPUSH(Cond cond, bool D, size_t Vd, bool sz, Imm<8> imm8) {
     const ExtReg d = ToExtReg(sz, Vd, D);
     const size_t regs = sz ? imm8.ZeroExtend() >> 1 : imm8.ZeroExtend();
@@ -1248,8 +1134,6 @@ bool TranslatorVisitor::vfp_VPUSH(Cond cond, bool D, size_t Vd, bool sz, Imm<8> 
     return true;
 }
 
-// VLDR<c> <Dd>, [<Rn>{, #+/-<imm>}]
-// VLDR<c> <Sd>, [<Rn>{, #+/-<imm>}]
 bool TranslatorVisitor::vfp_VLDR(Cond cond, bool U, bool D, Reg n, size_t Vd, bool sz, Imm<8> imm8) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -1274,8 +1158,6 @@ bool TranslatorVisitor::vfp_VLDR(Cond cond, bool U, bool D, Reg n, size_t Vd, bo
     return true;
 }
 
-// VSTR<c> <Dd>, [<Rn>{, #+/-<imm>}]
-// VSTR<c> <Sd>, [<Rn>{, #+/-<imm>}]
 bool TranslatorVisitor::vfp_VSTR(Cond cond, bool U, bool D, Reg n, size_t Vd, bool sz, Imm<8> imm8) {
     if (!VFPConditionPassed(cond)) {
         return true;
@@ -1301,7 +1183,6 @@ bool TranslatorVisitor::vfp_VSTR(Cond cond, bool U, bool D, Reg n, size_t Vd, bo
     return true;
 }
 
-// VSTM{mode}<c> <Rn>{!}, <list of double registers>
 bool TranslatorVisitor::vfp_VSTM_a1(Cond cond, bool p, bool u, bool D, bool w, Reg n, size_t Vd, Imm<8> imm8) {
     if (!p && !u && !w) {
         ASSERT(false && "Decode error");
@@ -1353,7 +1234,6 @@ bool TranslatorVisitor::vfp_VSTM_a1(Cond cond, bool p, bool u, bool D, bool w, R
     return true;
 }
 
-// VSTM{mode}<c> <Rn>{!}, <list of single registers>
 bool TranslatorVisitor::vfp_VSTM_a2(Cond cond, bool p, bool u, bool D, bool w, Reg n, size_t Vd, Imm<8> imm8) {
     if (!p && !u && !w) {
         ASSERT(false && "Decode error");
@@ -1396,7 +1276,6 @@ bool TranslatorVisitor::vfp_VSTM_a2(Cond cond, bool p, bool u, bool D, bool w, R
     return true;
 }
 
-// VLDM{mode}<c> <Rn>{!}, <list of double registers>
 bool TranslatorVisitor::vfp_VLDM_a1(Cond cond, bool p, bool u, bool D, bool w, Reg n, size_t Vd, Imm<8> imm8) {
     if (!p && !u && !w) {
         ASSERT(false && "Decode error");
@@ -1446,7 +1325,6 @@ bool TranslatorVisitor::vfp_VLDM_a1(Cond cond, bool p, bool u, bool D, bool w, R
     return true;
 }
 
-// VLDM{mode}<c> <Rn>{!}, <list of single registers>
 bool TranslatorVisitor::vfp_VLDM_a2(Cond cond, bool p, bool u, bool D, bool w, Reg n, size_t Vd, Imm<8> imm8) {
     if (!p && !u && !w) {
         ASSERT(false && "Decode error");
@@ -1489,4 +1367,4 @@ bool TranslatorVisitor::vfp_VLDM_a2(Cond cond, bool p, bool u, bool D, bool w, R
     return true;
 }
 
-}  // namespace Dynarmic::A32
+}

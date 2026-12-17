@@ -11,7 +11,6 @@
 namespace Vulkan::Nvn {
 namespace {
 
-/// IEEE binary16 at `bytes` (little endian) as a float.
 f32 HalfToFloat(const u8* bytes) {
     u16 bits;
     std::memcpy(&bits, bytes, sizeof(bits));
@@ -19,13 +18,13 @@ f32 HalfToFloat(const u8* bytes) {
     const u32 exponent = (bits >> 10) & 0x1f;
     const u32 mantissa = bits & 0x3ff;
     u32 result;
-    if (exponent == 0x1f) { // infinity / NaN
+    if (exponent == 0x1f) {
         result = sign | 0x7f800000u | (mantissa << 13);
     } else if (exponent != 0) {
         result = sign | ((exponent + 112) << 23) | (mantissa << 13);
     } else if (mantissa == 0) {
         result = sign;
-    } else { // subnormal
+    } else {
         const f32 magnitude = std::ldexp(static_cast<f32>(mantissa), -24);
         return sign != 0 ? -magnitude : magnitude;
     }
@@ -41,7 +40,7 @@ u8 QuantizeUnorm8(f32 value) {
     return static_cast<u8>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
 }
 
-} // Anonymous namespace
+}
 
 PixelRect CropRectOf(s32 x, s32 y, s32 width, s32 height, u32 source_width, u32 source_height) {
     const s64 left = std::max<s64>(x, 0);
@@ -166,4 +165,4 @@ bool ConvertPicture(std::span<const u8> pixels, const Picture& picture, bool opa
     return true;
 }
 
-} // namespace Vulkan::Nvn
+}

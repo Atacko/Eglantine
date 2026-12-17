@@ -52,8 +52,6 @@ union DescriptorUpdateEntry {
 static_assert(sizeof(DescriptorUpdateEntry) == 24);
 
 class UpdateDescriptorQueue final {
-    // This should be plenty for the vast majority of cases. Most desktop platforms only
-    // provide up to 3 swapchain images.
     static constexpr size_t FRAMES_IN_FLIGHT = 8;
 
 public:
@@ -195,8 +193,7 @@ private:
     std::unique_ptr<DescriptorUpdateEntry[]> payload;
 };
 
-// TODO: should these be separate classes instead?
 using GuestDescriptorQueue = UpdateDescriptorQueue;
 using ComputePassDescriptorQueue = UpdateDescriptorQueue;
 
-} // namespace Vulkan
+}

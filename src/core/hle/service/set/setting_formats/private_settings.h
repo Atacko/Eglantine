@@ -15,19 +15,18 @@
 namespace Service::Set {
 
 struct PrivateSettings {
-    INSERT_PADDING_BYTES(0x10); // Reserved
+    INSERT_PADDING_BYTES(0x10);
 
     InitialLaunchSettings initial_launch_settings;
-    INSERT_PADDING_BYTES(0x20); // Reserved
+    INSERT_PADDING_BYTES(0x20);
 
     Common::UUID external_clock_source_id;
     s64 shutdown_rtc_value;
     s64 external_steady_clock_internal_offset;
-    INSERT_PADDING_BYTES(0x60); // Reserved
+    INSERT_PADDING_BYTES(0x60);
 
-    // nn::settings::system::PlatformRegion
     s32 platform_region;
-    INSERT_PADDING_BYTES(0x4); // Reserved
+    INSERT_PADDING_BYTES(0x4);
 };
 static_assert(offsetof(PrivateSettings, initial_launch_settings) == 0x10);
 static_assert(offsetof(PrivateSettings, external_clock_source_id) == 0x50);
@@ -38,4 +37,4 @@ static_assert(sizeof(PrivateSettings) == 0xD8, "PrivateSettings has the wrong si
 
 PrivateSettings DefaultPrivateSettings();
 
-} // namespace Service::Set
+}

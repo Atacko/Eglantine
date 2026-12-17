@@ -9,8 +9,6 @@ class QDialogButtonBox;
 class QLabel;
 class QLineEdit;
 
-/// A QDialog that functions similarly to QInputDialog, however, it allows
-/// restricting the minimum and total number of characters that can be entered.
 class LimitableInputDialog final : public QDialog {
     Q_OBJECT
 public:

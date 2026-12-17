@@ -163,7 +163,6 @@ A64::UserConfig GetA64UserConfig(A64TestEnv& jit_env, bool noopt) {
     A64::UserConfig jit_user_config{};
     jit_user_config.callbacks = &jit_env;
     jit_user_config.optimizations &= ~OptimizationFlag::FastDispatch;
-    // The below corresponds to the settings for qemu's aarch64_max_initfn
     jit_user_config.dczid_el0 = 7;
     jit_user_config.ctr_el0 = 0x80038003;
     jit_user_config.very_verbose_debugging_output = true;
@@ -188,7 +187,7 @@ void RunTestInstance(A64::Jit& jit,
 
     for (size_t jit_rerun_count = 0; jit_rerun_count < num_jit_reruns; ++jit_rerun_count) {
         jit_env.code_mem = instructions;
-        jit_env.code_mem.emplace_back(0x14000000);  // B .
+        jit_env.code_mem.emplace_back(0x14000000);
         jit_env.code_mem_start_address = start_address;
         jit_env.modified_memory.clear();
 

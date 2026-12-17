@@ -90,4 +90,4 @@ inline bool RangeMutex::HasIntersectionLocked(ScopedRangeLock& l) {
     return false;
 }
 
-} // namespace Common
+}

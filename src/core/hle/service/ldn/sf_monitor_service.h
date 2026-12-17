@@ -26,4 +26,4 @@ private:
     Result GetGroupInfo(OutLargeData<GroupInfo, BufferAttr_HipcAutoSelect> out_group_info);
 };
 
-} // namespace Service::LDN
+}

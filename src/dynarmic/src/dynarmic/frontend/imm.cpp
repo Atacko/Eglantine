@@ -67,4 +67,4 @@ u64 AdvSIMDExpandImm(bool op, Imm<4> cmode, Imm<8> imm8) {
     UNREACHABLE();
 }
 
-}  // namespace Dynarmic
+}

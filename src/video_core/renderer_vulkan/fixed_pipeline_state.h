@@ -253,7 +253,7 @@ struct FixedPipelineState {
 
     std::array<u16, Maxwell::NumViewports> viewport_swizzles;
     union {
-        u64 attribute_types; // Used with VK_EXT_vertex_input_dynamic_state
+        u64 attribute_types;
         u64 enabled_divisors;
     };
     std::array<u32, 2> sample_mask;
@@ -266,7 +266,6 @@ struct FixedPipelineState {
     std::array<BlendingAttachment, Maxwell::NumRenderTargets> attachments;
     std::array<VertexAttribute, Maxwell::NumVertexAttributes> attributes;
     std::array<u32, Maxwell::NumVertexArrays> binding_divisors;
-    // Vertex stride is a 12 bits value, we have 4 bits to spare per element
     std::array<u16, Maxwell::NumVertexArrays> vertex_strides;
 
     VideoCommon::TransformFeedbackState xfb_state;
@@ -293,21 +292,17 @@ struct FixedPipelineState {
 
     size_t Size() const noexcept {
         if (xfb_enabled) {
-            // When transform feedback is enabled, use the whole struct
             return sizeof(*this);
         }
         if (dynamic_vertex_input && extended_dynamic_state_3_blend) {
             return offsetof(FixedPipelineState, attachments);
         }
         if (dynamic_vertex_input) {
-            // Exclude dynamic state
             return offsetof(FixedPipelineState, attributes);
         }
         if (extended_dynamic_state) {
-            // Exclude dynamic state
             return offsetof(FixedPipelineState, vertex_strides);
         }
-        // Default
         return offsetof(FixedPipelineState, xfb_state);
     }
 
@@ -319,7 +314,7 @@ static_assert(std::has_unique_object_representations_v<FixedPipelineState>);
 static_assert(std::is_trivially_copyable_v<FixedPipelineState>);
 static_assert(std::is_trivially_constructible_v<FixedPipelineState>);
 
-} // namespace Vulkan
+}
 
 namespace std {
 
@@ -330,4 +325,4 @@ struct hash<Vulkan::FixedPipelineState> {
     }
 };
 
-} // namespace std
+}

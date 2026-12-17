@@ -12,4 +12,4 @@ DeviceSettings DefaultDeviceSettings() {
     return {};
 }
 
-} // namespace Service::Set
+}

@@ -23,4 +23,4 @@ constexpr bool FrontLeanEnabled() {
     return true;
 }
 
-} // namespace VideoCommon
+}

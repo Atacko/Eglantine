@@ -31,16 +31,12 @@
 
 namespace Vulkan {
 
-/// Guest memory imported as Vulkan buffers (VK_EXT_external_memory_host), so the host GPU reads
-/// the guest's own pages with no copy (EDEN_NX2_HOST_IMPORT=1, experimental). A window is the
-/// fixed chunk in chunk mode, or the page-aligned requested span otherwise. Windows live as
-/// long as the device. Import failures and late chunk misses copy instead.
 class HostImporter {
 public:
     struct Ref {
         VkBuffer buffer{};
         VkDeviceAddress address{};
-        u32 offset{}; ///< Of the asked range inside the window's buffer
+        u32 offset{};
     };
 
     explicit HostImporter(const Device& device_, Nx2Sync::ImportWarmup& warmup_)
@@ -71,8 +67,6 @@ public:
         return !failed.load(std::memory_order_relaxed) && device.IsExtExternalMemoryHost();
     }
 
-    /// Imports (once) the pages covering [host_ptr, host_ptr + size) and describes the range.
-    /// Returns false when it cannot, which the caller treats as "copy instead".
     [[nodiscard]] bool Get(const u8* host_ptr, u64 size, Ref& out, std::span<const u8> chunk = {}) {
         if (Nx2Sync::HostImportChunks()) {
             return GetChunk(host_ptr, size, out, chunk);
@@ -159,7 +153,6 @@ private:
             return false;
         }
         const uintptr_t address = reinterpret_cast<uintptr_t>(host_ptr);
-        // Publication never holds this lock across a Vulkan allocation.
         std::unique_lock lock{mutex, std::try_to_lock};
         if (!lock.owns_lock()) {
             return false;
@@ -342,4 +335,4 @@ private:
     std::jthread worker;
 };
 
-} // namespace Vulkan
+}

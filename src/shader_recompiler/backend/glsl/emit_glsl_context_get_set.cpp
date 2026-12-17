@@ -106,7 +106,7 @@ void GetCbuf16(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding, const
         GetCbuf(ctx, ret, binding, offset, 16, cast, bit_offset);
     }
 }
-} // Anonymous namespace
+}
 
 void EmitGetCbufU8(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding,
                    const IR::Value& offset) {
@@ -473,4 +473,4 @@ void EmitWriteLocal(EmitContext& ctx, std::string_view word_offset, std::string_
     ctx.Add("lmem[{}]={};", word_offset, value);
 }
 
-} // namespace Shader::Backend::GLSL
+}

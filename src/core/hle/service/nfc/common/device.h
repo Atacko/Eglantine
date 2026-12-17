@@ -18,17 +18,17 @@
 namespace Kernel {
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace Core::HID {
 class EmulatedController;
 enum class ControllerTriggerType;
 enum class NpadIdType : u32;
-} // namespace Core::HID
+}
 
 namespace Service::NFC {
 class NfcDevice {
@@ -132,7 +132,6 @@ private:
     NfcProtocol allowed_protocols{};
     DeviceState device_state{DeviceState::Unavailable};
 
-    // NFP data
     bool is_data_moddified{};
     bool is_app_area_open{};
     bool is_plain_amiibo{};
@@ -144,4 +143,4 @@ private:
     NFP::EncryptedNTAG215File encrypted_tag_data{};
 };
 
-} // namespace Service::NFC
+}

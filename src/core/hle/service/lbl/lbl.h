@@ -14,4 +14,4 @@ namespace Service::LBL {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::LBL
+}

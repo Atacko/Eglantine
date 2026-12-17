@@ -22,4 +22,4 @@ private:
     void OpenSession(HLERequestContext& ctx);
 };
 
-} // namespace Service::PTM
+}

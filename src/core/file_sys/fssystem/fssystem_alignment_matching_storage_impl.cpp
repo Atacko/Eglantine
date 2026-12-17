@@ -26,24 +26,20 @@ size_t GetRoundUpDifference(T* x, size_t align) {
     return GetRoundUpDifference(reinterpret_cast<uintptr_t>(x), align);
 }
 
-} // namespace
+}
 
 size_t AlignmentMatchingStorageImpl::Read(VirtualFile base_storage, char* work_buf,
                                           size_t work_buf_size, size_t data_alignment,
                                           size_t buffer_alignment, s64 offset, u8* buffer,
                                           size_t size) {
-    // Check preconditions.
     ASSERT(work_buf_size >= data_alignment);
 
-    // Succeed if zero size.
     if (size == 0) {
         return size;
     }
 
-    // Validate arguments.
     ASSERT(buffer != nullptr);
 
-    // Determine extents.
     u8* aligned_core_buffer;
     s64 core_offset;
     size_t core_size;
@@ -79,7 +75,6 @@ size_t AlignmentMatchingStorageImpl::Read(VirtualFile base_storage, char* work_b
         covered_offset = offset;
     }
 
-    // Read the core portion.
     if (core_size > 0) {
         base_storage->Read(aligned_core_buffer, core_size, core_offset);
 
@@ -90,7 +85,6 @@ size_t AlignmentMatchingStorageImpl::Read(VirtualFile base_storage, char* work_b
         }
     }
 
-    // Handle the head portion.
     if (offset < covered_offset) {
         const s64 head_offset = Common::AlignDown(offset, data_alignment);
         const size_t head_size = static_cast<size_t>(covered_offset - offset);
@@ -101,7 +95,6 @@ size_t AlignmentMatchingStorageImpl::Read(VirtualFile base_storage, char* work_b
         std::memcpy(buffer, work_buf + GetRoundDownDifference(offset, data_alignment), head_size);
     }
 
-    // Handle the tail portion.
     s64 tail_offset = covered_offset + core_size;
     size_t remaining_tail_size = static_cast<size_t>((offset + size) - tail_offset);
     while (remaining_tail_size > 0) {
@@ -127,18 +120,14 @@ size_t AlignmentMatchingStorageImpl::Write(VirtualFile base_storage, char* work_
                                            size_t work_buf_size, size_t data_alignment,
                                            size_t buffer_alignment, s64 offset, const u8* buffer,
                                            size_t size) {
-    // Check preconditions.
     ASSERT(work_buf_size >= data_alignment);
 
-    // Succeed if zero size.
     if (size == 0) {
         return size;
     }
 
-    // Validate arguments.
     ASSERT(buffer != nullptr);
 
-    // Determine extents.
     const u8* aligned_core_buffer;
     s64 core_offset;
     size_t core_size;
@@ -164,12 +153,10 @@ size_t AlignmentMatchingStorageImpl::Write(VirtualFile base_storage, char* work_
         covered_offset = offset;
     }
 
-    // Write the core portion.
     if (core_size > 0) {
         base_storage->Write(aligned_core_buffer, core_size, core_offset);
     }
 
-    // Handle the head portion.
     if (offset < covered_offset) {
         const s64 head_offset = Common::AlignDown(offset, data_alignment);
         const size_t head_size = static_cast<size_t>(covered_offset - offset);
@@ -181,7 +168,6 @@ size_t AlignmentMatchingStorageImpl::Write(VirtualFile base_storage, char* work_
         base_storage->Write(reinterpret_cast<u8*>(work_buf), data_alignment, head_offset);
     }
 
-    // Handle the tail portion.
     s64 tail_offset = covered_offset + core_size;
     size_t remaining_tail_size = static_cast<size_t>((offset + size) - tail_offset);
     while (remaining_tail_size > 0) {
@@ -204,4 +190,4 @@ size_t AlignmentMatchingStorageImpl::Write(VirtualFile base_storage, char* work_
     return size;
 }
 
-} // namespace FileSys
+}

@@ -32,4 +32,4 @@ Result ISender::Send(const OverlayNotification& notification, MessageFlags flags
     R_SUCCEED();
 }
 
-} // namespace Service::PSC
+}

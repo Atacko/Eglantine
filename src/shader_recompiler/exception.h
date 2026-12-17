@@ -68,4 +68,4 @@ public:
         : Exception{fmt::format(fmt::runtime(message), std::forward<Args>(args)...)} {}
 };
 
-} // namespace Shader
+}

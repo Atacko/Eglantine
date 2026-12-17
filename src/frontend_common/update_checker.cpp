@@ -6,7 +6,6 @@
 
 // Copyright Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
 
 #include <algorithm>
 #include <functional>
@@ -33,7 +32,6 @@ std::string_view BuildTag() {
     if (ParseTag(Common::g_build_version)) {
         return Common::g_build_version;
     }
-    // A daily build is not a release build: its tag is in the build id, not the version.
     if (ParseDailyTag(Common::g_build_id)) {
         return Common::g_build_id;
     }
@@ -75,7 +73,6 @@ std::vector<std::string> RankUpdates(std::span<const Common::Net::Tag> tags,
                 continue;
             }
             if (current_date) {
-                // An unknown commit on either side is not taken for a rebuild.
                 const bool rebuilt =
                     !tag.commit.empty() && !current_commit.empty() && tag.commit != current_commit;
                 if (*date < *current_date || (*date == *current_date && !rebuilt)) {
@@ -116,7 +113,7 @@ bool HasAsset(const Common::Net::Release& release, std::string_view platform,
     return platform.empty() || !release.GetPlatformAssets(platform, package).empty();
 }
 
-} // namespace
+}
 
 std::optional<Common::Net::Release> SelectUpdate(std::span<const Common::Net::Release> releases,
                                                  std::string_view current_tag,
@@ -171,8 +168,6 @@ CheckResult Check(Channel channel, std::string_view platform) {
         return {.failure = ClassifyFailure(tags.status), .status = tags.status};
     }
 
-    // Each candidate costs a request against GitHub's unauthenticated rate limit, so only the few
-    // best are tried; one is skipped when its release is gone or lacks this platform's asset.
     constexpr std::size_t max_candidates = 3;
     const auto candidates = RankUpdates(tags.tags, current_tag, Common::g_scm_rev, channel);
     for (std::size_t i = 0; i < std::min(candidates.size(), max_candidates); ++i) {
@@ -198,4 +193,4 @@ std::optional<Common::Net::Release> GetUpdate() {
     return channel ? Check(*channel).update : std::nullopt;
 }
 
-} // namespace UpdateChecker
+}

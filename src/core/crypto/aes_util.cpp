@@ -26,9 +26,8 @@ NintendoTweak CalculateNintendoTweak(std::size_t sector_id) {
     }
     return out;
 }
-} // Anonymous namespace
+}
 
-// Structure to hide OpenSSL types from header file
 struct CipherContext {
     EVP_CIPHER_CTX* encryption_context = nullptr;
     EVP_CIPHER_CTX* decryption_context = nullptr;
@@ -80,7 +79,6 @@ static EVP_CIPHER *GetCipher(Mode mode, u32 key_size) {
     return nullptr;
 }
 
-// TODO: WHY TEMPLATE???????
 template <typename Key>
 Crypto::AESCipher<Key>::AESCipher(Key key, Mode mode) : ctx(std::make_unique<CipherContext>()) {
     ctx->encryption_context = EVP_CIPHER_CTX_new();
@@ -93,7 +91,6 @@ Crypto::AESCipher<Key>::AESCipher(Key key, Mode mode) : ctx(std::make_unique<Cip
     }
 
     ASSERT(ctx->encryption_context && ctx->decryption_context && ctx->cipher && "OpenSSL cipher context failed init!");
-    // now init ciphers
     ASSERT(EVP_CipherInit_ex2(ctx->encryption_context, ctx->cipher, key.data(), NULL, 1, NULL));
     ASSERT(EVP_CipherInit_ex2(ctx->decryption_context, ctx->cipher, key.data(), NULL, 0, NULL));
 
@@ -115,7 +112,6 @@ void AESCipher<Key>::Transcode(const u8* src, std::size_t size, u8* dest, Op op)
     if (size == 0)
         return;
 
-    // reset
     ASSERT(EVP_CipherInit_ex(context, nullptr, nullptr, nullptr, nullptr, -1));
 
     const int block_size = EVP_CIPHER_CTX_get_block_size(context);
@@ -133,7 +129,6 @@ void AESCipher<Key>::Transcode(const u8* src, std::size_t size, u8* dest, Op op)
         }
     }
 
-    // tail
     const std::size_t tail = size - whole_block_bytes;
     if (tail == 0)
         return;
@@ -171,4 +166,4 @@ void AESCipher<Key>::SetIV(std::span<const u8> data) {
 
 template class AESCipher<Key128>;
 template class AESCipher<Key256>;
-} // namespace Core::Crypto
+}

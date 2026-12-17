@@ -27,7 +27,7 @@ struct FramebufferConfig;
 
 namespace Settings {
 enum class ScalingFilter : u32;
-} // namespace Settings
+}
 
 namespace Vulkan {
 
@@ -86,4 +86,4 @@ private:
     std::list<Layer> layers{};
 };
 
-} // namespace Vulkan
+}

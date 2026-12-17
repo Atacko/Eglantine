@@ -16,7 +16,6 @@
 #include "common/uuid.h"
 #include "input_common/main.h"
 
-// Pad Identifier of data source
 struct PadIdentifier {
     Common::UUID guid{};
     std::size_t port{};
@@ -25,7 +24,6 @@ struct PadIdentifier {
     friend constexpr bool operator==(const PadIdentifier&, const PadIdentifier&) = default;
 };
 
-// Basic motion data containing data from the sensors and a timestamp in microseconds
 struct BasicMotion {
     float gyro_x{};
     float gyro_y{};
@@ -36,7 +34,6 @@ struct BasicMotion {
     u64 delta_timestamp{};
 };
 
-// Types of input that are stored in the engine
 enum class EngineInputType {
     None,
     Analog,
@@ -55,7 +52,6 @@ struct VibrationRequest {
 };
 
 namespace std {
-// Hash used to create lists from PadIdentifier data
 template <>
 struct hash<PadIdentifier> {
     size_t operator()(const PadIdentifier& pad_id) const noexcept {
@@ -66,11 +62,10 @@ struct hash<PadIdentifier> {
     }
 };
 
-} // namespace std
+}
 
 namespace InputCommon {
 
-// Data from the engine and device needed for creating a ParamPackage
 struct MappingData {
     std::string engine{};
     PadIdentifier pad{};
@@ -82,17 +77,14 @@ struct MappingData {
     BasicMotion motion_value{};
 };
 
-// Triggered if data changed on the controller
 struct UpdateCallback {
     std::function<void()> on_change;
 };
 
-// Triggered if data changed on the controller and the engine is on configuring mode
 struct MappingCallback {
     std::function<void(const MappingData&)> on_data;
 };
 
-// Input Identifier of data source
 struct InputIdentifier {
     PadIdentifier identifier;
     EngineInputType type;
@@ -106,77 +98,64 @@ public:
 
     virtual ~InputEngine() = default;
 
-    // Enable configuring mode for mapping
     void BeginConfiguration();
 
-    // Disable configuring mode for mapping
     void EndConfiguration();
 
-    // Sets a led pattern for a controller
     virtual Common::Input::DriverResult SetLeds(
         [[maybe_unused]] const PadIdentifier& identifier,
         [[maybe_unused]] const Common::Input::LedStatus& led_status) {
         return Common::Input::DriverResult::NotSupported;
     }
 
-    // Sets rumble to a controller
     virtual Common::Input::DriverResult SetVibration(
         [[maybe_unused]] const PadIdentifier& identifier,
         [[maybe_unused]] const Common::Input::VibrationStatus& vibration) {
         return Common::Input::DriverResult::NotSupported;
     }
 
-    // Returns true if device supports vibrations
     virtual bool IsVibrationEnabled([[maybe_unused]] const PadIdentifier& identifier) {
         return false;
     }
 
-    // Sets polling mode to a controller
     virtual Common::Input::DriverResult SetPollingMode(
         [[maybe_unused]] const PadIdentifier& identifier,
         [[maybe_unused]] const Common::Input::PollingMode polling_mode) {
         return Common::Input::DriverResult::NotSupported;
     }
 
-    // Sets camera format to a controller
     virtual Common::Input::DriverResult SetCameraFormat(
         [[maybe_unused]] const PadIdentifier& identifier,
         [[maybe_unused]] Common::Input::CameraFormat camera_format) {
         return Common::Input::DriverResult::NotSupported;
     }
 
-    // Returns success if nfc is supported
     virtual Common::Input::NfcState SupportsNfc(
         [[maybe_unused]] const PadIdentifier& identifier) const {
         return Common::Input::NfcState::NotSupported;
     }
 
-    // Start scanning for nfc tags
     virtual Common::Input::NfcState StartNfcPolling(
         [[maybe_unused]] const PadIdentifier& identifier_) {
         return Common::Input::NfcState::NotSupported;
     }
 
-    // Start scanning for nfc tags
     virtual Common::Input::NfcState StopNfcPolling(
         [[maybe_unused]] const PadIdentifier& identifier_) {
         return Common::Input::NfcState::NotSupported;
     }
 
-    // Reads data from amiibo tag
     virtual Common::Input::NfcState ReadAmiiboData(
         [[maybe_unused]] const PadIdentifier& identifier_,
         [[maybe_unused]] std::vector<u8>& out_data) {
         return Common::Input::NfcState::NotSupported;
     }
 
-    // Writes data to an nfc tag
     virtual Common::Input::NfcState WriteNfcData([[maybe_unused]] const PadIdentifier& identifier,
                                                  [[maybe_unused]] const std::vector<u8>& data) {
         return Common::Input::NfcState::NotSupported;
     }
 
-    // Reads data from mifare tag
     virtual Common::Input::NfcState ReadMifareData(
         [[maybe_unused]] const PadIdentifier& identifier_,
         [[maybe_unused]] const Common::Input::MifareRequest& request,
@@ -184,51 +163,42 @@ public:
         return Common::Input::NfcState::NotSupported;
     }
 
-    // Write data to mifare tag
     virtual Common::Input::NfcState WriteMifareData(
         [[maybe_unused]] const PadIdentifier& identifier_,
         [[maybe_unused]] const Common::Input::MifareRequest& request) {
         return Common::Input::NfcState::NotSupported;
     }
 
-    // Returns the engine name
     [[nodiscard]] const std::string& GetEngineName() const;
 
-    /// Used for automapping features
     virtual std::vector<Common::ParamPackage> GetInputDevices() const {
         return {};
     }
 
-    /// Retrieves the button mappings for the given device
     virtual ButtonMapping GetButtonMappingForDevice(
         [[maybe_unused]] const Common::ParamPackage& params) {
         return {};
     }
 
-    /// Retrieves the analog mappings for the given device
     virtual AnalogMapping GetAnalogMappingForDevice(
         [[maybe_unused]] const Common::ParamPackage& params) {
         return {};
     }
 
-    /// Retrieves the motion mappings for the given device
     virtual MotionMapping GetMotionMappingForDevice(
         [[maybe_unused]] const Common::ParamPackage& params) {
         return {};
     }
 
-    /// Retrieves the name of the given input.
     virtual Common::Input::ButtonNames GetUIName(
         [[maybe_unused]] const Common::ParamPackage& params) const {
         return Common::Input::ButtonNames::Engine;
     }
 
-    /// Retrieves the index number of the given hat button direction
     virtual u8 GetHatButtonId([[maybe_unused]] const std::string& direction_name) const {
         return 0;
     }
 
-    /// Returns true if axis of a stick aren't mapped in the correct direction
     virtual bool IsStickInverted([[maybe_unused]] const Common::ParamPackage& params) {
         return false;
     }
@@ -306,4 +276,4 @@ private:
     MappingCallback mapping_callback;
 };
 
-} // namespace InputCommon
+}

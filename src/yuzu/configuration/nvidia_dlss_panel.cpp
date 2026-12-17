@@ -81,11 +81,8 @@ struct ZipEntry {
     u64 offset{};
 };
 
-/// Reads single files out of a zip on a web server with range requests, so only the files
-/// needed are downloaded (about 32 MB of the 276 MB release).
 class RemoteZip {
 public:
-    /// Follows GitHub's redirect to the file's (short-lived) download address.
     bool Resolve() {
         host = ZIP_HOST;
         path = ZIP_PATH;
@@ -96,7 +93,6 @@ public:
                 return false;
             }
             if (result->status == 206) {
-                // "bytes 0-0/<size>"; the server doesn't take "last N bytes" ranges.
                 const std::string range = result->get_header_value("Content-Range");
                 const size_t slash = range.rfind('/');
                 zip_size = slash == std::string::npos
@@ -173,7 +169,6 @@ public:
                 return false;
             }
             const std::string name = directory->substr(at + 46, name_length);
-            // Zip64 sizes and offset, in this order, for the fields that overflowed.
             for (size_t extra = at + 46 + name_length; extra + 4 <= extra_end;) {
                 const u16 id = U16(*directory, extra);
                 const u16 length = U16(*directory, extra + 2);
@@ -306,7 +301,7 @@ QString PathText(const std::filesystem::path& path) {
     return QString::fromStdWString(path.wstring());
 }
 
-} // Anonymous namespace
+}
 
 NvidiaDlssPanel::NvidiaDlssPanel(QWidget* parent) : QWidget(parent) {
     QVBoxLayout* layout = new QVBoxLayout(this);
@@ -492,7 +487,6 @@ void NvidiaDlssPanel::Download() {
     progress.setMinimumDuration(0);
     progress.setValue(0);
     QApplication::processEvents();
-    // The download address from the first step only lasts a few minutes.
     if (!zip.Resolve()) {
         progress.close();
         fail(zip.error);

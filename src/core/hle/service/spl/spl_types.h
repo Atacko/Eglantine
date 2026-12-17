@@ -37,11 +37,9 @@ enum class FunctionId : u32 {
     LoadPreparedAesKey = 0xC3000011,
     PrepareCommonEsTitleKey = 0xC3000012,
 
-    // Deprecated functions.
     LoadEsDeviceKey = 0xC300100C,
     DecryptAndStoreGcKey = 0xC300100E,
 
-    // Atmosphere functions.
     AtmosphereIramCopy = 0xF0000201,
     AtmosphereReadWriteRegister = 0xF0000002,
 
@@ -77,7 +75,7 @@ struct AsyncOperationKey {
     u64 value;
 };
 
-} // namespace Smc
+}
 
 enum class HardwareType {
     Icosa = 0,
@@ -105,9 +103,6 @@ enum class MemoryArrangement {
     Expanded = 3,
     ExpandedForAppletDev = 4,
 
-    // Note: Dynamic is not official.
-    // Atmosphere uses it to maintain compatibility with firmwares prior to 6.0.0,
-    // which removed the explicit retrieval of memory arrangement from PM.
     Dynamic = 5,
     Count,
 };
@@ -198,7 +193,6 @@ struct KeySource {
 static_assert(sizeof(AesKey) == AES_128_KEY_SIZE, "KeySource definition!");
 
 enum class ConfigItem : u32 {
-    // Standard config items.
     DisableProgramVerification = 1,
     DramId = 2,
     SecurityEngineInterruptNumber = 3,
@@ -217,7 +211,6 @@ enum class ConfigItem : u32 {
     DeviceUniqueKeyGeneration = 16,
     Package2Hash = 17,
 
-    // Extension config items for exosphere.
     ExosphereApiVersion = 65000,
     ExosphereNeedsReboot = 65001,
     ExosphereNeedsShutdown = 65002,
@@ -231,4 +224,4 @@ enum class ConfigItem : u32 {
     ExosphereForceEnableUsb30 = 65010,
 };
 
-} // namespace Service::SPL
+}

@@ -68,11 +68,10 @@ namespace
             return false;
         }
 
-        // Shrink to actual decompressed size
         out.resize(stream.total_out);
         return true;
     }
-} // namespace
+}
 
 std::string LanguageEntry::GetApplicationName() const {
     return Common::StringFromFixedZeroTerminatedBuffer(application_name.data(), application_name.size());
@@ -219,4 +218,4 @@ std::vector<u8> NACP::GetRawBytes() const {
     std::memcpy(out.data(), &raw, sizeof(RawNACP));
     return out;
 }
-} // namespace FileSys
+}

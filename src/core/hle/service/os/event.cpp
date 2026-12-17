@@ -33,4 +33,4 @@ Kernel::KReadableEvent* Event::GetHandle() noexcept {
     return std::addressof(m_event->GetReadableEvent());
 }
 
-} // namespace Service
+}

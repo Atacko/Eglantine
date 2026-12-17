@@ -23,4 +23,4 @@ private:
     std::string pub_key;
 };
 
-} // namespace WebService
+}

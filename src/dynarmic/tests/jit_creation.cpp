@@ -13,7 +13,6 @@ namespace {
 
 template <typename Config, typename Jit>
 auto MinimumCacheSize(Config config, std::optional<Jit>& jit) {
-    // Measure the startup code because its size depends on the host's supported features.
     auto largest_failure = decltype(config.code_cache_size){0};
     auto smallest_success = config.code_cache_size;
     while (smallest_success - largest_failure > 1) {
@@ -28,7 +27,7 @@ auto MinimumCacheSize(Config config, std::optional<Jit>& jit) {
     return smallest_success;
 }
 
-} // namespace
+}
 
 TEST_CASE("A32 JIT initialization reports code cache exhaustion", "[jit_creation]") {
     ArmTestEnv env;
@@ -62,7 +61,7 @@ TEST_CASE("A64 JIT initialization reports code cache exhaustion", "[jit_creation
 
 TEST_CASE("A64 JIT halts when the code cache cannot fit a guest instruction", "[jit_creation]") {
     A64TestEnv env;
-    env.code_mem = {0x8b020020}; // ADD X0, X1, X2
+    env.code_mem = {0x8b020020};
     env.ticks_left = 1;
     Dynarmic::A64::UserConfig config{.callbacks = &env};
     std::optional<Dynarmic::A64::Jit> jit;
@@ -77,9 +76,9 @@ TEST_CASE("A64 JIT halts when the code cache cannot fit a guest instruction", "[
     }
 
     SECTION("lookup from generated code") {
-        env.code_mem.resize(128, 0xf9000020); // STR X0, [X1]
-        env.code_mem[0] = 0x14000002; // B +8
-        env.code_mem.push_back(0x14000000); // B .
+        env.code_mem.resize(128, 0xf9000020);
+        env.code_mem[0] = 0x14000002;
+        env.code_mem.push_back(0x14000000);
         env.ticks_left = 256;
         config.code_cache_size = smallest_success + 512;
         REQUIRE(Dynarmic::TryCreateJit(config, jit));
@@ -90,7 +89,7 @@ TEST_CASE("A64 JIT halts when the code cache cannot fit a guest instruction", "[
 
 TEST_CASE("A32 JIT halts when the code cache cannot fit a guest instruction", "[jit_creation]") {
     ArmTestEnv env;
-    env.code_mem = {0xe0810002}; // ADD R0, R1, R2
+    env.code_mem = {0xe0810002};
     env.ticks_left = 1;
     Dynarmic::A32::UserConfig config{.callbacks = &env};
     std::optional<Dynarmic::A32::Jit> jit;
@@ -105,9 +104,9 @@ TEST_CASE("A32 JIT halts when the code cache cannot fit a guest instruction", "[
     }
 
     SECTION("lookup from generated code") {
-        env.code_mem.resize(128, 0xe5810000); // STR R0, [R1]
-        env.code_mem[0] = 0xea000000; // B +8
-        env.code_mem.push_back(0xeafffffe); // B .
+        env.code_mem.resize(128, 0xe5810000);
+        env.code_mem[0] = 0xea000000;
+        env.code_mem.push_back(0xeafffffe);
         env.ticks_left = 256;
         config.code_cache_size = smallest_success + 512;
         REQUIRE(Dynarmic::TryCreateJit(config, jit));

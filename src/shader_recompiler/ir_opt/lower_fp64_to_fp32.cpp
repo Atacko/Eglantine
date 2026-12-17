@@ -175,7 +175,7 @@ void Lower(IR::Block& block, IR::Inst& inst) {
     }
 }
 
-} // Anonymous namespace
+}
 
 void LowerFp64ToFp32(IR::Program& program) {
     for (IR::Block* const block : program.blocks) {
@@ -185,4 +185,4 @@ void LowerFp64ToFp32(IR::Program& program) {
     }
 }
 
-} // namespace Shader::Optimization
+}

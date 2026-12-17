@@ -40,7 +40,7 @@ void Vote(TranslatorVisitor& v, u64 insn) {
     v.ir.SetPred(vote.pred_b, VoteOperation(v.ir, vote_pred, vote.vote_op));
     v.X(vote.dest_reg, v.ir.SubgroupBallot(vote_pred));
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::VOTE(u64 insn) {
     Vote(*this, insn);
@@ -50,4 +50,4 @@ void TranslatorVisitor::VOTE_vtg(u64) {
     LOG_WARNING(Shader, "(STUBBED) called");
 }
 
-} // namespace Shader::Maxwell
+}

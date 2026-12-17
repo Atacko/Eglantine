@@ -27,4 +27,4 @@ IECommerceInterface::IECommerceInterface(Core::System& system_)
 
 IECommerceInterface::~IECommerceInterface() = default;
 
-} // namespace Service::NS
+}

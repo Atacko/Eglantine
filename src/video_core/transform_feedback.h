@@ -27,4 +27,4 @@ struct TransformFeedbackState {
 std::pair<std::array<Shader::TransformFeedbackVarying, 256>, u32> MakeTransformFeedbackVaryings(
     const TransformFeedbackState& state);
 
-} // namespace VideoCommon
+}

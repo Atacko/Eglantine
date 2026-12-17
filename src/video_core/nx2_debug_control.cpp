@@ -43,7 +43,7 @@ void UpdatePending() {
                   std::memory_order_relaxed);
 }
 
-} // Anonymous namespace
+}
 
 void BeginSession() {
     std::scoped_lock lock{state.mutex};
@@ -272,4 +272,4 @@ bool WaitRejectApplied(u64 generation, std::chrono::milliseconds timeout) {
     }) && state.applied_generation >= generation;
 }
 
-} // namespace VideoCore::Nx2Debug
+}

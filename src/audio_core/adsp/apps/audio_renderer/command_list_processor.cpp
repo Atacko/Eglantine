@@ -101,4 +101,4 @@ u64 CommandListProcessor::Process(u32 session_id) {
     return end_time - start_time_;
 }
 
-} // namespace AudioCore::ADSP::AudioRenderer
+}

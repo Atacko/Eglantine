@@ -51,8 +51,6 @@ static std::optional<ReturnType> Decode(V& visitor, u32 instruction) noexcept {
     };
     alignas(64) static const auto table = [make_fast_index] {
         std::array<std::vector<Handler>, 0x1000> buckets{};
-        // Insert each rule in source order, visiting only the combinations of index
-        // bits it leaves unconstrained. Overlapping encodings rely on this order.
         for (const auto& rule : rules) {
             const u32 base = make_fast_index(rule.expect);
             const u32 wildcards = make_fast_index(~rule.mask);
@@ -85,4 +83,4 @@ inline std::optional<std::string_view> GetName(u32 inst) noexcept {
     return iter != list.cend() ? std::optional{iter->first} : std::nullopt;
 }
 
-}  // namespace Dynarmic::A64
+}

@@ -14,4 +14,4 @@ namespace Service::NFC {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::NFC
+}

@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-FileCopyrightText: Copyright 2014 The Android Open Source Project
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Parts of this implementation were based on:
-// https://cs.android.com/android/platform/superproject/+/android-5.1.1_r38:frameworks/native/libs/gui/BufferQueueConsumer.cpp
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -26,7 +24,6 @@ Status BufferQueueConsumer::AcquireBuffer(BufferItem* out_buffer,
                                           std::chrono::nanoseconds expected_present) {
     std::scoped_lock lock{core->mutex};
 
-    // Check that the consumer doesn't currently have the maximum number of buffers acquired.
     const s32 num_acquired_buffers{
         static_cast<s32>(std::count_if(slots.begin(), slots.end(), [](const auto& slot) {
             return slot.buffer_state == BufferState::Acquired;
@@ -38,27 +35,21 @@ Status BufferQueueConsumer::AcquireBuffer(BufferItem* out_buffer,
         return Status::InvalidOperation;
     }
 
-    // Check if the queue is empty.
     if (core->queue.empty()) {
         return Status::NoBufferAvailable;
     }
 
     auto front(core->queue.begin());
 
-    // If expected_present is specified, we may not want to return a buffer yet.
     if (expected_present.count() != 0) {
-        constexpr auto MAX_REASONABLE_NSEC = 1000000000LL; // 1 second
+        constexpr auto MAX_REASONABLE_NSEC = 1000000000LL;
 
-        // The expected_present argument indicates when the buffer is expected to be presented
-        // on-screen.
         while (core->queue.size() > 1 && !core->queue[0].is_auto_timestamp) {
             const auto& buffer_item{core->queue[1]};
 
-            // If entry[1] is timely, drop entry[0] (and repeat).
             const auto desired_present = buffer_item.timestamp;
             if (desired_present < expected_present.count() - MAX_REASONABLE_NSEC ||
                 desired_present > expected_present.count()) {
-                // This buffer is set to display in the near future, or desired_present is garbage.
                 LOG_DEBUG(Service_Nvnflinger, "nodrop desire={} expect={}", desired_present,
                           expected_present.count());
                 break;
@@ -68,7 +59,6 @@ Status BufferQueueConsumer::AcquireBuffer(BufferItem* out_buffer,
                       expected_present.count(), core->queue.size());
 
             if (core->StillTracking(*front)) {
-                // Front buffer is still in mSlots, so mark the slot as free
                 slots[front->slot].buffer_state = BufferState::Free;
             }
 
@@ -76,7 +66,6 @@ Status BufferQueueConsumer::AcquireBuffer(BufferItem* out_buffer,
             front = core->queue.begin();
         }
 
-        // See if the front buffer is ready to be acquired.
         const auto desired_present = front->timestamp;
         if (desired_present > expected_present.count() &&
             desired_present < expected_present.count() + MAX_REASONABLE_NSEC) {
@@ -94,23 +83,18 @@ Status BufferQueueConsumer::AcquireBuffer(BufferItem* out_buffer,
 
     LOG_DEBUG(Service_Nvnflinger, "acquiring slot={}", slot);
 
-    // If the front buffer is still being tracked, update its slot state
     if (core->StillTracking(*front)) {
         slots[slot].acquire_called = true;
         slots[slot].needs_cleanup_on_release = false;
         slots[slot].buffer_state = BufferState::Acquired;
     }
 
-    // If the buffer has previously been acquired by the consumer, set graphic_buffer to nullptr to
-    // avoid unnecessarily remapping this buffer on the consumer side.
     if (out_buffer->acquire_called) {
         out_buffer->graphic_buffer = nullptr;
     }
 
     core->queue.erase(front);
 
-    // We might have freed a slot while dropping old buffers, or the producer  may be blocked
-    // waiting for the number of buffers in the queue to decrease.
     core->SignalDequeueCondition();
 
     return Status::NoError;
@@ -126,13 +110,10 @@ Status BufferQueueConsumer::ReleaseBuffer(s32 slot, u64 frame_number, const Fenc
     {
         std::scoped_lock lock{core->mutex};
 
-        // If the frame number has changed because the buffer has been reallocated, we can ignore
-        // this ReleaseBuffer for the old buffer.
         if (frame_number != slots[slot].frame_number) {
             return Status::StaleBufferSlot;
         }
 
-        // Make sure this buffer hasn't been queued while acquired by the consumer.
         auto current(core->queue.begin());
         while (current != core->queue.end()) {
             if (current->slot == slot) {
@@ -144,10 +125,6 @@ Status BufferQueueConsumer::ReleaseBuffer(s32 slot, u64 frame_number, const Fenc
         }
 
         if (slots[slot].buffer_state == BufferState::Acquired) {
-            // TODO: for now, avoid resetting the fence, so that when we next return this
-            // slot to the producer, it can wait for its own fence to pass. We should fix this
-            // by properly waiting for the fence in the BufferItemConsumer.
-            // slots[slot].fence = release_fence;
             slots[slot].buffer_state = BufferState::Free;
 
             listener = core->connected_producer_listener;
@@ -169,7 +146,6 @@ Status BufferQueueConsumer::ReleaseBuffer(s32 slot, u64 frame_number, const Fenc
         core->SignalDequeueCondition();
     }
 
-    // Call back without lock held
     if (listener != nullptr) {
         listener->OnBufferReleased();
     }
@@ -238,8 +214,6 @@ Status BufferQueueConsumer::GetReleasedBuffers(u64* out_slot_mask) {
         }
     }
 
-    // Remove from the mask queued buffers for which acquire has been called, since the consumer
-    // will not receive their buffer addresses and so must retain their cached information
     auto current(core->queue.begin());
     while (current != core->queue.end()) {
         if (current->acquire_called) {
@@ -255,7 +229,6 @@ Status BufferQueueConsumer::GetReleasedBuffers(u64* out_slot_mask) {
 
 void BufferQueueConsumer::Transact(u32 code, std::span<const u8> parcel_data,
                                    std::span<u8> parcel_reply, u32 flags) {
-    // Values used by BnGraphicBufferConsumer onTransact
     enum class TransactionId {
         AcquireBuffer = 1,
         DetachBuffer = 2,
@@ -288,8 +261,6 @@ void BufferQueueConsumer::Transact(u32 code, std::span<const u8> parcel_data,
 
         status = AcquireBuffer(&item, std::chrono::nanoseconds{present_when});
 
-        // TODO: can't write this directly, needs a flattener for the sp<GraphicBuffer>
-        // parcel_out.WriteFlattened(item);
         UNREACHABLE();
     }
     case TransactionId::ReleaseBuffer: {
@@ -326,4 +297,4 @@ Kernel::KReadableEvent* BufferQueueConsumer::GetNativeHandle(u32 type_id) {
     return nullptr;
 }
 
-} // namespace Service::android
+}

@@ -56,7 +56,6 @@ static bool SharedDecodeAndOperation(TranslatorVisitor& v, bool wback, IR::MemOp
 
     IR::U64 address;
     if (Rn == Reg::SP) {
-        // TODO: Check SP Alignment
         address = v.SP(64);
     } else {
         address = v.X(64, Rn);
@@ -131,4 +130,4 @@ bool TranslatorVisitor::LDx_mult_2(bool Q, Reg Rm, Imm<4> opcode, Imm<2> size, R
     return SharedDecodeAndOperation(*this, wback, memop, Q, Rm, opcode, size, Rn, Vt);
 }
 
-}  // namespace Dynarmic::A64
+}

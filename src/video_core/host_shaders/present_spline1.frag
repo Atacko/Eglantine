@@ -1,11 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2025 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Spline (smooth linear inerpolation) with 1 texel fetch (needs bilinear to work)
-// Emulates bicubic without actually doing bicubic
-// See https://iquilezles.org/articles/texture, unfortunely there are issues with the original
-// where smoothstep "expansion" actually results in worse codegen (SPIRV-Opt does a direct conv to smoothstep)
-// TODO: Numerical analysis - fract is sawtooth func and floor, reuse params? Perhaps - no need for precision
 
 #version 460 core
 

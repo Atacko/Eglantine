@@ -16,12 +16,6 @@
 
 namespace Service::AM {
 
-// nn::am::service::IPerformanceFunctions (Switch 2), returned by IApplicationProxy command 40. The
-// application's own request is kept on its applet (so it survives the interface being opened
-// again) and read back, and Eden's CPU clock setting (Boost or Overclock) also reads as enabled.
-// The request doesn't change that setting: it scales the guest clock, which would jump under a
-// running title. Commands without a handler are auto-stubbed because the name carries the nx2:
-// prefix.
 class IPerformanceFunctions final : public ServiceFramework<IPerformanceFunctions> {
 public:
     explicit IPerformanceFunctions(Core::System& system_, std::shared_ptr<Applet> applet)
@@ -54,4 +48,4 @@ private:
     const std::shared_ptr<Applet> m_applet;
 };
 
-} // namespace Service::AM
+}

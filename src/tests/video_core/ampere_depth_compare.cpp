@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Depth-compare sampling regressions from Lichii #273.
 
 #include <array>
 #include <cstdlib>
@@ -59,7 +58,7 @@ public:
     void Dump(u64, u64) override {}
 };
 
-} // namespace
+}
 
 TEST_CASE("Depth sampling emits float image and result types for integer descriptors",
           "[video_core][spirv][depth_compare]") {

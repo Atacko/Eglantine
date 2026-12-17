@@ -39,8 +39,6 @@ def init():
     return sid
 
 
-# Read-only tools are safe to repeat, so they retry if the connection is reset mid-reply
-# (some security software interferes with loopback connections).
 RETRY_SAFE = {"status", "screenshot", "screenshot_raw", "capture_frames", "screen_state",
               "timeline", "gpu_profile", "summarize_since", "game_info", "read_memory",
               "list_threads", "process_info", "memory_map", "probe_read", "route_list",
@@ -65,7 +63,6 @@ def call(tool, args):
             raise
         except ConnectionResetError:
             if tool == "route_run" and not args.get("background"):
-                # The route ran on the server; only the reply was cut. Report its outcome.
                 status = call("route_status", {})
                 status.setdefault("result", {})["note"] = "reply was reset; this is route_status"
                 return status

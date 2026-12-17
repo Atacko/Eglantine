@@ -15,7 +15,6 @@ data class GameDir(
     var deepScan: Boolean,
     val type: DirectoryType = DirectoryType.GAME
 ) : Parcelable {
-    // Needed for JNI backward compatability
     constructor(uriString: String, deepScan: Boolean) : this(uriString, deepScan, DirectoryType.GAME)
 }
 

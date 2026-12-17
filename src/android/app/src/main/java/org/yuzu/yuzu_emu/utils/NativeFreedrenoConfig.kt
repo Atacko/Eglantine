@@ -3,16 +3,6 @@
 
 package org.yuzu.yuzu_emu.utils
 
-/**
- * Provides access to Freedreno/Turnip driver configuration through JNI bindings.
- *
- * This class allows Java/Kotlin code to configure Freedreno environment variables
- * for the GPU driver (Turnip/Freedreno) that runs in the emulator on Android.
- *
- * Variables must be set BEFORE starting emulation for them to take effect.
- *
- * See https://docs.mesa3d.org/drivers/freedreno.html for documentation.
- */
 object NativeFreedrenoConfig {
 
     @Synchronized
@@ -64,20 +54,13 @@ object NativeFreedrenoConfig {
     external fun deletePerGameConfig(programId: String): Boolean
 }
 
-/**
- * Data class representing a Freedreno preset configuration.
- * Presets are commonly used debugging/profiling configurations.
- */
 data class FreedrenoPreset(
-    val name: String,           // Display name (e.g., "Debug - CPU Memory")
-    val description: String,    // Description of what this preset does
-    val icon: String,           // Icon identifier
-    val variables: Map<String, String> // Map of env vars to set
+    val name: String,
+    val description: String,
+    val icon: String,
+    val variables: Map<String, String>
 )
 
-/**
- * Predefined Freedreno presets for quick configuration.
- */
 object FreedrenoPresets {
 
     val DEBUG_CPU_MEMORY = FreedrenoPreset(
@@ -157,7 +140,7 @@ object FreedrenoPresets {
         name = "Performance - Default",
         description = "Clear all debug options for performance",
         icon = "ic_performance",
-        variables = emptyMap()  // Clears all when applied
+        variables = emptyMap()
     )
 
     val ALL_PRESETS = listOf(

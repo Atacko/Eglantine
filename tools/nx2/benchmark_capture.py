@@ -238,8 +238,6 @@ class Capture:
 
     def _composite(self, stopped):
         panels = sorted(self._overlay_directory.glob("*.png"), key=lambda path: int(path.stem))
-        # Hold each actual panel until its successor; retain the latest one from before
-        # video startup at timestamp zero. Video frames come from the separate X11 capture.
         panels = [(max(0.0, int(path.stem) / 1e9 - self._video_start), path.name)
                   for path in panels if int(path.stem) / 1e9 <= stopped]
         first = max((index for index, (stamp, _) in enumerate(panels) if stamp == 0), default=0)

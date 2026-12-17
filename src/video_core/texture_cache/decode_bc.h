@@ -16,4 +16,4 @@ namespace VideoCommon {
 void DecompressBCn(std::span<const u8> input, std::span<u8> output, BufferImageCopy& copy,
                    VideoCore::Surface::PixelFormat pixel_format);
 
-} // namespace VideoCommon
+}

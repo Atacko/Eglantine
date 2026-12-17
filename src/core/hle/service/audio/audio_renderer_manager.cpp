@@ -47,7 +47,6 @@ Result IAudioRendererManager::OpenAudioRenderer(
     InCopyHandle<Kernel::KProcess> process_handle, ClientAppletResourceUserId aruid) {
     LOG_DEBUG(Service_Audio, "called");
 
-    // Before a session ID is taken: only a renderer gives its ID back.
     if (!process_handle) {
         LOG_ERROR(Service_Audio, "Invalid handles");
         R_THROW(Audio::ResultInvalidHandle);
@@ -116,4 +115,4 @@ Result IAudioRendererManager::GetAudioDeviceServiceWithRevisionInfo(
     R_SUCCEED();
 }
 
-} // namespace Service::Audio
+}

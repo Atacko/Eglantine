@@ -441,9 +441,7 @@ void Java_org_yuzu_yuzu_1emu_features_input_NativeInput_loadPerGameConfiguration
     auto& global_player = Settings::values.players.GetValue(true)[j_player_index];
     player.profile_name = profile_name;
     global_player.profile_name = profile_name;
-    // Read from the profile into the custom player settings
     LoadProfile(profile_name, j_player_index);
-    // Make sure the controller is connected
     player.connected = true;
 
     emulated_controller->ReloadFromSettings();
@@ -451,7 +449,6 @@ void Java_org_yuzu_yuzu_1emu_features_input_NativeInput_loadPerGameConfiguration
     if (j_player_index > 0) {
         return;
     }
-    // Handle Handheld cases
     auto& handheld_player = Settings::values.players.GetValue()[HANDHELD_INDEX];
     auto* handheld_controller = hid_core.GetEmulatedController(Core::HID::NpadIdType::Handheld);
     if (player.controller_type == Settings::ControllerType::Handheld) {
@@ -483,7 +480,6 @@ void Java_org_yuzu_yuzu_1emu_features_input_NativeInput_updateMappingsWithDefaul
     jstring j_display_name) {
     auto& input_subsystem = EmulationSession::GetInstance().GetInputSubsystem();
 
-    // Clear all previous mappings
     for (int button_id = 0; button_id < Settings::NativeButton::NumButtons; ++button_id) {
         ApplyControllerConfig(j_player_index, [&](Core::HID::EmulatedController* controller) {
             controller->SetButtonParam(button_id, {});
@@ -495,7 +491,6 @@ void Java_org_yuzu_yuzu_1emu_features_input_NativeInput_updateMappingsWithDefaul
         });
     }
 
-    // Apply new mappings
     auto device = Common::ParamPackage(Common::Android::GetJString(env, j_device_params));
     auto button_mappings = input_subsystem.GetButtonMappingForDevice(device);
     auto analog_mappings = input_subsystem.GetAnalogMappingForDevice(device);
@@ -632,7 +627,6 @@ void Java_org_yuzu_yuzu_1emu_features_input_NativeInput_connectControllersImpl(
 
 void Java_org_yuzu_yuzu_1emu_features_input_NativeInput_resetControllerMappings(
     JNIEnv* env, jobject j_obj, jint j_player_index) {
-    // Clear all previous mappings
     for (int button_id = 0; button_id < Settings::NativeButton::NumButtons; ++button_id) {
         ApplyControllerConfig(j_player_index, [&](Core::HID::EmulatedController* controller) {
             controller->SetButtonParam(button_id, {});
@@ -645,4 +639,4 @@ void Java_org_yuzu_yuzu_1emu_features_input_NativeInput_resetControllerMappings(
     }
 }
 
-} // extern "C"
+}

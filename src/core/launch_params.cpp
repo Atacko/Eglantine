@@ -28,8 +28,6 @@
 namespace Core {
 
 const char* LaunchShortcutLongOption(const char* arg) noexcept {
-    // Exact legacy tokens only: getopt would read "-qlaunch" as the short option cluster
-    // -q -l -a -u nch and never set the flag (#1002).
     static constexpr std::pair<std::string_view, const char*> legacy_shortcuts[] = {
         {"-hlaunch", "--hlaunch"},
         {"-qlaunch", "--qlaunch"},
@@ -43,7 +41,6 @@ const char* LaunchShortcutLongOption(const char* arg) noexcept {
     return nullptr;
 }
 
-/// Parses a whole decimal TCP port (1-65535); nullopt for anything else.
 static std::optional<u16> ParsePort(const char* text) {
     char* end = nullptr;
     const unsigned long port = std::strtoul(text, &end, 10);
@@ -53,11 +50,9 @@ static std::optional<u16> ParsePort(const char* text) {
     return static_cast<u16>(port);
 }
 
-/// Parses the command line options into a LaunchParams.
 LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept {
     LaunchParams p{};
 
-    // Parse from a clean getopt state so the function can be called more than once (tests).
     optind = 1;
 
     int option_index = 0;
@@ -98,9 +93,6 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
         // clang-format on
     };
 
-    // Qt shortcuts used to write the tokens "-qlaunch", "-hlaunch" and "-setup", which getopt
-    // splits into short options instead of parsing the token. Rewrite them to the long form
-    // before getopt sees them; arguments after "--" stay untouched.
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--") == 0) {
             break;
@@ -111,12 +103,9 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
     }
 
     while (optind < argc) {
-        // -d takes an optional port (-d1234); -i takes the input profile. Both read optarg but
-        // were declared without arguments, so optarg was null and they crashed.
         if (int arg = getopt_long(argc, argv, "d::c:fhg:m:p:u:vi:nsx", long_options, &option_index); arg != -1) {
             switch (arg) {
             case 'd':
-                // Without a port, the configured one is used (the config is not loaded yet).
                 p.enable_gdbstub = true;
                 if (optarg != nullptr) {
                     if (const auto port = ParsePort(optarg)) {
@@ -153,7 +142,6 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 }
                 break;
             case 'R':
-                // Read by the tester build launcher, nothing to do here.
                 break;
             case 'W':
                 p.mcp_allow_writes = true;
@@ -207,8 +195,6 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
             case 'm': {
                 p.use_multiplayer = true;
                 const std::string str_arg(optarg);
-                // regex to check if the format is nickname:password@ip:port
-                // with optional :password
                 const std::regex re("^([^:]+)(?::(.+))?@([^:]+)(?::([0-9]+))?$");
                 if (std::regex_match(str_arg, re)) {
                     std::smatch match;
@@ -231,11 +217,9 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 ++optind;
                 break;
             case 'u': {
-                // Launch game with a specific user
                 bool argument_ok = isdigit(optarg[0]) != 0;
                 p.selected_user = atoi(optarg);
                 if (!argument_ok) {
-                    // try to look it up by username, only finds the first username that matches.
                     auto const user_idx = system.GetProfileManager().GetUserIndex(optarg);
                     if (user_idx != std::nullopt) {
                         p.selected_user = user_idx.value();
@@ -266,8 +250,6 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
                 break;
             }
         } else {
-            // Non-option arguments, including anything after "--", where the legacy shortcut
-            // tokens were not rewritten.
             if (strcmp(argv[optind], "-hlaunch") == 0) {
                 p.launch_hlaunch = true;
             } else if (strcmp(argv[optind], "-qlaunch") == 0) {
@@ -275,7 +257,6 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
             } else if (strcmp(argv[optind], "-setup") == 0) {
                 p.launch_setup = true;
             } else {
-                // qt feeds utf8 data, sdl frontend feeds raw utf16 data
 #ifdef _WIN32
                 p.filepath = argv_w != nullptr
                     ? Common::UTF16ToUTF8(argv_w[optind])
@@ -301,10 +282,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
     return p;
 }
 
-/// Applies the parsed command line options to the log filter and settings.
 void ApplyLaunchParams(LaunchParams const& lp) noexcept {
-    // apply the log_filter setting
-    // the logger was initialized before and doesn't pick up the filter on its own
     Common::Log::Filter filter{};
     filter.ParseFilterString(lp.log_filter.value_or(Settings::values.log_filter.GetValue()));
     Common::Log::SetGlobalFilter(filter);

@@ -40,4 +40,4 @@ void SetActiveFxPreset(std::string_view name);
 
 bool IsActiveFxPresetModified();
 
-} // namespace VideoCore
+}

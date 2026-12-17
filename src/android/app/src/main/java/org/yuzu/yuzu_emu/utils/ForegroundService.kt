@@ -3,7 +3,6 @@
 
 // Copyright 2023 Citra Emulator Project
 // Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
 
 package org.yuzu.yuzu_emu.utils
 
@@ -16,10 +15,6 @@ import androidx.core.app.NotificationManagerCompat
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.activities.EmulationActivity
 
-/**
- * A service that shows a permanent notification in the background to avoid the app getting
- * cleared from memory by the system.
- */
 class ForegroundService : Service() {
     companion object {
         const val EMULATION_RUNNING_NOTIFICATION = 0x1000
@@ -28,7 +23,6 @@ class ForegroundService : Service() {
     }
 
     private fun showRunningNotification() {
-        // Intent is used to resume emulation if the notification is clicked
         val contentIntent = PendingIntent.getActivity(
             this,
             0,

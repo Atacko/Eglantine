@@ -52,8 +52,6 @@ TEST_CASE("Covered-page tracking preserves queries and never loses registered us
         }
         const bool actual = cached.IsUsed(offset, size);
         CHECK(actual == control.IsUsed(offset, size));
-        // Existing queries can conservatively include an earlier prefix of the last page.
-        // Every byte marked in the independent oracle must nevertheless remain observable.
         CHECK((!expected || actual));
     };
     for (u32 iteration = 0; iteration < 1000; ++iteration) {

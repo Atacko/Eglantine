@@ -46,7 +46,7 @@ void LoopProcess(Core::System& system) {
     auto server_manager = std::make_unique<ServerManager>(system);
 
     server_manager->RegisterNamedService("psm", std::make_shared<PSM>(system));
-    if (1 /* not retail */) {
+    if (1 ) {
         server_manager->RegisterNamedService("psm:manu", std::make_shared<PSM_MANU>(system));
         server_manager->RegisterNamedService("powctl", std::make_shared<POWCTL>(system));
     }
@@ -54,4 +54,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::PTM
+}

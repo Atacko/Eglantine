@@ -14,4 +14,4 @@ namespace Service::AM {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::AM
+}

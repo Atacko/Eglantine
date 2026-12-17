@@ -43,4 +43,4 @@ Result NetConnect::RequestExit() {
     R_SUCCEED();
 }
 
-} // namespace Service::AM::Frontend
+}

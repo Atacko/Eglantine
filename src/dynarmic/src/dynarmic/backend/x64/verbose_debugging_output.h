@@ -21,7 +21,7 @@ using Vector = std::array<u64, 2>;
 
 #ifdef _MSC_VER
 #    pragma warning(push)
-#    pragma warning(disable : 4324)  // Structure was padded due to alignment specifier
+#    pragma warning(disable : 4324)
 #endif
 
 struct alignas(16) RegisterData {
@@ -37,4 +37,4 @@ struct alignas(16) RegisterData {
 
 void PrintVerboseDebuggingOutputLine(RegisterData& reg_data, HostLoc hostloc, size_t inst_index, size_t bitsize);
 
-}  // namespace Dynarmic::Backend::X64
+}

@@ -110,4 +110,4 @@ private:
     u64 frame{};
 };
 
-} // namespace Vulkan
+}

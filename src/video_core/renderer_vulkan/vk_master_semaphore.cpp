@@ -63,7 +63,6 @@ VkResult MasterSemaphore::TryWait(u64 tick) {
                          string_VkResult(result));
             return result;
         }
-        // A successful driver wait proves the tick completed even before the next counter read.
         u64 completed = KnownGpuTick();
         while (completed < value &&
                !gpu_tick.compare_exchange_weak(completed, value, std::memory_order_release,
@@ -132,7 +131,7 @@ constexpr std::pair<std::array<VkCommandBuffer, 2>, u32> MakeCommandBuffers(
     cmdbuffers[count++] = cmdbuf;
     return {cmdbuffers, count};
 }
-} // Anonymous namespace
+}
 
 VkResult MasterSemaphore::SubmitQueueTimeline(vk::CommandBuffer& cmdbuf,
                                               vk::CommandBuffer& upload_cmdbuf,
@@ -199,14 +198,13 @@ VkResult MasterSemaphore::SubmitQueueTimeline(vk::CommandBuffer& cmdbuf,
     const auto [cmdbuffers, num_cmdbuffers] = MakeCommandBuffers(*cmdbuf, *upload_cmdbuf);
 
     const u32 num_wait_semaphores = wait_semaphore ? 1 : 0;
-    // Pointers must be null when the count is zero (best-practices)
     const VkSemaphore* p_wait_sems =
         (num_wait_semaphores > 0) ? &wait_semaphore : nullptr;
     const VkPipelineStageFlags* p_wait_masks =
         (num_wait_semaphores > 0) ? &wait_stage_mask : nullptr;
     const VkSemaphore* p_signal_sems =
         (num_signal_semaphores > 0) ? signal_semaphores.data() : nullptr;
-    const u64 wait_zero = 0; // dummy for binary wait
+    const u64 wait_zero = 0;
     const VkTimelineSemaphoreSubmitInfo timeline_si{
         .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
         .pNext = nullptr,
@@ -348,7 +346,6 @@ void MasterSemaphore::WaitThread(std::stop_token token) {
                          host_tick, string_VkResult(result));
             {
                 std::scoped_lock lock{wait_mutex};
-                // Keep the fence alive until teardown in case the submission is still in flight.
                 wait_queue.emplace(host_tick, std::move(fence));
                 fence_failure = result;
             }
@@ -393,4 +390,4 @@ VkResult MasterSemaphore::GetFreeFence(vk::Fence& fence) {
     return result;
 }
 
-} // namespace Vulkan
+}

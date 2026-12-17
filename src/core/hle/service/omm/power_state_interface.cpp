@@ -32,4 +32,4 @@ IPowerStateInterface::IPowerStateInterface(Core::System& system_)
 
 IPowerStateInterface::~IPowerStateInterface() = default;
 
-} // namespace Service::OMM
+}

@@ -41,17 +41,14 @@ void ConfigureGraphicsAdvanced::SetConfiguration() {}
 void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builder) {
     auto& normal_layout = *ui->normal_target->layout();
 
-    // A map will sort the data for us
     std::map<u32, QWidget*> normal_hold{};
 
     for (auto setting :
          Settings::values.linkage.by_category[Settings::Category::RendererAdvanced]) {
-        // The global configuration shows these under Performance > Shaders.
         if (Settings::IsConfiguringGlobal() &&
             ConfigureShaders::IsShaderSetting(setting->Id())) {
             continue;
         }
-        // Only the game's Tweaks tab in its properties shows these.
         if (Settings::IsGameTweak(setting->GetLabel())) {
             continue;
         }
@@ -73,7 +70,6 @@ void ConfigureGraphicsAdvanced::Setup(const ConfigurationShared::Builder& builde
 
         normal_hold.emplace(id, widget);
 
-        // Keep track of enable_compute_pipelines so we can display it when needed
         if (setting->Id() == Settings::values.enable_compute_pipelines.Id()) {
             checkbox_enable_compute_pipelines = widget;
         }

@@ -21,11 +21,6 @@
 
 namespace Dynarmic::A64 {
 
-/**
- * LocationDescriptor describes the location of a basic block.
- * The location is not solely based on the PC because other flags influence the way
- * instructions should be translated.
- */
 class LocationDescriptor {
 public:
     static constexpr size_t pc_bit_count = 56;
@@ -68,8 +63,6 @@ public:
     }
 
     u64 UniqueHash() const noexcept {
-        // This value MUST BE UNIQUE.
-        // This calculation has to match up with EmitTerminalPopRSBHint
         const u64 fpcr_u64 = static_cast<u64>(fpcr.Value()) << fpcr_shift;
         const u64 single_stepping_u64 = static_cast<u64>(single_stepping) << single_stepping_bit;
         return pc | fpcr_u64 | single_stepping_u64;
@@ -80,19 +73,14 @@ public:
     }
 
 private:
-    u64 pc;         ///< Current program counter value.
-    FP::FPCR fpcr;  ///< Floating point control register.
+    u64 pc;
+    FP::FPCR fpcr;
     bool single_stepping;
 };
 
-/**
- * Provides a string representation of a LocationDescriptor.
- *
- * @param descriptor The descriptor to get a string representation of
- */
 std::string ToString(const LocationDescriptor& descriptor);
 
-}  // namespace Dynarmic::A64
+}
 
 namespace std {
 template<>
@@ -107,7 +95,7 @@ struct hash<Dynarmic::A64::LocationDescriptor> {
         return std::hash<u64>()(x.UniqueHash());
     }
 };
-}  // namespace std
+}
 
 template<>
 struct fmt::formatter<Dynarmic::A64::LocationDescriptor> : fmt::formatter<std::string> {

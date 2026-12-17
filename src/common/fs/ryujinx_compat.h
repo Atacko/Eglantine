@@ -20,12 +20,12 @@ std::filesystem::path GetRyuSavePath(const u64 &save_id);
 std::filesystem::path GetRyuSavePath(const std::filesystem::path &path, const u64 &save_id);
 
 enum class IMENReadResult {
-    Nonexistent,  // ryujinx not found
-    NoHeader,     // file isn't big enough for header
-    InvalidMagic, // no IMKV or IMEN header
-    Misaligned,   // file isn't aligned to expected IMEN boundaries
-    NoImens,      // no-op, there are no IMENs
-    Success,      // :)
+    Nonexistent,
+    NoHeader,
+    InvalidMagic,
+    Misaligned,
+    NoImens,
+    Success,
 };
 
 struct IMEN
@@ -38,4 +38,4 @@ static_assert(sizeof(IMEN) == 0x10, "IMEN has incorrect size.");
 
 IMENReadResult ReadKvdb(const std::filesystem::path &path, std::vector<IMEN> &imens);
 
-} // namespace Common::FS
+}

@@ -21,4 +21,4 @@ public:
     ~IFinalOutputRecorderManagerForApplet() override;
 };
 
-} // namespace Service::Audio
+}

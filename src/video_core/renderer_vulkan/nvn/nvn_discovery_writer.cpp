@@ -185,7 +185,6 @@ RotatingWriter::Result RotatingWriter::Append(const std::vector<u8>& framed, boo
         const size_t desired_bytes = (std::max)(framed.size() + HEADER_BYTES, impl->max_bytes * 3 / 4);
         auto selected = impl->frames;
         size_t bytes = impl->file_bytes;
-        // Compact once, preserving the startup prefix and the most recent records.
         const size_t keep = (std::min)(impl->pinned, selected.size());
         size_t discard = 0;
         while (keep + discard < selected.size() &&
@@ -259,4 +258,4 @@ bool RetryQueue::Drain(RotatingWriter& writer, size_t& rejected) {
 }
 
 
-} // namespace Vulkan::Nvn::Discovery
+}

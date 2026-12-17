@@ -35,7 +35,6 @@ class SystemInfoDialogFragment : DialogFragment() {
 
     private fun populateSystemInfo() {
         val systemInfo = buildString {
-            // General Device Info
             appendLine("=== ${getString(R.string.general_information)} ===")
             appendLine("${getString(R.string.device_manufacturer)}: ${Build.MANUFACTURER}")
             appendLine("${getString(R.string.device_model)}: ${Build.MODEL}")
@@ -61,7 +60,6 @@ class SystemInfoDialogFragment : DialogFragment() {
 
             appendLine()
 
-            // GPU Info
             appendLine("=== ${getString(R.string.gpu_information)} ===")
             try {
                 val gpuModel = NativeLibrary.getGpuModel()
@@ -89,7 +87,6 @@ class SystemInfoDialogFragment : DialogFragment() {
             }
             appendLine()
 
-            // Memory Info
             appendLine("=== ${getString(R.string.memory_info)} ===")
 
             val activityManager =

@@ -4,10 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Artifacts the emulator writes to disk: shader and macro dumps (dump directory), the reporter's
-// JSON reports (<log dir>/<type>/) and the FS access log games can emit. Every path is resolved
-// and checked to stay inside those folders; the keys, config and NAND folders are never listed or
-// read, even when the dump directory is configured to contain them. Reads are size-bounded.
 
 #include <algorithm>
 #include <array>
@@ -38,34 +34,27 @@ namespace {
 
 namespace fs = std::filesystem;
 
-/// Report folders the reporter (core/reporter.cpp) writes under the log directory.
 constexpr std::array<std::string_view, 7> kReportTypes{
     "crash_report", "svc_break_report", "unimpl_func_report", "unimpl_applet_report",
     "error_report", "play_report",      "user_report",
 };
 
-/// Upper bound on directory entries visited by one listing, so a huge dump folder (e.g. RomFS
-/// dumps) cannot stall the call.
 constexpr size_t kMaxScannedEntries = 200000;
 
-/// Longest FS access log line returned; longer lines are cut.
 constexpr size_t kMaxLineLength = 1000;
 
-/// ASCII lower-case copy of s, for case-insensitive matching.
 std::string Lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return s;
 }
 
-/// p with symlinks and dot segments resolved (the missing tail is kept lexically); empty on error.
 fs::path Canonical(const fs::path& p) {
     std::error_code ec;
     fs::path out = fs::weakly_canonical(p, ec);
     return ec ? fs::path{} : out;
 }
 
-/// Whether the canonical path `child` is `base` itself or below it.
 bool IsWithin(const fs::path& child, const fs::path& base) {
     if (child.empty() || base.empty()) {
         return false;
@@ -78,7 +67,6 @@ bool IsWithin(const fs::path& child, const fs::path& base) {
     return first == rel.end() || *first != "..";
 }
 
-/// Canonical folders that must never be exposed: keys, config (credentials) and the emulated NAND.
 std::vector<fs::path> SensitiveDirs() {
     using Common::FS::EdenPath;
     std::vector<fs::path> dirs;
@@ -90,7 +78,6 @@ std::vector<fs::path> SensitiveDirs() {
     return dirs;
 }
 
-/// Whether a canonical path is in a sensitive folder or is a key file.
 bool IsSensitive(const fs::path& path, const std::vector<fs::path>& sensitive) {
     if (Lower(Common::FS::PathToUTF8String(path.extension())) == ".keys") {
         return true;
@@ -99,23 +86,16 @@ bool IsSensitive(const fs::path& path, const std::vector<fs::path>& sensitive) {
                        [&](const fs::path& dir) { return IsWithin(path, dir); });
 }
 
-/// Canonical dump directory, or empty if it cannot be resolved.
 fs::path DumpRoot() {
     return Canonical(Common::FS::GetEdenPath(Common::FS::EdenPath::DumpDir));
 }
 
-/// A path relative to `root` as UTF-8 with forward slashes.
 std::string RelativeString(const fs::path& path, const fs::path& root) {
     std::string s = Common::FS::PathToUTF8String(path.lexically_relative(root));
     std::replace(s.begin(), s.end(), '\\', '/');
     return s;
 }
 
-/**
- * Resolves a caller-supplied relative path inside `root` (canonical).
- * @return The canonical path, or empty with `error` set when the path is absolute, contains '..',
- *         resolves outside root (e.g. through a link) or into a sensitive folder.
- */
 fs::path ResolveInside(const fs::path& root, const std::string& rel, std::string& error) {
     if (root.empty()) {
         error = "the dump directory could not be resolved";
@@ -140,13 +120,11 @@ fs::path ResolveInside(const fs::path& root, const std::string& rel, std::string
     return resolved;
 }
 
-/// Milliseconds since a file's last write (0 if in the future or unreadable).
 s64 AgeMs(fs::file_time_type written) {
     const auto age = fs::file_time_type::clock::now() - written;
     return std::max<s64>(0, std::chrono::duration_cast<std::chrono::milliseconds>(age).count());
 }
 
-/// Length of the valid UTF-8 sequence at the start of `d`, or 0 if invalid or cut off.
 size_t Utf8SequenceLength(std::span<const u8> d) {
     const u8 c = d[0];
     if (c < 0x80) {
@@ -179,11 +157,6 @@ size_t Utf8SequenceLength(std::span<const u8> d) {
     return len;
 }
 
-/**
- * Whether bytes are text: valid UTF-8 with no control characters besides tab, CR and LF.
- * @param text_len Set to the length of the text, which excludes a multi-byte character cut off
- *                 at the end of the buffer (only allowed when `cut` is true).
- */
 bool LooksLikeText(std::span<const u8> d, bool cut, size_t& text_len) {
     size_t i = 0;
     while (i < d.size()) {
@@ -193,7 +166,6 @@ bool LooksLikeText(std::span<const u8> d, bool cut, size_t& text_len) {
         }
         const size_t n = Utf8SequenceLength(d.subspan(i));
         if (n == 0) {
-            // A lead byte whose continuation lies past the end of this read.
             const size_t rest = d.size() - i;
             if (cut && rest < 4 && c >= 0xC2 && c <= 0xF4 &&
                 std::all_of(d.begin() + static_cast<std::ptrdiff_t>(i) + 1, d.end(),
@@ -208,7 +180,6 @@ bool LooksLikeText(std::span<const u8> d, bool cut, size_t& text_len) {
     return true;
 }
 
-/// Copy of bytes as valid UTF-8, with invalid bytes replaced by U+FFFD (JSON needs valid UTF-8).
 std::string SanitizeUtf8(std::span<const u8> d) {
     std::string out;
     out.reserve(d.size());
@@ -226,12 +197,10 @@ std::string SanitizeUtf8(std::span<const u8> d) {
     return out;
 }
 
-/// SanitizeUtf8 for a string.
 std::string SanitizeUtf8(std::string_view s) {
     return SanitizeUtf8(std::span<const u8>{reinterpret_cast<const u8*>(s.data()), s.size()});
 }
 
-/// The three dump settings and the dump directory, as dump_set reports them.
 json DumpStateJson() {
     const fs::path dir = Common::FS::GetEdenPath(Common::FS::EdenPath::DumpDir);
     std::error_code ec;
@@ -242,8 +211,6 @@ json DumpStateJson() {
                 {"dump_dir_exists", fs::is_directory(dir, ec)}};
 }
 
-/// dump_set: turns guest shader, SPIR-V and macro dumping on or off. All settings are read at
-/// compile time, so a change applies to the next shader or macro compiled.
 ToolResult DumpSet(ToolContext& ctx, const json& args) {
     const auto set = [&](const char* key, Settings::Setting<bool>& setting, const char* label) {
         if (!args.contains(key)) {
@@ -268,8 +235,6 @@ ToolResult DumpSet(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// dump_list: regular files under the dump directory (or a subfolder), newest first, filtered by
-/// age and a case-insensitive path substring. Links and sensitive folders are skipped.
 ToolResult DumpList(ToolContext&, const json& args) {
     const fs::path root = DumpRoot();
     fs::path dir = root;
@@ -357,8 +322,6 @@ ToolResult DumpList(ToolContext&, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// dump_read: up to `length` bytes of one dump file from `offset`, as text (valid UTF-8 without
-/// control characters) or lowercase hex. The path must resolve inside the dump directory.
 ToolResult DumpRead(ToolContext&, const json& args) {
     const std::string rel = args.at("path").get<std::string>();
     std::string error;
@@ -412,20 +375,16 @@ ToolResult DumpRead(ToolContext&, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// Whether `name` is one of kReportTypes.
 bool IsReportType(std::string_view name) {
     return std::find(kReportTypes.begin(), kReportTypes.end(), name) != kReportTypes.end();
 }
 
-/// Reporter settings and the hint to turn it on, shared by the report tools.
 void AddReportingState(json& out) {
     out["reporting_enabled"] = Settings::values.reporting_services.GetValue();
     out["hint"] = "Reports are written only while reporting_services is on (settings_set "
                   "{values: {\"reporting_services\": true}}); turn it on before reproducing.";
 }
 
-/// report_list: the reporter's JSON files, newest first, from one type folder or all of them.
-/// File names are <TITLEID>_<timestamp>.json; title_id and timestamp are parsed from them.
 ToolResult ReportList(ToolContext&, const json& args) {
     const fs::path log_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir);
     std::vector<std::string_view> types(kReportTypes.begin(), kReportTypes.end());
@@ -490,8 +449,6 @@ ToolResult ReportList(ToolContext&, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// report_read: one report parsed as JSON. The file must be a plain <name>.json in the type's
-/// folder and no larger than max_bytes.
 ToolResult ReportRead(ToolContext&, const json& args) {
     const std::string type = args.at("type").get<std::string>();
     const std::string file = args.at("file").get<std::string>();
@@ -531,8 +488,6 @@ ToolResult ReportRead(ToolContext&, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// fs_access_log: lines of <sdmc>/FsAccessLog.txt after since_line (1-based numbering), filtered
-/// by a case-insensitive substring. A missing file is an empty result, not an error.
 ToolResult FsAccessLog(ToolContext&, const json& args) {
     const fs::path path =
         Common::FS::GetEdenPath(Common::FS::EdenPath::SDMCDir) / "FsAccessLog.txt";
@@ -584,7 +539,6 @@ ToolResult FsAccessLog(ToolContext&, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// The `type` argument schema: one of kReportTypes.
 json ReportTypeSchema() {
     json values = json::array();
     for (const auto t : kReportTypes) {
@@ -593,9 +547,8 @@ json ReportTypeSchema() {
     return json{{"type", "string"}, {"enum", std::move(values)}};
 }
 
-} // namespace
+}
 
-/// Registers dump_set, dump_list, dump_read, report_list, report_read and fs_access_log.
 void RegisterArtifactTools(ToolRegistry& registry) {
     registry.Add(Tool{
         .name = "dump_set",
@@ -695,4 +648,4 @@ void RegisterArtifactTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

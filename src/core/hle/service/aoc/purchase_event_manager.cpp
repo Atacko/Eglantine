@@ -67,4 +67,4 @@ Result IPurchaseEventManager::PopPurchasedProductInfoWithUid() {
     R_RETURN(ResultNoPurchasedProductInfoAvailable);
 }
 
-} // namespace Service::AOC
+}

@@ -12,13 +12,10 @@
 
 namespace Dynarmic::A32 {
 
-// CPS<effect> <iflags>{, #<mode>}
-// CPS #<mode>
 bool TranslatorVisitor::arm_CPS() {
     UNREACHABLE();
 }
 
-// MRS<c> <Rd>, <spec_reg>
 bool TranslatorVisitor::arm_MRS(Cond cond, Reg d) {
     if (d == Reg::PC) {
         return UnpredictableInstruction();
@@ -32,7 +29,6 @@ bool TranslatorVisitor::arm_MRS(Cond cond, Reg d) {
     return true;
 }
 
-// MSR<c> <spec_reg>, #<const>
 bool TranslatorVisitor::arm_MSR_imm(Cond cond, unsigned mask, int rotate, Imm<8> imm8) {
     ASSERT(mask != 0 && "Decode error");
 
@@ -64,7 +60,6 @@ bool TranslatorVisitor::arm_MSR_imm(Cond cond, unsigned mask, int rotate, Imm<8>
     return true;
 }
 
-// MSR<c> <spec_reg>, <Rn>
 bool TranslatorVisitor::arm_MSR_reg(Cond cond, unsigned mask, Reg n) {
     if (mask == 0) {
         return UnpredictableInstruction();
@@ -105,20 +100,17 @@ bool TranslatorVisitor::arm_MSR_reg(Cond cond, unsigned mask, Reg n) {
     return true;
 }
 
-// RFE{<amode>} <Rn>{!}
 bool TranslatorVisitor::arm_RFE() {
     UNREACHABLE();
 }
 
-// SETEND <endian_specifier>
 bool TranslatorVisitor::arm_SETEND(bool E) {
     ir.SetTerm(IR::Term::LinkBlock{ir.current_location.AdvancePC(4).SetEFlag(E)});
     return false;
 }
 
-// SRS{<amode>} SP{!}, #<mode>
 bool TranslatorVisitor::arm_SRS() {
     UNREACHABLE();
 }
 
-}  // namespace Dynarmic::A32
+}

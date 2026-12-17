@@ -14,7 +14,7 @@
 #define BINDING_INPUT_BUFFER 0
 #define BINDING_OUTPUT_IMAGE 1
 
-#else // ^^^ Vulkan ^^^ // vvv OpenGL vvv
+#else
 
 #define BEGIN_PUSH_CONSTANTS
 #define END_PUSH_CONSTANTS
@@ -61,8 +61,6 @@ const uint JUST_BITS = 0u;
 const uint QUINT = 1u;
 const uint TRIT = 2u;
 
-// ASTC Encodings data, sorted in ascending order based on their BitLength value
-// (see GetBitLength() function)
 const uint encoding_values[22] = uint[](
     (JUST_BITS), (JUST_BITS | (1u << 8u)), (TRIT), (JUST_BITS | (2u << 8u)),
     (QUINT), (TRIT | (1u << 8u)), (JUST_BITS | (3u << 8u)), (QUINT | (1u << 8u)),
@@ -71,13 +69,10 @@ const uint encoding_values[22] = uint[](
     (QUINT | (4u << 8u)), (TRIT | (5u << 8u)), (JUST_BITS | (7u << 8u)), (QUINT | (5u << 8u)),
     (TRIT | (6u << 8u)), (JUST_BITS | (8u << 8u)));
 
-// Input ASTC texture globals
 int total_bitsread = 0;
 uvec4 local_buff;
 
-// Color data globals
 #ifdef NVN_ASTC
-// A partial trit or quint at the end of the bitstream can read the following word.
 uvec4 color_endpoint_data = uvec4(0u);
 #else
 uvec4 color_endpoint_data;
@@ -85,14 +80,12 @@ uvec4 color_endpoint_data;
 int color_bitsread = 0;
 
 #define MAX_WEIGHT_VALUES 64
-// Bank-conflict-free per-thread 16-bit storage (8 KiB <= 16 KiB Vulkan/GL minimum, 1 column per thread)
 shared uint s_result[32][64];
 
 int result_index = 0;
 uint result_vector_max_index;
 bool result_limit_reached = false;
 
-// EncodingData helpers
 uint Encoding(EncodingData val) {
     return bitfieldExtract(val.data, 0, 8);
 }
@@ -155,7 +148,6 @@ EncodingData UnpackEncoding16(uint p) {
 
 void ResultEmplaceBack(EncodingData val) {
     if (result_index >= result_vector_max_index) {
-        // Alert callers to avoid decoding more than needed by this phase
         result_limit_reached = true;
         return;
     }
@@ -240,7 +232,6 @@ uint Hash52(uint p) {
     return p;
 }
 
-// What Select2DPartition derives from the seed and the partition count alone, once per block.
 struct PartitionSetup {
     uvec4 x_scale;
     uvec4 y_scale;
@@ -290,7 +281,6 @@ PartitionSetup SetupPartition(uint seed, uint partition_count) {
     setup.x_scale = uvec4(seed1, seed3, seed5, seed7);
     setup.y_scale = uvec4(seed2, seed4, seed6, seed8);
     setup.offset = uvec4(rnum >> 14, rnum >> 10, rnum >> 6, rnum >> 2);
-    // The unused partitions always compare as 0.
     if (partition_count < 4) {
         setup.x_scale.w = 0;
         setup.y_scale.w = 0;
@@ -368,7 +358,6 @@ EncodingData GetEncodingFromVector(uint index) {
     return UnpackEncoding16(GetResultU16(index));
 }
 
-// Returns the number of bits required to encode n_vals values.
 uint GetBitLength(uint n_vals, uint encoding_index) {
     const EncodingData encoding_value = EncodingData(encoding_values[encoding_index]);
     const uint encoding = Encoding(encoding_value);
@@ -519,12 +508,10 @@ bool DecodeColorValues(uvec4 modes, uint num_partitions, uint color_data_bits) {
     for (uint i = 0; i < num_partitions; i++) {
         num_values += ((modes[i] >> 2) + 1) << 1;
     }
-    const uint min_color_encoding = 5u; // Six levels, the minimum color endpoint precision.
+    const uint min_color_encoding = 5u;
     if (num_values > 18u || GetBitLength(num_values, min_color_encoding) > color_data_bits) {
         return false;
     }
-    // Find the largest encoding that's within color_data_bits. The bit length never decreases
-    // with the encoding index, so the first one past color_data_bits is found by bisection.
     int range_low = int(min_color_encoding) + 1;
     int range_high = encoding_values.length();
     while (range_low < range_high) {
@@ -1036,14 +1023,14 @@ uint UnquantizeTexelWeight(EncodingData val) {
         D = QuintTritValue(val);
         if (encoding == TRIT) {
             switch (bitlen) {
-            case 0: return D * 32; //0,32,64
+            case 0: return D * 32;
             case 1: C = 50; break;
             case 2: C = 23; B = (b << 6) | (b << 2) | b; break;
             case 3: C = 11; B = (b << 5) | b; break;
             }
         } else if (encoding == QUINT) {
             switch (bitlen) {
-            case 0: return D * 16; //0, 16, 32, 48, 64
+            case 0: return D * 16;
             case 1: C = 28; break;
             case 2: C = 13; B = (b << 6) | (b << 1); break;
             }
@@ -1069,7 +1056,6 @@ uint GetUnquantizedTexelWeight(uint offset_base, uint plane, bool is_dual_plane)
     return GetResultU16(offset);
 }
 
-// Scale from a texel position to the weight grid; they depend only on the block size.
 uint weight_scale_s;
 uint weight_scale_t;
 
@@ -1197,7 +1183,6 @@ void FillVoidExtentLDR(ivec3 coord) {
 bool IsError(uint mode) {
     if ((mode & 0x1ff) == 0x1fc) {
         if ((mode & 0x200) != 0) {
-            // params.void_extent_hdr = true;
             return true;
         }
         if ((mode & 0x400) == 0 || StreamBits(1) == 0) {
@@ -1278,7 +1263,6 @@ void DecompressBlock(ivec3 coord) {
         return;
     }
     if ((mode & 0x1ff) == 0x1fc) {
-        // params.void_extent_ldr = true;
         FillVoidExtentLDR(coord);
         return;
     }
@@ -1338,12 +1322,9 @@ void DecompressBlock(ivec3 coord) {
     const uint plane_selector_bits = dual_plane ? 2 : 0;
     remaining_bits -= plane_selector_bits;
     if (remaining_bits > 128) {
-        // Bad data, more remaining bits than 4 bytes
-        // return early
         FillError(coord);
         return;
     }
-    // Read color data...
     const uint color_data_bits = remaining_bits;
     while (remaining_bits > 0) {
         const int nb = int(min(remaining_bits, 32U));
@@ -1385,7 +1366,6 @@ void DecompressBlock(ivec3 coord) {
     uvec4 endpoints0[4];
     uvec4 endpoints1[4];
     {
-        // This decode phase should at most push 32 elements into the vector
         result_vector_max_index = 32;
         uint colvals_index = 0;
         if (!DecodeColorValues(color_endpoint_mode, num_partitions, color_data_bits)) {
@@ -1411,12 +1391,10 @@ void DecompressBlock(ivec3 coord) {
         color_endpoint_data[idx] = bitfieldInsert(color_endpoint_data[idx], 0, int(i % 4) * 8, 8);
     }
 
-    // Re-init vector variables for next decode phase
     result_index = 0;
     color_bitsread = 0;
     result_limit_reached = false;
 
-    // The limit for the Unquantize phase, avoids decoding more data than needed.
     result_vector_max_index = size_params.x * size_params.y;
     if (dual_plane) {
         result_vector_max_index *= 2;
@@ -1470,7 +1448,6 @@ void main() {
     pos.x <<= BYTES_PER_BLOCK_LOG2;
     uint swizzle = SwizzleOffset(pos.xy);
     if (native_tiling != 0u) {
-        // Switch 2 GOBs swap offset bits 5 and 6 (see block_linear_unswizzle_2d.comp).
         const uint difference = ((swizzle >> 5u) ^ (swizzle >> 6u)) & 1u;
         swizzle ^= (difference << 5u) | (difference << 6u);
     }

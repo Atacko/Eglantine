@@ -97,4 +97,4 @@ SplitterDestinationData::GetBiquadFilters() const {
     return biquad_filters;
 }
 
-} // namespace AudioCore::Renderer
+}

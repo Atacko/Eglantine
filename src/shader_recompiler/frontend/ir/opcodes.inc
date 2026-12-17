@@ -7,7 +7,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//     opcode name,                                         return type,    arg1 type,      arg2 type,      arg3 type,      arg4 type,      arg4 type,      ...
 OPCODE(Phi,                                                 Opaque,                                                                                         )
 OPCODE(Identity,                                            Opaque,         Opaque,                                                                         )
 OPCODE(Void,                                                Void,                                                                                           )
@@ -15,7 +14,6 @@ OPCODE(ConditionRef,                                        U1,             U1, 
 OPCODE(Reference,                                           Void,           Opaque,                                                                         )
 OPCODE(PhiMove,                                             Void,           Opaque,         Opaque,                                                         )
 
-// Special operations
 OPCODE(Prologue,                                            Void,                                                                                           )
 OPCODE(Epilogue,                                            Void,                                                                                           )
 OPCODE(Join,                                                Void,                                                                                           )
@@ -23,12 +21,10 @@ OPCODE(DemoteToHelperInvocation,                            Void,               
 OPCODE(EmitVertex,                                          Void,           U32,                                                                            )
 OPCODE(EndPrimitive,                                        Void,           U32,                                                                            )
 
-// Barriers
 OPCODE(Barrier,                                             Void,                                                                                           )
 OPCODE(WorkgroupMemoryBarrier,                              Void,                                                                                           )
 OPCODE(DeviceMemoryBarrier,                                 Void,                                                                                           )
 
-// Context getters/setters
 OPCODE(GetRegister,                                         U32,            Reg,                                                                            )
 OPCODE(SetRegister,                                         Void,           Reg,            U32,                                                            )
 OPCODE(GetPred,                                             U1,             Pred,                                                                           )
@@ -79,14 +75,12 @@ OPCODE(YDirection,                                          F32,                
 OPCODE(ResolutionDownFactor,                                F32,                                                                                            )
 OPCODE(RenderArea,                                          F32x4,                                                                                          )
 
-// Undefined
 OPCODE(UndefU1,                                             U1,                                                                                             )
 OPCODE(UndefU8,                                             U8,                                                                                             )
 OPCODE(UndefU16,                                            U16,                                                                                            )
 OPCODE(UndefU32,                                            U32,                                                                                            )
 OPCODE(UndefU64,                                            U64,                                                                                            )
 
-// Memory operations
 OPCODE(LoadGlobalU8,                                        U32,            Opaque,                                                                         )
 OPCODE(LoadGlobalS8,                                        U32,            Opaque,                                                                         )
 OPCODE(LoadGlobalU16,                                       U32,            Opaque,                                                                         )
@@ -102,7 +96,6 @@ OPCODE(WriteGlobal32,                                       Void,           Opaq
 OPCODE(WriteGlobal64,                                       Void,           Opaque,         U32x2,                                                          )
 OPCODE(WriteGlobal128,                                      Void,           Opaque,         U32x4,                                                          )
 
-// Storage buffer operations
 OPCODE(LoadStorageU8,                                       U32,            U32,            U32,                                                            )
 OPCODE(LoadStorageS8,                                       U32,            U32,            U32,                                                            )
 OPCODE(LoadStorageU16,                                      U32,            U32,            U32,                                                            )
@@ -118,11 +111,9 @@ OPCODE(WriteStorage32,                                      Void,           U32,
 OPCODE(WriteStorage64,                                      Void,           U32,            U32,            U32x2,                                          )
 OPCODE(WriteStorage128,                                     Void,           U32,            U32,            U32x4,                                          )
 
-// Local memory operations
 OPCODE(LoadLocal,                                           U32,            U32,                                                                            )
 OPCODE(WriteLocal,                                          Void,           U32,            U32,                                                            )
 
-// Shared memory operations
 OPCODE(LoadSharedU8,                                        U32,            U32,                                                                            )
 OPCODE(LoadSharedS8,                                        U32,            U32,                                                                            )
 OPCODE(LoadSharedU16,                                       U32,            U32,                                                                            )
@@ -136,7 +127,6 @@ OPCODE(WriteSharedU32,                                      Void,           U32,
 OPCODE(WriteSharedU64,                                      Void,           U32,            U32x2,                                                          )
 OPCODE(WriteSharedU128,                                     Void,           U32,            U32x4,                                                          )
 
-// Vector utility
 OPCODE(CompositeConstructU32x2,                             U32x2,          U32,            U32,                                                            )
 OPCODE(CompositeConstructU32x3,                             U32x3,          U32,            U32,            U32,                                            )
 OPCODE(CompositeConstructU32x4,                             U32x4,          U32,            U32,            U32,            U32,                            )
@@ -174,7 +164,6 @@ OPCODE(CompositeInsertF64x2,                                F64x2,          F64x
 OPCODE(CompositeInsertF64x3,                                F64x3,          F64x3,          F64,            U32,                                            )
 OPCODE(CompositeInsertF64x4,                                F64x4,          F64x4,          F64,            U32,                                            )
 
-// Select operations
 OPCODE(SelectU1,                                            U1,             U1,             U1,             U1,                                             )
 OPCODE(SelectU8,                                            U8,             U1,             U8,             U8,                                             )
 OPCODE(SelectU16,                                           U16,            U1,             U16,            U16,                                            )
@@ -184,7 +173,6 @@ OPCODE(SelectF16,                                           F16,            U1, 
 OPCODE(SelectF32,                                           F32,            U1,             F32,            F32,                                            )
 OPCODE(SelectF64,                                           F64,            U1,             F64,            F64,                                            )
 
-// Bitwise conversions
 OPCODE(BitCastU16F16,                                       U16,            F16,                                                                            )
 OPCODE(BitCastU32F32,                                       U32,            F32,                                                                            )
 OPCODE(BitCastU64F64,                                       U64,            F64,                                                                            )
@@ -200,7 +188,6 @@ OPCODE(UnpackHalf2x16,                                      F32x2,          U32,
 OPCODE(PackDouble2x32,                                      F64,            U32x2,                                                                          )
 OPCODE(UnpackDouble2x32,                                    U32x2,          F64,                                                                            )
 
-// Pseudo-operation, handled specially at final emit
 OPCODE(GetZeroFromOp,                                       U1,             Opaque,                                                                         )
 OPCODE(GetSignFromOp,                                       U1,             Opaque,                                                                         )
 OPCODE(GetCarryFromOp,                                      U1,             Opaque,                                                                         )
@@ -208,7 +195,6 @@ OPCODE(GetOverflowFromOp,                                   U1,             Opaq
 OPCODE(GetSparseFromOp,                                     U1,             Opaque,                                                                         )
 OPCODE(GetInBoundsFromOp,                                   U1,             Opaque,                                                                         )
 
-// Floating-point operations
 OPCODE(FPAbs16,                                             F16,            F16,                                                                            )
 OPCODE(FPAbs32,                                             F32,            F32,                                                                            )
 OPCODE(FPAbs64,                                             F64,            F64,                                                                            )
@@ -297,7 +283,6 @@ OPCODE(FPIsNan16,                                           U1,             F16,
 OPCODE(FPIsNan32,                                           U1,             F32,                                                                            )
 OPCODE(FPIsNan64,                                           U1,             F64,                                                                            )
 
-// Integer operations
 OPCODE(IAdd32,                                              U32,            U32,            U32,                                                            )
 OPCODE(IAdd64,                                              U64,            U64,            U64,                                                            )
 OPCODE(ISub32,                                              U32,            U32,            U32,                                                            )
@@ -344,7 +329,6 @@ OPCODE(INotEqual,                                           U1,             U32,
 OPCODE(SGreaterThanEqual,                                   U1,             U32,            U32,                                                            )
 OPCODE(UGreaterThanEqual,                                   U1,             U32,            U32,                                                            )
 
-// Atomic operations
 OPCODE(SharedAtomicIAdd32,                                  U32,            U32,            U32,                                                            )
 OPCODE(SharedAtomicSMin32,                                  U32,            U32,            U32,                                                            )
 OPCODE(SharedAtomicUMin32,                                  U32,            U32,            U32,                                                            )
@@ -435,13 +419,11 @@ OPCODE(StorageAtomicMinF32x2,                               U32,            U32,
 OPCODE(StorageAtomicMaxF16x2,                               U32,            U32,            U32,            F16x2,                                          )
 OPCODE(StorageAtomicMaxF32x2,                               U32,            U32,            U32,            F32x2,                                          )
 
-// Logical operations
 OPCODE(LogicalOr,                                           U1,             U1,             U1,                                                             )
 OPCODE(LogicalAnd,                                          U1,             U1,             U1,                                                             )
 OPCODE(LogicalXor,                                          U1,             U1,             U1,                                                             )
 OPCODE(LogicalNot,                                          U1,             U1,                                                                             )
 
-// Conversion operations
 OPCODE(ConvertS16F16,                                       U32,            F16,                                                                            )
 OPCODE(ConvertS16F32,                                       U32,            F32,                                                                            )
 OPCODE(ConvertS16F64,                                       U32,            F64,                                                                            )
@@ -497,7 +479,6 @@ OPCODE(ConvertU32U8,                                        U32,            U8, 
 OPCODE(ConvertS32S8,                                        U32,            U8,                                                                             )
 OPCODE(ConvertS32S16,                                       U32,            U16,                                                                            )
 
-// Image operations
 OPCODE(BindlessImageSampleImplicitLod,                      F32x4,          U32,            Opaque,         Opaque,         Opaque,                         )
 OPCODE(BindlessImageSampleExplicitLod,                      F32x4,          U32,            Opaque,         Opaque,         Opaque,                         )
 OPCODE(BindlessImageSampleDrefImplicitLod,                  F32,            U32,            Opaque,         F32,            Opaque,         Opaque,         )
@@ -540,7 +521,6 @@ OPCODE(ImageWrite,                                          Void,           Opaq
 OPCODE(IsTextureScaled,                                     U1,             U32,                                                                            )
 OPCODE(IsImageScaled,                                       U1,             U32,                                                                            )
 
-// Atomic Image operations
 
 OPCODE(BindlessImageAtomicIAdd32,                           U32,            U32,            Opaque,            U32,                                         )
 OPCODE(BindlessImageAtomicSMin32,                           U32,            U32,            Opaque,            U32,                                         )
@@ -578,10 +558,8 @@ OPCODE(ImageAtomicOr32,                                     U32,            Opaq
 OPCODE(ImageAtomicXor32,                                    U32,            Opaque,            Opaque,            U32,                                      )
 OPCODE(ImageAtomicExchange32,                               U32,            Opaque,            Opaque,            U32,                                      )
 
-// Software matrix collective (HMMA lowered for SPIR-V; flags = K depth).
 OPCODE(TensorMulAdd,                                        U32x2,          U32x4,          U32x2,          U32x2,                                          )
 
-// Warp operations
 OPCODE(LaneId,                                              U32,                                                                                            )
 OPCODE(VoteAll,                                             U1,             U1,                                                                             )
 OPCODE(VoteAny,                                             U1,             U1,                                                                             )

@@ -4,9 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A/B tests of a setting: sets each value in turn (rebooting the game when the setting cannot
-// change live), measures with perf_sample or a saved benchmark route, restores the original value
-// and returns a comparison table.
 
 #include <algorithm>
 #include <cctype>
@@ -40,65 +37,54 @@ namespace {
 
 using namespace std::chrono;
 
-/// Guest frames to wait for after a reboot before the game counts as up.
 constexpr u64 kBootFrames = 120;
 
-// ---- settings (shared with settings_set: same hidden-settings rule and parsing) -------------
 
-/// Looks up a setting agents may change; nullptr if unknown or hidden.
 Settings::BasicSetting* FindSetting(const std::string& name) {
     return FindAgentSetting(name);
 }
 
-/// Sets a setting from text exactly like settings_set.
 std::string SetFromString(Settings::BasicSetting& s, const std::string& value) {
     return SetSettingFromText(s, value);
 }
 
-/// The value as settings_get shows it (enum values by name).
 std::string DisplayValue(const Settings::BasicSetting& s) {
     return s.IsEnum() ? s.Canonicalize() : s.ToString();
 }
 
-// ---- test state -----------------------------------------------------------------------------
 
-/// One ab_test's arguments, checked before it starts.
 struct AbConfig {
     std::string setting;
     std::vector<std::string> values;
-    std::string route;      ///< Saved route measured per value, or "" for a plain perf_sample
-    std::string boot_route; ///< Saved route run after each reboot, or ""
+    std::string route;
+    std::string boot_route;
     int sample_seconds = 8;
-    bool reboot = false;   ///< Reboot the game after setting each value
-    bool not_live = false; ///< The setting is not runtime-modifiable
-    std::string game_path; ///< File booted again when rebooting
+    bool reboot = false;
+    bool not_live = false;
+    std::string game_path;
 };
 
-/// The current or last ab_test (blocking or background); fields are guarded by `mutex`.
 struct AbTestJob {
     std::mutex mutex;
     std::jthread thread;
     std::stop_source stop_source;
-    std::string state; ///< running / done / failed / stopped, empty before the first test
+    std::string state;
     bool background = false;
     std::string setting;
     std::vector<std::string> values;
     size_t index = 0;
     std::string phase;
-    json rows = json::array(); ///< Table rows finished so far
-    json result;               ///< Full result once finished
+    json rows = json::array();
+    json result;
     steady_clock::time_point started{};
-    std::string session; ///< MCP session that started it
+    std::string session;
 };
 
-/// The process-wide ab_test slot.
 AbTestJob& Job() {
     static AbTestJob job;
     return job;
 }
 
-/// Shows progress in the status bar (Activity), in ab_test_status and, when `event` is set, on
-/// the timeline. An index past the last value reports a phase of the whole test (restoring).
 void Report(ToolContext& ctx, const AbConfig& cfg, size_t index, const std::string& phase,
             bool event = true) {
     const std::string detail =
@@ -125,9 +111,6 @@ void Report(ToolContext& ctx, const AbConfig& cfg, size_t index, const std::stri
     }
 }
 
-/// Why the test may no longer drive the game, or "" while it may. Like the route runner: a stop
-/// request, server shutdown, the game stopping (when `need_game`) and, for an agent's session,
-/// Allow Writes turned off or the control lease lost. Each check renews the lease.
 std::string Refusal(const ToolContext& ctx, const std::stop_token* stop, bool need_game) {
     if (ServerStopping()) {
         return "the MCP server is stopping";
@@ -150,11 +133,8 @@ std::string Refusal(const ToolContext& ctx, const std::stop_token* stop, bool ne
     return {};
 }
 
-/// Asked while waiting: returns why to give up, or "" to keep waiting.
 using RefusalFn = std::function<std::string(bool need_game)>;
 
-/// Polls `done` every 100 ms for up to `timeout`. Returns "" once it holds, else the refusal
-/// reason or a timeout message naming `what`.
 std::string WaitUntil(const std::function<bool()>& done, milliseconds timeout,
                       const RefusalFn& refusal, bool need_game, std::string_view what) {
     const auto deadline = steady_clock::now() + timeout;
@@ -171,8 +151,6 @@ std::string WaitUntil(const std::function<bool()>& done, milliseconds timeout,
     return {};
 }
 
-/// Stops the game, boots `path` again and waits until it presents kBootFrames frames. Returns
-/// "" or what went wrong.
 std::string Reboot(ToolContext& ctx, const std::string& path, const RefusalFn& refusal) {
     if (ctx.host == nullptr) {
         return "no frontend host is attached";
@@ -193,7 +171,6 @@ std::string Reboot(ToolContext& ctx, const std::string& path, const RefusalFn& r
             return reason;
         }
         boot_error = ctx.host->BootGame(path);
-        // The frontend may still be tearing the last session down for a moment.
         if (boot_error.empty() || boot_error.find("already running") == std::string::npos) {
             break;
         }
@@ -214,14 +191,12 @@ std::string Reboot(ToolContext& ctx, const std::string& path, const RefusalFn& r
     return WaitUntil(
         [&] {
             const u64 now = PresentedFrames();
-            start = std::min(start, now); // The counter may restart with the new session.
+            start = std::min(start, now);
             return now - start >= kBootFrames;
         },
         seconds{300}, refusal, true, "the rebooted game to present frames");
 }
 
-/// File of the running game, found by its program id in the frontend's game list. Returns ""
-/// with `error` set when it cannot be determined; `note` mentions an ambiguous match.
 std::string RunningGamePath(ToolContext& ctx, std::string& error, std::string& note) {
     if (ctx.host == nullptr) {
         error = "no frontend host is attached, so the game cannot be rebooted";
@@ -254,15 +229,11 @@ std::string RunningGamePath(ToolContext& ctx, std::string& error, std::string& n
     return matches.front()->path;
 }
 
-// ---- measuring ------------------------------------------------------------------------------
 
-/// Rounds to one decimal.
 double Round1(double v) {
     return std::round(v * 10) / 10;
 }
 
-/// Averages perf_sample results that saw frames into one table row's figures (null when none).
-/// `count` is set to how many samples were used.
 json SummarizeSamples(const json& samples, size_t& count) {
     double fps = 0, low = 0, median = 0, p95 = 0, speed = 0;
     size_t speed_count = 0;
@@ -300,7 +271,6 @@ json SummarizeSamples(const json& samples, size_t& count) {
     return out;
 }
 
-/// Where a failed route run stopped, from its step results.
 std::string RouteFailure(const json& results) {
     for (auto it = results.rbegin(); it != results.rend(); ++it) {
         const json& r = *it;
@@ -321,7 +291,6 @@ std::string RouteFailure(const json& results) {
     return "see the route_status / timeline events";
 }
 
-/// One perf_sample of cfg.sample_seconds at the current point, labelled with the value.
 json SampleHere(ToolContext& ctx, const AbConfig& cfg, size_t index) {
     Report(ctx, cfg, index, fmt::format("measuring for {} s", cfg.sample_seconds));
     std::string label = fmt::format("ab_test {}={}", cfg.setting, cfg.values[index]);
@@ -332,13 +301,6 @@ json SampleHere(ToolContext& ctx, const AbConfig& cfg, size_t index) {
                                    {"screenshot", false}});
 }
 
-/**
- * Sets value `index`, reboots and runs boot_route if configured, then measures it.
- * @param row     Table row to fill (value and route_ok are preset; figures are added here).
- * @param entry   Raw-sample entry to fill.
- * @param booted  Set once the game was (or may have been) rebooted with a test value.
- * @param aborted Set to why the whole test must end; empty to continue with the next value.
- */
 void MeasureValue(ToolContext& ctx, const AbConfig& cfg, size_t index,
                   Settings::BasicSetting& setting, std::stop_token stop, json& row, json& entry,
                   std::vector<std::string>& notes, bool& booted, std::string& aborted) {
@@ -449,11 +411,8 @@ void MeasureValue(ToolContext& ctx, const AbConfig& cfg, size_t index,
     }
 }
 
-/// Runs the whole test on the calling thread, then always restores the original value (and
-/// reboots back when a test value was booted and the test may still drive the game). Catches
-/// everything: an exception escaping a background thread would terminate the emulator.
 json RunAbTest(ToolContext ctx, const AbConfig& cfg, std::stop_token stop) {
-    ctx.stop = stop; // routes and input steps it runs end early when it is stopped
+    ctx.stop = stop;
     const auto started = steady_clock::now();
     Settings::BasicSetting* setting = FindSetting(cfg.setting);
     if (setting == nullptr) {
@@ -505,7 +464,6 @@ json RunAbTest(ToolContext ctx, const AbConfig& cfg, std::stop_token stop) {
         aborted = "internal error";
     }
 
-    // Restore even after a failure or a stop request.
     std::string restore_note;
     try {
         setting->LoadString(original_raw);
@@ -517,7 +475,6 @@ json RunAbTest(ToolContext ctx, const AbConfig& cfg, std::stop_token stop) {
             ctx.host->ApplySettings();
         }
         if (booted) {
-            // Not tied to the stop token: a stopped test still reboots back to the original.
             const RefusalFn refusal = [&](bool need_game) {
                 return Refusal(ctx, nullptr, need_game);
             };
@@ -581,7 +538,6 @@ json RunAbTest(ToolContext ctx, const AbConfig& cfg, std::stop_token stop) {
     return out;
 }
 
-/// Records a finished test's result in the job slot.
 void FinishJob(const json& result) {
     auto& job = Job();
     std::scoped_lock lock{job.mutex};
@@ -592,10 +548,7 @@ void FinishJob(const json& result) {
     }
 }
 
-// ---- tools ----------------------------------------------------------------------------------
 
-/// ab_test tool: checks the arguments and preconditions, then runs the test on the calling
-/// thread (blocking; is_error set when it failed) or, with `background`, on the ab_test thread.
 ToolResult AbTest(ToolContext& ctx, const json& args) {
     AbConfig cfg;
     cfg.setting = args.at("setting").get<std::string>();
@@ -628,7 +581,6 @@ ToolResult AbTest(ToolContext& ctx, const json& args) {
         return ToolResult::Error("unknown or hidden setting '" + cfg.setting +
                                  "'; settings_list shows the names");
     }
-    // Reject bad values before changing anything.
     const std::string original_raw = setting->ToString();
     for (const auto& value : cfg.values) {
         const std::string error = SetFromString(*setting, value);
@@ -663,12 +615,10 @@ ToolResult AbTest(ToolContext& ctx, const json& args) {
 
     const u64 since_seq = ctx.timeline ? ctx.timeline->LastSeq() : 0;
     std::unique_lock lock{job.mutex};
-    // Checked under the lock StopAbTestWork takes, so no test starts after shutdown began.
     if (ServerStopping()) {
         return ToolResult::Error("the MCP server is stopping");
     }
     if (job.thread.joinable()) {
-        // Not running (checked above), so the old thread has only its return left.
         job.thread.join();
     }
     job.state = "running";
@@ -721,8 +671,6 @@ ToolResult AbTest(ToolContext& ctx, const json& args) {
     return r;
 }
 
-/// ab_test_status tool: state, current value and phase, rows so far and, once finished, the
-/// full result of the current or last ab_test.
 ToolResult AbTestStatus(ToolContext&, const json&) {
     auto& job = Job();
     std::scoped_lock lock{job.mutex};
@@ -749,8 +697,6 @@ ToolResult AbTestStatus(ToolContext&, const json&) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// ab_test_stop tool: asks the running test to end. It still restores the original value (and
-/// reboots back when needed) before it finishes, so this returns at once.
 ToolResult AbTestStop(ToolContext&, const json&) {
     auto& job = Job();
     std::scoped_lock lock{job.mutex};
@@ -763,11 +709,9 @@ ToolResult AbTestStop(ToolContext&, const json&) {
                             "then reports state 'stopped' in ab_test_status");
 }
 
-} // namespace
+}
 
 void StopSessionAbTest(const std::string& session) {
-    // Not joined: the input it sends stops at once through the stop token, but restoring the
-    // setting may reboot the game, which can take a while.
     auto& job = Job();
     std::scoped_lock lock{job.mutex};
     if (job.state == "running" && job.session == session) {
@@ -849,4 +793,4 @@ void RegisterAbTestTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

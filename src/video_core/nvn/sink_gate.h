@@ -9,26 +9,12 @@
 
 namespace VideoCommon::Nvn {
 
-/// A Sink that forwards to another sink until it is detached, and ignores every call afterwards.
-///
-/// The Recorder lives in the HLE runtime, the sink in the renderer; they do not die together. At
-/// shutdown the renderer is destroyed while guest threads can still be inside an NVN call, and the
-/// Recorder (whose destructor calls the sink) is destroyed later, once those threads are gone. The
-/// Recorder is built over a gate: Detach() is called while the renderer is alive and, from then
-/// on, nothing reaches the sink any more, whoever still holds the Recorder.
-///
-/// Calls take a shared lock, Detach an exclusive one: Detach returns after every call that was
-/// inside the sink has returned (a blocking Wait / FlushTextureToGuest included, which are
-/// bounded), and the sink may be destroyed right after it.
 class SinkGate final : public Sink {
 public:
     explicit SinkGate(Sink& target_) : target{&target_} {}
     ~SinkGate() override = default;
 
-    /// Disconnects from the sink: clears the completion/failure callbacks (waiting for one that is
-    /// running) and the guest memory pointer the Recorder gave it. Idempotent.
     void Detach();
-    /// Disconnects without touching the sink, which may already be gone.
     void Abandon();
     [[nodiscard]] bool Attached() const;
 
@@ -66,4 +52,4 @@ private:
     Sink* target;
 };
 
-} // namespace VideoCommon::Nvn
+}

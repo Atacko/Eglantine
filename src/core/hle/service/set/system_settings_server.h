@@ -188,4 +188,4 @@ private:
     bool m_save_needed{false};
 };
 
-} // namespace Service::Set
+}

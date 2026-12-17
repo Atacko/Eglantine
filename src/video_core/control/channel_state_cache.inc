@@ -52,7 +52,6 @@ void ChannelSetupCaches<P>::CreateChannel(struct Tegra::Control::ChannelState& c
     OnGPUASRegister(channel.memory_manager->GetID());
 }
 
-/// Bind a channel for execution.
 template <class P>
 void ChannelSetupCaches<P>::BindToChannel(s32 id) {
     std::unique_lock<std::mutex> lk(config_mutex);
@@ -67,7 +66,6 @@ void ChannelSetupCaches<P>::BindToChannel(s32 id) {
     current_address_space = gpu_memory->GetID();
 }
 
-/// Erase channel's channel_state.
 template <class P>
 void ChannelSetupCaches<P>::EraseChannel(s32 id) {
     std::unique_lock<std::mutex> lk(config_mutex);
@@ -90,4 +88,4 @@ void ChannelSetupCaches<P>::EraseChannel(s32 id) {
         std::find(active_channel_ids.begin(), active_channel_ids.end(), this_id));
 }
 
-} // namespace VideoCommon
+}

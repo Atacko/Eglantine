@@ -31,7 +31,7 @@ using ExtRegArray = std::array<u32, num_ext_regs>;
 using RegisterArray = std::array<u32, num_gprs>;
 using RegisterPtrArray = std::array<RegisterArray::pointer, num_gprs>;
 using RegisterConstPtrArray = std::array<RegisterArray::const_pointer, num_gprs>;
-}  // namespace Unicorn::A32
+}
 
 template<class TestEnvironment>
 class A32Unicorn final {

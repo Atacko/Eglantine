@@ -15,4 +15,4 @@ constexpr Result ResultStereoVisionRestricted{ErrorModule::PCTL, 104};
 constexpr Result ResultNoCapability{ErrorModule::PCTL, 131};
 constexpr Result ResultNoRestrictionEnabled{ErrorModule::PCTL, 181};
 
-} // namespace Service::PCTL
+}

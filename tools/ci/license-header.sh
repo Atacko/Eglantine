@@ -6,10 +6,8 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# specify full path if dupes may exist
 EXCLUDE_FILES="CPM.cmake CPMUtil.cmake GetSCMRev.cmake renderdoc_app.h tools/cpm tools/shellcheck.sh tools/update-cpm.sh tools/windows/vcvarsall.sh externals/stb externals/glad externals/getopt externals/gamemode externals/FidelityFX-FSR externals/demangle externals/bc_decoder externals/cmake-modules"
 
-# license header constants, please change when needed :))))
 YEAR=$(date "+%Y")
 HOLDER="Eglantine Emulator Project"
 LICENSE="GPL-3.0-or-later"
@@ -54,7 +52,6 @@ while true; do
 	shift
 done
 
-# human-readable header string
 header() {
 	header_line1 "$1"
 	header_line2 "$1"
@@ -72,16 +69,12 @@ check_header() {
 	begin="$1"
 	file="$2"
 
-	# separate things out as spaces to make our lives 100000000x easier
     content="$(head -n5 < "$2" | tr '\n' ' ')"
 
 	line1="$(header_line1 "$begin")"
 	line2="$(header_line2 "$begin")"
 
-	# perl and awk are actually awful, so to avoid this problem we avoid it by avoiding it
 	if ! echo "$content" | grep -o "$line1 $line2" >/dev/null; then
-		# SRC_FILES is Kotlin/C++
-		# OTHER_FILES is sh, CMake
 		case "$begin" in
 			"//")
 				SRC_FILES="$SRC_FILES $file"
@@ -99,7 +92,6 @@ FILES=$(git diff --name-only "$BASE")
 for file in $FILES; do
     [ -f "$file" ] || continue
 
-	# skip files that are third party (crueter's CMake modules, sse2neon, etc)
 	for pattern in $EXCLUDE_FILES; do
 		case "$file" in
 			*"$pattern"*)
@@ -188,7 +180,6 @@ if [ "$UPDATE" = "true" ]; then
 
 	for file in $SRC_FILES $OTHER_FILES; do
 		case $(basename -- "$file") in
-			# Windows Powershell wont use shebangs
 			*.cmake|*.ps1|*CMakeLists.txt)
 				begin="#"
 				shell="false"
@@ -203,10 +194,8 @@ if [ "$UPDATE" = "true" ]; then
 				;;
 		esac
 
-		# This is fun
 		match="$begin SPDX-FileCopyrightText.*$HOLDER"
 
-		# basically if the copyright holder is already defined we can just replace the year
 		if head -n5 < "$file" | grep -e "$match" >/dev/null; then
 			replace=$(header_line1 "$begin")
 			sed "s|$match|$replace|" "$file" > "$file".bak
@@ -215,15 +204,12 @@ if [ "$UPDATE" = "true" ]; then
 			header "$begin" > "$TMP_DIR"/header
 
 			if [ "$shell" = "true" ]; then
-				# grab shebang
 				head -n1 "$file" > "$TMP_DIR/shebang"
 				echo >> "$TMP_DIR/shebang"
 
-				# remove shebang
 				sed '1d' "$file" > "$file".bak
 				mv "$file".bak "$file"
 
-				# add to header
 				cat "$TMP_DIR"/shebang "$TMP_DIR"/header > "$TMP_DIR"/new-header
 				mv "$TMP_DIR"/new-header "$TMP_DIR"/header
 			else

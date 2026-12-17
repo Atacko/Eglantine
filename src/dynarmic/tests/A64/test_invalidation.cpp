@@ -24,10 +24,10 @@ TEST_CASE("ensure fast dispatch entry is cleared even when a block does not have
 
     env.code_mem_start_address = 100;
     env.code_mem.clear();
-    env.code_mem.emplace_back(0xd2800d80);  // MOV X0, 108
-    env.code_mem.emplace_back(0xd61f0000);  // BR X0
-    env.code_mem.emplace_back(0xd2800540);  // MOV X0, 42
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xd2800d80);
+    env.code_mem.emplace_back(0xd61f0000);
+    env.code_mem.emplace_back(0xd2800540);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(100);
     env.ticks_left = 4;
@@ -46,7 +46,7 @@ TEST_CASE("ensure fast dispatch entry is cleared even when a block does not have
     CheckedRun([&]() { jit.Run(); });
     REQUIRE(jit.GetRegister(0) == 42);
 
-    env.code_mem[2] = 0xd28008a0;  // MOV X0, 69
+    env.code_mem[2] = 0xd28008a0;
 
     jit.SetPC(100);
     env.ticks_left = 4;
@@ -74,10 +74,10 @@ TEST_CASE("ensure fast dispatch entry is cleared even when a block does not have
 
     REQUIRE(conf.HasOptimization(OptimizationFlag::FastDispatch));
 
-    env.code_mem.emplace_back(0xd2800100);  // MOV X0, 8
-    env.code_mem.emplace_back(0xd61f0000);  // BR X0
-    env.code_mem.emplace_back(0xd2800540);  // MOV X0, 42
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xd2800100);
+    env.code_mem.emplace_back(0xd61f0000);
+    env.code_mem.emplace_back(0xd2800540);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     env.ticks_left = 4;
@@ -96,7 +96,7 @@ TEST_CASE("ensure fast dispatch entry is cleared even when a block does not have
     CheckedRun([&]() { jit.Run(); });
     REQUIRE(jit.GetRegister(0) == 42);
 
-    env.code_mem[2] = 0xd28008a0;  // MOV X0, 69
+    env.code_mem[2] = 0xd28008a0;
 
     jit.SetPC(0);
     env.ticks_left = 4;

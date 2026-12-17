@@ -46,14 +46,12 @@ foreach(key ${args})
 
         modify_package("${object}" "${version}" "${pkg_hash}" new_object)
 
-        # update cached cpmfile content
         string(JSON cpmfile SET "${cpmfile}" "${key}" "${new_object}")
 
         echo("Corrected hash for ${key}")
     endif()
 endforeach()
 
-# write cached cpmfile
 get_cpmfile_path(file)
 file(WRITE ${file} "${cpmfile}")
 format_cpmfile()

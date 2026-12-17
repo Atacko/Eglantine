@@ -13,7 +13,7 @@
 namespace Kernel {
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Core {
 class System;
@@ -59,4 +59,4 @@ private:
     std::shared_ptr<Service::Set::ISystemSettingsServer> m_set_sys;
 };
 
-} // namespace Service::BTM
+}

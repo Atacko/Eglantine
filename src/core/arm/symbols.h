@@ -13,7 +13,7 @@
 
 namespace Core::Memory {
 class Memory;
-} // namespace Core::Memory
+}
 
 namespace Core::Symbols {
 
@@ -23,4 +23,4 @@ Symbols GetSymbols(VAddr base, Core::Memory::Memory& memory, bool is_64 = true);
 Symbols GetSymbols(std::span<const u8> data, bool is_64 = true);
 std::optional<std::string> GetSymbolName(const Symbols& symbols, VAddr addr);
 
-} // namespace Core::Symbols
+}

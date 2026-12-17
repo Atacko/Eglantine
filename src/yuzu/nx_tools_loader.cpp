@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// MinGW builds cannot link the MSVC-built nxformat library, so they load the pinned nxformat.dll
-// from the executable's folder when the NX tools are first used. Eglantine starts without it.
 
 #include <string>
 #include <type_traits>
@@ -75,7 +73,7 @@ std::string LoadApi() {
     return {};
 }
 
-} // namespace
+}
 
 namespace NxFormatDynamic {
 
@@ -85,7 +83,7 @@ bool Load(std::string& error) {
     return load_error.empty();
 }
 
-} // namespace NxFormatDynamic
+}
 
 extern "C" {
 
@@ -127,4 +125,4 @@ void nxformat_source_free(nxformat_source* source) {
     api.source_free(source);
 }
 
-} // extern "C"
+}

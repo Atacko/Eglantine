@@ -19,10 +19,8 @@ TEST_CASE("Images up to the texel threshold are always backed", "[video_core]") 
 }
 
 TEST_CASE("A large depth map that fits in a quarter of VRAM is backed", "[video_core]") {
-    // 18432x18432 D16: 339M texels, 648 MiB.
     constexpr u64 texels = 18432ULL * 18432;
     REQUIRE_FALSE(ShouldLeaveImageUnbacked(texels, texels * 2, Vram));
-    // The same image on a card with 2 GiB of VRAM is too big.
     REQUIRE(ShouldLeaveImageUnbacked(texels, texels * 2, 2 * GiB));
 }
 
@@ -40,4 +38,4 @@ TEST_CASE("The limit is a quarter of the device-local memory", "[video_core]") {
 TEST_CASE("An unknown memory requirement is treated as unbackable", "[video_core]") {
     REQUIRE(ShouldLeaveImageUnbacked((u64{1} << 28) + 1, 0, Vram));
 }
-} // namespace
+}

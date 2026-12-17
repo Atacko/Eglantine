@@ -1269,7 +1269,7 @@ private:
     std::vector<ExprKey> gvn_undo;
 };
 
-} // Anonymous namespace
+}
 
 void ValueNumberingPass(IR::Program& program) {
     ValueNumbering pass{program};
@@ -1277,4 +1277,4 @@ void ValueNumberingPass(IR::Program& program) {
     IdentityRemovalPass(program);
 }
 
-} // namespace Shader::Optimization
+}

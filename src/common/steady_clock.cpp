@@ -28,17 +28,14 @@ static s64 WindowsQueryPerformanceCounter() {
 }
 
 static s64 GetSystemTimeNS() {
-    static auto pf = (decltype(&GetSystemTimePreciseAsFileTime))(void*)GetProcAddress(GetModuleHandle(TEXT("Kernel32.dll")), "GetSystemTimePreciseAsFileTime"); // Windows 8+
+    static auto pf = (decltype(&GetSystemTimePreciseAsFileTime))(void*)GetProcAddress(GetModuleHandle(TEXT("Kernel32.dll")), "GetSystemTimePreciseAsFileTime");
     if (pf) {
-        // GetSystemTimePreciseAsFileTime returns the file time in 100ns units.
         constexpr s64 Multiplier = 100;
-        // Convert Windows epoch to Unix epoch.
         constexpr s64 WindowsEpochToUnixEpoch = 0x19DB1DED53E8000LL;
         FILETIME filetime;
         pf(&filetime);
         return Multiplier * ((s64(filetime.dwHighDateTime) << 32) + s64(filetime.dwLowDateTime) - WindowsEpochToUnixEpoch);
     } else {
-        // Only Windows XP and below error out here
         LARGE_INTEGER ticks;
         QueryPerformanceCounter(&ticks);
         return ticks.QuadPart;
@@ -74,4 +71,4 @@ RealTimeClock::time_point RealTimeClock::Now() noexcept {
 #endif
 }
 
-}; // namespace Common
+};

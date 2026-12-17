@@ -35,4 +35,4 @@ public:
     Kernel::Svc::MemoryPermission m_perm{};
 };
 
-} // namespace Service::JIT
+}

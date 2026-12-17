@@ -8,7 +8,7 @@
 
 namespace Dynarmic::A32 {
 
-bool TranslatorVisitor::arm_PLD_imm(bool /*add*/, bool R, Reg /*n*/, Imm<12> /*imm12*/) {
+bool TranslatorVisitor::arm_PLD_imm(bool , bool R, Reg , Imm<12> ) {
     if (!options.hook_hint_instructions) {
         return true;
     }
@@ -17,7 +17,7 @@ bool TranslatorVisitor::arm_PLD_imm(bool /*add*/, bool R, Reg /*n*/, Imm<12> /*i
     return RaiseException(exception);
 }
 
-bool TranslatorVisitor::arm_PLD_reg(bool /*add*/, bool R, Reg /*n*/, Imm<5> /*imm5*/, ShiftType /*shift*/, Reg /*m*/) {
+bool TranslatorVisitor::arm_PLD_reg(bool , bool R, Reg , Imm<5> , ShiftType , Reg ) {
     if (!options.hook_hint_instructions) {
         return true;
     }
@@ -66,4 +66,4 @@ bool TranslatorVisitor::arm_YIELD() {
     return RaiseException(Exception::Yield);
 }
 
-}  // namespace Dynarmic::A32
+}

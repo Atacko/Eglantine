@@ -20,12 +20,10 @@ parse_script_args(args)
 
 get_cpmfile_content(object)
 
-# Remove key
 foreach(key ${args})
     string(JSON object REMOVE "${object}" ${key})
 endforeach()
 
-# write
 get_cpmfile_path(file)
 file(WRITE ${file} "${object}")
 format_cpmfile()

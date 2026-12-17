@@ -68,7 +68,6 @@ void ChainSignal(int sig, siginfo_t* info, void* raw_context) {
     if (old.sa_flags & SA_SIGINFO) {
         old.sa_sigaction(sig, info, raw_context);
     } else if (old.sa_handler == SIG_DFL) {
-        // The faulting instruction runs again and takes the default action.
         signal(sig, SIG_DFL);
     } else if (old.sa_handler != SIG_IGN) {
         old.sa_handler(sig);
@@ -94,9 +93,6 @@ bool RetryFault(ScarletNxFaultScope* scope, ScarletNxFault fault) {
         const auto& entry = scope->page_table->entries[page];
         auto raw = entry.Raw();
 #ifdef _WIN32
-        // A partial unmap on Windows briefly removes adjacent fastmem views. The tracker
-        // also changes host protection before publishing the cached page tag. Give the
-        // mapping thread time to finish, without granting access or spinning indefinitely.
         if (fault.protection_fault) {
             constexpr unsigned MaxWaits = 8;
             for (unsigned attempt = 0;
@@ -133,8 +129,6 @@ bool RetryFault(ScarletNxFaultScope* scope, ScarletNxFault fault) {
                 : scope->memory->ReadBlock(guest_address, &ignored, sizeof(ignored));
         if (scope->last_attempt_returned) {
 #ifdef _WIN32
-            // A later iteration can hit the same address after the tracker re-arms it.
-            // Keep the retry guard only while the original access is still blocked.
             if (ViewPermitsAccess(*scope, fault)) {
                 scope->last_attempt = {};
             }
@@ -150,9 +144,6 @@ bool RetryFault(ScarletNxFaultScope* scope, ScarletNxFault fault) {
 
 #ifdef _WIN32
 #ifdef ARCHITECTURE_x86_64
-// Some device-owned pages stay read-only after invalidation. Complete ordinary Sail
-// stores through Memory instead of making a shared fastmem page writable. Only accept
-// the scalar MOV and vector MOV forms emitted for [base + index + displacement].
 bool CompleteCachedStore(ScarletNxFaultScope& scope, CONTEXT& context) {
     const auto& fault = scope.fault;
     if (scope.action != ScarletNxFaultAction::RetryAlreadyRequested || !fault.IsWrite() ||
@@ -215,8 +206,6 @@ LONG CALLBACK FaultHandler(EXCEPTION_POINTERS* info) {
         context.Pc = reinterpret_cast<uintptr_t>(scope->abort_guest);
         context.X0 = reinterpret_cast<uintptr_t>(scope->guest);
 #else
-        // Return through Windows exception dispatch before switching stacks. Enter the
-        // non-returning callback with Win64 alignment, a return slot and 32 bytes of home space.
         context.Rsp = (context.Rsp & ~u64{15}) - 40;
         context.Rip = reinterpret_cast<uintptr_t>(scope->abort_guest);
         context.Rcx = reinterpret_cast<uintptr_t>(scope->guest);
@@ -244,7 +233,6 @@ void FaultHandler(int sig, siginfo_t* info, void* raw_context) {
         fault.host_pc = machine->__ss.__pc;
         const u64 syndrome = machine->__es.__esr;
         fault.access = Arm64PageAccess(syndrome);
-        // Darwin can deliver a permission fault as SIGBUS.
         if (sig == SIGBUS && (syndrome & 0x3c) == 0x0c) {
             fault.protection_fault = true;
         }
@@ -267,7 +255,7 @@ void FaultHandler(int sig, siginfo_t* info, void* raw_context) {
 }
 #endif
 
-} // namespace
+}
 
 class ScarletNxProfile {
     using Clock = std::chrono::steady_clock;
@@ -547,8 +535,6 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
     const char* unit_cache = std::getenv("EDEN_SCARLETNX_UNIT_CACHE");
     snx_recompiler_set_unit_cache(m_recompiler, unit_cache && std::string_view{unit_cache} == "1");
     snx_recompiler_set_jobs(m_recompiler, 2);
-    // Fixed targets in one snapshot can link through Sail's stale checks. Indirect
-    // calls, including guest function pointers, still consult the dispatch table.
     snx_recompiler_set_hook_direct_calls(m_recompiler, 1);
     snx_recompiler_set_local_links(m_recompiler, 1);
     if (process.IsSwitch2()) {
@@ -585,7 +571,6 @@ ScarletNxProcess::ScarletNxProcess(System& system, Kernel::KProcess& process)
                  file_backed_rx ? "disk" : inprocess_loader ? "anonymous" : "legacy");
     }
 
-    // Cache the native code by content so later launches can skip compilation.
     const auto cache = Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "scarletnx-sail";
     if (snx_recompiler_set_cache(m_recompiler, Common::FS::PathToUTF8String(cache).c_str()) != 0)
         LOG_WARNING(Core_ARM, "no code cache: {}", snx_recompiler_error(m_recompiler));
@@ -642,8 +627,6 @@ std::optional<ScarletNxProcess::CodeRange> ScarletNxProcess::GetCodeRange(u64 pc
         return {};
     }
     if (!True(info.GetPermission() & Kernel::KMemoryPermission::UserExecute)) {
-        // The NSO loader puts fixed SDK thunk instructions in the data segment so the
-        // guest linker does not mistake them for another module. Exclude the mutable table.
         const auto& bridge = NvnHle::Bridge::Instance();
         if (!bridge.IsActive() || pc - bridge.RegionBase() >= NvnHle::Thunk::CodeBytes ||
             (info.GetPermission() & Kernel::KMemoryPermission::UserRead) !=
@@ -729,7 +712,6 @@ void ScarletNxProcess::CountDispatchMiss(const Function& function) {
 void ScarletNxProcess::Resolve(u64 pc) {
     using Profile = ScarletNxProfile;
     Profile::ResolveSample sample{m_profile.get()};
-    // QueryInfo can reschedule the guest thread; do not hold a host lock across it.
     const auto generation = CodeGeneration();
     if (!ScarletNxDispatchCache::IsStable(generation)) {
         sample.Record(Profile::Recheck, false);
@@ -765,7 +747,6 @@ void ScarletNxProcess::Resolve(u64 pc) {
         bool read =
             m_process.GetMemory().ReadBlockUnsafe(range->addr, snapshot.data(), snapshot.size());
         if (read && range->thunk_slot) {
-            // Validate every occupied slot, including the continuation of a guest state setter.
             const auto& bridge = NvnHle::Bridge::Instance();
             u32 slot = *range->thunk_slot;
             for (size_t offset = 0; offset < snapshot.size(); offset += NvnHle::Thunk::SlotBytes) {
@@ -781,7 +762,6 @@ void ScarletNxProcess::Resolve(u64 pc) {
         if (read) {
             const snx_code_range code{range->addr, snapshot.data(), snapshot.size()};
             LOG_DEBUG(Core_ARM, "ScarletNX compiling from {:#x}", pc);
-            // Compile from the actual entry rather than starting a separate JIT pool per window.
             sample.AttachLibrary(m_recompiler);
             sample.Start();
             module = snx_recompile_from(m_recompiler, &code, 1, &pc, 1, m_compile_instruction_budget,
@@ -803,7 +783,6 @@ void ScarletNxProcess::Resolve(u64 pc) {
     sample.Start();
     {
         std::scoped_lock lk{m_mutex};
-        // Do not publish code that could have been changed or unmapped while it was compiled.
         if (generation == CodeGeneration()) {
             if (module && snx_recompiled_function(module, pc)) {
                 auto& mod = m_windows[CodeWindow(pc)].emplace_back(Module{*range, 0, 0, module});
@@ -835,8 +814,6 @@ void ScarletNxProcess::InvalidateCacheRange(u64 addr, u64 size) {
             if (addr >= mod.range.addr + mod.range.size || mod.range.addr >= addr + size) {
                 return false;
             }
-            // The lookup index publishes only PCs belonging to this window. An invalidation
-            // retires a whole module, including any of its other entry points in the window.
             if (!cleared) {
                 m_nvn_dispatch.ClearWindow(window, window + CodeWindowSize);
                 cleared = true;
@@ -870,4 +847,4 @@ void ScarletNxProcess::ClearInstructionCache() {
     m_code_generation.fetch_add(1, std::memory_order_release);
 }
 
-} // namespace Core
+}

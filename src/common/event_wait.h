@@ -35,4 +35,4 @@ constexpr u32 MwaitxTimeoutCycles(std::chrono::nanoseconds remaining, u64 ticks_
     return static_cast<u32>((ns * ticks_per_second + NsPerSecond - 1) / NsPerSecond);
 }
 
-} // namespace Common
+}

@@ -18,4 +18,4 @@ void DefaultProfileSelectApplet::SelectProfile(SelectProfileCallback callback,
     LOG_INFO(Service_ACC, "called, selecting current user instead of prompting...");
 }
 
-} // namespace Core::Frontend
+}

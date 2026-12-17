@@ -69,7 +69,6 @@ class AddonViewModel : ViewModel() {
                 val patchList = patches.toMutableList()
                 patchList.sortBy { it.name }
 
-                // Ensure only one update is enabled
                 ensureSingleUpdateEnabled(patchList)
 
                 removeDuplicates(patchList)

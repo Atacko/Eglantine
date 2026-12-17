@@ -39,4 +39,4 @@ public:
                              OpenWebPageCallback callback) const override;
 };
 
-} // namespace Core::Frontend
+}

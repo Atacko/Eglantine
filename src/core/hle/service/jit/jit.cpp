@@ -49,7 +49,6 @@ public:
 
         RegisterHandlers(functions);
 
-        // Identity map user code range into sysmodule context
         configuration.user_rx_memory.size = user_rx.GetSize();
         configuration.user_rx_memory.offset = user_rx.GetAddress();
         configuration.user_ro_memory.size = user_ro.GetSize();
@@ -68,15 +67,6 @@ public:
                         Out<CodeRange> out_range1, OutBuffer<BufferAttr_HipcMapAlias> out_buffer,
                         u32 data_size, u64 command, CodeRange range0, CodeRange range1,
                         Struct32 data, InBuffer<BufferAttr_HipcMapAlias> buffer) {
-        // Function call prototype:
-        // void GenerateCode(s32* ret, CodeRange* c0_out, CodeRange* c1_out, JITConfiguration* cfg,
-        //                   u64 cmd, u8* input_buf, size_t input_size, CodeRange* c0_in,
-        //                   CodeRange* c1_in, Struct32* data, size_t data_size, u8* output_buf,
-        //                   size_t output_size);
-        //
-        // The command argument is used to control the behavior of the plugin during code
-        // generation. The configuration allows the plugin to access the output code ranges, and the
-        // other arguments are used to transfer state between the game and the plugin.
 
         const VAddr ret_ptr{context.AddHeap(0u)};
         const VAddr c0_in_ptr{context.AddHeap(range0)};
@@ -89,7 +79,6 @@ public:
         const VAddr data_ptr{context.AddHeap(data)};
         const VAddr configuration_ptr{context.AddHeap(configuration)};
 
-        // The callback does not directly return a value, it only writes to the output pointer
         context.CallFunction(callbacks.GenerateCode, ret_ptr, c0_out_ptr, c1_out_ptr,
                              configuration_ptr, command, input_ptr, buffer.size(), c0_in_ptr,
                              c1_in_ptr, data_ptr, data_size, output_ptr, out_buffer.size());
@@ -109,12 +98,6 @@ public:
 
     Result Control(Out<s32> out_return_value, InBuffer<BufferAttr_HipcMapAlias> in_data,
                    OutBuffer<BufferAttr_HipcMapAlias> out_data, u64 command) {
-        // Function call prototype:
-        // u64 Control(s32* ret, JITConfiguration* cfg, u64 cmd, u8* input_buf, size_t input_size,
-        //             u8* output_buf, size_t output_size);
-        //
-        // This function is used to set up the state of the plugin before code generation, generally
-        // passing objects like pointers to VM state from the game. It is usually called once.
 
         const VAddr ret_ptr{context.AddHeap(0u)};
         const VAddr configuration_ptr{context.AddHeap(configuration)};
@@ -139,11 +122,9 @@ public:
             R_THROW(ResultUnknown);
         }
 
-        // Set up the configuration with the required TransferMemory address
         configuration.transfer_memory.offset = GetInteger(tmem->GetSourceAddress());
         configuration.transfer_memory.size = tmem_size;
 
-        // Gather up all the callbacks from the loaded plugin
         auto symbols = Core::Symbols::GetSymbols(nro, true);
         const auto GetSymbol = [&](const std::string& name) {
             return symbols[name].first;
@@ -173,39 +154,28 @@ public:
         context.MapProcessMemory(configuration.sys_rx_memory.offset, configuration.sys_rx_memory.size);
         context.MapProcessMemory(configuration.transfer_memory.offset, configuration.transfer_memory.size);
 
-        // Run ELF constructors, if needed
         if (callbacks.rtld_init != 0) {
             context.CallFunction(callbacks.rtld_init);
         }
 
-        // Function prototype:
-        // u64 GetVersion();
         const auto version{context.CallFunction(callbacks.GetVersion)};
         if (version > 1) {
             LOG_ERROR(Service_JIT, "unknown plugin version {}", version);
             R_THROW(ResultUnknown);
         }
 
-        // Function prototype:
-        // void ResolveBasicSymbols(void (*resolver)(const char* name));
         const auto resolve{context.GetHelper("_resolve")};
         if (callbacks.ResolveBasicSymbols != 0) {
             context.CallFunction(callbacks.ResolveBasicSymbols, resolve);
         }
 
-        // Function prototype:
-        // void SetupDiagnostics(u32 enabled, void (**resolver)(const char* name));
         const auto resolve_ptr{context.AddHeap(resolve)};
         if (callbacks.SetupDiagnostics != 0) {
             context.CallFunction(callbacks.SetupDiagnostics, 0u, resolve_ptr);
         }
 
-        // Function prototype:
-        // void Configure(u32* memory_flags);
         context.CallFunction(callbacks.Configure, 0ull);
 
-        // Function prototype:
-        // void OnPrepared(JITConfiguration* cfg);
         const auto configuration_ptr{context.AddHeap(configuration)};
         context.CallFunction(callbacks.OnPrepared, configuration_ptr);
 
@@ -304,4 +274,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::JIT
+}

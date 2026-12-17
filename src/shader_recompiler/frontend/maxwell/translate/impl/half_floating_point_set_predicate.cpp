@@ -66,7 +66,7 @@ void HSETP2(TranslatorVisitor& v, u64 insn, const IR::U32& src_b, bool neg_b, bo
         v.ir.SetPred(hsetp2.dest_pred_b, bop_result_rhs);
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::HSETP2_reg(u64 insn) {
     union {
@@ -115,4 +115,4 @@ void TranslatorVisitor::HSETP2_imm(u64 insn) {
            hsetp2.h_and != 0);
 }
 
-} // namespace Shader::Maxwell
+}

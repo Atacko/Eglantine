@@ -32,4 +32,4 @@ void Translate(Environment& env, IR::Block* block, u32 location_begin, u32 locat
     }
 }
 
-} // namespace Shader::Maxwell
+}

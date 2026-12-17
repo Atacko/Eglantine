@@ -37,7 +37,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 constexpr auto SampleInterval = std::chrono::milliseconds{250};
-/// Five samples: busy % over the last ~1 s.
 constexpr size_t ThreadHistory = 5;
 constexpr auto NameRefresh = std::chrono::seconds{2};
 
@@ -62,8 +61,6 @@ std::string Trim(std::string text) {
     return text.substr(first, last - first + 1);
 }
 
-/// The first temp1_input under /sys/class/hwmon whose chip name contains one of `wanted`,
-/// in order of preference.
 [[maybe_unused]] std::string FindHwmonTemp(std::initializer_list<const char*> wanted) {
     for (const char* const name : wanted) {
         for (int i = 0; i < 64; ++i) {
@@ -80,7 +77,6 @@ std::string Trim(std::string text) {
     return {};
 }
 
-/// A temp1_input in the hwmon directory below `device`, for drivers that only expose it there.
 std::string FindDeviceHwmonTemp(const std::string& device) {
     const std::string hwmon = device + "/hwmon";
     DIR* const dir = opendir(hwmon.c_str());
@@ -134,7 +130,6 @@ std::optional<double> ReadMillidegrees(const std::string& path) {
 }
 #endif
 
-/// The host CPU's model name and package temperature.
 class CpuSampler {
 public:
     CpuSampler() {
@@ -168,7 +163,6 @@ public:
 
     std::optional<double> Temperature() const {
 #ifdef _WIN32
-        // Windows has no dependable CPU temperature API outside vendor tools.
         return std::nullopt;
 #else
         return ReadMillidegrees(temp_path);
@@ -231,7 +225,6 @@ private:
     std::string name;
 };
 
-/// Per-thread CPU time from the OS, grouped by thread name.
 class ThreadSampler {
 public:
     ThreadSampler() {
@@ -280,7 +273,7 @@ public:
 private:
     struct ThreadState {
         std::string name;
-        std::deque<std::pair<double, double>> history; ///< (CPU seconds, wall seconds)
+        std::deque<std::pair<double, double>> history;
         bool seen = false;
     };
 
@@ -362,7 +355,6 @@ private:
                 continue;
             }
             const std::string base = std::string("/proc/self/task/") + entry->d_name;
-            // schedstat: nanoseconds spent on a CPU, exact (stat's utime/stime are in ticks).
             const std::string schedstat = ReadFirstLine(base + "/schedstat");
             if (schedstat.empty()) {
                 continue;
@@ -386,7 +378,6 @@ private:
     Clock::time_point last_names{};
 };
 
-/// CPU time and resident memory of the whole process.
 class ProcessSampler {
 public:
     std::optional<double> CpuPercent(double wall_s) {
@@ -416,7 +407,6 @@ public:
         }
         return counters.WorkingSetSize;
 #else
-        // statm: total pages, resident pages, ...
         const std::string statm = ReadFirstLine("/proc/self/statm");
         const size_t space = statm.find(' ');
         if (space == std::string::npos) {
@@ -449,11 +439,9 @@ private:
 #endif
     }
 
-    std::deque<std::pair<double, double>> history; ///< (CPU seconds, wall seconds)
+    std::deque<std::pair<double, double>> history;
 };
 
-/// NVIDIA GPU load through the driver's NVML library: this process's SM use when the driver
-/// lists it, else the busiest device's.
 class NvmlSampler {
 public:
     NvmlSampler() {
@@ -503,7 +491,6 @@ public:
         return initialized && !devices.empty();
     }
 
-    /// (busy %, device wide)
     std::optional<std::pair<double, bool>> Sample() {
         if (!Available()) {
             return std::nullopt;
@@ -526,7 +513,6 @@ public:
         return std::pair{*best, true};
     }
 
-    /// The hottest GPU temperature the driver reports, in degrees Celsius.
     std::optional<double> Temperature() const {
         if (!Available() || get_temperature == nullptr) {
             return std::nullopt;
@@ -534,7 +520,6 @@ public:
         std::optional<double> best;
         for (void* device : devices) {
             unsigned temperature = 0;
-            // NVML_TEMPERATURE_GPU
             if (get_temperature(device, 0, &temperature) == 0 && temperature > 0) {
                 best = std::max(best.value_or(0.0), static_cast<double>(temperature));
             }
@@ -553,9 +538,6 @@ private:
         unsigned sm, memory, encoder, decoder;
     };
 
-    /// SM use of this process over the last second, averaged over the driver's samples.
-    /// Once the driver has listed this process, no sample means idle; before that (or in a
-    /// PID namespace, where it never matches) the device-wide figure stands in.
     std::optional<double> ProcessBusy() {
         const auto since_us = static_cast<unsigned long long>(
             std::chrono::duration_cast<std::chrono::microseconds>(
@@ -566,7 +548,6 @@ private:
         int samples = 0;
         for (void* device : devices) {
             unsigned count = 0;
-            // NVML_ERROR_INSUFFICIENT_SIZE (7) reports the needed count.
             if (get_process_utilization(device, nullptr, &count, since_us) != 7 || count == 0) {
                 continue;
             }
@@ -603,8 +584,6 @@ private:
 };
 
 #ifdef _WIN32
-/// Per-process GPU engine utilisation from the "GPU Engine" performance counters (Windows 10
-/// 1709+, WDDM 2.x), any vendor. pdh.dll is loaded at run time.
 class PdhGpuSampler {
 public:
     PdhGpuSampler() {
@@ -625,12 +604,10 @@ public:
         return open_query != nullptr && !failed;
     }
 
-    /// Busiest engine type %, once two collections have been made.
     std::optional<double> Sample() {
         if (!Available()) {
             return std::nullopt;
         }
-        // Engine instances appear once the process uses them, so the wildcard query is rebuilt.
         if (query == nullptr || Clock::now() - built >= std::chrono::seconds{5}) {
             Build();
             if (query == nullptr) {
@@ -712,7 +689,6 @@ private:
     bool failed = false;
 };
 #else
-/// Device-wide load of the first AMD GPU that reports it through amdgpu's sysfs.
 class AmdSysfsSampler {
 public:
     AmdSysfsSampler() {
@@ -748,7 +724,7 @@ private:
 };
 #endif
 
-} // namespace
+}
 
 struct PerfSampler::Impl {
     ThreadSampler threads;
@@ -806,7 +782,6 @@ PerfHostSnapshot PerfSampler::Snapshot() const {
 }
 
 void PerfSampler::Run(std::stop_token stop) {
-    // Built here so library loads and driver setup stay off the UI thread.
     impl = std::make_unique<Impl>();
     std::optional<double> last_busy;
     bool last_device_wide = false;
@@ -820,7 +795,6 @@ void PerfSampler::Run(std::stop_token stop) {
         sample.cpu_name = impl->cpu.Name();
         sample.cpu_temp = impl->cpu.Temperature();
         impl->SampleGpu(sample);
-        // Rate counters skip a beat now and then: keep the previous GPU figures meanwhile.
         if (!sample.gpu_busy) {
             sample.gpu_busy = last_busy;
             sample.gpu_busy_device_wide = last_device_wide;

@@ -23,7 +23,6 @@ fs::path GetKvdbPath(const fs::path& path) {
 }
 
 fs::path GetRyuPathFromSavePath(const fs::path& path) {
-    // This is a horrible hack, but I cba to find something better
     return path.parent_path().parent_path().parent_path().parent_path().parent_path();
 }
 
@@ -35,7 +34,6 @@ fs::path GetRyuSavePath(const u64 &save_id)
 std::filesystem::path GetRyuSavePath(const std::filesystem::path& path, const u64& save_id) {
     std::string hex = fmt::format("{:016x}", save_id);
 
-           // TODO: what's the difference between 0 and 1?
     return path / "bis" / "user" / "save" / hex / "0";
 }
 
@@ -49,12 +47,10 @@ IMENReadResult ReadKvdb(const fs::path &path, std::vector<IMEN> &imens)
 
     size_t file_size = kvdb.tellg();
 
-    // IMKV header + 8 bytes
     if (file_size < 0xB) {
         return IMENReadResult::NoHeader;
     }
 
-    // magic (not the wizard kind)
     kvdb.seekg(0, std::ios::beg);
     char header[12];
     kvdb.read(header, 12);
@@ -63,24 +59,19 @@ IMENReadResult ReadKvdb(const fs::path &path, std::vector<IMEN> &imens)
         return IMENReadResult::InvalidMagic;
     }
 
-    // calculate num. of imens left
     std::size_t remaining = (file_size - 12);
     std::size_t num_imens = remaining / IMEN_SIZE;
 
-    // File is misaligned and probably corrupt (rip)
     if (remaining % IMEN_SIZE != 0) {
         return IMENReadResult::Misaligned;
     }
 
-    // if there aren't any IMENs, it's empty and we can safely no-op out of here
     if (num_imens == 0) {
         return IMENReadResult::NoImens;
     }
 
     imens.reserve(num_imens);
 
-    // initially I wanted to do a struct, but imkvdb is 140 bytes
-    // while the compiler will murder you if you try to align u64 to 4 bytes
     for (std::size_t i = 0; i < num_imens; ++i) {
         char magic[4];
         u64 title_id = 0;
@@ -103,4 +94,4 @@ IMENReadResult ReadKvdb(const fs::path &path, std::vector<IMEN> &imens)
     return IMENReadResult::Success;
 }
 
-} // namespace Common::FS
+}

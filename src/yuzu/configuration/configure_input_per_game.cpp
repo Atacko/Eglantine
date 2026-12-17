@@ -38,7 +38,6 @@ ConfigureInputPerGame::ConfigureInputPerGame(Core::System& system_, QtConfig* co
             const auto& profile_name = profile_names[index];
             player_combobox->addItem(QString::fromStdString(profile_name));
             if (profile_name == previous_profile) {
-                // offset by 1 since the first element is the global config
                 player_combobox->setCurrentIndex(static_cast<int>(index + 1));
             }
         }
@@ -82,9 +81,7 @@ void ConfigureInputPerGame::LoadConfiguration() {
         }
         auto& player = Settings::values.players.GetValue()[player_index];
         player.profile_name = profile_name;
-        // Read from the profile into the custom player settings
         profiles->LoadProfile(profile_name, player_index);
-        // Make sure the controller is connected
         player.connected = true;
 
         emulated_controller->ReloadFromSettings();
@@ -92,7 +89,6 @@ void ConfigureInputPerGame::LoadConfiguration() {
         if (player_index > 0) {
             continue;
         }
-        // Handle Handheld cases
         auto& handheld_player = Settings::values.players.GetValue()[HANDHELD_INDEX];
         auto* handheld_controller = hid_core.GetEmulatedController(Core::HID::NpadIdType::Handheld);
         if (player.controller_type == Settings::ControllerType::Handheld) {
@@ -107,7 +103,6 @@ void ConfigureInputPerGame::LoadConfiguration() {
 void ConfigureInputPerGame::SaveConfiguration() {
     Settings::values.players.SetGlobal(false);
 
-    // Clear all controls from the config in case the user reverted back to globals
     config->ClearControlPlayerValues();
     for (size_t index = 0; index < Settings::values.players.GetValue().size(); ++index) {
         config->SaveQtControlPlayerValues(index);

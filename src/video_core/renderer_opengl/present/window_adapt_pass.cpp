@@ -25,13 +25,10 @@ WindowAdaptPass::WindowAdaptPass(const Device& device_, OGLSampler&& sampler_,
     vert = CreateProgram(HostShaders::OPENGL_PRESENT_VERT, GL_VERTEX_SHADER);
     frag = CreateProgram(frag_source, GL_FRAGMENT_SHADER);
 
-    // Generate VBO handle for drawing
     vertex_buffer.Create();
 
-    // Attach vertex data to VAO
     glNamedBufferData(vertex_buffer.handle, sizeof(ScreenRectVertex) * 4, nullptr, GL_STREAM_DRAW);
 
-    // Query vertex buffer address when the driver supports unified vertex attributes
     if (device.HasVertexBufferUnifiedMemory()) {
         glMakeNamedBufferResidentNV(vertex_buffer.handle, GL_READ_ONLY);
         glGetNamedBufferParameterui64vNV(vertex_buffer.handle, GL_BUFFER_GPU_ADDRESS_NV,
@@ -90,7 +87,6 @@ void WindowAdaptPass::DrawToFramebuffer(ProgramManager& program_manager, std::li
 
     glBindSampler(0, sampler.handle);
 
-    // Update background color before drawing
     glClearColor(Settings::values.bg_red.GetValue() / 255.0f,
                  Settings::values.bg_green.GetValue() / 255.0f,
                  Settings::values.bg_blue.GetValue() / 255.0f, 1.0f);
@@ -120,4 +116,4 @@ void WindowAdaptPass::DrawToFramebuffer(ProgramManager& program_manager, std::li
     }
 }
 
-} // namespace OpenGL
+}

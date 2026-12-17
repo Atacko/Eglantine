@@ -40,10 +40,6 @@ void SyncpointManager::DeregisterAction(std::list<RegisteredAction>& action_stor
                                         const ActionHandle& handle) {
     std::scoped_lock lk(guard);
 
-    // We want to ensure the iterator still exists prior to erasing it
-    // Otherwise, if an invalid iterator was passed in then it could lead to UB
-    // It is important to avoid UB in that case since the deregister isn't called from a locked
-    // context
     for (auto it = action_storage.begin(); it != action_storage.end(); it++) {
         if (it == handle) {
             action_storage.erase(it);
@@ -87,8 +83,6 @@ void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_var
                                  std::optional<u32> mirrored_id) {
     std::scoped_lock lk(guard);
     if (mirrored_id && guest_mirror) {
-        // Before the value is published: the lock-free ready checks in RegisterAction and Wait
-        // must not see it ahead of the page.
         guest_mirror(*mirrored_id, syncpoint.load(std::memory_order_relaxed) + 1);
     }
     const u32 new_value{syncpoint.fetch_add(1, std::memory_order_acq_rel) + 1};
@@ -114,6 +108,6 @@ void SyncpointManager::Wait(std::atomic<u32>& syncpoint, std::condition_variable
     wait_cv.wait(lk, pred);
 }
 
-} // namespace Host1x
+}
 
-} // namespace Tegra
+}

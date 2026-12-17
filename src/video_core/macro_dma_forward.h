@@ -23,33 +23,20 @@
 #include "video_core/macro_turing_jit.h"
 #endif
 
-// Nx2Perf dma_forward: can a native (Turing) macro call run on the split front without the words
-// its MME_DMA_READ_FIFOED reads? Analyze dry-runs the call with placeholder words and tracks
-// which values derive from them (taint). The call qualifies when no tainted value reaches a
-// branch, loop count, state read address, data RAM, method address or output enable, and the
-// tainted values it emits are its last writes, to methods allowed to wait. Then which writes it
-// makes, in which order, and every untainted value are the same for any words: the front sends
-// the untainted writes, and the back runs Recompute in ring order, after the read's flushes, to
-// write the tainted ones from the real words. Decided per call: the path depends on the call's
-// parameters and the registers it reads.
 namespace VideoCommon::DmaForward {
 
 inline constexpr size_t MaxWrites = 64;
-inline constexpr size_t MaxCode = 32;      ///< Instructions in the executed range
-inline constexpr size_t MaxParameters = 8; ///< Before the DMA words
-inline constexpr size_t MaxReads = 8;      ///< Register reads, and data RAM reads
+inline constexpr size_t MaxCode = 32;
+inline constexpr size_t MaxParameters = 8;
+inline constexpr size_t MaxReads = 8;
 inline constexpr size_t MaxRamWrites = 16;
 inline constexpr size_t MaxDmaWords = 32;
 
-/// A (register or data RAM address, value) pair; not std::pair, which isn't trivially copyable.
 struct Recorded {
     u32 first;
     u32 second;
 };
 
-/// What the back needs to run the call again with the real words: trivially copyable, so it
-/// travels in a ring entry. The code is a copy: the front may upload new code before the back
-/// gets here.
 struct Snapshot {
     u32 base_pc;
     u32 start;
@@ -59,18 +46,18 @@ struct Snapshot {
     u32 num_ram_reads;
     u32 dma_words;
     u32 num_writes;
-    u32 first_forwarded; ///< Writes from here on are the tainted ones
+    u32 first_forwarded;
     GPUVAddr dma_source;
     std::array<u32, MaxCode * 3> code;
     std::array<u32, MaxParameters> parameters;
-    std::array<Recorded, MaxReads> state_reads; ///< (register, value)
-    std::array<Recorded, MaxReads> ram_reads;   ///< (address, value)
+    std::array<Recorded, MaxReads> state_reads;
+    std::array<Recorded, MaxReads> ram_reads;
 };
 static_assert(std::is_trivially_copyable_v<Snapshot>);
 
 struct Write {
     u32 method;
-    u32 value; ///< Meaningless when forwarded
+    u32 value;
     bool forwarded;
 };
 
@@ -79,15 +66,12 @@ struct Plan {
     std::string_view reason;
     std::array<Write, MaxWrites> writes{};
     size_t num_writes{};
-    size_t dma_write_index{}; ///< Position of the MME_DMA_READ_FIFOED write in `writes`
+    size_t dma_write_index{};
     std::array<std::pair<u32, u32>, MaxRamWrites> ram_writes{};
     size_t num_ram_writes{};
     Snapshot snapshot{};
 };
 
-/// Dry run of one call. `read(address, unknown)` returns the front's value of a 3D register and
-/// sets `unknown` when the front doesn't know it (a forwarded write the back hasn't confirmed).
-/// `forwardable(method)` says whether a value from the DMA words may be written to that method.
 template <typename Read, typename Forwardable>
 Plan Analyze(std::span<const u32> code, u32 start, std::span<const u32> parameters,
              std::span<const u32> data_ram, u32 macro_registers_start, Read&& read,
@@ -106,7 +90,6 @@ Plan Analyze(std::span<const u32> code, u32 start, std::span<const u32> paramete
     }
     std::copy(parameters.begin(), parameters.end(), snapshot.parameters.begin());
     snapshot.num_parameters = static_cast<u32>(parameters.size());
-    // The load FIFO: the parameters, then (tainted) the DMA words once read.
     std::array<u32, MaxParameters + MaxDmaWords> fifo{};
     std::array<bool, MaxParameters + MaxDmaWords> fifo_taint{};
     std::copy(parameters.begin(), parameters.end(), fifo.begin());
@@ -160,8 +143,6 @@ Plan Analyze(std::span<const u32> code, u32 start, std::span<const u32> paramete
                 fail("state read of a register the front doesn't know");
             }
         }
-        // Recompute answers every read from this list, in order (a register read twice with a
-        // write between is recorded twice; the first match wins, so refuse that case).
         for (u32 i = 0; i < snapshot.num_state_reads; ++i) {
             if (snapshot.state_reads[i].first == address && snapshot.state_reads[i].second != value) {
                 fail("a register read twice with different values");
@@ -216,8 +197,6 @@ Plan Analyze(std::span<const u32> code, u32 start, std::span<const u32> paramete
             default: fail("invalid source register"); return 0;
             }
         };
-        // A predicate from the DMA words may only choose whether an ALU lane runs (its
-        // destination then derives from them); never an output, a branch or a data RAM write.
         u32 mask = 15;
         u32 maybe_lanes = 0;
         if (d.pred_mode) {
@@ -335,7 +314,7 @@ Plan Analyze(std::span<const u32> code, u32 start, std::span<const u32> paramete
                 }
                 break;
             case 30:
-                value_taint = false; // the data RAM never holds a tainted value (case 31)
+                value_taint = false;
                 if (xt[lane]) { fail("data RAM address from DMA words"); break; }
                 if (x >= data_ram.size()) { fail("data RAM read out of bounds"); break; }
                 value = ram_read(x);
@@ -408,7 +387,6 @@ Plan Analyze(std::span<const u32> code, u32 start, std::span<const u32> paramete
                     break;
                 }
                 if (!t && method == 0x158) {
-                    // MME_DMA_READ_FIFOED: the words follow in the load FIFO, tainted.
                     if (dma_done) { fail("more than one MME DMA read"); break; }
                     dma_done = true;
                     const u32 hi = state_read(0x154);
@@ -457,9 +435,6 @@ Plan Analyze(std::span<const u32> code, u32 start, std::span<const u32> paramete
     return plan;
 }
 
-/// Runs a snapshot again with the real DMA words, as the drained front would have, and calls
-/// `apply(method, value)` for each forwarded write. False when the run fails or makes a different
-/// number of writes than the dry run (which would mean the analysis is wrong).
 template <typename Apply>
 bool Recompute(const Snapshot& snapshot, std::span<const u32> words, u32 macro_registers_start,
                Apply&& apply) {
@@ -535,4 +510,4 @@ bool Recompute(const Snapshot& snapshot, std::span<const u32> words, u32 macro_r
     return result.success && index_writes == snapshot.num_writes;
 }
 
-} // namespace VideoCommon::DmaForward
+}

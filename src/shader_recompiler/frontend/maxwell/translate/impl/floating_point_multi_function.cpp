@@ -14,19 +14,18 @@ namespace {
 enum class Operation : u64 {
     Cos = 0,
     Sin = 1,
-    Ex2 = 2,    // Base 2 exponent
-    Lg2 = 3,    // Base 2 logarithm
-    Rcp = 4,    // Reciprocal
-    Rsq = 5,    // Reciprocal square root
-    Rcp64H = 6, // 64-bit reciprocal
-    Rsq64H = 7, // 64-bit reciprocal square root
+    Ex2 = 2,
+    Lg2 = 3,
+    Rcp = 4,
+    Rsq = 5,
+    Rcp64H = 6,
+    Rsq64H = 7,
     Sqrt = 8,
-    Tanh = 9, // Not a Maxwell operation: only lowered native (SM86) programs emit it.
+    Tanh = 9,
 };
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::MUFU(u64 insn) {
-    // MUFU is used to implement a bunch of special functions. See Operation.
     union {
         u64 raw;
         BitField<0, 8, IR::Reg> dest_reg;
@@ -72,4 +71,4 @@ void TranslatorVisitor::MUFU(u64 insn) {
     F(mufu.dest_reg, value);
 }
 
-} // namespace Shader::Maxwell
+}

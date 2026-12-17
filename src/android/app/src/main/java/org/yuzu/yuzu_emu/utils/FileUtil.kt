@@ -38,13 +38,6 @@ object FileUtil {
 
     private val context get() = YuzuApplication.appContext
 
-    /**
-     * Create a file from directory with filename.
-     * @param context Application context
-     * @param directory parent path for file.
-     * @param filename file display name.
-     * @return boolean
-     */
     fun createFile(directory: String?, filename: String): DocumentFile? {
         var decodedFilename = filename
         try {
@@ -63,12 +56,6 @@ object FileUtil {
         return null
     }
 
-    /**
-     * Create a directory from directory with filename.
-     * @param directory parent path for directory.
-     * @param directoryName directory display name.
-     * @return boolean
-     */
     fun createDir(directory: String?, directoryName: String?): DocumentFile? {
         var decodedDirectoryName = directoryName
         try {
@@ -83,12 +70,6 @@ object FileUtil {
         return null
     }
 
-    /**
-     * Open content uri and return file descriptor to JNI.
-     * @param path Native content uri path
-     * @param openMode will be one of "r", "r", "rw", "wa", "rwa"
-     * @return file descriptor
-     */
     @JvmStatic
     fun openContentUri(path: String, openMode: String?): Int {
         try {
@@ -107,12 +88,6 @@ object FileUtil {
         return -1
     }
 
-    /**
-     * Reference:  https://stackoverflow.com/questions/42186820/documentfile-is-very-slow
-     * This function will be faster than DocumentFile.listFiles
-     * @param uri Directory uri.
-     * @return CheapDocument lists.
-     */
     fun listFiles(uri: Uri): Array<MinimalDocumentFile> {
         val resolver = context.contentResolver
         val columns = arrayOf(
@@ -146,11 +121,6 @@ object FileUtil {
         return results.toTypedArray()
     }
 
-    /**
-     * Check whether given path exists.
-     * @param path Native content uri path
-     * @return bool
-     */
     fun exists(path: String?, suppressLog: Boolean = false): Boolean {
         var c: Cursor? = null
         try {
@@ -168,11 +138,6 @@ object FileUtil {
         return false
     }
 
-    /**
-     * Check whether given path is a directory
-     * @param path content uri path
-     * @return bool
-     */
     fun isDirectory(path: String): Boolean {
         val resolver = context.contentResolver
         val columns = arrayOf(
@@ -194,11 +159,6 @@ object FileUtil {
         return isDirectory
     }
 
-    /**
-     * Get file display name from given path
-     * @param uri content uri
-     * @return String display name
-     */
     fun getFilename(uri: Uri): String {
         if (uri.scheme == "file") {
             return uri.lastPathSegment?.takeIf { it.isNotEmpty() } ?: throw IOException(
@@ -233,11 +193,6 @@ object FileUtil {
         return files.toTypedArray()
     }
 
-    /**
-     * Get file size from given path.
-     * @param path content uri path
-     * @return long file size
-     */
     @JvmStatic
     fun getFileSize(path: String): Long {
         val resolver = context.contentResolver
@@ -259,14 +214,6 @@ object FileUtil {
         return size
     }
 
-    /**
-     * Creates an input stream with a given [Uri] and copies its data to the given path. This will
-     * overwrite any pre-existing files.
-     *
-     * @param sourceUri The [Uri] to copy data from
-     * @param destinationParentPath Destination directory
-     * @param destinationFilename Optionally renames the file once copied
-     */
     fun copyUriToInternalStorage(
         sourceUri: Uri,
         destinationParentPath: String,
@@ -292,9 +239,6 @@ object FileUtil {
             null
         }
 
-    /**
-     * Copies a file from internal appdata storage to an external Uri.
-     */
     fun copyToExternalStorage(
         sourcePath: String,
         destUri: Uri,
@@ -325,13 +269,6 @@ object FileUtil {
         return TaskState.Completed
     }
 
-    /**
-     * Extracts the given zip file into the given directory.
-     * @param path String representation of a [Uri] or a typical path delimited by '/'
-     * @param destDir Location to unzip the contents of [path] into
-     * @param progressCallback Lambda that is called with the total number of files and the current
-     * progress through the process. Stops execution as soon as possible if this returns true.
-     */
     @Throws(SecurityException::class)
     fun unzipToInternalStorage(
         path: String,
@@ -375,15 +312,6 @@ object FileUtil {
         }
     }
 
-    /**
-     * Creates a zip file from a directory within internal storage
-     * @param inputFile File representation of the item that will be zipped
-     * @param rootDir Directory containing the inputFile
-     * @param outputStream Stream where the zip file will be output
-     * @param progressCallback Lambda that is called with the total number of files and the current
-     * progress through the process. Stops execution as soon as possible if this returns true.
-     * @param compression Disables compression if true
-     */
     fun zipFromInternalStorage(
         inputFile: File,
         rootDir: String,
@@ -424,13 +352,6 @@ object FileUtil {
         return TaskState.Completed
     }
 
-    /**
-     * Helper function that copies the contents of a DocumentFile folder into a [File]
-     * @param file [File] representation of the folder to copy into
-     * @param progressCallback Lambda that is called with the total number of files and the current
-     * progress through the process. Stops execution as soon as possible if this returns true.
-     * @throws IllegalStateException Fails when trying to copy a folder into a file and vice versa
-     */
     fun DocumentFile.copyFilesTo(
         file: File,
         progressCallback: (max: Long, progress: Long) -> Boolean = { _, _ -> false }

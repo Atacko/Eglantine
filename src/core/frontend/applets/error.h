@@ -37,4 +37,4 @@ public:
                              FinishedCallback finished) const override;
 };
 
-} // namespace Core::Frontend
+}

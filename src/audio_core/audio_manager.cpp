@@ -51,8 +51,6 @@ void AudioManager::Shutdown() {
 
 Result AudioManager::SetOutManager(const void* owner, BufferEventFunc buffer_func) {
     if (thread.joinable()) {
-        // The manager thread reads the callbacks under the event lock; callers must not hold a
-        // mutex a callback takes (the manager thread would wait for it while holding that lock).
         std::scoped_lock l{lock, events.GetAudioEventLock()};
         const auto index{events.GetManagerIndex(Event::Type::AudioOutManager)};
         auto& registrations = buffer_events[index];
@@ -70,8 +68,6 @@ Result AudioManager::SetOutManager(const void* owner, BufferEventFunc buffer_fun
 
 Result AudioManager::SetInManager(const void* owner, BufferEventFunc buffer_func) {
     if (thread.joinable()) {
-        // The manager thread reads the callbacks under the event lock; callers must not hold a
-        // mutex a callback takes (the manager thread would wait for it while holding that lock).
         std::scoped_lock l{lock, events.GetAudioEventLock()};
         const auto index{events.GetManagerIndex(Event::Type::AudioInManager)};
         if (buffer_events[index].empty()) {
@@ -85,7 +81,6 @@ Result AudioManager::SetInManager(const void* owner, BufferEventFunc buffer_func
 }
 
 void AudioManager::ClearManager(const Event::Type type, const void* owner) {
-    // The manager thread holds the event lock whenever it runs a callback.
     std::scoped_lock l{lock, events.GetAudioEventLock()};
     std::erase_if(buffer_events[events.GetManagerIndex(type)],
                   [owner](const Registration& r) { return r.owner == owner; });
@@ -95,4 +90,4 @@ void AudioManager::SetEvent(const Event::Type type, const bool signalled) {
     events.SetAudioEvent(type, signalled);
 }
 
-} // namespace AudioCore
+}

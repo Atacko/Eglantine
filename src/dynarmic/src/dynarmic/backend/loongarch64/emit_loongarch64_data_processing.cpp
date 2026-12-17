@@ -49,4 +49,4 @@ void EmitIR<IR::Opcode::LogicalShiftLeft32>(lagoon_assembler_t& as, EmitContext&
     }
 }
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

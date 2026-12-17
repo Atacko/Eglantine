@@ -32,22 +32,22 @@ constexpr unsigned B = 4;
 constexpr unsigned A = 8;
 
 constexpr std::array RG_LUT{
-    R,     //
-    G,     //
-    B,     //
-    A,     //
-    R | G, //
-    R | A, //
-    G | A, //
-    B | A, //
+    R,
+    G,
+    B,
+    A,
+    R | G,
+    R | A,
+    G | A,
+    B | A,
 };
 
 constexpr std::array RGBA_LUT{
-    R | G | B,     //
-    R | G | A,     //
-    R | B | A,     //
-    G | B | A,     //
-    R | G | B | A, //
+    R | G | B,
+    R | G | A,
+    R | B | A,
+    G | B | A,
+    R | G | B | A,
 };
 
 void CheckAlignment(IR::Reg reg, size_t alignment) {
@@ -76,52 +76,52 @@ IR::Value Sample(TranslatorVisitor& v, u64 insn) {
         info.relaxed_precision.Assign(1);
     }
     switch (texs.encoding) {
-    case 0: // 1D.LZ
+    case 0:
         info.type.Assign(TextureType::Color1D);
         return v.ir.ImageSampleExplicitLod(handle, v.F(reg_a), zero, {}, info);
-    case 1: // 2D
+    case 1:
         info.type.Assign(TextureType::Color2D);
         return v.ir.ImageSampleImplicitLod(handle, Composite(v, reg_a, reg_b), {}, {}, {}, info);
-    case 2: // 2D.LZ
+    case 2:
         info.type.Assign(TextureType::Color2D);
         return v.ir.ImageSampleExplicitLod(handle, Composite(v, reg_a, reg_b), zero, {}, info);
-    case 3: // 2D.LL
+    case 3:
         CheckAlignment(reg_a, 2);
         info.type.Assign(TextureType::Color2D);
         return v.ir.ImageSampleExplicitLod(handle, Composite(v, reg_a, reg_a + 1), v.F(reg_b), {},
                                            info);
-    case 4: // 2D.DC
+    case 4:
         CheckAlignment(reg_a, 2);
         info.type.Assign(TextureType::Color2D);
         info.is_depth.Assign(1);
         return v.ir.ImageSampleDrefImplicitLod(handle, Composite(v, reg_a, reg_a + 1), v.F(reg_b),
                                                {}, {}, {}, info);
-    case 5: // 2D.LL.DC
+    case 5:
         CheckAlignment(reg_a, 2);
         CheckAlignment(reg_b, 2);
         info.type.Assign(TextureType::Color2D);
         info.is_depth.Assign(1);
         return v.ir.ImageSampleDrefExplicitLod(handle, Composite(v, reg_a, reg_a + 1),
                                                v.F(reg_b + 1), v.F(reg_b), {}, info);
-    case 6: // 2D.LZ.DC
+    case 6:
         CheckAlignment(reg_a, 2);
         info.type.Assign(TextureType::Color2D);
         info.is_depth.Assign(1);
         return v.ir.ImageSampleDrefExplicitLod(handle, Composite(v, reg_a, reg_a + 1), v.F(reg_b),
                                                zero, {}, info);
-    case 7: // ARRAY_2D
+    case 7:
         CheckAlignment(reg_a, 2);
         info.type.Assign(TextureType::ColorArray2D);
         return v.ir.ImageSampleImplicitLod(
             handle, v.ir.CompositeConstruct(v.F(reg_a + 1), v.F(reg_b), ReadArray(v, v.X(reg_a))),
             {}, {}, {}, info);
-    case 8: // ARRAY_2D.LZ
+    case 8:
         CheckAlignment(reg_a, 2);
         info.type.Assign(TextureType::ColorArray2D);
         return v.ir.ImageSampleExplicitLod(
             handle, v.ir.CompositeConstruct(v.F(reg_a + 1), v.F(reg_b), ReadArray(v, v.X(reg_a))),
             zero, {}, info);
-    case 9: // ARRAY_2D.LZ.DC
+    case 9:
         CheckAlignment(reg_a, 2);
         CheckAlignment(reg_b, 2);
         info.type.Assign(TextureType::ColorArray2D);
@@ -129,22 +129,22 @@ IR::Value Sample(TranslatorVisitor& v, u64 insn) {
         return v.ir.ImageSampleDrefExplicitLod(
             handle, v.ir.CompositeConstruct(v.F(reg_a + 1), v.F(reg_b), ReadArray(v, v.X(reg_a))),
             v.F(reg_b + 1), zero, {}, info);
-    case 10: // 3D
+    case 10:
         CheckAlignment(reg_a, 2);
         info.type.Assign(TextureType::Color3D);
         return v.ir.ImageSampleImplicitLod(handle, Composite(v, reg_a, reg_a + 1, reg_b), {}, {},
                                            {}, info);
-    case 11: // 3D.LZ
+    case 11:
         CheckAlignment(reg_a, 2);
         info.type.Assign(TextureType::Color3D);
         return v.ir.ImageSampleExplicitLod(handle, Composite(v, reg_a, reg_a + 1, reg_b), zero, {},
                                            info);
-    case 12: // CUBE
+    case 12:
         CheckAlignment(reg_a, 2);
         info.type.Assign(TextureType::ColorCube);
         return v.ir.ImageSampleImplicitLod(handle, Composite(v, reg_a, reg_a + 1, reg_b), {}, {},
                                            {}, info);
-    case 13: // CUBE.LL
+    case 13:
         CheckAlignment(reg_a, 2);
         CheckAlignment(reg_b, 2);
         info.type.Assign(TextureType::ColorCube);
@@ -249,7 +249,7 @@ void Store16(TranslatorVisitor& v, u64 insn, const IR::Value& sample) {
         break;
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::TEXS(u64 insn) {
     const IR::Value sample{Sample(*this, insn)};
@@ -260,4 +260,4 @@ void TranslatorVisitor::TEXS(u64 insn) {
     }
 }
 
-} // namespace Shader::Maxwell
+}

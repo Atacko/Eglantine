@@ -67,4 +67,4 @@ private:
     bool m_is_mapped{};
 };
 
-} // namespace Kernel
+}

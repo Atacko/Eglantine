@@ -44,7 +44,7 @@ VkImageMemoryBarrier MakeTargetBarrier(VkImage image, VkAccessFlags src_access,
     };
 }
 
-} // Anonymous namespace
+}
 
 LsfgGenerate::LsfgGenerate(const Device& device, const LsfgShaders& shaders,
                            LsfgResources& resources, vk::DescriptorPool& descriptor_pool,
@@ -127,4 +127,4 @@ void LsfgGenerate::Dispatch(vk::CommandBuffer cmdbuf, u64 frame_count, size_t sl
                            0, {}, {}, after);
 }
 
-} // namespace Vulkan
+}

@@ -8,7 +8,6 @@
 namespace Dynarmic::A64 {
 
 static bool RegSharedDecodeAndOperation(TranslatorVisitor& v, size_t scale, u8 shift, Imm<2> size, Imm<1> opc_1, Imm<1> opc_0, Reg Rm, Imm<3> option, Reg Rn, Reg Rt) {
-    // Shared Decode
 
     const auto acctype = IR::AccType::NORMAL;
     IR::MemOp memop;
@@ -35,13 +34,11 @@ static bool RegSharedDecodeAndOperation(TranslatorVisitor& v, size_t scale, u8 s
 
     const size_t datasize = 8 << scale;
 
-    // Operation
 
     const IR::U64 offset = v.ExtendReg(64, Rm, option, shift);
 
     IR::U64 address;
     if (Rn == Reg::SP) {
-        // TODO: Check SP alignment
         address = v.SP(64);
     } else {
         address = v.X(64, Rn);
@@ -64,7 +61,6 @@ static bool RegSharedDecodeAndOperation(TranslatorVisitor& v, size_t scale, u8 s
         break;
     }
     case IR::MemOp::PREFETCH:
-        // TODO: Prefetch
         break;
     default:
         UNREACHABLE();
@@ -94,19 +90,16 @@ bool TranslatorVisitor::LDRx_reg(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3> optio
 }
 
 static bool VecSharedDecodeAndOperation(TranslatorVisitor& v, size_t scale, u8 shift, Imm<1> opc_0, Reg Rm, Imm<3> option, Reg Rn, Vec Vt) {
-    // Shared Decode
 
     const auto acctype = IR::AccType::VEC;
     const auto memop = opc_0 == 1 ? IR::MemOp::LOAD : IR::MemOp::STORE;
     const size_t datasize = 8 << scale;
 
-    // Operation
 
     const IR::U64 offset = v.ExtendReg(64, Rm, option, shift);
 
     IR::U64 address;
     if (Rn == Reg::SP) {
-        // TODO: Check SP alignment
         address = v.SP(64);
     } else {
         address = v.X(64, Rn);
@@ -157,4 +150,4 @@ bool TranslatorVisitor::LDR_reg_fpsimd(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3>
     return VecSharedDecodeAndOperation(*this, scale, shift, opc_0, Rm, option, Rn, Vt);
 }
 
-}  // namespace Dynarmic::A64
+}

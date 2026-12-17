@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// SPIR-V of the test triangle (glslangValidator -V --target-env vulkan1.1):
-//   tri.vert: full-target triangle from gl_VertexIndex, tri.frag: writes vec4(1).
 
 constexpr u32 TRIANGLE_VERT_SPV[] = {
     0x07230203, 0x00010300, 0x0008000b, 0x0000002b, 0x00000000, 0x00020011, 0x00000001, 0x0006000b,

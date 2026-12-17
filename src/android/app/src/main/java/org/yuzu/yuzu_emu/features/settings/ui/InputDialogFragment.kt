@@ -185,8 +185,6 @@ class InputDialogFragment : DialogFragment() {
             return false
         }
 
-        // Temp workaround for DPads that give both axis and button input. The input system can't
-        // take in a specific axis direction for a binding so you lose half of the directions for a DPad.
 
         val controllerData =
             InputHandler.androidControllers[event.device.controllerNumber] ?: return false
@@ -216,7 +214,6 @@ class InputDialogFragment : DialogFragment() {
         when (val item = settingsViewModel.clickedItem as InputSetting) {
             is ModifierInputSetting,
             is ButtonInputSetting -> {
-                // Invert DPad up and left bindings by default
                 val tempSetting = inputSetting as? ButtonInputSetting
                 if (tempSetting != null) {
                     if (tempSetting.nativeButton == NativeButton.DUp ||
@@ -235,7 +232,6 @@ class InputDialogFragment : DialogFragment() {
                 var analogParam = NativeInput.getStickParam(item.playerIndex, item.nativeAnalog)
                 analogParam = adjustAnalogParam(params, analogParam, item.analogDirection.param)
 
-                // Invert Y-Axis by default
                 analogParam.set("invert_y", "-")
 
                 item.setSelectedValue(analogParam)
@@ -250,13 +246,10 @@ class InputDialogFragment : DialogFragment() {
         analogParam: ParamPackage,
         buttonName: String
     ): ParamPackage {
-        // The poller returned a complete axis, so set all the buttons
         if (inputParam.has("axis_x") && inputParam.has("axis_y")) {
             return inputParam
         }
 
-        // Check if the current configuration has either no engine or an axis binding.
-        // Clears out the old binding and adds one with analog_from_button.
         if (!analogParam.has("engine") || analogParam.has("axis_x") || analogParam.has("axis_y")) {
             analogParam.clear()
             analogParam.set("engine", "analog_from_button")

@@ -53,4 +53,4 @@ private:
     void GetScanDataV3(HLERequestContext& ctx);
 };
 
-} // namespace Service::NIFM
+}

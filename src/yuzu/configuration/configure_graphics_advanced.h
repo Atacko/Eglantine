@@ -35,7 +35,6 @@ public:
     void SetConfiguration() override;
 
     void ExposeComputeOption();
-    /// Locks the task/mesh shader dropdown to the compute fallback on a GPU without mesh shaders.
     void SetUpMeshShaderMode(const std::vector<VkDeviceInfo::Record>& records);
 
 private:

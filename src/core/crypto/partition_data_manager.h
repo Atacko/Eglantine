@@ -33,7 +33,6 @@ public:
     explicit PartitionDataManager(const FileSys::VirtualDir& sysdata_dir);
     ~PartitionDataManager();
 
-    // BOOT0
     bool HasBoot0() const;
     FileSys::VirtualFile GetBoot0Raw() const;
     EncryptedKeyBlob GetEncryptedKeyblob(std::size_t index) const;
@@ -41,16 +40,13 @@ public:
     std::vector<u8> GetSecureMonitor() const;
     std::vector<u8> GetPackage1Decrypted() const;
 
-    // Fuses
     bool HasFuses() const;
     FileSys::VirtualFile GetFusesRaw() const;
     std::array<u8, 0x10> GetSecureBootKey() const;
 
-    // K-Fuses
     bool HasKFuses() const;
     FileSys::VirtualFile GetKFusesRaw() const;
 
-    // Package2
     bool HasPackage2(Package2Type type = Package2Type::NormalMain) const;
     FileSys::VirtualFile GetPackage2Raw(Package2Type type = Package2Type::NormalMain) const;
     void DecryptPackage2(const std::array<std::array<u8, 16>, 0x20>& package2_keys,
@@ -60,7 +56,6 @@ public:
     const std::vector<u8>& GetPackage2SPLDecompressed(
         Package2Type type = Package2Type::NormalMain) const;
 
-    // PRODINFO
     bool HasProdInfo() const;
     FileSys::VirtualFile GetProdInfoRaw() const;
     void DecryptProdInfo(std::array<u8, 0x20> bis_key);
@@ -76,7 +71,6 @@ private:
     FileSys::VirtualFile secure_monitor;
     FileSys::VirtualFile package1_decrypted;
 
-    // Processed
     std::array<FileSys::VirtualFile, 6> package2_decrypted;
     FileSys::VirtualFile prodinfo_decrypted;
     std::vector<u8> secure_monitor_bytes;
@@ -85,4 +79,4 @@ private:
     std::array<std::vector<u8>, 6> package2_spl;
 };
 
-} // namespace Core::Crypto
+}

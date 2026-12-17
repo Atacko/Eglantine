@@ -18,7 +18,6 @@ void LoopProcess(Core::System& system) {
                                              system, "pctl",
                                              Capability::Application | Capability::SnsPost |
                                                  Capability::Status | Capability::StereoVision));
-    // TODO(ogniK): Implement remaining capabilities
     server_manager->RegisterNamedService("pctl:a", std::make_shared<IParentalControlServiceFactory>(
                                                        system, "pctl:a", Capability::None));
     server_manager->RegisterNamedService("pctl:r", std::make_shared<IParentalControlServiceFactory>(
@@ -28,4 +27,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::PCTL
+}

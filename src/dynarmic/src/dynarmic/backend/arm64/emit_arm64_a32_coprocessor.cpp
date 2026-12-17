@@ -23,7 +23,6 @@ namespace Dynarmic::Backend::Arm64 {
 using namespace oaknut::util;
 
 static void EmitCoprocessorException() {
-    // TODO: Raise coproc except
     UNREACHABLE();
 }
 
@@ -300,4 +299,4 @@ void EmitIR<IR::Opcode::A32CoprocStoreWords>(oaknut::CodeGenerator& code, EmitCo
     CallCoprocCallback(code, ctx, *action, nullptr, args[1]);
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

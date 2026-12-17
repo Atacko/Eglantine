@@ -44,7 +44,7 @@ constexpr auto PROBE_STEP_DELAY = std::chrono::milliseconds(250);
     }
 }
 
-} // Anonymous namespace
+}
 
 FrameGenPlan FrameGenPacer::Plan(size_t capacity) {
     const size_t ceiling = std::min(capacity, Settings::FrameGenMaxGenerations());
@@ -237,4 +237,4 @@ void FrameGenPacer::Reset() {
     probe_failures = 0;
 }
 
-} // namespace Vulkan
+}

@@ -104,8 +104,7 @@ Result NpadN64VibrationDevice::SendVibrationNotificationPattern([[maybe_unused]]
     if (volume <= 0.0) {
         pattern = 0;
     }
-    // TODO: SendVibrationNotificationPattern
     return ResultSuccess;
 }
 
-} // namespace Service::HID
+}

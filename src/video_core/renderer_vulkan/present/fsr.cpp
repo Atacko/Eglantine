@@ -78,9 +78,6 @@ void FSR::CreateShaders(const Device& device) {
 }
 
 void FSR::CreateDescriptorPool(const Device& device) {
-    // EASU: 1 descriptor
-    // RCAS: 1 descriptor
-    // 2 descriptors, 2 descriptor sets per invocation
     m_descriptor_pool = CreateWrappedDescriptorPool(device, 2 * m_image_count, 2 * m_image_count);
 }
 
@@ -218,8 +215,6 @@ VkImageView FSR::Record(const Device& device, vk::CommandBuffer cmdbuf, size_t i
     Images& images = m_dynamic_images[image_index];
     const VkImage easu_image = *images.images[Easu];
     const VkImage rcas_image = *images.images[Rcas];
-    // Fresh descriptor sets per recording: earlier command buffers may still be using the last
-    // ones. The caller retains them (TakeRecordResources) until this recording has completed.
     m_record_descriptor_sets = std::make_shared<RecordDescriptorSets>();
     RecordDescriptorSets& record_sets = *m_record_descriptor_sets;
     record_sets.pool = CreateWrappedDescriptorPool(device, 2, 2);
@@ -285,4 +280,4 @@ VkImage FSR::ResultImage(size_t image_index) const {
     return *m_dynamic_images.at(image_index).images[Rcas];
 }
 
-} // namespace Vulkan
+}

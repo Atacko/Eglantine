@@ -12,4 +12,4 @@ class System;
 
 namespace Service::I2C {
 void LoopProcess(Core::System& system);
-} // namespace Service::I2C
+}

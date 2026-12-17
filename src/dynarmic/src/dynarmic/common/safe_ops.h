@@ -87,4 +87,4 @@ T Negate(T value) {
     return T(~std::uintmax_t(value) + 1);
 }
 
-}  // namespace Dynarmic::Safe
+}

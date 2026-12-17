@@ -73,4 +73,4 @@ CommonColor GetEyeColorFromVer3(u32 color);
 CommonColor GetMouthColorFromVer3(u32 color);
 CommonColor GetGlassColorFromVer3(u32 color);
 
-} // namespace Service::Mii::RawData
+}

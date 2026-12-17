@@ -24,8 +24,6 @@
 namespace Service::Nvidia::Devices {
 
 namespace {
-// Copies count amount of type T from the input vector into the dst vector.
-// Returns the number of bytes written into dst.
 template <typename T>
 std::size_t SliceVectors(std::span<const u8> input, std::vector<T>& dst, std::size_t count,
                          std::size_t offset) {
@@ -40,8 +38,6 @@ std::size_t SliceVectors(std::span<const u8> input, std::vector<T>& dst, std::si
     return bytes_copied;
 }
 
-// Writes the data in src to an offset into the dst vector. The offset is specified in bytes
-// Returns the number of bytes written into dst.
 template <typename T>
 std::size_t WriteVectors(std::span<u8> dst, const std::vector<T>& src, std::size_t offset) {
     if (src.empty()) {
@@ -54,7 +50,7 @@ std::size_t WriteVectors(std::span<u8> dst, const std::vector<T>& src, std::size
     std::memcpy(dst.data() + offset, src.data(), bytes_copied);
     return bytes_copied;
 }
-} // Anonymous namespace
+}
 
 nvhost_nvdec_common::nvhost_nvdec_common(Core::System& system_, NvCore::Container& core_,
                                          NvCore::ChannelType channel_type_)
@@ -84,14 +80,12 @@ NvResult nvhost_nvdec_common::SetNVMAPfd(IoctlSetNvmapFD& params) {
 NvResult nvhost_nvdec_common::Submit(IoctlSubmit& params, std::span<u8> data, DeviceFD fd) {
     LOG_DEBUG(Service_NVDRV, "called NVDEC Submit, cmd_buffer_count={}", params.cmd_buffer_count);
 
-    // Instantiate param buffers
     std::vector<CommandBuffer> command_buffers(params.cmd_buffer_count);
     std::vector<Reloc> relocs(params.relocation_count);
     std::vector<u32> reloc_shifts(params.relocation_count);
     std::vector<SyncptIncr> syncpt_increments(params.syncpoint_count);
     std::vector<u32> fence_thresholds(params.fence_count);
 
-    // Slice input into their respective buffers
     std::size_t offset = 0;
     offset += SliceVectors(data, command_buffers, params.cmd_buffer_count, offset);
     offset += SliceVectors(data, relocs, params.relocation_count, offset);
@@ -117,7 +111,6 @@ NvResult nvhost_nvdec_common::Submit(IoctlSubmit& params, std::span<u8> data, De
         host1x.PushEntries(fd, std::move(cmdlist));
     }
 
-    // Some games expect command_buffers to be written back
     offset = 0;
     offset += WriteVectors(data, command_buffers, offset);
     offset += WriteVectors(data, relocs, offset);
@@ -180,4 +173,4 @@ Kernel::KEvent* nvhost_nvdec_common::QueryEvent(u32 event_id) {
     return nullptr;
 }
 
-} // namespace Service::Nvidia::Devices
+}

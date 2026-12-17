@@ -25,4 +25,4 @@ public:
     void OnOpen(NvCore::SessionId session_id, DeviceFD fd) override;
     void OnClose(DeviceFD fd) override;
 };
-} // namespace Service::Nvidia::Devices
+}

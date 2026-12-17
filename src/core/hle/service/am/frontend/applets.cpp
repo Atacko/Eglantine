@@ -261,4 +261,4 @@ std::shared_ptr<FrontendApplet> FrontendAppletHolder::GetApplet(std::shared_ptr<
     }
 }
 
-} // namespace Service::AM::Frontend
+}

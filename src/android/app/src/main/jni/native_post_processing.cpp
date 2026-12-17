@@ -73,7 +73,7 @@ std::array<f32, 4> DefaultValueOf(size_t index, const std::string& uniform) {
 }
 #endif
 
-} // Anonymous namespace
+}
 
 extern "C" {
 
@@ -347,4 +347,4 @@ jstring Java_org_yuzu_yuzu_1emu_utils_NativePostProcessing_getPresetDirectory(JN
 #endif
 }
 
-} // extern "C"
+}

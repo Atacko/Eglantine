@@ -71,4 +71,4 @@ const Kernel::DebugWatchpoint* ArmInterface::MatchingWatchpoint(
     return nullptr;
 }
 
-} // namespace Core
+}

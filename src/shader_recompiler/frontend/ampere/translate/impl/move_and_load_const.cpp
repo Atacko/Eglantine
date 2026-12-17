@@ -42,57 +42,57 @@ void EmitConstantLoad(IR::IREmitter& ir, const IR::U32& cbuf_idx, const IR::U32&
 
 [[nodiscard]] IR::U32 ReadSpecialRegister(IR::IREmitter& ir, u32 special) {
     switch (special) {
-    case 0: // SR_LANEID
+    case 0:
         return ir.LaneId();
-    case 17: // SR_INVOCATION_ID
+    case 17:
         return ir.InvocationId();
-    case 18: // SR_Y_DIRECTION
+    case 18:
         return ir.BitCast<IR::U32>(ir.YDirection());
-    case 19: // SR_THREAD_KILL
+    case 19:
         return IR::U32{ir.Select(ir.IsHelperInvocation(), ir.Imm32(-1), ir.Imm32(0))};
-    case 29: // SR_INVOCATION_INFO
+    case 29:
         return ir.InvocationInfo();
-    case 30: // SR_WSCALEFACTOR_XY
+    case 30:
         return ir.SR_WScaleFactorXY();
-    case 31: // SR_WSCALEFACTOR_Z
+    case 31:
         return ir.SR_WScaleFactorZ();
-    case 32: { // SR_TID
+    case 32: {
         const IR::Value tid{ir.LocalInvocationId()};
         return ir.BitFieldInsert(
             ir.BitFieldInsert(IR::U32{ir.CompositeExtract(tid, 0)},
                               IR::U32{ir.CompositeExtract(tid, 1)}, ir.Imm32(16), ir.Imm32(8)),
             IR::U32{ir.CompositeExtract(tid, 2)}, ir.Imm32(26), ir.Imm32(6));
     }
-    case 33: // SR_TID_X
+    case 33:
         return ir.LocalInvocationIdX();
-    case 34: // SR_TID_Y
+    case 34:
         return ir.LocalInvocationIdY();
-    case 35: // SR_TID_Z
+    case 35:
         return ir.LocalInvocationIdZ();
-    case 37: // SR_CTAID_X
+    case 37:
         return ir.WorkgroupIdX();
-    case 38: // SR_CTAID_Y
+    case 38:
         return ir.WorkgroupIdY();
-    case 39: // SR_CTAID_Z
+    case 39:
         return ir.WorkgroupIdZ();
-    case 56: // SR_EQMASK
+    case 56:
         return ir.SubgroupEqMask();
-    case 57: // SR_LTMASK
+    case 57:
         return ir.SubgroupLtMask();
-    case 58: // SR_LEMASK
+    case 58:
         return ir.SubgroupLeMask();
-    case 59: // SR_GTMASK
+    case 59:
         return ir.SubgroupGtMask();
-    case 60: // SR_GEMASK
+    case 60:
         return ir.SubgroupGeMask();
-    case 132: // SR_VARIABLE_RATE (1x1 shading rate)
+    case 132:
         return ir.Imm32(0x00010100U);
     default:
         throw NotImplementedException("Ampere special register {}", special);
     }
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::MOV(const Instruction& insn) {
     const u32 opcode = insn.Bits(0, 12);
@@ -141,7 +141,7 @@ void TranslatorVisitor::LDC(const Instruction& insn) {
 
     IR::U32 index{imm_bank};
     IR::U32 offset{address};
-    if (mode == 2U) { // Mode::IS segmented constant space
+    if (mode == 2U) {
         index = ir.IAdd(imm_bank, ir.BitFieldExtract(address, ir.Imm32(16U), ir.Imm32(16U)));
         offset = ir.BitFieldExtract(address, ir.Imm32(0U), ir.Imm32(16U));
     }
@@ -190,4 +190,4 @@ void TranslatorVisitor::LEPC(const Instruction& insn, u32 index) {
     R(dest + 1U, ir.Imm32(static_cast<u32>(address >> 32)));
 }
 
-} // namespace Shader::Ampere
+}

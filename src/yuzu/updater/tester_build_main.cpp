@@ -34,8 +34,6 @@ namespace {
 std::atomic<bool> g_interrupted{false};
 
 #ifdef _WIN32
-// This is a GUI-subsystem program: print to the terminal it was started from, unless its output
-// is already redirected.
 void AttachParentConsole() {
     const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     if ((out == nullptr || out == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS)) {
@@ -175,7 +173,7 @@ int RunConsole(TesterBuildRunner& runner, const TesterBuildRunner::Options& opti
     return exit_code;
 }
 
-} // namespace
+}
 
 int RunTesterBuild(int argc, char** argv) {
     const auto arguments = ParseArguments(argc, argv);
@@ -194,7 +192,6 @@ int RunTesterBuild(int argc, char** argv) {
 #ifdef _WIN32
         QApplication::setStyle(QStringLiteral("windowsvista"));
 #endif
-        // No stylesheet: the window takes the desktop's style and colours.
         gui.emplace(argc, argv);
     }
     QCoreApplication::setOrganizationName(QStringLiteral("eden"));

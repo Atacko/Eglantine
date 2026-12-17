@@ -60,15 +60,12 @@ private:
     std::u16string m_current_text;
 };
 
-// Should be called in JNI_Load
 void InitJNI(JNIEnv* env);
 
-// Should be called in JNI_Unload
 void CleanupJNI(JNIEnv* env);
 
-} // namespace Common::Android::SoftwareKeyboard
+}
 
-// Native function calls
 extern "C" {
 JNIEXPORT jobject JNICALL Java_org_citra_citra_1emu_applets_SoftwareKeyboard_ValidateFilters(
     JNIEnv* env, jclass clazz, jstring text);

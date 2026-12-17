@@ -20,7 +20,7 @@ class KReadableEvent;
 namespace Service::Capture {
 enum class AlbumImageOrientation;
 enum class AlbumReportOption;
-} // namespace Service::Capture
+}
 
 namespace Service::AM {
 
@@ -78,4 +78,4 @@ private:
     const std::shared_ptr<Applet> m_applet;
 };
 
-} // namespace Service::AM
+}

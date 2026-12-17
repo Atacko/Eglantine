@@ -57,4 +57,4 @@ private:
     AudioCore::OpusDecoder::OpusDecoderManager impl;
 };
 
-} // namespace Service::Audio
+}

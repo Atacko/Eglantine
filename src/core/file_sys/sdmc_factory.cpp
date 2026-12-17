@@ -34,7 +34,6 @@ VirtualDir SDMCFactory::Open() const {
 }
 
 VirtualDir SDMCFactory::GetSDMCModificationLoadRoot(u64 title_id) const {
-    // LayeredFS doesn't work on updates and title id-less homebrew
     if (title_id == 0 || (title_id & 0xFFF) == 0x800) {
         return nullptr;
     }
@@ -65,11 +64,10 @@ u64 SDMCFactory::GetSDMCFreeSpace() const {
 }
 
 u64 SDMCFactory::GetSDMCTotalSpace() const {
-    // Resize the SD space automatically, always leaving around 4GiB last from next chunk block
     using namespace Common::Literals;
     auto const bytes_per_sector = 512;
     auto const size_block = (sd_dir->GetSize() + 4_GiB) / 4_GiB;
     return Common::AlignUp(size_block * 4_GiB, bytes_per_sector);
 }
 
-} // namespace FileSys
+}

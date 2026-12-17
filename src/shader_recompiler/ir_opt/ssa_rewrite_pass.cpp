@@ -7,17 +7,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// This file implements the SSA rewriting algorithm proposed in
-//
-//      Simple and Efficient Construction of Static Single Assignment Form.
-//      Braun M., Buchwald S., Hack S., Leiba R., Mallon C., Zwinkau A. (2013)
-//      In: Jhala R., De Bosschere K. (eds)
-//      Compiler Construction. CC 2013.
-//      Lecture Notes in Computer Science, vol 7791.
-//      Springer, Berlin, Heidelberg
-//
-//      https://link.springer.com/chapter/10.1007/978-3-642-37051-9_6
-//
 
 #include <algorithm>
 #include <deque>
@@ -60,10 +49,6 @@ struct IndirectBranchVariable {
 };
 
 using Variant = std::variant<IR::Reg, IR::Pred, ZeroFlagTag, SignFlagTag, CarryFlagTag, OverflowFlagTag, GotoVariable, IndirectBranchVariable>;
-// Definitions are copied out as soon as they are read, so the tables need no stable references.
-// Fixed-count variables live in the blocks, like registers: every read walks back through
-// blocks and looks up or writes a definition in each, and node-based maps per variable made
-// those lookups and their allocations a large part of the pass.
 constexpr size_t SSA_ZERO_FLAG = IR::NUM_SSA_PREDS;
 constexpr size_t SSA_SIGN_FLAG = IR::NUM_SSA_PREDS + 1;
 constexpr size_t SSA_CARRY_FLAG = IR::NUM_SSA_PREDS + 2;
@@ -175,11 +160,9 @@ struct ReadState {
 
     IR::Block* block{};
     IR::Value result{};
-    /// Phi of a sealed block with several predecessors, null while it is only pending
     IR::Inst* phi{};
     IR::Block* const* pred_it{};
     IR::Block* const* pred_end{};
-    /// Operands of a pending phi, in Pass::pending_operands
     size_t operands_begin{};
     size_t num_operands{};
     Status pc{Status::Start};
@@ -194,8 +177,6 @@ public:
 
     template <typename Type>
     IR::Value ReadVariable(Type variable, IR::Block* root_block) {
-        // Reads walk back through every block until they find a definition, often dozens deep:
-        // reuse one stack instead of growing a new vector on every read.
         auto& stack{read_stack};
         stack.clear();
         stack.emplace_back(nullptr);
@@ -224,13 +205,11 @@ public:
             case Status::Start: {
                 if (IR::Value def{current_def.Def(block, variable)}; !def.IsEmpty()) {
                     if (def == pending_phi) {
-                        // A cycle reached a pending phi: it needs to exist now
                         def = IR::Value{MaterializePhi(PendingFrame(block), undef_opcode)};
                         WriteVariable(variable, block, def);
                     }
                     stack.back().result = def;
                 } else if (!block->IsSsaSealed()) {
-                    // Incomplete CFG
                     IR::Inst* phi{&*block->PrependNewInst(block->begin(), IR::Opcode::Phi)};
                     phi->SetFlags(IR::TypeOf(UndefOpcode(variable)));
 
@@ -238,16 +217,10 @@ public:
                     stack.back().result = IR::Value{&*phi};
                 } else if (const std::span imm_preds = block->ImmPredecessors();
                            imm_preds.size() == 1) {
-                    // Optimize the common case of one predecessor: no phi needed
                     stack.back().pc = Status::SetValue;
                     stack.emplace_back(imm_preds.front());
                     break;
                 } else {
-                    // Break potential cycles with an operandless phi. Most of these phis turn out
-                    // trivial, so it stays pending (pending_phi marks the block) and is only
-                    // created when a cycle reads it or when it merges different values. Nothing
-                    // is inserted at the front of this block until then, so it is created where
-                    // it would have been created right away.
                     WriteVariable(variable, block, pending_phi);
 
                     stack.back().phi = nullptr;
@@ -308,7 +281,6 @@ private:
         throw LogicError("Pending phi without a frame");
     }
 
-    /// Creates the phi of a pending frame with the operands it collected so far
     IR::Inst* MaterializePhi(ReadState& state, IR::Opcode undef_opcode) {
         IR::Block* const block{state.block};
         IR::Inst* const phi{&*block->PrependNewInst(block->begin(), IR::Opcode::Phi)};
@@ -321,8 +293,6 @@ private:
         return phi;
     }
 
-    /// TryRemoveTrivialPhi for a phi nothing has seen yet: no self-references, and nothing to
-    /// remove or reroute when it is trivial
     IR::Value ResolvePendingPhi(ReadState& state, IR::Opcode undef_opcode) {
         IR::Value same;
         for (size_t i = 0; i < state.num_operands; ++i) {
@@ -336,7 +306,6 @@ private:
             same = op;
         }
         if (same.IsEmpty()) {
-            // Unreachable, or the start block: same insertion point as in TryRemoveTrivialPhi
             IR::Block* const block{state.block};
             const auto insert_point{std::ranges::find_if_not(block->Instructions(), IR::IsPhi)};
             same = IR::Value{&*block->PrependNewInst(insert_point, undef_opcode)};
@@ -358,43 +327,31 @@ private:
         for (size_t arg_index = 0; arg_index < num_args; ++arg_index) {
             const IR::Value& op{phi.Arg(arg_index)};
             if (op.Resolve() == same.Resolve() || op.Resolve() == IR::Value{&phi}) {
-                // Unique value or self-reference
                 continue;
             }
             if (!same.IsEmpty()) {
-                // The phi merges at least two values: not trivial
                 return IR::Value{&phi};
             }
             same = op;
         }
-        // Remove the phi node from the block, it will be reinserted
         IR::Block::InstructionList& list{block->Instructions()};
         list.erase(IR::Block::InstructionList::s_iterator_to(phi));
 
-        // Find the first non-phi instruction and use it as an insertion point
         IR::Block::iterator reinsert_point{std::ranges::find_if_not(list, IR::IsPhi)};
         if (same.IsEmpty()) {
-            // The phi is unreachable or in the start block
-            // Insert an undefined instruction and make it the phi node replacement
-            // The "phi" node reinsertion point is specified after this instruction
             reinsert_point = block->PrependNewInst(reinsert_point, undef_opcode);
             same = IR::Value{&*reinsert_point};
             ++reinsert_point;
         }
-        // Reinsert the phi node and reroute all its uses to the "same" value
         list.insert(reinsert_point, phi);
         phi.ReplaceUsesWith(same);
-        // TODO: Try to recursively remove all phi users, which might have become trivial
         return same;
     }
 
-    // TODO: Windows dies with stack exhaustion?
     std::unordered_map<IR::Block*, std::map<Variant, IR::Inst*>> incomplete_phis;
     DefTable current_def;
-    // ReadVariable never nests, so its walk stack can be shared
     std::vector<ReadState> read_stack;
     std::vector<std::pair<IR::Block*, IR::Value>> pending_operands;
-    // Definition of blocks whose phi is pending
     IR::Inst pending_phi_inst{IR::Opcode::Void, 0};
     const IR::Value pending_phi{&pending_phi_inst};
 };
@@ -495,7 +452,7 @@ IR::Type GetConcreteType(IR::Inst* inst) {
     }
     return IR::Type::Opaque;
 }
-} // Anonymous namespace
+}
 
 void SsaRewritePass(IR::Program& program) {
     Pass pass;
@@ -570,10 +527,6 @@ void SsaRewritePass(IR::Program& program) {
             }
         }
     }
-    // Trivial phis and replaced reads stay in their blocks as Identity instructions, often more
-    // of them than real instructions. Those without uses cannot gain any now that the definition
-    // tables are gone: drop them here, as dead code elimination would later (same order), instead
-    // of letting every pass until then walk them.
     for (IR::Block* const block : program.post_order_blocks) {
         auto it{block->end()};
         while (it != block->begin()) {
@@ -586,4 +539,4 @@ void SsaRewritePass(IR::Program& program) {
     }
 }
 
-} // namespace Shader::Optimization
+}

@@ -10,7 +10,6 @@
 
 namespace mcl {
 
-/// Contains a list of types
 template<class... E>
 struct type_list {};
 
@@ -70,4 +69,4 @@ using return_type = typename function_info<F>::return_type;
 template<class F>
 using class_type = typename function_info<F>::class_type;
 
-}  // namespace mcl
+}

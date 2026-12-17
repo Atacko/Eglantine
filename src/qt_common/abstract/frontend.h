@@ -8,16 +8,11 @@
 
 #include <QFileDialog>
 
-/**
- * manages common functionality e.g. message boxes and such for Qt/QML
- */
 namespace QtCommon::Frontend {
 
 Q_NAMESPACE
 
 enum StandardButton {
-    // keep this in sync with QDialogButtonBox::StandardButton and
-    // QPlatformDialogHelper::StandardButton
     NoButton = 0x00000000,
     Ok = 0x00000400,
     Save = 0x00000800,
@@ -38,16 +33,16 @@ enum StandardButton {
     Reset = 0x04000000,
     RestoreDefaults = 0x08000000,
 
-    FirstButton = Ok,             // internal
-    LastButton = RestoreDefaults, // internal
+    FirstButton = Ok,
+    LastButton = RestoreDefaults,
 
-    YesAll = YesToAll, // obsolete
-    NoAll = NoToAll,   // obsolete
+    YesAll = YesToAll,
+    NoAll = NoToAll,
 
-    Default = 0x00000100,  // obsolete
-    Escape = 0x00000200,   // obsolete
-    FlagMask = 0x00000300, // obsolete
-    ButtonMask = ~FlagMask // obsolete
+    Default = 0x00000100,
+    Escape = 0x00000200,
+    FlagMask = 0x00000300,
+    ButtonMask = ~FlagMask
 };
 Q_ENUM_NS(StandardButton)
 
@@ -58,7 +53,6 @@ Q_DECLARE_FLAGS(StandardButtons, StandardButton)
 Q_FLAG_NS(StandardButtons)
 
 enum class Icon {
-    // keep this in sync with QMessageDialogOptions::StandardIcon
     NoIcon = 0,
     Information = 1,
     Warning = 2,
@@ -112,4 +106,4 @@ int Choice(const QString& title = QString(), const QString& caption = QString(),
 const QString GetTextInput(const QString& title = QString(), const QString& caption = QString(),
                            const QString& defaultText = QString());
 
-} // namespace QtCommon::Frontend
+}

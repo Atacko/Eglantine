@@ -31,23 +31,22 @@ struct FramebufferConfig;
 namespace Control {
 class Scheduler;
 }
-} // namespace Tegra
+}
 
 namespace Core {
 namespace Frontend {
 class GraphicsContext;
 }
 class System;
-} // namespace Core
+}
 
 namespace VideoCore {
 class RasterizerInterface;
 class RendererBase;
-} // namespace VideoCore
+}
 
 namespace VideoCommon::GPUThread {
 
-/// Command to signal to the GPU thread that a command list is ready for processing
 struct SubmitListCommand final {
     explicit SubmitListCommand(s32 channel_, Tegra::CommandList&& entries_)
         : channel{channel_}, entries{std::move(entries_)},
@@ -59,13 +58,12 @@ struct SubmitListCommand final {
 
     s32 channel;
     Tegra::CommandList entries;
-    u64 epoch; ///< Presents the guest had made when it submitted the list (nx2_hazard.h)
-    u64 timeline_seq; ///< nx2_timeline.h
-    std::chrono::steady_clock::time_point submit_time; ///< nx2_gpu_latency.h
-    u64 guest_waits;                                   ///< nx2_gpu_latency.h
+    u64 epoch;
+    u64 timeline_seq;
+    std::chrono::steady_clock::time_point submit_time;
+    u64 guest_waits;
 };
 
-/// Command to signal to the GPU thread to flush a region
 struct FlushRegionCommand final {
     explicit constexpr FlushRegionCommand(DAddr addr_, u64 size_) : addr{addr_}, size{size_} {}
 
@@ -73,7 +71,6 @@ struct FlushRegionCommand final {
     u64 size;
 };
 
-/// Command to signal to the GPU thread to invalidate a region
 struct InvalidateRegionCommand final {
     explicit constexpr InvalidateRegionCommand(DAddr addr_, u64 size_) : addr{addr_}, size{size_} {}
 
@@ -81,7 +78,6 @@ struct InvalidateRegionCommand final {
     u64 size;
 };
 
-/// Command to signal to the GPU thread to flush and invalidate a region
 struct FlushAndInvalidateRegionCommand final {
     explicit constexpr FlushAndInvalidateRegionCommand(DAddr addr_, u64 size_)
         : addr{addr_}, size{size_} {}
@@ -90,14 +86,10 @@ struct FlushAndInvalidateRegionCommand final {
     u64 size;
 };
 
-/// Command to make the gpu look into pending requests
 struct GPUTickCommand final {};
 
-/// Command to run a function on the GPU thread after the commands queued before it
 struct RunCommand final {
     std::function<void()> func;
-    /// With the GPU split, run on its front (after draining the back) instead of deferring to the
-    /// back, so command lists read after this one see what func did (GMMU maps).
     bool before_later_reads{};
 };
 
@@ -116,7 +108,6 @@ struct CommandDataContainer {
     bool block{};
 };
 
-/// Struct used to synchronize the GPU thread
 struct SynchState final {
     using CommandQueue = Common::SPSCQueue<CommandDataContainer>;
     std::mutex write_lock;
@@ -126,40 +117,31 @@ struct SynchState final {
     std::condition_variable_any cv;
 };
 
-/// Class used to manage the GPU thread
 class ThreadManager final {
 public:
     explicit ThreadManager(Core::System& system_);
     ~ThreadManager();
 
-    /// Creates and starts the GPU thread.
     void StartThread(VideoCore::RendererBase& renderer, Core::Frontend::GraphicsContext& context,
                      Tegra::Control::Scheduler& scheduler);
 
-    /// Push GPU command entries to be processed
     void SubmitList(s32 channel, Tegra::CommandList&& entries, bool is_async);
 
-    /// Notify rasterizer that any caches of the specified region should be flushed to Switch memory
     void FlushRegion(DAddr addr, u64 size, bool is_async);
 
-    /// Notify rasterizer that any caches of the specified region should be invalidated
     void InvalidateRegion(DAddr addr, u64 size);
 
-    /// Notify rasterizer that any caches of the specified region should be flushed and invalidated
     void FlushAndInvalidateRegion(DAddr addr, u64 size, bool is_async);
 
     void TickGPU(bool is_async);
 
-    /// Runs func on the GPU thread once the commands queued before it have been processed.
     void Run(std::function<void()>&& func, bool is_async, bool before_later_reads = false);
 
     void NotifyShutdown();
 
-    /// Requests that the GPU thread leave its loop; does not join it.
     void RequestStop();
 
 private:
-    /// Pushes a command to be executed by the GPU thread
     u64 PushCommand(CommandData&& command_data, bool block, bool is_async);
 
     Core::System& system;
@@ -168,4 +150,4 @@ private:
     std::jthread thread;
 };
 
-} // namespace VideoCommon::GPUThread
+}

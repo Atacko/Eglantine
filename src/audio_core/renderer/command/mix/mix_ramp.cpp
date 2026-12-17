@@ -56,7 +56,6 @@ void MixRampCommand::Process(const AudioRenderer::CommandListProcessor& processo
     const auto ramp{(volume - prev_volume) / static_cast<f32>(processor.sample_count)};
     auto prev_sample_ptr{reinterpret_cast<s32*>(previous_sample)};
 
-    // If previous volume and ramp are both 0, nothing will be added to the output, so just skip.
     if (prev_volume == 0.0f && ramp == 0.0f) {
         *prev_sample_ptr = 0;
         return;
@@ -83,4 +82,4 @@ bool MixRampCommand::Verify(const AudioRenderer::CommandListProcessor& processor
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

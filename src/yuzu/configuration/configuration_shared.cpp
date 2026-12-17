@@ -16,4 +16,4 @@ Tab::Tab(std::shared_ptr<std::vector<Tab*>> group, QWidget* parent) : QWidget(pa
 
 Tab::~Tab() = default;
 
-} // namespace ConfigurationShared
+}

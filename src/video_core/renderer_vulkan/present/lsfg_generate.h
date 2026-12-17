@@ -51,4 +51,4 @@ private:
     vk::DescriptorSets owned_sets;
 };
 
-} // namespace Vulkan
+}

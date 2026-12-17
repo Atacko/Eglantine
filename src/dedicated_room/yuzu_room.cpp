@@ -16,7 +16,6 @@
 #include <thread>
 
 #ifdef _WIN32
-// windows.h needs to be included before shellapi.h
 #include <windows.h>
 
 #include <shellapi.h>
@@ -76,7 +75,6 @@ static void PrintVersion() {
              Common::g_scm_desc, Network::network_version);
 }
 
-/// The magic text at the beginning of a yuzu-room ban list file.
 static constexpr char BanListMagic[] = "YuzuRoom-BanList-1";
 
 static constexpr char token_delimiter{':'};
@@ -124,7 +122,6 @@ static Network::Room::BanList LoadBanList(const std::string& path) {
         return {};
     }
 
-    // false = username ban list, true = ip ban list
     bool ban_list_type = false;
     Network::Room::UsernameBanList username_ban_list;
     Network::Room::IPBanList ip_ban_list;
@@ -134,7 +131,6 @@ static Network::Room::BanList LoadBanList(const std::string& path) {
         line.erase(std::remove(line.begin(), line.end(), '\0'), line.end());
         line = Common::StripSpaces(line);
         if (line.empty()) {
-            // An empty line marks start of the IP ban list
             ban_list_type = true;
             continue;
         }
@@ -158,19 +154,16 @@ static void SaveBanList(const Network::Room::BanList& ban_list, const std::strin
 
     file << BanListMagic << "\n";
 
-    // Username ban list
     for (const auto& username : ban_list.first) {
         file << username << "\n";
     }
     file << "\n";
 
-    // IP ban list
     for (const auto& ip : ban_list.second) {
         file << ip << "\n";
     }
 }
 
-/// Application entry point
 void LaunchRoom(int argc, char** argv, bool called_by_option) {
     int option_index = 0;
     char* endarg;
@@ -210,7 +203,6 @@ void LaunchRoom(int argc, char** argv, bool called_by_option) {
         {"log-file", required_argument, 0, 'l'},
         {"help", no_argument, 0, 'h'},
         {"version", no_argument, 0, 'v'},
-        // Entry option
         {"room", 0, 0, 0},
         {0, 0, 0, 0},
     };
@@ -336,7 +328,6 @@ void LaunchRoom(int argc, char** argv, bool called_by_option) {
         }
     }
 
-    // Load the ban list
     Network::Room::BanList ban_list;
     if (!ban_list_file.empty()) {
         ban_list = LoadBanList(ban_list_file);
@@ -383,7 +374,6 @@ void LaunchRoom(int argc, char** argv, bool called_by_option) {
             announce_session->Stop();
         }
         announce_session.reset();
-        // Save the ban list
         if (!ban_list_file.empty()) {
             SaveBanList(room->GetBanList(), ban_list_file);
         }

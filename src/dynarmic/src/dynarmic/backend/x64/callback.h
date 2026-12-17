@@ -63,4 +63,4 @@ private:
     u64 arg;
 };
 
-}  // namespace Dynarmic::Backend::X64
+}

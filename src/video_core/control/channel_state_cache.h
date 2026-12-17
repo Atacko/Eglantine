@@ -20,7 +20,7 @@ namespace Tegra {
 namespace Engines {
 class Maxwell3D;
 class KeplerCompute;
-} // namespace Engines
+}
 
 class MemoryManager;
 
@@ -28,7 +28,7 @@ namespace Control {
 struct ChannelState;
 }
 
-} // namespace Tegra
+}
 
 namespace VideoCommon {
 
@@ -48,16 +48,12 @@ public:
 template <class P>
 class ChannelSetupCaches {
 public:
-    /// Operations for setting the channel of execution.
     virtual ~ChannelSetupCaches();
 
-    /// Create channel state.
     virtual void CreateChannel(Tegra::Control::ChannelState& channel);
 
-    /// Bind a channel for execution.
     virtual void BindToChannel(s32 id);
 
-    /// Erase channel's state.
     void EraseChannel(s32 id);
 
     Tegra::MemoryManager* GetFromID(size_t id) const {
@@ -101,4 +97,4 @@ protected:
     virtual void OnGPUASRegister([[maybe_unused]] size_t map_id) {}
 };
 
-} // namespace VideoCommon
+}

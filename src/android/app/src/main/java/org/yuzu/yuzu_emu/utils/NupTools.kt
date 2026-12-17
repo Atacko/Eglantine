@@ -5,13 +5,6 @@ package org.yuzu.yuzu_emu.utils
 
 import kotlinx.coroutines.delay
 
-/**
- * NUP archive tools: pack a loose dump into a .nup, extract one back into a dump and edit the
- * metadata the game list shows. The native side runs one job at a time on its own thread, so
- * [runJob] polls it and [NupTools.jobCancel] stops it.
- *
- * Every path handed to this object has to be a real filesystem path, not a content:// URI.
- */
 object NupTools {
     const val STATE_IDLE = 0.0
     const val STATE_RUNNING = 1.0
@@ -19,7 +12,6 @@ object NupTools {
     const val STATE_FAILED = 3.0
     const val STATE_CANCELLED = 4.0
 
-    /** Metadata fields, in the order [probeDumpMetadata] and [probeArchiveMetadata] return them. */
     const val METADATA_TITLE = 0
     const val METADATA_PUBLISHER = 1
     const val METADATA_VERSION = 2
@@ -46,7 +38,6 @@ object NupTools {
         version: String
     ): Boolean
 
-    /** `[state, bytesDone, bytesTotal, filesDone, filesTotal]` */
     external fun jobPoll(): DoubleArray
 
     external fun jobIsRunning(): Boolean
@@ -55,11 +46,6 @@ object NupTools {
 
     external fun jobError(): String?
 
-    /**
-     * Runs one native job to completion, reporting byte progress to [progress] (true cancels)
-     * and short status text to [message]. Returns the text the progress dialog shows when the
-     * job ends.
-     */
     suspend fun runJob(
         successMessage: String,
         busyMessage: String,

@@ -33,4 +33,4 @@ static_assert(std::is_trivially_copyable_v<Path>, "Path must be trivially copyab
 
 using FspPath = Path;
 
-} // namespace FileSys::Sf
+}

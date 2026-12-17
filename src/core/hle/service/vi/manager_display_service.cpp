@@ -144,4 +144,4 @@ Result IManagerDisplayService::SetLayerVisibility(bool visible, u64 layer_id) {
     R_RETURN(m_container->SetLayerVisibility(layer_id, visible));
 }
 
-} // namespace Service::VI
+}

@@ -21,12 +21,10 @@ namespace Tegra {
 
 namespace Host1x {
 class Host1x;
-} // namespace Host1x
+}
 
 namespace Decoders {
 
-/// The VpxRangeEncoder, and VpxBitStreamWriter classes are used to compose the
-/// VP9 header bitstreams.
 
 class VpxRangeEncoder {
 public:
@@ -39,16 +37,12 @@ public:
     VpxRangeEncoder(VpxRangeEncoder&&) = default;
     VpxRangeEncoder& operator=(VpxRangeEncoder&&) = default;
 
-    /// Writes the rightmost value_size bits from value into the stream
     void Write(s32 value, s32 value_size);
 
-    /// Writes a single bit with half probability
     void Write(bool bit);
 
-    /// Writes a bit to the base_stream encoded with probability
     void Write(bool bit, s32 probability);
 
-    /// Signal the end of the bitstream
     [[nodiscard]] bool End();
 
     [[nodiscard]] std::vector<u8>& GetBuffer() {
@@ -80,32 +74,23 @@ public:
     VpxBitStreamWriter(VpxBitStreamWriter&&) = default;
     VpxBitStreamWriter& operator=(VpxBitStreamWriter&&) = default;
 
-    /// Write an unsigned integer value
     void WriteU(u32 value, u32 value_size);
 
-    /// Write a signed integer value
     void WriteS(s32 value, u32 value_size);
 
-    /// Based on 6.2.10 of VP9 Spec, writes a delta coded value
     void WriteDeltaQ(u32 value);
 
-    /// Write a single bit.
     void WriteBit(bool state);
 
-    /// Pushes current buffer into buffer_array, resets buffer
     void Flush();
 
-    /// Returns byte_array
     [[nodiscard]] std::vector<u8>& GetByteArray();
 
-    /// Returns const byte_array
     [[nodiscard]] const std::vector<u8>& GetByteArray() const;
 
 private:
-    /// Write bit_count bits from value into buffer
     void WriteBits(u32 value, u32 bit_count);
 
-    /// Gets next available position in buffer, invokes Flush() if buffer is full
     s32 GetFreeBufferBits();
 
     s32 buffer_size{8};
@@ -140,59 +125,44 @@ public:
     }
 
 private:
-    /// Returns true if the most recent frame was a hidden frame.
     [[nodiscard]] bool WasFrameHidden() const {
         return !current_frame_info.show_frame;
     }
 
-    /// Returns a const span to the composed frame data.
     [[nodiscard]] std::span<const u8> GetFrameBytes() const {
         return frame_scratch;
     }
 
-    /// Generates compressed header probability updates in the bitstream writer
     template <typename T, std::size_t N>
     void WriteProbabilityUpdate(VpxRangeEncoder& writer, const std::array<T, N>& new_prob,
                                 const std::array<T, N>& old_prob);
 
-    /// Generates compressed header probability updates in the bitstream writer
-    /// If probs are not equal, WriteProbabilityDelta is invoked
     void WriteProbabilityUpdate(VpxRangeEncoder& writer, u8 new_prob, u8 old_prob);
 
-    /// Generates compressed header probability deltas in the bitstream writer
     void WriteProbabilityDelta(VpxRangeEncoder& writer, u8 new_prob, u8 old_prob);
 
-    /// Inverse of 6.3.4 Decode term subexp
     void EncodeTermSubExp(VpxRangeEncoder& writer, s32 value);
 
-    /// Writes if the value is less than the test value
     bool WriteLessThan(VpxRangeEncoder& writer, s32 value, s32 test);
 
-    /// Writes probability updates for the Coef probabilities
     void WriteCoefProbabilityUpdate(VpxRangeEncoder& writer, s32 tx_mode,
                                     const std::array<u8, 1728>& new_prob,
                                     const std::array<u8, 1728>& old_prob);
 
-    /// Write probabilities for 4-byte aligned structures
     template <typename T, std::size_t N>
     void WriteProbabilityUpdateAligned4(VpxRangeEncoder& writer, const std::array<T, N>& new_prob,
                                         const std::array<T, N>& old_prob);
 
-    /// Write motion vector probability updates. 6.3.17 in the spec
     void WriteMvProbabilityUpdate(VpxRangeEncoder& writer, u8 new_prob, u8 old_prob);
 
     void WriteSegmentation(VpxBitStreamWriter& writer);
 
-    /// Returns VP9 information from NVDEC provided offset and size
     [[nodiscard]] Vp9PictureInfo GetVp9PictureInfo();
 
-    /// Read and convert NVDEC provided entropy probs to Vp9EntropyProbs struct
     void InsertEntropy(u64 offset, Vp9EntropyProbs& dst);
 
-    /// Returns frame to be decoded after buffering
     [[nodiscard]] Vp9FrameContainer GetCurrentFrame();
 
-    /// Use NVDEC providied information to compose the headers for the current frame
     [[nodiscard]] std::optional<std::vector<u8>> ComposeCompressedHeader();
     [[nodiscard]] VpxBitStreamWriter ComposeUncompressedHeader();
 
@@ -210,5 +180,5 @@ private:
     Vp9EntropyProbs prev_frame_probs{};
 };
 
-} // namespace Decoders
-} // namespace Tegra
+}
+}

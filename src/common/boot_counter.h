@@ -9,13 +9,6 @@
 
 namespace Common {
 
-/// A counter that belongs to one emulated boot, for "log the first N" gates and sampled trace
-/// lines kept in function-local statics. A static would count over the whole process: in a GUI that
-/// boots game after game, the second game would log nothing a warning of the first one already used
-/// up. `ResetAll()` (called when a new boot starts) sets every counter back to zero.
-///
-///   static Common::BootCounter logged;
-///   if (logged.First()) { LOG_WARNING(...); }
 class BootCounter {
 public:
     BootCounter() noexcept {
@@ -27,11 +20,9 @@ public:
     BootCounter(const BootCounter&) = delete;
     BootCounter& operator=(const BootCounter&) = delete;
 
-    /// Returns how many times Next/First ran before this call, then counts it.
     u64 Next() noexcept {
         return count.fetch_add(1, std::memory_order_relaxed);
     }
-    /// True exactly once per boot.
     bool First() noexcept {
         return Next() == 0;
     }
@@ -39,8 +30,6 @@ public:
         return count.load(std::memory_order_relaxed);
     }
 
-    /// Starts the counting of a new boot. Nodes live in function-local statics, i.e. until the
-    /// process ends, so the list never dangles.
     static void ResetAll() noexcept {
         for (BootCounter* node = Head().load(std::memory_order_acquire); node != nullptr;
              node = node->next) {
@@ -58,4 +47,4 @@ private:
     BootCounter* next{nullptr};
 };
 
-} // namespace Common
+}

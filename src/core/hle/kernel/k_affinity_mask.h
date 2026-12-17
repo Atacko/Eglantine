@@ -49,4 +49,4 @@ private:
     u64 m_mask{};
 };
 
-} // namespace Kernel
+}

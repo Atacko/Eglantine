@@ -153,8 +153,6 @@ Config Read() {
     config.try_barrier_merge = static_cast<u32>(EnvNumber("EDEN_NX2_TRY_BARRIER_MERGE", 0));
     config.try_stage_span = EnvFlag("EDEN_NX2_TRY_STAGE_SPAN", true);
     config.try_ubo_mirror = EnvFlag("EDEN_NX2_TRY_UBO_MIRROR");
-    // Vertex/index ranges from VRAM: on by default (OoT Kokiri village 39-40 -> 36-37 ms GPU, every
-    // range served). =0 turns a switch off; EDEN_NX2_TRY_VTXCOV=0 turns all four coverage switches off.
     config.try_vtx_mirror = EnvFlag("EDEN_NX2_TRY_VTX_MIRROR", true);
     config.try_vtxcov = EnvFlag("EDEN_NX2_TRY_VTXCOV", true) ? VTXCOV_ALL : 0u;
     const auto vtxcov_switch = [&](const char* name, u32 bit) {
@@ -167,11 +165,8 @@ Config Read() {
     vtxcov_switch("EDEN_NX2_TRY_VTXCOV_SHADERWRITES", VTXCOV_SHADER_WRITES);
     vtxcov_switch("EDEN_NX2_TRY_VTXCOV_BOUND", VTXCOV_BOUND);
     vtxcov_switch("EDEN_NX2_TRY_VTXCOV_BIGPOOL", VTXCOV_BIGPOOL);
-    // The per-bind coverage counters cost replay CPU, so they are opt-in now that the switches are on.
     config.vtxcov_diag = EnvFlag("EDEN_NX2_NVN_VTXCOV_DIAG");
     config.try_raw_keep_entries = EnvFlag("EDEN_NX2_TRY_RAW_KEEP_ENTRIES", true);
-    // On by default: OoT's CMAA edge pass (3816717874cb1f93) keeps a 1.76 MiB counter + edge list in a
-    // refused 305 MiB pool; in VRAM it drops from ~10 ms to ~1 ms (Kokiri village 36 -> 24 ms GPU).
     config.try_refused_shadow = EnvFlag("EDEN_NX2_TRY_REFUSED_SHADOW", true);
     config.refused_shadow_max_bytes = EnvNumber("EDEN_NX2_NVN_REFUSED_SHADOW_MAX_KIB", 4096) << 10;
     config.diag_ro_raw_keep = EnvFlag("EDEN_NX2_NVN_DIAG_RO_RAW_KEEP");
@@ -184,9 +179,6 @@ Config Read() {
     config.op_log = EnvFlag("EDEN_NX2_NVN_OPLOG");
     if (const char* watch = std::getenv("EDEN_NX2_NVN_WATCH"); watch != nullptr && *watch != '\0') {
         char* end = nullptr;
-        // "gs": the first storage buffer of the geometry stage of the last draw that had one; "ind": the
-        // arguments of the last indirect draw; "peek": the GPU view of the EDEN_NX2_NVN_PEEK range,
-        // copied once right after each peeked dispatch.
         if (std::strncmp(watch, "peek", 4) == 0 || std::strncmp(watch, "disp", 4) == 0) {
             config.watch_address = watch[0] == 'p' ? 3 : 4;
             end = const_cast<char*>(watch + 4);
@@ -200,7 +192,6 @@ Config Read() {
             config.watch_size = static_cast<u32>(std::strtoul(end + 1, nullptr, 16));
         }
     }
-    // "<program hash>:<storage slot>:<hex offset>:<words>", hex hash and offset.
     if (const char* peek = std::getenv("EDEN_NX2_NVN_PEEK"); peek != nullptr && *peek != '\0') {
         char* end = nullptr;
         config.peek_program = std::strtoull(peek, &end, 16);
@@ -263,7 +254,6 @@ float HalfToFloat(u16 h) {
     return sign ? -value : value;
 }
 
-/// Unsigned small float (5-bit exponent, `mantissa_bits` mantissa bits).
 float SmallFloat(u32 bits, u32 mantissa_bits) {
     const u32 exponent = bits >> mantissa_bits;
     const u32 mantissa = bits & ((1u << mantissa_bits) - 1);
@@ -288,7 +278,6 @@ struct Rgba {
     float r, g, b, a;
 };
 
-/// One pixel of `format` as float RGBA. `depth`: the value is a depth (replicated to rgb).
 bool Decode(VkFormat format, VkImageAspectFlags aspect, const u8* p, Rgba& out) {
     constexpr float k8 = 1.0f / 255.0f;
     if (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) {
@@ -378,13 +367,11 @@ bool Decode(VkFormat format, VkImageAspectFlags aspect, const u8* p, Rgba& out) 
 
 u8 ToByte(float v) {
     if (!(v > 0.0f)) {
-        return 0; // also NaN
+        return 0;
     }
     return static_cast<u8>((std::min)(v, 1.0f) * 255.0f + 0.5f);
 }
 
-/// The 8-bit TGA holds 8-bit UNORM/sRGB colour exactly; depth and every wider or float format lose
-/// values in it (clamped to [0, 1], quantized), so their unscaled dumps keep the raw texels too.
 bool KeepsRaw(VkFormat format, VkImageAspectFlags aspect) {
     if (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) {
         return true;
@@ -404,7 +391,7 @@ bool KeepsRaw(VkFormat format, VkImageAspectFlags aspect) {
     }
 }
 
-} // namespace
+}
 
 Config g_config = Read();
 
@@ -447,7 +434,7 @@ struct Requests {
     std::mutex mutex;
     RequestState pending;
     bool armed{false};
-    RequestState active; ///< touched by the replay thread only
+    RequestState active;
 };
 
 Requests& GetRequests() {
@@ -455,7 +442,7 @@ Requests& GetRequests() {
     return requests;
 }
 
-} // namespace
+}
 
 void RequestDump(u32 pass, u32 draw, std::filesystem::path directory) {
     Requests& requests = GetRequests();
@@ -573,7 +560,6 @@ std::string WriteTga(const PendingDump& dump, std::span<const u8> pixels) {
     if (bpp == 0 || dump.width == 0 || dump.height == 0 || pixels.size() < count * bpp) {
         return "unconvertible";
     }
-    // Thumbnail: the smallest integer box factor that fits the width cap.
     const u32 factor = dump.thumb_width != 0 && dump.width > dump.thumb_width
                            ? (dump.width + dump.thumb_width - 1) / dump.thumb_width
                            : 1;
@@ -633,14 +619,12 @@ std::string WriteTga(const PendingDump& dump, std::span<const u8> pixels) {
         header[14] = static_cast<u8>(out_height & 0xFF);
         header[15] = static_cast<u8>(out_height >> 8);
         header[16] = 32;
-        header[17] = 0x28; // 8 alpha bits, top-down
+        header[17] = 0x28;
         written = std::fwrite(header.data(), 1, header.size(), file) == header.size();
         written = std::fwrite(out.data(), 1, out.size(), file) == out.size() && written;
         written = std::fclose(file) == 0 && written;
     }
     if (factor == 1 && KeepsRaw(dump.format, dump.aspect)) {
-        // The 8-bit TGA hides small depth differences and clamps float colour: keep the raw
-        // texels (the host format's bytes, tightly packed) next to it.
         if (std::FILE* file = std::fopen((dump.path + ".raw").c_str(), "wb")) {
             std::fwrite(pixels.data(), 1, count * bpp, file);
             std::fclose(file);
@@ -674,4 +658,4 @@ bool ToRgba8(VkFormat format, VkImageAspectFlags aspect, u32 width, u32 height,
     return true;
 }
 
-} // namespace Vulkan::Nvn::Debug
+}

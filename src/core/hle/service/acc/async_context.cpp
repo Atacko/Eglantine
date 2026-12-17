@@ -70,4 +70,4 @@ void IAsyncContext::MarkComplete() {
     completion_event->Signal(system.Kernel());
 }
 
-} // namespace Service::Account
+}

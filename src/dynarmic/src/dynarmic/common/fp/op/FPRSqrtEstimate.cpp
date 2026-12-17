@@ -40,7 +40,6 @@ FPT FPRSqrtEstimate(FPT op, FPCR fpcr, FPSR& fpsr) {
     }
 
     if (type == FPType::Infinity) {
-        // Note: Just +Inf reaches here, negatives are handled in the case above.
         return FPInfo<FPT>::Zero(false);
     }
 
@@ -59,4 +58,4 @@ template u16 FPRSqrtEstimate<u16>(u16 op, FPCR fpcr, FPSR& fpsr);
 template u32 FPRSqrtEstimate<u32>(u32 op, FPCR fpcr, FPSR& fpsr);
 template u64 FPRSqrtEstimate<u64>(u64 op, FPCR fpcr, FPSR& fpsr);
 
-}  // namespace Dynarmic::FP
+}

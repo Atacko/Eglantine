@@ -18,9 +18,7 @@ void QualcommDebugger::Initialize() {
 }
 
 std::string QualcommDebugger::GetDebugInfo() {
-    // Stub for future Qualcomm proprietary driver debug extension support
-    // This requires libadrenotools integration and Qualcomm-specific APIs
     return "Qualcomm debug info not yet implemented";
 }
 
-} // namespace GPU::Logging::Qualcomm
+}

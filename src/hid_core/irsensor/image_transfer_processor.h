@@ -22,7 +22,7 @@ class System;
 
 namespace Core::HID {
 class EmulatedController;
-} // namespace Core::HID
+}
 
 namespace Service::IRS {
 class ImageTransferProcessor final : public ProcessorBase {
@@ -32,26 +32,20 @@ public:
                                     std::size_t npad_index);
     ~ImageTransferProcessor() override;
 
-    // Called when the processor is initialized
     void StartProcessor() override;
 
-    // Called when the processor is suspended
     void SuspendProcessor() override;
 
-    // Called when the processor is stopped
     void StopProcessor() override;
 
-    // Sets config parameters of the camera
     void SetConfig(Core::IrSensor::PackedImageTransferProcessorConfig config);
     void SetConfig(Core::IrSensor::PackedImageTransferProcessorExConfig config);
 
-    // Transfer memory where the image data will be stored
     void SetTransferMemoryAddress(Common::ProcessAddress t_mem, Kernel::KProcess* owner);
 
     Core::IrSensor::ImageTransferProcessorState GetState(std::span<u8> data) const;
 
 private:
-    // This is nn::irsensor::ImageTransferProcessorConfig
     struct ImageTransferProcessorConfig {
         Core::IrSensor::CameraConfig camera_config;
         Core::IrSensor::ImageTransferProcessorFormat format;
@@ -59,7 +53,6 @@ private:
     static_assert(sizeof(ImageTransferProcessorConfig) == 0x20,
                   "ImageTransferProcessorConfig is an invalid size");
 
-    // This is nn::irsensor::ImageTransferProcessorExConfig
     struct ImageTransferProcessorExConfig {
         Core::IrSensor::CameraConfig camera_config;
         Core::IrSensor::ImageTransferProcessorFormat origin_format;
@@ -84,4 +77,4 @@ private:
     Common::ProcessAddress transfer_memory{};
     Kernel::KProcess* transfer_memory_owner{};
 };
-} // namespace Service::IRS
+}

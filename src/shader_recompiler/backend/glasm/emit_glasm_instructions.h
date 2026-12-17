@@ -17,13 +17,12 @@ enum class Attribute : u64;
 enum class Patch : u64;
 class Inst;
 class Value;
-} // namespace Shader::IR
+}
 
 namespace Shader::Backend::GLASM {
 
 class EmitContext;
 
-// Microinstruction emitters
 void EmitPhi(EmitContext& ctx, IR::Inst& inst);
 void EmitVoid(EmitContext& ctx);
 void EmitIdentity(EmitContext& ctx, IR::Inst& inst, const IR::Value& value);
@@ -687,4 +686,4 @@ void EmitDPdyFine(EmitContext& ctx, IR::Inst& inst, ScalarF32 op_a);
 void EmitDPdxCoarse(EmitContext& ctx, IR::Inst& inst, ScalarF32 op_a);
 void EmitDPdyCoarse(EmitContext& ctx, IR::Inst& inst, ScalarF32 op_a);
 
-} // namespace Shader::Backend::GLASM
+}

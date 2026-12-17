@@ -14,18 +14,16 @@ constexpr inline size_t Aes128KeySize = 0x10;
 constexpr const std::array<u8, Aes128KeySize> ZeroKey{};
 
 constexpr Result CheckNcaMagic(u32 magic) {
-    // Verify the magic is not a deprecated one.
     R_UNLESS(magic != NcaHeader::Magic0, ResultUnsupportedSdkVersion);
     R_UNLESS(magic != NcaHeader::Magic1, ResultUnsupportedSdkVersion);
     R_UNLESS(magic != NcaHeader::Magic2, ResultUnsupportedSdkVersion);
 
-    // Verify the magic is the current one.
     R_UNLESS(magic == NcaHeader::Magic3, ResultInvalidNcaSignature);
 
     R_SUCCEED();
 }
 
-} // namespace
+}
 
 NcaReader::NcaReader()
     : m_body_storage(), m_header_storage(), m_is_software_aes_prioritized(false),
@@ -40,17 +38,13 @@ NcaReader::~NcaReader() {}
 
 Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfiguration& crypto_cfg,
                              const NcaCompressionConfiguration& compression_cfg) {
-    // Validate preconditions.
     ASSERT(base_storage != nullptr);
     ASSERT(m_body_storage == nullptr);
 
-    // Create the work header storage storage.
     VirtualFile work_header_storage;
 
-    // We need to be able to generate keys.
     R_UNLESS(crypto_cfg.generate_key != nullptr, ResultInvalidArgument);
 
-    // Generate keys for header.
     using AesXtsStorageForNcaHeader = AesXtsStorage;
 
     constexpr std::array<s32, NcaCryptoConfiguration::HeaderEncryptionKeyCount>
@@ -69,37 +63,29 @@ Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfigurat
                                 AesXtsStorageForNcaHeader::KeySize, HeaderKeyTypeValues[i]);
     }
 
-    // Create the header storage.
     std::array<u8, AesXtsStorageForNcaHeader::IvSize> header_iv = {};
     work_header_storage = std::make_unique<AesXtsStorageForNcaHeader>(
         base_storage, header_decryption_keys[0].data(), header_decryption_keys[1].data(),
         AesXtsStorageForNcaHeader::KeySize, header_iv.data(), AesXtsStorageForNcaHeader::IvSize,
         NcaHeader::XtsBlockSize);
 
-    // Check that we successfully created the storage.
     R_UNLESS(work_header_storage != nullptr, ResultAllocationMemoryFailedInNcaReaderA);
 
-    // Read the header.
     work_header_storage->ReadObject(std::addressof(m_header), 0);
 
-    // Validate the magic.
     if (const Result magic_result = CheckNcaMagic(m_header.magic); R_FAILED(magic_result)) {
-        // Try to use a plaintext header, as a decrypted NCA (DNCA magic) has.
         base_storage->ReadObject(std::addressof(m_header), 0);
         R_UNLESS(m_header.magic == NcaHeader::MagicDecrypted ||
                      R_SUCCEEDED(CheckNcaMagic(m_header.magic)),
                  magic_result);
 
-        // Configure to use the plaintext header.
         auto base_storage_size = base_storage->GetSize();
         work_header_storage = std::make_shared<OffsetVfsFile>(base_storage, base_storage_size, 0);
         R_UNLESS(work_header_storage != nullptr, ResultAllocationMemoryFailedInNcaReaderA);
 
-        // Set encryption type as plaintext.
         m_header_encryption_type = NcaHeader::EncryptionType::None;
     }
 
-    // Verify the header sign1.
     if (crypto_cfg.verify_sign1 != nullptr) {
         const u8* sig = m_header.header_sign_1.data();
         const size_t sig_size = NcaHeader::HeaderSignSize;
@@ -116,18 +102,14 @@ Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfigurat
         }
     }
 
-    // Validate the sdk version.
     R_UNLESS(m_header.sdk_addon_version >= SdkAddonVersionMin, ResultUnsupportedSdkVersion);
 
-    // Validate the key index.
     R_UNLESS(m_header.key_index < NcaCryptoConfiguration::KeyAreaEncryptionKeyIndexCount ||
                  m_header.key_index == NcaCryptoConfiguration::KeyAreaEncryptionKeyIndexZeroKey,
              ResultInvalidNcaKeyIndex);
 
-    // Check if we have a rights id.
     constexpr const std::array<u8, NcaHeader::RightsIdSize> ZeroRightsId{};
     if (std::memcmp(ZeroRightsId.data(), m_header.rights_id.data(), NcaHeader::RightsIdSize) == 0) {
-        // If we don't, then we don't have an external key, so we need to generate decryption keys.
         crypto_cfg.generate_key(
             m_decryption_keys[NcaHeader::DecryptionKey_AesCtr].data(), Aes128KeySize,
             m_header.encrypted_key_area.data() + NcaHeader::DecryptionKey_AesCtr * Aes128KeySize,
@@ -145,23 +127,18 @@ Result NcaReader::Initialize(VirtualFile base_storage, const NcaCryptoConfigurat
             m_header.encrypted_key_area.data() + NcaHeader::DecryptionKey_AesCtrEx * Aes128KeySize,
             Aes128KeySize, GetKeyTypeValue(m_header.key_index, m_header.GetProperKeyGeneration()));
 
-        // Copy the hardware speed emulation key.
         std::memcpy(m_decryption_keys[NcaHeader::DecryptionKey_AesCtrHw].data(),
                     m_header.encrypted_key_area.data() +
                         NcaHeader::DecryptionKey_AesCtrHw * Aes128KeySize,
                     Aes128KeySize);
     }
 
-    // Clear the external decryption key.
     std::memset(m_external_decryption_key.data(), 0, m_external_decryption_key.size());
 
-    // Set software key availability.
     m_is_available_sw_key = crypto_cfg.is_available_sw_key;
 
-    // Set our decompressor function getter.
     m_get_decompressor = compression_cfg.get_decompressor;
 
-    // Set our storages.
     m_header_storage = std::move(work_header_storage);
     m_body_storage = std::move(base_storage);
 
@@ -379,13 +356,10 @@ void NcaReader::GetHeaderSign2(void* dst, size_t size) const {
 }
 
 Result NcaFsHeaderReader::Initialize(const NcaReader& reader, s32 index) {
-    // Reset ourselves to uninitialized.
     m_fs_index = -1;
 
-    // Read the header.
     R_TRY(reader.ReadHeader(std::addressof(m_data), index));
 
-    // Set our index.
     m_fs_index = index;
     R_SUCCEED();
 }
@@ -530,4 +504,4 @@ NcaFsHeader::MetaDataHashType NcaFsHeaderReader::GetSparseMetaHashType() const {
     return m_data.meta_data_hash_type;
 }
 
-} // namespace FileSys
+}

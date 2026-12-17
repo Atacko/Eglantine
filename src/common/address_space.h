@@ -17,15 +17,11 @@ AddressSpaceBits;
 
 struct EmptyStruct {};
 
-/**
- * @brief FlatAddressSpaceMap provides a generic VA->PA mapping implementation using a sorted vector
- */
 template <typename VaType, VaType UnmappedVa, typename PaType, PaType UnmappedPa,
           bool PaContigSplit, size_t AddressSpaceBits, typename ExtraBlockInfo = EmptyStruct>
     requires AddressSpaceValid<VaType, AddressSpaceBits>
 class FlatAddressSpaceMap {
 public:
-    /// The maximum VA that this AS can technically reach
     static constexpr VaType VaMaximum{(1ULL << (AddressSpaceBits - 1)) +
                                       ((1ULL << (AddressSpaceBits - 1)) - 1)};
 
@@ -49,14 +45,8 @@ public:
     }
 
 protected:
-    /**
-     * @brief Represents a block of memory in the AS, the physical mapping is contiguous until
-     * another block with a different phys address is hit
-     */
     struct Block {
-        /// VA of the block
         VaType virt{UnmappedVa};
-        /// PA of the block, will increase 1-1 with VA until a new block is encountered
         PaType phys{UnmappedPa};
         [[no_unique_address]] ExtraBlockInfo extra_info;
 
@@ -82,33 +72,19 @@ protected:
         }
     };
 
-    /**
-     * @brief Maps a PA range into the given AS region
-     * @note block_mutex MUST be locked when calling this
-     */
     void MapLocked(VaType virt, PaType phys, VaType size, ExtraBlockInfo extra_info);
 
-    /**
-     * @brief Unmaps the given range and merges it with other unmapped regions
-     * @note block_mutex MUST be locked when calling this
-     */
     void UnmapLocked(VaType virt, VaType size);
 
     std::mutex block_mutex;
     std::vector<Block> blocks{Block{}};
 
-    /// a soft limit on the maximum VA of the AS
     VaType va_limit{VaMaximum};
 
 private:
-    /// Callback called when the mappings in an region have changed
     std::function<void(VaType, VaType)> unmap_callback{};
 };
 
-/**
- * @brief FlatMemoryManager specialises FlatAddressSpaceMap to work as an allocator, with an
- * initial, fast linear pass and a subsequent slower pass that iterates until it finds a free block
- */
 template <typename VaType, VaType UnmappedVa, size_t AddressSpaceBits>
     requires AddressSpaceValid<VaType, AddressSpaceBits>
 class FlatAllocator
@@ -119,19 +95,10 @@ private:
 public:
     explicit FlatAllocator(VaType virt_start, VaType va_limit = Base::VaMaximum);
 
-    /**
-     * @brief Allocates a region in the AS of the given size and returns its address
-     */
     VaType Allocate(VaType size);
 
-    /**
-     * @brief Marks the given region in the AS as allocated
-     */
     void AllocateFixed(VaType virt, VaType size);
 
-    /**
-     * @brief Frees an AS region so it can be used again
-     */
     void Free(VaType virt, VaType size);
 
     VaType GetVAStart() const {
@@ -139,13 +106,8 @@ public:
     }
 
 private:
-    /// The base VA of the allocator, no allocations will be below this
     VaType virt_start;
 
-    /**
-     * The end address for the initial linear allocation pass
-     * Once this reaches the AS limit the slower allocation path will be used
-     */
     VaType current_linear_alloc_end;
 };
-} // namespace Common
+}

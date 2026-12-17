@@ -59,4 +59,4 @@ private:
     bool dumped{};
 };
 
-} // namespace Vulkan
+}

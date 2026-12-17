@@ -16,8 +16,8 @@ enum class SelectMode : u64 {
 };
 
 enum class Half : u64 {
-    H0, // Least-significant bits (15:0)
-    H1, // Most-significant bits (31:16)
+    H0,
+    H1,
 };
 
 IR::U32 ExtractHalf(TranslatorVisitor& v, const IR::U32& src, Half half, bool is_signed) {
@@ -45,7 +45,6 @@ void XMAD(TranslatorVisitor& v, u64 insn, const IR::U32& src_b, const IR::U32& s
 
     IR::U32 product{v.ir.IMul(op_a, op_b)};
     if (psl) {
-        // .PSL shifts the product 16 bits
         product = v.ir.ShiftLeftLogical(product, v.ir.Imm32(16));
     }
     const IR::U32 op_c{[&]() -> IR::U32 {
@@ -65,17 +64,15 @@ void XMAD(TranslatorVisitor& v, u64 insn, const IR::U32& src_b, const IR::U32& s
     }()};
     IR::U32 result{v.ir.IAdd(product, op_c)};
     if (mrg) {
-        // .MRG inserts src_b [15:0] into result's [31:16].
         const IR::U32 lsb_b{ExtractHalf(v, src_b, Half::H0, false)};
         result = v.ir.BitFieldInsert(result, lsb_b, v.ir.Imm32(16), v.ir.Imm32(16));
     }
     if (xmad.cc) {
         throw NotImplementedException("XMAD CC");
     }
-    // Store result
     v.X(xmad.dest_reg, result);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::XMAD_reg(u64 insn) {
     union {
@@ -131,4 +128,4 @@ void TranslatorVisitor::XMAD_imm(u64 insn) {
          Half::H0, xmad.psl != 0, xmad.mrg != 0, xmad.x != 0);
 }
 
-} // namespace Shader::Maxwell
+}

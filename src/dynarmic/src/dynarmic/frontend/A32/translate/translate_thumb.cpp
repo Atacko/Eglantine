@@ -40,9 +40,9 @@ bool IsThumb16(u16 first_part) {
 bool IsUnconditionalInstruction(bool is_thumb_16, u32 instruction) {
     if (!is_thumb_16)
         return false;
-    if ((instruction & 0xFF00) == 0b10111110'00000000)  // BKPT
+    if ((instruction & 0xFF00) == 0b10111110'00000000)
         return true;
-    if ((instruction & 0xFFC0) == 0b10111010'10000000)  // HLT
+    if ((instruction & 0xFFC0) == 0b10111010'10000000)
         return true;
     return false;
 }
@@ -61,12 +61,9 @@ std::optional<std::tuple<u32, ThumbInstSize>> ReadThumbInstruction(u32 arm_pc, T
     }
 
     if (IsThumb16(static_cast<u16>(instruction))) {
-        // 16-bit thumb instruction
         return std::make_tuple(instruction, ThumbInstSize::Thumb16);
     }
 
-    // 32-bit thumb instruction
-    // These always start with 0b11101, 0b11110 or 0b11111.
 
     instruction <<= 16;
 
@@ -83,7 +80,6 @@ std::optional<std::tuple<u32, ThumbInstSize>> ReadThumbInstruction(u32 arm_pc, T
     return std::make_tuple(instruction, ThumbInstSize::Thumb32);
 }
 
-// Convert from thumb ASIMD format to ARM ASIMD format.
 u32 ConvertASIMDInstruction(u32 thumb_instruction) {
     if ((thumb_instruction & 0xEF000000) == 0xEF000000) {
         const bool U = mcl::bit::get_bit<28>(thumb_instruction);
@@ -94,14 +90,14 @@ u32 ConvertASIMDInstruction(u32 thumb_instruction) {
         return 0xF4000000 | (thumb_instruction & 0x00FFFFFF);
     }
 
-    return 0xF7F0A000;  // UDF
+    return 0xF7F0A000;
 }
 
 inline bool MaybeVFPOrASIMDInstruction(u32 thumb_instruction) noexcept {
     return (thumb_instruction & 0xEC000000) == 0xEC000000 || (thumb_instruction & 0xFF100000) == 0xF9000000;
 }
 
-}  // namespace
+}
 
 void TranslateThumb(IR::Block& block, LocationDescriptor descriptor, TranslateCallbacks* tcb, const TranslationOptions& options) {
     const bool single_step = descriptor.SingleStepping();
@@ -220,4 +216,4 @@ bool TranslateSingleThumbInstruction(IR::Block& block, LocationDescriptor descri
     return should_continue;
 }
 
-}  // namespace Dynarmic::A32
+}

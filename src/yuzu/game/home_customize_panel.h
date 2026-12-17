@@ -23,7 +23,6 @@ class QListWidgetItem;
 class QSlider;
 class QToolButton;
 
-/// 16:9 preview of the current background; click to browse, or drop a file onto it.
 class BackgroundDropZone : public QFrame {
     Q_OBJECT
 
@@ -53,7 +52,6 @@ private:
     bool drag_active = false;
 };
 
-/// A small push button whose body shows one background color; the panel opens the color dialog.
 class ColorSwatchButton : public QPushButton {
 public:
     explicit ColorSwatchButton(QWidget* parent = nullptr);
@@ -73,27 +71,20 @@ private:
     bool hovered = false;
 };
 
-/// Sidebar opened from the home screen's brush button or context menu. Every change applies
-/// immediately.
 class HomeCustomizePanel : public HomeSidePanel {
     Q_OBJECT
 
 public:
     explicit HomeCustomizePanel(HomeBackground* background, QWidget* parent = nullptr);
 
-    /// Reflects the current settings (mode, icon size, background, recents).
     void SyncFromSettings();
 
 signals:
-    /// Empty path means no background.
     void BackgroundChosen(const QString& path);
     void RecentBackgroundRemoved(const QString& path);
-    /// `index` is 0 for the solid color and the gradient's start, 1 for the gradient's end.
     void BackgroundKindRequested(HomeBackground::Kind kind);
     void BackgroundColorRequested(int index, const QColor& color);
-    /// Restores the color at `index` to the theme's default.
     void BackgroundColorResetRequested(int index);
-    /// Restores every option in the panel to its default.
     void ResetOptionsRequested();
     void GameListModeRequested(Settings::GameListMode mode);
     void GameIconSizeRequested(u32 size);

@@ -43,10 +43,8 @@ public:
     explicit ConfigureInput(Core::System& system_, QWidget* parent = nullptr);
     ~ConfigureInput() override;
 
-    /// Initializes the input dialog with the given input subsystem.
     void Initialize(InputCommon::InputSubsystem* input_subsystem_, std::size_t max_players = 8);
 
-    /// Save all button configurations to settings file.
     void ApplyConfiguration();
 
     QList<QWidget*> GetSubTabs() const;
@@ -59,15 +57,12 @@ private:
     void UpdateDockedState(bool is_handheld);
     void UpdateAllInputDevices();
     void UpdateAllInputProfiles(std::size_t player_index);
-    // Enable preceding controllers or disable following ones
     void PropagatePlayerNumberChanged(size_t player_index, bool checked,
                                       bool reconnect_current = false);
 
-    /// Load configuration settings.
     void LoadConfiguration();
     void LoadPlayerControllerIndices();
 
-    /// Restore all buttons to their default values.
     void RestoreDefaults();
 
     std::unique_ptr<Ui::ConfigureInput> ui;
@@ -76,7 +71,6 @@ private:
 
     std::array<ConfigureInputPlayer*, 8> player_controllers{};
     std::array<QWidget*, 8> player_tabs{};
-    // Checkboxes representing the "Connected Controllers".
     std::array<QCheckBox*, 8> connected_controller_checkboxes{};
     ConfigureInputAdvanced* advanced = nullptr;
 

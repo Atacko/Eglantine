@@ -173,7 +173,6 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
         }
     }
 
-    // TODO(alekpop, crueter): Disable context menu for self and if not moderator
     inner class NetPlayAdapter : RecyclerView.Adapter<NetPlayAdapter.NetPlayViewHolder>() {
         val netPlayItems = mutableListOf<NetPlayItems>()
 
@@ -385,7 +384,6 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
         }
     }
 
-    // TODO(alekpop, crueter): Properly handle getting banned (both during and in future connects)
     private fun showNetPlayInputDialog(isCreateRoom: Boolean) {
         TextValidatorWatcher.validStates.clear()
         val activity = CompatUtils.findActivity(context)
@@ -417,7 +415,6 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
             }
         )
 
-        // setup listeners etc
         val roomNameWatcher = object : TextValidatorWatcher(
             binding.btnConfirm,
             binding.layoutRoomName,
@@ -518,13 +515,10 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
         binding.ipPort.setText(NetPlayManager.getRoomPort(activity))
         binding.username.setText(StringSetting.WEB_USERNAME.getString())
 
-        // manually trigger text listeners
         if (isCreateRoom) {
             roomNameWatcher.afterTextChanged(binding.roomName.text)
             preferredWatcher.afterTextChanged(binding.dropdownPreferredGameName.text)
 
-            // It's not needed here, the watcher is called by the initial set method
-            // visibilityWatcher.afterTextChanged(binding.dropdownLobbyVisibility.text)
         }
 
         ipWatcher.afterTextChanged(binding.ipAddress.text)
@@ -546,8 +540,6 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                 context.getString(R.string.multiplayer_max_players_value, value.toInt())
         }
 
-        // TODO(alekpop, crueter): Room descriptions
-        // TODO(alekpop, crueter): Preview preferred games
         val connect: () -> Unit = {
             binding.btnConfirm.isEnabled = false
             binding.btnConfirm.text =
@@ -559,7 +551,6 @@ class NetPlayDialog(context: Context) : BottomSheetDialog(context) {
                     }
                 )
 
-            // We don't need to worry about validation because it's already been done.
             val ipAddress = binding.ipAddress.text.toString()
             val username = binding.username.text.toString()
             val portStr = binding.ipPort.text.toString()

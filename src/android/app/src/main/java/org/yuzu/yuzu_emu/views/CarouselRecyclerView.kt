@@ -22,11 +22,6 @@ import org.yuzu.yuzu_emu.YuzuApplication
 import androidx.preference.PreferenceManager
 import androidx.core.view.WindowInsetsCompat
 import org.yuzu.yuzu_emu.utils.FullscreenHelper
-/**
- * CarouselRecyclerView encapsulates all carousel content for the games UI.
- * It manages overlapping cards, center snapping, custom drawing order,
- * joypad & fling navigation and mid-screen swipe-to-refresh.
- */
 class CarouselRecyclerView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -211,7 +206,7 @@ class CarouselRecyclerView @JvmOverloads constructor(
         val cardSize = (adapter as? GameAdapter ?: return).cardSize
         val position = getChildViewHolder(child).bindingAdapterPosition
         if (position == RecyclerView.NO_POSITION || cardSize <= 0) {
-            return // No valid position or card size
+            return
         }
         val layoutParams = child.layoutParams
         if (layoutParams.width != cardSize || layoutParams.height != cardSize) {
@@ -385,13 +380,11 @@ class CarouselRecyclerView @JvmOverloads constructor(
                 internalFlingMultiplier
             ).coerceIn(1f, 5f)
 
-            // Add overlap decoration if not present
             if (overlapDecoration == null) {
                 overlapDecoration = OverlappingDecoration(overlapPx)
                 addItemDecoration(overlapDecoration!!)
             }
 
-            // Gradual scaling on scroll
             if (scalingScrollListener == null) {
                 scalingScrollListener = object : OnScrollListener() {
                     override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
@@ -409,13 +402,10 @@ class CarouselRecyclerView @JvmOverloads constructor(
                 pagerSnapHelper!!.attachToRecyclerView(this)
             }
         } else {
-            // Remove overlap decoration
             overlapDecoration?.let { removeItemDecoration(it) }
             overlapDecoration = null
-            // Remove scaling scroll listener
             scalingScrollListener?.let { removeOnScrollListener(it) }
             scalingScrollListener = null
-            // Detach PagerSnapHelper
             pagerSnapHelper?.attachToRecyclerView(null)
             pagerSnapHelper = null
             savedItemAnimator?.let {
@@ -426,11 +416,9 @@ class CarouselRecyclerView @JvmOverloads constructor(
             }
             cardGeometryInitialized = false
             useCustomDrawingOrder = false
-            // Reset padding and fling
             setPadding(0, 0, 0, 0)
             clipToPadding = true
             flingMultiplier = 1f
-            // Reset scaling
             for (i in 0 until childCount) {
                 val child = getChildAt(i)
                 child?.translationX = 0f
@@ -476,7 +464,7 @@ class CarouselRecyclerView @JvmOverloads constructor(
                         R.integer.carousel_focus_search_repeat_threshold_ms
                     )
                     lastFocusSearchTime = now
-                    if (!repeatDetected) { // ensures the first run
+                    if (!repeatDetected) {
                         val offset = focused.width - overlapPx
                         smoothScrollBy(-offset, 0)
                     }
@@ -498,20 +486,17 @@ class CarouselRecyclerView @JvmOverloads constructor(
                     focused
                 }
             }
-            // Prevent focus from escaping to external UI elements when forced snapping was removed
             View.FOCUS_DOWN -> focused
             else -> super.focusSearch(focused, direction)
         }
     }
 
-    // Custom fling multiplier for carousel
     override fun fling(velocityX: Int, velocityY: Int): Boolean {
         val newVelocityX = (velocityX * flingMultiplier).toInt()
         val newVelocityY = (velocityY * flingMultiplier).toInt()
         return super.fling(newVelocityX, newVelocityY)
     }
 
-    // Custom drawing order for carousel (for alpha fade)
     override fun getChildDrawingOrder(childCount: Int, i: Int): Int {
         if (!useCustomDrawingOrder || childCount == 0) return i
         val children = (0 until childCount).map { idx ->
@@ -561,13 +546,11 @@ class CarouselRecyclerView @JvmOverloads constructor(
 
     inner class CenterPagerSnapHelper : PagerSnapHelper() {
 
-        // NEEDED: fixes center snapping, but introduces ghost movement
         override fun findSnapView(layoutManager: RecyclerView.LayoutManager): View? {
             if (!isCarouselMode) return null
             return layoutManager.findViewByPosition(getClosestChildPosition())
         }
 
-        // NEEDED: fixes ghost movement when snapping, but breaks inertial scrolling
         override fun calculateDistanceToFinalSnap(
             layoutManager: RecyclerView.LayoutManager,
             targetView: View
@@ -582,7 +565,6 @@ class CarouselRecyclerView @JvmOverloads constructor(
             return out
         }
 
-        // NEEDED: fixes inertial scrolling (broken by calculateDistanceToFinalSnap)
         override fun findTargetSnapPosition(
             layoutManager: RecyclerView.LayoutManager,
             velocityX: Int,

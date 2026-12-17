@@ -10,4 +10,4 @@ namespace Dynarmic::Common {
 template<typename T>
 inline constexpr bool always_false_v = false;
 
-}  // namespace Dynarmic::Common
+}

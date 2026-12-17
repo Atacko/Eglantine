@@ -25,7 +25,6 @@ public:
     ~KClientSession() override;
 
     void Initialize(KSession* parent) {
-        // Set member variables.
         m_parent = parent;
     }
 
@@ -44,4 +43,4 @@ private:
     KSession* m_parent{};
 };
 
-} // namespace Kernel
+}

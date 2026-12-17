@@ -17,4 +17,4 @@ struct Bindings {
     u32 image_scaling_index{};
 };
 
-} // namespace Shader::Backend
+}

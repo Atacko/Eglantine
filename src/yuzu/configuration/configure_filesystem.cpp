@@ -78,7 +78,6 @@ void ConfigureFilesystem::SetConfiguration() {
 }
 
 void ConfigureFilesystem::ApplyConfiguration() {
-    // Saves kept in the NAND follow it when the NAND directory moves.
     const bool save_follows_nand =
         ui->save_directory_edit->text().toStdString() ==
         Common::FS::GetEdenPathString(Common::FS::EdenPath::NANDDir);
@@ -198,7 +197,6 @@ void ConfigureFilesystem::PromptSaveMigration(const QString& from_path, const QS
         source_has_saves = !ec && !source_empty;
     }
 
-    // Check if destination already has saves
     bool dest_has_saves = false;
     if (Common::FS::Exists(dest_save_dir)) {
         bool dest_empty = fs::is_empty(dest_save_dir, ec);

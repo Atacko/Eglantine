@@ -33,7 +33,7 @@ int MinimumCellWidth() {
                                  : width_margin;
     return item_width + margin;
 }
-} // namespace
+}
 
 GameGrid::GameGrid(QWidget* parent) : QListView{parent} {
     m_gameCard = new GameCard(this);
@@ -326,7 +326,6 @@ void GameGrid::UpdateIconSize() {
     int heightMargin = 0;
 
     if (UISettings::values.show_game_name) {
-        // Room for the card's margins and two title lines, in the font GameCard draws them in.
         QFont title_font = font();
         title_font.setBold(true);
         title_font.setPixelSize(

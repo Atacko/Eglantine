@@ -19,7 +19,6 @@
 #include "core/core_timing.h"
 
 namespace {
-// Numbers are chosen randomly to make sure the correct one is given.
 constexpr std::array<u64, 5> calls_order{{2, 0, 1, 4, 3}};
 std::array<s64, 5> delays{};
 std::bitset<5> callbacks_ran_flags;
@@ -57,7 +56,7 @@ u64 TestTimerSpeed(Core::Timing::CoreTiming& core_timing) {
     return end - start;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("CoreTiming[BasicOrder]", "[core]") {
     ScopeInit guard;
@@ -81,10 +80,9 @@ TEST_CASE("CoreTiming[BasicOrder]", "[core]") {
 
         core_timing.ScheduleEvent(future_ns, events[order]);
     }
-    /// test pause
     REQUIRE(callbacks_ran_flags.none());
 
-    core_timing.Pause(false); // No need to sync
+    core_timing.Pause(false);
 
     while (core_timing.HasPendingEvents())
         ;

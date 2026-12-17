@@ -35,13 +35,10 @@
 
 namespace {
 
-// A note whose muted color follows the theme: the blend is recomputed whenever the
-// palette or style changes (caught on Windows dark themes otherwise).
 class MutedNote final : public QLabel {
 public:
     explicit MutedNote(const QString& text) : QLabel(text) {
         setWordWrap(true);
-        // Paths and variable names are things a user copies
         setTextInteractionFlags(Qt::TextSelectableByMouse);
         reblend();
     }
@@ -56,13 +53,10 @@ protected:
 
 private:
     void reblend() {
-        // setStyleSheet raises a StyleChange at this widget, which would re-enter here
-        // forever: one flag breaks the cycle
         if (reblending) {
             return;
         }
         reblending = true;
-        // Muted but legible on every theme: window-text blended 75/25 toward the background
         const QColor text_c = palette().color(QPalette::WindowText);
         const QColor back_c = palette().color(QPalette::Window);
         setStyleSheet(QStringLiteral("color: %1;")
@@ -80,9 +74,6 @@ QLabel* MakeNote(const QString& text) {
     return new MutedNote(text);
 }
 
-// The closest QWidget relative of KMessageWidget without pulling in KDE Frameworks: the
-// severity shows through the platform's own message-box icons, and the background is
-// blended from the live palette so the callout follows whatever theme is in use.
 QFrame* MakeCallout(QMessageBox::Icon kind, const QString& text) {
     const QStyle* style = QApplication::style();
     const QIcon icon =
@@ -92,7 +83,6 @@ QFrame* MakeCallout(QMessageBox::Icon kind, const QString& text) {
     const QPalette pal = QApplication::palette();
     const QColor window_c = pal.color(QPalette::Window);
     const QColor base_c = pal.color(QPalette::Base);
-    // A subtle inset between the window and its base, outlined by the Mid role
     const QColor tint((window_c.red() + base_c.red()) / 2, (window_c.green() + base_c.green()) / 2,
                       (window_c.blue() + base_c.blue()) / 2);
     auto* frame = new QFrame;
@@ -110,7 +100,6 @@ QFrame* MakeCallout(QMessageBox::Icon kind, const QString& text) {
     row->addWidget(icon_label, 0, Qt::AlignTop);
     auto* label = new QLabel(text);
     label->setWordWrap(true);
-    // the frame's stylesheet would cascade onto the label (QLabel is a QFrame)
     label->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
     row->addWidget(label, 1);
     return frame;
@@ -123,7 +112,6 @@ QFrame* MakeDivider() {
     return divider;
 }
 
-// A disclosure row like the upstream panel's collapsibles: plain text, arrow beside it
 QWidget* MakeCollapsible(const QString& title, QWidget* content, bool open) {
     auto* holder = new QWidget;
     auto* col = new QVBoxLayout(holder);
@@ -147,8 +135,6 @@ QWidget* MakeCollapsible(const QString& title, QWidget* content, bool open) {
     return holder;
 }
 
-// The controller table straight from the driver's own device list (RenHDrumDeviceList),
-// plus the XInput catch-all row; the third-party caveat at the bottom.
 void ShowSupportedHardware(QWidget* parent) {
     QDialog dialog(parent);
     dialog.setWindowTitle(QObject::tr("Supported Hardware"));
@@ -160,7 +146,6 @@ void ShowSupportedHardware(QWidget* parent) {
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionMode(QAbstractItemView::NoSelection);
     table->verticalHeader()->setVisible(false);
-    // IDs and names fit their contents; the features column takes the rest
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     table->horizontalHeader()->setStretchLastSection(true);
@@ -200,8 +185,6 @@ void ShowSupportedHardware(QWidget* parent) {
     dialog.exec();
 }
 
-// A QDialog whose reject path is dead: the no-controller warning leaves only through its
-// confirm button, so Esc and the window system close cannot dismiss it.
 class ConfirmOnlyDialog final : public QDialog {
 public:
     using QDialog::QDialog;
@@ -221,7 +204,7 @@ QString DeviceTitle(unsigned device) {
     }
 }
 
-} // namespace
+}
 
 ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* parent)
     : QDialog(parent), hid_core{hid_core_} {
@@ -232,7 +215,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     root->setContentsMargins(16, 12, 16, 12);
     root->setSpacing(10);
 
-    // Header: the panel title with the master switch right-aligned, like the upstream panel
     auto* header = new QHBoxLayout;
     header->setSpacing(10);
     auto* title = new QLabel(tr("HD Rumble"));
@@ -247,9 +229,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     connect(defaults_button, &QPushButton::clicked, this, &ConfigureHdRumble::RestoreDefaults);
     header->addWidget(defaults_button, 0, Qt::AlignVCenter);
     auto* test = new QPushButton(tr("Test rumble"));
-    // Symbolic first (breeze: input-gamepad-symbolic, Adwaita: input-gaming-symbolic), then
-    // the colour variants, then the style's own icon for themes without any of them (the
-    // Windows and macOS styles never ship the freedesktop names).
     QIcon test_icon = QApplication::style()->standardIcon(QStyle::SP_DialogApplyButton);
     for (const auto* name :
          {"input-gamepad-symbolic", "input-gaming-symbolic", "input-gamepad", "input-gaming"}) {
@@ -273,9 +252,7 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     }
     root->addWidget(MakeDivider());
 
-    // Body: the controller in use first, the others and the advanced rows behind disclosures
     const int connected = InputCommon::GetRenHDrumConnectedKind();
-    // 0 Switch, 1 DualSense, 2 Xbox; none connected means no active card at all
     const unsigned active = (connected >= 0 && connected <= 2) ? (1u << connected) : 0u;
     body = new QWidget;
     auto* body_col = new QVBoxLayout(body);
@@ -307,7 +284,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
         ShowRenHDrumNoControllerWarningOnce(this);
     }
 
-    // Every other controller family stays one disclosure away, one card each
     auto* others_host = new QWidget;
     auto* others = new QVBoxLayout(others_host);
     others->setContentsMargins(0, 0, 0, 0);
@@ -332,7 +308,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     scroll->setFrameShape(QFrame::NoFrame);
     root->addWidget(scroll, 1);
 
-    // Footer: credit left, dialog buttons right
     root->addWidget(MakeDivider());
     auto* footer = new QHBoxLayout;
     auto* credit =
@@ -351,7 +326,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
     footer->addWidget(buttons);
     root->addLayout(footer);
 
-    // Every row can gate another one (requires_row), so every control refreshes the state
     for (const auto& row : rows) {
         if (row.check != nullptr) {
             connect(row.check, &QCheckBox::toggled, this, &ConfigureHdRumble::UpdateEnabledState);
@@ -364,10 +338,6 @@ ConfigureHdRumble::ConfigureHdRumble(Core::HID::HIDCore& hid_core_, QWidget* par
         }
     }
 
-    // Intensity and Lift weak rumble belong to every family, so each card carries its own
-    // copy bound to the same setting: keep the copies in step, or the last one to apply
-    // would silently overwrite an edit made in another card. Qt does not re-emit when a
-    // value is set to the one it already holds, so the two-way links cannot loop.
     for (std::size_t i = 0; i < rows.size(); ++i) {
         for (std::size_t j = i + 1; j < rows.size(); ++j) {
             if (rows[i].key != rows[j].key) {
@@ -408,9 +378,6 @@ const std::vector<InputCommon::RenHDrumOption>& Options() {
     return options;
 }
 
-// Eglantine's storage, keyed the way the settings table names its rows. This is the whole
-// binding layer: the dialog never talks to RenHDrum's own store, so every value behaves like
-// any other input setting, per-game overrides included where the setting is switchable.
 int OptionValue(const std::string& key) {
     auto& s = Settings::values;
     if (key == "switch_bt_mode") {
@@ -450,7 +417,6 @@ int OptionValue(const std::string& key) {
         return s.hd_rumble_crisp_notes.GetValue() ? 1 : 0;
     }
     if (key == "usb_interval_ms") {
-        // The setting keeps milliseconds, the table offers four of them
         static constexpr std::array<int, 4> ms{10, 15, 20, 30};
         const int stored = s.hd_rumble_usb_interval_ms.GetValue();
         int index = 1;
@@ -526,7 +492,7 @@ void SetOptionValue(const std::string& key, int value) {
     } else if (key == "usb_interval_ms") {
         static constexpr std::array<int, 4> ms{10, 15, 20, 30};
         s.hd_rumble_usb_interval_ms.SetValue(
-            ms[std::clamp(value, 0, 3)]); // a value outside the choices keeps the closest one
+            ms[std::clamp(value, 0, 3)]);
     } else if (key == "usb_auto_slow") {
         s.hd_rumble_usb_auto_slow.SetValue(value != 0);
     } else if (key == "bt_after_input") {
@@ -550,7 +516,7 @@ void SetOptionValue(const std::string& key, int value) {
     }
 }
 
-} // namespace
+}
 
 void ConfigureHdRumble::AddRow(QVBoxLayout* col, bool& first,
                                const InputCommon::RenHDrumOption& opt, int table_index, int def) {
@@ -587,7 +553,6 @@ void ConfigureHdRumble::AddRow(QVBoxLayout* col, bool& first,
     row_layout->addLayout(left, 1);
 
     if (opt.kind == 0) {
-        // The label lives on the left stack; the checkbox is the control on the right
         row.check = new QCheckBox;
         row.check->setChecked(def != 0);
         row.check->setAccessibleName(QString::fromStdString(opt.label));
@@ -638,8 +603,6 @@ void ConfigureHdRumble::AddRow(QVBoxLayout* col, bool& first,
 }
 
 QWidget* ConfigureHdRumble::CreateDeviceCard(unsigned device, bool connected) {
-    // A card like the upstream panel's: bold title and status pill on a header row, a
-    // divider, then the tier-0 rows of this device
     auto* card = new QFrame;
     card->setFrameShape(QFrame::StyledPanel);
     auto* col = new QVBoxLayout(card);
@@ -665,11 +628,10 @@ QWidget* ConfigureHdRumble::CreateDeviceCard(unsigned device, bool connected) {
     col->addLayout(header);
     col->addWidget(MakeDivider());
 
-    bool first = false; // the header divider already separates the title from the rows
+    bool first = false;
     const auto& options = Options();
     for (int i = 0; i < static_cast<int>(options.size()); ++i) {
         const auto& opt = options[i];
-        // The master switch in the header is this table's first row; the cards don't repeat it
         if (opt.key == "enable_hd_rumble") {
             continue;
         }
@@ -679,7 +641,6 @@ QWidget* ConfigureHdRumble::CreateDeviceCard(unsigned device, bool connected) {
         AddRow(col, first, opt, i, opt.def);
     }
 
-    // A setting the engine's table does not carry, a long-standing Eglantine row
     if (device == 2u) {
         InputCommon::RenHDrumOption extra{};
         extra.key = "speaker_volume";
@@ -693,13 +654,10 @@ QWidget* ConfigureHdRumble::CreateDeviceCard(unsigned device, bool connected) {
     }
 
     if (device == 4u) {
-        // Whether the controller in use has trigger motors, known when the dialog opens
         xbox_triggers_state = InputCommon::GetRenHDrumXboxTriggers();
         xbox_no_triggers = MakeNote(tr("This controller has no trigger motors."));
         xbox_no_triggers->setVisible(xbox_triggers_state == 0);
         col->addWidget(xbox_no_triggers);
-        // An official Xbox controller whose trigger motors are out of reach: offer the one
-        // setting that reaches them, where the user is setting up the vibration
         if (InputCommon::GetRenHDrumXboxNeedsRawInput() &&
             !Settings::values.enable_raw_input.GetValue()) {
             auto* raw_box = new QWidget;
@@ -713,7 +671,6 @@ QWidget* ConfigureHdRumble::CreateDeviceCard(unsigned device, bool connected) {
             col->addWidget(raw_box);
             connect(raw_button, &QPushButton::clicked, this, [this, raw_box] {
                 Settings::values.enable_raw_input.SetValue(true);
-                // Keep the Controls > Advanced checkbox in step, or its OK would undo this
                 for (QWidget* top : QApplication::topLevelWidgets()) {
                     if (auto* box =
                             top->findChild<QCheckBox*>(QStringLiteral("enable_raw_input"))) {
@@ -733,15 +690,12 @@ QWidget* ConfigureHdRumble::CreateDeviceCard(unsigned device, bool connected) {
                                    "grip motors.")));
     }
 
-    // The family's own advanced rows, behind a disclosure at the bottom of its card
     col->addWidget(MakeDivider());
     col->addWidget(MakeCollapsible(tr("Advanced"), CreateAdvancedRows(device), false));
     return card;
 }
 
 QWidget* ConfigureHdRumble::CreateAdvancedRows(unsigned device) {
-    // The tier-1 rows of one family: the card that holds them is the section title, so the
-    // disclosure carries just the rows
     auto* host = new QWidget;
     auto* col = new QVBoxLayout(host);
     col->setContentsMargins(0, 0, 0, 0);
@@ -759,25 +713,18 @@ QWidget* ConfigureHdRumble::CreateAdvancedRows(unsigned device) {
 }
 
 void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
-    // Once per launch, and only while the driver reports no compatible controller
     static bool shown_this_launch = false;
     if (shown_this_launch || InputCommon::GetRenHDrumConnectedKind() >= 0) {
         return;
     }
     shown_this_launch = true;
 
-    // The button counts down 10 s on the first acknowledgement ever, 5 s on the second, and
-    // stops counting from the third on; only the count of acknowledgements persists.
     const int seen = std::clamp(Settings::values.hd_rumble_warn_count.GetValue(), 0, 2);
     const int countdown = seen == 0 ? 10 : seen == 1 ? 5 : 0;
 
     ConfirmOnlyDialog warning(parent);
     warning.setWindowTitle(QObject::tr("No HD Rumble compatible controller detected"));
-    // The warning leaves only through its confirm button: no window close button, and Esc
-    // presses the confirm rather than rejecting
     warning.setWindowFlag(Qt::WindowCloseButtonHint, false);
-    // The classic warning-dialog anatomy every platform uses: the severity icon left of the
-    // text, and one bottom row of buttons
     auto* outer = new QVBoxLayout(&warning);
     auto* top = new QHBoxLayout;
     top->setSpacing(12);
@@ -796,8 +743,6 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
                       "manufacturer to see if it supports HD Rumble or one of its equivalents. "
                       "Only 1st-party hardware is officially supported."));
     text->setWordWrap(true);
-    // A word-wrapped label's size hint collapses to a sliver; give the wrap a width to
-    // work with and the dialog an honest opening size
     text->setMinimumWidth(360);
     top->addWidget(text, 1);
     outer->addLayout(top);
@@ -841,11 +786,6 @@ void ShowRenHDrumNoControllerWarningOnce(QWidget* parent) {
 }
 
 void ConfigureHdRumble::TestRumble() {
-    // A little HD Rumble tech demo, our own composition: every axis the engine controls
-    // gets one unmistakable turn -- intensity, duration, tone, a climbing sweep, and an
-    // echoed thump. RenHDrum renders the pitches on a pad it drives; a plain rumble pad
-    // still feels the rhythm. The temporarily forced enable and strength are restored
-    // right after each call, the same way the Vibration tab does it.
     struct Step {
         Core::HID::VibrationValue value;
         int at_ms;
@@ -860,20 +800,16 @@ void ConfigureHdRumble::TestRumble() {
         };
     };
     const std::array<Step, 12> steps{{
-        // Soft tick, then the same pitch at full force: intensity alone
         {tone(600.0f, 0.30f), 0, 60},
         {tone(600.0f, 1.00f), 120, 60},
-        // Long deep drone, then a long shrill drone: duration and tone
         {tone(45.0f, 1.00f), 240, 400},
         {tone(550.0f, 1.00f), 700, 400},
-        // A climbing sweep: continuous pitch is the engine's party trick
         {tone(120.0f, 0.85f), 1180, 45},
         {tone(180.0f, 0.85f), 1225, 45},
         {tone(270.0f, 0.85f), 1270, 45},
         {tone(400.0f, 0.85f), 1315, 45},
         {tone(550.0f, 0.85f), 1360, 45},
         {tone(700.0f, 0.85f), 1405, 45},
-        // One hard thump, then its quiet echo
         {tone(50.0f, 1.00f), 1520, 130},
         {tone(50.0f, 0.35f), 1700, 130},
     }};
@@ -903,8 +839,6 @@ void ConfigureHdRumble::TestRumble() {
         }
     };
 
-    // A new click starts a new show; stale scheduled steps from an earlier one must not
-    // cut into it, and closing the dialog cancels them with the context object.
     const int generation = ++test_generation;
     const auto alive = [this, generation]() { return generation == test_generation; };
     for (const Step& step : steps) {
@@ -957,11 +891,8 @@ void ConfigureHdRumble::RestoreDefaults() {
 
 void ConfigureHdRumble::UpdateEnabledState() {
 
-    // The gate reads the row widgets, not the settings store: the store only catches up on OK,
-    // and the rows below a mode switch must react while the dialog is open
     auto row_value = [this](const std::string& key) -> int {
         if (key == "enable_hd_rumble") {
-            // The Vibration tab's regular/HD radio owns the master switch now
             return Settings::values.hd_rumble_enabled.GetValue() ? 1 : 0;
         }
         for (const auto& row : rows) {
@@ -978,12 +909,11 @@ void ConfigureHdRumble::UpdateEnabledState() {
                 return row.spin->value();
             }
         }
-        return OptionValue(key); // no widget for it: the stored value stands in
+        return OptionValue(key);
     };
     for (auto& row : rows) {
         bool parent_on = true;
         if (row.table_index >= 0) {
-            // requires_row points at a table index; that row must be non-zero for this one
             const auto& options = Options();
             const int parent_index = options[row.table_index].requires_row;
             if (parent_index >= 0 && parent_index < static_cast<int>(options.size())) {

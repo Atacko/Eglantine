@@ -50,7 +50,6 @@ enum class CallType {
     Other,
 };
 
-/// Set while socket operations are cancelled, for waits that no host socket operation wakes.
 std::atomic_bool socket_operations_cancelled{false};
 
 #ifdef _WIN32
@@ -122,7 +121,6 @@ LINGER MakeLinger(bool enable, u32 linger_value) {
     return value;
 }
 
-/// SO_RCVTIMEO and SO_SNDTIMEO take milliseconds on Windows.
 DWORD MakeTimeout(u32 timeout_ms) {
     return timeout_ms;
 }
@@ -150,8 +148,6 @@ Errno TranslateNativeError(int e, CallType call_type = CallType::Other) {
         return Errno::CONNREFUSED;
     case WSAECONNABORTED:
         if (call_type == CallType::Send) {
-            // Winsock yields WSAECONNABORTED from `send` in situations where Unix
-            // systems, and actual Switches, yield EPIPE.
             return Errno::PIPE;
         } else {
             return Errno::CONNABORTED;
@@ -178,7 +174,7 @@ Errno TranslateNativeError(int e, CallType call_type = CallType::Other) {
     }
 }
 
-#else // ^^^ Windows vvv POSIX
+#else
 
 using SOCKET = int;
 using WSAPOLLFD = pollfd;
@@ -264,7 +260,6 @@ linger MakeLinger(bool enable, u32 linger_value) {
     return value;
 }
 
-/// SO_RCVTIMEO and SO_SNDTIMEO take a timeval elsewhere.
 timeval MakeTimeout(u32 timeout_ms) {
     timeval value{};
     value.tv_sec = static_cast<decltype(value.tv_sec)>(timeout_ms / 1000);
@@ -340,7 +335,6 @@ Errno GetAndLogLastError(CallType call_type = CallType::Other) {
 #endif
     const Errno err = TranslateNativeError(e, call_type);
     if (err == Errno::AGAIN || err == Errno::TIMEDOUT || err == Errno::INPROGRESS) {
-        // These happen during normal operation, so only log them at debug level.
         LOG_DEBUG(Network, "Socket operation error: {}", Common::NativeErrorToString(e));
         return err;
     }
@@ -368,7 +362,6 @@ GetAddrInfoError TranslateGetAddrInfoErrorFromNative(int gai_err) {
         return GetAddrInfoError::SERVICE;
     case EAI_SOCKTYPE:
         return GetAddrInfoError::SOCKTYPE;
-    // These codes may not be defined on all systems:
 #ifdef EAI_ADDRFAMILY
     case EAI_ADDRFAMILY:
         return GetAddrInfoError::ADDRFAMILY;
@@ -391,8 +384,6 @@ GetAddrInfoError TranslateGetAddrInfoErrorFromNative(int gai_err) {
 #endif
     default:
 #ifdef EAI_NODATA
-        // This can't be a case statement because it would create a duplicate
-        // case on Windows where EAI_NODATA is an alias for EAI_NONAME.
         if (gai_err == EAI_NODATA)
             return GetAddrInfoError::NODATA;
 #endif
@@ -460,9 +451,6 @@ int TranslateTypeToNative(Type type) {
     }
 }
 
-// Some of those protocols may not be supported on some platforms
-// It doesn't really matter, except that some homebrew may not work correctly
-// Official software uses TCP & UDP mainly, SCTP is used by some homebrew as well
 #ifdef __FreeBSD__
 #define NETWORK_PROTOCOL_TRANSLATE_LIST \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(IP) \
@@ -500,7 +488,7 @@ int TranslateTypeToNative(Type type) {
     NETWORK_PROTOCOL_TRANSLATE_ELEM(NSP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(INP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(DCCP) \
-    /*NETWORK_PROTOCOL_TRANSLATE_ELEM(3PC)*/ \
+     \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(IDPR) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(XTP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(DDP) \
@@ -578,14 +566,12 @@ int TranslateTypeToNative(Type type) {
     NETWORK_PROTOCOL_TRANSLATE_ELEM(MPLS) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(PFSYNC)
 #elif defined(__linux__)
-// Other platforms may not support some niche protocols.
-// This is usually not an issue
 #define NETWORK_PROTOCOL_TRANSLATE_LIST \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(IP) \
-    /*NETWORK_PROTOCOL_TRANSLATE_ELEM(HOPOPTS)*/ \
+     \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(ICMP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(IGMP) \
-    /*NETWORK_PROTOCOL_TRANSLATE_ELEM(IPIP)*/ \
+     \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(TCP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(EGP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(PUP) \
@@ -606,19 +592,19 @@ int TranslateTypeToNative(Type type) {
     NETWORK_PROTOCOL_TRANSLATE_ELEM(MTP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(ENCAP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(PIM) \
-    /*NETWORK_PROTOCOL_TRANSLATE_ELEM(COMP)*/ \
+     \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(SCTP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(UDPLITE)
 #elif defined(_WIN32)
 #define NETWORK_PROTOCOL_TRANSLATE_LIST \
-    /*NETWORK_PROTOCOL_TRANSLATE_ELEM(HOPOPTS)*/ \
+     \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(ICMP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(IGMP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(GGP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(IPV4) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(ST) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(TCP) \
-    /*NETWORK_PROTOCOL_TRANSLATE_ELEM(CBT)*/ \
+     \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(EGP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(IGP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(PUP) \
@@ -634,10 +620,10 @@ int TranslateTypeToNative(Type type) {
     NETWORK_PROTOCOL_TRANSLATE_ELEM(NONE) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(DSTOPTS) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(ND) \
-    /*NETWORK_PROTOCOL_TRANSLATE_ELEM(ICLFXBM)*/ \
+     \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(PIM) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(PGM) \
-    /*NETWORK_PROTOCOL_TRANSLATE_ELEM(L2TP)*/ \
+     \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(SCTP)
 #else
 #define NETWORK_PROTOCOL_TRANSLATE_LIST \
@@ -700,13 +686,10 @@ short TranslatePollEvents(PollEvents events) {
     translate(PollEvents::WrBand, POLLWRBAND);
 
 #ifdef _WIN32
-    // WSAPoll rejects POLLPRI and reports out-of-band data as POLLRDBAND instead; Poll maps it
-    // back.
     if ((result & POLLPRI) != 0) {
         result = static_cast<short>((result & ~POLLPRI) | POLLRDBAND);
     }
     short allowed_events = POLLRDBAND | POLLRDNORM | POLLWRNORM;
-    // Unlike poll on other OSes, WSAPoll will complain if any other flags are set on input.
     if (result & ~allowed_events) {
         LOG_DEBUG(Network,
                   "Removing WSAPoll input events {:#x} because Windows doesn't support them",
@@ -744,7 +727,7 @@ PollEvents TranslatePollRevents(short revents) {
     return result;
 }
 
-} // Anonymous namespace
+}
 
 NetworkInstance::NetworkInstance() {
     Initialize();
@@ -771,7 +754,6 @@ bool SocketOperationsCancelled() {
 std::optional<IPv4Address> GetHostIPv4Address() {
     const auto network_interface = Network::GetSelectedNetworkInterface();
     if (!network_interface.has_value()) {
-        // Only print the error once to avoid log spam
         static bool print_error = true;
         if (print_error) {
             LOG_ERROR(Network, "GetSelectedNetworkInterface returned no interface");
@@ -786,7 +768,6 @@ std::optional<IPv4Address> GetHostIPv4Address() {
 
 std::optional<IPv4Address> GetRoomIPv4Address() {
     if (const auto room_member = GetRoomMember().lock()) {
-        // The room host and moderators are in the Moderator state instead of Joined
         const auto state = room_member->GetState();
         if (state == RoomMember::State::Joined || state == RoomMember::State::Moderator) {
             return room_member->GetFakeIpAddress();
@@ -809,7 +790,7 @@ u32 IPv4AddressToInteger(IPv4Address ip_addr) {
 std::variant<std::vector<AddrInfo>, GetAddrInfoError> GetAddressInfo(
     const std::string& host, const std::optional<std::string>& service) {
     addrinfo hints{};
-    hints.ai_family = AF_INET; // Switch only supports IPv4.
+    hints.ai_family = AF_INET;
     addrinfo* addrinfo;
     s32 gai_err = getaddrinfo(host.c_str(), service.has_value() ? service->c_str() : nullptr,
                               &hints, &addrinfo);
@@ -818,7 +799,6 @@ std::variant<std::vector<AddrInfo>, GetAddrInfoError> GetAddressInfo(
     }
     std::vector<AddrInfo> ret;
     for (auto* current = addrinfo; current; current = current->ai_next) {
-        // We should only get AF_INET results due to the hints value.
         ASSERT_OR_EXECUTE(addrinfo->ai_family == AF_INET &&
                               addrinfo->ai_addrlen == sizeof(sockaddr_in),
                           continue;);
@@ -866,14 +846,11 @@ std::pair<s32, Errno> Poll(std::vector<PollFD>& pollfds, s32 timeout) {
     for (size_t i = 0; i < num; ++i) {
         pollfds[i].revents = TranslatePollRevents(host_pollfds[i].revents);
 #ifdef _WIN32
-        // POLLIN is POLLRDNORM | POLLRDBAND on Windows, which the translation above takes as In
-        // alone; normal and out-of-band data stay reported as RdNorm and RdBand too.
         if ((host_pollfds[i].revents & POLLRDNORM) != 0) {
             pollfds[i].revents |= PollEvents::RdNorm;
         }
         if ((host_pollfds[i].revents & POLLRDBAND) != 0) {
             pollfds[i].revents |= PollEvents::RdBand;
-            // Out-of-band data asked for as Pri comes back as POLLRDBAND.
             if (True(pollfds[i].events & PollEvents::Pri)) {
                 pollfds[i].revents |= PollEvents::Pri;
             }
@@ -908,8 +885,6 @@ std::pair<T, Errno> Socket::GetSockOpt(SOCKET fd_so, int level, int option) {
     socklen_t len = sizeof(value);
     const int result = getsockopt(fd_so, level, option, reinterpret_cast<char*>(&value), &len);
     if (result != SOCKET_ERROR) {
-        // Windows reports TCP_NODELAY in a single byte. The value starts zeroed, so a shorter
-        // option still reads correctly on the little-endian hosts we run on.
         ASSERT(len > 0 && static_cast<size_t>(len) <= sizeof(value));
         return {value, Errno::SUCCESS};
     }
@@ -932,7 +907,6 @@ Errno Socket::Initialize(Domain domain, Type type, Protocol protocol) {
 #ifndef _WIN32
     if (fd == INVALID_SOCKET && errno == EPERM && domain == Domain::INET && type == Type::RAW &&
         protocol == Protocol::ICMP) {
-        // Linux ping sockets provide ICMP echo without requiring CAP_NET_RAW.
         fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
     }
 #endif
@@ -958,7 +932,6 @@ std::pair<SocketBase::AcceptResult, Errno> Socket::Accept() {
             const int pollres =
                 WSAPoll(host_pollfds.data(), static_cast<ULONG>(host_pollfds.size()), -1);
             if (host_pollfds[1].revents != 0) {
-                // Interrupt signaled before a client could be accepted, break
                 return {AcceptResult{}, Errno::AGAIN};
             }
             if (pollres > 0) {
@@ -1092,7 +1065,6 @@ void Socket::EndDontWait() {
         return;
     }
     if (!EnableNonBlock(fd, false)) {
-        // Blocking calls then fail with EAGAIN as their own, rather than wait for a change.
         GetAndLogLastError();
     }
     ++dont_wait_epoch;
@@ -1101,8 +1073,6 @@ void Socket::EndDontWait() {
 
 bool Socket::WaitOutDontWait(u64 epoch) {
     std::unique_lock lock{mode_mutex};
-    // Unless calls given FLAG_MSG_DONTWAIT made the host socket nonblocking while the call ran,
-    // its EAGAIN is its own, as it is once the socket is nonblocking.
     if (is_non_blocking || (epoch % 2 == 0 && dont_wait_epoch == epoch)) {
         return false;
     }
@@ -1161,8 +1131,6 @@ std::pair<s32, Errno> Socket::RecvMsg(int flags, std::span<u8> message, SockAddr
         const int native_flags = peek_flags | host_flags;
         sockaddr_in addr_in{};
 #ifdef _WIN32
-        // A datagram that does not fit fills message with its start and fails with WSAEMSGSIZE,
-        // which recvmsg reports as a successful receive with MSG_TRUNC.
         socklen_t addrlen = sizeof(addr_in);
         const auto result =
             recvfrom(fd, reinterpret_cast<char*>(message.data()), static_cast<int>(message.size()),
@@ -1208,7 +1176,7 @@ std::pair<s32, Errno> Socket::Send(std::span<const u8> message, int flags) {
 
     int native_flags = 0;
 #ifdef __unix__
-    native_flags |= MSG_NOSIGNAL; // do not send us SIGPIPE
+    native_flags |= MSG_NOSIGNAL;
 #endif
     return Transfer(flags, [&](int host_flags) -> std::pair<s32, Errno> {
         const auto result = send(fd, reinterpret_cast<const char*>(message.data()),
@@ -1318,8 +1286,6 @@ Errno Socket::SetNonBlock(bool enable) {
 #ifdef _WIN32
     std::scoped_lock lock{mode_mutex};
     if (dont_wait_calls > 0) {
-        // The host socket stays nonblocking for the calls given FLAG_MSG_DONTWAIT, and the last
-        // of them leaves it in this mode. Whether it is nonblocking for them alone changes.
         if (enable != is_non_blocking) {
             is_non_blocking = enable;
             ++dont_wait_epoch;
@@ -1351,4 +1317,4 @@ std::optional<PollEvents> Socket::EmulatedPoll(PollEvents events) {
     return std::nullopt;
 }
 
-} // namespace Network
+}

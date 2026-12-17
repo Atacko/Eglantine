@@ -409,7 +409,6 @@ class Emulator:
                     f"nothing listens on {self.host}:{self.port}: start Eglantine with "
                     f"EDEN_NX2_DEBUG_SERVER={self.host}:{self.port} and boot a game") from error
             except OSError as error:
-                # A stale connection from an earlier boot: reconnect once.
                 self.close()
                 if attempt == 1:
                     raise EmulatorError(str(error)) from error

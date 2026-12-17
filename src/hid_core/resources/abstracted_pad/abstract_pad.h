@@ -53,7 +53,6 @@ class HomeButtonResource;
 
 struct HandheldConfig;
 
-/// Handles Npad request from HID interfaces
 class AbstractPad final {
 public:
     explicit AbstractPad(Kernel::KernelCore& kernel_);
@@ -96,7 +95,6 @@ public:
 private:
     AppletResourceHolder* applet_resource_holder{nullptr};
 
-    // TODO: fix
     NpadAbstractedPadHolder abstract_pad_holder{};
     NpadAbstractPropertiesHandler properties_handler;
     NpadAbstractLedHandler led_handler;
@@ -114,12 +112,6 @@ private:
     NpadVibrationDevice vibration_right{};
     NpadGcVibrationDevice vibration_gc{};
 
-    // SixAxisConfigHolder fullkey_config;
-    // SixAxisConfigHolder handheld_config;
-    // SixAxisConfigHolder dual_left_config;
-    // SixAxisConfigHolder dual_right_config;
-    // SixAxisConfigHolder left_config;
-    // SixAxisConfigHolder right_config;
 
     s32 ref_counter{};
     Core::HID::NpadInterfaceType interface_type{Core::HID::NpadInterfaceType::None};
@@ -128,4 +120,4 @@ private:
 
 using FullAbstractPad = std::array<AbstractPad, MaxSupportedNpadIdTypes>;
 
-} // namespace Service::HID
+}

@@ -40,4 +40,4 @@ private:
     mutable std::optional<Core::Crypto::AESCipher<Core::Crypto::Key128>> m_cipher;
 };
 
-} // namespace FileSys
+}

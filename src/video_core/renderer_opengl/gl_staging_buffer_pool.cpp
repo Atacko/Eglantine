@@ -82,12 +82,9 @@ std::optional<size_t> StagingBuffers::FindBuffer(size_t requested_size) {
         }
         if (alloc.sync.handle != 0) {
             if (alloc.sync_index >= known_unsignaled_index) {
-                // This fence is later than a fence that is known to not be signaled
                 continue;
             }
             if (!alloc.sync.IsSignaled()) {
-                // Since this fence hasn't been signaled, it's safe to assume all later
-                // fences haven't been signaled either
                 known_unsignaled_index = (std::min)(known_unsignaled_index, alloc.sync_index);
                 continue;
             }
@@ -158,4 +155,4 @@ void StagingBufferPool::FreeDeferredStagingBuffer(StagingBufferMap& buffer) {
     download_buffers.FreeDeferredStagingBuffer(buffer.index);
 }
 
-} // namespace OpenGL
+}

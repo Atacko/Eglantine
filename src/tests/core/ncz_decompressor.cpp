@@ -53,7 +53,7 @@ public:
     }
 };
 
-} // namespace
+}
 
 TEST_CASE("NCZ validates block metadata before opening an archive", "[ncz]") {
     auto bytes = MakeBlockArchive();

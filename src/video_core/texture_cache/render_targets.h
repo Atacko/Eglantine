@@ -14,7 +14,6 @@
 
 namespace VideoCommon {
 
-/// Framebuffer properties used to lookup a framebuffer
 struct RenderTargets {
     constexpr bool operator==(const RenderTargets&) const noexcept = default;
 
@@ -42,7 +41,7 @@ struct RenderTargets {
     bool is_rescaled{};
 };
 
-} // namespace VideoCommon
+}
 
 namespace std {
 
@@ -60,4 +59,4 @@ struct hash<VideoCommon::RenderTargets> {
     }
 };
 
-} // namespace std
+}

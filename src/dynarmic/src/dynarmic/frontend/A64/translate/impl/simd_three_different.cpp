@@ -169,7 +169,7 @@ bool SaturatingDoublingMultiplyAccumulateLong(TranslatorVisitor& v, bool Q, Imm<
     v.V(128, Vd, result);
     return true;
 }
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::PMULL(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
     if (size == 0b01 || size == 0b10) {
@@ -283,4 +283,4 @@ bool TranslatorVisitor::SQDMULL_vec_2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec V
     return true;
 }
 
-}  // namespace Dynarmic::A64
+}

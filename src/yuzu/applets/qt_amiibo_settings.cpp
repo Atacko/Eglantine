@@ -89,15 +89,12 @@ void QtAmiiboSettingsDialog::LoadAmiiboInfo() {
                     model_info.series);
 
     LOG_DEBUG(Frontend, "Loading amiibo id {}", amiibo_id);
-    // Note: This function is not being used until we host the images on our server
-    // LoadAmiiboApiInfo(amiibo_id);
     ui->amiiboImageLabel->setVisible(false);
     ui->amiiboInfoGroup->setVisible(false);
 }
 
 void QtAmiiboSettingsDialog::LoadAmiiboApiInfo(std::string_view amiibo_id) {
 #ifdef ENABLE_WEB_SERVICE
-    // TODO: Host this data on our website
     WebService::Client client{"https://amiiboapi.com", {}, {}};
     WebService::Client image_client{"https://raw.githubusercontent.com", {}, {}};
     const auto url_path = fmt::format("/api/amiibo/?id={}", amiibo_id);
@@ -202,14 +199,12 @@ void QtAmiiboSettingsDialog::LoadAmiiboGameInfo() {
 
 void QtAmiiboSettingsDialog::SetGameDataName(u32 application_area_id) {
     static constexpr std::array<std::pair<u32, const char*>, 12> game_name_list = {
-        // 3ds, wii u
         std::pair<u32, const char*>{0x10110E00, "Super Smash Bros (3DS/WiiU)"},
         {0x00132600, "Mario & Luigi: Paper Jam"},
         {0x0014F000, "Animal Crossing: Happy Home Designer"},
         {0x00152600, "Chibi-Robo!: Zip Lash"},
         {0x10161f00, "Mario Party 10"},
         {0x1019C800, "The Legend of Zelda: Twilight Princess HD"},
-        // switch
         {0x10162B00, "Splatoon 2"},
         {0x1016e100, "Shovel Knight: Treasure Trove"},
         {0x1019C800, "The Legend of Zelda: Breath of the Wild"},

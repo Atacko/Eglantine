@@ -21,4 +21,4 @@ enum class CacheType : u32 {
 };
 DECLARE_ENUM_FLAG_OPERATORS(CacheType)
 
-} // namespace VideoCommon
+}

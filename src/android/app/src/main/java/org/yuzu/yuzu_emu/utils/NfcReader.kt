@@ -93,7 +93,6 @@ class NfcReader(private val activity: Activity) {
         val lastPage = tagSize / pageSize - 1
         val tagData = ByteArray(tagSize)
 
-        // We need to read the ntag in steps otherwise we overflow the buffer
         for (i in 0..tagSize step bufferSize - 1) {
             val dataStart = i / pageSize
             var dataEnd = (i + bufferSize) / pageSize

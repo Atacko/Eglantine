@@ -75,7 +75,6 @@ public:
     BankPool() = default;
     ~BankPool() = default;
 
-    // Reserve a bank from the pool and return its index
     template <typename Func>
     size_t ReserveBank(Func&& builder) {
         if (!bank_indices.empty() && bank_pool[bank_indices.front()].IsDead()) {
@@ -91,15 +90,13 @@ public:
         return new_index;
     }
 
-    // Get a reference to a bank using its index
     BankType& GetBank(size_t index) {
         return bank_pool[index];
     }
 
-    // Get the total number of banks in the pool
     size_t BankCount() const {
         return bank_pool.size();
     }
 };
 
-} // namespace VideoCommon
+}
