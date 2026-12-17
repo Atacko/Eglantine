@@ -6,11 +6,12 @@ When the user asks, you may create local commits, open pull requests, or file is
 
 ## Comments and decision records
 
-- Code comments are banned by `docs/adr/0001-code-comments-are-banned.mdx` and the [coding policy](docs/policies/Coding.mdx#comments). Only SPDX/license headers and formatter/linter directives are allowed.
+- Code comments are banned by `docs/adr/0001-code-comments-are-banned.mdx` and the [coding policy](docs/policies/Coding.mdx#comments). Only SPDX/license headers, formatter/linter directives and attributions of code taken from other projects (`Adapted from <url>`, with that project's SPDX lines in the file header) are allowed.
 - Put important rationale or tradeoffs in `docs/adr/` and add new records to `docs/adr/README.mdx`. Put shortcuts and missing implementations in issues, not comments.
 - Before committing, run `python3 -I tools/comment-lint.py --check`. After deleting comments, run `python3 -I tools/comment-lint.py --update` to tighten `tools/comment-lint-baseline.json`. Never increase a baseline count; new files must contain no comments.
 - Enable the tracked pre-commit hook once per clone: `git config core.hooksPath hooks`. CI also runs the check on every pull request and push via `.github/workflows/comment-lint.yml`.
 - Use `.claude/skills/delete-comment/SKILL.md` when auditing or deleting existing comments.
+- HLE behaviour taken from Switchbrew or libnx is indexed in `docs/developer/switchbrew.mdx`. Look there before searching the web, and add an entry when new code relies on Switchbrew.
 
 ## Documentation
 

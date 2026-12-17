@@ -17,4 +17,4 @@ static const constexpr std::array<const char *, @DEPS_LENGTH@> dep_urls = {
 @DEP_URLS@
 };
 
-} // namespace Common
+}

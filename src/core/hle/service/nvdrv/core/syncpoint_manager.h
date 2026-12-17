@@ -72,7 +72,7 @@ public:
         0x0,
         0x37,
         0x0,
-    };        //!< Maps each channel ID to a constant syncpoint
+    };
 
 private:
     u32 ReserveSyncpoint(u32 id, bool client_managed);
@@ -80,17 +80,10 @@ private:
     u32 FindFreeSyncpoint();
 
     struct SyncpointInfo {
-        std::atomic<u32> counter_min; //!< The least value the syncpoint can be (The value it was
-                                      //!< when it was last synchronized with host1x)
-        std::atomic<u32> counter_max; //!< The maximum value the syncpoint can reach according to
-                                      //!< the current usage
-        bool interface_managed; //!< If the syncpoint is managed by a host1x client interface, a
-                                //!< client interface is a HW block that can handle host1x
-                                //!< transactions on behalf of a host1x client (Which would
-                                //!< otherwise need to be manually synced using PIO which is
-                                //!< synchronous and requires direct cooperation of the CPU)
-        bool reserved; //!< If the syncpoint is reserved or not, not to be confused with a reserved
-                       //!< value
+        std::atomic<u32> counter_min;
+        std::atomic<u32> counter_max;
+        bool interface_managed;
+        bool reserved;
     };
 
     static constexpr std::size_t SyncpointCount{NumSyncpoints};

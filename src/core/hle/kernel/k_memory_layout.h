@@ -67,8 +67,6 @@ constexpr size_t KernelPageBufferAdditionalSize = 0x33C000;
 constexpr std::size_t KernelResourceSize = KernelPageTableHeapSize + KernelInitialPageHeapSize +
                                            KernelSlabHeapSize + KernelPageBufferHeapSize;
 
-//! NB: Use KThread::GetAddressKeyIsKernel().
-//! See explanation for deviation of GetAddressKey.
 bool IsKernelAddressKey(KProcessAddress key) = delete;
 
 constexpr bool IsKernelAddress(KProcessAddress address) {

@@ -1,0 +1,40 @@
+---
+title: "ADR 0017: nvmap handle fields"
+sidebar_label: "0017 nvmap handles"
+---
+
+# ADR 0017: nvmap handle fields
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+`NvMap::Handle` in `src/core/hle/service/nvdrv/core/nvmap.h` mirrors the
+guest driver's handle state. Several fields mean more than their names say,
+and that meaning used to sit in per-field comments.
+
+## Decision
+
+- `align` is the alignment used when pinning the handle onto the SMMU.
+  `size` is page-aligned, `aligned_size` is aligned to `align`, and
+  `orig_size` is the unaligned size the guest asked for.
+- `dupes` counts guest references and starts at 1; `internal_dupes` counts
+  references held by the emulator.
+- `flags.keep_uncached_after_free` only applies to handles allocated at a fixed
+  address. `flags._unk0_` is passed through to IOVMM when pinning.
+- `address` (guest address space) and `d_address` (device address space) may
+  point into nvdrv transfer memory (tmem), not only into the heap.
+- `is_shared_mem_mapped` is set by the `MapSharedMem` IPC call. `kind` selects
+  memory compression. `allocated` is set by `Alloc`.
+- Handle IDs advance by `HandleIdIncrement` (4) from the previous one.
+- `unmap_queue_lock` guards `unmap_queue` and `handles_lock` guards `handles`,
+  the map that owns every handle.
+- `FreeInfo` reports the address and page-aligned size a handle had before it
+  was freed, whether it was uncached, and whether its address range can be
+  unlocked.
+
+## Consequences
+
+Code that pins, frees or maps handles must keep these meanings; renaming a
+field to say more is preferred over adding a comment.

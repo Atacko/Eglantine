@@ -607,7 +607,6 @@ public:
         return m_is_kernel_address_key;
     }
 
-    //! NB: intentional deviation from official kernel.
 
     void SetUserAddressKey(KProcessAddress key, u32 val) {
         ASSERT(m_waiting_lock_info == nullptr);

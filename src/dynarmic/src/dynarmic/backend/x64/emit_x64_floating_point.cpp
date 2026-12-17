@@ -460,8 +460,6 @@ static inline void EmitFPMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::
             }
             code.jmp(*end);
 
-            // !SNaN   SNaN     op2
-            // !NaN    QNaN     op1
 
             code.L(nan);
             FCODE(ucomis)(op1, op1);
@@ -1104,7 +1102,6 @@ static void EmitFPRSqrtEstimate(BlockOfCode& code, EmitContext& ctx, IR::Inst* i
                     code.ucomiss(result, result);
                     code.jnp(*end, code.T_NEAR);
                 } else {
-                    // !FZ path takes into account the subtraction by one from the earlier block
                     code.add(tmp, ctx.FPCR().FZ() ? 0x7F800000 : 0x80000000);
                     code.cmp(tmp, ctx.FPCR().FZ() ? 0x7F000001 : 0x7F800000);
                     code.jnb(*end, code.T_NEAR);

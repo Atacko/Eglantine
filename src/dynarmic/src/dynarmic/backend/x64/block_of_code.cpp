@@ -415,25 +415,25 @@ void BlockOfCode::LoadRequiredFlagsForCondFromRax(IR::Cond cond) {
 
     switch (cond) {
     case IR::Cond::EQ:
-    case IR::Cond::NE:  // !z
+    case IR::Cond::NE:
     case IR::Cond::CS:
-    case IR::Cond::CC:  // !c
+    case IR::Cond::CC:
     case IR::Cond::MI:
-    case IR::Cond::PL:  // !n
+    case IR::Cond::PL:
         sahf();
         break;
     case IR::Cond::VS:
-    case IR::Cond::VC:  // !v
+    case IR::Cond::VC:
         cmp(al, 0x81);
         break;
     case IR::Cond::HI:
-    case IR::Cond::LS:  // !c | z
+    case IR::Cond::LS:
         sahf();
         cmc();
         break;
     case IR::Cond::GE:
     case IR::Cond::LT:
-    case IR::Cond::GT:  // !z & (n == v)
+    case IR::Cond::GT:
     case IR::Cond::LE:
 #ifdef __APPLE__
         if (is_rosetta) {

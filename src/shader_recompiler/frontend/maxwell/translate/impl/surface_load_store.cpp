@@ -255,7 +255,7 @@ void TranslatorVisitor::SULD(u64 insn) {
         BitField<0, 8, IR::Reg> dest_reg;
         BitField<8, 8, IR::Reg> coord_reg;
         BitField<36, 13, u64> bound_offset;
-        BitField<39, 8, IR::Reg> bindless_reg; // !is_bound
+        BitField<39, 8, IR::Reg> bindless_reg;
     } const suld{insn};
 
     if (suld.clamp != Clamp::IGN) {
@@ -315,7 +315,7 @@ void TranslatorVisitor::SUST(u64 insn) {
         BitField<0, 8, IR::Reg> data_reg;
         BitField<8, 8, IR::Reg> coord_reg;
         BitField<36, 13, u64> bound_offset;
-        BitField<39, 8, IR::Reg> bindless_reg; // !is_bound
+        BitField<39, 8, IR::Reg> bindless_reg;
     } const sust{insn};
 
     if (sust.clamp != Clamp::IGN) {

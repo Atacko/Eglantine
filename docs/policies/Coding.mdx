@@ -9,7 +9,10 @@ Keep your code simple, efficient, and readable.
 ## Comments
 
 Do not add code comments. Explain the code through names, types, and structure.
-Only SPDX/license headers and formatter or linter directives are allowed. See
+Only SPDX/license headers, formatter or linter directives, first-line shebangs,
+attributions with a source link (`Adapted from <url>`) and generated-file
+banners in templates are allowed; string literals are
+never scanned. See
 [ADR 0001](../adr/0001-code-comments-are-banned) for the lint and ratchet rules.
 
 Important decisions go into an [ADR](../adr/README); add the record to the ADR

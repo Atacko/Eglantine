@@ -180,7 +180,7 @@ void TranslatorVisitor::SUATOM(u64 insn) {
         BitField<0, 8, IR::Reg> dest_reg;
         BitField<8, 8, IR::Reg> coord_reg;
         BitField<20, 8, IR::Reg> operand_reg;
-        BitField<36, 13, u64> bound_offset; // !is_bindless
+        BitField<36, 13, u64> bound_offset;
         BitField<39, 8, IR::Reg> bindless_reg;
     } const suatom{insn};
 
@@ -200,7 +200,7 @@ void TranslatorVisitor::SURED(u64 insn) {
         BitField<0, 8, IR::Reg> operand_reg;
         BitField<8, 8, IR::Reg> coord_reg;
         BitField<36, 13, u64> bound_offset;
-        BitField<39, 8, IR::Reg> bindless_reg; // !is_bound
+        BitField<39, 8, IR::Reg> bindless_reg;
     } const sured{insn};
     ImageAtomOp(*this, IR::Reg::RZ, sured.operand_reg, sured.coord_reg, sured.bindless_reg,
                 sured.op, sured.clamp, sured.size, sured.type, sured.bound_offset,

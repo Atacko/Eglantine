@@ -6,7 +6,6 @@
 
 $ErrorActionPreference = "Stop"
 
-# Check if running as administrator
 try {
     net session 1>$null 2>$null
 } catch {
@@ -27,7 +26,6 @@ $ExeFile = "vulkansdk-windows-$VulkanSDKArch-$VulkanSDKVer.exe"
 $Uri = "https://sdk.lunarg.com/sdk/download/$VulkanSDKVer/$VulkanSDKOs/$ExeFile"
 $Destination = "./$ExeFile"
 
-# Check if Vulkan SDK is already installed
 if (Test-Path $VULKAN_SDK) {
     Write-Host "-- Vulkan SDK already installed at $VULKAN_SDK"
     return

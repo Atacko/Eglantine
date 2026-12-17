@@ -1027,8 +1027,6 @@ static void EmitFPVectorMinMaxNumeric(BlockOfCode& code, EmitContext& ctx, IR::I
     const Xbyak::Xmm tmp1 = xmm0;
     const Xbyak::Xmm tmp2 = ctx.reg_alloc.ScratchXmm(code);
 
-    // !SNaN   SNaN     op2
-    // !NaN    QNaN     op1
 
     if (code.HasHostFeature(HostFeature::AVX)) {
         MaybeStandardFPSCRValue(code, ctx, fpcr_controlled, [&] {

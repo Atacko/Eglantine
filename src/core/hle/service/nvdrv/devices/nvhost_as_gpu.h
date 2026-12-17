@@ -198,14 +198,9 @@ private:
         bool big_pages;
     };
 
-    //!< This maps the base addresses of mapped buffers to their total sizes and
-    //!< mapping type, this is needed as what was originally a single buffer may
-    //!< have been split into multiple GPU side buffers with the remap flag.
     std::map<u64, Mapping> mapping_map;
-    //!< Holds allocations created by AllocSpace from
-    //!< which fixed buffers can be mapped into
     std::map<u64, Allocation> allocation_map;
-    std::mutex mutex; //!< Locks all AS operations
+    std::mutex mutex;
 
     struct VM {
         static constexpr u32 YUZU_PAGESIZE{0x1000};
@@ -226,10 +221,10 @@ private:
         using Allocator = Common::FlatAllocator<u32, 0, 32>;
 
         std::optional<Allocator> big_page_allocator;
-        std::optional<Allocator> small_page_allocator; //! Shared as this is also used by nvhost::GpuChannel
+        std::optional<Allocator> small_page_allocator;
 
         bool initialised{};
-        bool absolute_big_page_limit{}; //!< Switch 2 layout: big-page limit is va_range_end
+        bool absolute_big_page_limit{};
     } vm;
     [[nodiscard]] bool CanForceOffsetLocked(u64 offset, u32 pages, u32 page_size, u32 page_size_bits,
                                             const VM::Allocator& allocator) const;
