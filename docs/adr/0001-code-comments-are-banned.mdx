@@ -1,0 +1,41 @@
+---
+title: "ADR 0001: Code comments are banned"
+sidebar_label: "0001 Code comments"
+---
+
+# ADR 0001: Code comments are banned
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+Comments in the codebase mostly repeat the code, preserve stale implementation
+details, or justify shortcuts that should be fixed. The useful decisions were
+mixed in with the noise and could not be found or revised reliably.
+
+## Decision
+
+Source files in `src`, `tools`, `CMakeModules`, and `CMakeLists.txt` must not
+contain comments, except:
+
+- SPDX and copyright/license headers.
+- Tool directives required by formatters, compilers, and linters, such as
+  `clang-format off`, `NOLINT`, `shellcheck disable`, and `noqa`.
+
+Existing comments are grandfathered by a per-file baseline in
+`tools/comment-lint-baseline.json`. The baseline may only shrink. New files
+start at zero comments, and a file's count may not increase. Deletions must be
+recorded with `tools/comment-lint.py --update` so the ratchet tightens.
+
+Decisions that cannot be understood from names and structure move to
+`docs/adr/`. A shortcut or missing implementation becomes an issue instead of a
+comment that excuses it.
+
+## Consequences
+
+Code must explain itself through names, types, and small functions. Reviewers
+can reject new comments mechanically. Removing a comment that carried a real
+decision requires writing or updating an ADR first. The ratchet lets the
+remaining comments be deleted in focused changes without blocking unrelated
+work.

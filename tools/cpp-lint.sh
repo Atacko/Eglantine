@@ -23,6 +23,7 @@ Commands:
     once    Check for #pragma once prescence in header files
 	osdef	Finds OS defines that are not recommended to use.
 	inchk   Check includes being valid/toolchain not being stupid
+    comment Check the code comment ratchet baseline
 EOF
 }
 
@@ -48,6 +49,10 @@ while :; do
         find "$SRC_DIR" -type f -name "*.h" -exec grep -nw "$PATTERN" {} + || echo
 		break
 		;;
+    comment)
+        python3 -I "$ROOTDIR/tools/comment-lint.py" --check
+        break
+        ;;
 	*) usage ;;
 	esac
 

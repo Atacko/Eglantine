@@ -1,0 +1,22 @@
+---
+title: "ADR 0010: Audio effect coefficients use the fixed-point DSP path"
+sidebar_label: "0010 Fixed-point audio effects"
+---
+
+# ADR 0010: Audio effect coefficients use the fixed-point DSP path
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+Biquad effect parameters exist in a version-1 fixed-point representation and a
+version-2 float representation. The emulated DSP executes the legacy fixed-point
+coefficient path.
+
+## Decision
+
+Effect commands always set `use_float_coefficients` to false. When the guest
+supplies version-2 float coefficients, convert them to Q2.14 fixed-point before
+placing them in the command buffer. Version-1 coefficients are copied as
+supplied.

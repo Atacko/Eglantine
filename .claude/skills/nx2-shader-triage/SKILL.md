@@ -2,12 +2,8 @@
 name: nx2-shader-triage
 description: "Use when NX2 native shaders are rejected or need lowering."
 version: 1.0.0
-author: kraibse
+author: Eglantine contributors
 license: MIT
-metadata:
-  hermes:
-    tags: [eglantine, eden, switch2, ampere, sass, shader, lowering, maxwell]
-    related_skills: [git-branch-reconciliation, switch-emulator-diagnostics]
 ---
 
 # NX2 native shader triage (Eglantine/Eden)
@@ -15,24 +11,26 @@ metadata:
 Switch 2 titles ship Ampere SASS. `src/shader_recompiler/frontend/ampere/lower_to_maxwell.h` lowers
 each native instruction to Maxwell code. Any instruction it refuses rejects the whole program, and
 every draw or dispatch using it is skipped. Rejection is decided by the lowering alone, so it's the
-same on every GPU. The repo vendors an older copy of this skill under `.claude/skills/nx2-shader-triage`.
+same on every GPU.
 
 ## When to Use
 
 - A log shows `Native graphics/compute shader rejected`, `unsupported native opcode`, `Draw skipped
   (no pipeline)`, or a game renders with missing effects (bloom, shadows) on an NX2 title.
 - Asked to "dump shaders and fix the rejected ones", or to decode or lower an Ampere SASS opcode.
-- Porting lowering fixes from another fork (Lichii): pair with `git-branch-reconciliation`,
-  reference `porting-from-diverged-fork.md`.
+- Porting lowering fixes from another fork: compare the relevant lowering cases and tests
+  directly and keep fork-specific assumptions out of the port.
 
 ## Rules (always-on)
 
 - **Never treat `vulkan.bin` as a source of rejected programs.** The pipeline cache stores the
   *lowered* Maxwell code of programs that lowered successfully. Rejected ones never got a pipeline.
-- **Start from the log, finish from a dump.** `~/.local/share/eden/log/eden_log.txt` has one
-  `Native ... shader rejected` line per program with the four instruction words, but only the
-  *first* rejection per program. Once you fix those, the same programs can fail later on. Confirm
-  with an `EDEN_NX2_SHADER_DUMP` run before calling a game clean.
+- **Start from the log, finish from a dump.** `log/eden_log.txt` in the Eglantine data directory
+  (Linux default `~/.local/share/eglantine`, Windows `%APPDATA%\eglantine`, portable `user/`; see
+  `docs/user/HowToAccessLogs.mdx`) has one `Native ... shader rejected` line per program with the
+  four instruction words, but only the *first* rejection per program. Once you fix those, the same
+  programs can fail later on. Confirm with an `EDEN_NX2_SHADER_DUMP` run before calling a game
+  clean.
 - **Check which build wrote the log** (`Eglantine Version: ... | <branch>-<sha>` in the first line)
   before blaming the current code.
 - **HMMA (0x23c) "set EDEN_NX2_TENSOR to emulate" is opt-in, not a gap.** Unset, the program is
@@ -58,16 +56,16 @@ same on every GPU. The repo vendors an older copy of this skill under `.claude/s
   Ask before long series of runs if the user may be using the PC.
 - **Never suggest `EDEN_NATIVE_SHADER_OVERRIDE_DIR`.** It pauses the GPU thread for up to 30 min per
   rejected shader.
-- Commits are local only and carry the `Assisted-by:` trailer (repo `docs/policies/AI.md`).
+- Follow `AGENTS.md` and `docs/policies/AI.mdx` for commits, push authorization, and AI attribution.
 
 ## Procedure
 
 ### 1. Group the logged rejections
 
 ```bash
-L=~/.local/share/eden/log/eden_log.txt
-grep -o "rejected: .*" $L | sed -E 's/Native shader at 0x[0-9a-f]+, instruction 0x[0-9a-f]+: //; s/\[op ([0-9a-f]+) .*/op \1/' | sort | uniq -c | sort -rn
-grep -o "rejected: .*" $L | grep -o "\[op [0-9a-f]* [0-9a-f ]*\]" | sed -E 's/\[op [0-9a-f]+ //; s/\]//' | sort -u > uniq.txt
+L="${EGLANTINE_LOG:-${XDG_DATA_HOME:-$HOME/.local/share}/eglantine/log/eden_log.txt}"
+grep -o "rejected: .*" "$L" | sed -E 's/Native shader at 0x[0-9a-f]+, instruction 0x[0-9a-f]+: //; s/\[op ([0-9a-f]+) .*/op \1/' | sort | uniq -c | sort -rn
+grep -o "rejected: .*" "$L" | grep -o "\[op [0-9a-f]* [0-9a-f ]*\]" | sed -E 's/\[op [0-9a-f]+ //; s/\]//' | sort -u > uniq.txt
 ```
 
 - `unsupported native opcode`: no `case` for the low 12 bits of word 0.
@@ -77,9 +75,10 @@ grep -o "rejected: .*" $L | grep -o "\[op [0-9a-f]* [0-9a-f ]*\]" | sed -E 's/\[
 
 ### 2. Re-lower the unique words against the current tree
 
-`scripts/relower_words.cpp` lowers each `w0 w1 w2 w3` line followed by EXIT. Build it outside the
-repo: `c++ -std=c++20 -O1 -w -I <repo>/src relower_words.cpp -lfmt -o relower` (the header needs
-libfmt; pass any argument to emulate HMMA). Splits already-fixed rejections from real ones in seconds. It's single-instruction, so
+`.claude/skills/nx2-shader-triage/scripts/relower_words.cpp` lowers each `w0 w1 w2 w3` line
+followed by EXIT. Build it outside the repo:
+`c++ -std=c++20 -O1 -w -I src .claude/skills/nx2-shader-triage/scripts/relower_words.cpp -lfmt -o relower`
+(the header needs libfmt; pass any argument to emulate HMMA). Splits already-fixed rejections from real ones in seconds. It's single-instruction, so
 program-level context (uniform-bank use, call linkage) can differ.
 
 ### 3. Dump run (when the log is exhausted)
@@ -90,9 +89,9 @@ EDEN_NX2_SHADER_DUMP=<existing plain dir> EDEN_NX2_TENSOR=1 <repo>/build/bin/egl
 
 Writes `<key>-gfx-<addr>.bin` / `-cs-` (16 bytes per instruction, no header), rejected programs
 included. A bad path makes `std::filesystem` throw on the GPU thread and kills the process
-silently. Offline: `scripts/lower_dump.cpp <dumps...>` prints `OK <hash>`/`REJECT` per program. The
-checkout's `tools/nx2/lower_dump.cpp` may not exist. Treat dumps as untrusted: pass paths as
-arguments.
+silently. Offline: `.claude/skills/nx2-shader-triage/scripts/lower_dump.cpp <dumps...>` (or
+`tools/nx2/lower_dump.cpp`) prints `OK <hash>`/`REJECT` per program. Treat dumps as untrusted:
+pass paths as arguments.
 
 - **Loop until the dump is clean, not the log.** Fixing a program's first rejection exposes its
   next one; re-run `lower_dump` after every batch (Ocarina went 800 → 814 → 829 → 833).
@@ -140,7 +139,8 @@ constants or are dropped with a warning).
   Validate emitted modules with `spirv-val --target-env vulkan1.1 --uniform-buffer-standard-layout`.
 - **`Draw skipped (no pipeline)` with no rejections** is usually `use_asynchronous_shaders=true`
   (`BuiltPipeline` skips depth draws while compiling); every lowering change re-hashes and
-  rebuilds pipelines, so it spikes after each fix. Check `~/.config/eden/qt-config.ini`.
+  rebuilds pipelines, so it spikes after each fix. Check the Eglantine Qt config
+  (`qt-config.ini`; Linux `~/.config/eglantine`, Windows `%APPDATA%\eglantine`, portable `user/config`).
 - **A log that just stops is a crash.** `coredumpctl list | grep eglantine`, then
   `coredumpctl info <pid>` for the symbolized top frames (gdb on the 13 GB core often can't unwind;
   delete dumped cores from scratch afterwards). A garbage command stream (nonsense formats, MME
@@ -165,6 +165,8 @@ constants or are dropped with a warning).
   half-edited state. Prepare edits in a scratch copy, or wait.
 
 ## Support files
+
+All paths below are under `.claude/skills/nx2-shader-triage/`:
 
 - `scripts/relower_words.cpp`: lower `w0 w1 w2 w3` lines from stdin.
 - `scripts/lower_dump.cpp`: lower every dumped program (geometry retried for `-gfx-`).

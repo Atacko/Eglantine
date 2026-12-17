@@ -2,7 +2,7 @@
 name: nx2-debug-server
 description: "Use when asking a running NX2 game questions without relaunching: screenshots, live shader rejects, frame captures, guest/GPU memory reads, injected input, log tail. Also covers the shader catalogue (tools/nx2/catalog) workflow."
 version: 1.0.0
-author: kraibse
+author: Eglantine contributors
 license: MIT
 ---
 
@@ -69,7 +69,7 @@ Limits: `capture_frame`, `reject_shaders`, `read_gpu_memory` are Vulkan only; fp
 
 `tools/nx2/catalog/<program id>.json` (one per game, Ocarina of Time = `0400486024DEC000`). Entries: key, hash, stage, object, group, how, notes, source, updated. Names, stages and short notes only; no shader code, textures or dumps.
 
-The shader lab keeps a local copy (`EDEN_NX2_CATALOG_DIR`, default `~/.local/share/eglantine/nx2-catalog`) and merges the repo copy at start.
+The shader lab keeps a local copy (`EDEN_NX2_CATALOG_DIR`; default `%APPDATA%/eglantine/nx2-catalog` on Windows and `$XDG_DATA_HOME/eglantine/nx2-catalog` on Linux) and merges the repo copy at start.
 
 ```sh
 python3 -I tools/nx2/catalog.py find <key or hash>

@@ -1,0 +1,41 @@
+---
+title: Architecture Decision Records
+sidebar_label: ADRs
+---
+
+# Architecture Decision Records
+
+Architecture Decision Records capture decisions that cannot be read directly from
+the code, especially decisions that used to live in source comments.
+
+## Rules
+
+- Code comments are banned by [ADR 0001](./0001-code-comments-are-banned).
+  Only license headers and formatter/linter directives are exempt.
+- A decision that needs explanation belongs in a new record here, not in a code
+  comment.
+- A known shortcut or missing implementation belongs in an issue, not in a code
+  comment that excuses it.
+- When a change alters an accepted decision, add a new record and mark the old
+  one superseded.
+
+## Format
+
+Use the next four-digit number and include status, context, decision, and
+consequences. Keep the record about the decision, not the history of the patch.
+
+## Index
+
+| Record | Decision |
+| --- | --- |
+| [0001](./0001-code-comments-are-banned) | Code comments are banned and enforced by a ratchet baseline |
+| [0002](./0002-guest-memory-write-paths) | Guest memory write paths have distinct cache, trap, and page-tracking duties |
+| [0003](./0003-windows-symlinks-use-directory-junctions) | Windows directory symlinks use directory junctions |
+| [0004](./0004-nup-archives-are-byte-identical) | NUP archives are deterministic and byte-identical across platforms |
+| [0005](./0005-scarletnx-fault-decoding-is-conservative) | ScarletNX fault decoding never guesses an access type |
+| [0006](./0006-nvn-hle-selection-precedence) | NVN HLE selection follows environment, setting, then program architecture |
+| [0007](./0007-emulated-bindless-texture-table) | Emulated GPU depth-compare samples use the guest bindless table |
+| [0008](./0008-android-art-sigaction-bypass) | Android SIGSEGV handling bypasses ART's sigaction wrapper |
+| [0009](./0009-etc-gmt-sign-inversion) | Etc/GMT zone names use reversed signs |
+| [0010](./0010-audio-effect-coefficients-are-fixed-point) | Audio effect coefficients always use the fixed-point DSP path |
+| [0011](./0011-filesystem-helper-contracts) | Filesystem helpers keep their documented sandboxing and failure behaviour |

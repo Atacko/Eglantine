@@ -20,7 +20,6 @@ constexpr ScarletNxAccess X86PageAccess(u64 error) {
 }
 
 constexpr ScarletNxAccess Arm64PageAccess(u64 syndrome) {
-    // ESR exception class for an instruction or data abort from user mode.
     switch ((syndrome >> 26) & 0x3f) {
     case 0x20:
         return ScarletNxAccess::Execute;
@@ -31,8 +30,6 @@ constexpr ScarletNxAccess Arm64PageAccess(u64 syndrome) {
     }
 }
 
-// Linux AArch64 stores ESR in a variable-length, 16-byte-aligned signal record.
-// A missing or malformed record must never be guessed to be a read.
 inline ScarletNxAccess LinuxArm64PageAccess(std::span<const u8> records) {
     constexpr u32 EsrMagic = 0x45535201;
     while (records.size() >= 16) {
@@ -52,4 +49,4 @@ inline ScarletNxAccess LinuxArm64PageAccess(std::span<const u8> records) {
     return ScarletNxAccess::Unknown;
 }
 
-} // namespace Core
+}

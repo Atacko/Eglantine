@@ -11,9 +11,6 @@
 
 namespace Core::ScarletNxWin64 {
 
-// Only the indexed register stores emitted by the pinned Sail backend are supported.
-// The address reported by Windows must match exactly. Atomic operations, stores spanning
-// pages and unknown encodings must never be approximated by a plain memory copy.
 template <size_t PageSize, typename Write>
 bool TryStore(CONTEXT& context, uintptr_t arena, u64 fault_address, Write write) {
     const auto* code = reinterpret_cast<const u8*>(context.Rip);
@@ -31,7 +28,7 @@ bool TryStore(CONTEXT& context, uintptr_t arena, u64 fault_address, Write write)
         } else if (second == 0x11) {
             size = prefix == 0xf3 ? 4 : prefix == 0xf2 ? 8 : 16;
         } else if (second == 0x7e && prefix == 0x66) {
-            size = (rex & 8) ? 8 : 4; // MOVQ / MOVD from XMM
+            size = (rex & 8) ? 8 : 4;
         } else if (second == 0xd6 && prefix == 0x66) {
             size = 8;
         } else {
@@ -79,4 +76,4 @@ bool TryStore(CONTEXT& context, uintptr_t arena, u64 fault_address, Write write)
     return true;
 }
 
-} // namespace Core::ScarletNxWin64
+}

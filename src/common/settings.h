@@ -1233,31 +1233,21 @@ u64 GetCurrentProgramID();
 void SetCurrentProgramIsSwitch2(bool is_switch2);
 bool CurrentProgramIsSwitch2();
 
-// Why the NVN high-level emulation is on or off for the program being started.
 enum class NvnHleReason {
-    EnvironmentOn,   // EDEN_NX2_NVN_HLE set to anything but "0": on for any program
-    EnvironmentOff,  // EDEN_NX2_NVN_HLE=0
-    SettingHle,      // graphics_path = HLE and the program is a Switch 2 one
-    SettingEmulated, // graphics_path = Emulated GPU
-    NotSwitch2,      // graphics_path = HLE, but the HLE only exists for the Switch 2 NVN SDK
+    EnvironmentOn,
+    EnvironmentOff,
+    SettingHle,
+    SettingEmulated,
+    NotSwitch2,
 };
 struct NvnHleChoice {
     bool hle{};
     NvnHleReason reason{NvnHleReason::SettingEmulated};
 };
-// Pure form (tests): `environment` is the value of EDEN_NX2_NVN_HLE (nullptr when unset).
 [[nodiscard]] NvnHleChoice ChooseNvnHle(const char* environment, GraphicsPath setting,
                                         bool switch2_program);
-// The choice for the program being started: EDEN_NX2_NVN_HLE (1/0) overrides the graphics_path
-// setting; Switch 1 programs always use the emulated GPU unless the variable forces the HLE.
-// Valid once SetCurrentProgramIsSwitch2 was called for the program (the core does it before the
-// GPU is created) and until it ends.
 [[nodiscard]] NvnHleChoice ResolveNvnHle();
 [[nodiscard]] const char* NvnHleReasonText(NvnHleReason reason);
-// Emulated GPU path, Switch 2 programs: depth-compare samples whose texture handle a shader reads
-// at run time (from a light record) look the texture up in a table of the guest's texture and
-// sampler pools (renderer_vulkan/vk_bindless_table.h). On unless EDEN_NX2_BINDLESS_TABLE=0.
-// Valid at the same times as ResolveNvnHle().
 [[nodiscard]] bool EmulatedBindlessTable();
 
 // The ASTC recompression in effect: astc_recompression, unless the renderer picked another one

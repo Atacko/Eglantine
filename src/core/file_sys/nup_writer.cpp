@@ -337,9 +337,6 @@ private:
 
 class ZstdContext {
 public:
-    // Archives must be byte-identical across platforms, so compression is always
-    // single-threaded (zstd's multithreaded frames differ) and every frame parameter is set
-    // explicitly instead of relying on library defaults.
     explicit ZstdContext(int level) : cctx{ZSTD_createCCtx()} {
         if (!cctx || ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_compressionLevel, level)) ||
             ZSTD_isError(ZSTD_CCtx_setParameter(cctx, ZSTD_c_nbWorkers, 0)) ||

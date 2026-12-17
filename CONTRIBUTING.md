@@ -15,6 +15,7 @@ Eglantine is free, open-source, copyleft software, licensed under the terms of t
 ### Policies
 
 - Read the [AI policy](docs/policies/AI.mdx) before using AI to prepare or submit a contribution.
+- Read the [coding guidelines](docs/policies/Coding.mdx), including the [comment ban](docs/adr/0001-code-comments-are-banned.mdx): do not add code comments, put decisions in `docs/adr/`, and put shortcuts in issues. Run `python3 -I tools/comment-lint.py --check` before submitting.
 - Usage of any form of profanity or otherwise unsavory language is generally discouraged.
   - This is primarily because it rarely helps to actually understand what's going on.
   - Remember that your comments should be focused and actually address what's happening. With very few exceptions, expletives are actively detrimental at best.
@@ -37,7 +38,11 @@ Submit a pull request to [Djihads80/Eglantine](https://github.com/Djihads80/Egla
 
 1. Fork the Eglantine repository to your GitHub account.
 2. Clone your fork and create a branch for your change based on Eglantine's `nx2` branch.
-3. Make a focused change, following the policies above and the [coding guidelines](docs/policies/Coding.mdx).
+   Enable the tracked pre-commit hook once per clone:
+   ```sh
+   git config core.hooksPath hooks
+   ```
+3. Make a focused change, following the policies above and the [coding guidelines](docs/policies/Coding.mdx). The comment lint also runs in CI on every pull request.
 4. Review and test your changes. For code changes, follow the [build documentation](docs/Build.mdx) for your platform and verify the affected behavior. For documentation changes, preview the Markdown and check the instructions and links.
 5. Commit your changes and push your branch to your fork.
 6. Open a pull request from your branch to `Djihads80/Eglantine`, selecting `nx2` as the base branch. Explain the problem, the change, and how you verified it, and link any related issue.
