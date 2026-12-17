@@ -4728,7 +4728,19 @@ void MainWindow::StartSaveStateTask(bool is_save, const std::filesystem::path& p
 }
 
 void MainWindow::OnSaveStateTaskFinished() {
+    bool loaded = false;
+    if (!savestate_is_save) {
+        try {
+            loaded = savestate_watcher.result() == Core::SaveState::Result::Success;
+        } catch (...) {
+        }
+    }
     FinishSaveStateTask();
+    if (loaded && queued_guest_request != QueuedGuestRequest::None) {
+        LOG_INFO(Frontend, "Dropping a guest request queued before the loaded state");
+        queued_guest_request = QueuedGuestRequest::None;
+        queued_request_game_path.clear();
+    }
     RunQueuedGuestRequest();
 }
 

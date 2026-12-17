@@ -259,7 +259,7 @@ struct SaveStateAccess {
     }
     static bool UploadInProgress(const Engines::Upload::State& upload) {
         return upload.write_offset < upload.copy_size ||
-               upload.flushed_offset != upload.write_offset;
+               (upload.native_partial && upload.flushed_offset != upload.write_offset);
     }
 };
 
