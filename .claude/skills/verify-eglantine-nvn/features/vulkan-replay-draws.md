@@ -104,14 +104,18 @@ List a focused test before running:
 ## Fixtures and prerequisites
 
 Pure planning, layout, pacing, screenshot arithmetic, rescale math, timestamp
-math and profile-state tests run without a GPU. GPU cases create a headless
-Vulkan instance using the first enumerated physical device and skip with
-`SKIP("no Vulkan device")` when that fails. Additional prerequisites in this
-area: host query reset for in-pass queries and timestamps,
-`VK_EXT_conditional_rendering` for GPU conditions, native BC4 images for block
-view checks, and device support for indirect/dispatch paths. Some tests read
-or set candidate environment flags; run the focused test and inspect its
-source before adding flags.
+math and profile-state tests run without a GPU. `draw.cpp` and `indirect.cpp`
+(and `vulkan.cpp` under the memory feature) use the shared fixture in
+`src/tests/nvn/vulkan_fixture.*`: select a device with `EDEN_TEST_VK_DEVICE`
+(index, case-insensitive `deviceName` substring or `vendor:0x...`), require a
+device with `EDEN_TEST_REQUIRE_GPU=1`, and write a device report with
+`EDEN_TEST_VK_REPORT`. Other GPU cases here still use their local helper and
+`devices[0]`, and skip with `SKIP("no Vulkan device")` when that fails.
+Additional prerequisites in this area: host query reset for in-pass queries and
+timestamps, `VK_EXT_conditional_rendering` for GPU conditions, native BC4
+images for block view checks, and device support for indirect/dispatch paths.
+Some tests read or set candidate environment flags; run the focused test and
+inspect its source before adding flags.
 
 ## OS and platform notes
 
@@ -154,14 +158,14 @@ import and memory probes.
 | `nvn_vertex_stage_gpu.*` | `gap` | `VertexStageGpu::Copy` never compared | Staged vertex copy against the CPU staging path in `pass_state.cpp` |
 | `nvn_alias_gpu.*` | `gap` | `AliasTransferGpu` never dispatched | Aliased format transfer readback |
 | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp` | `gap` | Diagnostic paths run only in live sessions | Parse/format units where they have pure logic; otherwise record as diagnostic-only |
-| Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on the device that ran them; `skipped` where the capability is missing | Only `devices[0]` runs | Run on every local device once the shared fixture selects devices |
+| Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on the device that ran them; `skipped` where the capability is missing | `draw.cpp` and `indirect.cpp` use the shared fixture and `EDEN_TEST_VK_DEVICE`; other GPU tests still use `devices[0]` | Run every device with `run-nvn-all-devices.sh` after the remaining tests migrate |
 
 ## Known gaps
 
 - `DESIGN.md` lists open items including unverified 16-bit packed format bit
   orders and layer/region behavior; keep production and test status separate.
-- Many replay tests exercise only the first physical device, not a chosen GPU
-  or a multi-GPU system.
+- Many replay tests in files not yet migrated still exercise only the first
+  physical device, not a chosen GPU or a multi-GPU system.
 - No recorded cross-vendor result table exists in the repository for this
   feature; a local passing run is not evidence for another driver.
 - Device-loss and timeout tests verify bounded behavior, not full game
@@ -172,7 +176,9 @@ import and memory probes.
 ## Evidence
 
 Record `test.log`, `command.txt`, `environment.txt`, `exit-code`, the Catch2
-summary and every SKIP line. For a draw or present change include the focused
-test names that ran on the GPU, the device/driver lines from `vulkaninfo` or
-the log, and whether BC4/query/timestamp/conditional capabilities were present.
-Do not claim a skipped GPU case passed. Evidence stays outside the checkout.
+summary and every SKIP line, plus `device-report.json` when the shared fixture
+runs. For a draw or present change include the focused test names that ran on
+the GPU, the device/driver lines from `vulkaninfo` or the log, and whether
+BC4/query/timestamp/conditional capabilities were present. Do not claim a
+skipped GPU case passed. Evidence stays outside the checkout; run
+`run-nvn-all-devices.sh` to capture every local device.

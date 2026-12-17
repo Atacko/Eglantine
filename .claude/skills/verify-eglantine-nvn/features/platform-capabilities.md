@@ -14,18 +14,26 @@
 - Build/platform documentation: `docs/Build.mdx`, `docs/Development.mdx`,
   `docs/user/MacOS.mdx`, `docs/DriverBugs.mdx`, `docs/user/GpuTroubleshooting.mdx`,
   `docs/CI.mdx`
+- Shared headless fixture: `src/tests/nvn/vulkan_fixture.h`,
+  `src/tests/nvn/vulkan_fixture.cpp`
 - Android Gradle settings: `src/android/app/build.gradle.kts`
 
 ## Behavior and risk
 
 The Catch2 `tests` target compiles all NVN tests into one executable with
-other Eglantine tests. Test cases create headless Vulkan instances when they
-need a GPU, select the first enumerated physical device, and call `SKIP` when
-the device or a capability is missing. Catch2 treats skips as successful test
-runs. Verification is therefore only as strong as the recorded environment and
-skip log. The process creates a private temporary shader cache, sets the Eden
-shader path to it, and clears `EDEN_NX2_NVN_CACHE_DIR`; an explicitly supplied
-cache directory in a test is honored.
+other Eglantine tests. Tests that use the shared fixture in
+`src/tests/nvn/vulkan_fixture.*` create headless Vulkan instances, select a
+device through `EDEN_TEST_VK_DEVICE` (index, device-name substring or
+`vendor:0x...`), fail when an explicit selector matches nothing or when
+`EDEN_TEST_REQUIRE_GPU=1` is set without a device, and otherwise call `SKIP`
+when the device or a capability is missing. They print one stderr
+`nvn-test-device` line and can write a JSON device report through
+`EDEN_TEST_VK_REPORT`. Unmigrated helpers still select the first physical
+device. Catch2 treats skips as successful test runs. Verification is therefore
+only as strong as the recorded environment and skip log. The process creates a
+private temporary shader cache, sets the Eden shader path to it, and clears
+`EDEN_NX2_NVN_CACHE_DIR`; an explicitly supplied cache directory in a test is
+honored.
 
 Platform risk is concentrated in build toolchains and graphics APIs: Windows
 release builds use Visual Studio LLVM's `clang-cl` against the MSVC ABI, not
@@ -145,9 +153,9 @@ List capability-gated tests before running:
 
 | Item | Status | Detail |
 | --- | --- | --- |
-| Device selection | `gap` | Every GPU helper takes `devices[0]`; a second local GPU (for example an AMD iGPU next to an NVIDIA card) is never tested |
-| Shared fixture | `gap` | Headless Vulkan helpers are repeated in `compute_vulkan.cpp`, `memory.cpp`, `pipeline_cache.cpp`, `vulkan.cpp`, `draw.cpp`, `indirect.cpp`, `astc_bc.cpp`, `gpu_profile.cpp`, `write_back.cpp`, `untile_gpu.cpp`, `astc_gpu.cpp`, `ampere_exec.h` |
-| Skip accounting | `gap` | 232 `SKIP("no Vulkan device")` sites; Catch2 exits 0 on skips; no structured skip reasons or device report |
+| Device selection | `gap` | partially done: shared fixture selects device index, case-insensitive `deviceName` substring or `vendor:0x...` through `EDEN_TEST_VK_DEVICE`; unmigrated GPU helpers still take `devices[0]` |
+| Shared fixture | `gap` | partially done: migrated to `src/tests/nvn/vulkan_fixture.*` are `draw.cpp`, `indirect.cpp`, `vulkan.cpp`. Remaining helpers: `compute_vulkan.cpp`, `memory.cpp`, `pipeline_cache.cpp`, `astc_bc.cpp`, `gpu_profile.cpp`, `write_back.cpp`, `untile_gpu.cpp`, `astc_gpu.cpp`, `ampere_exec.h` |
+| Skip accounting | `gap` | partially done: 232 `SKIP("no Vulkan device")` sites; migrated files honor `EDEN_TEST_REQUIRE_GPU=1` and can write `EDEN_TEST_VK_REPORT` plus the `nvn-test-device` stderr line; Catch2 still exits 0 on skips |
 | Default paths | `cpu-only` | `raw_global.cpp` finds `spirv-val` on `PATH` and warns when it is missing; `compute_census.cpp` uses `EDEN_NVN_RESULTS_DIR` (default: system temp); `types.cpp` reads only `EDEN_NVN_NAMES`. `shaders_coverage.cpp` keeps its Windows paths because its cleanup is guarded to them |
 | Platform-only tests | `skipped` off their platform | `[.coverage]` needs Windows process APIs; Dynarmic scalar SVC tests in `bridge.cpp` are x86_64-only |
 
@@ -156,8 +164,9 @@ List capability-gated tests before running:
 - There is no committed per-vendor CI test report or machine-readable skip
   database. Feature files describe gates in source; actual status requires a
   recorded run.
-- GPU tests pick the first physical device and do not let the user select a
-  vendor or device through the test binary.
+- GPU tests in the unmigrated files still pick the first physical device; use
+  `EDEN_TEST_VK_DEVICE` with the shared fixture (`draw.cpp`, `indirect.cpp`,
+  `vulkan.cpp`) and record the device report.
 - macOS/Android cannot be fully represented by desktop Catch2 runs; Android
   disables tests and macOS capability skips hide some paths.
 - The hidden coverage/census tests depend on external shader data and Windows
@@ -169,7 +178,9 @@ List capability-gated tests before running:
 
 Use `run-nvn-test.sh` to capture `command.txt`, `environment.txt`, `test.log`
 and `exit-code` under `/tmp/eglantine-nvn-run/evidence` or another directory
-outside the checkout. Include the doctor output, OS/architecture, compiler,
-configure options, GPU device/driver/API version, tag expression, explicit
-hidden tags, and every SKIP line. Keep live game checks bounded and separate
-from automated test evidence.
+outside the checkout. Use `run-nvn-all-devices.sh` to exercise every device
+reported by `vulkaninfo --summary`, keeping one run directory and
+`evidence/device-report.json` per device. Include the doctor output,
+OS/architecture, compiler, configure options, GPU device/driver/API version,
+tag expression, explicit hidden tags, and every SKIP line. Keep live game
+checks bounded and separate from automated test evidence.

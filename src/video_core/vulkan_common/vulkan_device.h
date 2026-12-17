@@ -1032,6 +1032,10 @@ FN_MAX_LIMIT_LIST
         return supported_extensions;
     }
 
+    const std::set<std::string, std::less<>>& GetEnabledExtensions() const {
+        return loaded_extensions;
+    }
+
     u64 GetDeviceLocalMemory() const {
         return device_access_memory;
     }

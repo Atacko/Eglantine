@@ -112,14 +112,38 @@ Vulkan device it exposes. Linux is the primary platform; Windows (`clang-cl`)
 and macOS (MoltenVK) developers run the same steps there. A pass on one device
 or driver says nothing about another.
 
-A Catch2 `SKIP` exits successfully. GPU tests skip when no Vulkan device can
-be created or a capability such as mesh shaders, host query reset,
-conditional rendering, pipeline library, sparse residency or native BCn is
-missing. The headless helpers currently use the first physical device only,
-so a second GPU, for example an AMD iGPU next to an NVIDIA card, is not
-exercised. Read the skip lines before claiming coverage, and record the OS,
-compiler, git head, device, driver, tag expression and pass/fail/skip summary
-with every run.
+The shared headless Vulkan fixture in `src/tests/nvn/vulkan_fixture.*`
+selects the device through environment variables. `EDEN_TEST_VK_DEVICE`
+accepts a decimal index, a case-insensitive `deviceName` substring such as
+`radv` or `nvidia`, or `vendor:0x10de` / `vendor:0x1002`; unset selects index
+0, and an explicit selector that matches nothing fails the test.
+`EDEN_TEST_REQUIRE_GPU=1` turns a missing Vulkan device into a failure instead
+of a skip. When `EDEN_TEST_VK_REPORT` is set, the first device creation in the
+process writes a JSON report with the device and driver properties and enabled
+device extensions, and prints
+`nvn-test-device: <name> (<driverName> <driverInfo>)` to stderr.
+
+`draw.cpp`, `indirect.cpp` and `vulkan.cpp` use the shared fixture; other NVN
+test files still use per-file helpers that take `devices[0]`.
+
+To run one tag expression on every local device:
+
+```sh
+.claude/skills/verify-eglantine-nvn/scripts/run-nvn-all-devices.sh "[nvn][pass_state]"
+```
+
+The script enumerates `GPU<n>` lines from `vulkaninfo --summary`, runs
+`run-nvn-test.sh` in a separate directory per device with
+`EDEN_TEST_VK_DEVICE=<n>` and `EDEN_TEST_VK_REPORT` pointing into that run's
+`evidence` directory, prints a status/skip summary per device, and exits
+non-zero if any device fails.
+
+A Catch2 `SKIP` exits successfully. Tests skip when no Vulkan device can be
+created or a capability such as mesh shaders, host query reset, conditional
+rendering, pipeline library, sparse residency or native BCn is missing. The
+unmigrated headless helpers still use the first physical device only. Read the
+skip lines before claiming coverage, and record the OS, compiler, git head,
+device, driver, tag expression and pass/fail/skip summary with every run.
 
 ## Keep the map current
 

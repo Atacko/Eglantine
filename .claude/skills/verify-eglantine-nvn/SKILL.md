@@ -114,6 +114,20 @@ is named explicitly:
 ./build/bin/tests "[.write-back-bench]"
 ```
 
+Run a tag expression on every Vulkan device reported by `vulkaninfo --summary`:
+
+```sh
+.claude/skills/verify-eglantine-nvn/scripts/run-nvn-all-devices.sh "[nvn][pass_state]"
+```
+
+The script creates a separate run directory per `GPU<n>`, runs
+`run-nvn-test.sh` with `EDEN_TEST_VK_DEVICE=<n>` and `EDEN_TEST_VK_REPORT` set
+to that run's `evidence/device-report.json`, writes a fallback report from
+`vulkaninfo` when the fixture was not invoked, prints a per-device
+status/skip summary, and exits non-zero if any device fails. Pass
+`--run-dir DIR` to choose the parent directory; otherwise it uses a
+temporary directory under `$TMPDIR`.
+
 `ctest` registers the single `tests` executable, not per-tag tests:
 
 ```sh
@@ -142,15 +156,17 @@ GPU device and driver, Vulkan API version, relevant enabled or missing
 features, exit status, Catch2 pass/fail/skip summary, and the log. Record SKIP
 results separately. A skipped GPU test is not verified coverage.
 
-The tests that call `SKIP("no Vulkan device")` choose the first physical device
-returned by their headless Vulkan instance. A machine can therefore have a
-Vulkan device and still skip a test when a capability is absent, for example
-mesh shaders, host query reset, push descriptors, conditional rendering,
-graphics pipeline library, vertex input dynamic state, external memory host,
-buffer device address, 64-bit shader integers, sparse residency, native BC
-formats, ASTC/BC GPU encoders, or a bindless texture table. `tests` returns
-success for skipped tests. Read the summary line and per-test SKIP text before
-claiming a feature passed.
+Tests using the shared fixture honor `EDEN_TEST_VK_DEVICE`, and fail on an
+explicit selector that matches no device; the remaining tests that call
+`SKIP("no Vulkan device")` still choose the first physical device returned by
+their headless Vulkan instance. A machine can therefore have a Vulkan device
+and still skip a test when a capability is absent, for example mesh shaders,
+host query reset, push descriptors, conditional rendering, graphics pipeline
+library, vertex input dynamic state, external memory host, buffer device
+address, 64-bit shader integers, sparse residency, native BC formats, ASTC/BC
+GPU encoders, or a bindless texture table. `tests` returns success for skipped
+tests. Read the summary line and per-test SKIP text before claiming a feature
+passed.
 
 Evidence belongs outside the repository, by default under
 `/tmp/eglantine-nvn-run/evidence`. Do not write logs, dumps or shader caches
@@ -167,9 +183,27 @@ says nothing about the other. Linux is the primary platform; a developer on
 Windows (Visual Studio LLVM `clang-cl`) or macOS (MoltenVK) runs the same
 skill there and records the result the same way.
 
-Until the tests can select a device, the headless helpers take
-`devices[0]` (on a typical NVIDIA + RADV laptop, the NVIDIA card). Record that
-limit with the run, and list every device the doctor prints.
+The shared headless Vulkan fixture in `src/tests/nvn/vulkan_fixture.*`
+selects the device through environment variables:
+
+- `EDEN_TEST_VK_DEVICE`: unset selects index 0. A decimal index (for example
+  `1`), a case-insensitive `deviceName` substring (`radv`, `nvidia`), or
+  `vendor:0x10de` / `vendor:0x1002` selects a matching device. An explicit
+  selector that matches no device fails the test instead of skipping it.
+- `EDEN_TEST_REQUIRE_GPU=1`: turns a missing Vulkan device into a test failure
+  instead of `SKIP`.
+- `EDEN_TEST_VK_REPORT`: path of a JSON report written once per process when
+  the fixture first creates a device. It contains `deviceName`, `vendorID`,
+  `deviceID`, `driverName`, `driverInfo`, `apiVersion`, `driverVersion` and
+  `enabledDeviceExtensions`. Nothing is written when the variable is unset.
+  The fixture also prints one stderr line:
+  `nvn-test-device: <name> (<driverName> <driverInfo>)`.
+
+`draw.cpp`, `indirect.cpp` and `vulkan.cpp` use the shared fixture. The
+remaining helpers in `compute_vulkan.cpp`, `memory.cpp`, `pipeline_cache.cpp`,
+`astc_bc.cpp`, `astc_gpu.cpp`, `gpu_profile.cpp`, `write_back.cpp`,
+`untile_gpu.cpp` and `ampere_exec.h` still take `devices[0]`; record that
+limit with their runs.
 
 | Platform | Notes |
 | --- | --- |
@@ -210,6 +244,9 @@ Settings and environment variables that change what is exercised:
   one on `PATH`, `none` disables validation. A missing tool prints a warning.
 - `EDEN_NVN_RESULTS_DIR`: input and output root for `[.compute-census]`;
   defaults to `eglantine-nvn-results` under the system temp directory.
+- `EDEN_TEST_VK_DEVICE`, `EDEN_TEST_REQUIRE_GPU`, `EDEN_TEST_VK_REPORT`:
+  device selection, required-GPU failure and device report for the shared
+  headless Vulkan fixture; see "Local hardware is the reference".
 - `EDEN_NVN_NAMES`: `NVN function table matches names.txt` skips when the
   names file is absent.
 
@@ -246,10 +283,14 @@ Executable helpers under `.claude/skills/verify-eglantine-nvn/scripts/`:
 ```sh
 .claude/skills/verify-eglantine-nvn/scripts/nvn-doctor.sh [--run-dir DIR]
 .claude/skills/verify-eglantine-nvn/scripts/run-nvn-test.sh [--run-dir DIR] <tag-expression> [Catch2 args...]
+.claude/skills/verify-eglantine-nvn/scripts/run-nvn-all-devices.sh [--run-dir DIR] <tag-expression> [Catch2 args...]
 ```
 
 `nvn-doctor.sh` is read-only. `run-nvn-test.sh` creates
 `$EGLANTINE_NVN_RUN_DIR` (default `/tmp/eglantine-nvn-run`), captures the
 environment and command, tees output to `evidence/test.log`, writes
-`evidence/exit-code`, and preserves evidence for review. It never starts or
-stops an emulator process.
+`evidence/exit-code`, and preserves evidence for review.
+`run-nvn-all-devices.sh` runs `run-nvn-test.sh` once per `GPU<n>` from
+`vulkaninfo --summary` with `EDEN_TEST_VK_DEVICE=<n>` and a per-device
+`evidence/device-report.json`, then prints each device's status and skip
+count. None of these scripts start or stop an emulator process.

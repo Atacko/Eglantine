@@ -206,6 +206,7 @@ add_executable(tests
     nvn/uniform_snapshot.cpp
     nvn/untile_gpu.cpp
     nvn/vulkan.cpp
+    nvn/vulkan_fixture.cpp
     nvn/write_back.cpp
     temp_path.cpp
     temp_path.h

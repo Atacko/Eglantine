@@ -53,7 +53,7 @@ if command -v vulkaninfo >/dev/null 2>&1; then
     if summary=$(vulkaninfo --summary 2>&1); then
         printf '%s\n' "$summary" | grep -E 'GPU[0-9]|deviceName|deviceType|driverName|driverInfo|apiVersion' | head -60 || true
         printf 'vulkan_devices=%s\n' "$(printf '%s\n' "$summary" | grep -cE '^GPU[0-9]+:' || true)"
-        printf 'tests_device=GPU0 (headless helpers take devices[0]; other devices are not exercised)\n'
+        printf 'tests_device=EDEN_TEST_VK_DEVICE (default GPU0); files not yet on vulkan_fixture always take devices[0]\n'
     else
         printf 'vulkaninfo=unavailable_or_failed\n'
         printf '%s\n' "$summary" | head -20 >&2 || true
