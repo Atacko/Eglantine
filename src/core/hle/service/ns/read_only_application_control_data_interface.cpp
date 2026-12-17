@@ -78,8 +78,12 @@ FileSys::PatchManager::Metadata GetApplicationControlMetadata(Core::System& syst
                                    system.GetContentProvider()};
     auto control = pm.GetControlMetadata();
     if (control.first == nullptr) {
-        control =
+        // Keep an installed icon unless the loader has the whole control data.
+        auto loader =
             FileSys::PatchManager::GetRunningApplicationLoaderMetadata(system, application_id);
+        if (loader.first != nullptr) {
+            control = std::move(loader);
+        }
     }
     return control;
 }

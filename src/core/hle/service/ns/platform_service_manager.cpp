@@ -407,7 +407,9 @@ void IPlatformServiceManager::GetBuiltInFontDataSet(HLERequestContext& ctx) {
         u32_le size;
     };
     static_assert(sizeof(Descriptor) == 12);
-    const auto types = ctx.ReadBuffer();
+    // The SDK passes at most six types: ignore anything past that.
+    const auto all_types = ctx.ReadBuffer();
+    const auto types = all_types.first((std::min<std::size_t>)(all_types.size(), 6));
     const auto capacity = std::min<std::size_t>(6, ctx.GetWriteBufferSize() / sizeof(Descriptor));
     const auto& regions = impl->builtin_font_regions;
     std::vector<Descriptor> descriptors;
