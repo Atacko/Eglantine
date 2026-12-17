@@ -240,7 +240,8 @@ void PipelineCache::Impl::ObserveProgram(const GraphicsRequest& request) {
 
 void PipelineCache::Impl::QueueProgramWarmup() {
     if (!optimize_workers || !options.prefetch_graphics || !loader_done.load() ||
-        live_recipe_compiles.load() || stopping.load()) {
+        live_recipe_compiles.load() || stopping.load() ||
+        stat_gpl_fast_links.load(std::memory_order_relaxed) == 0) {
         return;
     }
     {
