@@ -40,7 +40,6 @@ class SubmenuViewHolder(val binding: ListItemSettingBinding, adapter: SettingsAd
     }
 
     override fun onLongClick(clicked: View): Boolean {
-        // no-op
         return true
     }
 }

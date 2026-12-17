@@ -12,10 +12,6 @@ struct MemoryInfo {
     u64 TotalSwapMemory{};
 };
 
-/**
- * Gets the memory info of the host system
- * @return Reference to a MemoryInfo struct with the physical and swap memory sizes in bytes
- */
 [[nodiscard]] const MemoryInfo& GetMemInfo();
 
-} // namespace Common
+}

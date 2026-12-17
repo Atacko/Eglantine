@@ -42,7 +42,6 @@ public:
         return shader_storage_alignment;
     }
 
-    /// GL_MAX_SHADER_STORAGE_BLOCK_SIZE: the largest range of a storage buffer binding
     u64 GetMaxShaderStorageBlockSize() const {
         return max_shader_storage_block_size;
     }
@@ -259,4 +258,4 @@ private:
     std::string renderer_name;
 };
 
-} // namespace OpenGL
+}

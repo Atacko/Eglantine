@@ -50,25 +50,19 @@ size_t KPageGroup::GetNumPages() const {
 }
 
 Result KPageGroup::AddBlock(KPhysicalAddress addr, size_t num_pages) {
-    // Succeed immediately if we're adding no pages.
     R_SUCCEED_IF(num_pages == 0);
 
-    // Check for overflow.
     ASSERT(addr < addr + num_pages * PageSize);
 
-    // Try to just append to the last block.
     if (m_last_block != nullptr) {
         R_SUCCEED_IF(m_last_block->TryConcatenate(addr, num_pages));
     }
 
-    // Allocate a new block.
     KBlockInfo* new_block = m_manager->Allocate();
     R_UNLESS(new_block != nullptr, ResultOutOfResource);
 
-    // Initialize the block.
     new_block->Initialize(addr, num_pages);
 
-    // Add the block to our list.
     if (m_last_block != nullptr) {
         m_last_block->SetNext(new_block);
     } else {
@@ -115,4 +109,4 @@ bool KPageGroup::IsEquivalentTo(const KPageGroup& rhs) const {
     return lit == lend && rit == rend;
 }
 
-} // namespace Kernel
+}

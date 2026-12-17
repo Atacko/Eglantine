@@ -158,7 +158,6 @@ void ConfigureMotionTouch::ConnectEvents() {
 }
 
 void ConfigureMotionTouch::OnUDPAddServer() {
-    // Validator for IP address
     const QRegularExpression re(QStringLiteral(
         R"re(^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$)re"));
     bool ok;
@@ -180,14 +179,12 @@ void ConfigureMotionTouch::OnUDPAddServer() {
         QMessageBox::warning(this, tr("Eglantine"), tr("IP address is not valid"));
         return;
     }
-    // Search for duplicates
     for (const auto& item : udp_server_list_model->stringList()) {
         if (item == server_string) {
             QMessageBox::warning(this, tr("Eglantine"), tr("This UDP server already exists"));
             return;
         }
     }
-    // Limit server count to 8
     if (row == 8) {
         QMessageBox::warning(this, tr("Eglantine"), tr("Unable to add more than 8 servers"));
         return;
@@ -319,7 +316,6 @@ std::string ConfigureMotionTouch::GetUDPServerString() const {
         input_servers += QLatin1Char{','};
     }
 
-    // Remove last comma
     input_servers.chop(1);
     return input_servers.toStdString();
 }

@@ -29,11 +29,6 @@ class RasterizerInterface;
 
 namespace Tegra::Engines {
 
-/**
- * This Engine is known as P2MF. Documentation can be found in:
- * https://github.com/envytools/envytools/blob/master/rnndb/graph/gk104_p2mf.xml
- * https://cgit.freedesktop.org/mesa/mesa/tree/src/gallium/drivers/nouveau/nvc0/nve4_p2mf.xml.h
- */
 
 #define KEPLERMEMORY_REG_INDEX(field_name)                                                         \
     (offsetof(Tegra::Engines::KeplerMemory::Regs, field_name) / sizeof(u32))
@@ -45,13 +40,10 @@ public:
     explicit KeplerMemory(MemoryManager& memory_manager);
     ~KeplerMemory() override;
 
-    /// Binds a rasterizer to this engine.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
-    /// Write the value to the register identified by method.
     void CallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call) override;
 
-    /// Write multiple values to the register identified by method.
     void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) override;
 
     struct Regs {
@@ -91,4 +83,4 @@ ASSERT_REG_POSITION(exec, 0x6C);
 ASSERT_REG_POSITION(data, 0x6D);
 #undef ASSERT_REG_POSITION
 
-} // namespace Tegra::Engines
+}

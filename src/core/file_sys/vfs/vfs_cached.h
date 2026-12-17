@@ -28,4 +28,4 @@ private:
     std::map<std::string, VirtualFile, std::less<>> files;
 };
 
-} // namespace FileSys
+}

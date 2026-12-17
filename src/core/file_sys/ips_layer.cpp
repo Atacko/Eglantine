@@ -52,7 +52,7 @@ VirtualFile PatchIPS(const VirtualFile& in, const VirtualFile& ips) {
         return nullptr;
 
     std::vector<u8> temp(type == IPSFileType::IPS ? 3 : 4);
-    u64 offset = 5; // After header
+    u64 offset = 5;
     while (ips->Read(temp.data(), temp.size(), offset) == temp.size()) {
         offset += temp.size();
         if (IsEOF(type, temp)) {
@@ -72,7 +72,7 @@ VirtualFile PatchIPS(const VirtualFile& in, const VirtualFile& ips) {
         data_size = Common::swap16(data_size);
         offset += sizeof(u16);
 
-        if (data_size == 0) { // RLE
+        if (data_size == 0) {
             u16 rle_size{};
             if (ips->ReadObject(&rle_size, offset) != sizeof(u16))
                 return nullptr;
@@ -86,7 +86,7 @@ VirtualFile PatchIPS(const VirtualFile& in, const VirtualFile& ips) {
             if (real_offset + rle_size > in_data.size())
                 rle_size = u16(in_data.size() - real_offset);
             std::memset(in_data.data() + real_offset, *data, rle_size);
-        } else { // Standard Patch
+        } else {
             auto read = data_size;
             if (real_offset + read > in_data.size())
                 read = u16(in_data.size() - real_offset);
@@ -151,40 +151,30 @@ void IPSwitchCompiler::Parse(std::span<u8 const> bytes) {
     LOG_INFO(Loader, "IPSwitchCompiler: '{}'", patch_text->GetName());
     bool is_little_endian = true;
     s64 offset_shift = 0;
-    //bool print_values = false;
     auto const parse_line = [&](std::string_view const line) {
-        // Keep in mind lines have trimmed spaces (at the end & start)!
         LOG_INFO(Loader, "<{}>", line);
-        // IPSwitch is case insensitive
-        // Yes this is how the logic goes for the main reference parsers!
         if (line.size() > 2 && line[0] == '@') {
             switch (line[1]) {
-            // yes, @nsobid too -- NSO Build ID Specifier
             case 'n':
             case 'N':
                 nso_build_id = Common::HexStringToArray<0x20>(fmt::format("{:0<64}", line.substr(8)));
                 break;
-            // @stop
             case 's':
             case 'S':
                 return false;
-            // @enabled
             case 'e':
             case 'E':
                 patches.push_back({{}, true});
                 break;
-            // @disabled
             case 'd':
             case 'D':
                 patches.push_back({{}, false});
                 break;
-            // @flag
             case 'f':
             case 'F': {
                 if (line.starts_with("@flag offset_shift")) {
-                    offset_shift = std::strtoll(line.data() + 19, nullptr, 0);  // Offset Shift Flag
+                    offset_shift = std::strtoll(line.data() + 19, nullptr, 0);
                 } else if (line.starts_with("@flag print_values")) {
-                    //print_values = true; // Force printing of applied values
                 }
                 break;
             }
@@ -192,7 +182,6 @@ void IPSwitchCompiler::Parse(std::span<u8 const> bytes) {
             case 'L':
                 is_little_endian = true;
                 break;
-            // IPS parsers dont support big endian no more, we do due to backcompat
             case 'b':
             case 'B':
                 is_little_endian = false;
@@ -207,7 +196,6 @@ void IPSwitchCompiler::Parse(std::span<u8 const> bytes) {
             size_t offset = size_t(std::strtoul(line.data(), nullptr, 16));
             offset += size_t(offset_shift);
             if (auto const first_quote = line.find_first_of("\"\'"); first_quote != std::string::npos) {
-                // string replacement
                 char quote = line[first_quote];
                 auto const start = line.cbegin() + first_quote + 1;
                 auto end = start;
@@ -220,11 +208,10 @@ void IPSwitchCompiler::Parse(std::span<u8 const> bytes) {
                     LOG_WARNING(Loader, "invalid string");
                 }
             } else if (auto const first_space = line.find_last_of(" /\t\r\n"); first_space != std::string::npos) {
-                IPSwitchRecord r{}; // hex replacement
+                IPSwitchRecord r{};
                 auto const start = line.cbegin() + first_space + 1;
                 auto const end = line.cend();
                 if (start <= line.cend() && end <= line.cend()) {
-                    // Actually IPS wants ordering from {lsb, ..., msb} -- so LE and BE are inverted, fun!
                     auto const hs = Common::HexStringToVector({start, end}, is_little_endian);
                     r.data.resize(hs.size());
                     std::memcpy(r.data.data(), hs.data(), hs.size());
@@ -237,7 +224,7 @@ void IPSwitchCompiler::Parse(std::span<u8 const> bytes) {
                 LOG_WARNING(Loader, "unhandled line!");
             }
         }
-        return true; //continue
+        return true;
     };
 
     for (auto it = bytes.begin(); it < bytes.end(); ) {
@@ -245,22 +232,19 @@ void IPSwitchCompiler::Parse(std::span<u8 const> bytes) {
         auto end = start;
         for (; end < bytes.end() && *end != '\n' && *end != '\r'; ++end)
             ;
-        it = end + 1; //prepare for next line
+        it = end + 1;
         std::string_view const sline{
             reinterpret_cast<const char*>(bytes.data() + std::distance(bytes.begin(), start)),
             size_t(std::distance(start, end))
         };
         if (sline.size() > 0) {
             auto p = sline.cbegin();
-            // skip space off line
             for (; p < sline.cend() && std::isspace(*p); ++p)
                 ;
-            // now make a nominal preprocessed line: remove comments
             char quote = '\0';
             auto const sline_start = p;
             auto last_char = p;
             for (; p < sline.cend(); ) {
-                // we dont check for "//", IPS checks for '/' only...
                 if (std::isspace(*p)) {
                     ++p;
                 } else if ((!quote && p[0] == '/')
@@ -278,7 +262,6 @@ void IPSwitchCompiler::Parse(std::span<u8 const> bytes) {
                     last_char = p;
                 }
             }
-            // now we have the preprocessed string ;)
             std::string_view const pp_str(sline_start, last_char);
             if (pp_str.size() > 0 && !parse_line(pp_str))
                 break;
@@ -309,4 +292,4 @@ VirtualFile IPSwitchCompiler::Apply(const VirtualFile& in) const {
     return std::make_shared<VectorVfsFile>(std::move(in_data), in->GetName(), in->GetContainingDirectory());
 }
 
-} // namespace FileSys
+}

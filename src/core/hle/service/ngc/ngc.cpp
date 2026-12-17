@@ -43,7 +43,6 @@ private:
 
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
-        // Return false since we don't censor anything
         rb.Push(false);
     }
 
@@ -55,7 +54,6 @@ private:
 
         LOG_WARNING(Service_NGC, "(STUBBED) called, text={}", text);
 
-        // Return the same string since we don't censor anything
         ctx.WriteBuffer(buffer);
 
         IPC::ResponseBuilder rb{ctx, 2};
@@ -83,7 +81,6 @@ public:
 private:
     static constexpr u32 NgcContentVersion = 1;
 
-    // This is nn::ngc::detail::ProfanityFilterOption
     struct ProfanityFilterOption {
         INSERT_PADDING_BYTES_NOINIT(0x20);
     };
@@ -93,7 +90,6 @@ private:
     void GetContentVersion(HLERequestContext& ctx) {
         LOG_INFO(Service_NGC, "(STUBBED) called");
 
-        // This calls nn::ngc::ProfanityFilter::GetContentVersion
         const u32 version = NgcContentVersion;
 
         IPC::ResponseBuilder rb{ctx, 3};
@@ -113,7 +109,6 @@ private:
         [[maybe_unused]] const auto params = rp.PopRaw<InputParameters>();
         [[maybe_unused]] const auto input = ctx.ReadBuffer(0);
 
-        // This calls nn::ngc::ProfanityFilter::CheckProfanityWords
         const u32 out_flags = 0;
 
         IPC::ResponseBuilder rb{ctx, 3};
@@ -133,7 +128,6 @@ private:
         [[maybe_unused]] const auto params = rp.PopRaw<InputParameters>();
         const auto input = ctx.ReadBuffer(0);
 
-        // This calls nn::ngc::ProfanityFilter::MaskProfanityWordsInText
         const u32 out_flags = 0;
         ctx.WriteBuffer(input);
 
@@ -145,7 +139,6 @@ private:
     void Reload(HLERequestContext& ctx) {
         LOG_INFO(Service_NGC, "(STUBBED) called");
 
-        // This reloads the database.
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -207,7 +200,6 @@ public:
 
     Result WriteSaveSlot(s32 offset, SaveDataHandle handle, InBuffer<BufferAttr_HipcAutoSelect> out_data) {
         LOG_WARNING(Service_NGC, "stubbed");
-        // to implement
         R_SUCCEED();
     }
 };
@@ -283,7 +275,6 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("ngct:s", std::make_shared<IServiceWithManagementApi>(system), 4);
     server_manager->RegisterNamedService("ngc:u", std::make_shared<NgcServiceImpl>(system), 4);
 
-    // +23.0.0
     if (FirmwareManager::GetFirmwareVersion(system).first.major >= 23) {
         server_manager->RegisterNamedService("stpl:u", std::make_shared<IUserService>(system), 4);
         server_manager->RegisterNamedService("stpl:sys", std::make_shared<ISystemService>(system), 4);
@@ -292,4 +283,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::NGC
+}

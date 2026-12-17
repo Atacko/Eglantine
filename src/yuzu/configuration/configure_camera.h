@@ -16,7 +16,7 @@ class QMediaCaptureSession;
 
 namespace InputCommon {
 class InputSubsystem;
-} // namespace InputCommon
+}
 
 namespace Ui {
 class ConfigureCamera;
@@ -35,15 +35,12 @@ private:
     void changeEvent(QEvent* event) override;
     void RetranslateUI();
 
-    /// Load configuration settings.
     void LoadConfiguration();
 
-    /// Restore all buttons to their default values.
     void RestoreDefaults();
 
     void DisplayCapturedFrame(int requestId, const QImage& img);
 
-    /// Loads and signals the current selected camera to display a frame
     void PreviewCamera();
 
     InputCommon::InputSubsystem* input_subsystem;

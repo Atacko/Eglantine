@@ -30,7 +30,7 @@ namespace {
     return IR::U32{ir.Select(is_safe, shifted, clamped)};
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::LOP3(const Instruction& insn) {
     const u32 opcode = insn.Bits(0, 12);
@@ -82,7 +82,7 @@ void TranslatorVisitor::SHF(const Instruction& insn) {
     const u32 high_reg = insn.Bits(64, 8);
     const bool right = insn.Bits(76, 1) != 0;
     const bool high_result = insn.Bits(80, 1) != 0;
-    const u32 data_type = insn.Bits(73, 2); // 1=U64, 2=S64, 3=U32
+    const u32 data_type = insn.Bits(73, 2);
     const bool is_signed = data_type == 2U;
 
     const IR::U32 low_val = read_reg(low_reg);
@@ -92,7 +92,6 @@ void TranslatorVisitor::SHF(const Instruction& insn) {
                           : opcode == 0xc19 ? UR(insn.Bits(32, 8))
                                             : read_reg(insn.Bits(32, 8));
 
-    // Fast 32-bit single-word paths when the unused half is RZ/URZ
     if (data_type == 3U && !high_result && high_reg == zero_reg) {
         write_reg(dest, right ? SafeShiftRight32(ir, low_val, shift, false, wrap)
                               : SafeShiftLeft32(ir, low_val, shift, wrap));
@@ -107,7 +106,6 @@ void TranslatorVisitor::SHF(const Instruction& insn) {
         return;
     }
 
-    // General 64-bit funnel shift over (high:low)
     const IR::U64 packed = ir.PackUint2x32(ir.CompositeConstruct(low_val, high_val));
     const IR::U32 max_shift = data_type == 3U ? ir.Imm32(32U) : ir.Imm32(63U);
     const IR::U32 safe_shift =
@@ -139,8 +137,6 @@ void TranslatorVisitor::SGXT(const Instruction& insn) {
 }
 
 void TranslatorVisitor::BMSK(const Instruction& insn) {
-    // Clamp mode: a width of 32 or more sets every bit from the start, a start of 32 or more
-    // gives zero, and bits shifted past bit 31 are dropped.
     const IR::U32 start = R(insn.Bits(24, 8));
     const IR::U32 width = R(insn.Bits(32, 8));
     const IR::U32 low_bits{ir.Select(
@@ -230,4 +226,4 @@ void TranslatorVisitor::BREV(const Instruction& insn) {
     is_uniform ? UR(dest, rev) : R(dest, rev);
 }
 
-} // namespace Shader::Ampere
+}

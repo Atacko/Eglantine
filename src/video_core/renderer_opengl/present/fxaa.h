@@ -24,4 +24,4 @@ private:
     OGLTexture texture;
 };
 
-} // namespace OpenGL
+}

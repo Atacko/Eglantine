@@ -14,7 +14,7 @@
 #define BINDING_INPUT_BUFFER 0
 #define BINDING_OUTPUT_IMAGE 1
 
-#else // ^^^ Vulkan ^^^ // vvv OpenGL vvv
+#else
 
 #extension GL_NV_gpu_shader5 : enable
 #ifdef GL_NV_gpu_shader5
@@ -113,7 +113,6 @@ void main() {
     uvec3 pos = gl_GlobalInvocationID + origin;
     pos.x <<= bytes_per_block_log2;
 
-    // Read as soon as possible due to its latency
     const uint swizzle = SwizzleOffset(pos.xy);
 
     const uint block_y = pos.y >> GOB_SIZE_Y_SHIFT;

@@ -12,8 +12,6 @@ void SinkGate::Detach() {
     if (target == nullptr) {
         return;
     }
-    // Clearing callbacks waits for any callback that is already running. None runs after
-    // this, and the callbacks (which point into the Recorder) can be destroyed.
     target->SetCompletionCallback({});
     target->SetQueueFinishCallback({});
     target->SetFailureCallback({});
@@ -209,4 +207,4 @@ void SinkGate::NoteTextureHolders(TextureHolderReport&& report) {
     }
 }
 
-} // namespace VideoCommon::Nvn
+}

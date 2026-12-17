@@ -24,7 +24,6 @@ namespace Dynarmic::Backend::LoongArch64 {
 
 class RegAlloc;
 
-// Wrapper types for LoongArch GPR/FPR (replacing biscuit's register types)
 struct GPR {
     la_gpr_t index = LA_ZERO;
     GPR() = default;
@@ -206,7 +205,6 @@ RAReg<T>::~RAReg() {
 
     if (value.IsImmediate()) {
         if (reg) {
-            // Immediate was materialized into a scratch register
             HostLocInfo& info = reg_alloc.ValueInfo(HostLoc{kind, reg->Index()});
             info.locked--;
             info.realized = false;
@@ -229,4 +227,4 @@ void RAReg<T>::Realize() {
     }
 }
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

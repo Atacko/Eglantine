@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/* virtual_buffer.h */
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -39,10 +38,7 @@ inline const u64 HostPageMask = ~(HostPageSize - 1);
 void* AllocateMemoryPages(std::size_t size) noexcept;
 void FreeMemoryPages(void* base, std::size_t size) noexcept;
 
-/// A large page-aligned buffer that has optimized memory usage for zero-writes.
 template <typename T>
-    // MSVC doesn't regard structs with atomics as trivially copyable
-    // requires std::is_trivially_copyable_v<T>
 class SparseLargeVector final {
 public:
     constexpr SparseLargeVector() = default;
@@ -52,7 +48,6 @@ public:
     {
         base_ptr = static_cast<T*>(AllocateMemoryPages(alloc_size));
 
-        // each item in vector holds information for 64 pages
         auto denom = HostPageSize * 64;
         committed_pages = std::vector<std::atomic<u64>>((alloc_size + denom - 1) / denom);
     }
@@ -77,7 +72,6 @@ public:
         }
     }
 
-    /// Returns a reference to the value of the requested index and allocates memory if needed.
     T& GetAndFault(std::size_t index) noexcept {
         if (index > alloc_size / sizeof(T)) {
             UNREACHABLE_MSG("Out of bounds RW access on SparseLargeVector @ {}", index);
@@ -89,14 +83,12 @@ public:
         return base_ptr[index];
     }
 
-    /// Returns a reference to the value of the requested index if initialized, or will otherwise return a zero-initialized object.
     const T& GetOrDefault(std::size_t index) const {
 #ifdef _WIN32
         if (!IsCommittedPage(index)) {
             return *reinterpret_cast<const T*>(&default_val);
         }
 #endif
-        // On non-Windows, OS page table should optimize this by pointing to a zero page if unallocated.
         return base_ptr[index];
     }
 
@@ -200,4 +192,4 @@ private:
 #endif
 };
 
-} // namespace Common
+}

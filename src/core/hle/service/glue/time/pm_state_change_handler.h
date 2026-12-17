@@ -18,4 +18,4 @@ public:
     AlarmWorker& m_alarm_worker;
     s32 m_priority{};
 };
-} // namespace Service::Glue::Time
+}

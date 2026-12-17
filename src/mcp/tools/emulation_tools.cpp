@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Lifecycle and screen tools, implemented through the frontend Host.
 
 #include <algorithm>
 #include <cctype>
@@ -25,7 +24,6 @@ namespace Mcp {
 
 namespace {
 
-/// ASCII lower-case copy of s, for case-insensitive matching.
 std::string Lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -36,7 +34,6 @@ ToolResult HostMissing() {
     return ToolResult::Error("no frontend host is attached");
 }
 
-/// list_games: the host's game list, filtered by a case-insensitive substring of title or path.
 ToolResult ListGames(ToolContext& ctx, const json& args) {
     if (!ctx.host) {
         return HostMissing();
@@ -59,9 +56,6 @@ ToolResult ListGames(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(json{{"games", std::move(list)}});
 }
 
-/// boot_game: boots 'path', or else the single game list entry whose program id equals
-/// 'program_id' or whose title contains 'title'. Errors on no match or several matches. Returns
-/// the timeline sequence from before the boot so the caller can follow it.
 ToolResult BootGame(ToolContext& ctx, const json& args) {
     if (!ctx.host) {
         return HostMissing();
@@ -108,7 +102,6 @@ ToolResult BootGame(ToolContext& ctx, const json& args) {
              {"since_seq", since},
              {"hint", "Use wait_for or timeline with since_seq to follow the boot; screenshot once "
                       "frames are presented."}};
-    // With the GDB stub on, the game waits for a debugger before it runs: attach so it starts.
     if (Settings::values.use_gdbstub.GetValue()) {
         const std::string error = AttachDebuggerAfterBoot(ctx);
         out["debugger"] = error.empty() ? "attached (the GDB stub is on; breakpoint_add works)"
@@ -117,8 +110,6 @@ ToolResult BootGame(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// Shared handler for pause/resume/stop: calls the given Host action and logs a State event on
-/// success. `what` names the action in the reply and the timeline.
 ToolResult Lifecycle(ToolContext& ctx, std::string (Host::*action)(), std::string_view what) {
     if (!ctx.host) {
         return HostMissing();
@@ -132,7 +123,6 @@ ToolResult Lifecycle(ToolContext& ctx, std::string (Host::*action)(), std::strin
     return ToolResult::Text(fmt::format("{}: ok", what));
 }
 
-/// screenshot: PNG of the next presented frame plus the guest present count at reply time.
 ToolResult Screenshot(ToolContext& ctx, const json& args) {
     if (!ctx.host) {
         return HostMissing();
@@ -151,7 +141,6 @@ ToolResult Screenshot(ToolContext& ctx, const json& args) {
     return result;
 }
 
-/// set_docked: switches console mode through the host and logs it on the timeline.
 ToolResult SetDocked(ToolContext& ctx, const json& args) {
     if (!ctx.host) {
         return HostMissing();
@@ -166,8 +155,6 @@ ToolResult SetDocked(ToolContext& ctx, const json& args) {
     return ToolResult::Text(docked ? "docked mode" : "handheld mode");
 }
 
-/// Runs N frames then pauses again (resume, count presented frames, pause). The pause lands on
-/// the frame after the Nth presentation at best; expect +/- a frame or two.
 ToolResult FrameAdvance(ToolContext& ctx, const json& args) {
     if (!ctx.host) {
         return HostMissing();
@@ -189,7 +176,6 @@ ToolResult FrameAdvance(ToolContext& ctx, const json& args) {
              {"paused", true}});
     if (args.value("screenshot", true)) {
         std::string error;
-        // Paused: the renderer only fills screenshots on present, so use the capture layer.
         if (const auto png = RawCapturePng(ctx, 640, error)) {
             result.AddImage(*png, "image/png");
         } else {
@@ -199,8 +185,6 @@ ToolResult FrameAdvance(ToolContext& ctx, const json& args) {
     return result;
 }
 
-/// capture_frames: takes `count` screenshots, waiting every_frames presents (up to 20 s) between
-/// them. A failed capture is reported in its slot and does not stop the burst.
 ToolResult CaptureFrames(ToolContext& ctx, const json& args) {
     if (!ctx.host) {
         return HostMissing();
@@ -230,8 +214,6 @@ ToolResult CaptureFrames(ToolContext& ctx, const json& args) {
     return result;
 }
 
-/// game_info: running game metadata from the app loader. Fields the loader cannot read are left
-/// out; the icon is attached as JPEG unless icon is false.
 ToolResult GameInfo(ToolContext& ctx, const json& args) {
     auto& loader = ctx.system->GetAppLoader();
     json out{{"program_id", fmt::format("{:016X}", ctx.system->GetApplicationProcessProgramID())}};
@@ -263,9 +245,8 @@ ToolResult GameInfo(ToolContext& ctx, const json& args) {
     return result;
 }
 
-} // namespace
+}
 
-/// Registers the boot, pause/resume/stop, docked mode, frame and screenshot tools.
 void RegisterEmulationTools(ToolRegistry& registry) {
     registry.Add(Tool{
         .name = "set_docked",
@@ -394,4 +375,4 @@ void RegisterEmulationTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

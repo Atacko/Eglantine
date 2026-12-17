@@ -15,18 +15,13 @@ class QButtonGroup;
 class QRadioButton;
 class QVBoxLayout;
 
-/// A game's updates, DLC and mods. At most one update runs, so updates are a radio group with
-/// the base game as the "no update" choice; DLC and mods are independent checkboxes. Every
-/// change emits the full list of disabled entries.
 class AddOnList : public QWidget {
     Q_OBJECT
 
 public:
     explicit AddOnList(QWidget* parent = nullptr);
 
-    /// Shows a loading note until `loaded`.
     void SetAddOns(const std::vector<GameAddOn>& add_ons, bool loaded);
-    /// The add-ons with the user's latest choices applied.
     const std::vector<GameAddOn>& AddOns() const {
         return add_ons;
     }
@@ -40,7 +35,6 @@ private:
     void OnChanged();
 
     std::vector<GameAddOn> add_ons;
-    /// One per add-on, in the same order.
     std::vector<QAbstractButton*> buttons;
     QRadioButton* base_game = nullptr;
     QButtonGroup* update_group = nullptr;

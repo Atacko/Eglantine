@@ -208,8 +208,8 @@ static void EmitThreeOpArrangedLower(oaknut::CodeGenerator& code, EmitContext& c
 template<std::size_t size, typename EmitFn>
 static void EmitSaturatedAccumulate(oaknut::CodeGenerator&, EmitContext& ctx, IR::Inst* inst, EmitFn emit) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
-    auto Qaccumulator = ctx.reg_alloc.ReadWriteQ(args[1], inst);  // NB: Swapped
-    auto Qoperand = ctx.reg_alloc.ReadQ(args[0]);                 // NB: Swapped
+    auto Qaccumulator = ctx.reg_alloc.ReadWriteQ(args[1], inst);
+    auto Qoperand = ctx.reg_alloc.ReadQ(args[0]);
     RegAlloc::Realize(Qaccumulator, Qoperand);
     ctx.fpsr.Load();
 
@@ -285,7 +285,6 @@ static void EmitGetElement(oaknut::CodeGenerator&, EmitContext& ctx, IR::Inst* i
     auto Qvalue = ctx.reg_alloc.ReadQ(args[0]);
     RegAlloc::Realize(Rresult, Qvalue);
 
-    // TODO: fpr destination
 
     emit(Rresult, Qvalue, index);
 }
@@ -320,7 +319,6 @@ static void EmitSetElement(oaknut::CodeGenerator&, EmitContext& ctx, IR::Inst* i
     auto Rvalue = ctx.reg_alloc.ReadReg<std::max<std::size_t>(32, size)>(args[2]);
     RegAlloc::Realize(Qvector, Rvalue);
 
-    // TODO: fpr source
 
     emit(Qvector, Rvalue, index);
 }
@@ -442,7 +440,6 @@ static void EmitBroadcast(oaknut::CodeGenerator&, EmitContext& ctx, IR::Inst* in
     auto Rvalue = ctx.reg_alloc.ReadReg<std::max<std::size_t>(32, size)>(args[0]);
     RegAlloc::Realize(Qvector, Rvalue);
 
-    // TODO: fpr source
 
     emit(Qvector, Rvalue);
 }
@@ -1624,7 +1621,6 @@ void EmitIR<IR::Opcode::VectorSub64>(oaknut::CodeGenerator& code, EmitContext& c
 
 template<>
 void EmitIR<IR::Opcode::VectorTable>(oaknut::CodeGenerator&, EmitContext&, IR::Inst* inst) {
-    // Do nothing. We *want* to hold on to the refcount for our arguments, so VectorTableLookup can use our arguments.
     ASSERT(inst->UseCount() == 1 && "Table cannot be used multiple times");
 }
 
@@ -1931,4 +1927,4 @@ void EmitIR<IR::Opcode::ZeroVector>(oaknut::CodeGenerator& code, EmitContext& ct
     code.MOVI(Qresult->toD(), oaknut::RepImm{0});
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

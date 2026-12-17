@@ -21,7 +21,6 @@ using namespace Core::SaveState;
 
 namespace {
 
-/// Puts the latched save-state flag and the setting back when a test ends.
 class ScopedSaveStateFlag {
 public:
     explicit ScopedSaveStateFlag(bool enabled) {
@@ -49,7 +48,7 @@ bool AnySaveStateSwitchSet() {
     return false;
 }
 
-} // namespace
+}
 
 TEST_CASE("SaveState result strings", "[core][savestate]") {
     std::vector<std::string_view> seen;
@@ -68,7 +67,6 @@ TEST_CASE("SaveState result strings", "[core][savestate]") {
 TEST_CASE("SaveState subsystem registry", "[core][savestate]") {
     using Common::SaveState::MakeTag;
     const auto subsystems = Subsystems();
-    // Save and load order matters (see savestate.cpp): the memory map first, the kernel last.
     const std::array expected{MakeTag("PMAP"), MakeTag("DRVG"), MakeTag("SVCI"),
                               MakeTag("PMEM"), MakeTag("SVST"), MakeTag("GPUS"),
                               MakeTag("CTIM"), MakeTag("CPUS"), MakeTag("KRNL")};
@@ -82,7 +80,6 @@ TEST_CASE("SaveState subsystem registry", "[core][savestate]") {
         CHECK(subsystem.min_version <= subsystem.version);
         CHECK(subsystem.save != nullptr);
         CHECK(subsystem.load != nullptr);
-        // Only the service inventory may be absent from a state.
         CHECK(subsystem.optional_on_load == (subsystem.tag == MakeTag("SVCI")));
     }
 }
@@ -137,6 +134,5 @@ TEST_CASE("SaveState setting latch", "[core][savestate]") {
 
     Settings::values.save_states.SetValue(false);
     LatchEnabled();
-    // yuzu-cmd's save-state env switches force the feature on for that run.
     CHECK(Enabled() == AnySaveStateSwitchSet());
 }

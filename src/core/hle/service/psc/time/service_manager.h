@@ -84,4 +84,4 @@ private:
     OperationEvent m_ephemeral_operation;
 };
 
-} // namespace Service::PSC::Time
+}

@@ -21,19 +21,15 @@ class Ver3StoreData;
 struct CharInfoElement;
 struct StoreDataElement;
 
-// The Mii manager is responsible for handling mii operations along with providing an easy interface
-// for HLE emulation of the mii service.
 class MiiManager {
 public:
     MiiManager();
     Result Initialize(DatabaseSessionMetadata& metadata);
 
-    // Auto generated mii
     void BuildDefault(CharInfo& out_char_info, u32 index) const;
     void BuildBase(CharInfo& out_char_info, Gender gender) const;
     void BuildRandom(CharInfo& out_char_info, Age age, Gender gender, Race race) const;
 
-    // Database operations
     bool IsFullDatabase() const;
     void SetInterfaceVersion(DatabaseSessionMetadata& metadata, u32 version) const;
     bool IsUpdated(DatabaseSessionMetadata& metadata, SourceFlag source_flag) const;
@@ -46,13 +42,11 @@ public:
                     s32& out_index) const;
     Result Append(DatabaseSessionMetadata& metadata, const CharInfo& char_info);
 
-    // Test database operations
     bool IsBrokenWithClearFlag(DatabaseSessionMetadata& metadata);
     Result DestroyFile(DatabaseSessionMetadata& metadata);
     Result DeleteFile();
     Result Format(DatabaseSessionMetadata& metadata);
 
-    // Mii conversions
     Result ConvertV3ToCharInfo(CharInfo& out_char_info, const Ver3StoreData& mii_v3) const;
     Result ConvertCoreDataToCharInfo(CharInfo& out_char_info, const CoreData& core_data) const;
     Result ConvertCharInfoToCoreData(CoreData& out_core_data, const CharInfo& char_info) const;
@@ -61,7 +55,6 @@ public:
     Result UpdateLatest(const DatabaseSessionMetadata& metadata, StoreData& out_store_data,
                         const StoreData& store_data, SourceFlag source_flag) const;
 
-    // Overloaded getters
     Result Get(const DatabaseSessionMetadata& metadata, std::span<CharInfoElement> out_elements,
                u32& out_count, SourceFlag source_flag) const;
     Result Get(const DatabaseSessionMetadata& metadata, std::span<CharInfo> out_char_info,
@@ -83,8 +76,7 @@ private:
 
     DatabaseManager database_manager{};
 
-    // This should be a global value
     bool is_broken_with_clear_flag{};
 };
 
-}; // namespace Service::Mii
+};

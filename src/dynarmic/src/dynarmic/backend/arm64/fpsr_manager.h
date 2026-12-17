@@ -13,7 +13,7 @@
 namespace oaknut {
 struct CodeGenerator;
 struct WReg;
-}  // namespace oaknut
+}
 
 namespace Dynarmic::Backend::Arm64 {
 
@@ -33,4 +33,4 @@ private:
     bool fpsr_loaded = false;
 };
 
-}  // namespace Dynarmic::Backend::Arm64
+}

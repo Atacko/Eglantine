@@ -11,7 +11,7 @@ namespace FileSys {
 class ContentProvider;
 class NACP;
 class NSP;
-} // namespace FileSys
+}
 
 namespace Service::FileSystem {
 class FileSystemController;
@@ -21,7 +21,6 @@ namespace Loader {
 
 class AppLoader_NCA;
 
-/// Loads an XCI file
 class AppLoader_NSP final : public AppLoader {
 public:
     explicit AppLoader_NSP(FileSys::VirtualFile file_,
@@ -30,13 +29,6 @@ public:
                            std::size_t program_index);
     ~AppLoader_NSP() override;
 
-    /**
-     * Identifies whether or not the given file is an NSP file.
-     *
-     * @param nsp_file The file to identify.
-     *
-     * @return FileType::NSP, or FileType::Error if the file is not an NSP.
-     */
     static FileType IdentifyType(const FileSys::VirtualFile& nsp_file);
 
     FileType GetFileType() const override {
@@ -70,4 +62,4 @@ private:
     std::unique_ptr<FileSys::NACP> nacp_file;
 };
 
-} // namespace Loader
+}

@@ -56,7 +56,7 @@ constexpr int HIDButtonToKey(Core::HID::NpadButton button) {
     }
 }
 
-} // Anonymous namespace
+}
 
 QtNXWebEngineView::QtNXWebEngineView(QWidget* parent, Core::System& system,
                                      InputCommon::InputSubsystem* input_subsystem_)
@@ -291,7 +291,6 @@ void QtNXWebEngineView::SendKeyPressEvent(int key) {
 
 void QtNXWebEngineView::StartInputThread() {
     input_thread = std::jthread([&](std::stop_token stoken) {
-        // Wait for 1 second before allowing any inputs to be processed.
         std::this_thread::sleep_for(std::chrono::seconds(1));
         if (is_local) {
             QWidget::grabKeyboard();

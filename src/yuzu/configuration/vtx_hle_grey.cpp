@@ -99,4 +99,4 @@ QString VtxHleGrey::LabelSuffix(Settings::VtxHle::Reason reason) {
     return {};
 }
 
-} // namespace ConfigurationShared
+}

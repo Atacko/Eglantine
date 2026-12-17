@@ -16,11 +16,11 @@
 
 namespace Core::Timing {
 struct EventType;
-} // namespace Core::Timing
+}
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace Service::HID {
 
@@ -38,23 +38,20 @@ private:
         Starlink = 0x28,
     };
 
-    // This is nn::hidbus::detail::StatusManagerType
     enum class StatusManagerType : u32 {
         None,
         Type16,
         Type32,
     };
 
-    // This is nn::hidbus::BusType
     enum class BusType : u64 {
         LeftJoyRail,
         RightJoyRail,
-        InternalBus, // Lark microphone
+        InternalBus,
 
         MaxBusType,
     };
 
-    // This is nn::hidbus::BusHandle
     struct BusHandle {
         union {
             u64 raw{};
@@ -68,7 +65,6 @@ private:
     };
     static_assert(sizeof(BusHandle) == 0x8, "BusHandle is an invalid size");
 
-    // This is nn::hidbus::JoyPollingReceivedData
     struct JoyPollingReceivedData {
         std::array<u8, 0x30> data;
         u64 out_size;
@@ -86,14 +82,14 @@ private:
         u8 is_polling_mode{};
         u8 reserved{};
         JoyPollingMode polling_mode{};
-        INSERT_PADDING_BYTES(0x70); // Unknown
+        INSERT_PADDING_BYTES(0x70);
     };
     static_assert(sizeof(HidbusStatusManagerEntry) == 0x80,
                   "HidbusStatusManagerEntry is an invalid size");
 
     struct HidbusStatusManager {
         std::array<HidbusStatusManagerEntry, max_number_of_handles> entries{};
-        INSERT_PADDING_BYTES(0x680); // Unused
+        INSERT_PADDING_BYTES(0x680);
     };
     static_assert(sizeof(HidbusStatusManager) <= 0x1000, "HidbusStatusManager is an invalid size");
 
@@ -154,4 +150,4 @@ private:
     KernelHelpers::ServiceContext service_context;
 };
 
-} // namespace Service::HID
+}

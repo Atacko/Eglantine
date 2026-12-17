@@ -21,26 +21,21 @@ namespace Tegra {
 
 namespace Host1x {
 class Host1x;
-} // namespace Host1x
+}
 
 class Codec {
 public:
     explicit Codec(Host1x::Host1x& host1x, const Host1x::NvdecCommon::NvdecRegisters& regs);
     ~Codec();
 
-    /// Initialize the codec, returning success or failure
     void Initialize();
 
-    /// Sets NVDEC video stream codec
     void SetTargetCodec(Host1x::NvdecCommon::VideoCodec codec);
 
-    /// Call decoders to construct headers, decode AVFrame with ffmpeg
     void Decode();
 
-    /// Returns next decoded frame
     [[nodiscard]] std::unique_ptr<FFmpeg::Frame> GetCurrentFrame();
 
-    /// Return name of the current codec
     [[nodiscard]] std::string_view GetCurrentCodecName() const;
 
 private:
@@ -56,4 +51,4 @@ private:
     std::queue<std::unique_ptr<FFmpeg::Frame>> frames{};
 };
 
-} // namespace Tegra
+}

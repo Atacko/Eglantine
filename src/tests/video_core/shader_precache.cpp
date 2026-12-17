@@ -47,7 +47,7 @@ void WriteBytes(const std::filesystem::path& file, std::string_view bytes) {
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("ShaderPrecache: the marker matches only the same file and driver", "[video_core]") {
     TempDir dir;
@@ -65,7 +65,6 @@ TEST_CASE("ShaderPrecache: the marker matches only the same file and driver", "[
     const auto marker = ShaderWarm::ReadWarmMarker(warm);
     REQUIRE(marker.has_value());
     REQUIRE(marker->entries == 12);
-    // The entry count is informative: a stamp taken before reading the file still matches.
     REQUIRE(marker->Matches(*ShaderWarm::CurrentWarmStamp(warm, 0, 0x1234, 0x2206, 53)));
     REQUIRE_FALSE(marker->Matches(*ShaderWarm::CurrentWarmStamp(warm, 12, 0x1235, 0x2206, 53)));
     REQUIRE_FALSE(marker->Matches(*ShaderWarm::CurrentWarmStamp(warm, 12, 0x1234, 0x2207, 53)));
@@ -126,7 +125,6 @@ TEST_CASE("ShaderPrecache: a compute entry reads back like a pipeline cache entr
     REQUIRE(key.shared_memory_size == control.shared_memory);
     REQUIRE(key.workgroup_size == control.workgroup);
 
-    // The entry has no recorded reads: without guesses they are errors, with them the guesses.
     REQUIRE_THROWS_AS(env.ReadCbufValue(0, 0x40), Shader::LogicError);
     static const VideoCommon::GuessMissing guess{};
     env.SetGuessMissing(&guess);
@@ -143,7 +141,6 @@ TEST_CASE("ShaderPrecache: a program naming no texture bank reads bank 0", "[vid
     ShaderWarm::ComputeKey key{};
     const auto entry = ShaderWarm::ComputeEntry(lowered, {{1, 1, 1}, 0, 0}, key);
     u32 texture_bound{};
-    // num_envs, then six u64 counts and local memory before the texture bank.
     std::memcpy(&texture_bound, entry.data() + 4 + 6 * 8 + 4, sizeof(texture_bound));
     REQUIRE(texture_bound == 0);
 }
@@ -166,7 +163,7 @@ TEST_CASE("ShaderPrecache: only programs that read their PC need an address in t
     const auto live = PackNativeAmpereCode(header, relocatable, live_options, false);
     CHECK(VideoCommon::NativeShaderHash(live) == ShaderWarm::StageHash(warm.code));
 
-    constexpr std::array reads_pc{Instruction{{0x0004734e, 0, 0, 0}}, exit}; // LEPC R4
+    constexpr std::array reads_pc{Instruction{{0x0004734e, 0, 0, 0}}, exit};
     constexpr LoweringOptions geometry_options{
         .geometry = true, .native_code_address = live_options.native_code_address};
     REQUIRE(AnalyzeProgram(reads_pc, geometry_options));
@@ -214,9 +211,9 @@ TEST_CASE("ShaderPrecache: restored Ampere gather analysis stops at branch targe
           "[video_core][ampere]") {
     using namespace Shader::Ampere;
     constexpr std::array program{
-        Instruction{{0x00000947, 16, 0x03800000, 0}},       // @P0 BRA +0x20
-        Instruction{{0x00087802, 0x01020304, 0x00000f00, 0}}, // MOV R8, immediate
-        Instruction{{0x0000794d, 0, 0x03800000, 0}},         // Join
+        Instruction{{0x00000947, 16, 0x03800000, 0}},
+        Instruction{{0x00087802, 0x01020304, 0x00000f00, 0}},
+        Instruction{{0x0000794d, 0, 0x03800000, 0}},
     };
     const auto live = AnalyzeProgram(program);
     REQUIRE(live);
@@ -231,7 +228,7 @@ TEST_CASE("ShaderPrecache: restored Ampere gather analysis stops at branch targe
     WriteBytes(file, {reinterpret_cast<const char*>(entry.data()), entry.size()});
     std::ifstream in(file, std::ios::binary);
     in.exceptions(std::ifstream::failbit);
-    in.seekg(sizeof(u32)); // Number of environments in the entry
+    in.seekg(sizeof(u32));
     VideoCommon::FileEnvironment env;
     env.Deserialize(in);
     const auto restored = env.NativeAmpereProgram();
@@ -259,7 +256,6 @@ TEST_CASE("ShaderPrecache: a file from an older builder or cache version is stal
     header.append(reinterpret_cast<const char*>(&version), sizeof(version));
     WriteBytes(warm, header);
     const auto count = ShaderWarm::WarmCountPath(warm);
-    // Count files written before the builder version was recorded have two fields.
     WriteBytes(count, "0 12\n");
     REQUIRE(ShaderWarm::WarmFilesStale(warm).has_value());
     WriteBytes(count, fmt::format("0 12 {}\n", ShaderWarm::WarmBuilderVersion - 1));
@@ -323,7 +319,6 @@ TEST_CASE("ShaderPrecache: programs that cannot be lowered are refused", "[video
     REQUIRE(ShaderWarm::LowerProgram({}, lowered).has_value());
     const std::array<u8, 15> partial{};
     REQUIRE(ShaderWarm::LowerProgram(partial, lowered).has_value());
-    // One instruction with no exit: not a complete program.
     const std::array<u8, 16> no_exit{};
     REQUIRE(ShaderWarm::LowerProgram(no_exit, lowered).has_value());
     REQUIRE(lowered.code.empty());
@@ -348,7 +343,6 @@ TEST_CASE("PipelineCacheFile: a damaged last record keeps the records before it"
 
     TempDir dir;
     const auto file = dir.path / "vulkan.bin";
-    // A crash in the middle of an append leaves half of the third record.
     WriteBytes(file, header + records.substr(0, record_size * 2 + record_size / 2));
 
     size_t loaded = 0;
@@ -412,18 +406,14 @@ TEST_CASE("PipelineCacheFile: a build gets its own cache back after another vers
         return loaded;
     };
 
-    // A newer build sets the older cache aside and starts empty.
     WriteBytes(file, cache(7, 2));
     REQUIRE(load(8) == 0);
     REQUIRE_FALSE(std::filesystem::exists(file));
     REQUIRE(std::filesystem::exists(backup(7)));
 
-    // The older build takes it back.
     REQUIRE(load(7) == 2);
     REQUIRE_FALSE(std::filesystem::exists(backup(7)));
 
-    // The newer build finds the older cache in place and its own set aside: it takes its own
-    // instead of upgrading the older one.
     WriteBytes(backup(8), cache(8, 3));
     VideoCommon::CacheUpgrade upgrade;
     REQUIRE(load(8, &upgrade) == 3);
@@ -431,7 +421,6 @@ TEST_CASE("PipelineCacheFile: a build gets its own cache back after another vers
     REQUIRE(std::filesystem::exists(backup(7)));
     REQUIRE_FALSE(std::filesystem::exists(backup(8)));
 
-    // Only the two newest set-aside caches are kept.
     WriteBytes(backup(3), cache(3, 1));
     WriteBytes(backup(4), cache(4, 1));
     const auto now = std::filesystem::file_time_type::clock::now();

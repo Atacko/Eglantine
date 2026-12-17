@@ -11,4 +11,4 @@ namespace Common::FeralGamemode {
 void Start() noexcept;
 void Stop() noexcept;
 
-} // namespace Common::FeralGamemode
+}

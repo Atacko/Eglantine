@@ -22,7 +22,6 @@
 
 namespace Vulkan {
 
-// Prefer small grow rates to avoid saturating the descriptor pool with barely used pipelines
 constexpr size_t SETS_GROW_RATE = 16;
 constexpr s32 SCORE_THRESHOLD = 3;
 
@@ -120,14 +119,12 @@ vk::DescriptorSets DescriptorAllocator::AllocateDescriptors(size_t count) {
     if (!new_sets.IsOutOfPoolMemory()) {
         return new_sets;
     }
-    // Our current pool is out of memory. Allocate a new one and retry
     AllocatePool(*device, *bank);
     allocate_info.descriptorPool = *bank->pools.back();
     new_sets = bank->pools.back().Allocate(allocate_info);
     if (!new_sets.IsOutOfPoolMemory()) {
         return new_sets;
     }
-    // After allocating a new pool, we are out of memory again. We can't handle this from here.
     throw vk::Exception(VK_ERROR_OUT_OF_POOL_MEMORY);
 }
 
@@ -165,4 +162,4 @@ DescriptorBank& DescriptorPool::Bank(const Device& device, const DescriptorBankI
     return bank;
 }
 
-} // namespace Vulkan
+}

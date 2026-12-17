@@ -12,24 +12,13 @@
 #include "common/common_types.h"
 #include "video_core/vulkan_common/vulkan.h"
 
-/// Sampler diagnostics shared by the legacy texture cache and the NVN HLE replay. All of them are
-/// read from the environment once, when the first sampler is created, and cost nothing per draw.
-///
-///  - `EDEN_NX2_FORCE_FILTER=linear|point|nearest`: every guest sampler gets that filter (mag, min and
-///    mip). `linear` also drops the guest's LOD clamp (min 0, max none) so minified art uses its
-///    mips; `point` / `nearest` forces nearest filtering and anisotropy 1.
-///  - `EDEN_NX2_FORCE_ANISO=<n>`: max anisotropy n (1..16) on every sampler whose min and mag
-///    filters end up linear.
-///  - `EDEN_NX2_SAMPLER_DIAGNOSTICS`: the first 64 created samplers are logged.
-///
-/// The filter override idea and the LOD-clamp drop come from Duck912's sampler diagnostics.
 namespace VideoCore::SamplerOverrides {
 
 enum class ForcedFilter : u32 { None, Linear, Point };
 
 struct Config {
     ForcedFilter filter{};
-    u32 anisotropy{}; ///< 0: not forced
+    u32 anisotropy{};
     bool diagnostics{};
 };
 
@@ -42,7 +31,6 @@ struct Config {
                                 : ForcedFilter::Linear;
         }
         if (const char* aniso = std::getenv("EDEN_NX2_FORCE_ANISO"); aniso != nullptr) {
-            // Invalid or non-positive values leave the override off.
             char* end = nullptr;
             const long value = std::strtol(aniso, &end, 10);
             if (end != aniso && *end == '\0' && value > 0) {
@@ -55,7 +43,6 @@ struct Config {
     return config;
 }
 
-/// True for the first 64 calls once `EDEN_NX2_SAMPLER_DIAGNOSTICS` is set.
 [[nodiscard]] inline bool ShouldLog() {
     if (!Get().diagnostics) {
         return false;
@@ -64,8 +51,6 @@ struct Config {
     return logged.fetch_add(1, std::memory_order_relaxed) < 64;
 }
 
-/// Applies the filter and anisotropy overrides to a sampler's filters; returns whether it changed
-/// anything it was configured to change (the sampler counts as forced).
 inline bool ApplyFilters(VkFilter& mag, VkFilter& min, VkSamplerMipmapMode& mip, f32& anisotropy) {
     const Config& config = Get();
     bool forced = false;
@@ -74,7 +59,6 @@ inline bool ApplyFilters(VkFilter& mag, VkFilter& min, VkSamplerMipmapMode& mip,
         mag = point ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         min = mag;
         mip = point ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
-        // Vulkan requires linear min/mag filters whenever anisotropy is enabled.
         if (point) {
             anisotropy = 1.0f;
         }
@@ -87,9 +71,6 @@ inline bool ApplyFilters(VkFilter& mag, VkFilter& min, VkSamplerMipmapMode& mip,
     return forced;
 }
 
-/// `EDEN_NX2_FORCE_FILTER=linear`: the guest's LOD clamp is dropped for every forced sampler (tests
-/// whether it is what leaves minified art on mip 0); point mode keeps it. Returns whether the range
-/// was replaced.
 inline bool ApplyLod(f32& min_lod, f32& max_lod) {
     if (Get().filter != ForcedFilter::Linear) {
         return false;
@@ -99,4 +80,4 @@ inline bool ApplyLod(f32& min_lod, f32& max_lod) {
     return true;
 }
 
-} // namespace VideoCore::SamplerOverrides
+}

@@ -25,7 +25,6 @@ Swapchain::Swapchain(
     , device{device_}
     , scheduler{scheduler_}
 {
-    // VTX-HLE presents frames the renderer's scheduler did not render (PresentTimeline).
     if (Settings::ResolveNvnHle().hle && device.HasTimelineSemaphore()) {
         static constexpr VkSemaphoreTypeCreateInfo timeline_ci{
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
@@ -47,4 +46,4 @@ Swapchain::Swapchain(
     }
 }
 
-} // namespace Vulkan
+}

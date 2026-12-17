@@ -38,9 +38,7 @@ namespace {
 using VideoCore::Surface::PixelFormat;
 
 constexpr size_t SIZE_CAP = size_t{2} << 30;
-/// RecordingSampledTextures: a sampled capture is running.
 std::atomic<bool> recording_sampled{};
-/// RecordingWrittenImages: a capture is running.
 std::atomic<bool> recording_capture{};
 constexpr size_t STAGING_BUDGET = size_t{256} << 20;
 
@@ -59,7 +57,6 @@ int Channels(const u8* pixel, int count, std::array<float, 4>& out, Convert&& co
     return count;
 }
 
-/// Unsigned float with a 5-bit exponent, as in half, B10G11R11 and friends.
 float PackedFloat(u32 bits, int mantissa_bits) {
     const u32 exponent = bits >> mantissa_bits;
     const u32 mantissa = bits & ((1U << mantissa_bits) - 1);
@@ -91,7 +88,6 @@ float Identity(float value) {
     return value;
 }
 
-/// Returns the number of channels, or 0 when the format has no preview.
 int DecodePixel(PixelFormat format, const u8* pixel, std::array<float, 4>& out) {
     out = {0.0f, 0.0f, 0.0f, 1.0f};
     switch (format) {
@@ -156,7 +152,6 @@ bool IsFloat(PixelFormat format) {
     }
 }
 
-/// Float targets hold linear values, so the preview encodes them to sRGB; UNORM bytes are kept.
 u8 PreviewByte(float value, bool encode) {
     if (!(value > 0.0f)) {
         return 0;
@@ -214,7 +209,6 @@ std::string_view WrapName(VkSamplerAddressMode mode) {
     }
 }
 
-/// The host sampler state and the raw guest TSC words it came from.
 std::string SamplerJson(const Sampler* sampler) {
     if (!sampler) {
         return {};
@@ -240,7 +234,7 @@ std::string SamplerJson(const Sampler* sampler) {
         tsc);
 }
 
-} // Anonymous namespace
+}
 
 FrameDump::FrameDump(const Device& device_, MemoryAllocator& memory_allocator_,
                      Scheduler& scheduler_)
@@ -254,7 +248,6 @@ FrameDump::FrameDump(const Device& device_, MemoryAllocator& memory_allocator_,
     start = std::chrono::steady_clock::now();
     const char* const at = std::getenv("EDEN_NX2_FRAME_DUMP_AT");
     const std::string_view value = at ? at : "60";
-    // "file" captures once <dir>/capture.now exists, so a frame can be picked while playing.
     schedule.Configure(value, directory / "capture.now",
                        sampled_value && *sampled_value != '\0' && *sampled_value != '0');
     LOG_INFO(Render_Vulkan, "Frame dump armed: dir={} at={}",
@@ -325,7 +318,6 @@ std::optional<FrameDump::Target> FrameDump::MakeTarget(ImageView& view, u32 slot
     }
     DepthEncoding depth_encoding = DepthEncoding::None;
     if (stencil) {
-        // The stencil aspect copies as one byte a pixel, whatever the depth part is.
         switch (
             MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, info.format).format) {
         case VK_FORMAT_D16_UNORM_S8_UINT:
@@ -338,7 +330,6 @@ std::optional<FrameDump::Target> FrameDump::MakeTarget(ImageView& view, u32 slot
             return std::nullopt;
         }
     } else if (type != SurfaceType::ColorTexture) {
-        // The depth aspect copies in the host format's layout, which may differ from the guest's.
         switch (
             MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, info.format).format) {
         case VK_FORMAT_D16_UNORM:
@@ -439,7 +430,6 @@ bool FrameDump::BeginPass(const void* framebuffer, std::span<ImageView* const> c
             pass_targets.push_back(*target);
         }
     }
-    // The depth-stencil attachment as rt8 (depth) and rt9 (stencil), at the end of the pass.
     if (depth_stencil) {
         if (const auto target = MakeTarget(*depth_stencil, 8)) {
             pass_targets.push_back(*target);
@@ -484,7 +474,7 @@ std::optional<std::pair<GPUVAddr, u32>> SampledKey(const FrameDump::Sampled& tex
                                           (static_cast<u32>(texture.view->range.base.level) << 8) |
                                           static_cast<u32>(texture.view->range.base.layer)};
 }
-} // Anonymous namespace
+}
 
 bool FrameDump::RecordSampled(const Sampled& texture, u32 index, std::string name,
                               std::string tags) {
@@ -617,8 +607,6 @@ bool FrameDump::NoteBuffers(bool compute, std::span<const u64> shader_hashes,
         const size_t program = compute ? 0 : buffer.stage + 1;
         const u64 shader = program < shader_hashes.size() ? shader_hashes[program] : 0;
         const bool from_host = buffer.guest.empty();
-        // Guest-read buffers are recorded again whenever their bytes change between draws, so
-        // per-draw constants (inline cbuf writes) show the value each draw saw.
         const u64 contents =
             from_host ? 0
                       : Common::CityHash64(reinterpret_cast<const char*>(buffer.guest.data()),
@@ -1227,4 +1215,4 @@ bool RecordingWrittenImages() noexcept {
     return recording_capture.load(std::memory_order_relaxed);
 }
 
-} // namespace Vulkan
+}

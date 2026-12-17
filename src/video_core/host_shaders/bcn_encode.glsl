@@ -1,26 +1,15 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/* This tree's BC1/BC3/BC4/BC5 block encoders, the body bc_encoder.comp and astc_bc.comp share so
-   the fused and two-pass paths write the same bytes. The caller declares blocks_x, blocks_y,
-   width, height, the output as `uvec2 blocks[]`, and Texel(i) - the i-th of the block's sixteen
-   texels. MODE_* and REFINE select the format and the refined endpoints.
 
-   The texels come in through Texel() rather than an array of vec4 because a fused pass already
-   holds a decoded ASTC block's state: sixteen vec4 on top of it is 64 registers, where sixteen
-   packed RGBA8 words are 16, and registers are what decides how many workgroups the GPU keeps in
-   flight. The two-pass encoder defines Texel() over its vec4 array and pays what it always paid. */
-
-/* the i-th texel of the block, RGBA in 0..1: the including shader's */
 vec4 Texel(int i);
 
-const uint MODE_BC1 = 0u;        // punch-through where a texel's alpha is below 0.5
+const uint MODE_BC1 = 0u;
 const uint MODE_BC3 = 1u;
-const uint MODE_BC4 = 2u;        // red
-const uint MODE_BC5 = 3u;        // red, and alpha as green
-const uint MODE_BC1_OPAQUE = 4u; // four-colour mode for every block
+const uint MODE_BC4 = 2u;
+const uint MODE_BC5 = 3u;
+const uint MODE_BC1_OPAQUE = 4u;
 const uint MODE_MASK = 15u;
-// Colour endpoints along the principal axis, refit by least squares (EncodeColorRefined).
 const uint REFINE = 16u;
 
 uint Pack565(vec3 color) {
@@ -39,8 +28,6 @@ float Distance2(vec3 a, vec3 b) {
     return dot(d, d);
 }
 
-// BC1 colour block. With punch_through (BC1 only), texels with alpha < 0.5 use the transparent
-// index of the three-colour mode; otherwise the four-colour mode is used (BC3 always decodes so).
 uvec2 EncodeColor(bool punch_through) {
     vec3 lo = vec3(1.0);
     vec3 hi = vec3(0.0);
@@ -52,7 +39,6 @@ uvec2 EncodeColor(bool punch_through) {
         hi = max(hi, Texel(i).rgb);
     }
     if (any(greaterThan(lo, hi))) {
-        // Every texel transparent: colour0 == colour1 selects three-colour mode, index 3.
         return uvec2(0u, 0xFFFFFFFFu);
     }
     const vec3 center = (lo + hi) * 0.5;
@@ -80,7 +66,6 @@ uvec2 EncodeColor(bool punch_through) {
 
     uint q0 = Pack565(e0);
     uint q1 = Pack565(e1);
-    // Four-colour mode needs colour0 > colour1, three-colour mode colour0 <= colour1.
     if (punch_through ? q0 > q1 : q0 < q1) {
         const uint t = q0;
         q0 = q1;
@@ -120,9 +105,6 @@ uvec2 EncodeColor(bool punch_through) {
     return uvec2(q0 | (q1 << 16), indices);
 }
 
-// A four-colour block of endpoints `q0` and `q1` (565, in either order): the texels' nearest
-// palette entries in `block` (all index 0 when the endpoints are equal), the squared error of the
-// texels in `real` (bit i: texel i is inside the level, not an edge block's repeat) returned.
 float FitFourColor(uint real, uint q0, uint q1, out uvec2 block) {
     if (q0 < q1) {
         const uint t = q0;
@@ -163,11 +145,8 @@ float FitFourColor(uint real, uint q0, uint q1, out uvec2 block) {
     return error;
 }
 
-// Least-squares endpoints for the indices of `block` (index 0: colour0, 1: colour1, 2 and 3 at a
-// third and two thirds) over the texels in `real`, as 565 codes; false when the indices don't
-// determine them.
 bool RefitFourColor(uint real, uvec2 block, out uint q0, out uint q1) {
-    vec3 sums = vec3(0.0); // aa, ab, bb
+    vec3 sums = vec3(0.0);
     vec3 ax = vec3(0.0);
     vec3 bx = vec3(0.0);
     for (int i = 0; i < 16; ++i) {
@@ -190,13 +169,6 @@ bool RefitFourColor(uint real, uvec2 block, out uint q0, out uint q1) {
     return true;
 }
 
-// Four-colour block with better endpoints than EncodeColor (the endpoint fitting of
-// bc7_encoder.comp): the best of EncodeColor's box corners and the extremes of the texels along
-// their principal axis (inset by 1/16), two least-squares refits of the best one's indices, then
-// single 565 steps of each endpoint channel while they lower the error. Every index is chosen
-// from the whole four-entry palette (what the BC7 encoder's neighbour check approximates), and
-// the error of the texels inside the level (`real`) decides, so no block ends worse than
-// EncodeColor's.
 uvec2 EncodeColorRefined(uint real) {
     uvec2 best_block = EncodeColor(false);
     float best =
@@ -210,7 +182,7 @@ uvec2 EncodeColorRefined(uint real) {
         mean += ((real >> i) & 1u) != 0u ? Texel(i).rgb : vec3(0.0);
     }
     mean /= count;
-    vec3 cov0 = vec3(0.0); // rows of the covariance matrix
+    vec3 cov0 = vec3(0.0);
     vec3 cov1 = vec3(0.0);
     vec3 cov2 = vec3(0.0);
     for (int i = 0; i < 16; ++i) {
@@ -219,7 +191,6 @@ uvec2 EncodeColorRefined(uint real) {
         cov1 += d * d.g;
         cov2 += d * d.b;
     }
-    // Power iteration from the row of the widest channel.
     vec3 axis = cov0.r >= cov1.g && cov0.r >= cov2.b ? cov0 : (cov1.g >= cov2.b ? cov1 : cov2);
     for (int k = 0; k < 4; ++k) {
         const float length2 = dot(axis, axis);
@@ -262,7 +233,6 @@ uvec2 EncodeColorRefined(uint real) {
         best = error;
         best_block = block;
     }
-    // The refit rounds each channel on its own: try the neighbouring codes.
     for (int pass = 0; pass < 2; ++pass) {
         bool improved = false;
         for (uint c = 0u; c < 6u; ++c) {
@@ -298,8 +268,6 @@ uvec2 EncodeColorRefined(uint real) {
     return best_block;
 }
 
-// BC4 block (and BC3's alpha block) of `values`: eight-value mode (value0 > value1), indices
-// 0 = value0, 1 = value1, 2..7 the ramp from value0 to value1.
 uvec2 EncodeChannel(in float values[16]) {
     float lo = 1.0;
     float hi = 0.0;

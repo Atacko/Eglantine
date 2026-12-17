@@ -253,7 +253,6 @@ public:
         return this->GetRandomAlignedRegion(size + 2 * guard_size, alignment, type_id) + guard_size;
     }
 
-    // Iterator accessors.
     iterator begin() {
         return m_tree.begin();
     }
@@ -286,7 +285,6 @@ public:
         return m_tree.iterator_to(ref);
     }
 
-    // Content management.
     bool empty() const {
         return m_tree.empty();
     }
@@ -340,10 +338,8 @@ public:
 
     template <typename... Args>
     KMemoryRegion* Allocate(Args&&... args) {
-        // Ensure we stay within the bounds of our heap.
         ASSERT(m_num_regions < MaxMemoryRegions);
 
-        // Create the new region.
         KMemoryRegion* region = std::addressof(m_region_heap[m_num_regions++]);
         std::construct_at(region, std::forward<Args>(args)...);
 
@@ -355,4 +351,4 @@ private:
     size_t m_num_regions{};
 };
 
-} // namespace Kernel
+}

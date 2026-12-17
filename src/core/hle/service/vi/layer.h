@@ -81,4 +81,4 @@ private:
     bool m_is_open{};
 };
 
-} // namespace Service::VI
+}

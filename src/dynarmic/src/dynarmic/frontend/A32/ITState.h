@@ -64,4 +64,4 @@ inline bool operator!=(ITState lhs, ITState rhs) {
     return !operator==(lhs, rhs);
 }
 
-}  // namespace Dynarmic::A32
+}

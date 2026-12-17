@@ -31,7 +31,6 @@ constexpr u32 DefaultCount = 64;
 constexpr u32 MaxCount = 100'000;
 constexpr const char* RequestFileName = "nx2-request.txt";
 
-/// The output folder shared by the commands of one request file.
 struct Batch {
     std::filesystem::path root;
     std::optional<std::filesystem::path> directory;
@@ -59,9 +58,6 @@ bool TrySwitchDefaultEnabled(std::string_view name) {
     if (value != nullptr) {
         return value[0] == '1';
     }
-    // TRY_RO_MIRROR_EXACT / TRY_STORAGE_RAW_WRITE_THROUGH: raw stores write through to the read-only
-    // and storage VTX-HLE pool mirrors, so raw-writing draws skip the whole-pool snapshot (OoT
-    // market: 345 -> 62 MiB copied each way per present, +2.5 fps). On by default; =0 opts out.
     return name == "TRY_NATIVE_F32_ATOMICS" || name == "TRY_ATOMIC_RESERVE" ||
            name == "TRY_RO_MIRROR_EXACT" || name == "TRY_STORAGE_RAW_WRITE_THROUGH";
 }
@@ -139,18 +135,17 @@ void InstallBuiltins() {
     });
 }
 
-} // namespace
+}
 
 namespace Detail {
 std::atomic<s64> g_next_poll_ns{0};
-} // namespace Detail
+}
 
 const std::filesystem::path& Request::Directory() const {
     Batch& b = *batch;
     if (!b.directory) {
         std::filesystem::path path = b.root / "diag" / TimestampName();
         std::error_code error;
-        // Two request files inside one second get distinct folders.
         for (u32 n = 2; std::filesystem::exists(path, error) && n < 1000; ++n) {
             path = b.root / "diag" / fmt::format("{}-{}", TimestampName(), n);
         }
@@ -252,7 +247,6 @@ void SetUserDirectoryForTesting(std::filesystem::path directory) {
 }
 
 void Detail::PollSlow(s64 now_ns) {
-    // Another thread may be polling at the same time: only one proceeds per interval.
     s64 expected = g_next_poll_ns.load(std::memory_order_relaxed);
     if (now_ns < expected ||
         !g_next_poll_ns.compare_exchange_strong(expected, now_ns + PollIntervalNs,
@@ -280,12 +274,11 @@ void Detail::PollSlow(s64 now_ns) {
     if (!std::filesystem::exists(file, error)) {
         return;
     }
-    // Take the file first: a tool replacing it while we read must not lose its commands.
     const std::filesystem::path taken = root / (std::string{RequestFileName} + ".taken");
     std::filesystem::remove(taken, error);
     std::filesystem::rename(file, taken, error);
     if (error) {
-        return; // the writer still holds it; try again at the next poll
+        return;
     }
     std::string text;
     bool read_ok = false;
@@ -300,7 +293,6 @@ void Detail::PollSlow(s64 now_ns) {
     }
     if (!read_ok) {
         LOG_ERROR(Core, "[diag] cannot read {}", taken.string());
-        // Put the request back so the next poll retries it, unless a newer one replaced it.
         if (!std::filesystem::exists(file, error)) {
             std::filesystem::rename(taken, file, error);
         }
@@ -394,4 +386,4 @@ Budget& FrameBudget() {
     return budget;
 }
 
-} // namespace Common::DiagRequest
+}

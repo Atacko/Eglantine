@@ -42,13 +42,13 @@ IAudioDevice::IAudioDevice(Core::System& system_, u64 applet_resource_user_id, u
         {12, D<&IAudioDevice::QueryAudioDeviceOutputEvent>, "QueryAudioDeviceOutputEvent"},
         {13, D<&IAudioDevice::GetActiveAudioDeviceName>, "GetActiveAudioOutputDeviceName"},
         {14, D<&IAudioDevice::ListAudioOutputDeviceName>, "ListAudioOutputDeviceName"},
-        {15, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioInputDeviceNotification"}, //17.0.0+
-        {16, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioInputDeviceNotification"}, //17.0.0+
-        {17, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioOutputDeviceNotification"}, //17.0.0+
-        {18, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioOutputDeviceNotification"}, //17.0.0+
-        {19, D<&IAudioDevice::SetAudioDeviceOutputVolumeAutoTuneEnabled>, "SetAudioDeviceOutputVolumeAutoTuneEnabled"}, //18.0.0+
-        {20, D<&IAudioDevice::IsAudioDeviceOutputVolumeAutoTuneEnabled>, "IsAudioDeviceOutputVolumeAutoTuneEnabled"}, //18.0.0+
-        {21, &IAudioDevice::StubReplyZeroed, "IsActiveOutputDeviceEstimatedLowLatency"} //21.0.0+
+        {15, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioInputDeviceNotification"},
+        {16, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioInputDeviceNotification"},
+        {17, D<&IAudioDevice::AcquireAudioDeviceNotification>, "AcquireAudioOutputDeviceNotification"},
+        {18, D<&IAudioDevice::ReleaseAudioDeviceNotification>, "ReleaseAudioOutputDeviceNotification"},
+        {19, D<&IAudioDevice::SetAudioDeviceOutputVolumeAutoTuneEnabled>, "SetAudioDeviceOutputVolumeAutoTuneEnabled"},
+        {20, D<&IAudioDevice::IsAudioDeviceOutputVolumeAutoTuneEnabled>, "IsAudioDeviceOutputVolumeAutoTuneEnabled"},
+        {21, &IAudioDevice::StubReplyZeroed, "IsActiveOutputDeviceEstimatedLowLatency"}
     };
     RegisterHandlers(functions);
 
@@ -63,7 +63,6 @@ IAudioDevice::~IAudioDevice() {
 bool IAudioDevice::CaptureSaveState(SaveStateBlob& out) {
     Core::SaveState::ServiceBlobs::AudioDeviceState state{};
     {
-        // IsSignaled asserts that the caller holds the scheduler lock.
         Kernel::KScopedSchedulerLock lk{system.Kernel()};
         state.event_signaled = event->GetReadableEvent().IsSignaled(system.Kernel()) ? 1 : 0;
         state.notification_signaled =
@@ -89,7 +88,6 @@ bool IAudioDevice::RestoreSaveState(const SaveStateBlob& blob) {
     if (!state.Serialize(ar) || ar.Remaining() != 0) {
         return false;
     }
-    // SVCI skips same-boot loads, so restore both event signals here as well.
     if (state.event_signaled != 0) {
         event->Signal(system.Kernel());
     } else {
@@ -206,9 +204,6 @@ Result IAudioDevice::QueryAudioDeviceOutputEvent(OutCopyHandle<Kernel::KReadable
     R_SUCCEED();
 }
 
-// 15/17(u64): an event that fires when the input/output device set changes, which it never
-// does here. Switch 2 titles (Kirby Air Riders, Switch Sports) ask for it; the auto stub
-// replied without a handle.
 Result IAudioDevice::AcquireAudioDeviceNotification(OutCopyHandle<Kernel::KReadableEvent> out_event,
                                                     u64 unknown) {
     LOG_DEBUG(Service_Audio, "called, unknown={:#x}", unknown);
@@ -257,4 +252,4 @@ Result IAudioDevice::IsAudioDeviceOutputVolumeAutoTuneEnabled(Out<bool> out_enab
     R_SUCCEED();
 }
 
-} // namespace Service::Audio
+}

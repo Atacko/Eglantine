@@ -38,7 +38,6 @@ public:
               std::list<Layer>& layers, std::span<const Tegra::FramebufferConfig> configs,
               const Layout::FramebufferLayout& layout, Frame* dst);
 
-    /// Records one opaque layer through the push-descriptor layout used by NVN replay.
     [[nodiscard]] std::shared_ptr<void> RecordTexture(vk::CommandBuffer cmd, const Frame& dst, VkImageView source,
                        const Common::Rectangle<f32>& crop,
                        const Common::Rectangle<u32>& rect) const;
@@ -66,4 +65,4 @@ private:
     vk::Pipeline coverage_pipeline;
 };
 
-} // namespace Vulkan
+}

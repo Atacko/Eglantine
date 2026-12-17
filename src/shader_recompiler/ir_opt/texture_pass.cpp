@@ -100,10 +100,6 @@ constexpr u32 DESCRIPTOR_SIZE = 8;
 constexpr u32 DESCRIPTOR_SIZE_SHIFT = u32(std::countr_zero(DESCRIPTOR_SIZE));
 constexpr u32 DESCRIPTOR_MAX_COUNT = 1024;
 
-/// Matches a dynamic cbuf offset of FindUMsb32(mask) * stride (+ add), the shape of a loop over
-/// the set bits of a mask (i = msb(mask); mask ^= 1 << i), as Welcome Tour's lighting does over
-/// 192- and 304-byte records. The product may be lowered to 16-bit halves:
-/// ((hi16(m) * C) << 16) + (lo16(m) * C + add). Only 32 elements can be reached.
 bool MatchSetBitIndex(const IR::U32& dynamic_offset, IR::U32& msb, u32& stride, u32& add) {
     const auto is_msb = [](const IR::Value& v) {
         return !v.IsImmediate() && v.InstRecursive()->GetOpcode() == IR::Opcode::FindUMsb32;
@@ -158,7 +154,6 @@ bool MatchSetBitIndex(const IR::U32& dynamic_offset, IR::U32& msb, u32& stride, 
     for (size_t order = 0; order < 2; ++order) {
         const IR::Value high_part{sum->Arg(order)};
         const IR::Value low_part{sum->Arg(1 - order)};
-        // (hi16(m) * C) << 16
         if (high_part.IsImmediate()) {
             continue;
         }
@@ -173,7 +168,6 @@ bool MatchSetBitIndex(const IR::U32& dynamic_offset, IR::U32& msb, u32& stride, 
             continue;
         }
         IR::Inst* const hi_src{ubfe_of(hi_factor, 16, 16)};
-        // lo16(m) * C + add, or lo16(m) * C
         IR::Value lo_mul{low_part};
         u32 lo_add{};
         if (!low_part.IsImmediate() &&
@@ -443,7 +437,6 @@ bool IsBindless(const IR::Inst& inst) {
 bool IsTextureInstruction(const IR::Inst& inst) {
     return IndexedInstruction(inst) != IR::Opcode::Void;
 }
-// Per-pass caches
 
 static inline u32 ReadCbufCached(Environment& env, u32 index, u32 offset) {
     const CbufWordKey k{index, offset};
@@ -455,10 +448,6 @@ static inline u32 ReadCbufCached(Environment& env, u32 index, u32 offset) {
 }
 
 static inline u32 GetTextureHandleCached(Environment& env, const ConstBufferAddr& cbuf) {
-    // Must all be uniquely different variables
-    // If has secondary, then it will be cbuf.secondary_{index|offset}, else its 0.
-    // So we can just hand it out the raw variable without using sec_idx or sec_off
-    // because comparing 0 against 0 will yield true.
     const HandleKey hk{cbuf.index, cbuf.offset, cbuf.shift_left, cbuf.secondary_index, cbuf.secondary_offset, cbuf.secondary_shift_left, cbuf.count, cbuf.has_secondary};
     if (auto it = env.handle_cache.find(hk); it != env.handle_cache.end())
         return it->second;
@@ -471,10 +460,6 @@ static inline u32 GetTextureHandleCached(Environment& env, const ConstBufferAddr
     return handle;
 }
 
-// Cached variants of existing helpers
-// A handle computed per draw has no descriptor to read at translation time: assume an ordinary
-// floating-point 2D texture, the instruction's own type deciding the rest (see the TexturePass
-// ImageQueryDimensions case, which has none).
 static inline TextureType ReadTextureTypeCached(Environment& env, const ConstBufferAddr& cbuf) {
     if (cbuf.handle_program != ~0U) return TextureType::Color2D;
     return env.ReadTextureType(GetTextureHandleCached(env, cbuf));
@@ -520,9 +505,6 @@ bool IsMemoryLoad(IR::Opcode opcode) {
 }
 
 std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
-    // A value loaded from memory is not a constant buffer word, whatever its address is built
-    // from: the search does not look into a load's operands (a handle read from a storage
-    // buffer would otherwise be taken from the buffer's address in the constant buffer).
     const IR::Value start{ResolveConditionalPhi(value, block)};
     if (start.IsImmediate()) {
         return std::nullopt;
@@ -554,9 +536,7 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
     return std::nullopt;
 }
 
-// Builds a handle program (shader_info.h) for a value computed from constant buffer and storage
-// buffer words; false when the value depends on anything else.
-thread_local IR::Opcode g_handle_failure{IR::Opcode::Void}; // the first operation not supported
+thread_local IR::Opcode g_handle_failure{IR::Opcode::Void};
 
 bool IsUndefined(IR::Opcode opcode) {
     return opcode == IR::Opcode::UndefU1 || opcode == IR::Opcode::UndefU8 ||
@@ -564,8 +544,6 @@ bool IsUndefined(IR::Opcode opcode) {
            opcode == IR::Opcode::UndefU64;
 }
 
-// Values already emitted by the program being built, by the slot that keeps them, how many slots
-// are in use, and how deep in nested BuildHandleProgram calls the build is.
 thread_local std::unordered_map<const IR::Inst*, u32> g_handle_slots;
 thread_local u32 g_handle_slot_count{};
 thread_local int g_handle_depth{};
@@ -595,8 +573,6 @@ bool BuildHandleProgram(const IR::Value& value, std::vector<u32>& code, int& bud
     bool result;
     if (const auto it = g_handle_slots.find(inst); it != g_handle_slots.end()) {
         if (it->second == ~0U) {
-            // Reached again while building it: a loop carries the value, which no single
-            // evaluation can give.
             g_handle_failure = IR::Opcode::Phi;
             result = false;
         } else {
@@ -611,8 +587,6 @@ bool BuildHandleProgram(const IR::Value& value, std::vector<u32>& code, int& bud
         result = BuildHandleNode(value, code, budget, block);
         g_handle_slots.erase(inst);
         if (!result) {
-            // The Tee of every value the dropped code kept goes with it: a later use of one of
-            // them (another Phi input) must build it again, not load a slot nothing wrote.
             code.resize(start);
             std::erase_if(g_handle_slots, [first_slot](const auto& entry) {
                 return entry.second != ~0U && entry.second >= first_slot;
@@ -653,7 +627,6 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
         emit(op);
         return true;
     };
-    // A word of a constant buffer read or of a storage buffer load, at byte offset +extra.
     const auto load_word = [&](const IR::Inst* source, u32 extra) {
         const auto add_extra = [&] {
             if (extra != 0) {
@@ -698,8 +671,8 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
     switch (inst->GetOpcode()) {
     case IR::Opcode::Identity:
     case IR::Opcode::ConditionRef:
-    case IR::Opcode::ShuffleIndex: // a value made uniform (R2UR): the same in every lane
-    case IR::Opcode::VoteAny:      // of a condition on per-draw words only, the same in every lane
+    case IR::Opcode::ShuffleIndex:
+    case IR::Opcode::VoteAny:
     case IR::Opcode::VoteAll:
         return build(0);
     case IR::Opcode::GetCbufU32:
@@ -711,8 +684,6 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
         return load_word(inst->Arg(0).InstRecursive(), element.U32() * 4);
     }
     case IR::Opcode::Phi: {
-        // Keep the incoming value that is defined; of two, the one made uniform (the
-        // register-to-uniform move a conditional block makes for the handle).
         const IR::Value resolved{ResolveConditionalPhi(value, block)};
         if (resolved.IsImmediate() || resolved.InstRecursive() != inst) {
             return BuildHandleProgram(resolved, code, budget, block);
@@ -779,7 +750,7 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
     case IR::Opcode::LogicalOr: return binary(Op::LOr);
     case IR::Opcode::LogicalXor: return binary(Op::LXor);
     case IR::Opcode::LogicalNot: return unary(Op::LNot);
-    case IR::Opcode::GetZeroFromOp: // the flag a producing operation sets on its result
+    case IR::Opcode::GetZeroFromOp:
         if (!build(0)) return false;
         emit(Op::Immediate);
         code.push_back(0);
@@ -792,7 +763,6 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
         emit(Op::SLt);
         return true;
     case IR::Opcode::GetCarryFromOp: {
-        // The carry of a 32-bit addition: the sum below an operand.
         const IR::Value op{inst->Arg(0)};
         if (op.IsImmediate() || op.InstRecursive()->GetOpcode() != IR::Opcode::IAdd32) {
             g_handle_failure = inst->GetOpcode();
@@ -811,12 +781,10 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
         return build(0);
     case IR::Opcode::UndefU1:
     case IR::Opcode::UndefU32:
-        // Read before any write on some path: no value to compute, take zero.
         emit(Op::Immediate);
         code.push_back(0);
         return true;
     case IR::Opcode::BitFieldUExtract: {
-        // (base >> offset) & ((1 << count) - 1), the shift by 32 giving the all-ones mask.
         const auto mask = [&] {
             emit(Op::Immediate);
             code.push_back(1);
@@ -834,7 +802,6 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
         return true;
     }
     case IR::Opcode::BitFieldSExtract: {
-        // (base << (32 - offset - count)) >> (32 - count), arithmetic.
         if (!build(0)) return false;
         emit(Op::Immediate);
         code.push_back(32);
@@ -851,7 +818,6 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
         return true;
     }
     case IR::Opcode::BitFieldInsert: {
-        // (base & ~mask) | ((insert << offset) & mask), mask = ((1 << count) - 1) << offset.
         const auto mask = [&] {
             emit(Op::Immediate);
             code.push_back(1);
@@ -894,16 +860,10 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
     }
 }
 
-// Programs built while making the texture instructions of the pass running on this thread.
 thread_local std::vector<std::vector<u32>>* g_handle_programs{};
-// The program being made may look run-time handles up in the host's bindless table.
 thread_local bool g_bindless_allowed{};
-// The table is the emulated path's (HostTranslateInfo::emulated_bindless_table): only the
-// depth-compare samples it holds go to it, with the guest's handle as it is.
 thread_local bool g_bindless_emulated{};
 
-/// What the emulated table holds: depth-compare samples of a 2D, 2D array, cube or cube array
-/// texture.
 bool EmulatedTableSamples(const IR::Inst& inst) {
     switch (inst.GetOpcode()) {
     case IR::Opcode::BindlessImageSampleDrefImplicitLod:
@@ -1023,8 +983,6 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
     const IR::Value index{inst->Arg(0)};
     const IR::Value offset{inst->Arg(1)};
     if (!index.IsImmediate()) {
-        // Reading a bindless texture from variable indices is valid
-        // but not supported here at the moment
         return std::nullopt;
     }
     if (offset.IsImmediate()) {
@@ -1061,8 +1019,6 @@ std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst, Environme
     u32 element_stride{};
     u32 element_add{};
     static const bool set_bit_arrays{Common::EnvGate("EDEN_NX2_SET_BIT_ARRAYS")};
-    // VTX-HLE resolves handle arrays as consecutive handle slots (nvn_descriptor_layout.cpp),
-    // so its programs keep the shift form.
     if (!set_bit_arrays || env.IsNvnHleProgram() ||
         !MatchSetBitIndex(dynamic_offset, element_index, element_stride, element_add)) {
         element_stride = 0;
@@ -1095,15 +1051,12 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
         if (track_addr) {
             addr = *track_addr;
         } else {
-            // Read from a storage buffer (a handle table): computed for each draw.
             std::vector<u32> code;
             int budget = 4096;
             g_handle_failure = IR::Opcode::Void;
             if (!g_handle_programs || !BuildHandleProgram(inst.Arg(0), code, budget, block)) {
                 if (g_bindless_allowed && !IsStorageImageOpcode(IndexedInstruction(inst)) &&
                     (!g_bindless_emulated || EmulatedTableSamples(inst))) {
-                    // The handle depends on more than one draw can name (a light or material
-                    // record read per pixel): the host's bindless table is indexed with it.
                     return TextureInst{
                         .cbuf = ConstBufferAddr{
                             .index = 0,
@@ -1122,8 +1075,6 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                         .block = block,
                     };
                 }
-                // Not computable for a whole draw (a handle that changes in a loop): keep the
-                // earlier search through loads, which at least gives the shader a texture.
                 const std::optional<ConstBufferAddr> legacy{IR::BreadthFirstSearch(inst.Arg(0),
                     [&env, &host_info, block](const IR::Inst* candidate) {
                         return TryGetConstBuffer(candidate, env, host_info, block);
@@ -1249,7 +1200,6 @@ public:
                    desc.bindless == existing.bindless &&
                    desc.element_stride == existing.element_stride;
         })};
-        // TODO: Read this from TIC
         texture_descriptors[index].is_multisample |= desc.is_multisample;
         texture_descriptors[index].is_integer |= desc.is_integer;
         return index;
@@ -1272,7 +1222,6 @@ public:
 private:
     template <typename Descriptors, typename Descriptor, typename Func>
     static u32 Add(Descriptors& descriptors, const Descriptor& desc, Func&& pred) {
-        // TODO: Handle arrays
         const auto it{std::ranges::find_if(descriptors, pred)};
         if (it != descriptors.end()) {
             return static_cast<u32>(std::distance(descriptors.begin(), it));
@@ -1287,8 +1236,6 @@ private:
     ImageDescriptors& image_descriptors;
 };
 
-// Expects the sample's descriptor to be assigned: the size query reads the same texture (and
-// the same element of a descriptor array).
 void NormalizeRectangleCoordinates(IR::Block& block, IR::Inst& inst) {
     IR::IREmitter ir{block, IR::Block::InstructionList::s_iterator_to(inst)};
     const auto info{inst.Flags<IR::TextureInstInfo>()};
@@ -1350,10 +1297,9 @@ void PatchTexelFetch(IR::Block& block, IR::Inst& inst, TexturePixelFormat pixel_
                               ir.FPMul(ir.ConvertSToF(32, 32, ir.BitCast<IR::U32>(w)), max_value));
     inst.ReplaceUsesWith(converted);
 }
-} // Anonymous namespace
+}
 
 void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo& host_info) {
-    // reset per-pass caches
     env.cbuf_word_cache.clear();
     env.handle_cache.clear();
     env.track_cache.clear();
@@ -1372,7 +1318,6 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             to_replace.push_back(MakeInst(env, block, inst, host_info));
         }
     }
-    // Sort instructions to visit textures by constant buffer index, then by offset
     std::ranges::sort(to_replace, [](const auto& a, const auto& b) {
         if (a.cbuf.index != b.cbuf.index) return a.cbuf.index < b.cbuf.index;
         return a.cbuf.offset < b.cbuf.offset;
@@ -1390,7 +1335,6 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
     bool last_is_integer{false};
     const auto is_texture_pixel_format_integer{[&](const ConstBufferAddr& cbuf_addr) {
         if (cbuf_addr.handle_program != ~0U) {
-            // Every handle program is at cbuf 0 offset 0: the cache below can't tell them apart.
             return IsTexturePixelFormatIntegerCached(env, cbuf_addr);
         }
         if (has_last_is_integer && last_cbuf_index == cbuf_addr.index &&
@@ -1403,8 +1347,6 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         has_last_is_integer = true;
         return last_is_integer;
     }};
-    // A handle program has no descriptor to read a type from, and ImageQueryDimensions carries
-    // none: it takes the type of another instruction using the same handle.
     std::unordered_map<u32, TextureType> handle_program_types;
     std::unordered_map<const IR::Inst*, TextureType> bindless_types;
     for (const TextureInst& texture_inst : to_replace) {
@@ -1423,7 +1365,6 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         }
     }
     for (TextureInst& texture_inst : to_replace) {
-        // TODO: Handle arrays
         IR::Inst* const inst{texture_inst.inst};
         inst->ReplaceOpcode(IndexedInstruction(*inst));
 
@@ -1452,7 +1393,6 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             if (flags.type != TextureType::Color2D) {
                 break;
             }
-            // Normalized once the descriptor is known (below).
             is_rect_sample =
                 (!host_info.runtime_rectangle_sampling || program.stage == Stage::Compute) &&
                 !cbuf.bindless && ReadTextureTypeCached(env, cbuf) == TextureType::Color2DRect;
@@ -1468,10 +1408,6 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 break;
             }
             if (!cbuf.bindless && ReadTextureTypeCached(env, cbuf) == TextureType::Buffer) {
-                // Replace with the bound texture type only when it's a texture buffer
-                // If the instruction is 1D and the bound type is 2D, don't change the code and let
-                // the rasterizer robustness handle it
-                // This happens on Fire Emblem: Three Houses
                 flags.type.Assign(TextureType::Buffer);
             }
             break;
@@ -1479,7 +1415,7 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             break;
         }
         u32 index;
-        bool set_bit_form{}; // sampled set-bit table (ConstBufferAddr::element_stride)
+        bool set_bit_form{};
         u32 size_shift = cbuf.count > 1 ? DynamicDescriptorSizeShift(cbuf.dynamic_offset) : DESCRIPTOR_SIZE_SHIFT;
         u32 count = cbuf.count;
         switch (inst->GetOpcode()) {
@@ -1547,13 +1483,10 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
                 });
             } else {
                 if (cbuf.element_stride != 0) {
-                    // Set-bit indexed table: 32 elements element_stride bytes apart.
                     set_bit_form = true;
                     count = 32;
                 }
                 count = std::min(count, sampled_dynamic_cap);
-                // Depth-compare sampling returns a float in Vulkan, so its image must be float
-                // even when a garbage or unknown descriptor reads as an integer format.
                 static const bool depth_float_fix{Common::EnvGate("EGLANTINE_DEPTH_FLOAT_FIX")};
                 const bool is_integer{!cbuf.bindless && (!depth_float_fix || flags.is_depth == 0) &&
                                       is_texture_pixel_format_integer(cbuf)};
@@ -1583,11 +1516,8 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
         inst->SetFlags(flags);
 
         if (cbuf.bindless && g_bindless_emulated) {
-            // The emulated table is indexed with the guest's pool ids: the handle as it is.
             inst->SetArg(0, cbuf.handle);
         } else if (cbuf.bindless) {
-            // The table's index: the game's handle moved into the replay's global id space with
-            // the bases of the bound pools (an id of 0 stays 0, as RebaseHandleWord).
             const auto insert_point{IR::Block::InstructionList::s_iterator_to(*inst)};
             IR::IREmitter ir{*texture_inst.block, insert_point};
             const IR::U32 texture_id{ir.BitwiseAnd(cbuf.handle, ir.Imm32(0xFFFFF))};
@@ -1607,8 +1537,6 @@ void TexturePass(Environment& env, IR::Program& program, const HostTranslateInfo
             const auto insert_point{IR::Block::InstructionList::s_iterator_to(*inst)};
             IR::IREmitter ir{*texture_inst.block, insert_point};
             if (set_bit_form) {
-                // The set bit's index. FindUMsb32 of an empty mask (-1, which the loop never
-                // reaches) clamps to the last element.
                 inst->SetArg(0, ir.UMin(cbuf.element_index, ir.Imm32(count - 1)));
             } else {
                 const IR::U32 shift{ir.Imm32(size_shift)};
@@ -1652,4 +1580,4 @@ void JoinTextureInfo(Info& base, Info& source) {
     }
 }
 
-} // namespace Shader::Optimization
+}

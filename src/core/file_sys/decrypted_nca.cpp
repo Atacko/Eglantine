@@ -43,8 +43,6 @@ void Put(std::vector<u8>& out, std::size_t at, T value) {
 
 constexpr std::size_t HeaderSize = NcaHeader::Size + NcaHeader::FsCountMax * NcaFsHeader::Size;
 
-// The bytes of one section, from several storages over the same section offsets. A later
-// Set() wins where ranges overlap; uncovered bytes come from the raw section.
 class Pieces {
 public:
     void Set(s64 begin, s64 end, VirtualFile source) {
@@ -54,7 +52,6 @@ public:
     }
 
     VirtualFile Build(std::string name, s64 size, const VirtualFile& raw) const {
-        // begin -> (end, source), non-overlapping.
         std::map<s64, std::pair<s64, VirtualFile>> cover;
         for (const auto& piece : list) {
             const s64 begin = std::max<s64>(piece.begin, 0);
@@ -144,7 +141,6 @@ const void* CtrKey(const NcaReader& reader) {
                : reader.GetDecryptionKey(NcaHeader::DecryptionKey_AesCtr);
 }
 
-// The section's base AES-CTR stream, readable at any offset.
 VirtualFile BaseCtr(const NcaReader& reader, VirtualFile section, s64 fs_offset,
                     const NcaAesCtrUpperIv& upper_iv) {
     std::array<u8, AesCtrStorage::IvSize> iv{};
@@ -154,14 +150,9 @@ VirtualFile BaseCtr(const NcaReader& reader, VirtualFile section, s64 fs_offset,
     return std::make_shared<AlignmentMatchingStorage<NcaHeader::CtrBlockSize, 1>>(std::move(ctr));
 }
 
-// Marks a flattened sparse section in its reserved FS header bytes, as NXConverter does: its
-// holes hold no data (a sparse base is only read through its update), not damage.
 constexpr std::size_t SparseMarkerOffset = 0x1D0;
 constexpr std::array<u8, 4> SparseMarker{'D', 'S', 'P', 'F'};
 
-// A sparse section as its dense ciphertext: the physical extents where the sparse table maps
-// them, zeros elsewhere (the console applies SparseStorage before the section crypto).
-// The holes are added to `holes` as (begin, end) section offsets.
 VirtualFile DenseSparseSection(const NcaReader& reader, const NcaFsHeaderReader& header,
                                const VirtualFile& nca, s64 fs_size,
                                std::vector<std::pair<s64, s64>>& holes, std::string& error) {
@@ -187,7 +178,6 @@ VirtualFile DenseSparseSection(const NcaReader& reader, const NcaFsHeaderReader&
     }
     auto body = std::make_shared<OffsetVfsFile>(nca, physical_size, physical_offset);
 
-    // The table is AES-CTR encrypted with the sparse generation in its IV.
     std::array<u8, AesCtrStorage::IvSize> iv{};
     AesCtrStorage::MakeIv(iv.data(), iv.size(),
                           info.MakeAesCtrUpperIv(header.GetAesCtrUpperIv()).value,
@@ -239,8 +229,6 @@ VirtualFile DenseSparseSection(const NcaReader& reader, const NcaFsHeaderReader&
     return sparse;
 }
 
-// One section, decrypted the way the update and base readers of the console decrypt it.
-// A sparse section is given here as its dense ciphertext.
 VirtualFile DecryptSection(const NcaReader& reader, const NcaFsHeaderReader& header,
                            VirtualFile raw, s64 fs_offset, std::string name, std::string& error) {
     const s64 size = static_cast<s64>(raw->GetSize());
@@ -304,8 +292,6 @@ VirtualFile DecryptSection(const NcaReader& reader, const NcaFsHeaderReader& hea
             pieces.Set(patch.aes_ctr_ex_offset, patch.aes_ctr_ex_offset + patch.aes_ctr_ex_size,
                        base_ctr);
         }
-        // Patch metadata is in the base stream: one range through the metadata hash data, or
-        // the indirect table alone on older layouts.
         if (header.ExistsPatchMetaHashLayer() && patch.HasIndirectTable()) {
             const auto& meta = header.GetPatchMetaDataHashDataInfo();
             pieces.Set(patch.indirect_offset,
@@ -331,12 +317,11 @@ VirtualFile DecryptSection(const NcaReader& reader, const NcaFsHeaderReader& hea
 }
 
 struct Hfs0Entry {
-    s64 offset; // In the gamecard image.
+    s64 offset;
     s64 size;
     std::string name;
 };
 
-// The files of the HFS0 at `offset`, which must end at or before `end`.
 std::optional<std::vector<Hfs0Entry>> ReadHfs0(const VirtualFile& image, s64 offset, s64 end) {
     std::array<u8, 0x10> head{};
     if (offset < 0 || offset + 0x10 > end ||
@@ -381,7 +366,7 @@ std::optional<std::vector<Hfs0Entry>> ReadHfs0(const VirtualFile& image, s64 off
     return entries;
 }
 
-} // namespace
+}
 
 VirtualFile BuildPartitionFile(std::string name, const std::vector<VirtualFile>& files) {
     std::vector<u8> strings;
@@ -497,7 +482,6 @@ VirtualFile OpenDecryptedNca(VirtualFile nca, std::string& error) {
         }
         const auto offset = static_cast<s64>(reader.GetFsOffset(i));
         const auto end = static_cast<s64>(reader.GetFsEndOffset(i));
-        // A sparse section is larger than its stored bytes: the update brings what was cut.
         const bool sparse = fs_header.ExistsSparseLayer();
         if (end <= offset || (!sparse && static_cast<u64>(end) > nca->GetSize())) {
             error = fmt::format("FS section {} is out of range", i);
@@ -523,8 +507,6 @@ VirtualFile OpenDecryptedNca(VirtualFile nca, std::string& error) {
             return nullptr;
         }
         if (!holes.empty()) {
-            // Decryption turned the zero ciphertext of the holes into keystream: put zeros
-            // back, as NXConverter does (no data, and they compress to nothing).
             Pieces zeroed;
             const auto zeros = std::make_shared<StaticVfsFile>(u8{0}, end - offset);
             for (const auto& [begin, hole_end] : holes) {
@@ -539,7 +521,6 @@ VirtualFile OpenDecryptedNca(VirtualFile nca, std::string& error) {
         fs.encryption_type = EncryptionType::None;
         if (sparse) {
             auto* bytes = reinterpret_cast<u8*>(&fs);
-            // SparseInfo is flattened: drop it, and the sparse-only metadata hash record.
             std::memset(bytes + 0x148, 0, 0x30);
             if (bytes[5] != 0 && !fs_header.GetPatchInfo().HasIndirectTable()) {
                 bytes[5] = 0;
@@ -584,7 +565,6 @@ VirtualFile OpenDecryptedNca(VirtualFile nca, std::string& error) {
         at = offset + static_cast<s64>(plain->GetSize());
         parts.push_back(std::move(plain));
     }
-    // A sparse NCA's stored bytes are its sections' physical data: nothing follows them.
     if (!any_sparse && static_cast<u64>(at) < nca->GetSize()) {
         parts.push_back(std::make_shared<OffsetVfsFile>(nca, nca->GetSize() - at, at));
     }
@@ -651,11 +631,9 @@ VirtualFile OpenDecryptedGamecard(VirtualFile image, std::string& error) {
         return nullptr;
     }
 
-    // Offset in the image -> what replaces the bytes there, of the same size.
     std::map<s64, VirtualFile> replaced;
     replaced.emplace(0x100,
                      std::make_shared<VectorVfsFile>(std::vector<u8>{'D', 'X', 'C', 'I'}, "magic"));
-    // The files of every partition but update, which is the console firmware and stays as it is.
     std::vector<Hfs0Entry> files;
     for (const auto& partition : *partitions) {
         if (partition.name == "update") {
@@ -668,7 +646,6 @@ VirtualFile OpenDecryptedGamecard(VirtualFile image, std::string& error) {
         }
         files.insert(files.end(), entries->begin(), entries->end());
     }
-    // Tickets first: an NCA may come before its ticket.
     for (const auto& entry : files) {
         if (entry.name.ends_with(".tik") &&
             !Core::Crypto::KeyManager::Instance().AddTicket(Core::Crypto::Ticket::Read(
@@ -690,7 +667,6 @@ VirtualFile OpenDecryptedGamecard(VirtualFile image, std::string& error) {
             error = fmt::format("{}: {}", entry.name, error);
             return nullptr;
         }
-        // A sparse NCA grows when decrypted; it cannot keep its place in the image.
         if (plain->GetSize() != static_cast<std::size_t>(entry.size)) {
             error = fmt::format("{}: the decrypted NCA has another size (sparse NCA)", entry.name);
             return nullptr;
@@ -717,4 +693,4 @@ VirtualFile OpenDecryptedGamecard(VirtualFile image, std::string& error) {
     return ConcatenatedVfsFile::MakeConcatenatedFile(image->GetName(), std::move(parts));
 }
 
-} // namespace FileSys
+}

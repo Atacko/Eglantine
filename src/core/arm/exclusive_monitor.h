@@ -34,4 +34,4 @@ public:
 std::unique_ptr<Core::ExclusiveMonitor> MakeExclusiveMonitor(Memory::Memory& memory,
                                                              std::size_t num_cores);
 
-} // namespace Core
+}

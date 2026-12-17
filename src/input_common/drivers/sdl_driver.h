@@ -30,25 +30,17 @@ using ZButtonBindings =
 
 class SDLDriver : public InputEngine {
 public:
-    /// Initializes and registers SDL device factories
     explicit SDLDriver(std::string input_engine_);
 
-    /// Unregisters SDL device factories and shut them down.
     ~SDLDriver() override;
 
     void PumpEvents() const;
 
-    /// Handle SDL_Events for joysticks from SDL_PollEvent
     void HandleGameControllerEvent(const SDL_Event& event);
 
-    /// Get the nth joystick with the corresponding GUID
     std::shared_ptr<SDLJoystick> GetSDLJoystickBySDLID(SDL_JoystickID sdl_id);
     std::shared_ptr<SDLJoystick> GetSDLJoystickByGamepadID(SDL_JoystickID sdl_id);
 
-    /**
-     * Check how many identical joysticks (by guid) were connected before the one with sdl_id and so
-     * tie it to a SDLJoystick with the same guid and that port
-     */
     std::shared_ptr<SDLJoystick> GetSDLJoystickByGUID(const Common::UUID& guid, int port);
     std::shared_ptr<SDLJoystick> GetSDLJoystickByGUID(const std::string& guid, int port);
 
@@ -73,10 +65,8 @@ private:
     void InitJoystick(SDL_JoystickID joystick_id);
     void CloseJoystick(SDL_Joystick* sdl_joystick);
 
-    /// Needs to be called before SDL_QuitSubSystem.
     void CloseJoysticks();
 
-    /// Takes all vibrations from the queue and sends the command to the controller
     void SendVibrations();
 
     Common::ParamPackage BuildAnalogParamPackageForButton(int port, const Common::UUID& guid,
@@ -96,28 +86,23 @@ private:
                                                     int axis_y, float offset_x,
                                                     float offset_y) const;
 
-    /// Returns the default button bindings list
     ButtonBindings GetDefaultButtonBinding(const std::shared_ptr<SDLJoystick>& joystick) const;
 
-    /// Returns the button mappings from a single controller
     ButtonMapping GetSingleControllerMapping(const std::shared_ptr<SDLJoystick>& joystick,
                                              const ButtonBindings& switch_to_sdl_button,
                                              const ZButtonBindings& switch_to_sdl_axis) const;
 
-    /// Returns the button mappings from two different controllers
     ButtonMapping GetDualControllerMapping(const std::shared_ptr<SDLJoystick>& joystick,
                                            const std::shared_ptr<SDLJoystick>& joystick2,
                                            const ButtonBindings& switch_to_sdl_button,
                                            const ZButtonBindings& switch_to_sdl_axis) const;
 
-    /// Returns true if the button is on the left joycon
     bool IsButtonOnLeftSide(Settings::NativeButton::Values button) const;
 
-    /// Map of GUID of a list of corresponding virtual Joysticks
     ::Common::unordered_map<Common::UUID, std::vector<std::shared_ptr<SDLJoystick>>> joystick_map;
     mutable std::mutex joystick_map_mutex;
 
     std::atomic<bool> initialized = false;
     bool start_thread;
 };
-} // namespace InputCommon
+}

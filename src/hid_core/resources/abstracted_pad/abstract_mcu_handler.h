@@ -32,7 +32,6 @@ struct NpadMcuHolder {
 };
 static_assert(sizeof(NpadMcuHolder) == 0x10, "NpadMcuHolder is an invalid size");
 
-/// Handles Npad request from HID interfaces
 class NpadAbstractMcuHandler final {
 public:
     explicit NpadAbstractMcuHandler(Kernel::KernelCore& kernel_);
@@ -57,4 +56,4 @@ private:
     std::array<NpadMcuHolder, 2> mcu_holder{};
     Kernel::KernelCore& kernel;
 };
-} // namespace Service::HID
+}

@@ -11,7 +11,7 @@ enum class Mode : u64 {
     PR,
     CC,
 };
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::P2R_reg(u64) {
     throw NotImplementedException("P2R (reg)");
@@ -62,4 +62,4 @@ void TranslatorVisitor::P2R_imm(u64 insn) {
     X(p2r.dest_reg, ir.BitwiseOr(masked_out, insert));
 }
 
-} // namespace Shader::Maxwell
+}

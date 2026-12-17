@@ -35,11 +35,9 @@ object GpuDriverHelper {
 
     fun initializeDriverParameters() {
         try {
-            // Initialize the file redirection directory.
             fileRedirectionPath = YuzuApplication.appContext
                 .getExternalFilesDir(null)!!.canonicalPath + "/gpu/vk_file_redirect/"
 
-            // Initialize the driver installation directory.
             driverInstallationPath = YuzuApplication.appContext
                 .filesDir.canonicalPath + "/gpu_driver/"
         } catch (e: IOException) {
@@ -50,7 +48,6 @@ object GpuDriverHelper {
         hookLibPath = YuzuApplication.appContext.applicationInfo.nativeLibraryDir + "/"
         NativeFreedrenoConfig.reloadFreedrenoConfig()
 
-        // Initialize GPU driver.
         NativeLibrary.initializeGpuDriver(
             hookLibPath,
             driverInstallationPath,
@@ -74,20 +71,16 @@ object GpuDriverHelper {
     }
 
     fun installDefaultDriver() {
-        // Removing the installed driver will result in the backend using the default system driver.
         File(driverInstallationPath!!).deleteRecursively()
         initializeDriverParameters()
     }
 
     fun copyDriverToInternalStorage(driverUri: Uri): Boolean {
-        // Ensure we have directories.
         initializeDirectories()
 
-        // Copy the zip file URI to user data
         val copiedFile =
             FileUtil.copyUriToInternalStorage(driverUri, driverStoragePath) ?: return false
 
-        // Validate driver
         val metadata = getMetadataFromZip(copiedFile)
         if (metadata.name == null) {
             copiedFile.delete()
@@ -101,22 +94,14 @@ object GpuDriverHelper {
         return true
     }
 
-    /**
-     * Copies driver zip into user data directory so that it can be exported along with
-     * other user data and also unzipped into the installation directory
-     */
     fun installCustomDriver(driverUri: Uri): Boolean {
-        // Revert to system default in the event the specified driver is bad.
         installDefaultDriver()
 
-        // Ensure we have directories.
         initializeDirectories()
 
-        // Copy the zip file URI to user data
         val copiedFile =
             FileUtil.copyUriToInternalStorage(driverUri, driverStoragePath) ?: return false
 
-        // Validate driver
         val metadata = getMetadataFromZip(copiedFile)
         if (metadata.name == null) {
             copiedFile.delete()
@@ -128,7 +113,6 @@ object GpuDriverHelper {
             return false
         }
 
-        // Unzip the driver.
         try {
             FileUtil.unzipToInternalStorage(
                 copiedFile.path,
@@ -138,30 +122,22 @@ object GpuDriverHelper {
             return false
         }
 
-        // Initialize the driver parameters.
         initializeDriverParameters()
 
         return true
     }
 
-    /**
-     * Unzips driver into installation directory
-     */
     fun installCustomDriver(driver: File): Boolean {
-        // Revert to system default in the event the specified driver is bad.
         installDefaultDriver()
 
-        // Ensure we have directories.
         initializeDirectories()
 
-        // Validate driver
         val metadata = getMetadataFromZip(driver)
         if (metadata.name == null) {
             driver.delete()
             return false
         }
 
-        // Unzip the driver to the private installation directory
         try {
             FileUtil.unzipToInternalStorage(
                 driver.path,
@@ -171,18 +147,11 @@ object GpuDriverHelper {
             return false
         }
 
-        // Initialize the driver parameters.
         initializeDriverParameters()
 
         return true
     }
 
-    /**
-     * Takes in a zip file and reads the meta.json file for presentation to the UI
-     *
-     * @param driver Zip containing driver and meta.json file
-     * @return A non-null [GpuDriverMetadata] instance that may have null members
-     */
     fun getMetadataFromZip(driver: File): GpuDriverMetadata {
         if (!driver.exists()) {
             return GpuDriverMetadata()
@@ -226,7 +195,6 @@ object GpuDriverHelper {
         }
     }
 
-    // Parse the custom driver metadata to retrieve the name.
     val installedCustomDriverData: GpuDriverMetadata
         get() = GpuDriverMetadata(File(driverInstallationPath + META_JSON_FILENAME))
 
@@ -234,29 +202,21 @@ object GpuDriverHelper {
         get() = getMetadataFromZip(File(StringSetting.DRIVER_PATH.getString()))
 
     fun initializeDirectories() {
-        // Ensure the file redirection directory exists.
         val fileRedirectionDir = File(fileRedirectionPath!!)
         if (!fileRedirectionDir.exists()) {
             fileRedirectionDir.mkdirs()
         }
-        // Ensure the driver installation directory exists.
         val driverInstallationDir = File(driverInstallationPath!!)
         if (!driverInstallationDir.exists()) {
             driverInstallationDir.mkdirs()
         }
-        // Ensure the driver storage directory exists
         val driverStorageDirectory = File(driverStoragePath)
         if (!driverStorageDirectory.exists()) {
             driverStorageDirectory.mkdirs()
         }
     }
 
-    /**
-     * Checks if a driver zip with the given filename is already present and valid in the
-     * internal driver storage directory. Validation requires a readable meta.json with a name.
-     */
     fun isDriverZipInstalledByName(fileName: String): Boolean {
-        // Normalize separators in case upstream sent a path
         val baseName = fileName.substringAfterLast('/')
             .substringAfterLast('\\')
         val candidate = File("$driverStoragePath$baseName")

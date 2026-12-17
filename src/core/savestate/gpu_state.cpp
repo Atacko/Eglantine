@@ -52,8 +52,8 @@ struct Snapshot {
     std::vector<IoctlJournal::Entry> journal;
     std::vector<SavedChannel> channels;
     std::vector<u8> macros;
-    std::vector<Registry::SavedSparseRegion> sparse_regions; ///< v2
-    std::vector<Registry::SavedSparsePage> sparse_pages;     ///< v2
+    std::vector<Registry::SavedSparseRegion> sparse_regions;
+    std::vector<Registry::SavedSparsePage> sparse_pages;
 };
 
 static_assert(std::is_trivially_copyable_v<Registry::SavedMapping>);
@@ -128,7 +128,6 @@ std::vector<ChannelRef> OpenChannels(Service::Nvidia::Module& module) {
     return out;
 }
 
-/// The GPU thread's answer: idle or not, and the engine state if it was.
 struct DrainResult {
     std::mutex mutex;
     std::condition_variable cv;
@@ -139,8 +138,6 @@ struct DrainResult {
     std::vector<u8> macros;
 };
 
-/// Runs on the GPU thread after everything queued before it: checks every channel is idle and,
-/// if so, captures their engine state there, where it is consistent.
 void CaptureOnGpuThread(Core::System& system, const std::vector<ChannelRef>& channels,
                         DrainResult& result) {
     std::vector<SavedChannel> saved;
@@ -157,7 +154,7 @@ void CaptureOnGpuThread(Core::System& system, const std::vector<ChannelRef>& cha
     if (idle) {
         for (const auto& channel : channels) {
             if (!channel.state->initialized) {
-                continue; // nothing ran on it yet; the replay leaves it uninitialized too
+                continue;
             }
             SavedChannel out{channel.fd, {}};
             std::string error;
@@ -184,8 +181,6 @@ void CaptureOnGpuThread(Core::System& system, const std::vector<ChannelRef>& cha
     result.cv.notify_all();
 }
 
-/// Waits for the GPU to finish what is queued, then captures. Refuses (false, `why`) if the GPU
-/// stays busy: work in flight is never captured.
 bool DrainAndCapture(Core::System& system, const std::vector<ChannelRef>& channels,
                      Snapshot& snapshot, std::string& why) {
     using namespace std::chrono_literals;
@@ -215,11 +210,6 @@ bool DrainAndCapture(Core::System& system, const std::vector<ChannelRef>& channe
     return false;
 }
 
-/// Same-boot load: GPU objects (nvdrv fds, channels, address spaces, nvmap handles, GPU mappings)
-/// are not torn down and rebuilt. If they are still the ones the save recorded (same compacted
-/// journal, same mappings), only the engine state and macro RAM go back; otherwise the load is
-/// refused. Guest memory itself is restored by PMEM through Memory::WriteBlock, which invalidates
-/// the GPU caches over every page they track.
 bool SameJournal(const std::vector<IoctlJournal::Entry>& a,
                  const std::vector<IoctlJournal::Entry>& b, std::string& why) {
     if (a.size() != b.size()) {
@@ -256,7 +246,6 @@ bool SameMappings(const std::vector<Registry::SavedMapping>& a,
     return true;
 }
 
-/// GPU-thread side of a same-boot restore: re-checks idle, then writes the engine state.
 struct RestoreResult {
     std::mutex mutex;
     std::condition_variable cv;
@@ -321,7 +310,6 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
         }
     }
     if (ctx.phase == LoadPhase::Validate) {
-        // The guest is paused: once the GPU thread has drained what was queued, it stays idle.
         Snapshot ignored;
         if (!DrainAndCapture(system, channels, ignored, why)) {
             LOG_ERROR(Core, "Save state: GPUS same-boot load: the GPU didn't get idle: {}", why);
@@ -385,7 +373,7 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     return Result::Success;
 }
 
-} // namespace
+}
 
 Result DrainBeforeSave(Core::System& system) {
     auto module = FindNvdrvModule(system);
@@ -409,8 +397,6 @@ Result Save(Core::System& system, Archive& ar) {
     Snapshot snapshot{};
     auto module = FindNvdrvModule(system);
     auto& registry = Registry::Get();
-    // Sparse regions: which memory their blocks and tiles show. The contents of blocks nx2:gpu
-    // backed itself are not guest memory; the nx2:gpu blob (SVST) refuses while any exist.
     snapshot.mappings = registry.SnapshotMappings();
     registry.SnapshotSparse(snapshot.sparse_regions, snapshot.sparse_pages);
     if (module) {
@@ -544,4 +530,4 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     return Result::Success;
 }
 
-} // namespace Core::SaveState::GpuState
+}

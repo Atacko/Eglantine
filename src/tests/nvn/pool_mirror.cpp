@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Pool mirror page bookkeeping (nvn_pool_mirror.h) and the vertex coverage line (nvn_vtxcov.h).
-// The GPU paths are in compute_vulkan.cpp ("NVN pool mirror", "NVN vertex coverage").
 
 #include <bit>
 #include <thread>
@@ -20,13 +18,12 @@ using Vulkan::Nvn::MirrorPages;
 using Runs = std::vector<std::pair<u64, u64>>;
 constexpr u64 PAGE = MirrorPages::PAGE;
 
-} // namespace
+}
 
 TEST_CASE("NVN pool mirror pages: the first use takes every page it touches, once", "[nvn]") {
     MirrorPages pages{16 * PAGE};
     REQUIRE_FALSE(pages.AllValid(0, 1));
     Runs runs;
-    // An unaligned range touches pages 1-3.
     pages.TakeInvalid(PAGE + 8, 2 * PAGE, runs);
     REQUIRE(runs == Runs{{PAGE, 4 * PAGE}});
     REQUIRE(pages.AllValid(PAGE, 3 * PAGE));
@@ -43,7 +40,6 @@ TEST_CASE("NVN pool mirror pages: invalidated pages come back as separate runs",
     Runs runs;
     pages.TakeInvalid(0, 200 * PAGE, runs);
     REQUIRE(runs == Runs{{0, 200 * PAGE}});
-    // Single pages across the first 64-page word, a stretch over a word boundary.
     pages.Invalidate(3 * PAGE, 1);
     pages.Invalidate(5 * PAGE + 10, PAGE);
     pages.Invalidate(60 * PAGE, 10 * PAGE);
@@ -57,20 +53,18 @@ TEST_CASE("NVN pool mirror pages: invalidated pages come back as separate runs",
 }
 
 TEST_CASE("NVN pool mirror pages: the pool end clamps ranges and runs", "[nvn]") {
-    // 2.5 pages: the last run stops at the pool size.
     MirrorPages pages{2 * PAGE + PAGE / 2};
     Runs runs;
     pages.TakeInvalid(PAGE, 100 * PAGE, runs);
     REQUIRE(runs == Runs{{PAGE, 2 * PAGE + PAGE / 2}});
     REQUIRE(pages.AllValid(2 * PAGE, PAGE));
-    // Empty and outside ranges take and test nothing.
     runs.clear();
     pages.TakeInvalid(3 * PAGE, PAGE, runs);
     pages.TakeInvalid(0, 0, runs);
     REQUIRE(runs.empty());
     REQUIRE_FALSE(pages.AllValid(3 * PAGE, 1));
     REQUIRE_FALSE(pages.AllValid(PAGE, 0));
-    pages.Invalidate(5 * PAGE, PAGE); // outside: ignored
+    pages.Invalidate(5 * PAGE, PAGE);
     REQUIRE(pages.ValidPages() == 2);
 }
 
@@ -92,18 +86,15 @@ TEST_CASE("NVN pool mirror pages: Set marks pages and TakeInvalidWithin takes on
     MirrorPages wanted{256 * PAGE};
     std::vector<std::pair<u64, u64>> runs;
 
-    // Nothing wanted: nothing taken, whatever is invalid.
     pages.TakeInvalidWithin(wanted, runs);
     CHECK(runs.empty());
     CHECK(pages.ValidPages() == 0);
 
-    // The working set is a few ranges of a big pool (one crosses a 64-page word): the first copy
-    // is those pages, not the pool.
-    CHECK(wanted.Set(5 * PAGE + 17, 100));      // page 5
-    CHECK(wanted.Set(62 * PAGE, 4 * PAGE));     // pages 62..65
-    CHECK(wanted.Set(200 * PAGE, 2 * PAGE));    // pages 200..201
-    CHECK(wanted.Set(255 * PAGE + 4000, 5000)); // page 255, clamped at the pool end
-    CHECK_FALSE(wanted.Set(62 * PAGE, 4 * PAGE)); // already set: no bit changed
+    CHECK(wanted.Set(5 * PAGE + 17, 100));
+    CHECK(wanted.Set(62 * PAGE, 4 * PAGE));
+    CHECK(wanted.Set(200 * PAGE, 2 * PAGE));
+    CHECK(wanted.Set(255 * PAGE + 4000, 5000));
+    CHECK_FALSE(wanted.Set(62 * PAGE, 4 * PAGE));
     CHECK_FALSE(wanted.Set(0, 0));
     pages.TakeInvalidWithin(wanted, runs);
     const std::vector<std::pair<u64, u64>> first{
@@ -114,18 +105,15 @@ TEST_CASE("NVN pool mirror pages: Set marks pages and TakeInvalidWithin takes on
     CHECK(pages.AllValid(62 * PAGE, 4 * PAGE));
     CHECK_FALSE(pages.AllValid(0, 100 * PAGE));
 
-    // Current: a second take finds nothing. A page of the set that goes stale comes back alone;
-    // stale pages outside the set stay stale.
     runs.clear();
     pages.TakeInvalidWithin(wanted, runs);
     CHECK(runs.empty());
     pages.Invalidate(63 * PAGE, 1);
-    pages.Invalidate(100 * PAGE, 1); // not wanted
+    pages.Invalidate(100 * PAGE, 1);
     pages.TakeInvalidWithin(wanted, runs);
     CHECK(runs == std::vector<std::pair<u64, u64>>{{63 * PAGE, 64 * PAGE}});
     CHECK_FALSE(pages.AllValid(100 * PAGE, 1));
 
-    // Invalidating everything brings back exactly the working set, merged across words.
     pages.InvalidateAll();
     runs.clear();
     pages.TakeInvalidWithin(wanted, runs);
@@ -184,8 +172,6 @@ TEST_CASE("NVN pool mirror: read-only prefetch consumes only copied pages",
     CHECK_FALSE(wanted.AllValid(62 * PAGE, PAGE));
     CHECK_FALSE(wanted.AllValid(64 * PAGE, PAGE));
 
-    // The next write affects all four pages. Only the unused request and a fresh bind
-    // need copies. A storage mirror leaves both requests active.
     pages.InvalidateAll();
     wanted.Set(65 * PAGE, PAGE);
     runs.clear();
@@ -204,7 +190,6 @@ TEST_CASE("NVN pool mirror: MarkWanted tracks wanted_dirty cleanly", "[nvn][pool
     REQUIRE(mirror.wanted != nullptr);
     CHECK(mirror.wanted_dirty);
 
-    // Repeating an already-wanted & valid range leaves wanted_dirty clear.
     Runs runs;
     mirror.pages.TakeInvalidWithin(*mirror.wanted, runs);
     REQUIRE(runs == Runs{{2 * PAGE, 3 * PAGE}});
@@ -212,7 +197,6 @@ TEST_CASE("NVN pool mirror: MarkWanted tracks wanted_dirty cleanly", "[nvn][pool
     mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE);
     CHECK_FALSE(mirror.wanted_dirty);
 
-    // If a valid page is invalidated again, MarkWanted marks wanted_dirty even though `wanted` bit is unchanged.
     mirror.pages.Invalidate(2 * PAGE, PAGE);
     mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE);
     CHECK(mirror.wanted_dirty);
@@ -233,15 +217,15 @@ TEST_CASE("NVN mirror prefetch selects only pending and unwatched owners",
 
     group.guest->fetch_or(0b001, std::memory_order_release);
     CHECK(group.Drain(true) == 0b101);
-    group.guest->fetch_or(0b010, std::memory_order_release); // arrives after the drain snapshot
+    group.guest->fetch_or(0b010, std::memory_order_release);
     CHECK(group.Drain(true) == 0b110);
     CHECK(group.Drain(true) == 0b100);
 
     mirror.MarkWanted(16 * PAGE, PAGE, PAGE);
     CHECK(group.Drain(true) == 0b110);
-    mirror.InvalidateWanted(); // an ordered GPU or replay write during a pass
+    mirror.InvalidateWanted();
     CHECK(group.Drain(true) == 0b110);
-    CHECK(group.Drain(false) == 0b111); // no longer observing the current tracker
+    CHECK(group.Drain(false) == 0b111);
     CHECK(group.Drain(true) == 0b100);
 }
 

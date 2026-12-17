@@ -58,4 +58,4 @@ bool DeviceSinkCommand::Verify(const AudioRenderer::CommandListProcessor& proces
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

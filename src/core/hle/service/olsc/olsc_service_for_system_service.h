@@ -50,4 +50,4 @@ private:
         Out<SharedPointer<IOlscServiceForSystemService>> out_interface);
 };
 
-} // namespace Service::OLSC
+}

@@ -23,7 +23,7 @@ void Serialize(Common::SaveState::Archive& ar, Snapshot& s) {
     ar.Do(s.present_count);
 }
 
-} // namespace
+}
 
 Result Save(Core::System& system, Common::SaveState::Archive& ar) {
     (void)system;
@@ -50,7 +50,6 @@ Result Load(Core::System& system, Common::SaveState::Archive& ar, u32 version,
     if (!ctx.fresh_boot) {
         return Result::Success;
     }
-    // On a fresh boot the game hasn't run, so nothing has switched the modes on yet.
     if (Service::Nvidia::Devices::g_nx2_driver.load() && s.nx2_driver == 0) {
         LOG_ERROR(Core, "Save state: DRVG the save has no Switch 2 driver, this boot does");
         return Result::LayoutMismatch;
@@ -66,4 +65,4 @@ Result Load(Core::System& system, Common::SaveState::Archive& ar, u32 version,
     return Result::Success;
 }
 
-} // namespace Core::SaveState::DriverGlobals
+}

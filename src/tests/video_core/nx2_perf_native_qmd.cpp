@@ -33,8 +33,6 @@ struct Event {
     bool operator==(const Event&) const = default;
 };
 
-// One scheduler over its own copy of the QMDs: the schedulers share their state table, so each
-// copy lives at its own base and the events are recorded relative to it.
 struct Run {
     explicit Run(u64 base_, bool nx2_perf) : base{base_} {
         scheduler.nx2_perf = nx2_perf;
@@ -46,7 +44,6 @@ struct Run {
 
     void Store(u32 index, const Descriptor& words) {
         Descriptor placed = words;
-        // Release destinations and the dependent QMD are addresses: move them to this base.
         for (const u32 slot : {24U, 28U, 52U}) {
             const u64 destination = (u64{placed[slot + 1] & 0xff} << 32) | placed[slot];
             const u64 moved = destination + base;
@@ -90,7 +87,7 @@ struct Run {
 Descriptor RandomQmd(std::mt19937& rng, u32 index) {
     Descriptor qmd{};
     qmd[0] = index;
-    qmd[1] = rng() % 8 == 0 ? 1 : 0; // Dispatch reports failure
+    qmd[1] = rng() % 8 == 0 ? 1 : 0;
     qmd[4] = (rng() % 4 == 0 ? rng() % 3 : 0) << 14;
     qmd[12] = rng() % 4 == 0 ? 0 : 1 + rng() % 64;
     qmd[13] = 1;
@@ -113,7 +110,7 @@ Descriptor RandomQmd(std::mt19937& rng, u32 index) {
     return qmd;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Nx2Perf compute: individual opt-outs select only the named optimizations",
           "[video_core][nx2_perf][compute_path]") {
@@ -151,7 +148,6 @@ TEST_CASE("Nx2Perf compute: uninitialized QMD scratch matches the old scheduler"
         for (u32 step = 0; step < 400; ++step) {
             const u32 index = rng() % NumQmds;
             if (rng() % 8 == 0) {
-                // The guest patches a waiting QMD's release payloads between requests.
                 const Descriptor qmd = RandomQmd(rng, index);
                 old_run.Store(index, qmd);
                 fast_run.Store(index, qmd);
@@ -235,11 +231,10 @@ Launch Schedule(NativeQmdScheduler& scheduler, Address address, const std::map<A
     return launch;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("An undecodable QMD release slot keeps the other releases and the dependent QMD",
           "[video_core][native_qmd]") {
-    // Orbitals (#400): both channels wait on 0x1b18871010, released by slot 0 of this QMD.
     constexpr Address first = 0x1b19635400;
     constexpr Address second = 0x1b19635500;
     auto qmd = MakeQmd();

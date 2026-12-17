@@ -3,10 +3,6 @@
 
 #version 450
 
-// NVN HLE (Vulkan::Nvn::MeshIndirectGpu). The 1D mesh-task entries of NVN2
-// (nvnCommandBufferDrawMeshTasksIndirect, MultiDrawMeshTasksIndirect[Count]) keep their arguments
-// as {count, first} or {x, y, z}. Vulkan launches a one-dimensional grid and the task and mesh
-// shaders read the original values from the companion table in their driver bank.
 
 layout(local_size_x = 64) in;
 
@@ -23,9 +19,9 @@ layout(std430, binding = 2) writeonly buffer DrawParameters {
 };
 
 layout(push_constant) uniform PushConstants {
-    uint first_word;   // word of the first record in `source`
-    uint stride_words; // words between records
-    uint draws;        // records to convert
+    uint first_word;
+    uint stride_words;
+    uint draws;
     uint dimensions;
     uint max_groups;
 } pc;

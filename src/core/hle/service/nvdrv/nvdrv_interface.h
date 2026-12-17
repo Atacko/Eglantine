@@ -26,7 +26,6 @@ public:
         return nvdrv;
     }
 
-    // For Switch 2 nvsrv sessions, which are set up through gsv instead of Initialize.
     void InitializeForProcess(Kernel::KProcess* process);
 
 private:
@@ -53,4 +52,4 @@ private:
     Common::ScratchBuffer<u8> inline_output_buffer;
 };
 
-} // namespace Service::Nvidia
+}

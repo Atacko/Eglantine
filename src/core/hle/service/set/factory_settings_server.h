@@ -20,4 +20,4 @@ public:
     ~IFactorySettingsServer() override;
 };
 
-} // namespace Service::Set
+}

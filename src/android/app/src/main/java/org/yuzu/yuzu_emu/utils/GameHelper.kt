@@ -43,13 +43,10 @@ object GameHelper {
         }
         gameDirs.addAll(NativeConfig.getGameDirs())
 
-        // Ensure keys are loaded so that ROM metadata can be decrypted.
         NativeLibrary.reloadKeys()
 
-        // Reset metadata so we don't use stale information
         GameMetadata.resetMetadata()
 
-        // Remove previous filesystem provider information so we can get up to date version info
         NativeLibrary.clearFilesystemProvider()
 
         val mountedContainerUris = mutableSetOf<String>()
@@ -74,7 +71,6 @@ object GameHelper {
             }
         }
 
-        // Remove all game dirs with insufficient permissions from config
         if (badDirs.isNotEmpty()) {
             var offset = 0
             badDirs.forEach {
@@ -84,7 +80,6 @@ object GameHelper {
         }
         NativeConfig.setGameDirs(gameDirs.toTypedArray())
 
-        // Cache list of games found on disk
         val serializedGames = mutableSetOf<String>()
         games.forEach {
             serializedGames.add(Json.encodeToString(it))
@@ -107,8 +102,6 @@ object GameHelper {
         NativeLibrary.addFileToFilesystemProvider(game.path)
     }
 
-    // File extensions considered as external content, buuut should
-    // be done better imo.
     private val externalContentExtensions = setOf("nsp", "xci", "nsz", "xcz", "nup", "nx")
 
     private fun scanContentContainersRecursive(
@@ -266,19 +259,16 @@ object GameHelper {
         }
 
         if (registerFilesystemProvider) {
-            // Needed to update installed content information
             NativeLibrary.addFileToFilesystemProvider(filePath)
         }
 
         var name = GameMetadata.getTitle(filePath)
 
-        // If the game's title field is empty, use the filename.
         if (name.isEmpty()) {
             name = FileUtil.getFilename(uri)
         }
         var programId = GameMetadata.getProgramId(filePath)
 
-        // If the game's ID field is empty, use the filename without extension.
         if (programId.isEmpty()) {
             programId = name.substring(0, name.lastIndexOf("."))
         }

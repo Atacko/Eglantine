@@ -18,14 +18,13 @@ enum class Attribute : u64;
 enum class Patch : u64;
 class Inst;
 class Value;
-} // namespace Shader::IR
+}
 
 namespace Shader::Backend::GLSL {
 class EmitContext;
 
 #define NotImplemented() throw NotImplementedException("GLSL instruction {}", __func__)
 
-// Microinstruction emitters
 void EmitPhi(EmitContext& ctx, IR::Inst& inst);
 void EmitVoid(EmitContext& ctx);
 void EmitIdentity(EmitContext& ctx, IR::Inst& inst, const IR::Value& value);
@@ -769,4 +768,4 @@ void EmitDPdyFine(EmitContext& ctx, IR::Inst& inst, std::string_view op_a);
 void EmitDPdxCoarse(EmitContext& ctx, IR::Inst& inst, std::string_view op_a);
 void EmitDPdyCoarse(EmitContext& ctx, IR::Inst& inst, std::string_view op_a);
 
-} // namespace Shader::Backend::GLSL
+}

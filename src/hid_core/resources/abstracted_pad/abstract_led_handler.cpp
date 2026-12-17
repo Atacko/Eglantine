@@ -125,4 +125,4 @@ void NpadAbstractLedHandler::SetLedBlinkingDevice(Core::HID::LedPattern pattern)
     led_blinking = pattern;
 }
 
-} // namespace Service::HID
+}

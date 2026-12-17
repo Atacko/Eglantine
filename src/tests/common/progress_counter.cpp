@@ -15,13 +15,12 @@ using Common::ProgressCounter;
 using WaitResult = ProgressCounter::WaitResult;
 
 namespace {
-// Generous bound so a broken wakeup fails the test instead of hanging it; never a timing check.
 constexpr auto Bound = 20s;
 
 auto Deadline() {
     return std::chrono::steady_clock::now() + Bound;
 }
-} // Anonymous namespace
+}
 
 TEST_CASE("ProgressCounter reached targets return at once", "[common][progress]") {
     ProgressCounter counter{5};
@@ -43,14 +42,12 @@ TEST_CASE("ProgressCounter wakes blocked waiters only once their target is reach
     for (u64 i = 0; i < Waiters; ++i) {
         threads.emplace_back([&, i] {
             const u64 target = (i + 1) * 10;
-            // No spin: always the blocking path.
             if (counter.WaitUntil(target, Deadline(), 0ns) == WaitResult::Reached) {
                 seen_at_return[i] = counter.Value();
                 done.fetch_add(1);
             }
         });
     }
-    // The producer steps through every value; each waiter must see its own target reached.
     for (u64 value = 1; value <= Waiters * 10; ++value) {
         counter.Advance(value);
         if (value % 7 == 0) {
@@ -77,7 +74,6 @@ TEST_CASE("ProgressCounter cancel ends waits for unreached targets", "[common][p
     counter.Cancel();
     waiter.join();
     CHECK(result == static_cast<int>(WaitResult::Cancelled));
-    // A target already reached still counts as reached after a cancel.
     CHECK(counter.WaitFor(50) == WaitResult::Reached);
     CHECK(counter.WaitFor(51) == WaitResult::Cancelled);
     counter.Reset(0);
@@ -96,7 +92,6 @@ TEST_CASE("ProgressCounter timeouts and abort predicates end waits", "[common][p
     }};
     CHECK(counter.Wait(1, 0ns, Deadline(), [&] { return abort.load(); }, 1ms) ==
           WaitResult::Cancelled);
-    // An abort that comes with the target reached reports it reached.
     counter.Advance(1);
     CHECK(counter.Wait(1, 0ns, Deadline(), [] { return true; }, 1ms) == WaitResult::Reached);
 }
@@ -109,7 +104,6 @@ TEST_CASE("ProgressCounter competing producers lose no increments or wakeups",
     std::atomic<bool> go{};
     std::vector<std::jthread> threads;
     std::atomic<u64> reached{};
-    // Waiters for staggered targets, mixed spin budgets.
     for (u64 i = 1; i <= 4; ++i) {
         threads.emplace_back([&, i] {
             const u64 target = Producers * PerProducer * i / 4;
@@ -127,7 +121,6 @@ TEST_CASE("ProgressCounter competing producers lose no increments or wakeups",
                 if ((i + p) % 3 == 0) {
                     counter.Increment();
                 } else {
-                    // AdvanceAtLeast with a stale value must not move the counter back.
                     const u64 seen = counter.Value();
                     counter.AdvanceAtLeast(seen);
                     counter.Increment();
@@ -142,8 +135,6 @@ TEST_CASE("ProgressCounter competing producers lose no increments or wakeups",
 }
 
 TEST_CASE("ProgressCounter ping-pong never loses a wakeup", "[common][progress]") {
-    // Two counters handed back and forth one step at a time, blocking every time: a lost
-    // wakeup would stall until the bound (and fail), a spurious one would break the order.
     ProgressCounter ping;
     ProgressCounter pong;
     constexpr u64 Rounds = 3000;
@@ -179,7 +170,7 @@ TEST_CASE("ProgressCounter published values reach blocked waiters at their next 
     while (!counter.HasSleepers()) {
         std::this_thread::yield();
     }
-    counter.Publish(7); // no wakeup: the poll finds it
+    counter.Publish(7);
     waiter.join();
     CHECK(reached);
 }

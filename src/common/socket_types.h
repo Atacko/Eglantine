@@ -16,24 +16,21 @@
 
 namespace Network {
 
-/// Address families
 enum class Domain : u8 {
-    Unspecified, ///< Represents 0, used in getaddrinfo hints
-    INET,        ///< Address family for IPv4
+    Unspecified,
+    INET,
 };
 
-/// Socket types
 enum class Type {
-    Unspecified, ///< Represents 0, used in getaddrinfo hints
+    Unspecified,
     STREAM,
     DGRAM,
     RAW,
     SEQPACKET,
 };
 
-/// Protocol values for sockets
 enum class Protocol : u8 {
-    Unspecified, ///< Represents 0, usable in various places
+    Unspecified,
     IP,
     ICMP,
     TCP,
@@ -69,7 +66,6 @@ enum class Protocol : u8 {
     NSP,
     INP,
     DCCP,
-    //TODO: 3PC,
     IDPR,
     XTP,
     DDP,
@@ -148,17 +144,14 @@ enum class Protocol : u8 {
     PFSYNC
 };
 
-/// Shutdown mode
 enum class ShutdownHow {
     RD,
     WR,
     RDWR,
 };
 
-/// Array of IPv4 address
 using IPv4Address = std::array<u8, 4>;
 
-/// Cross-platform sockaddr structure
 struct SockAddrIn {
     Domain family;
     IPv4Address ip;
@@ -166,12 +159,10 @@ struct SockAddrIn {
 };
 
 constexpr u32 FLAG_MSG_PEEK = 0x2;
-/// Reported in msg_flags: the part of a datagram past the receive buffer was discarded.
 constexpr u32 FLAG_MSG_TRUNC = 0x10;
 constexpr u32 FLAG_MSG_DONTWAIT = 0x80;
 constexpr u32 FLAG_O_NONBLOCK = 0x800;
 
-/// Cross-platform addrinfo structure
 struct AddrInfo {
     Domain family;
     Type socket_type;
@@ -180,4 +171,4 @@ struct AddrInfo {
     std::optional<std::string> canon_name;
 };
 
-} // namespace Network
+}

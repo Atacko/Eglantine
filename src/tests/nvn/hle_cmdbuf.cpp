@@ -13,8 +13,6 @@
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/record.h"
 
-// Command buffer family (functions_cmdbuf.cpp): argument decoding of every non-bind command, the
-// lifecycle and memory getters, and what reaches the sink through nvnQueueSubmitCommands.
 namespace {
 
 using namespace VideoCommon::Nvn;
@@ -67,7 +65,6 @@ TextureDesc MakeTexture(u32 width, u32 height) {
     return desc;
 }
 
-/// A rig with a pool, a queue and an initialized command buffer with 8 KiB of command memory.
 struct Fx : Rig {
     Fx() {
         REQUIRE(recorder.MemoryPoolInitialize(POOL, STORAGE, STORAGE_SIZE, 0));
@@ -82,13 +79,11 @@ struct Fx : Rig {
     u64 End() {
         return Call("nvnCommandBufferEndRecording", {I(CMD)});
     }
-    /// Records `commands` into command memory at `pool_offset` and returns the handle.
     u64 Record(u64 pool_offset, const std::function<void()>& commands) {
         Begin(pool_offset);
         commands();
         return End();
     }
-    /// Submits one handle through nvnQueueSubmitCommands; returns the first submitted list.
     std::vector<u64> Submit(u64 handle) {
         memory.Put<u64>(HANDLE_ARRAY, handle);
         const size_t before = sink.submissions.size();
@@ -97,7 +92,6 @@ struct Fx : Rig {
         REQUIRE(sink.submissions.back().lists.size() == 1);
         return sink.submissions.back().lists[0];
     }
-    /// Records `commands` and returns the submitted list.
     std::vector<u64> Run(const std::function<void()>& commands) {
         return Submit(Record(0, commands));
     }
@@ -110,7 +104,7 @@ struct Fx : Rig {
     }
 };
 
-} // namespace
+}
 
 TEST_CASE("nvn hle cmdbuf: lifecycle, memory getters and the handle QueueSubmitCommands accepts",
           "[nvn]") {
@@ -125,7 +119,6 @@ TEST_CASE("nvn hle cmdbuf: lifecycle, memory getters and the handle QueueSubmitC
     CHECK(f.Call("nvnCommandBufferGetCommandMemoryFree", {Rig::I(CMD)}) == 0x2000);
     CHECK(f.Call("nvnCommandBufferGetCommandMemorySize", {Rig::I(CMD)}) == 0x2000);
 
-    // Control memory: the host records no control commands, the whole block stays free.
     f.Call("nvnCommandBufferAddControlMemory", {Rig::I(CMD), Rig::I(0x12340), Rig::I(0x800)});
     CHECK(f.Call("nvnCommandBufferGetControlMemorySize", {Rig::I(CMD)}) == 0x800);
     CHECK(f.Call("nvnCommandBufferGetControlMemoryFree", {Rig::I(CMD)}) == 0x800);
@@ -147,14 +140,12 @@ TEST_CASE("nvn hle cmdbuf: lifecycle, memory getters and the handle QueueSubmitC
     CHECK(handle == Rig::STORAGE + 0x1000);
     CHECK(f.Call("nvnCommandBufferIsRecording", {Rig::I(CMD)}) == 0);
 
-    // The handle EndRecording returned is what nvnQueueSubmitCommands accepts.
     const std::vector<u64> list = f.Submit(handle);
     CHECK(Ops(list) == std::vector<Op>{Op::Barrier, Op::Barrier, Op::Barrier});
     CHECK(Payload<BarrierPayload>(list, Op::Barrier, 0)->bits == 0x1);
     CHECK(Payload<BarrierPayload>(list, Op::Barrier, 2)->bits == 0x4);
     CHECK(f.recorder.Stats().unknown_call_handle == 0);
 
-    // Finalize: the object is gone for the recorder.
     f.Call("nvnCommandBufferFinalize", {Rig::I(CMD)});
     CHECK(f.Call("nvnCommandBufferIsRecording", {Rig::I(CMD)}) == 0);
     CHECK(f.Call("nvnCommandBufferGetCommandMemoryUsed", {Rig::I(CMD)}) == 0);
@@ -171,7 +162,6 @@ TEST_CASE("nvn hle cmdbuf: memory callback storage", "[nvn]") {
     CHECK(f.Call("nvnCommandBufferGetMemoryCallback", {Rig::I(CMD)}) == 0x7100'2000'1234);
     CHECK(f.Call("nvnCommandBufferGetMemoryCallbackData", {Rig::I(CMD)}) == 0x7100'3000'5678);
 
-    // The callback is never invoked: a small segment overflows into a synthetic one.
     f.Begin(0x1000, 64);
     for (u32 i = 0; i < 10; ++i) {
         f.Call("nvnCommandBufferBarrier", {Rig::I(CMD), Rig::I(1)});
@@ -185,21 +175,15 @@ TEST_CASE("nvn hle cmdbuf: memory callback storage", "[nvn]") {
 TEST_CASE("nvn hle cmdbuf: draw argument decoding", "[nvn]") {
     Fx f;
     const auto list = f.Run([&] {
-        // (cmd, mode, first, count)
         f.Call("nvnCommandBufferDrawArrays", {Rig::I(CMD), Rig::I(5), Rig::I(7), Rig::I(9)});
-        // (cmd, mode, first, count, base instance, instance count); a 32-bit negative `first`
-        // arrives with garbage in the register's upper half.
         f.Call("nvnCommandBufferDrawArraysInstanced",
                {Rig::I(CMD), Rig::I(4), Rig::I(0xDEADBEEF'FFFFFFFB), Rig::I(30), Rig::I(3),
                 Rig::I(11)});
-        // (cmd, mode, index type, count, indices)
         f.Call("nvnCommandBufferDrawElements", {Rig::I(CMD), Rig::I(4), Rig::I(2), Rig::I(36),
                                                 Rig::I(Rig::STORAGE + 0x100)});
-        // (..., base vertex)
         f.Call("nvnCommandBufferDrawElementsBaseVertex",
                {Rig::I(CMD), Rig::I(3), Rig::I(1), Rig::I(12), Rig::I(Rig::STORAGE + 0x200),
                 Rig::I(0xFFFFFFFB)});
-        // (cmd, mode, index type, count, indices, base vertex, base instance, instance count)
         f.Call("nvnCommandBufferDrawElementsInstanced",
                {Rig::I(CMD), Rig::I(6), Rig::I(2), Rig::I(300), Rig::I(Rig::STORAGE + 0x300),
                 Rig::I(0x1'0000'0010), Rig::I(5), Rig::I(17)});
@@ -245,7 +229,7 @@ TEST_CASE("nvn hle cmdbuf: draw argument decoding", "[nvn]") {
     CHECK(both->index_type == 2);
     CHECK(both->count == 300);
     CHECK(both->index_address == Rig::STORAGE + 0x300);
-    CHECK(both->base_vertex == 16); // only the low 32 bits are the int argument
+    CHECK(both->base_vertex == 16);
     CHECK(both->base_instance == 5);
     CHECK(both->instance_count == 17);
 }
@@ -263,12 +247,9 @@ TEST_CASE("nvn hle cmdbuf: indirect draws, dispatch, draw texture and transform 
         f.Call("nvnCommandBufferDrawElementsIndirect",
                {Rig::I(CMD), Rig::I(4), Rig::I(1), Rig::I(Rig::STORAGE + 0x2000),
                 Rig::I(Rig::STORAGE + 0x3000)});
-        // (cmd, mode, indirect, count address, max draws, stride)
         f.Call("nvnCommandBufferMultiDrawArraysIndirectCount",
                {Rig::I(CMD), Rig::I(3), Rig::I(Rig::STORAGE + 0x4000),
                 Rig::I(Rig::STORAGE + 0x5000), Rig::I(64), Rig::I(32)});
-        // (cmd, mode, index type, indices, indirect, count address, max, stride); a negative
-        // max count is clamped to 0.
         f.Call("nvnCommandBufferMultiDrawElementsIndirectCount",
                {Rig::I(CMD), Rig::I(4), Rig::I(2), Rig::I(Rig::STORAGE + 0x6000),
                 Rig::I(Rig::STORAGE + 0x7000), Rig::I(Rig::STORAGE + 0x8000),
@@ -329,27 +310,19 @@ TEST_CASE("nvn hle cmdbuf: indirect draws, dispatch, draw texture and transform 
     CHECK(feedback->address == Rig::STORAGE + 0xA000);
 }
 
-// The SDK's task/mesh draw entries (3.2.0 sdk+0x681470..0x681cb0, multi helper sdk+0x680e20): one
-// Op::DrawMeshTasks each. Int arguments are the low 32 bits of their registers; the multi entries
-// record nothing for a draw count <= 0 and the argument size (8 1D, 12 3D) as a stride <= 0.
 TEST_CASE("nvn hle cmdbuf: task/mesh draws", "[nvn]") {
     Fx f;
     constexpr u64 high = 0xDEAD'0000'0000'0000ULL;
     const auto list = f.Run([&] {
-        // (cmd, first, count)
         f.Call("nvnCommandBufferDrawMeshTasks", {Rig::I(CMD), Rig::I(high | 5), Rig::I(high | 3)});
-        // (cmd, x, y, z)
         f.Call("nvnCommandBufferDrawMeshTasks3D",
                {Rig::I(CMD), Rig::I(2), Rig::I(high | 3), Rig::I(4)});
-        // (cmd, indirect); OoT leaves junk in the later registers
         f.Call("nvnCommandBufferDrawMeshTasksIndirect",
                {Rig::I(CMD), Rig::I(Rig::STORAGE + 0x1010), Rig::I(0x400000), Rig::I(7)});
         f.Call("nvnCommandBufferDrawMeshTasks3DIndirect",
                {Rig::I(CMD), Rig::I(Rig::STORAGE + 0x2000)});
-        // (cmd, indirect, draw count, stride)
         f.Call("nvnCommandBufferMultiDrawMeshTasksIndirect",
                {Rig::I(CMD), Rig::I(Rig::STORAGE + 0x3000), Rig::I(4), Rig::I(0)});
-        // (cmd, indirect, count address, max draw count, stride)
         f.Call("nvnCommandBufferMultiDrawMeshTasksIndirectCount",
                {Rig::I(CMD), Rig::I(Rig::STORAGE + 0x4000), Rig::I(Rig::STORAGE + 0x5000),
                 Rig::I(16), Rig::I(high | 24)});
@@ -358,13 +331,11 @@ TEST_CASE("nvn hle cmdbuf: task/mesh draws", "[nvn]") {
         f.Call("nvnCommandBufferMultiDrawMeshTasks3DIndirectCount",
                {Rig::I(CMD), Rig::I(Rig::STORAGE + 0x7000), Rig::I(Rig::STORAGE + 0x8000),
                 Rig::I(6), Rig::I(32)});
-        // Draw counts <= 0: the SDK emits nothing.
         f.Call("nvnCommandBufferMultiDrawMeshTasksIndirect",
                {Rig::I(CMD), Rig::I(Rig::STORAGE + 0x3000), Rig::I(0), Rig::I(8)});
         f.Call("nvnCommandBufferMultiDrawMeshTasks3DIndirectCount",
                {Rig::I(CMD), Rig::I(Rig::STORAGE + 0x7000), Rig::I(Rig::STORAGE + 0x8000),
                 Rig::I(0xFFFFFFFF), Rig::I(32)});
-        // Variable rate shading: accepted, nothing recorded (the host shades at the full rate).
         f.Call("nvnCommandBufferBindShadingRateImage",
                {Rig::I(CMD), Rig::I(Rig::Obj(9)), Rig::I(Rig::Obj(10))});
         f.Call("nvnCommandBufferShadingRateImagePalette",
@@ -432,7 +403,6 @@ TEST_CASE("nvn hle cmdbuf: transform feedback binds and state", "[nvn]") {
     CHECK(second->address == Rig::STORAGE + 0x200);
     CHECK(second->size == 0x80);
 
-    // begin 0, pause 2, resume 3, end 1, in call order.
     const u32 expected_what[4] = {0, 2, 3, 1};
     for (size_t i = 0; i < 4; ++i) {
         const auto* state = Payload<TransformFeedbackStatePayload>(list, Op::TransformFeedbackState, i);
@@ -453,18 +423,16 @@ TEST_CASE("nvn hle cmdbuf: barrier, counters, reports and events", "[nvn]") {
         f.Call("nvnCommandBufferResetCounter", {Rig::I(CMD), Rig::I(4)});
         f.Call("nvnCommandBufferReportCounter", {Rig::I(CMD), Rig::I(1), Rig::I(Rig::STORAGE + 0x31000)});
         f.Call("nvnCommandBufferReportValue", {Rig::I(CMD), Rig::I(0xCAFE), Rig::I(report)});
-        // (cmd, event, mode, location, flags, value): write 7, then add 5.
         f.Call("nvnCommandBufferSignalEvent", {Rig::I(CMD), Rig::I(EVENT), Rig::I(0), Rig::I(3),
                                                Rig::I(0x20), Rig::I(7)});
         f.Call("nvnCommandBufferSignalEvent", {Rig::I(CMD), Rig::I(EVENT), Rig::I(1), Rig::I(2),
                                                Rig::I(0), Rig::I(5)});
-        // The wait is a record, after the signals before it.
         f.Call("nvnCommandBufferWaitEvent", {Rig::I(CMD), Rig::I(EVENT), Rig::I(0), Rig::I(12)});
     });
     CHECK(Ops(list) == std::vector<Op>{Op::Barrier, Op::ResetCounter, Op::ReportCounter,
                                        Op::ReportValue, Op::SignalEvent, Op::SignalEvent,
                                        Op::WaitEvent});
-    CHECK(Payload<BarrierPayload>(list, Op::Barrier)->bits == 0xDEAD0005); // bits are a u32
+    CHECK(Payload<BarrierPayload>(list, Op::Barrier)->bits == 0xDEAD0005);
     CHECK(Payload<ResetCounterPayload>(list, Op::ResetCounter)->counter_type == 4);
     const auto* counter = Payload<ReportCounterPayload>(list, Op::ReportCounter);
     CHECK(counter->counter_type == 1);
@@ -485,8 +453,6 @@ TEST_CASE("nvn hle cmdbuf: barrier, counters, reports and events", "[nvn]") {
     CHECK(wait->mode == 0);
     CHECK(wait->value == 12);
 
-    // Event writes land when the GPU completes the submission; the report value is the sink's
-    // (a GPU write), the recorder applies nothing.
     CHECK(f.memory.Get<u32>(report) == 0);
     f.sink.Complete(1);
     CHECK(f.memory.Get<u32>(report) == 0);
@@ -499,18 +465,14 @@ TEST_CASE("nvn hle cmdbuf: WaitEvent records the wait in order with the event's 
     f.memory.Put<u32>(Rig::STORAGE + EVENT_OFFSET, 0);
     constexpr u64 address = Rig::STORAGE + EVENT_OFFSET;
     const auto list = f.Run([&] {
-        // (cmd, event, mode WRITE, location BOTTOM, flags, value)
         f.Call("nvnCommandBufferSignalEvent", {Rig::I(CMD), Rig::I(EVENT), Rig::I(0), Rig::I(2),
                                                Rig::I(0), Rig::I(5)});
-        // (cmd, event, mode EQUAL, value)
         f.Call("nvnCommandBufferWaitEvent", {Rig::I(CMD), Rig::I(EVENT), Rig::I(0), Rig::I(5)});
         f.Call("nvnCommandBufferBarrier", {Rig::I(CMD), Rig::I(1)});
-        // GEQUAL_WRAP
         f.Call("nvnCommandBufferWaitEvent", {Rig::I(CMD), Rig::I(EVENT), Rig::I(1), Rig::I(6)});
         f.Call("nvnCommandBufferSignalEvent", {Rig::I(CMD), Rig::I(EVENT), Rig::I(1), Rig::I(2),
                                                Rig::I(0), Rig::I(1)});
     });
-    // The order of the waits and signals within the queue is the recording order.
     CHECK(Ops(list) == std::vector<Op>{Op::SignalEvent, Op::WaitEvent, Op::Barrier, Op::WaitEvent,
                                        Op::SignalEvent});
     const auto* signal = Payload<SignalEventPayload>(list, Op::SignalEvent, 0);
@@ -531,7 +493,6 @@ TEST_CASE("nvn hle cmdbuf: WaitEvent records the wait in order with the event's 
     CHECK(gequal->mode == 1);
     CHECK(gequal->value == 6);
 
-    // Recording a wait does not touch the guest word, and signals still land at completion.
     CHECK(f.recorder.EventGetValue(EVENT).value() == 0U);
     f.sink.Complete(1);
     CHECK(f.recorder.EventGetValue(EVENT).value() == 6U);
@@ -540,14 +501,13 @@ TEST_CASE("nvn hle cmdbuf: WaitEvent records the wait in order with the event's 
 TEST_CASE("nvn hle cmdbuf: WaitEvent on an unknown event records nothing", "[nvn]") {
     Fx f;
     REQUIRE(f.recorder.EventInitialize(EVENT, POOL, EVENT_OFFSET));
-    constexpr u64 NOT_AN_EVENT = Rig::Obj(14); // zeroed memory: no guest tag
+    constexpr u64 NOT_AN_EVENT = Rig::Obj(14);
     const RecorderStats before = f.recorder.Stats();
     const auto list = f.Run([&] {
         f.Call("nvnCommandBufferWaitEvent",
                {Rig::I(CMD), Rig::I(NOT_AN_EVENT), Rig::I(0), Rig::I(5)});
         f.Call("nvnCommandBufferWaitEvent", {Rig::I(CMD), Rig::I(EVENT), Rig::I(0), Rig::I(9)});
     });
-    // Only the wait on the real event is recorded; the other is dropped and counted.
     CHECK(Ops(list) == std::vector<Op>{Op::WaitEvent});
     CHECK(Payload<WaitEventPayload>(list, Op::WaitEvent)->value == 9);
     const RecorderStats after = f.recorder.Stats();
@@ -572,7 +532,6 @@ TEST_CASE("nvn hle cmdbuf: fence and wait sync", "[nvn]") {
 
 TEST_CASE("nvn hle cmdbuf: waiting on a sync signalled without a fence records nothing", "[nvn]") {
     Fx f;
-    // The window's acquire sync: signalled, no fence ever replays for it.
     REQUIRE(f.recorder.SyncSetSignaled(SYNC));
     const auto list = f.Run([&] {
         f.Call("nvnCommandBufferWaitSync", {Rig::I(CMD), Rig::I(SYNC)});
@@ -597,7 +556,6 @@ TEST_CASE("nvn hle cmdbuf: CallCommands and CopyCommands arrays", "[nvn]") {
         f.Call("nvnCommandBufferCopyCommands", {Rig::I(CMD), Rig::I(2), Rig::I(Rig::SCRATCH + 8)});
         f.Call("nvnCommandBufferBarrier", {Rig::I(CMD), Rig::I(8)});
     });
-    // The submit expands the calls inline, in array order.
     const std::vector<u64> list = f.Submit(outer);
     CHECK(Ops(list) == std::vector<Op>{Op::Barrier, Op::ResetCounter, Op::ReportValue,
                                        Op::ResetCounter, Op::ReportValue, Op::Barrier});
@@ -673,7 +631,7 @@ TEST_CASE("nvn hle cmdbuf: ClearBuffer and CopyBufferToBuffer", "[nvn]") {
     REQUIRE(Ops(list) == std::vector<Op>{Op::ClearBuffer, Op::CopyBufferToBuffer});
     const auto* clear = Payload<ClearBufferPayload>(list, Op::ClearBuffer);
     CHECK(clear->address == Rig::STORAGE + 0x100);
-    CHECK(clear->size == 0x1'0000'0040); // size_t
+    CHECK(clear->size == 0x1'0000'0040);
     CHECK(clear->value == 0xFFEEDDCC);
     const auto* copy = Payload<CopyBufferToBufferPayload>(list, Op::CopyBufferToBuffer);
     CHECK(copy->src == Rig::STORAGE + 0x200);
@@ -695,15 +653,12 @@ TEST_CASE("nvn hle cmdbuf: copies with regions read from guest memory and copy s
     CHECK(f.Call("nvnCommandBufferGetCopyImageStride", {Rig::I(CMD)}) == 0x4000);
 
     const auto list = f.Run([&] {
-        // (cmd, src address, texture, view, region, flags)
         f.Call("nvnCommandBufferCopyBufferToTexture",
                {Rig::I(CMD), Rig::I(Rig::STORAGE + 0x500), Rig::I(TEX_A), Rig::I(0),
                 Rig::I(Rig::SCRATCH), Rig::I(0x2)});
-        // (cmd, texture, view, region, dst address, flags)
         f.Call("nvnCommandBufferCopyTextureToBuffer",
                {Rig::I(CMD), Rig::I(TEX_B), Rig::I(0), Rig::I(Rig::SCRATCH + 0x40),
                 Rig::I(Rig::STORAGE + 0x600), Rig::I(0x4)});
-        // (cmd, src, src view, src region, dst, dst view, dst region, flags)
         f.Call("nvnCommandBufferCopyTextureToTexture",
                {Rig::I(CMD), Rig::I(TEX_A), Rig::I(0), Rig::I(Rig::SCRATCH), Rig::I(TEX_B),
                 Rig::I(0), Rig::I(Rig::SCRATCH + 0x40), Rig::I(0x1)});
@@ -762,7 +717,6 @@ TEST_CASE("nvn hle cmdbuf: Downsample resolves whole textures", "[nvn]") {
         CHECK(resolve->src_region.height == 32);
         CHECK(resolve->src_region.depth == 1);
     }
-    // With views, each texture's own extent is the region.
     const auto* with_view = Payload<CopyTextureToTexturePayload>(list, Op::CopyTextureToTexture, 1);
     CHECK(with_view->src.level == 2);
     CHECK(with_view->dst_region.width == 16);
@@ -778,14 +732,10 @@ TEST_CASE("nvn hle cmdbuf: push constants follow the SDK's size and offset rules
     f.memory.Put(Rig::SCRATCH, bytes);
     const u64 bad_argument = f.recorder.Stats().bad_argument;
     const auto list = f.Run([&] {
-        // (cmd, block, byte offset, size, data), 32-bit: the upper register halves are ignored.
-        // Graphics: the offset is a byte (0x110 & 0xFF), whole words only (10 -> 8).
         f.Call("nvnCommandBufferPushGraphicsConstants",
                {Rig::I(CMD), Rig::I(0), Rig::I(0x1'0000'0110), Rig::I(10), Rig::I(Rig::SCRATCH)});
-        // Compute: whole-word offset (6 -> 4), a size above 255 pushes 256 bytes.
         f.Call("nvnCommandBufferPushComputeConstants",
                {Rig::I(CMD), Rig::I(0x77), Rig::I(6), Rig::I(0x300), Rig::I(Rig::SCRATCH)});
-        // A size below 4 pushes nothing (no failure either).
         f.Call("nvnCommandBufferPushGraphicsConstants",
                {Rig::I(CMD), Rig::I(0), Rig::I(0), Rig::I(3), Rig::I(Rig::SCRATCH)});
     });
@@ -813,12 +763,10 @@ TEST_CASE("nvn hle cmdbuf: UpdateUniformBuffer copies its data at record time", 
     }
     f.memory.Put(Rig::SCRATCH, data);
     f.Begin();
-    // (cmd, buffer address, buffer size, offset, size, data): offset and size are 32-bit and only
-    // whole words load (26 -> 24 bytes).
     f.Call("nvnCommandBufferUpdateUniformBuffer",
            {Rig::I(CMD), Rig::I(Rig::STORAGE + 0x2000), Rig::I(0x1000), Rig::I(0x1'0000'0010),
             Rig::I(26), Rig::I(Rig::SCRATCH)});
-    f.memory.Put(Rig::SCRATCH, std::array<u8, 24>{}); // the game reuses its memory
+    f.memory.Put(Rig::SCRATCH, std::array<u8, 24>{});
     const u64 handle = f.End();
 
     const std::vector<u64> list = f.Submit(handle);
@@ -845,7 +793,6 @@ TEST_CASE("nvn hle cmdbuf: hints record nothing and commands outside a recording
     });
     CHECK(Ops(list).empty());
 
-    // Not recording: nothing is recorded, nothing throws.
     const u64 recorded = f.recorder.Stats().records_recorded;
     f.Call("nvnCommandBufferDrawArrays", {Rig::I(CMD), Rig::I(4), Rig::I(0), Rig::I(3)});
     f.Call("nvnCommandBufferBarrier", {Rig::I(CMD), Rig::I(1)});

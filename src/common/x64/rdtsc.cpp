@@ -150,7 +150,7 @@ u64 KernelRDTSCFrequency() {
 #endif
 }
 
-} // namespace
+}
 
 u64 EstimateRDTSCFrequency() {
     if (const u64 frequency = KernelRDTSCFrequency(); frequency != 0) {
@@ -159,4 +159,4 @@ u64 EstimateRDTSCFrequency() {
     return CalibrateRDTSCFrequency(std::chrono::milliseconds{10});
 }
 
-} // namespace Common::X64
+}

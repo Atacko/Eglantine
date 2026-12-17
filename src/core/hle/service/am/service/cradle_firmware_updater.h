@@ -37,4 +37,4 @@ private:
     Event m_cradle_device_info_event;
 };
 
-} // namespace Service::AM
+}

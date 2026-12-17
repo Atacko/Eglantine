@@ -34,7 +34,7 @@ struct RenderPassKey {
     }
 };
 
-} // namespace Vulkan
+}
 
 namespace std {
 template <>
@@ -64,7 +64,7 @@ struct hash<Vulkan::RenderPassKey> {
         return seed;
     }
 };
-} // namespace std
+}
 
 namespace Vulkan {
 
@@ -91,4 +91,4 @@ private:
     std::mutex mutex;
 };
 
-} // namespace Vulkan
+}

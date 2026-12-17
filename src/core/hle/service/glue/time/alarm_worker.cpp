@@ -83,4 +83,4 @@ Result AlarmWorker::AttachToClosestAlarmEvent() {
     R_SUCCEED();
 }
 
-} // namespace Service::Glue::Time
+}

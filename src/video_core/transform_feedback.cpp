@@ -19,51 +19,51 @@ namespace VideoCommon {
 std::pair<std::array<Shader::TransformFeedbackVarying, 256>, u32> MakeTransformFeedbackVaryings(
     const TransformFeedbackState& state) {
     static constexpr std::array VECTORS{
-        28U,  // gl_Position
-        32U,  // Generic 0
-        36U,  // Generic 1
-        40U,  // Generic 2
-        44U,  // Generic 3
-        48U,  // Generic 4
-        52U,  // Generic 5
-        56U,  // Generic 6
-        60U,  // Generic 7
-        64U,  // Generic 8
-        68U,  // Generic 9
-        72U,  // Generic 10
-        76U,  // Generic 11
-        80U,  // Generic 12
-        84U,  // Generic 13
-        88U,  // Generic 14
-        92U,  // Generic 15
-        96U,  // Generic 16
-        100U, // Generic 17
-        104U, // Generic 18
-        108U, // Generic 19
-        112U, // Generic 20
-        116U, // Generic 21
-        120U, // Generic 22
-        124U, // Generic 23
-        128U, // Generic 24
-        132U, // Generic 25
-        136U, // Generic 26
-        140U, // Generic 27
-        144U, // Generic 28
-        148U, // Generic 29
-        152U, // Generic 30
-        156U, // Generic 31
-        160U, // gl_FrontColor
-        164U, // gl_FrontSecondaryColor
-        160U, // gl_BackColor
-        164U, // gl_BackSecondaryColor
-        192U, // gl_TexCoord[0]
-        196U, // gl_TexCoord[1]
-        200U, // gl_TexCoord[2]
-        204U, // gl_TexCoord[3]
-        208U, // gl_TexCoord[4]
-        212U, // gl_TexCoord[5]
-        216U, // gl_TexCoord[6]
-        220U, // gl_TexCoord[7]
+        28U,
+        32U,
+        36U,
+        40U,
+        44U,
+        48U,
+        52U,
+        56U,
+        60U,
+        64U,
+        68U,
+        72U,
+        76U,
+        80U,
+        84U,
+        88U,
+        92U,
+        96U,
+        100U,
+        104U,
+        108U,
+        112U,
+        116U,
+        120U,
+        124U,
+        128U,
+        132U,
+        136U,
+        140U,
+        144U,
+        148U,
+        152U,
+        156U,
+        160U,
+        164U,
+        160U,
+        164U,
+        192U,
+        196U,
+        200U,
+        204U,
+        208U,
+        212U,
+        216U,
+        220U,
     };
     std::array<Shader::TransformFeedbackVarying, 256> xfb{};
     u32 count{0};
@@ -115,4 +115,4 @@ std::pair<std::array<Shader::TransformFeedbackVarying, 256>, u32> MakeTransformF
     return {xfb, count + 1};
 }
 
-} // namespace VideoCommon
+}

@@ -22,30 +22,24 @@ class MemoryAllocator;
 class Scheduler;
 class StagingBufferPool;
 
-/// AMD FidelityFX Super Resolution 3.1 (the FSR 3.1.4 upscaler from FidelityFX SDK v1.1.4, shaders
-/// in externals/FidelityFX-SDK) in place of a game's DLSS evaluation. The host side follows the
-/// SDK's ffx_fsr3upscaler.cpp: the same passes, internal images and constants, recorded through the
-/// scheduler. Motion vectors are taken at the render size; the profile says the rest.
 class Fsr3Upscaler {
 public:
     enum class Profile {
-        HdrReversedDepth, ///< HDR colour (FSR computes the exposure) and reversed depth.
-        LdrStandardDepth, ///< Tonemapped colour (unit exposure) and standard depth (far is 1).
+        HdrReversedDepth,
+        LdrStandardDepth,
     };
     struct Inputs {
-        VkImageView color;          ///< Jittered colour at the render size.
-        VkImageView depth;          ///< Device depth at the render size.
-        VkImageView motion_vectors; ///< Motion to the previous frame at the render size.
+        VkImageView color;
+        VkImageView depth;
+        VkImageView motion_vectors;
         VkExtent2D render_size;
         VkExtent2D upscale_size;
-        /// This frame's sample offset in render pixels: input texel k sampled k + 0.5 - jitter.
         std::array<f32, 2> jitter;
-        /// Turns a motion vector into render pixels (the render size for UV offsets).
         std::array<f32, 2> motion_vector_scale;
         f32 frame_time_ms;
         bool reset;
         bool sharpen;
-        f32 sharpness; ///< 0 to 1 as FSR takes it: 2 stops of RCAS at 0, none at 1.
+        f32 sharpness;
     };
 
     explicit Fsr3Upscaler(const Device& device, Scheduler& scheduler,
@@ -55,17 +49,13 @@ public:
                           Profile profile = Profile::HdrReversedDepth);
     ~Fsr3Upscaler();
 
-    /// Whether the device has what the passes need (formats, shader features).
     [[nodiscard]] static bool IsSupported(const Device& device);
 
-    /// Records one evaluation into Output(): RGBA16F at the upscale size, GENERAL layout, ready to
-    /// be sampled by a fragment shader.
     void Upscale(const Inputs& inputs);
 
     [[nodiscard]] VkImage OutputImage() const noexcept;
     [[nodiscard]] VkImageView OutputView() const noexcept;
 
-    /// Nearest-neighbour clamp sampler (normalized coordinates), for reading Output().
     [[nodiscard]] VkSampler PointSampler() const noexcept {
         return *point_sampler;
     }
@@ -75,8 +65,8 @@ private:
 
     struct Texture {
         vk::Image image;
-        vk::ImageView view;                ///< Every level.
-        std::vector<vk::ImageView> levels; ///< One view per level, for images with mips.
+        vk::ImageView view;
+        std::vector<vk::ImageView> levels;
     };
 
     void CreateResources(VkExtent2D render_size, VkExtent2D upscale_size);
@@ -93,12 +83,11 @@ private:
     vk::Sampler linear_sampler;
     std::vector<std::unique_ptr<Pass>> passes;
 
-    // Ping-pong pairs, indexed by frame parity like the SDK's resource tables.
     std::array<Texture, 2> accumulation;
     std::array<Texture, 2> luma;
     std::array<Texture, 2> luma_history;
     std::array<Texture, 2> internal_upscaled;
-    Texture farthest_depth; ///< Also the luma instability (the SDK aliases them).
+    Texture farthest_depth;
     Texture shading_change;
     Texture new_locks;
     Texture spd_mips;
@@ -115,7 +104,6 @@ private:
     Texture output;
 
     VkExtent2D render_extent{};
-    /// The size of the render-size images: dynamic resolution renders to part of them.
     VkExtent2D render_capacity{};
     VkExtent2D upscale_extent{};
     std::array<s32, 2> previous_render_size{};
@@ -127,4 +115,4 @@ private:
     bool first_execution{true};
 };
 
-} // namespace Vulkan
+}

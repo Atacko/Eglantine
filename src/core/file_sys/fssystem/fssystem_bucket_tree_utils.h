@@ -107,4 +107,4 @@ constexpr inline s64 GetBucketTreeEntryOffset(s32 entry_set_index, size_t node_s
                                     entry_index);
 }
 
-} // namespace FileSys::impl
+}

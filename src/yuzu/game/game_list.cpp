@@ -77,9 +77,7 @@
 #include "yuzu/shader_warm_dialog.h"
 #include "yuzu/util/controller_navigation.h"
 
-/// The banner backdrop crossfades just behind the slide, so the change reads as one motion.
 constexpr int BannerFadeMs = 260;
-/// How far up from the bottom the filter bar's fade into the panel surface reaches.
 constexpr int BarFadeHeight = 80;
 constexpr int BackdropResizeDelayMs = 120;
 
@@ -138,7 +136,6 @@ private:
     qreal opacity = 1.0;
 };
 
-/// Holds the game views and paints the home screen background behind them.
 class HomeSurface : public QWidget {
 public:
     HomeSurface(HomeBackground* background_, QWidget* parent)
@@ -180,14 +177,11 @@ public:
 
     }
 
-    /// The game whose banner backs the home screen while the carousel is showing. A game
-    /// without one, or an empty id, falls back to the normal background.
     void SetBannerGame(u64 program_id) {
         if (m_banner_id == program_id) {
             return;
         }
         m_banner_id = program_id;
-        // Load on the next loop turn, so a slide's first frames are not blocked by the decode.
         if (m_banner_load_queued) {
             return;
         }
@@ -211,8 +205,6 @@ public:
             Qt::QueuedConnection);
     }
 
-    /// Re-reads the current game's banner after its artwork file was changed or removed.
-    /// SetBannerGame normally ignores a repeat id, so reset it to force a fresh decode.
     void RefreshBanner() {
         const u64 id = m_banner_id;
         m_banner_id = 0;
@@ -230,8 +222,6 @@ protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         PaintBackdrop(p);
-        // A short fade from the panel surface so the bar at the top blends into whatever backs
-        // it, the same wash the loading screen fades its artwork into.
         const QColor window = palette().color(QPalette::Window);
         QColor clear = window;
         clear.setAlpha(0);
@@ -242,10 +232,7 @@ protected:
     }
 
 private:
-    /// The backdrop behind everything: the carousel's banner, or the normal background.
     void PaintBackdrop(QPainter& p) {
-        // The banner backdrop, when one is set for the centered game: the whole surface, filter
-        // bar included, so the backdrop reads as one continuous thing.
         if (UISettings::values.carousel_banner_background.GetValue() &&
             UISettings::values.game_list_mode.GetValue() ==
                 Settings::GameListMode::CarouselView) {
@@ -254,11 +241,8 @@ private:
             if (has_from || has_to) {
                 if (has_from) {
                     if (!has_to) {
-                        // The last banner ebbs away over the normal background.
                         p.setOpacity(1.0 - m_banner_alpha);
                     }
-                    // A banner decoded at an older, smaller size must still cover the whole surface,
-                    // or the uncovered strip reads as a grey panel.
                     p.drawPixmap(rect(), m_banner_from);
                     p.setOpacity(1.0);
                 }
@@ -267,7 +251,6 @@ private:
                     p.drawPixmap(rect(), m_banner_to);
                     p.setOpacity(1.0);
                 }
-                // The same readability scrim the picture path applies.
                 QColor scrim = palette().color(QPalette::Window);
                 scrim.setAlpha(90);
                 p.fillRect(rect(), scrim);
@@ -275,7 +258,6 @@ private:
             }
         }
 
-        // A solid or gradient fill paints directly; only a picture needs the scaled cover.
         const auto kind = background->GetKind();
         if (kind != HomeBackground::Kind::Picture) {
             if (kind == HomeBackground::Kind::Gradient) {
@@ -304,7 +286,6 @@ private:
             QPainter cp(&cached);
             cp.setRenderHint(QPainter::SmoothPixmapTransform);
             HomeBackground::PaintCover(cp, rect(), frame);
-            // Keep game names and the tree's columns readable on bright or busy backgrounds.
             QColor scrim = palette().color(QPalette::Window);
             scrim.setAlpha(90);
             cp.fillRect(rect(), scrim);
@@ -341,7 +322,6 @@ private:
     QPixmap cached;
     qint64 cached_key = 0;
     QSize cached_size;
-    /// The banner backdrop crossfade, and how far it has run.
     QVariantAnimation* m_banner_anim = nullptr;
     QPixmap m_banner_from;
     QPixmap m_banner_to;
@@ -377,7 +357,6 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
 
     SetupViews();
 
-    // The bar sits above the views, as Ryubing's does.
     search_field = new GameListSearchField(this);
     layout->insertWidget(0, search_field);
     connect(search_field, &GameListSearchField::ModeRequested, this,
@@ -398,9 +377,6 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     SetupCustomization();
     SetupGameDetails();
 
-    // A click opens the details sidebar; double-click, Enter and controller A start the game.
-    // Enter is handled in eventFilter, since `activated` also fires on a single click on
-    // platforms that activate items that way.
     for (QAbstractItemView* view :
          {static_cast<QAbstractItemView*>(tree_view), static_cast<QAbstractItemView*>(grid_view),
           static_cast<QAbstractItemView*>(carousel_view)}) {
@@ -409,7 +385,6 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
         });
         connect(view, &QAbstractItemView::clicked, this, &GameList::OnItemClicked);
         connect(view, &QWidget::customContextMenuRequested, this, &GameList::PopupContextMenu);
-        // Wait for the selection to settle so holding an arrow key doesn't load every game.
         connect(view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
             if (details_panel->isVisible() && details_panel->maximumWidth() > 0) {
                 details_timer->start();
@@ -441,7 +416,6 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     connect(item_model, &GameListModel::SaveConfig, this, &GameList::SaveConfig);
     connect(item_model, &GameListModel::PopulatingStarted, this, &GameList::OnPopulate);
 
-    // TODO: impl on grid
     connect(tree_view, &GameTree::FilterResultReady, search_field,
             [this](int visible, int total) { search_field->setFilterResult(visible, total); });
     connect(carousel_view, &GameCarousel::LaunchRequested, this, [this](const QModelIndex& index) {
@@ -606,15 +580,12 @@ void GameList::ResetViewMode() {
     carousel_view->setEnabled(false);
 
     m_currentView->setVisible(true);
-    // MainWindow switches the view right after starting the first populate; keep it disabled
-    // until that finishes, as OnPopulate does for every other populate.
     m_currentView->setEnabled(!m_populating);
     layout->insertWidget(layout->indexOf(search_field) + 1, m_currentView);
 
     auto view = m_currentView->viewport();
     view->installEventFilter(this);
 
-    // The banner backdrop belongs to the carousel; leaving the mode must repaint it away.
     surface->update();
     if (switching && mode == Settings::GameListMode::CarouselView &&
         UISettings::values.carousel_banner_background.GetValue()) {
@@ -624,7 +595,6 @@ void GameList::ResetViewMode() {
         UpdateControllerHints();
     }
 
-    // The carousel has no scroll range and handles drags itself.
     if (m_currentView != carousel_view) {
         view->grabGesture(Qt::SwipeGesture);
         view->grabGesture(Qt::PanGesture);
@@ -694,8 +664,6 @@ void GameList::SetupCustomization() {
     connect(customize_panel, &HomeCustomizePanel::RecentBackgroundRemoved, this,
             &GameList::RemoveRecentBackground);
 
-    // Applies the saved background: the saved picture file for the picture kind, or the saved
-    // colors for a solid or gradient fill.
     const auto saved_color = [](const Setting<std::string>& setting) {
         return HomeBackground::ColorFromString(QString::fromStdString(setting.GetValue()));
     };
@@ -748,8 +716,6 @@ void GameList::SetupCustomization() {
                 emit SaveConfig();
             });
     connect(customize_panel, &HomeCustomizePanel::ResetOptionsRequested, this, [this] {
-        // Restore every option the panel exposes. The view mode and icon size go through their
-        // own signals so the menus and views follow, as they do for a manual change.
         UISettings::values.home_background_kind =
             UISettings::values.home_background_kind.GetDefault();
         UISettings::values.home_background = UISettings::values.home_background.GetDefault();
@@ -813,11 +779,9 @@ void GameList::SetupCustomization() {
                 carousel_view->viewport()->update();
                 emit SaveConfig();
             });
-    // The backdrop follows the carousel's centered game, including a slide's destination.
     connect(carousel_view, &GameCarousel::CenteredGameChanged, surface,
             &HomeSurface::SetBannerGame);
 
-    // Button hints, shown once a controller has been used.
     controller_hints = new QLabel(search_field);
     controller_hints->hide();
     search_field->AddTrailingWidget(controller_hints);
@@ -827,7 +791,6 @@ void GameList::SetupCustomization() {
         ShowCustomizePanel(!(customize_panel->isVisible() && customize_panel->maximumWidth() > 0));
     });
 
-    // Restore the saved background kind, and with it the saved picture when it is the kind.
     apply_background(
         HomeBackground::KindFromInt(UISettings::values.home_background_kind.GetValue()));
 }
@@ -913,7 +876,6 @@ void GameList::SetupPanelResize(HomeSidePanel* panel, QPropertyAnimation* animat
 }
 
 void GameList::UpdatePanelPlacement() {
-    // Below this width, docking a sidebar would leave too little room for the games.
     constexpr int OverlayBelowWidth = 900;
     const bool overlay = width() < OverlayBelowWidth;
     if (overlay != panels_overlay) {
@@ -1042,7 +1004,6 @@ void GameList::SetupGameDetails() {
     connect(details_panel, &GameDetailsPanel::ConfigureRequested, this, [this] {
         const GameDetailsInfo& game = details_panel->Game();
         emit OpenPerGameGeneralRequested(game.path.toStdString());
-        // The dialog is modal: refresh the custom settings and add-on state it may have changed.
         if (details_index.isValid()) {
             LoadGameDetailsExtras(game.program_id, game.path);
         }
@@ -1071,7 +1032,6 @@ void GameList::SetupGameDetails() {
         menu.exec(pos);
     });
     connect(details_panel, &GameDetailsPanel::IconChanged, this, &GameList::UpdateGameIcon);
-    // A saved or removed banner changes the backdrop pixels without changing the centered game.
     connect(details_panel, &GameDetailsPanel::HeroChanged, this,
             [this](u64) { surface->RefreshBanner(); });
 
@@ -1094,7 +1054,6 @@ void GameList::ApplyDisabledAddOns(u64 program_id, const QString& path,
 }
 
 void GameList::RefreshAddOnsRow(u64 program_id, const QString& path) {
-    // Only this game's Add-ons column and version change; a full rescan would reload every row.
     details_pool->start([guard = QPointer<GameList>(this), vfs_ = vfs, &system_ = system,
                          program_id, path] {
         const auto file = Core::GetGameFileFromPath(vfs_, path.toStdString());
@@ -1120,7 +1079,6 @@ void GameList::RefreshAddOnsRow(u64 program_id, const QString& path) {
                     break;
                 }
             }
-            // The same game can appear under its directory and under Favorites.
             const std::function<void(QStandardItem*)> visit = [&](QStandardItem* parent) {
                 for (int row = 0; row < parent->rowCount(); ++row) {
                     QStandardItem* child = parent->child(row, 0);
@@ -1155,7 +1113,6 @@ void GameList::ShowGameDetailsForPath(const QString& path) {
 }
 
 QModelIndex GameList::FindGame(const QString& path) const {
-    // Loose dumps boot <dir>/main while the list holds <dir>.
     const auto matches = [&](const QString& item_path) {
         return !item_path.isEmpty() &&
                (item_path == path || path.startsWith(item_path + QLatin1Char('/')) ||
@@ -1172,7 +1129,6 @@ QModelIndex GameList::FindGame(const QString& path) const {
             const auto type = child->data(GameListItem::TypeRole).value<GameListItemType>();
             if (type == GameListItemType::Game &&
                 matches(child->data(GameListItemPath::FullPathRole).toString())) {
-                // Prefer the row under its directory over the copy under Favorites.
                 if (!in_favorites) {
                     return child->index();
                 }
@@ -1230,7 +1186,7 @@ bool IsBootableCandidate(Core::System& system, const FileSys::VirtualFilesystem&
     return true;
 }
 
-} // namespace
+}
 
 QString GameList::FindGamePathByProgramId(u64 program_id) const {
     if (program_id == 0) {
@@ -1327,7 +1283,6 @@ GameDetailsInfo GameList::MakeDetailsInfo(const QModelIndex& selected, bool with
     if (!with_icon) {
         return info;
     }
-    // Prefer the full-size custom icon; list icons are scaled down to the icon size setting.
     if (QtCommon::GameArt::HasIcon(info.program_id)) {
         info.icon.load(QtCommon::GameArt::IconPath(info.program_id));
     }
@@ -1381,7 +1336,6 @@ void GameList::LoadGameDetailsExtras(u64 program_id, const QString& path) {
             system_.GetContentProviderUnion(), loader.get());
         const FileSys::PatchManager patch_manager{program_id, system_.GetFileSystemController(),
                                                   content};
-        // Same rules as the per-game Add-Ons tab: one update at most is enabled.
         bool has_enabled_update = false;
         for (const auto& patch : patch_manager.GetPatches(update_raw, packed_add_ons)) {
             GameAddOn add_on;
@@ -1445,7 +1399,6 @@ void GameList::UpdateGameIcon(u64 program_id) {
         }
     }
 
-    // The same game can appear under its directory and under Favorites.
     const std::function<void(QStandardItem*)> visit = [&](QStandardItem* parent) {
         for (int row = 0; row < parent->rowCount(); ++row) {
             QStandardItem* child = parent->child(row, 0);
@@ -1550,7 +1503,6 @@ void GameList::OnTextChanged(const QString& new_text) {
 void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     emit ShowList(!item_model->IsEmpty());
 
-    // favorites row
     if (item_model->rowCount() > 0) {
         tree_view->setRowHidden(0, item_model->invisibleRootItem()->index(),
                                 UISettings::values.favorited_ids.size() == 0);
@@ -1558,7 +1510,6 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
                                UISettings::values.favorites_expanded.GetValue());
     }
 
-    // restore collapsed/expanded flags
     {
         const auto* root = item_model->invisibleRootItem();
         for (int i = 1; i < root->rowCount() - 1; ++i) {
@@ -1575,7 +1526,6 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
         }
     }
 
-    // Watcher updates
     auto* watcher = item_model->GetWatcher();
     auto current_watch_list = watcher->directories();
 
@@ -1597,7 +1547,6 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
         }
     };
 
-    // remove any paths not in the new watch list
     for (const auto& path : std::as_const(current_watch_list)) {
         if (!new_paths.contains(path)) {
             to_remove.emplaceBack(path);
@@ -1606,7 +1555,6 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
 
     slice(to_remove, [watcher](const QStringList& chunk) { watcher->removePaths(chunk); });
 
-    // add any paths not in the old watch list
     for (const auto& path : std::as_const(watch_list)) {
         if (!old_paths.contains(path)) {
             to_add.emplaceBack(path);
@@ -1618,8 +1566,6 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     m_populating = false;
     m_currentView->setEnabled(true);
 
-    // A repopulate replaces every row: reopen the game that was asked for, or close the
-    // sidebar since the game it showed is gone.
     if (RevealPendingGame()) {
         pending_details_path.clear();
     } else if (details_panel->isVisible() && !details_index.isValid()) {
@@ -1636,12 +1582,9 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
         search_field->setFocus();
     }
 
-    // TODO: carousel/grid impl.
     item_model->sort(tree_view->header()->sortIndicatorSection(),
                      tree_view->header()->sortIndicatorOrder());
 
-    // A repopulate (a directory removed, deep scan toggled) replaces the rows: apply the search
-    // text the user still has typed to them.
     if (!search_field->filterText().isEmpty()) {
         OnTextChanged(search_field->filterText());
     }
@@ -1671,7 +1614,6 @@ void GameList::UpdateIconSizes() {
         carousel_view->UpdateIconSize();
         break;
     case Settings::GameListMode::TreeView:
-        // Row heights follow the icon size.
         tree_view->doItemsLayout();
         break;
     }
@@ -1832,8 +1774,6 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
 
     QMenu* dump_menu =
         context_menu.addMenu(MenuIcons::Make(MenuIcons::Glyph::Dump), tr("Dump Assets"));
-    // Music extraction reads the Alto-family Sound tree straight out of a NUP archive or a
-    // loose dump; other content types (installed NSPs, XCI) are not supported.
     QAction* extract_music = nullptr;
     if (is_nup_archive || is_nup_dump) {
         extract_music = dump_menu->addAction(tr("Dump Audio"));
@@ -1857,7 +1797,6 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
 #else
     const bool can_convert_nx = false;
 #endif
-    // A single conversion stays a plain entry; only offering both keeps them behind a submenu.
     QMenu* convert_menu = nullptr;
     if (is_nup_dump && can_convert_nx) {
         convert_menu = context_menu.addMenu(MenuIcons::Make(MenuIcons::Glyph::Convert),
@@ -2060,8 +1999,6 @@ void GameList::AddCustomDirPopup(QMenu& context_menu, QModelIndex selected) {
     });
     connect(delete_dir, &QAction::triggered, this, [this, &game_dir] {
         UISettings::values.game_dirs.removeOne(game_dir);
-        // Repopulate instead of removing the row: a running worker adds games under the
-        // directory rows it created, and the other rows' GameDirRole indices would shift.
         PopulateAsync(UISettings::values.game_dirs);
     });
 }
@@ -2193,14 +2130,12 @@ bool GameList::eventFilter(QObject* obj, QEvent* event) {
                 return true;
             }
             break;
-        // The Menu key, and controller +: the game's options.
         case Qt::Key_Menu:
             if (m_currentView->currentIndex().isValid()) {
                 ShowGameDetails(m_currentView->currentIndex());
                 return true;
             }
             break;
-        // Sent by controller Y and X.
         case Qt::Key_Favorites:
         case Qt::Key_Settings: {
             const QModelIndex current = m_currentView->currentIndex();
@@ -2224,7 +2159,6 @@ bool GameList::eventFilter(QObject* obj, QEvent* event) {
         }
     }
 
-    // The carousel steps between games on the wheel itself.
     if (obj == m_currentView->viewport() && obj != carousel_view->viewport() &&
         event->type() == QEvent::Wheel) {
         QWheelEvent* wheelEvent = static_cast<QWheelEvent*>(event);
@@ -2270,8 +2204,6 @@ bool GameList::eventFilter(QObject* obj, QEvent* event) {
         return true;
     }
 
-    // The carousel reports background clicks itself, so a drag from empty space keeps the
-    // sidebar, and its centered card stays the selection.
     if (obj == m_currentView->viewport() && obj != carousel_view->viewport() &&
         event->type() == QEvent::MouseButtonPress) {
         clicked_index = QPersistentModelIndex{};

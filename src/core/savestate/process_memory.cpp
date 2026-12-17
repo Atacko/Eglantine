@@ -80,11 +80,9 @@ bool ShouldSave(const Kernel::KMemoryInfo& info) {
         state == Kernel::Svc::MemoryState::Kernel) {
         return false;
     }
-    // Include mapped blocks without UserRead (e.g. None); ReadBlock/WriteBlock use physical backing.
     return True(info.GetState() & Kernel::KMemoryState::FlagMapped);
 }
 
-/// Visits the blocks of the process address space in address order.
 template <typename F>
 bool ForEachBlock(Kernel::KProcess& process, F&& visit) {
     auto& page_table = process.GetPageTable();
@@ -113,9 +111,6 @@ bool IsZero(std::span<const u8> data) {
     return std::all_of(data.begin(), data.end(), [](u8 b) { return b == 0; });
 }
 
-/// Linux: true when every page of [address, address + size) is backed by host memory that was
-/// never written (HostMemory::IsBackingHole): it reads as zero, and reading or writing it would
-/// make the host give it RAM. False when any page holds data, or where it can't be told.
 bool IsUntouched(Core::System& system, Core::Memory::Memory& memory, u64 address, size_t size) {
 #ifdef __linux__
     const auto& host = system.DeviceMemory().buffer;
@@ -151,10 +146,6 @@ bool IsUntouched(Core::System& system, Core::Memory::Memory& memory, u64 address
 #endif
 }
 
-/// Writes zeros to [address, address + size) except on host pages that were never touched: those
-/// read as zero already, and writing them would make the OS back them with physical memory (a
-/// mostly empty 12 GB address space would then be committed in full). The GPU caches are told
-/// about skipped pages as if they had been written.
 void ZeroBlock(Core::System& system, Core::Memory::Memory& memory, u64 address, size_t size,
                std::vector<u8>& zeros) {
     constexpr u64 PageSize = 0x1000;
@@ -172,7 +163,7 @@ void ZeroBlock(Core::System& system, Core::Memory::Memory& memory, u64 address, 
     }
 }
 
-} // namespace
+}
 
 Result Save(Core::System& system, Archive& ar) {
     auto* process = system.ApplicationProcess();
@@ -197,8 +188,6 @@ Result Save(Core::System& system, Archive& ar) {
     }
     ar.Do(blocks);
 
-    // ReadBlock (not ReadBlockUnsafe) so that data the GPU wrote and still holds in host caches
-    // is downloaded first, without the marks a guest read would leave on those caches.
     Tegra::SaveState::g_snapshot_reads.store(true, std::memory_order_relaxed);
     SCOPE_EXIT {
         Tegra::SaveState::g_snapshot_reads.store(false, std::memory_order_relaxed);
@@ -211,9 +200,6 @@ Result Save(Core::System& system, Archive& ar) {
         for (u64 offset = 0; offset < block.size; offset += ChunkSize) {
             const size_t size = static_cast<size_t>(std::min<u64>(ChunkSize, block.size - offset));
             const std::span<u8> data{chunk.data(), size};
-            // Memory never written is zero: reading it would only make the host give it RAM
-            // (on Linux, for the whole untouched part of the address space). GPU writes still
-            // held in host caches go to guest memory first.
 #ifdef __linux__
             memory.DownloadGpuWrites(block.address + offset, size);
             if (IsUntouched(system, memory, block.address + offset, size)) {
@@ -269,9 +255,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     if (ctx.phase == LoadPhase::Apply) {
-        // The saved blocks must exist with the same state. The page table section runs first and
-        // rebuilds the layout in its own Apply, so the check belongs here, after it, not in
-        // Validate (where the current layout may still be the one it is about to change).
         for (const auto& block : blocks) {
             Kernel::KMemoryInfo info{};
             Kernel::Svc::PageInfo page_info{};
@@ -320,7 +303,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
             if (Common::Compression::DecompressDataZSTD(compressed, data) != size) {
                 return Result::Corrupt;
             }
-            // WriteBlock invalidates the GPU caches over the range.
             memory.WriteBlock(block.address + offset, data.data(), size);
         }
     }
@@ -333,4 +315,4 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     return Result::Success;
 }
 
-} // namespace Core::SaveState::ProcessMemory
+}

@@ -5,10 +5,6 @@
 
 namespace FrontendCommon {
 
-/**
- * @brief GenerateSettings Generate platform-specific or randomized settings.
- * Run this function at initialization time for your frontend.
- */
 void GenerateSettings();
 
 }

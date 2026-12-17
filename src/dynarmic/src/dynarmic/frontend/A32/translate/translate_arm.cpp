@@ -82,7 +82,6 @@ bool TranslateSingleArmInstruction(IR::Block& block, LocationDescriptor descript
 
     bool should_continue = true;
 
-    // TODO: Proper cond handling
 
     visitor.current_instruction_size = 4;
 
@@ -98,7 +97,6 @@ bool TranslateSingleArmInstruction(IR::Block& block, LocationDescriptor descript
         should_continue = visitor.arm_UDF();
     }
 
-    // TODO: Feedback resulting cond status to caller somehow.
 
     visitor.ir.current_location = visitor.ir.current_location.AdvancePC(4);
     block.CycleCount() += ticks_for_instruction;
@@ -108,4 +106,4 @@ bool TranslateSingleArmInstruction(IR::Block& block, LocationDescriptor descript
     return should_continue;
 }
 
-}  // namespace Dynarmic::A32
+}

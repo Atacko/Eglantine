@@ -74,4 +74,4 @@ BGTC_SC::BGTC_SC(Core::System& system_) : ServiceFramework{system_, "bgtc:sc"} {
 
 BGTC_SC::~BGTC_SC() = default;
 
-} // namespace Service::Glue
+}

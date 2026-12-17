@@ -45,4 +45,4 @@ private:
     std::array<LsfgImage, LSFG_BETA_OUTPUTS> out_images;
 };
 
-} // namespace Vulkan
+}

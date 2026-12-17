@@ -57,8 +57,6 @@ Result Manager::LinkToManager() {
         }
         linked_to_manager = true;
     }
-    // Registered without the mutex held: the callback takes it while the audio manager thread holds
-    // its event lock, which registering needs.
     system.AudioCore().GetAudioManager().SetOutManager(this, std::bind(&Manager::BufferReleaseAndRegister, this));
     return ResultSuccess;
 }
@@ -93,4 +91,4 @@ u32 Manager::GetAudioOutDeviceNames(
     return 1;
 }
 
-} // namespace AudioCore::AudioOut
+}

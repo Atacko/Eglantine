@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The Resolution setting on the NVN replay (nvn_rescale.h): eligibility, the pass rule, the
-// scaling of viewports / scissors / clears / copies, the state of a guest storage and its twin, the
-// rescaling words, the guest-visible sizes, and what the recompiler's RescalingPass does to the
-// instructions the replay's push constants steer. Pure logic, no device.
 
 #include <algorithm>
 #include <array>
@@ -44,7 +40,6 @@ constexpr Factor X3_4{3, 2};
 constexpr Factor X2_3{2, 0, 3};
 constexpr Factor X4_3{4, 0, 3};
 
-/// A 864x480 colour render target: what OoT's scene is at its dynamic resolution floor.
 Shape SceneColor() {
     Shape shape;
     shape.two_d = true;
@@ -65,7 +60,7 @@ Reason ReasonOf(const Factor& factor, auto edit) {
     return Rescale::Classify(factor, shape);
 }
 
-} // namespace
+}
 
 TEST_CASE("Rescale: scaled sizes are the emulated GPU's, for every Resolution setting",
           "[nvn][rescale]") {
@@ -88,10 +83,9 @@ TEST_CASE("Rescale: scaled sizes are the emulated GPU's, for every Resolution se
     }
     CHECK(X2.Scale(864) == 1728);
     CHECK(X2.Scale(480) == 960);
-    CHECK(X1_2.Scale(1) == 1); // never 0 for a non-zero size
+    CHECK(X1_2.Scale(1) == 1);
     CHECK(X3_4.Scale(480) == 360);
     CHECK_FALSE(X1.Active());
-    // The one the game is running at, as the replay reads it.
     const auto saved = Settings::values.resolution_info;
     Settings::TranslateResolutionInfo(Settings::ResolutionSetup::Res3_2X,
                                       Settings::values.resolution_info);
@@ -216,7 +210,6 @@ TEST_CASE("Rescale: nominal targets preserve guest texture dimensions and boot r
 TEST_CASE("Rescale: eligibility mirrors the emulated texture cache", "[nvn][rescale]") {
     CHECK(Rescale::Classify(X2, SceneColor()) == Reason::Eligible);
     CHECK(Rescale::Classify(X2, SceneDepth()) == Reason::Eligible);
-    // 1X: nothing is a scaled image.
     CHECK(Rescale::Classify(X1, SceneColor()) == Reason::Inactive);
     CHECK(ReasonOf(X2, [](Shape& s) { s.two_d = false; }) == Reason::NotTwoD);
     CHECK(ReasonOf(X2, [](Shape& s) { s.linear = true; }) == Reason::Linear);
@@ -226,19 +219,15 @@ TEST_CASE("Rescale: eligibility mirrors the emulated texture cache", "[nvn][resc
     CHECK(ReasonOf(X2, [](Shape& s) { s.levels = 2; }) == Reason::Levels);
     CHECK(ReasonOf(X2, [](Shape& s) { s.samples = 4; }) == Reason::Multisampled);
     CHECK(ReasonOf(X2, [](Shape& s) { s.blit_ok = false; }) == Reason::NoBlit);
-    // RescaleHeightThreshold: a colour image of at most 288 rows is not a picture.
     CHECK(ReasonOf(X2, [](Shape& s) { s.height = 288; }) == Reason::TooSmall);
     CHECK(ReasonOf(X2, [](Shape& s) { s.height = 289; }) == Reason::Eligible);
-    // A depth image has no such floor (the emulated GPU's depth rule); the pass rule decides.
     CHECK(ReasonOf(X2, [](Shape& s) {
               s.color = false;
               s.height = 64;
           }) == Reason::Eligible);
-    // The scaled size must fit the device's framebuffer.
     CHECK(ReasonOf(X2, [](Shape& s) { s.max_dimension = 1727; }) == Reason::TooLarge);
     CHECK(ReasonOf(X2, [](Shape& s) { s.max_dimension = 1728; }) == Reason::Eligible);
     CHECK(ReasonOf(X2, [](Shape& s) { s.max_dimension = 959; }) == Reason::TooLarge);
-    // Downscales are eligible too (0.5X renders 432x240 from 864x480).
     CHECK(Rescale::Classify(X1_2, SceneColor()) == Reason::Eligible);
     CHECK(std::string_view{Rescale::ReasonName(Reason::NoBlit)}.size() > 0);
 }
@@ -250,11 +239,9 @@ TEST_CASE("Rescale: a pass is scaled only when every attachment is eligible", "[
     const auto scaled = [&](const Factor& factor, std::span<const Shape> colors, const Shape* z) {
         return Rescale::PassScaled(factor, colors, z, scene);
     };
-    // The scene's colour (and depth).
     CHECK(scaled(X2, color, nullptr));
     CHECK(scaled(X2, color, &depth));
     CHECK_FALSE(scaled(X1, color, &depth));
-    // One attachment that cannot scale makes the whole pass guest-sized.
     Shape small = SceneColor();
     small.height = 200;
     const std::array<Shape, 2> mixed{SceneColor(), small};
@@ -262,9 +249,7 @@ TEST_CASE("Rescale: a pass is scaled only when every attachment is eligible", "[
     Shape no_blit_depth = SceneDepth();
     no_blit_depth.blit_ok = false;
     CHECK_FALSE(scaled(X2, color, &no_blit_depth));
-    // Nothing attached: a pass without attachments is guest-sized.
     CHECK_FALSE(scaled(X2, {}, nullptr));
-    // A depth-only pass (a pre-pass, a shadow map) scales only a depth of the scene's size.
     CHECK_FALSE(scaled(X2, {}, &depth));
     scene.Add(864, 480);
     CHECK(scaled(X2, {}, &depth));
@@ -272,7 +257,6 @@ TEST_CASE("Rescale: a pass is scaled only when every attachment is eligible", "[
     shadow_map.width = 4096;
     shadow_map.height = 4096;
     CHECK_FALSE(scaled(X2, {}, &shadow_map));
-    // With a colour target of the same pass the depth is the scene's whatever its size.
     CHECK(scaled(X2, color, &shadow_map));
     CHECK(scene.Contains(864, 480));
     CHECK_FALSE(scene.Contains(480, 864));
@@ -280,7 +264,6 @@ TEST_CASE("Rescale: a pass is scaled only when every attachment is eligible", "[
 }
 
 TEST_CASE("Rescale: viewports, scissors and clears scale with the pass", "[nvn][rescale]") {
-    // A viewport: every number scales; a downscale rounds to whole pixels like the emulated GPU's.
     const VkViewport viewport{10.0f, 20.0f, 100.0f, -50.0f, 0.0f, 1.0f};
     const VkViewport doubled = Rescale::ScaleViewport(X2, viewport);
     CHECK(doubled.x == 20.0f);
@@ -297,11 +280,8 @@ TEST_CASE("Rescale: viewports, scissors and clears scale with the pass", "[nvn][
     CHECK(halved.minDepth == 0.2f);
     CHECK(halved.maxDepth == 0.9f);
 
-    // A scissor / clear rectangle: the scaled pixels the guest rectangle covers.
     CHECK(Rescale::ScaleRect(X2, {16, 32, 100, 50}) == Rescale::Rect{32, 64, 200, 100});
     CHECK(Rescale::ScaleRect(X2, {0, 0, 864, 480}) == Rescale::Rect{0, 0, 1728, 960});
-    // Neighbouring rectangles still tile at a fractional scale (the shared edge may overlap by a
-    // pixel, never leave a gap), and a one pixel rectangle never vanishes at a downscale.
     const Rescale::Rect left = Rescale::ScaleRect(X3_2, {0, 0, 333, 100});
     const Rescale::Rect right = Rescale::ScaleRect(X3_2, {333, 0, 531, 100});
     CHECK(left.x == 0);
@@ -311,20 +291,16 @@ TEST_CASE("Rescale: viewports, scissors and clears scale with the pass", "[nvn][
         CHECK(Rescale::ScaleRect(X1_2, {x, x, 1, 1}).width == 1);
         CHECK(Rescale::ScaleRect(X1_2, {x, x, 1, 1}).height == 1);
     }
-    // An empty rectangle stays empty.
     CHECK(Rescale::ScaleRect(X2, {5, 5, 0, 0}).width == 0);
 }
 
 TEST_CASE("Rescale: a copy between two scaled images", "[nvn][rescale]") {
-    // The whole image covers the whole scaled image.
     const Rescale::CopyRegion whole =
         Rescale::ScaleCopy(X2, {0, 0, 0, 0, 864, 480}, 1728, 960, 1728, 960);
     CHECK(whole == Rescale::CopyRegion{0, 0, 0, 0, 1728, 960});
-    // Offsets scale like viewport origins, the extent like an image size.
     const Rescale::CopyRegion part =
         Rescale::ScaleCopy(X2, {16, 32, 48, 64, 100, 50}, 1728, 960, 1728, 960);
     CHECK(part == Rescale::CopyRegion{32, 64, 96, 128, 200, 100});
-    // Clamped to what both scaled images hold.
     const Rescale::CopyRegion clamped =
         Rescale::ScaleCopy(X2, {16, 32, 48, 64, 100, 50}, 1728, 960, 150, 960);
     CHECK(clamped.width == 54);
@@ -339,12 +315,9 @@ TEST_CASE("Rescale: which image of a storage holds the newest pixels", "[nvn][re
     CHECK_FALSE(Rescale::TwinIsCurrent(State::Native));
     CHECK(Rescale::TwinIsCurrent(State::Scaled));
     CHECK(Rescale::TwinIsCurrent(State::Both));
-    // A write to one image makes the other stale; a blit makes them equal.
     CHECK(Rescale::AfterNativeWrite() == State::Native);
     CHECK(Rescale::AfterScaledWrite() == State::Scaled);
     CHECK(Rescale::AfterBlit() == State::Both);
-    // So after a scaled pass a guest read needs the downscale, after the downscale it does not,
-    // and a write of the guest-sized image brings the twin to need an upscale (it is not current).
     State state = State::Native;
     state = Rescale::AfterScaledWrite();
     CHECK(Rescale::NativeIsStale(state));
@@ -373,7 +346,6 @@ TEST_CASE("Rescale: the words that tell a shader which bindings are twins", "[nv
     CHECK(words.TextureIsSet(37));
     CHECK_FALSE(words.TextureIsSet(36));
     CHECK(words.ImageIsSet(33));
-    // Beyond the words the shader can read nothing is set.
     words.SetTexture(Rescale::TEXTURE_BITS);
     words.SetImage(Rescale::IMAGE_BITS);
     CHECK(words.Get() == data);
@@ -381,7 +353,6 @@ TEST_CASE("Rescale: the words that tell a shader which bindings are twins", "[nv
     words.Clear();
     CHECK_FALSE(words.Any());
 
-    // The same layout as the emulated GPU's RescalingPushConstant (what the shader reads).
     Rescale::Words mine;
     Vulkan::RescalingPushConstant reference;
     for (u32 index = 0; index < 100; ++index) {
@@ -391,7 +362,6 @@ TEST_CASE("Rescale: the words that tell a shader which bindings are twins", "[nv
         }
         reference.PushTexture(texture);
     }
-    // (the reference advances image bits in its own counter)
     for (u32 index = 0; index < 50; ++index) {
         const bool image = index % 5 == 1;
         if (image) {
@@ -401,7 +371,6 @@ TEST_CASE("Rescale: the words that tell a shader which bindings are twins", "[nv
     }
     CHECK(mine.Get() == reference.Data());
 
-    // A draw's plan starts with nothing scaled again.
     DrawPlan plan;
     plan.rescale_words.SetTexture(2);
     plan.Clear();
@@ -413,18 +382,14 @@ TEST_CASE("Rescale: push constants are only skipped when the words are the same"
     PassBoundState::PushWords scaled;
     scaled.words[0] = 0b101;
     scaled.down_factor = 0.5f;
-    // The first draw of a pass pushes; a draw with the same words skips.
     CHECK_FALSE(state.TakePushConstants(false, scaled));
     CHECK(state.TakePushConstants(false, scaled));
-    // Another texture of the draw is a twin: pushed again, then skipped.
     PassBoundState::PushWords other = scaled;
     other.words[0] = 0b111;
     CHECK_FALSE(state.TakePushConstants(false, other));
     CHECK(state.TakePushConstants(false, other));
-    // The factor changes with the pass.
     other.down_factor = 1.0f;
     CHECK_FALSE(state.TakePushConstants(false, other));
-    // A guest-sized pass pushes zeros and 1.0: what the replay pushed before scaling existed.
     state.Reset();
     CHECK_FALSE(state.TakePushConstants(false));
     CHECK(state.TakePushConstants(false));
@@ -447,15 +412,13 @@ TEST_CASE("Rescale: the twin is host-only; guest-visible sizes stay native", "[n
     native.create_flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
 
     const std::shared_ptr<Storage> twin = MakeScaledTwin(native, X2);
-    // What the game can observe of its storage is untouched.
     CHECK(native.extent.width == 864);
     CHECK(native.extent.height == 480);
     CHECK(native.desc.width == 864);
     CHECK(native.desc.height == 480);
     CHECK(native.layout.size == 864u * 480u * 4u);
     CHECK(native.scale_state == State::Native);
-    CHECK(native.scaled == nullptr); // attaching the twin is Impl::ScaledTwinOf's job
-    // The twin: the scaled image, an owner, nothing to upload or compare with guest bytes.
+    CHECK(native.scaled == nullptr);
     CHECK(twin->extent.width == 1728);
     CHECK(twin->extent.height == 960);
     CHECK(twin->extent.depth == 1);
@@ -471,11 +434,9 @@ TEST_CASE("Rescale: the twin is host-only; guest-visible sizes stay native", "[n
     CHECK_FALSE(twin->cached);
     CHECK(twin->scaled == nullptr);
     CHECK(twin->vram_bytes == 1728u * 960u * 4u);
-    // The twin's description keeps the guest's formats and block info, whatever the size.
     CHECK(twin->desc.target == native.desc.target);
     CHECK(twin->desc.format == native.desc.format);
 
-    // A 0.5X twin is smaller than the guest image.
     const std::shared_ptr<Storage> half = MakeScaledTwin(native, X1_2);
     CHECK(half->extent.width == 432);
     CHECK(half->extent.height == 240);
@@ -483,7 +444,6 @@ TEST_CASE("Rescale: the twin is host-only; guest-visible sizes stay native", "[n
 
 namespace {
 
-/// A tiny shader IR: the instructions the rescaling pass patches, built by hand.
 struct IrFixture {
     explicit IrFixture(Shader::Stage stage) {
         program.stage = stage;
@@ -529,7 +489,6 @@ struct IrFixture {
     Shader::IR::Value coords;
 };
 
-/// Runs the rescaling pass the way a translation does with the setting at 2X.
 struct ScaledSetting {
     ScaledSetting() : saved{Settings::values.resolution_info} {
         Settings::TranslateResolutionInfo(Settings::ResolutionSetup::Res2X,
@@ -541,7 +500,7 @@ struct ScaledSetting {
     Settings::ResolutionScalingInfo saved;
 };
 
-} // namespace
+}
 
 TEST_CASE("Rescale: the recompiler's pass keeps a shader in guest pixels (fragment)", "[nvn][rescale]") {
     using Shader::IR::Opcode;
@@ -550,7 +509,7 @@ TEST_CASE("Rescale: the recompiler's pass keeps a shader in guest pixels (fragme
     Shader::IR::IREmitter ir{f.block};
     const Shader::IR::F32 frag_x = ir.GetAttribute(Shader::IR::Attribute::PositionX);
     Shader::IR::Inst* const frag_x_inst = frag_x.Inst();
-    const Shader::IR::F32 used = ir.FPMul(frag_x, frag_x); // so that the position has users
+    const Shader::IR::F32 used = ir.FPMul(frag_x, frag_x);
     (void)used;
     Shader::IR::Inst* const fetch = f.Fetch(Shader::TextureType::Color2D, 2);
     const Shader::IR::Value original_coords = f.coords;
@@ -561,21 +520,14 @@ TEST_CASE("Rescale: the recompiler's pass keeps a shader in guest pixels (fragme
 
     Shader::Optimization::RescalingPass(f.program);
 
-    // gl_FragCoord is multiplied by the down factor the replay pushes (1/scale in a scaled pass).
     CHECK(f.Count(Opcode::ResolutionDownFactor) >= 1);
     CHECK(f.Count(Opcode::FPMul32) >= 1);
-    // The position instruction became an alias of the patched value (ReplaceUsesWith), so every
-    // user reads position * down factor.
     CHECK(frag_x_inst->GetOpcode() == Opcode::Identity);
     CHECK(frag_x_inst->Arg(0).Inst()->GetOpcode() == Opcode::FPMul32);
-    // A texel fetch of a 2D texture takes its coordinate from the descriptor's bit (a twin's
-    // coordinate is the guest's scaled up, keeping the fragment's place inside its pixel).
-    CHECK(f.Count(Opcode::IsTextureScaled) == 2); // the fetch and the size query
+    CHECK(f.Count(Opcode::IsTextureScaled) == 2);
     CHECK(fetch->Arg(1).InstRecursive() != original_coords.InstRecursive());
     CHECK(f.Count(Opcode::FPFloor32) >= 2);
-    // textureSize comes out in guest pixels again for a scaled texture.
     CHECK((f.Count(Opcode::SDiv32) + f.Count(Opcode::UDiv32)) >= 2);
-    // A cube texture is not scaled: its fetch is untouched and owns no bit.
     CHECK(fetch_cube->Arg(1).InstRecursive() == cube_coords.InstRecursive());
 }
 
@@ -593,8 +545,6 @@ TEST_CASE("Rescale: the recompiler's pass keeps a compute shader's reads in gues
 
     Shader::Optimization::RescalingPass(f.program);
 
-    // The dispatch is not multiplied: a coordinate read becomes the scaled texel the invocation's
-    // guest pixel starts, chosen by the descriptor's bit; there is no fragment position to use.
     CHECK(fetch->Arg(1).InstRecursive() != original_coords.InstRecursive());
     CHECK(array_fetch->Arg(1).InstRecursive() != array_coords.InstRecursive());
     CHECK(f.Count(Opcode::IsTextureScaled) == 2);
@@ -602,8 +552,7 @@ TEST_CASE("Rescale: the recompiler's pass keeps a compute shader's reads in gues
     CHECK(f.Count(Opcode::SelectU32) >= 4);
     CHECK(f.Count(Opcode::GetAttribute) == 0);
     CHECK(f.Count(Opcode::FPFloor32) == 0);
-    CHECK(f.Count(Opcode::ResolutionDownFactor) == 0); // a compute shader has no down factor
-    // A 1D texture is not a picture: untouched.
+    CHECK(f.Count(Opcode::ResolutionDownFactor) == 0);
     CHECK(buffer_fetch->Arg(1).InstRecursive() == line_coords.InstRecursive());
 }
 
@@ -657,25 +606,18 @@ TEST_CASE("Rescale: OoT's scene twin is taken by the upscaler at 2X and 3X", "[n
         const Rescale::Rect scaled = Rescale::ScaleRect(factor, {0, 0, width, height});
         return UpscaleInputFitsOutput(scaled.width, scaled.height, out_w, out_h);
     };
-    // 2X: 1708x960 is DLSS Quality's input.
     CHECK(Rescale::ScaleRect(X2, {0, 0, 854, 480}).width == 1708);
     CHECK(twin_fits(X2, 854, 480));
-    CHECK(twin_fits(X2, 953, 536)); // 1906x1072
-    // 3X: 854x480 is 2562x1440, two pixels wider than the output. Its twin is evaluated (cropped
-    // by DLAA), the user-reported case that fed DLSS the guest-sized 854x480 instead.
+    CHECK(twin_fits(X2, 953, 536));
     const Rescale::Rect scaled_3x = Rescale::ScaleRect(Factor{3, 0}, {0, 0, 854, 480});
     CHECK(scaled_3x.width == 2562);
     CHECK(scaled_3x.height == 1440);
     CHECK(twin_fits(Factor{3, 0}, 854, 480));
-    // A twin much larger than the output (953x536 and 1920x1080 at 3X) is still not evaluated;
-    // so is one that is only wider (mixed overhang) or more than two pixels over.
     CHECK_FALSE(twin_fits(Factor{3, 0}, 953, 536));
     CHECK_FALSE(twin_fits(Factor{3, 0}, 1920, 1080));
     CHECK_FALSE(UpscaleInputFitsOutput(2562, 1000, out_w, out_h));
     CHECK_FALSE(UpscaleInputFitsOutput(2563, 1440, out_w, out_h));
     CHECK(UpscaleInputFitsOutput(2560, 1440, out_w, out_h));
-    // A DLSS (or Auto) request whose input is the output's size or the two-pixel overhang is DLAA;
-    // a real ratio keeps DLSS, and no other backend changes.
     CHECK(PromoteNearNativeToDlaa(Backend::Dlss, 2562, 1440, out_w, out_h) == Backend::Dlaa);
     CHECK(PromoteNearNativeToDlaa(Backend::Dlss, 2560, 1440, out_w, out_h) == Backend::Dlaa);
     CHECK(PromoteNearNativeToDlaa(Backend::Dlss, 1708, 960, out_w, out_h) == Backend::Dlss);

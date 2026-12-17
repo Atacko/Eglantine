@@ -68,4 +68,4 @@ private:
     Set::AudioOutputModeTarget m_active_target{Set::AudioOutputModeTarget::Speaker};
 };
 
-} // namespace Service::Audio
+}

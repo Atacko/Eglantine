@@ -28,4 +28,4 @@ void NVMEMP::GetAruid(HLERequestContext& ctx) {
     UNIMPLEMENTED();
 }
 
-} // namespace Service::Nvidia
+}

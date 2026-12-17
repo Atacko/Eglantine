@@ -71,7 +71,7 @@ void SpinLockImpl::Initialize() {
     mem.invalidate_all();
 }
 
-}  // namespace
+}
 
 void SpinLock::Lock() noexcept {
     std::call_once(flag, &SpinLockImpl::Initialize, impl);
@@ -83,4 +83,4 @@ void SpinLock::Unlock() noexcept {
     impl.unlock(&storage);
 }
 
-}  // namespace Dynarmic
+}

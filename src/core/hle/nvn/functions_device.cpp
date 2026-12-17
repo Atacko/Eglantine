@@ -17,67 +17,39 @@
 #include "core/hle/nvn/hle_runtime.h"
 #include "video_core/nvn/timestamp_mode.h"
 
-// Device family: NVNdevice, its builder, handles and the device-info table. Behaviour ported from
-// nxnative hle_nvn.c ("Device" section), with the NVN2 constants it measured on Donkey Kong
-// Bananza (sdk 20.5.19).
 namespace Core::NvnHle::Hle {
 namespace {
 
-/// NVNdeviceBuilder, SDK layout (3.2.0 sdk+0x5d4ef0 / 1.0.0 sdk+0x5b0c30): SetDefaults clears
-/// 0x18 bytes, SetFlags stores the flags at +4 (sdk+0x5d4f00 / +0x5b0c40).
 constexpr u64 BuilderFlagsOffset = 4;
 constexpr u64 BuilderBytes = 0x18;
 
-/// NVN_DEVICE_INFO item 0x9A reads "the device reserved its GPU address range" (device+0x9f0, an
-/// NvRm address-space allocation made at device creation unless the builder flags are negative,
-/// 3.2.0 sdk+0x5e2a40).
 constexpr u32 ItemAddressRangeReserved = 0x9A;
 constexpr u32 DeviceFlagNoAddressReservation = 0x8000'0000;
 
-/// nvnDeviceGetInteger as the Donkey Kong Bananza 3.2.0 SDK answers it on Switch 2 (sdk+0x5d5240 ->
-/// sdk+0x5d9960). Index = NVNdeviceInfo item; items above 0xB0 answer 0.
-///
-/// The SDK starts from its device-independent table (sdk+0x5c0a20, items 2..0xB0; items it does not
-/// list answer 0) and overrides: item 0 -> 231, 1 -> 30; 0x2A/0x6E/0x7E/0x8F/0x93/0xA9 -> 1;
-/// 0x2E/0x2F/0x9C/0x9E -> 201; 0x30/0x9F -> 17; 0x9D -> 14; 0x31/0x5A -> 0. The remaining
-/// overrides read device fields that NvRmGpuDeviceGetInfo filled from the chip descriptor of chip
-/// 0x17E "GA10F" (sdk+0xdcc0f0: 48 warps per SM, warp size 32; its topology sdk+0xb988ec: 1 GPC,
-/// 6 TPCs, 2 SMs per TPC) and from the GPU characteristics (SM version 0x808, the one
-/// nvhost_ctrl_gpu reports): 0x17 SMs = 12, 0x18 SMs * warps = 576, 0x37 SMs per TPC * warps = 96,
-/// 0x62 warp size = 32, 0x7D = 8 (SM 8.8), 0x87 = 1, 0x99 = 2, 0x2B L2 = 1 MiB, 0x3A page size
-/// 64 KiB, 0x2D/0x38/0x3D..0x41 constants (sdk+0xae58b0/+0xae6300). Every one of these equals the
-/// SDK's own device-independent table entry for the item, which is what a real Switch 2 reports.
-/// (Our emulated nvgpu still reports the Tegra X1 L2 size 256 KiB and TPC mask 3; the SDK table,
-/// not those, is the hardware.)
-///
-/// The 1.0.0 SDK (sdk+0x5b0f90 -> +0x5b57c0, table sdk+0x59bf50) answers differently for items
-/// 1 (16), 0x30/0x9D/0x9F (11), 0x3E (134217728), 0x7F/0x82 (65535), 0x98 (131072) and
-/// 0xAB/0xAC/0xAE (0): OlderSdkDeviceInfo, chosen by the size of the game sdk's GetProcAddress
-/// table (nvnDeviceGetInteger).
 constexpr std::array<s32, 0xB1> DeviceInfo{
-    /* 0x00 */ 231, 30, 14, 65536, 256, 8, 32, 4,
-    /* 0x08 */ 16, 32, 16, 4, 4, 4, 32, 32,
-    /* 0x10 */ 32, 256, 256, 4, 8, 512, 256, 12,
-    /* 0x18 */ 576, 4096, 16384, 16, 1024, 1024, 64, 1024,
-    /* 0x20 */ 2147483647, 65535, 65535, 8, 1048576, 4096, 16, 4096,
-    /* 0x28 */ 1, 1, 1, 1048576, 16, 2048, 201, 201,
-    /* 0x30 */ 17, 0, 1, 8, 8, 4, 32, 96,
-    /* 0x38 */ 32, 128, 65536, 1, 4, 32768, 268435456, 16384,
-    /* 0x40 */ 32768, 32768, 1, 1, 1, 1, 5, 1,
-    /* 0x48 */ 1, 1, 1, 1, 1, 16, 2048, 32,
-    /* 0x50 */ 4096, 65536, 65536, 256, 16384, 262144, 4096, 1,
-    /* 0x58 */ 4, 2, 0, 4096, 16384, 4096, 128, 32,
-    /* 0x60 */ 65535, 1, 32, 256, 16, 65535, 65535, 256,
-    /* 0x68 */ 1, 16, 16, 16, 1, 1, 1, 256,
-    /* 0x70 */ 0, 16, 8, 16, 32, 31, 536870912, 16777216,
-    /* 0x78 */ 16777216, 1073741824, 32, 1, 64, 8, 1, 2147483647,
-    /* 0x80 */ 32, 32, 4194303, 512, 256, 32, 16383, 1,
-    /* 0x88 */ 8, 0, 0, 4, 256, 16, 0, 1,
-    /* 0x90 */ 31, 0, 64, 1, 58368, 24576, 0, 256,
-    /* 0x98 */ 262144, 2, 1, 0, 201, 14, 201, 17,
-    /* 0xa0 */ 163840, 8, 4, 256, 256, 4, 65536, 201,
-    /* 0xa8 */ 5, 1, 0, 63, 1, 0, 1, 0,
-    /* 0xb0 */ 4096,
+     231, 30, 14, 65536, 256, 8, 32, 4,
+     16, 32, 16, 4, 4, 4, 32, 32,
+     32, 256, 256, 4, 8, 512, 256, 12,
+     576, 4096, 16384, 16, 1024, 1024, 64, 1024,
+     2147483647, 65535, 65535, 8, 1048576, 4096, 16, 4096,
+     1, 1, 1, 1048576, 16, 2048, 201, 201,
+     17, 0, 1, 8, 8, 4, 32, 96,
+     32, 128, 65536, 1, 4, 32768, 268435456, 16384,
+     32768, 32768, 1, 1, 1, 1, 5, 1,
+     1, 1, 1, 1, 1, 16, 2048, 32,
+     4096, 65536, 65536, 256, 16384, 262144, 4096, 1,
+     4, 2, 0, 4096, 16384, 4096, 128, 32,
+     65535, 1, 32, 256, 16, 65535, 65535, 256,
+     1, 16, 16, 16, 1, 1, 1, 256,
+     0, 16, 8, 16, 32, 31, 536870912, 16777216,
+     16777216, 1073741824, 32, 1, 64, 8, 1, 2147483647,
+     32, 32, 4194303, 512, 256, 32, 16383, 1,
+     8, 0, 0, 4, 256, 16, 0, 1,
+     31, 0, 64, 1, 58368, 24576, 0, 256,
+     262144, 2, 1, 0, 201, 14, 201, 17,
+     163840, 8, 4, 256, 256, 4, 65536, 201,
+     5, 1, 0, 63, 1, 0, 1, 0,
+     4096,
 };
 
 void nvnDeviceBuilderSetDefaults(Call& c) {
@@ -103,7 +75,6 @@ void nvnDeviceInitialize(Call& c) {
         return;
     }
     c.runtime.device.flags = c.Load<u32>(builder + BuilderFlagsOffset);
-    // NVN's defaults (a game that wants Vulkan/D3D conventions switches them right after).
     c.runtime.device.window_origin_mode = 0;
     c.runtime.device.depth_mode = 0;
     LOG_INFO(Core, "[nvn] DeviceInitialize {:#x} flags={:#x}", device,
@@ -119,12 +90,10 @@ void nvnDeviceSetDebugLabel(Call& c) {
     static_cast<void>(c);
 }
 
-// The release driver accepts checkpoint configuration without enabling debug capture.
 void AcceptCheckpointSetting(Call& c) {
     c.ret.SetBool(true);
 }
 
-/// The answers of the 1.0.0 SDK where they differ from 3.2.0's (see DeviceInfo).
 s32 OlderSdkDeviceInfo(u32 item, s32 value) {
     switch (item) {
     case 0x01:
@@ -150,13 +119,9 @@ s32 OlderSdkDeviceInfo(u32 item, s32 value) {
 }
 
 void nvnDeviceGetInteger(Call& c) {
-    static_cast<void>(c.args.NextPointer()); // device
+    static_cast<void>(c.args.NextPointer());
     const u32 item = c.args.NextU32();
     const u64 out = c.args.NextPointer();
-    // The loaded game's SDK decides what its driver reports (API version, GPU code, limits): its
-    // constants win. Items it reads from the device object at run time, and an SDK whose switch
-    // was not recognised, fall back to DeviceInfo (the Switch 2 table of DK's 3.2.0 SDK) with the
-    // 1.0.0-generation differences applied by OlderSdkDeviceInfo.
     if (const auto sdk = c.runtime.device.SdkInfo()) {
         if (const std::optional<s32> answer = sdk->Get(item)) {
             c.Store<s32>(out, *answer);
@@ -168,12 +133,10 @@ void nvnDeviceGetInteger(Call& c) {
         (c.runtime.device.flags.load(std::memory_order_relaxed) & DeviceFlagNoAddressReservation) != 0) {
         value = 0;
     }
-    // The SDK generation comes from the game's own sdk (DeviceState::OlderSdk).
     const bool older_sdk = c.runtime.device.OlderSdk();
     if (older_sdk) {
         value = OlderSdkDeviceInfo(item, value);
     }
-    // The set of items a game asks for is part of the NVN coverage census: log each once.
     static std::array<Common::BootCounter, 256> seen;
     if (item < seen.size() && seen[item].First()) {
         LOG_INFO(Core, "[nvn] GetInteger item {:#x} -> {} ({} sdk answers)", item, value,
@@ -182,8 +145,6 @@ void nvnDeviceGetInteger(Call& c) {
     c.Store<s32>(out, value);
 }
 
-/// Image, texel-fetch and combined handles: the SDK widens the int ids with sign extension
-/// (3.2.0 sdk+0x5d5230 / +0x5d52b0 / +0x5d52c0: `(long)id`, `(long)texture | (long)sampler << 20`).
 u64 SignExtend(s32 id) {
     return static_cast<u64>(static_cast<s64>(id));
 }
@@ -193,9 +154,6 @@ void nvnDeviceGetImageHandle(Call& c) {
     c.ret.SetU64(SignExtend(c.args.NextS32()));
 }
 
-/// Separate texture / sampler handles are descriptor indices (the sampler index goes in bit 20 and
-/// above, consistent with the combined handle layout). NVNseparateTextureHandle is a struct of one
-/// u64, returned in x0.
 void nvnDeviceGetSeparateTextureHandle(Call& c) {
     static_cast<void>(c.args.NextPointer());
     c.ret.SetU64(static_cast<u64>(c.args.NextU32()));
@@ -213,15 +171,12 @@ u64 CombinedHandle(s32 texture_id, s32 sampler_id) {
 bool TryTextureHandle(VideoCommon::Nvn::Recorder&, u64& result, const std::array<u64, 4>& args) {
     const auto texture_id = static_cast<s32>(args[0]);
     if (texture_id == 0) {
-        return false; // The ordinary handler checks the loaded SDK's convention.
+        return false;
     }
     result = CombinedHandle(texture_id, static_cast<s32>(args[1]));
     return true;
 }
 
-/// Combined handle = texture id | sampler id << 20, both sign-extended as the SDK does. The SDKs
-/// whose function starts with a texture-id test (Ocarina of Time's, sdk+0x651c60) answer 0 for
-/// texture id 0; DeviceState::texture_zero_null_handle says which one the game has.
 void nvnDeviceGetTextureHandle(Call& c) {
     static_cast<void>(c.args.NextPointer());
     const s32 texture_id = c.args.NextS32();
@@ -234,7 +189,6 @@ void nvnDeviceGetTextureHandle(Call& c) {
     c.ret.SetU64(CombinedHandle(texture_id, sampler_id));
 }
 
-/// A texel fetch reads the texture descriptor and no sampler: the handle is the texture id.
 void nvnDeviceGetTexelFetchHandle(Call& c) {
     static_cast<void>(c.args.NextPointer());
     c.ret.SetU64(SignExtend(c.args.NextS32()));
@@ -276,7 +230,6 @@ void nvnDeviceGetFlags(Call& c) {
     c.ret.SetU32(c.runtime.device.flags);
 }
 
-/// Fast clear values are hints for the Tegra hardware only.
 void nvnDeviceRegisterFastClear(Call& c) {
     c.ret.SetBool(true);
 }
@@ -285,9 +238,8 @@ void nvnDeviceRegisterFastClearIndex(Call& c) {
     c.ret.SetU32(0);
 }
 
-/// Switch 2 SDK (sdk+0x674650): packs a UBO GPU address and size into a descriptor handle.
 void nvnDeviceGetUniformBufferHandle(Call& c) {
-    static_cast<void>(c.args.NextPointer()); // device
+    static_cast<void>(c.args.NextPointer());
     const u64 gpu_address = c.args.NextU64();
     const u64 size = c.args.NextU64();
     c.ret.SetU64(((u64{0x1e0000000000} + (size << 41)) & u64{0xffffe00000000000}) |
@@ -314,7 +266,6 @@ void nvnSetExternalDebuggerEnabledNVX(Call& c) {
     static_cast<void>(c);
 }
 
-/// EDEN_NX2_NVN_TSTRACE: every call (the game reads about five per frame).
 bool TraceCall(Common::BootCounter& counter) {
     if (!VideoCommon::Nvn::TimestampTraceEnabled()) {
         return false;
@@ -323,18 +274,10 @@ bool TraceCall(Common::BootCounter& counter) {
     return true;
 }
 
-/// Reads one report's time. The field holds the time in the unit the title's GPU writes
-/// (timestamp_mode.h): Tegra X1 ticks, which its library converts, or Switch 2 nanoseconds, which
-/// its library returns unchanged (3.2.0 sdk+0x5d52d0: field * mul / div with the GA10F chip's
-/// 1 / 1).
 void nvnDeviceGetTimestampInNanoseconds(Call& c) {
     static_cast<void>(c.args.NextPointer());
     const u64 counter_data = c.args.NextPointer();
-    // NVNcounterData { u64 counter; u64 timestamp; }
     const u64 field = c.Load<u64>(counter_data + 8);
-    // Diagnostic (EDEN_NX2_NVN_DKFRAME=<low 12 bits of the return address in hex>): the state of
-    // the game's frame-rate controller when it reads the end-of-frame timestamp, taken from the
-    // callee-saved `this` register of the calling function. Measurement only; no behaviour.
     static const u64 dk_lr_low = [] {
         const char* value = std::getenv("EDEN_NX2_NVN_DKFRAME");
         return value != nullptr ? static_cast<u64>(std::strtoull(value, nullptr, 16)) : u64{0};
@@ -389,8 +332,6 @@ void nvnDeviceGetTimestampInNanoseconds(Call& c) {
     c.ret.SetU64(result);
 }
 
-/// The guest's global clock (`CoreTiming::GetGlobalTimeNs`, the clock every guest-visible time
-/// source runs on; nxnative uses the guest clock here too): the epoch of the report times.
 void nvnDeviceGetCurrentTimestampInNanoseconds(Call& c) {
     const u64 result = VideoCommon::Nvn::GuestClockNanoseconds();
     static Common::BootCounter calls;
@@ -406,15 +347,8 @@ void nvnDeviceGetCurrentTimestampInNanoseconds(Call& c) {
     c.ret.SetU64(result);
 }
 
-/// nvnDeviceCalculateAccelerationStructureMemoryRequirements(device, build info, u64* size,
-/// u64* scratch, u64* update scratch). The HLE builds no acceleration structures, but games size
-/// their memory pools from these answers: left unwritten, Welcome Tour read stack garbage
-/// (0x100000001) and its heap ran out. Build info: +0x08 the geometries, +0x10 their count;
-/// geometry +0x00 the type (3: instances), +0x10 the instance count. Welcome Tour's SDK answers
-/// 0x125d00 / 0x6df00 / 0 for one geometry of 4096 instances; these sizes are no smaller.
-/// [INFERENCE] The layout and the per-instance cost come from that one call.
 void nvnDeviceCalculateAccelerationStructureMemoryRequirements(Call& c) {
-    static_cast<void>(c.args.NextPointer()); // device
+    static_cast<void>(c.args.NextPointer());
     const u64 info = c.args.NextPointer();
     const u64 size_out = c.args.NextPointer();
     const u64 scratch_out = c.args.NextPointer();
@@ -454,7 +388,7 @@ void nvnDeviceCalculateAccelerationStructureMemoryRequirements(Call& c) {
     }
 }
 
-} // namespace
+}
 
 void RegisterDeviceFunctions(Registry& registry) {
     NVN_HLE(registry, nvnDeviceCalculateAccelerationStructureMemoryRequirements);
@@ -503,4 +437,4 @@ void RegisterDeviceFunctions(Registry& registry) {
     NVN_HLE(registry, nvnSetExternalDebuggerEnabledNVX);
 }
 
-} // namespace Core::NvnHle::Hle
+}

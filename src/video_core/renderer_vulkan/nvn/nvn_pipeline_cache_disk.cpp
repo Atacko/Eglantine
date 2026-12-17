@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
-// Disk cache of the NVN pipeline cache: record posting, the driver VkPipelineCache blob and the
-// background loader that rebuilds the cached pipelines.
 
 #include <bit>
 #include <exception>
@@ -21,9 +19,6 @@
 
 namespace Vulkan::Nvn {
 
-// ================================================================================================
-// disk cache
-// ================================================================================================
 
 void PipelineCache::Impl::PostBytes(std::vector<u8> bytes) {
     writer.Post([this, bytes = std::move(bytes)] {
@@ -59,7 +54,7 @@ Disk::ContentId SignatureOf(const std::vector<u8>& encoded) {
         Common::CityHash128(reinterpret_cast<const char*>(encoded.data()), encoded.size());
     return {hash[0], hash[1]};
 }
-} // Anonymous namespace
+}
 
 void PipelineCache::Impl::PostGraphicsRecord(const Disk::GraphicsPipelineRecord& record) {
     std::vector<u8> bytes = Disk::EncodeGraphicsPipeline(record);
@@ -120,9 +115,8 @@ std::vector<u8> PipelineCache::Impl::ReadVkCacheBlob() const {
 
 void PipelineCache::Impl::WriteVkCache() {
     if (vk_cache_path.empty()) {
-        return; // use_vulkan_driver_pipeline_cache is off: nothing is saved
+        return;
     }
-    // Pipelines created from here on may be missing from the blob: they stay counted.
     const u64 claimed = new_since_vk_write.load();
     size_t size = 0;
     if (vk_cache.Read(&size, nullptr) != VK_SUCCESS || size == 0) {
@@ -177,7 +171,7 @@ void PipelineCache::Impl::NotePreloadStep() {
         return;
     }
     const size_t total = preload_total.load();
-    constexpr u64 MIN_INTERVAL_NS = 33'000'000; // the loading screen redraws at ~30 Hz at best
+    constexpr u64 MIN_INTERVAL_NS = 33'000'000;
     const u64 now = static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                          std::chrono::steady_clock::now().time_since_epoch())
                                          .count());
@@ -197,7 +191,6 @@ void PipelineCache::Impl::QueueSavedRecipe(Map& pending, const Key& key,
     std::scoped_lock lock{pipeline_mutex};
     const auto it = pending.find(key);
     if (portable && it != pending.end()) {
-        // A live lookup took the key while we checked the completed variants.
         return;
     }
     const auto group = it == pending.end() ? std::make_shared<PendingKey>() : it->second;
@@ -486,7 +479,7 @@ private:
     std::span<const TextureQuery> queries;
 };
 
-} // namespace
+}
 
 void PipelineCache::Impl::ObserveGraphics(const GraphicsRequest& request,
                                          const GraphicsPipeline& pipeline) try {
@@ -525,8 +518,6 @@ void PipelineCache::Impl::ObserveCompute(const ComputeRequest& request,
 }
 
 void PipelineCache::Impl::PostDiscovery(Discovery::Inputs inputs) {
-    // Bound the owned copies, including queries, before handing serialization and CRCs to
-    // the disk writer. The requesting thread never waits for the writer to catch up.
     size_t size = sizeof(inputs) + inputs.queries.size() * sizeof(TextureQuery);
     for (const auto& program : inputs.programs) {
         size += program.control.size() + program.code.size();
@@ -689,7 +680,6 @@ void PipelineCache::Impl::BuildObserved(const Key& key,
             return;
         }
     } catch (const UncapturedTextureQuery&) {
-        // Never invent a texture answer if a new translation needs more information.
         return;
     }
     if constexpr (std::is_same_v<Key, ComputeKey>) {
@@ -701,8 +691,6 @@ void PipelineCache::Impl::BuildObserved(const Key& key,
 
 void PipelineCache::Impl::PrepareObservedInputs(std::span<Discovery::Inputs> observations,
                                                 std::stop_token stop) {
-    // Keep the workers fed without waiting for the slowest pipeline in each batch. A live
-    // request can take over a queued recipe, including its translation, via RunSavedRecipe.
     const auto burst_end = std::chrono::steady_clock::now() + std::chrono::seconds{8};
     const auto enqueue = [&](Discovery::Inputs& observation, const auto& key, const auto& live,
                              auto& pending) {
@@ -711,8 +699,6 @@ void PipelineCache::Impl::PrepareObservedInputs(std::span<Discovery::Inputs> obs
         {
             std::unique_lock lock{pipeline_mutex};
             const size_t limit = std::chrono::steady_clock::now() < burst_end ? 8 : 2;
-            // A key may have multiple texture variants. Recheck completed variants when
-            // its previous recipe finishes, without waiting for unrelated work.
             portable_cv.wait(lock, stop, [&] {
                 return portable_pending < limit &&
                        (portable_pending == 0 || !pending.contains(key));
@@ -752,7 +738,6 @@ void PipelineCache::Impl::PrepareObservedInputs(std::span<Discovery::Inputs> obs
             std::this_thread::sleep_for(std::chrono::milliseconds{8});
             continue;
         }
-        // Prime startup material first, then visit recent observations alongside older ones.
         const bool use_earlier = first < 32 || earlier;
         auto& observation = observations[use_earlier ? first++ : --last];
         earlier = !earlier;
@@ -857,8 +842,6 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
                 written_shaders.insert(id);
             }
         }
-        // Records written before the state was canonical (or by another writer) differ only in
-        // bits the pipeline ignores: fold them so they dedupe and match the keys of the draws.
         for (Disk::GraphicsPipelineRecord& record : contents.graphics) {
             Disk::CanonicalizeState(record.state, vertex_input_mode);
         }
@@ -882,8 +865,6 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
                 }
                 PreloadCompute(record, shaders);
             };
-            // MKW needs compute during startup, while the graphics cache can still be draining.
-            // Interleave the two ordered lists so both kinds get into the first worker batch.
             const bool interleave = options.title_id == Settings::MarioKartWorldProgramId;
             auto compute_record = contents.compute.begin();
             for (const Disk::GraphicsPipelineRecord& record : contents.graphics) {
@@ -909,7 +890,6 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
                 }
                 queue_compute(*compute_record);
             }
-            // Every cached key is now pending: draws that missed so far may look again.
             mark_queued();
             workers->WaitForRequests(stop);
         } else {
@@ -925,14 +905,12 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
             mark_queued();
         }
         if (preload_reporting) {
-            // Whatever ended the preload (finished, stopped), the screen moves on.
             options.load_progress->Report(VideoCore::LoadCallbackStage::Complete, 0, 0);
             complete_reported = true;
         }
         if (options.preload && workers && !observations.empty()) {
             PrepareObservedInputs(observations, stop);
         }
-        // Complete missing exact recipes before doing optional work on already loaded ones.
         if (options.preload && workers && GplEnabled() && !LinkPreload() && !stop.stop_requested()) {
             QueueWarmShaderParts(contents.graphics, shaders);
         }
@@ -958,4 +936,4 @@ void PipelineCache::Impl::RunLoader(std::stop_token stop) {
     finish();
 }
 
-} // namespace Vulkan::Nvn
+}

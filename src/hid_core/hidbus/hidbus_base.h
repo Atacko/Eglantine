@@ -19,7 +19,7 @@ namespace Kernel {
 class KEvent;
 class KProcess;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Service::KernelHelpers {
 class ServiceContext;
@@ -27,7 +27,6 @@ class ServiceContext;
 
 namespace Service::HID {
 
-// This is nn::hidbus::JoyPollingMode
 enum class JoyPollingMode : u32 {
     SixAxisSensorDisable,
     SixAxisSensorEnable,
@@ -123,25 +122,18 @@ public:
 
     bool IsDeviceActivated() const;
 
-    // Enables/disables the device
     void Enable(bool enable);
 
-    // returns true if device is enabled
     bool IsEnabled() const;
 
-    // returns true if polling mode is enabled
     bool IsPollingMode() const;
 
-    // returns polling mode
     JoyPollingMode GetPollingMode() const;
 
-    // Sets and enables JoyPollingMode
     void SetPollingMode(JoyPollingMode mode);
 
-    // Disables JoyPollingMode
     void DisablePollingMode();
 
-    // Called on EnableJoyPollingReceiveMode
     void SetTransferMemoryAddress(Common::ProcessAddress t_mem, Kernel::KProcess* owner);
 
     Kernel::KReadableEvent& GetSendCommandAsycEvent() const;
@@ -150,20 +142,16 @@ public:
 
     virtual void OnRelease() {}
 
-    // Updates device transfer memory
     virtual void OnUpdate() {}
 
-    // Returns the device ID of the joycon
     virtual u8 GetDeviceId() const {
         return {};
     }
 
-    // Assigns a command from data
     virtual bool SetCommand(std::span<const u8> data) {
         return {};
     }
 
-    // Returns a reply from a command
     virtual u64 GetReply(std::span<u8> out_data) const {
         return {};
     }
@@ -173,7 +161,6 @@ protected:
     bool device_enabled{};
     bool polling_mode_enabled{};
     JoyPollingMode polling_mode = {};
-    // TODO(German77): All data accessors need to be replaced with a ring lifo object
     JoyDisableSixAxisDataAccessor disable_sixaxis_data{};
     JoyEnableSixAxisDataAccessor enable_sixaxis_data{};
     ButtonOnlyPollingDataAccessor button_only_data{};
@@ -185,4 +172,4 @@ protected:
     Kernel::KEvent* send_command_async_event;
     KernelHelpers::ServiceContext& service_context;
 };
-} // namespace Service::HID
+}

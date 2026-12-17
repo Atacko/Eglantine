@@ -21,7 +21,7 @@ OpusPacketHeader ReverseHeader(OpusPacketHeader header) {
     out.final_range = Common::swap32(header.final_range);
     return out;
 }
-} // namespace
+}
 
 OpusDecoder::OpusDecoder(Core::System& system_, HardwareOpus& hardware_opus_)
     : system{system_}, hardware_opus{hardware_opus_} {}
@@ -191,4 +191,4 @@ Result OpusDecoder::DecodeInterleavedForMultiStream(u32* out_data_size, u64* out
     R_SUCCEED();
 }
 
-} // namespace AudioCore::OpusDecoder
+}

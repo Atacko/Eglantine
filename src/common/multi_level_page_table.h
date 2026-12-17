@@ -75,4 +75,4 @@ private:
     BaseAddr* base_ptr{};
 };
 
-} // namespace Common
+}

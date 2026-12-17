@@ -85,4 +85,4 @@ private:
     vk::Sampler m_sampler{};
 };
 
-} // namespace Vulkan
+}

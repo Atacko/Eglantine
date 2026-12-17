@@ -158,7 +158,7 @@ std::string ImageGatherSubpixelOffset(const IR::TextureInstInfo& info, std::stri
         return std::string{coords};
     }
 }
-} // Anonymous namespace
+}
 
 void EmitImageSampleImplicitLod(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
                                 std::string_view coords, std::string_view bias_lc,
@@ -357,8 +357,6 @@ void EmitImageGather(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
     }
     std::string coords_with_subpixel_offset;
     if (ctx.profile.need_gather_subpixel_offset) {
-        // Apply a subpixel offset of 1/512 the texel size of the texture to ensure same rounding on
-        // AMD hardware as on Maxwell or other Nvidia architectures.
         coords_with_subpixel_offset = ImageGatherSubpixelOffset(info, texture, coords);
         coords = coords_with_subpixel_offset;
     }
@@ -373,7 +371,6 @@ void EmitImageGather(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
                     GetOffsetVec(ctx, offset), info.gather_component);
             return;
         }
-        // PTP
         const auto offsets{PtpOffsets(offset, offset2)};
         ctx.Add("{}=textureGatherOffsets({},{},{},int({}));", texel, texture, coords, offsets,
                 info.gather_component);
@@ -390,7 +387,6 @@ void EmitImageGather(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
                   texel, info.gather_component);
         return;
     }
-    // PTP
     const auto offsets{PtpOffsets(offset, offset2)};
     ctx.AddU1("{}=sparseTexelsResidentARB(sparseTextureGatherOffsetARB({},{},{},{},int({})));",
               *sparse_inst, texture, CastToIntVec(coords, info), offsets, texel,
@@ -411,8 +407,6 @@ void EmitImageGatherDref(EmitContext& ctx, IR::Inst& inst, const IR::Value& inde
     }
     std::string coords_with_subpixel_offset;
     if (ctx.profile.need_gather_subpixel_offset) {
-        // Apply a subpixel offset of 1/512 the texel size of the texture to ensure same rounding on
-        // AMD hardware as on Maxwell or other Nvidia architectures.
         coords_with_subpixel_offset = ImageGatherSubpixelOffset(info, texture, coords);
         coords = coords_with_subpixel_offset;
     }
@@ -426,7 +420,6 @@ void EmitImageGatherDref(EmitContext& ctx, IR::Inst& inst, const IR::Value& inde
                     GetOffsetVec(ctx, offset));
             return;
         }
-        // PTP
         const auto offsets{PtpOffsets(offset, offset2)};
         ctx.Add("{}=textureGatherOffsets({},{},{},{});", texel, texture, coords, dref, offsets);
         return;
@@ -442,7 +435,6 @@ void EmitImageGatherDref(EmitContext& ctx, IR::Inst& inst, const IR::Value& inde
                   GetOffsetVec(ctx, offset), texel);
         return;
     }
-    // PTP
     const auto offsets{PtpOffsets(offset, offset2)};
     ctx.AddU1("{}=sparseTexelsResidentARB(sparseTextureGatherOffsetARB({},{},{},,{},{}));",
               *sparse_inst, texture, CastToIntVec(coords, info), dref, offsets, texel);
@@ -866,4 +858,4 @@ void EmitBoundImageAtomicExchange32(EmitContext&) {
     NotImplemented();
 }
 
-} // namespace Shader::Backend::GLSL
+}

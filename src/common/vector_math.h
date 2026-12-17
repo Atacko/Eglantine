@@ -22,7 +22,6 @@ public:
     constexpr Vec(T e0, T e1) noexcept : elems{e0, e1} {}
     constexpr Vec(T e0, T e1, T e2) noexcept : elems{e0, e1, e2} {}
     constexpr Vec(T e0, T e1, T e2, T e4) noexcept : elems{e0, e1, e2, e4} {}
-    //explicit constexpr Vec(const std::initializer_list<T> elems_) noexcept : elems{elems_} {}
 
     [[nodiscard]] constexpr Vec<decltype(T{} + T{}), N> operator+(const Vec o) const noexcept {
         Vec<decltype(T{} + T{}), N> r{};
@@ -84,7 +83,6 @@ public:
             r += elems[i] * elems[i];
         return r;
     }
-    // Only implemented for T=float
     [[nodiscard]] T Length() const { return T(std::sqrt(float(Length2()))); }
     [[nodiscard]] Vec<T, N> Normalized() const { return *this / Length(); }
     [[nodiscard]] constexpr T& operator[](std::size_t i) noexcept { return elems[i]; }
@@ -131,4 +129,4 @@ template <typename T, size_t N, typename V>
     return r;
 }
 
-} // namespace Common
+}

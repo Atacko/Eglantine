@@ -18,4 +18,4 @@ std::string ToString(const LocationDescriptor& descriptor) {
                        descriptor.SingleStepping() ? ",step" : "");
 }
 
-}  // namespace Dynarmic::A32
+}

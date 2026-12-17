@@ -11,14 +11,12 @@ namespace Common::Hdr {
 
 namespace {
 
-// SMPTE ST 2084 constants.
 constexpr f32 PqM1 = 2610.0f / 16384.0f;
 constexpr f32 PqM2 = 2523.0f / 4096.0f * 128.0f;
 constexpr f32 PqC1 = 3424.0f / 4096.0f;
 constexpr f32 PqC2 = 2413.0f / 4096.0f * 32.0f;
 constexpr f32 PqC3 = 2392.0f / 4096.0f * 32.0f;
 
-// Tone map knee, in light relative to paper white.
 constexpr f32 ToneKnee = 0.7f;
 
 struct State {
@@ -42,7 +40,7 @@ Rgb Scale(Rgb value, f32 factor) {
     return {value.r * factor, value.g * factor, value.b * factor};
 }
 
-} // Anonymous namespace
+}
 
 f32 SrgbToLinear(f32 encoded) {
     const f32 magnitude = std::fabs(encoded);
@@ -151,7 +149,6 @@ Rgb EnhanceSdr(Rgb linear_nits, f32 paper_white_nits, f32 peak_nits,
     const f32 peak = std::max(peak_nits, 1.0f);
     Rgb result = linear_nits;
 
-    // Skip neutral pixels to avoid introducing chroma through floating-point roundoff.
     if (saturation_percent != 100.0f && !(result.r == result.g && result.g == result.b)) {
         const f32 saturation = std::clamp(saturation_percent / 100.0f, 0.5f, 2.0f);
         const f32 luminance =
@@ -219,8 +216,6 @@ Rgb ToneMapToSdr(Rgb encoded, Encoding source, f32 paper_white_nits) {
     }
     return Map(relative, [](f32 v) {
         const f32 srgb = LinearToSrgb(std::clamp(v, 0.0f, 1.0f));
-        // Keep the finite-precision knee monotonic at the top end. Values this close to the
-        // display white point are indistinguishable after 8-bit capture quantisation.
         return srgb > 0.999999f ? 1.0f : srgb;
     });
 }
@@ -309,4 +304,4 @@ u16 MakePaperWhiteReply(const HostDisplay& display) {
     return static_cast<u16>(std::min<u32>(display.paper_white_nits, 0xffff));
 }
 
-} // namespace Common::Hdr
+}

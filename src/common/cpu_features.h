@@ -23,57 +23,39 @@ namespace Common {
 
 class WallClock {
 public:
-    static constexpr u64 CNTFRQ = 19'200'000;         // CNTPCT_EL0 Frequency = 19.2 MHz
-    static constexpr u64 Switch2CNTFRQ = 31'250'000;  // Switch 2 CNTPCT_EL0 Frequency = 31.25 MHz
-    static constexpr u64 GPUTickFreq = 614'400'000;   // GM20B GPU Tick Frequency = 614.4 MHz
-    static constexpr u64 CPUTickFreq = 1'020'000'000; // T210/4 A57 CPU Tick Frequency = 1020.0 MHz
+    static constexpr u64 CNTFRQ = 19'200'000;
+    static constexpr u64 Switch2CNTFRQ = 31'250'000;
+    static constexpr u64 GPUTickFreq = 614'400'000;
+    static constexpr u64 CPUTickFreq = 1'020'000'000;
 
     explicit WallClock(bool invariant, u64 rdtsc_frequency_) noexcept;
 
-    /// Sets the guest counter's frequency: CNTFRQ, or Switch2CNTFRQ for Switch 2 titles (their SDK
-    /// converts ticks with a constant 31.25 MHz). Called at boot, before guest code runs.
     void SetGuestCNTFRQ(u64 frequency);
 
-    /// @returns The guest counter's frequency (CNTFRQ_EL0).
     [[nodiscard]] u64 GetGuestCNTFRQ() const {
         return guest_cntfrq.load(std::memory_order_relaxed);
     }
 
-    /// @returns Emulated CPU ticks (single core timing) as guest CNTPCT ticks.
     [[nodiscard]] u64 CPUTickToGuestCNTPCT(u64 cpu_tick) const;
 
-    /// @returns The time in nanoseconds since the construction of this clock.
     std::chrono::nanoseconds GetTimeNS() const;
 
-    /// @returns The time in microseconds since the construction of this clock.
     std::chrono::microseconds GetTimeUS() const;
 
-    /// @returns The time in milliseconds since the construction of this clock.
     std::chrono::milliseconds GetTimeMS() const;
 
-    /// @returns The guest CNTPCT ticks (at GetGuestCNTFRQ()) since the construction of this clock.
     s64 GetCNTPCT() const;
 
-    /// @returns The guest GPU ticks since the construction of this clock.
     s64 GetGPUTick() const;
 
-    /// @returns The raw host timer ticks since an indeterminate epoch.
     s64 GetUptime() const;
 
-    /// @returns Whether the clock directly uses the host's hardware clock.
     bool IsNative() const;
 
-    /// Save states: moves this clock (and every time derived from it: CoreTiming, the guest
-    /// counter) forward by `by`, so a state loaded into a fresh boot keeps the saved time instead
-    /// of going back to boot time. False where the clock can't be offset (it then stays as is).
     bool AdvanceForSaveState(std::chrono::nanoseconds by);
 
-    /// Save states: moves this clock back by `by`, so the time the emulator spent paused writing a
-    /// save state doesn't reach the guest. Only call while the guest is paused and nothing has
-    /// scheduled against the time read meanwhile. False where the clock can't be offset.
     bool RewindForSaveState(std::chrono::nanoseconds by);
 
-    // @returns Nanoseconds to native ticks
     u64 NsToTicks(std::chrono::nanoseconds ns) const;
 
     static inline u64 NSToCNTPCT(u64 ns) {
@@ -84,7 +66,6 @@ public:
         return ns * NsToGPUTickRatio::num / NsToGPUTickRatio::den;
     }
 
-    // Cycle Timing
 
     static inline u64 CPUTickToNS(u64 cpu_tick) {
         return cpu_tick * CPUTickToNsRatio::num / CPUTickToNsRatio::den;
@@ -111,7 +92,6 @@ public:
     using NsToCNTPCTRatio = std::ratio<CNTFRQ, std::nano::den>;
     using NsToGPUTickRatio = std::ratio<GPUTickFreq, std::nano::den>;
 
-    // Cycle Timing
 
     using CPUTickToNsRatio = std::ratio<std::nano::den, CPUTickFreq>;
     using CPUTickToUsRatio = std::ratio<std::micro::den, CPUTickFreq>;
@@ -146,7 +126,6 @@ public:
 };
 
 #ifdef ARCHITECTURE_x86_64
-/// x86/x64 CPU capabilities that may be detected by this module
 struct CPUCaps {
     enum class Manufacturer : u8 {
         Unknown = 0,
@@ -169,7 +148,7 @@ struct CPUCaps {
     u32 tsc_crystal_ratio_denominator;
     u32 tsc_crystal_ratio_numerator;
     u32 crystal_frequency;
-    u64 tsc_frequency; // Derived from the above three values
+    u64 tsc_frequency;
 
     bool sse3 : 1;
     bool ssse3 : 1;
@@ -207,12 +186,9 @@ struct CPUCaps {
 };
 #endif
 
-/// Detects CPU core count
 std::optional<int> GetProcessorCount();
 
-/// @brief Global cpu caps
 extern const CPUCaps g_cpu_caps;
-/// @brief Global wall clock
 extern WallClock g_wall_clock;
 
-} // namespace Common
+}

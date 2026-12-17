@@ -1,16 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/* ASTC blocks straight into BC1/BC3 blocks, one dispatch, no RGBA8 image: the fused replacement
-   for astc_decoder.comp + bc_encoder.comp on the re-compression path (TranscodeAstcToBcn).
-   The body is astc_bc.glsl; this file only declares what it reads and writes. */
 
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
 #ifdef NVN_ASTC
-// Cover two adjacent 4x8 block-linear GOBs for a whole-block footprint.
-// A packed mip still consumes one linear gl_LocalInvocationIndex per block.
 layout (local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #else
 layout (local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
@@ -23,31 +18,31 @@ layout (push_constant) uniform PushConstants {
     uint base_blocks_x;
     uint base_blocks_y;
 #else
-    uint width;            /* texels in a row of this level */
+    uint width;
     uint height;
-    uint blocks_x;         /* ASTC blocks in a row of this level */
+    uint blocks_x;
     uint blocks_y;
 #endif
-    uint srgb;             /* nonzero: sRGB data, for void extents */
-    uint block_w;          /* the ASTC footprint */
+    uint srgb;
+    uint block_w;
     uint block_h;
-    uint recip_w;          /* ceil(2^18 / block_w): v / block_w is (v * recip_w) >> 18 */
+    uint recip_w;
     uint recip_h;
-    uint infill_ds;        /* the weight grid infill's steps, (1024 + block_w / 2) / (block_w - 1) */
+    uint infill_ds;
     uint infill_dt;
-    uint layer_stride;     /* block-linear: bytes between layers of this level */
+    uint layer_stride;
     uint block_size;
     uint x_shift;
     uint block_height;
     uint block_height_mask;
-    uint native_tiling;    /* nonzero: Switch 2 GOBs, which swap offset bits 5 and 6 */
+    uint native_tiling;
 #ifdef NVN_ASTC
     uint base_out_offset;
-    uint bc_mode;          /* one pipeline handles all smart BC choices */
+    uint bc_mode;
     uint mip_count;
-    uvec2 mip_offsets[6];  /* relative input (16-byte) and output (8-byte) offsets */
+    uvec2 mip_offsets[6];
 #else
-    uint out_offset;       /* the level's first output word, in 8-byte units */
+    uint out_offset;
 #endif
 };
 
@@ -56,20 +51,16 @@ uint width, height, blocks_x, blocks_y, out_offset, in_offset;
 uvec2 block_position;
 #endif
 
-/* the ASTC blocks of this level, 16 bytes each, as they sit in the upload's staging buffer */
 layout (binding = 0, std430) readonly restrict buffer InputBlocks {
     uvec4 astc_data[];
 };
 
-/* BC1 blocks are two words, BC3 four; a block's words in the encoder's order */
 layout (binding = 1, std430) writeonly restrict buffer OutputBlocks {
     uvec2 out_blocks[];
 };
 
 #define block_dims uvec2(block_w, block_h)
 
-/* The block being decoded, in this invocation's registers, which is ScarletNX's slot out of
-   shared memory: DecodeBlock fills it, SlotTexel reads it, and slot 0 is the whole of it. */
 uint astc_block[39];
 #define TILE(field, slot) astc_block[(field) + (slot)]
 #define ASTC_SLOT 0u

@@ -49,4 +49,4 @@ void TranslatorVisitor::PSET(u64 insn) {
     }
 }
 
-} // namespace Shader::Maxwell
+}

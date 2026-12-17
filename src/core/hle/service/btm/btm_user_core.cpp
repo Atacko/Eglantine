@@ -103,4 +103,4 @@ Result IBtmUserCore::AcquireBleMtuConfigEvent(Out<bool> out_is_valid,
     R_SUCCEED();
 }
 
-} // namespace Service::BTM
+}

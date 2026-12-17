@@ -39,7 +39,6 @@ struct SlotId {
 };
 
 template <class T>
-// TODO: More "stable" debian fixes... wohoo
 #if __GNUC__ > 12
     requires std::is_nothrow_move_assignable_v<T> && std::is_nothrow_move_constructible_v<T>
 #endif
@@ -155,7 +154,6 @@ public:
         return Iterator(this, SlotId{});
     }
 
-    /// Whether `id` names a stored value.
     [[nodiscard]] bool Contains(SlotId id) const noexcept {
         return id && id.Value() / 64 < stored_bitset.size() &&
                ((stored_bitset[id.Value() / 64] >> (id.Value() % 64)) & 1) != 0;
@@ -238,7 +236,7 @@ private:
     std::vector<u32> free_list;
 };
 
-} // namespace Common
+}
 
 template <>
 struct std::hash<Common::SlotId> {

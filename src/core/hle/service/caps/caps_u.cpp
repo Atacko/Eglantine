@@ -83,4 +83,4 @@ Result IAlbumApplicationService::GetAlbumFileList3AaeAruid(
                                        start_date_time, end_date_time, aruid.pid));
 }
 
-} // namespace Service::Capture
+}

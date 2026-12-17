@@ -36,7 +36,7 @@ void DFMA(TranslatorVisitor& v, u64 insn, const IR::F64& src_b, const IR::F64& s
 
     v.D(dfma.dest_reg, v.ir.FPFma(src_a, op_b, op_c, control));
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::DFMA_reg(u64 insn) {
     DFMA(*this, insn, GetDoubleReg20(insn), GetDoubleReg39(insn));
@@ -54,4 +54,4 @@ void TranslatorVisitor::DFMA_imm(u64 insn) {
     DFMA(*this, insn, GetDoubleImm20(insn), GetDoubleReg39(insn));
 }
 
-} // namespace Shader::Maxwell
+}

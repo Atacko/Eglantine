@@ -27,13 +27,8 @@ void EmuThread::run() {
 
     QtCommon::system->RegisterHostThread();
 
-    // Main process has been loaded. Make the context current to this thread and begin GPU and CPU
-    // execution.
     gpu.ObtainContext();
 
-    // The VTX-HLE pipeline cache opens when the guest names its title, after the rasterizer's
-    // load above: it reports its preload through the same stages to the loading screen, which
-    // stays up until the first frame.
     gpu.LoadProgress().Set(
         [this](VideoCore::LoadCallbackStage stage, std::size_t value, std::size_t total) {
             emit LoadProgress(stage, value, total);
@@ -91,13 +86,10 @@ void EmuThread::run() {
         }
     }
 
-    // Shutdown the main emulated process
     gpu.LoadProgress().Clear();
     QtCommon::system->DetachDebugger();
     QtCommon::system->ShutdownMainProcess();
 
-    // The core is torn down: wake a frontend that is waiting on the OS event instead of on
-    // QThread, which may never become usable if the worker had to be abandoned.
     m_core_stopped.store(true, std::memory_order_release);
     m_stopped_event.Set();
 }
@@ -128,8 +120,6 @@ void EmuThread::ReloadDiskShaderCache(u64 program_id) {
     gpu.ReleaseContext();
 }
 
-// Unlock while emitting signals so that the main thread can
-// continue pumping events.
 
 void EmuThread::EmulationPaused(std::unique_lock<std::mutex>& lk) {
     lk.unlock();

@@ -48,4 +48,4 @@ bool CircularBufferSinkCommand::Verify(const AudioRenderer::CommandListProcessor
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

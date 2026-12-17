@@ -179,7 +179,7 @@ bool ValidateAudioOutBlob(const Service::SessionRequestHandler::SaveStateBlob& b
     return system.ValidateSaveState(ar, version, error);
 }
 
-} // namespace
+}
 
 bool IAudioOut::RestoreSaveState(const SaveStateBlob& blob) {
     std::string error;
@@ -205,10 +205,8 @@ bool IAudioOut::RestoreSaveStateSameBoot(const SaveStateBlob& blob) {
         LOG_ERROR(Service_Audio, "IAudioOut save state: {}", error);
         return false;
     }
-    // The live session holds the buffers of the timeline that went on after the save: stop it and
-    // drop them, then restore as on a fresh boot.
     impl->GetSystem().ResetForSaveState();
     return RestoreSaveState(blob);
 }
 
-} // namespace Service::Audio
+}

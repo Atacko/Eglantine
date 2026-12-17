@@ -84,7 +84,6 @@
 #endif
 
 #ifdef _WIN32
-// windows.h needs to be included before shellapi.h
 #include <windows.h>
 #include <shellapi.h>
 #include "common/windows/timer_resolution.h"
@@ -92,16 +91,10 @@
 
 #ifdef _WIN32
 extern "C" {
-// tells Nvidia and AMD drivers to use the dedicated GPU by default on laptops with switchable
-// graphics
 __declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
 __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 
-// EDEN_NX2_CRASH_DUMP=<dir>: on an unhandled exception (a real crash; fastmem faults are handled
-// before this), write <dir>/eden-crash-<pid>.dmp. A debugger changes the timing enough to hide
-// some crashes, so this catches them at full speed. dbghelp.dll is loaded only then.
-// Prints a code address as module+offset (resolve with llvm-symbolizer and the module's PDB).
 static void PrintCodeAddress(const char* label, const void* address) {
     HMODULE module{};
     char name[MAX_PATH] = "?";
@@ -122,7 +115,6 @@ static LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* exception) {
     if (directory == nullptr || written.exchange(true)) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    // The faulting address and stack first: they survive even if the dump fails.
     const EXCEPTION_RECORD& record = *exception->ExceptionRecord;
     std::fprintf(stderr, "Unhandled exception %#lx on thread %lu, info %#llx %#llx\n",
                  record.ExceptionCode, GetCurrentThreadId(),
@@ -155,8 +147,6 @@ static LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* exception) {
                                     FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file != INVALID_HANDLE_VALUE) {
         const ExceptionInformation information{GetCurrentThreadId(), exception, FALSE};
-        // MiniDumpWithThreadInfo; the larger MiniDumpWithIndirectlyReferencedMemory failed on
-        // Eden's address space and left an empty file.
         const BOOL ok = write(GetCurrentProcess(), GetCurrentProcessId(), file, 0x1000,
                               &information, nullptr, nullptr);
         const DWORD error = ok ? 0 : GetLastError();
@@ -265,12 +255,10 @@ static void OnStatusMessageReceived(const Network::StatusMessageEntry& msg) {
 
 struct SdlState {
     Core::System system{};
-    // Must outlive emu_window, which keeps a pointer to it.
     InputCommon::InputSubsystem input_subsystem{};
     std::unique_ptr<EmuWindow_SDL3> emu_window;
     bool network_initialized{};
 #ifdef YUZU_ENABLE_MCP
-    // Built-in MCP server (only with --mcp): destroyed before the system shuts down.
     std::unique_ptr<CliMcpHost> mcp_host;
     std::unique_ptr<Mcp::Server> mcp_server;
 #endif
@@ -280,9 +268,6 @@ constexpr int kRestartExitCode = 75;
 static std::atomic_bool restart_requested{false};
 static std::atomic_bool savestate_apply_failed{false};
 
-// ExecuteProgram state for the restarted process: what the Qt frontend keeps in-process when it
-// reboots a game. Only read when the launcher sets EDEN_CLI_RESTART_HANDOFF, so a leftover file
-// never changes a normal launch.
 struct RestartHandoff {
     u64 program_id{};
     s32 program_index{};
@@ -304,8 +289,6 @@ static void GetRaw(std::istream& in, T& value) {
     in.read(reinterpret_cast<char*>(&value), sizeof(value));
 }
 
-// Bounds keep a damaged handoff from requesting huge allocations; the writer refuses anything the
-// reader would reject.
 constexpr u32 kHandoffMaxEntries = 256;
 constexpr u64 kHandoffMaxTotalSize = 64u << 20;
 
@@ -330,7 +313,6 @@ static bool WriteRestartHandoff(const RestartHandoff& handoff) {
     return !out.fail();
 }
 
-// Leaves the file in place; the caller removes it once the game has loaded.
 static std::optional<RestartHandoff> ReadRestartHandoff() {
     std::ifstream in{RestartHandoffPath(), std::ios::binary};
     RestartHandoff handoff;
@@ -359,10 +341,6 @@ static std::optional<RestartHandoff> ReadRestartHandoff() {
     return handoff;
 }
 
-// The Qt frontend copies data folders out of an older emulator's folder, but only updates its own
-// config (UserDataMigrator::ReconcileLegacyPaths). Follow it here: a path still inside such a
-// folder moves to the same place under the Eglantine folder once that holds the data, or when the
-// old folder is empty. Otherwise it is kept, so nothing is lost.
 static void FollowMovedLegacyPaths(SdlConfig& config) {
     namespace fs = std::filesystem;
     using Common::FS::EdenPath;
@@ -384,7 +362,6 @@ static void FollowMovedLegacyPaths(SdlConfig& config) {
     for (const EmuPath root : legacy_roots) {
         const fs::path legacy_dir = Common::FS::GetLegacyPath(root).lexically_normal();
         std::error_code ec;
-        // Linked migrations share the folder on purpose.
         if (!fs::is_directory(legacy_dir, ec) || fs::equivalent(legacy_dir, eden_dir, ec)) {
             continue;
         }
@@ -418,7 +395,6 @@ static std::atomic_bool pack_nup_cancel{false};
 static std::atomic_bool unpack_nup_cancel{false};
 static std::atomic_bool edit_nup_cancel{false};
 
-// eden-cli --pack-nup <dump> [<out.nup>]; the output defaults to <dump>.nup next to the dump.
 static bool PackNup(const std::string& source, const std::string& output) {
     const auto to_path = [](const std::string& utf8) {
         return std::filesystem::path{std::u8string{utf8.begin(), utf8.end()}};
@@ -459,7 +435,6 @@ static bool PackNup(const std::string& source, const std::string& output) {
     }
 }
 
-// eden-cli --unpack-nup <file.nup> [<out_dir>]; the output defaults to <name>/ next to the NUP.
 static bool UnpackNup(const std::string& source, const std::string& output) {
     const auto to_path = [](const std::string& utf8) {
         return std::filesystem::path{std::u8string{utf8.begin(), utf8.end()}};
@@ -556,8 +531,6 @@ static bool EditNup(const Core::LaunchParams& lp) {
     }
 }
 
-/// Hidden test hook (not in --help): builds a game's shader precache file without booting it.
-///   yuzu-cmd --build-warm <game file> <title id hex> <output dir>
 static bool BuildWarm(Core::System& system, int argc, char** argv) {
     namespace ShaderWarm = VideoCommon::ShaderWarm;
     if (argc < 5) {
@@ -586,7 +559,6 @@ static bool BuildWarm(Core::System& system, int argc, char** argv) {
     };
     const auto result = ShaderWarm::BuildWarmFilesWith(
         system, Common::FS::ToU8String(argv[2]), title_id, options, on_progress, {});
-    // The error can hold a Windows path: escape it so the summary stays valid JSON.
     std::string error;
     for (const char c : result.error) {
         switch (c) {
@@ -627,8 +599,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     SetUnhandledExceptionFilter(WriteCrashDump);
 #endif
     Nx2Sampler::StartFromEnvironment();
-    // SDL calls SDL_AppIterate back to back by default, which kept a host core at 100% polling
-    // input; 240 Hz is plenty for input and the key script.
     SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "240");
     SdlState* state = new SdlState();
     *appstate = state;
@@ -638,11 +608,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         freopen("CONOUT$", "wb", stdout);
         freopen("CONOUT$", "wb", stderr);
     }
-    // Raise the CRT's open-file limit like the Qt frontend: loose RomFS folders keep thousands of
-    // files open through the VFS cache.
     _setmaxstdio(8192);
 #elif defined(__unix__) || defined(__APPLE__)
-    // Same for the open file limit (macOS shells default to 256).
     if (struct rlimit rl; getrlimit(RLIMIT_NOFILE, &rl) == 0) {
         rl.rlim_cur = std::min<rlim_t>(8192, rl.rlim_max);
         setrlimit(RLIMIT_NOFILE, &rl);
@@ -674,15 +641,12 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #endif
     SdlConfig config{lp.config_path};
     FollowMovedLegacyPaths(config);
-    // Before anything loads a GPU driver.
     Common::ConfigureDriverShaderCache(Settings::values.private_driver_shader_cache.GetValue(),
                                        Settings::values.driver_shader_cache_size.GetValue());
     Common::CreateDriverShaderCacheFolder();
 
     Core::ApplyLaunchParams(lp);
 
-    // Informational options already printed by ApplyLaunchParams; handle them before any
-    // archive operation so --help/--version never packs, unpacks or edits.
     if (lp.print_help || lp.print_version) {
         return SDL_APP_SUCCESS;
     }
@@ -713,7 +677,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     state->system.Initialize();
 
 
-    // Apply the command line arguments
     state->system.ApplySettings();
 
     switch (Settings::values.renderer_backend.GetValue()) {
@@ -753,7 +716,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     if (restarted) {
         auto handoff = ReadRestartHandoff();
         if (!handoff) {
-            // Booting as a frontend launch would clear the game's temp storage.
             LOG_CRITICAL(Frontend, "Restart handoff {} is missing or damaged, not booting",
                          Common::FS::PathToUTF8String(RestartHandoffPath()));
             return SDL_APP_FAILURE;
@@ -774,7 +736,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
                 const auto result = Core::SaveState::LoadIntoFreshProcess(system, path);
                 using HookResult = Core::System::FreshProcessHookResult;
                 if (result != Core::SaveState::Result::Success) {
-                    // Never run an explicitly requested fresh-boot load after refusing it.
                     LOG_CRITICAL(Frontend, "Save state fresh-boot load {}: {}; stopping emulation",
                                  path.string(), Core::SaveState::ResultToString(result));
                     savestate_apply_failed = true;
@@ -792,7 +753,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             std::error_code ec;
             std::filesystem::remove(RestartHandoffPath(), ec);
         }
-        break; // Expected case
+        break;
     case Core::SystemResultStatus::ErrorGetLoader:
         LOG_CRITICAL(Frontend, "Failed to obtain loader for {}!", lp.filepath);
         return SDL_APP_FAILURE;
@@ -830,7 +791,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         }
     }
 
-    // Core is loaded, start the GPU (makes the GPU contexts current to this thread)
     state->system.GPU().Start();
     state->system.GetCpuManager().OnGpuReady();
 
@@ -842,12 +802,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
             [](VideoCore::LoadCallbackStage, size_t value, size_t total) {});
     }
 
-    // don't do anything, SDL3 already exists for us :D
     state->system.RegisterExitCallback([] {});
 
-    // A game executing a program (e.g. restarting after a settings change) writes its launch state
-    // to the restart handoff and quits with kRestartExitCode; the launcher boots the same file again
-    // with EDEN_CLI_RESTART_HANDOFF set. Mirrors MainWindow::OnExecuteProgram.
     state->system.RegisterExecuteProgramCallback([system = &state->system](std::size_t program_index) {
         RestartHandoff handoff{
             .program_index = static_cast<s32>(program_index),
@@ -859,7 +815,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
                 static_cast<s32>(previous_program_id - FileSys::GetBaseTitleID(previous_program_id));
             handoff.program_id = previous_program_id;
         }
-        // Without the handoff, a relaunch would boot as a frontend launch and clear temp storage.
         if (!WriteRestartHandoff(handoff)) {
             LOG_CRITICAL(Frontend, "ExecuteProgram: could not write {}, not restarting",
                          Common::FS::PathToUTF8String(RestartHandoffPath()));
@@ -870,7 +825,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         restart_requested = true;
     });
 
-    // QLaunch launched applications (should) now reload shader cache.
     static std::mutex shader_cache_reload_mutex;
     state->system.RegisterApplicationChangedCallback([&state](u64 changed_program_id) {
         if (!Settings::values.use_disk_shader_cache.GetValue()) {
@@ -898,8 +852,6 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         state->system.InitializeDebugger();
 
 #ifdef YUZU_ENABLE_MCP
-    // eden-cli starts the MCP server only when asked (--mcp), so unattended runs never collide
-    // with a desktop emulator holding the port.
     if (lp.mcp_enable) {
         Mcp::ServerConfig mcp_config;
         mcp_config.port = lp.mcp_port.value_or(Settings::values.mcp_port.GetValue());
@@ -916,13 +868,8 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 #endif
     return SDL_APP_CONTINUE;
 }
-// EDEN_NX2_KEY_SCRIPT="seconds:code,seconds:-code,..." (or "@<file>"): press (code) or release (-code) keyboard
-// keys, by SDL scancode, that many seconds after start. Lets hidden test runs drive menus.
-double Nx2KeyClockSeconds(); // emu_window_sdl3.cpp
+double Nx2KeyClockSeconds();
 
-// EDEN_NX2_DIAG_DIR=<dir>: keys.txt there is read and removed while the game runs, for scripted
-// control (tools/nx2/lab_ctl.py press). One entry per line: "<code>" press, "-<code>" release, or
-// "<code> <milliseconds>" press and release after that long. Codes are SDL scancodes.
 static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
     static const std::filesystem::path file = [] {
         const char* dir = std::getenv("EDEN_NX2_DIAG_DIR");
@@ -945,7 +892,6 @@ static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::Syst
         return;
     }
     last_check = now;
-    // Renamed first, so a writer replacing the file is never read halfway.
     const auto taken = std::filesystem::path{file}.replace_extension(".taken");
     std::error_code error;
     std::filesystem::rename(file, taken, error);
@@ -955,7 +901,6 @@ static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::Syst
     std::ifstream in{taken};
     std::string line;
     while (std::getline(in, line)) {
-        // "gpu low|high": sets the GPU accuracy, as the Qt app's Change GPU Mode hotkey.
         if (line.starts_with("gpu ")) {
             const bool high = line.substr(4) == "high";
             Settings::values.gpu_accuracy.SetValue(high ? Settings::GpuAccuracy::High
@@ -985,8 +930,8 @@ static void RunLiveKeys(InputCommon::InputSubsystem& input_subsystem, Core::Syst
 
 static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::System& system) {
     struct KeyEvent {
-        double seconds; // when frame is 0
-        u64 frame;      // "f<frame>:code": after that many presents
+        double seconds;
+        u64 frame;
         int code;
     };
     static const std::vector<KeyEvent> script = [] {
@@ -1016,8 +961,6 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
             return event;
         };
         if (const char* text = std::getenv("EDEN_NX2_KEY_SCRIPT")) {
-            // "@<file>" reads the list from a file: long scripts in the environment slow down
-            // every getenv in the process.
             std::string list{text};
             if (!list.empty() && list[0] == '@') {
                 std::ifstream file{list.substr(1)};
@@ -1059,14 +1002,6 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
     RunLiveKeys(input_subsystem, system);
 }
 
-// EDEN_NX2_SAVESTATE_TEST=<present>:<file>: once that many presents have been shown, pause, write
-// an experimental save state to <file>, read it back into the running system, log both results and
-// resume (stage P1 round trip, notes/save-states.md).
-// EDEN_NX2_SAVESTATE_REWIND=<save present>:<load present>:<file>: write at the first present, keep
-// running, and load that state at the second (guest memory goes back in time while threads,
-// services and the GPU do not: shows what memory-only states leave out).
-// EDEN_NX2_SAVESTATE_LOAD=<file>: boot the title normally and apply <file> into the fresh
-// application process right before its main thread starts (fresh-boot Citra-style load).
 static void RunSaveStateRewind(Core::System& system) {
     struct Plan {
         u64 save_at;
@@ -1091,8 +1026,6 @@ static void RunSaveStateRewind(Core::System& system) {
     if (!plan || step >= 2) {
         return;
     }
-    // EDEN_NX2_SAVESTATE_RETRY=<presents>: a refused save (Unsupported, e.g. a movie is playing)
-    // is tried again that many presents later, up to 30 times; the load point moves with it.
     static const u64 retry_every = [] {
         const char* value = std::getenv("EDEN_NX2_SAVESTATE_RETRY");
         return value != nullptr ? std::strtoull(value, nullptr, 10) : u64{0};
@@ -1134,8 +1067,6 @@ static void RunSaveStateRewind(Core::System& system) {
     system.Run();
 }
 
-// EDEN_NX2_SS_THREAD_DUMP=<secs>[,<secs>...]: at those seconds after start, pause and log every
-// guest thread's state, PC and wait (finding what a loaded state is stuck on).
 static void RunThreadDump(Core::System& system) {
     static const auto start = std::chrono::steady_clock::now();
     static std::vector<double> times = [] {
@@ -1254,13 +1185,10 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
         return;
     }
 #ifdef YUZU_ENABLE_MCP
-    state->mcp_server.reset(); // stops serving before the system goes away
+    state->mcp_server.reset();
     state->mcp_host.reset();
 #endif
     state->system.DetachDebugger();
-    // SDL calls this even when SDL_AppInit never powered the system on (no ROM given, --help or
-    // --version): the kernel is uninitialised then, and Pause()/ShutdownMainProcess() would
-    // dereference it.
     if (state->system.IsPoweredOn()) {
         void(state->system.Pause());
         state->system.ShutdownMainProcess();
@@ -1271,7 +1199,6 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
         Network::Shutdown();
     }
     if (restart_requested) {
-        // SDL3 maps SDL_APP_SUCCESS to exit code 0; quit SDL ourselves to return the restart code.
         SDL_Quit();
         std::exit(kRestartExitCode);
     }

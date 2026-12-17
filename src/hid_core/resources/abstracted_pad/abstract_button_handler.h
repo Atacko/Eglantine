@@ -21,7 +21,6 @@ struct AppletResourceHolder;
 class NpadAbstractedPadHolder;
 class NpadAbstractPropertiesHandler;
 
-/// Handles Npad request from HID interfaces
 class NpadAbstractButtonHandler final {
 public:
     explicit NpadAbstractButtonHandler(Kernel::KernelCore& kernel_);
@@ -80,4 +79,4 @@ private:
     Kernel::KernelCore& kernel;
 };
 
-} // namespace Service::HID
+}

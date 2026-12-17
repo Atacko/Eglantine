@@ -40,8 +40,6 @@ namespace {
 
 std::atomic<Timeline*> g_active_timeline{nullptr};
 
-// Never destroyed: the log sink, trace hooks and tool threads may have loaded the pointer just
-// before a server stopped, and must still be able to push into it.
 Timeline& ProcessTimeline() {
     static Timeline* const instance = new Timeline{
         65536, [] { return Core::g_nx2_present_count.load(std::memory_order_relaxed); }};
@@ -64,8 +62,6 @@ constexpr const char* kInstructions =
     "Writes) and the control lease, granted automatically when no other agent holds it. Timing "
     "is not cycle-accurate: compare runs with tolerance.";
 
-/// Keys must never reach an agent: in lines that mention a key, hex runs of 32+ digits (key or
-/// key-derived material) are replaced.
 std::string RedactKeys(std::string_view message) {
     std::string out{message};
     bool mentions_key = false;
@@ -92,8 +88,6 @@ std::string RedactKeys(std::string_view message) {
     return out;
 }
 
-/// External log sink: copies each log line, redacted, into the active timeline if there is one.
-/// Called from whichever thread logs.
 void LogSink(const char* class_name, Common::Log::Level level, std::string_view message) {
     if (Timeline* timeline = g_active_timeline.load(std::memory_order_acquire)) {
         timeline->Push(EventKind::Log, static_cast<u8>(level), class_name, RedactKeys(message));
@@ -108,7 +102,6 @@ u64 CurrentProcessId() {
 #endif
 }
 
-/// Where the discovery file (url, port, pid) is written while the server runs.
 std::filesystem::path DiscoveryPath() {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir) / "mcp-server.json";
 }
@@ -119,13 +112,12 @@ std::string Lowercase(std::string s) {
     return s;
 }
 
-} // namespace
+}
 
 Timeline* Server::ActiveTimeline() {
     return g_active_timeline.load(std::memory_order_acquire);
 }
 
-/// Runs a tool directly, bypassing the protocol layer, and turns exceptions into errors.
 ToolResult Server::CallTool(const std::string& name, const json& arguments) {
     const Tool* tool = registry.Find(name);
     if (!tool) {
@@ -142,7 +134,6 @@ ToolResult Server::CallTool(const std::string& name, const json& arguments) {
     }
 }
 
-/// Current URL, session count, write state, activity and lease holder for the frontend.
 Server::Summary Server::GetSummary() {
     Summary s{.url = Url(),
               .sessions = protocol->SessionCount(),
@@ -162,8 +153,6 @@ Server::Server(Core::System& system_, Host& host_, ServerConfig config_)
     options.server_version = Common::g_build_fullname;
     options.instructions = kInstructions;
 
-    // Resources: live views built from the tools, readable without a tool call.
-    // run_tool returns the tool's structured result, or an {"error"} object if unavailable.
     const auto run_tool = [this](const char* name, const nlohmann::json& args, ToolContext& ctx) {
         const Tool* tool = registry.Find(name);
         if (!tool || (tool->requires_game && !ctx.GameRunning())) {
@@ -218,7 +207,6 @@ Server::Server(Core::System& system_, Host& host_, ServerConfig config_)
         },
     });
 
-    // Prompts: canned workflows.
     options.prompts.push_back({
         .name = "boot_test",
         .description = "Boot a game and report how far it gets and what blocks it.",
@@ -333,18 +321,13 @@ std::string Server::Url() const {
     return fmt::format("http://{}:{}/mcp", config.bind_address, config.port);
 }
 
-/// Sets up the HTTP routes, binds the port and starts listening; returns an error or empty.
 std::string Server::Start() {
     if (running) {
         return {};
     }
     http = std::make_unique<httplib::Server>();
-    // Long waits (wait_for, act, /events/wait) each hold a worker: leave room for normal calls.
     http->new_task_queue = [] { return new httplib::ThreadPool(8); };
     http->set_payload_max_length(2 << 20);
-    // httplib's default (SO_REUSEADDR on Windows, SO_REUSEPORT elsewhere) lets a second emulator
-    // bind the same port, and both then serve it. Take the port exclusively instead, so a second
-    // instance reports "port in use".
     http->set_socket_options([](auto sock) {
         int yes = 1;
 #ifdef _WIN32
@@ -355,13 +338,9 @@ std::string Server::Start() {
                    sizeof(yes));
 #endif
     });
-    // httplib's 5 s defaults cut large replies (screenshots) when something inspects loopback
-    // traffic (e.g. security software): clients saw connection resets mid-body.
     http->set_read_timeout(60, 0);
     http->set_write_timeout(60, 0);
 
-    // Converts an httplib request (headers lowercased) to HttpRequest, runs it through Protocol
-    // and copies the result back. Runs on an httplib worker thread.
     const auto handler = [this](const httplib::Request& req, httplib::Response& res) {
         HttpRequest request;
         request.method = req.method;
@@ -379,11 +358,6 @@ std::string Server::Start() {
             res.set_content(response.body, response.content_type.c_str());
         }
     };
-    // GET /events/wait?kinds=crash,unimpl&contains=..&source_prefix=..&min_level=..&timeout_s=..
-    // Blocks until a matching timeline event happens after the request (or the timeout) and
-    // returns it as JSON. Made for a background `curl` an agent starts and gets woken by when it
-    // exits, without holding an MCP call open.
-    // Same checks as /mcp for the other routes (the token may also come as ?token= for browsers).
     const auto authorized = [this](const httplib::Request& req, httplib::Response& res) {
         if (!Protocol::IsAllowedHost(req.get_header_value("Host"))) {
             res.status = 403;
@@ -402,7 +376,6 @@ std::string Server::Start() {
         }
         return true;
     };
-    // Timeline filter from ?since_seq&kinds=a,b&contains&source_prefix&min_level.
     const auto parse_query = [this](const httplib::Request& req) {
         Timeline::Query q;
         q.since_seq = timeline.LastSeq();
@@ -430,7 +403,6 @@ std::string Server::Start() {
         }
         return q;
     };
-    // Server-sent events: calls next(q) for batches of matching events, pinging every 15 s.
     const auto stream_events = [this](httplib::Response& res, Timeline::Query q,
                                       std::function<std::string(const Event&)> format) {
         res.set_header("Cache-Control", "no-cache");
@@ -455,7 +427,6 @@ std::string Server::Start() {
                 return true;
             });
     };
-    // One timeline event as JSON; log events also carry their level name.
     const auto event_json = [](const Event& e) {
         nlohmann::json j{{"seq", e.seq},       {"frame", e.frame},     {"kind", EventKindName(e.kind)},
                          {"source", e.source}, {"msg", e.message}};
@@ -467,7 +438,6 @@ std::string Server::Start() {
         return j;
     };
 
-    // GET /stream/timeline?<filter>: the timeline as SSE (dashboard, external recorders).
     http->Get("/stream/timeline",
               [=](const httplib::Request& req, httplib::Response& res) {
                   if (authorized(req, res)) {
@@ -476,8 +446,6 @@ std::string Server::Start() {
                   }
               });
 
-    // GET /mcp with Accept: text/event-stream and a session: the MCP server-to-client stream.
-    // Pushes notifications/message for crashes, new unimplemented commands and warning+ logs.
     http->Get("/mcp", [=, this](const httplib::Request& req, httplib::Response& res) {
         if (!authorized(req, res)) {
             return;
@@ -485,7 +453,7 @@ std::string Server::Start() {
         const std::string session = req.get_header_value("Mcp-Session-Id");
         if (req.get_header_value("Accept").find("text/event-stream") == std::string::npos ||
             session.empty() || !protocol->HasSession(session)) {
-            handler(req, res); // protocol rules: 405 without a stream, 400/404 for sessions
+            handler(req, res);
             return;
         }
         Timeline::Query q;
@@ -507,7 +475,6 @@ std::string Server::Start() {
         });
     });
 
-    // Dashboard and its data (read-only).
     http->Get("/", [=](const httplib::Request& req, httplib::Response& res) {
         if (authorized(req, res)) {
             res.set_content(kDashboardHtml, "text/html; charset=utf-8");
@@ -524,7 +491,6 @@ std::string Server::Start() {
                 out = *r.structured;
             }
         }
-        // The screen label costs a frame capture: only when asked (?screen=1).
         if (ctx.GameRunning() && req.get_param_value("screen") == "1") {
             std::string error;
             if (const auto state = GameScreenState(ctx, error); !state.is_null()) {
@@ -552,8 +518,6 @@ std::string Server::Start() {
             out["route"] = fmt::format("{} {}/{} {} {}", a.route, a.route_step, a.route_total,
                                        a.route_state, a.route_detail);
         }
-        // Debugger, A/B test and recent reports for the dashboard's lower panels (?extras=1,
-        // polled less often: the report listing reads directories).
         if (req.get_param_value("extras") == "1") {
             const auto run = [&](const char* tool, const nlohmann::json& args) -> nlohmann::json {
                 const Tool* t = registry.Find(tool);
@@ -597,7 +561,6 @@ std::string Server::Start() {
         const long timeout_s = std::clamp(
             req.has_param("timeout_s") ? std::atol(req.get_param_value("timeout_s").c_str()) : 600L,
             1L, 86400L);
-        // Wait in slices so a server stop isn't held up for long.
         std::optional<Event> found;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{timeout_s};
         while (running && !found && std::chrono::steady_clock::now() < deadline) {
@@ -634,7 +597,6 @@ std::string Server::Start() {
     Common::Log::SetExternalSink(&LogSink);
     InstallTraceHooks();
     http_thread = std::thread([this] { http->listen_after_bind(); });
-    // Discovery file so scripts find a running instance (never contains the token).
     {
         const nlohmann::json discovery{{"url", Url()},
                                        {"port", config.port},
@@ -654,13 +616,10 @@ std::string Server::Start() {
     return {};
 }
 
-/// Wakes waiting requests, removes the hooks and discovery file, and stops the HTTP thread.
 void Server::Stop() {
     if (!running.exchange(false)) {
         return;
     }
-    // Wake every request waiting on the timeline (wait_for, act, SSE streams, /events/wait) and
-    // end tools' own waits, so the HTTP workers finish now instead of at their timeouts.
     g_server_stopping.store(true, std::memory_order_relaxed);
     timeline.Close();
     Common::Log::SetExternalSink(nullptr);
@@ -668,7 +627,6 @@ void Server::Stop() {
     StopGameStateWork();
     StopMemoryWork();
     StopAbTestWork();
-    // Leaves no breakpoints behind and lets a game the debugger paused run again.
     StopDebuggerWork();
     std::error_code ec;
     std::filesystem::remove(DiscoveryPath(), ec);
@@ -681,4 +639,4 @@ void Server::Stop() {
     LOG_INFO(Debug_MCP, "MCP server stopped");
 }
 
-} // namespace Mcp
+}

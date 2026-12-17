@@ -41,7 +41,6 @@ void UpdateController(Core::HID::EmulatedController* controller,
     }
 }
 
-// Returns true if the given controller type is compatible with the given parameters.
 bool IsControllerCompatible(Core::HID::NpadStyleIndex controller_type,
                             Core::Frontend::ControllerParameters parameters) {
     switch (controller_type) {
@@ -62,7 +61,7 @@ bool IsControllerCompatible(Core::HID::NpadStyleIndex controller_type,
     }
 }
 
-} // namespace
+}
 
 QtControllerSelectorDialog::QtControllerSelectorDialog(
     QWidget* parent, Core::Frontend::ControllerParameters parameters_,
@@ -138,8 +137,6 @@ QtControllerSelectorDialog::QtControllerSelectorDialog(
 
     ui->labelError->setVisible(false);
 
-    // Setup/load everything prior to setting up connections.
-    // This avoids unintentionally changing the states of elements while loading them in.
     SetSupportedControllers();
     DisableUnsupportedPlayers();
 
@@ -158,25 +155,18 @@ QtControllerSelectorDialog::QtControllerSelectorDialog(
         UpdateBorderColor(i);
 
         connect(player_groupboxes[i], &QGroupBox::toggled, [this, i](bool checked) {
-            // Reconnect current controller if it was the last one checked
-            // (player number was reduced by more than one)
             const bool reconnect_first = !checked && i < player_groupboxes.size() - 1 &&
                                          player_groupboxes[i + 1]->isChecked();
 
-            // Ensures that connecting a controller changes the number of players
             if (connected_controller_checkboxes[i]->isChecked() != checked) {
-                // Ensures that the players are always connected in sequential order
                 PropagatePlayerNumberChanged(i, checked, reconnect_first);
             }
         });
         connect(connected_controller_checkboxes[i], &QCheckBox::clicked, [this, i](bool checked) {
-            // Reconnect current controller if it was the last one checked
-            // (player number was reduced by more than one)
             const bool reconnect_first = !checked &&
                                          i < connected_controller_checkboxes.size() - 1 &&
                                          connected_controller_checkboxes[i + 1]->isChecked();
 
-            // Ensures that the players are always connected in sequential order
             PropagatePlayerNumberChanged(i, checked, reconnect_first);
         });
 
@@ -225,14 +215,10 @@ QtControllerSelectorDialog::QtControllerSelectorDialog(
                 QCoreApplication::postEvent(this, event);
             });
 
-    // Enhancement: Check if the parameters have already been met before disconnecting controllers.
-    // If all the parameters are met AND only allows a single player,
-    // stop the constructor here as we do not need to continue.
     if (CheckIfParametersMet() && parameters.enable_single_mode) {
         return;
     }
 
-    // If keep_controllers_connected is false, forcefully disconnect all controllers
     if (!parameters.keep_controllers_connected) {
         for (auto player : player_groupboxes) {
             player->setChecked(false);
@@ -327,15 +313,12 @@ void QtControllerSelectorDialog::keyPressEvent(QKeyEvent* evt) {
     const auto max_supported_players = parameters.enable_single_mode ? 1 : parameters.max_players;
 
     if ((evt->key() == Qt::Key_Enter || evt->key() == Qt::Key_Return) && !parameters_met) {
-        // Display error message when trying to validate using "Enter" and "OK" button is disabled
         ui->labelError->setVisible(true);
         return;
     } else if (evt->key() == Qt::Key_Left && num_connected_players > min_supported_players) {
-        // Remove a player if possible
         connected_controller_checkboxes[num_connected_players - 1]->setChecked(false);
         return;
     } else if (evt->key() == Qt::Key_Right && num_connected_players < max_supported_players) {
-        // Add a player, if possible
         ui->labelError->setVisible(false);
         connected_controller_checkboxes[num_connected_players]->setChecked(true);
         return;
@@ -344,7 +327,6 @@ void QtControllerSelectorDialog::keyPressEvent(QKeyEvent* evt) {
 }
 
 bool QtControllerSelectorDialog::CheckIfParametersMet() {
-    // Here, we check and validate the current configuration against all applicable parameters.
     const auto num_connected_players = static_cast<int>(
         std::count_if(player_groupboxes.begin(), player_groupboxes.end(),
                       [](const QGroupBox* player) { return player->isChecked(); }));
@@ -352,7 +334,6 @@ bool QtControllerSelectorDialog::CheckIfParametersMet() {
     const auto min_supported_players = parameters.enable_single_mode ? 1 : parameters.min_players;
     const auto max_supported_players = parameters.enable_single_mode ? 1 : parameters.max_players;
 
-    // First, check against the number of connected players.
     if (num_connected_players < min_supported_players ||
         num_connected_players > max_supported_players) {
         parameters_met = false;
@@ -360,10 +341,8 @@ bool QtControllerSelectorDialog::CheckIfParametersMet() {
         return parameters_met;
     }
 
-    // Next, check against all connected controllers.
     const auto all_controllers_compatible = [this] {
         for (std::size_t index = 0; index < NUM_PLAYERS; ++index) {
-            // Skip controllers that are not used, we only care about the currently connected ones.
             if (!player_groupboxes[index]->isChecked() || !player_groupboxes[index]->isEnabled()) {
                 continue;
             }
@@ -372,13 +351,11 @@ bool QtControllerSelectorDialog::CheckIfParametersMet() {
                 GetControllerTypeFromIndex(emulated_controllers[index]->currentIndex(), index),
                 parameters);
 
-            // If any controller is found to be incompatible, return false early.
             if (!compatible) {
                 return false;
             }
         }
 
-        // Reaching here means all currently connected controllers are compatible.
         return true;
     }();
 
@@ -439,7 +416,6 @@ void QtControllerSelectorDialog::SetSupportedControllers() {
                 .arg(theme));
     }
 
-    // enable_single_mode overrides min_players and max_players.
     if (parameters.enable_single_mode) {
         ui->numberSupportedLabel->setText(QStringLiteral("1"));
         return;
@@ -490,7 +466,6 @@ void QtControllerSelectorDialog::SetEmulatedControllers(std::size_t player_index
         add_item(Core::HID::NpadStyleIndex::GameCube, tr("GameCube Controller"));
     }
 
-    // Disable all unsupported controllers
     if (!Settings::values.enable_all_controllers) {
         return;
     }
@@ -603,10 +578,8 @@ void QtControllerSelectorDialog::UpdateControllerState(std::size_t player_index)
         return;
     }
 
-    // Disconnect the controller first.
     UpdateController(controller, controller_type, false);
 
-    // Handheld
     if (player_index == 0) {
         if (controller_type == Core::HID::NpadStyleIndex::Handheld) {
             auto* handheld =
@@ -668,14 +641,12 @@ void QtControllerSelectorDialog::SetExplainText(std::size_t player_index) {
 }
 
 void QtControllerSelectorDialog::UpdateDockedState(bool is_handheld) {
-    // Disallow changing the console mode if the controller type is handheld.
     ui->radioDocked->setEnabled(!is_handheld);
     ui->radioUndocked->setEnabled(!is_handheld);
 
     ui->radioDocked->setChecked(Settings::IsDockedMode());
     ui->radioUndocked->setChecked(!Settings::IsDockedMode());
 
-    // Also force into undocked mode if the controller type is handheld.
     if (is_handheld) {
         ui->radioUndocked->setChecked(true);
     }
@@ -684,16 +655,13 @@ void QtControllerSelectorDialog::UpdateDockedState(bool is_handheld) {
 void QtControllerSelectorDialog::PropagatePlayerNumberChanged(size_t player_index, bool checked,
                                                               bool reconnect_current) {
     connected_controller_checkboxes[player_index]->setChecked(checked);
-    // Hide eventual error message about number of controllers
     ui->labelError->setVisible(false);
 
     if (checked) {
-        // Check all previous buttons when checked
         if (player_index > 0) {
             PropagatePlayerNumberChanged(player_index - 1, checked);
         }
     } else {
-        // Unchecked all following buttons when unchecked
         if (player_index < connected_controller_checkboxes.size() - 1) {
             PropagatePlayerNumberChanged(player_index + 1, checked);
         }
@@ -739,14 +707,11 @@ void QtControllerSelectorDialog::DisableUnsupportedPlayers() {
 
     for (std::size_t index = max_supported_players; index < NUM_PLAYERS; ++index) {
         auto* controller = system.HIDCore().GetEmulatedControllerByIndex(index);
-        // Disconnect any unsupported players here and disable or hide them if applicable.
         UpdateController(controller, controller->GetNpadStyleIndex(true), false);
-        // Hide the player widgets when max_supported_controllers is less than or equal to 4.
         if (max_supported_players <= 4) {
             player_widgets[index]->hide();
         }
 
-        // Disable and hide the following to prevent these from interaction.
         player_widgets[index]->setDisabled(true);
         connected_controller_checkboxes[index]->setDisabled(true);
         connected_controller_labels[index]->hide();

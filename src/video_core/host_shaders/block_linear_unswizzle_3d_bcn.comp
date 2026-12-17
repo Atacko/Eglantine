@@ -26,25 +26,24 @@
     #define BINDING_OUTPUT_BUFFER  0
 #endif
 
-// --- Push Constants / Uniforms ---
 #ifdef VULKAN
 layout(push_constant) uniform PushConstants {
-    uvec3 blocks_dim;           // Offset 0
-    uint bytes_per_block_log2;  // Offset 12
+    uvec3 blocks_dim;
+    uint bytes_per_block_log2;
 
-    uvec3 origin;               // Offset 16
-    uint slice_size;            // Offset 28
+    uvec3 origin;
+    uint slice_size;
 
-    uint block_size;            // Offset 32
-    uint x_shift;               // Offset 36
-    uint block_height;          // Offset 40
-    uint block_height_mask;     // Offset 44
+    uint block_size;
+    uint x_shift;
+    uint block_height;
+    uint block_height_mask;
 
-    uint block_depth;           // Offset 48
-    uint block_depth_mask;      // Offset 52
-    uint native_tiling;                   // Offset 56
+    uint block_depth;
+    uint block_depth_mask;
+    uint native_tiling;
 
-    ivec3 destination;          // Offset 60
+    ivec3 destination;
 } pc;
 #else
 BEGIN_PUSH_CONSTANTS
@@ -61,10 +60,9 @@ BEGIN_PUSH_CONSTANTS
     UNIFORM(10) uvec3 blocks_dim;
     UNIFORM(11) uint native_tiling;
 END_PUSH_CONSTANTS
-#define pc // Map pc prefix to nothing for OpenGL compatibility
+#define pc
 #endif
 
-// --- Buffers ---
 #if HAS_EXTENDED_TYPES
 layout(binding = BINDING_INPUT_BUFFER, std430) buffer InputBufferU8   { uint8_t  u8data[];  };
 layout(binding = BINDING_INPUT_BUFFER, std430) buffer InputBufferU16  { uint16_t u16data[]; };
@@ -81,7 +79,6 @@ layout(binding = BINDING_OUTPUT_BUFFER, std430) writeonly buffer OutputBufferU8 
 layout(binding = BINDING_OUTPUT_BUFFER, std430) writeonly buffer OutputBufferU16 { uint16_t out_u16[]; };
 #endif
 
-// --- Constants ---
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
 
 const uint GOB_SIZE_X = 64;
@@ -105,7 +102,6 @@ uint SwizzleTable(uint pos) {
     return (h << 4) | (pos & 0xf);
 }
 
-// --- Helpers ---
 uint SwizzleOffset(uvec2 pos) {
     pos &= SWIZZLE_MASK;
     uint offset = SwizzleTable(pos.y * 64 + pos.x);
@@ -140,7 +136,6 @@ void main() {
     }
 
     uint bytes_per_block = 1u << pc.bytes_per_block_log2;
-    // Origin is in pixels, divide by 4 for block-space (e.g. BCn formats)
     uvec3 pos;
     pos.x = (block_coord.x + (pc.origin.x >> 2u)) * bytes_per_block;
     pos.y = block_coord.y + (pc.origin.y >> 2u);
@@ -149,7 +144,6 @@ void main() {
     uint swizzle = SwizzleOffset(pos.xy);
     uint block_y = pos.y >> GOB_SIZE_Y_SHIFT;
     uint offset  = 0u;
-    // Apply block-linear offsets
     offset += (pos.z >> pc.block_depth) * pc.slice_size;
     offset += (pos.z & pc.block_depth_mask) << (GOB_SIZE_SHIFT + pc.block_height);
     offset += (block_y >> pc.block_height) * pc.block_size;
@@ -159,13 +153,10 @@ void main() {
 
     uvec4 texel = ReadTexel(offset);
 
-    // Calculate linear output index
     uint block_index = block_coord.x +
                        (block_coord.y * pc.blocks_dim.x) +
                        (block_coord.z * pc.blocks_dim.x * pc.blocks_dim.y);
 
-    // Blocks of 1, 2 and 4 bytes (VTX-HLE untiles every texel size through this shader) store
-    // exactly their own bytes: a 32-bit pair would overwrite the neighbouring blocks.
     switch (pc.bytes_per_block_log2) {
 #if HAS_EXTENDED_TYPES
     case 0u:

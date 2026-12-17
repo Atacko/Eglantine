@@ -215,14 +215,8 @@ public:
         last_accumulation_checkpoint = (std::max)(last_accumulation_checkpoint, num_slots_used);
     }
 
-    // Called at each submission. The running query carries the count across it: a guest's
-    // reset-to-report window can span one.
     void CloseCounter() override {
         PauseCounter();
-        // A title that counts without resetting or reporting grows the query by a slot at every
-        // submission and render pass, and the query keeps every bank it touches alive. Ocarina of
-        // Time's title screen and file select reached 16,384 slots over 64 banks (its gameplay
-        // windows span at most 36 slots). Past a bank, drop the count as a reset would.
         if (current_query && current_query->size_slots > SamplesQueryBank::BANK_SIZE) {
             ResetCounter();
         }
@@ -298,7 +292,6 @@ public:
             base_offset += amount * SamplesQueryBank::QUERY_SIZE;
         });
 
-        // Convert queries
         bool has_multi_queries = false;
         for (auto q : pending_sync) {
             auto* query = GetQuery(q);
@@ -615,14 +608,11 @@ private:
     std::deque<std::vector<HostSyncValues>> sync_values_stash;
     std::vector<size_t> resolve_buffers;
 
-    // syncing queue
     std::vector<size_t> pending_sync;
 
-    // flush levels
     std::vector<size_t> pending_flush_queries;
     std::deque<std::vector<size_t>> pending_flush_sets;
 
-    // State Machine
     size_t current_bank_slot;
     size_t current_bank_id;
     SamplesQueryBank* current_bank;
@@ -640,7 +630,6 @@ private:
     std::optional<QueriesPrefixScanPass> queries_prefix_scan_pass;
 };
 
-// Transform feedback queries
 class TFBQueryBank : public VideoCommon::BankBase {
 public:
     static constexpr size_t BANK_SIZE = 1024;
@@ -949,10 +938,8 @@ private:
         }
         has_flushed_end_pending = true;
         scheduler.NoteTransformFeedback();
-        // Refresh buffers state before beginning transform feedback so counters are up-to-date
         UpdateBuffers();
         if (!has_started || buffers_count == 0) {
-            // No counter buffers available: begin without counters
             scheduler.Record([](vk::CommandBuffer cmdbuf) {
                 cmdbuf.BeginTransformFeedbackEXT(0, 0, nullptr, nullptr);
             });
@@ -1000,7 +987,7 @@ private:
         last_queries.fill(0);
         last_queries_stride.fill(1);
         stream_to_slot.fill(INVALID_SLOT);
-        streams_mask = 0; // reset previously recorded streams
+        streams_mask = 0;
         runtime.View3DRegs([this](Maxwell3D& maxwell3d) {
             buffers_count = 0;
             out_topology = maxwell3d.draw_manager.draw_state.topology;
@@ -1049,7 +1036,7 @@ private:
             current_bank = &bank_pool.GetBank(current_bank_id);
         }
         auto [dont_care, other] = current_bank->Reserve();
-        const size_t slot = other; // workaround to compile bug.
+        const size_t slot = other;
         current_bank->AddReference();
 
         static constexpr VkMemoryBarrier READ_BARRIER{
@@ -1098,17 +1085,14 @@ private:
     TFBQueryBank* current_bank;
     vk::Buffer counters_buffer;
 
-    // syncing queue
     std::vector<size_t> pending_sync;
 
-    // flush levels
     std::vector<size_t> pending_flush_queries;
     std::deque<StagingBufferRef> download_buffers;
     std::deque<std::vector<size_t>> pending_flush_sets;
     std::vector<StagingBufferRef> free_queue;
     std::mutex flush_guard;
 
-    // state machine
     bool has_started{};
     bool has_flushed_end_pending{};
     size_t buffers_count{};
@@ -1124,11 +1108,9 @@ private:
 
 class PrimitivesQueryBase : public VideoCommon::QueryBase {
 public:
-    // Default constructor
     PrimitivesQueryBase()
         : VideoCommon::QueryBase(0, VideoCommon::QueryFlagBits::IsHostManaged, 0) {}
 
-    // Parameterized constructor
     PrimitivesQueryBase(bool has_timestamp, DAddr address)
         : VideoCommon::QueryBase(address, VideoCommon::QueryFlagBits::IsHostManaged, 0) {
         if (has_timestamp) {
@@ -1244,7 +1226,6 @@ public:
 
             query->flags |= VideoCommon::QueryFlagBits::IsFinalValueSynced;
             u64 num_vertices = 0;
-            // Protect against stride == 0 (avoid divide-by-zero). Use fallback stride=1 and warn.
             u64 safe_stride = query->stride == 0 ? 1 : query->stride;
             if (query->stride == 0) {
                 LOG_WARNING(Render_Vulkan, "TransformFeedback query has stride 0; using 1 to avoid div-by-zero (addr={:#x})", query->dependant_address);
@@ -1307,16 +1288,14 @@ private:
     TFBCounterStreamer& tfb_streamer;
     Tegra::MaxwellDeviceMemoryManager& device_memory;
 
-    // syncing queue
     std::vector<size_t> pending_sync;
 
-    // flush levels
     std::vector<size_t> pending_flush_queries;
     std::deque<std::vector<size_t>> pending_flush_sets;
     std::mutex flush_guard;
 };
 
-} // namespace
+}
 
 struct QueryCacheRuntimeImpl {
     QueryCacheRuntimeImpl(QueryCacheRuntime& runtime, VideoCore::RasterizerInterface* rasterizer_, Tegra::MaxwellDeviceMemoryManager& device_memory_, Vulkan::BufferCache& buffer_cache_, const Device& device_, const MemoryAllocator& memory_allocator_, Scheduler& scheduler_, StagingBufferPool& staging_pool_, ComputePassDescriptorQueue& compute_pass_descriptor_queue, DescriptorPool& descriptor_pool, TextureCache& texture_cache_)
@@ -1361,7 +1340,6 @@ struct QueryCacheRuntimeImpl {
     Scheduler& scheduler;
     StagingBufferPool& staging_pool;
 
-    // Streamers
     VideoCommon::GuestStreamer<QueryCacheParams> guest_streamer;
     SamplesStreamer sample_streamer;
     TFBCounterStreamer tfb_streamer;
@@ -1387,7 +1365,6 @@ struct QueryCacheRuntimeImpl {
     std::vector<HostQueryBatch> host_query_batches;
     ::Common::unordered_map<DAddr, HostQueryCopy> host_query_copies;
 
-    // Host conditional rendering data
     std::optional<ConditionalRenderingResolvePass> conditional_resolve_pass;
     vk::Buffer hcr_resolve_buffer;
     VkConditionalRenderingBeginInfoEXT hcr_setup;
@@ -1396,7 +1373,6 @@ struct QueryCacheRuntimeImpl {
     bool hcr_is_set;
     bool is_hcr_running;
 
-    // maxwell3d
     Maxwell3D* maxwell3d;
 };
 
@@ -1522,8 +1498,6 @@ bool QueryCacheRuntime::HostConditionalRenderingCompareValues(VideoCommon::Looku
                                                               VideoCommon::LookupData object_2,
                                                               bool qc_dirty, bool equal_check) {
     if (qc_dirty) {
-        // Query reports may still be pending in the query cache even when neither operand
-        // is marked as GPU-written in the buffer cache.
         EndHostConditionalRendering();
         if (object_1.found_query) {
             impl->rasterizer->FlushQueryResults(object_1.address, sizeof(u64));
@@ -1740,7 +1714,6 @@ void QueryCacheRuntime::SyncValues(std::span<SyncValuesType> values, VkBuffer ba
         }
     }
 
-    // Vulkan part.
     std::scoped_lock lk(impl->buffer_cache.mutex);
     impl->buffer_cache.BufferOperations([&] {
         impl->buffers_to_upload_to.clear();
@@ -1800,7 +1773,6 @@ void QueryCacheRuntime::SyncValues(std::span<SyncValuesType> values, VkBuffer ba
                     break;
                 }
             }
-            // Bounded snapshots; unavailable or superseded copies use the existing fence path.
             if (slot < 16) {
                 if (slot == impl->host_query_batches.size()) {
                     impl->host_query_batches.emplace_back();
@@ -1850,10 +1822,10 @@ void QueryCacheRuntime::SyncValues(std::span<SyncValuesType> values, VkBuffer ba
     });
 }
 
-} // namespace Vulkan
+}
 
 namespace VideoCommon {
 
 template class QueryCacheBase<Vulkan::QueryCacheParams>;
 
-} // namespace VideoCommon
+}

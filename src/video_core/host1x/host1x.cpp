@@ -25,13 +25,13 @@ void Host1x::StartDevice(s32 fd, ChannelType type, u32 syncpt) {
     switch (type) {
     case ChannelType::NvDec:
 #ifdef YUZU_LEGACY
-        std::call_once(nvdec_first_init, []() {std::this_thread::sleep_for(std::chrono::milliseconds{500});}); // HACK: For Astroneer
+        std::call_once(nvdec_first_init, []() {std::this_thread::sleep_for(std::chrono::milliseconds{500});});
 #endif
         devices[fd].emplace<Tegra::Host1x::Nvdec>(*this, fd, syncpt);
         break;
     case ChannelType::VIC:
 #ifdef YUZU_LEGACY
-        std::call_once(vic_first_init, []() {std::this_thread::sleep_for(std::chrono::milliseconds{500});}); // HACK: For Astroneer
+        std::call_once(vic_first_init, []() {std::this_thread::sleep_for(std::chrono::milliseconds{500});});
 #endif
         devices[fd].emplace<Tegra::Host1x::Vic>(*this, fd, syncpt);
         break;
@@ -45,4 +45,4 @@ void Host1x::StopDevice(s32 fd, ChannelType type) {
     devices[fd].emplace<std::monostate>();
 }
 
-} // namespace Tegra::Host1x
+}

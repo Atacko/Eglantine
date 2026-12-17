@@ -486,4 +486,4 @@ public:
     }
 };
 
-} // namespace Kernel
+}

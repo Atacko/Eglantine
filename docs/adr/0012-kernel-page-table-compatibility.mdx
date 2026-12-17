@@ -1,0 +1,44 @@
+---
+title: "ADR 0012: Kernel page table compatibility decisions"
+sidebar_label: "0012 Page table compatibility"
+---
+
+# ADR 0012: Kernel page table compatibility decisions
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+`KPageTableBase` follows Switch kernel behaviour closely enough that some deliberate
+differences from a naive port, and some intentional parity with Nintendo's
+implementation, need a durable record once comments are removed.
+
+## Decision
+
+`FinalizeProcess` does not call the unknown Nintendo `OnFinalize` and
+`OnFinalize2` hooks or perform Nintendo's page-table walk there. It relies on memory
+block manager finalization to free heap pages.
+
+`MapInsecureMemory` reports `ResultOutOfMemory` when the insecure memory resource
+reservation fails, matching the kernel's expected result instead of the usual
+`LimitReached`.
+
+Random free-area selection accounts for guard pages even though Nintendo's
+implementation does not. This prevents choosing an offset that cannot map the
+requested range.
+
+Data-cache invalidation during `InvalidateCurrentProcessDataCache` does not fail the
+operation when invalidation returns an error, matching Nintendo's behaviour.
+
+Cross-process copies validate the source memory state and deliberately leave the
+destination state unchecked. The destination page tracker is notified through
+`NotifyHostWrite` because the copy writes destination memory through host pointers.
+
+Locking the page table before creating the page-table updater differs from Nintendo's
+ordering but matches the rest of `KPageTableBase`.
+
+## Consequences
+
+These compatibility choices remain intentional. Unimplemented pieces tracked by the
+former TODOs are recorded in issue #1059 rather than as code comments.

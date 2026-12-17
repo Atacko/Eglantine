@@ -222,9 +222,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
     }
 
-    /**
-     * Initialize anything that doesn't depend on the layout / views in here.
-     */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updateOrientation()
@@ -260,9 +257,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         finishGameSetup()
     }
 
-    /**
-     * Complete the game setup process (extracted for async custom settings handling)
-     */
     private fun finishGameSetup() {
         try {
             val gameToUse = args.game ?: intentGame
@@ -293,7 +287,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
         try {
             when {
-                // Game launched via intent (check for existing custom config)
                 intentGame != null -> {
                     game?.let { gameInstance ->
                         runCatching { GameHelper.restoreContentForGame(gameInstance) }
@@ -324,7 +317,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     }
                 }
 
-                // Normal game launch from arguments
                 else -> {
                     shouldUseCustom = game?.let { it == args.game && args.custom } ?: false
 
@@ -369,9 +361,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
     }
 
-    /**
-     * Handle EmuReady intent for launching games with or without custom settings
-     */
     private fun handleEmuReadyIntent(intent: Intent) {
         val titleId = intent.getStringExtra(CustomSettingsHandler.EXTRA_TITLE_ID)
         val customSettings = intent.getStringExtra(CustomSettingsHandler.EXTRA_CUSTOM_SETTINGS)
@@ -494,13 +483,11 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                                 )
 
                                 if (_binding != null) {
-                                    // Hide loading indicator immediately for intent launches
                                     binding.loadingIndicator.visibility = View.GONE
                                     binding.surfaceEmulation.visibility = View.VISIBLE
 
                                     completeViewSetup()
 
-                                    // For intent launches, check if surface is ready and start emulation
                                     binding.root.post {
                                         if (binding.surfaceEmulation.holder.surface?.isValid == true && !emulationStarted) {
                                             emulationStarted = true
@@ -548,9 +535,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
     }
 
-    /**
-     * Show confirmation dialog for EmuReady game launches
-     */
     private suspend fun showLaunchConfirmationDialog(gameTitle: String, hasCustomSettings: Boolean): Boolean {
         return suspendCoroutine { continuation ->
             requireActivity().runOnUiThread {
@@ -578,9 +562,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
     }
 
-    /**
-     * Ask user if they want to launch with default settings when custom settings fail
-     */
     private suspend fun askUserToLaunchWithDefaultSettings(
         gameTitle: String,
         errorMessage: String
@@ -604,9 +585,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
     }
 
-    /**
-     * Initialize the UI and start emulation in here.
-     */
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -653,7 +631,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         binding.surfaceInputOverlay.visibility = View.VISIBLE
         binding.loadingIndicator.visibility = View.GONE
 
-        // in gameless edit mode, back = done
         requireActivity().onBackPressedDispatcher.addCallback(
             viewLifecycleOwner,
             object : OnBackPressedCallback(true) {
@@ -721,7 +698,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
 
             override fun onDrawerStateChanged(newState: Int) {
-                // No op
             }
         })
         binding.drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
@@ -879,7 +855,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
         binding.drawerLayout.addDrawerListener(object : DrawerListener {
             override fun onDrawerSlide(drawerView: View, slideOffset: Float) {
-                // no op
             }
 
             override fun onDrawerOpened(drawerView: View) {
@@ -903,7 +878,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
 
             override fun onDrawerStateChanged(newState: Int) {
-                // No op
             }
         })
 
@@ -970,7 +944,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
                 initializeOverlayAutoHide()
 
-                // Re update binding when the specs values get initialized properly
                 binding.inGameMenu.getHeaderView(0).apply {
                     val titleView = findViewById<TextView>(R.id.text_game_title)
                     val cpuBackendLabel = findViewById<TextView>(R.id.cpu_backend)
@@ -1509,8 +1482,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
         }
 
-        // if the overlay auto-hide setting is changed while paused,
-        // we need to reinitialize the auto-hide timer
         initializeOverlayAutoHide()
 
         addQuickSettings()
@@ -1538,10 +1509,8 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
         binding.showStatsOverlayText.setVisible(showPerfOverlay)
         if (showPerfOverlay) {
-            //val SYSTEM_FPS = 0
             val FPS = 1
             val FRAMETIME = 2
-            //val SPEED = 3
             val sb = StringBuilder()
             perfStatsUpdater = {
                 if (emulationViewModel.emulationStarted.value &&
@@ -1700,9 +1669,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         try {
             val batteryIntent =
                 requireContext().registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            // Temperature in tenths of a degree Celsius
             val temperature = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-            // Convert to degrees Celsius
             return temperature / 10.0f
         } catch (e: Exception) {
             return 0.0f
@@ -1839,7 +1806,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             1 -> Rational(4, 3)
             2 -> Rational(21, 9)
             3 -> Rational(16, 10)
-            else -> null // Best fit
+            else -> null
         }
         when (verticalAlignment) {
             EmulationVerticalAlignment.Top -> {
@@ -1888,9 +1855,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     emulationActivity.requestedOrientation =
                         ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     if (it.orientation == FoldingFeature.Orientation.HORIZONTAL) {
-                        // Restrict emulation and overlays to the top of the screen
                         binding.emulationContainer.layoutParams.height = it.bounds.top
-                        // Restrict input and menu drawer to the bottom of the screen
                         binding.inputContainer.layoutParams.height = it.bounds.bottom
                         binding.inGameMenu.layoutParams.height = it.bounds.bottom
 
@@ -1914,8 +1879,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        // We purposely don't do anything here.
-        // All work is done in surfaceChanged, which we are guaranteed to get even for surface creation.
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -1923,11 +1886,9 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         if (!emulationStarted) {
             emulationStarted = true
 
-            // For intent launches, wait for driver initialization to complete
             if (isCustomSettingsIntent || intentGame != null) {
                 if (!driverViewModel.isInteractionAllowed.value) {
                     Log.info("[EmulationFragment] Intent launch: waiting for driver initialization")
-                    // Driver is still initializing, wait for it
                     lifecycleScope.launch {
                         driverViewModel.isInteractionAllowed.collect { allowed ->
                             if (allowed && holder.surface.isValid) {
@@ -1941,8 +1902,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
             emulationState.newSurface(holder.surface)
         } else {
-            // Surface changed due to rotation/config change
-            // Only update surface reference, don't trigger state changes
             emulationState.updateSurfaceReference(holder.surface)
         }
         updatePausedFrameVisibility()
@@ -1970,8 +1929,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
     }
 
-    // xbzk: called from EmulationActivity when a new game is loaded while this fragment is still active,
-    // to wait for the emulation thread to stop before allowing the ROM swap to proceed
     fun notifyWhenEmulationThreadStops(onStopped: () -> Unit) {
         if (!this::emulationState.isInitialized) {
             onStopped()
@@ -1990,8 +1947,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }, "RomSwapWait").start()
     }
 
-    // xbzk: called from EmulationActivity when a new game is loaded while this
-    // fragment is still active, to stop the current emulation before swapping the ROM
     fun stopForRomSwap() {
         if (isStoppingForRomSwap) {
             return
@@ -2103,7 +2058,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                         .setNeutralButton(R.string.emulation_toggle_all) { _, _ -> }
                         .show()
 
-                    // Override normal behaviour so the dialog doesn't close
                     dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
                         .setOnClickListener {
                             val isChecked = !optionsArray[0]
@@ -2161,7 +2115,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
     @SuppressLint("SourceLockedOrientationActivity")
     private fun startConfiguringControls() {
-        // Lock the current orientation to prevent editing inconsistencies
         if (IntSetting.RENDERER_SCREEN_LAYOUT.getInt() == EmulationOrientation.Unspecified.int) {
             emulationActivity?.let {
                 it.requestedOrientation =
@@ -2179,7 +2132,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     private fun stopConfiguringControls() {
         binding.doneControlConfig.setVisible(false)
         binding.surfaceInputOverlay.setIsInEditMode(false)
-        // Unlock the orientation if it was locked for editing
         if (IntSetting.RENDERER_SCREEN_LAYOUT.getInt() == EmulationOrientation.Unspecified.int) {
             emulationActivity?.let {
                 it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -2335,7 +2287,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 Log.debug("[EmulationFragment] activity resumed or fresh start")
             }
 
-            // If the surface is set, run now. Otherwise, wait for it to get set.
             if (surface != null) {
                 runWithValidSurface(programIndex)
             }
@@ -2374,7 +2325,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             emulationThread.start()
         }
 
-        // Surface callbacks
         @Synchronized
         fun newSurface(surface: Surface?) {
             this.surface = surface
@@ -2509,7 +2459,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         if (!isAdded || _binding == null) return
         if (binding.surfaceInputOverlay.isGamelessMode()) return
         if (!BooleanSetting.ENABLE_INPUT_OVERLAY_AUTO_HIDE.getBoolean()) return
-        // failsafe
         val autoHideSeconds = IntSetting.INPUT_OVERLAY_AUTO_HIDE.getInt()
         if (autoHideSeconds == 0) {
             toggleOverlay(true)
@@ -2563,7 +2512,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     fun toggleOverlay(enable: Boolean) {
         if (!isAdded || _binding == null) return
         if (enable == !BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean()) {
-            // Reset controller input flag so controller can hide overlay again
             if (!enable) {
                 controllerInputReceived = false
             }

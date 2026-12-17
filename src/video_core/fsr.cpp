@@ -10,8 +10,6 @@
 
 namespace FSR {
 namespace {
-// Reimplementations of the constant generating functions in ffx_fsr1.h
-// GCC generated a lot of warnings when using the official header.
 u32 AU1_AH1_AF1(f32 f) {
     static constexpr u32 base[512]{
         0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000,
@@ -127,7 +125,7 @@ void FsrEasuCon(u32 con0[4], u32 con1[4], u32 con2[4], u32 con3[4], f32 inputVie
     con3[1] = std::bit_cast<u32>(4.0f / inputSizeInPixelsY);
     con3[2] = con3[3] = 0;
 }
-} // Anonymous namespace
+}
 
 void FsrEasuConOffset(u32 con0[4], u32 con1[4], u32 con2[4], u32 con3[4],
                       f32 inputViewportInPixelsX, f32 inputViewportInPixelsY,
@@ -149,4 +147,4 @@ void FsrRcasCon(u32* con, f32 sharpness) {
     con[2] = 0;
     con[3] = 0;
 }
-} // namespace FSR
+}

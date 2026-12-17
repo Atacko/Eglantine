@@ -23,8 +23,6 @@ public:
         Align();
     }
 
-    /// Constructs a location storing an unaligned or native byte offset without Maxwell scheduling
-    /// word alignment (used by the direct Ampere CFG).
     [[nodiscard]] static constexpr Location Raw(u32 raw_offset) noexcept {
         Location loc;
         loc.offset = raw_offset;
@@ -102,7 +100,7 @@ private:
     u32 offset{0xcccccccc};
 };
 
-} // namespace Shader::Maxwell
+}
 
 template <>
 struct fmt::formatter<Shader::Maxwell::Location> {

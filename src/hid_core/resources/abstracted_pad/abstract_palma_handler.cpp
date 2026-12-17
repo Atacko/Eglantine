@@ -46,7 +46,6 @@ Result NpadAbstractPalmaHandler::DecrementRefCounter() {
 }
 
 void NpadAbstractPalmaHandler::UpdatePalmaState() {
-    // TODO
 }
 
-} // namespace Service::HID
+}

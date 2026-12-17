@@ -91,7 +91,6 @@ void MirrorLineGuard::RecordInto(Recording& recording, u64 begin, u64 end, bool 
         const u64 last = (std::min)(last_page, page | u64{63});
         const u64 mask = (~u64{0} << (page % 64)) & (~u64{0} >> (63 - last % 64));
         const bool line = Bit(ready, page);
-        // The usual case is a whole range of already observed, untouched pages.
         u64 next = last + 1;
         if ((ready[page / 64] & mask) != mask) {
             next = page + 1;
@@ -160,8 +159,6 @@ bool MirrorLineGuard::Touched(u64 begin, u64 end) {
     if (std::this_thread::get_id() == replay_thread) {
         return true;
     }
-    // Every merge recorded from here on sees these pages hot (same mutex); the ones recorded
-    // before have to finish storing before the guest's access lands.
     const auto start = std::chrono::steady_clock::now();
     bool waited = false;
     const bool done = idle.wait_for(lock, wait_limit, [&] {
@@ -205,4 +202,4 @@ bool MirrorLineGuard::HotPage(u64 page) const {
     return page < pages && Bit(hot, page);
 }
 
-} // namespace Vulkan::Nvn
+}

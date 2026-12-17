@@ -84,4 +84,4 @@ Result IWindowController::SetAppletGpuTimeSlice(s64 time_slice) {
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

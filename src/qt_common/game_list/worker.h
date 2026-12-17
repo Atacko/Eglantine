@@ -39,27 +39,20 @@ namespace FileSys {
 class NCA;
 class PatchManager;
 class VfsFilesystem;
-} // namespace FileSys
+}
 
 namespace Loader {
 class AppLoader;
-} // namespace Loader
+}
 
-/// What the game list shows for a game's add-ons: the Add-ons column text (one entry per line)
-/// and the version the enabled update gives it.
 struct GameListPatchInfo {
     QString add_ons;
     QString version;
 };
 
-/// Reads a game's add-ons as the game list shows them, through the game list cache.
 GameListPatchInfo ReadGameListPatchInfo(Loader::AppLoader& loader,
                                         const FileSys::PatchManager& patch);
 
-/**
- * Asynchronous worker object for populating the game list.
- * Communicates with other threads through Qt's signal/slot system.
- */
 class GameListWorker : public QObject, public QRunnable {
     Q_OBJECT
 
@@ -71,20 +64,11 @@ public:
                             Core::System& system_);
     ~GameListWorker() override;
 
-    /// Starts the processing of directory tree information.
     void run() override;
 
-    /// Requests the worker to stop and blocks until processing has finished.
     void Stop();
 
 public:
-    /**
-     * Synchronously processes any events queued by the worker.
-     *
-     * AddDirEntry is called on the model for every discovered directory.
-     * AddEntry is called on the model for every discovered program.
-     * DonePopulating is called on the model when processing completes.
-     */
     void ProcessEvents(GameListModel* model);
 
 signals:

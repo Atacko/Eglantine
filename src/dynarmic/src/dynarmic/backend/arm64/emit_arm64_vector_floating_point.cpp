@@ -34,9 +34,6 @@ namespace Dynarmic::Backend::Arm64 {
 using namespace oaknut::util;
 using A64FullVectorWidth = std::integral_constant<std::size_t, 128>;
 
-// Array alias that always sizes itself according to the given type T
-// relative to the size of a vector register. e.g. T = u32 would result
-// in a std::array<u32, 4>.
 template<typename T>
 using VectorArray = std::array<T, A64FullVectorWidth::value / mcl::bitsizeof<T>>;
 
@@ -256,7 +253,7 @@ static void EmitTwoOpFallbackWithoutRegAlloc(oaknut::CodeGenerator& code, EmitCo
     const auto fn = static_cast<mcl::equivalent_function_type<Lambda>*>(lambda);
 
     const u32 fpcr = ctx.FPCR(fpcr_controlled).Value();
-    constexpr u64 stack_size = sizeof(u64) * 4;  // sizeof(u128) * 2
+    constexpr u64 stack_size = sizeof(u64) * 4;
 
     ABI_PushRegisters(code, ABI_CALLER_SAVE & ~(1ull << Qresult.index()), stack_size);
 
@@ -558,8 +555,6 @@ void EmitIR<IR::Opcode::FPVectorRecipStepFused64>(oaknut::CodeGenerator& code, E
     EmitThreeOpArranged<64>(code, ctx, inst, [&](auto Vresult, auto Va, auto Vb) { code.FRECPS(Vresult, Va, Vb); });
 }
 
-/// @brief Assembly thunk "parameters" are in template parameters
-/// TODO: we have space for a 5th parameter? :)
 template<typename FPT, FP::RoundingMode rounding_mode, bool exact>
 static void EmitIRVectorRoundInt16Thunk(VectorArray<FPT>& output, const VectorArray<FPT>& input, FP::FPCR fpcr, FP::FPSR& fpsr) {
     for (std::size_t i = 0; i < output.size(); ++i)
@@ -570,8 +565,7 @@ template<>
 void EmitIR<IR::Opcode::FPVectorRoundInt16>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
     const auto rounding = FP::RoundingMode(inst->GetArg(1).GetU8());
     const bool exact = inst->GetArg(2).GetU1();
-    // Don't even think about making this a LUT -- it's bad
-    using FPT = u16; // Yes it's u16, no fsize madness
+    using FPT = u16;
     switch (rounding) {
     case FP::RoundingMode::ToNearest_TieEven:
         exact
@@ -792,4 +786,4 @@ void EmitIR<IR::Opcode::FPVectorToUnsignedFixed64>(oaknut::CodeGenerator& code, 
     EmitToFixed<64, false>(code, ctx, inst);
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

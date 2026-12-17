@@ -14,4 +14,4 @@ namespace Service::OLSC {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::OLSC
+}

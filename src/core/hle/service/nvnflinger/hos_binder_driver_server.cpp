@@ -21,7 +21,7 @@ s32 HosBinderDriverServer::RegisterBinder(std::shared_ptr<android::IBinder>&& bi
     last_id++;
 
     binders[last_id] = std::move(binder);
-    refcounts[last_id] = {}; // strong = 1, weak = 0
+    refcounts[last_id] = {};
 
     return last_id;
 }
@@ -65,4 +65,4 @@ std::shared_ptr<android::IBinder> HosBinderDriverServer::TryGetBinder(s32 id) co
     return {};
 }
 
-} // namespace Service::Nvnflinger
+}

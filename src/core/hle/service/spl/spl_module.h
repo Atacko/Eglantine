@@ -25,7 +25,6 @@ public:
                            const char* name);
         ~Interface() override;
 
-        // General
         void GetConfig(HLERequestContext& ctx);
         void ModularExponentiate(HLERequestContext& ctx);
         void GenerateAesKek(HLERequestContext& ctx);
@@ -48,4 +47,4 @@ public:
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::SPL
+}

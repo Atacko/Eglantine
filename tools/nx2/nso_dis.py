@@ -2,9 +2,6 @@
 
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Disassemble a range of an NSO's .text using clang + llvm-objdump.
-# Usage: nso_dis.py <llvm bin dir> <nso> <text_offset_hex> <count> <work dir>
-# The NSO is only read; scratch files go to <work dir>.
 import subprocess
 import sys
 from pathlib import Path
@@ -16,7 +13,6 @@ llvm, nso, off, count, work = sys.argv[1], sys.argv[2], int(sys.argv[3], 16), in
 work.mkdir(parents=True, exist_ok=True)
 text = nso_text(nso)
 words = [int.from_bytes(text[i:i + 4], "little") for i in range(off, off + count * 4, 4)]
-# .inst (not .incbin) so the bytes get a code mapping symbol and objdump decodes them.
 (work / "range.s").write_text(".text\n" + "".join(f".inst 0x{w:08x}\n" for w in words))
 subprocess.run([str(Path(llvm) / "clang.exe"), "--target=aarch64-none-elf", "-c", "range.s", "-o", "range.o"],
                cwd=work, check=True)

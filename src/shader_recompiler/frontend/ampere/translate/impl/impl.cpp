@@ -292,4 +292,4 @@ void TranslatorVisitor::EXIT() {
     }
 }
 
-} // namespace Shader::Ampere
+}

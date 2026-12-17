@@ -19,12 +19,10 @@ static constexpr std::size_t amiibo_name_length = 0xA;
 static constexpr std::size_t application_id_version_offset = 0x1c;
 static constexpr std::size_t counter_limit = 0xffff;
 
-// This is nn::nfp::ModelType
 enum class ModelType : u32 {
     Amiibo,
 };
 
-// This is nn::nfp::MountTarget
 enum class MountTarget : u32 {
     None,
     Rom,
@@ -95,7 +93,6 @@ using HashData = std::array<u8, 0x20>;
 using ApplicationArea = std::array<u8, 0xD8>;
 using AmiiboName = std::array<char, (amiibo_name_length * 4) + 1>;
 
-// This is nn::nfp::TagInfo
 using TagInfo = NFC::TagInfo;
 
 struct NtagTagUuid {
@@ -194,11 +191,11 @@ static_assert(sizeof(Settings) == 1, "AmiiboDate is an invalid size");
 struct AmiiboSettings {
     Settings settings;
     u8 country_code_id;
-    u16_be crc_counter; // Incremented each time crc is changed
+    u16_be crc_counter;
     AmiiboDate init_date;
     AmiiboDate write_date;
     u32_be crc;
-    std::array<u16_be, amiibo_name_length> amiibo_name; // UTF-16 text
+    std::array<u16_be, amiibo_name_length> amiibo_name;
 };
 static_assert(sizeof(AmiiboSettings) == 0x20, "AmiiboSettings is an invalid size");
 
@@ -209,68 +206,68 @@ struct AmiiboModelInfo {
     u16_be model_number;
     AmiiboSeries series;
     NFC::PackedTagType tag_type;
-    INSERT_PADDING_BYTES(0x4); // Unknown
+    INSERT_PADDING_BYTES(0x4);
 };
 static_assert(sizeof(AmiiboModelInfo) == 0xC, "AmiiboModelInfo is an invalid size");
 
 struct NTAG215Password {
-    u32 PWD;  // Password to allow write access
-    u16 PACK; // Password acknowledge reply
-    u16 RFUI; // Reserved for future use
+    u32 PWD;
+    u16 PACK;
+    u16 RFUI;
 };
 static_assert(sizeof(NTAG215Password) == 0x8, "NTAG215Password is an invalid size");
 
 #pragma pack(1)
 struct EncryptedAmiiboFile {
-    u8 constant_value;                     // Must be A5
-    u16_be write_counter;                  // Number of times the amiibo has been written?
-    u8 amiibo_version;                     // Amiibo file version
-    AmiiboSettings settings;               // Encrypted amiibo settings
-    HashData hmac_tag;                     // Hash
-    AmiiboModelInfo model_info;            // Encrypted amiibo model info
-    HashData keygen_salt;                  // Salt
-    HashData hmac_data;                    // Hash
-    Service::Mii::Ver3StoreData owner_mii; // Encrypted Mii data
-    u64_be application_id;                 // Encrypted Game id
-    u16_be application_write_counter;      // Encrypted Counter
-    u32_be application_area_id;            // Encrypted Game id
-    u8 application_id_byte;
-    u8 unknown;
-    Service::Mii::NfpStoreDataExtension mii_extension;
-    std::array<u32, 0x5> unknown2;
-    u32_be register_info_crc;
-    ApplicationArea application_area; // Encrypted Game data
-};
-static_assert(sizeof(EncryptedAmiiboFile) == 0x1F8, "AmiiboFile is an invalid size");
-
-struct NTAG215File {
-    u8 uid_crc_check2;
-    u8 internal_number;
-    u16 static_lock;             // Set defined pages as read only
-    u32 compatibility_container; // Defines available memory
-    HashData hmac_data;          // Hash
-    u8 constant_value;           // Must be A5
-    u16_be write_counter;        // Number of times the amiibo has been written?
-    u8 amiibo_version;           // Amiibo file version
+    u8 constant_value;
+    u16_be write_counter;
+    u8 amiibo_version;
     AmiiboSettings settings;
-    Service::Mii::Ver3StoreData owner_mii; // Mii data
-    u64_be application_id;                 // Game id
-    u16_be application_write_counter;      // Counter
+    HashData hmac_tag;
+    AmiiboModelInfo model_info;
+    HashData keygen_salt;
+    HashData hmac_data;
+    Service::Mii::Ver3StoreData owner_mii;
+    u64_be application_id;
+    u16_be application_write_counter;
     u32_be application_area_id;
     u8 application_id_byte;
     u8 unknown;
     Service::Mii::NfpStoreDataExtension mii_extension;
     std::array<u32, 0x5> unknown2;
     u32_be register_info_crc;
-    ApplicationArea application_area; // Encrypted Game data
-    HashData hmac_tag;                // Hash
+    ApplicationArea application_area;
+};
+static_assert(sizeof(EncryptedAmiiboFile) == 0x1F8, "AmiiboFile is an invalid size");
+
+struct NTAG215File {
+    u8 uid_crc_check2;
+    u8 internal_number;
+    u16 static_lock;
+    u32 compatibility_container;
+    HashData hmac_data;
+    u8 constant_value;
+    u16_be write_counter;
+    u8 amiibo_version;
+    AmiiboSettings settings;
+    Service::Mii::Ver3StoreData owner_mii;
+    u64_be application_id;
+    u16_be application_write_counter;
+    u32_be application_area_id;
+    u8 application_id_byte;
+    u8 unknown;
+    Service::Mii::NfpStoreDataExtension mii_extension;
+    std::array<u32, 0x5> unknown2;
+    u32_be register_info_crc;
+    ApplicationArea application_area;
+    HashData hmac_tag;
     TagUuid uid;
     AmiiboModelInfo model_info;
-    HashData keygen_salt;     // Salt
-    u32 dynamic_lock;         // Dynamic lock
-    u32 CFG0;                 // Defines memory protected by password
-    u32 CFG1;                 // Defines number of verification attempts
-    NTAG215Password password; // Password data
+    HashData keygen_salt;
+    u32 dynamic_lock;
+    u32 CFG0;
+    u32 CFG1;
+    NTAG215Password password;
 };
 static_assert(sizeof(NTAG215File) == 0x21C, "NTAG215File is an invalid size");
 static_assert(std::is_trivially_copyable_v<NTAG215File>, "NTAG215File must be trivially copyable.");
@@ -280,20 +277,19 @@ struct EncryptedNTAG215File {
     TagUuid uuid;
     u8 uuid_crc_check2;
     u8 internal_number;
-    u16 static_lock;                 // Set defined pages as read only
-    u32 compatibility_container;     // Defines available memory
-    EncryptedAmiiboFile user_memory; // Writable data
-    u32 dynamic_lock;                // Dynamic lock
-    u32 CFG0;                        // Defines memory protected by password
-    u32 CFG1;                        // Defines number of verification attempts
-    NTAG215Password password;        // Password data
+    u16 static_lock;
+    u32 compatibility_container;
+    EncryptedAmiiboFile user_memory;
+    u32 dynamic_lock;
+    u32 CFG0;
+    u32 CFG1;
+    NTAG215Password password;
 };
 static_assert(sizeof(EncryptedNTAG215File) == sizeof(NTAG215File),
               "EncryptedNTAG215File is an invalid size");
 static_assert(std::is_trivially_copyable_v<EncryptedNTAG215File>,
               "EncryptedNTAG215File must be trivially copyable.");
 
-// This is nn::nfp::CommonInfo
 struct CommonInfo {
     WriteDate last_write_date;
     u16 write_counter;
@@ -304,18 +300,16 @@ struct CommonInfo {
 };
 static_assert(sizeof(CommonInfo) == 0x40, "CommonInfo is an invalid size");
 
-// This is nn::nfp::ModelInfo
 struct ModelInfo {
     u16 character_id;
     u8 character_variant;
     AmiiboType amiibo_type;
     u16 model_number;
     AmiiboSeries series;
-    INSERT_PADDING_BYTES(0x39); // Unknown
+    INSERT_PADDING_BYTES(0x39);
 };
 static_assert(sizeof(ModelInfo) == 0x40, "ModelInfo is an invalid size");
 
-// This is nn::nfp::RegisterInfo
 struct RegisterInfo {
     Service::Mii::CharInfo mii_char_info;
     WriteDate creation_date{};
@@ -325,7 +319,6 @@ struct RegisterInfo {
 };
 static_assert(sizeof(RegisterInfo) == 0x100, "RegisterInfo is an invalid size");
 
-// This is nn::nfp::RegisterInfoPrivate
 struct RegisterInfoPrivate {
     Service::Mii::StoreData mii_store_data;
     WriteDate creation_date;
@@ -335,7 +328,6 @@ struct RegisterInfoPrivate {
 };
 static_assert(sizeof(RegisterInfoPrivate) == 0x100, "RegisterInfoPrivate is an invalid size");
 
-// This is nn::nfp::AdminInfo
 struct AdminInfo {
     u64 application_id;
     u32 application_area_id;
@@ -349,7 +341,6 @@ struct AdminInfo {
 static_assert(sizeof(AdminInfo) == 0x40, "AdminInfo is an invalid size");
 
 #pragma pack(1)
-// This is nn::nfp::NfpData
 struct NfpData {
     u8 magic;
     INSERT_PADDING_BYTES(0x1);
@@ -381,4 +372,4 @@ struct NfpData {
 static_assert(sizeof(NfpData) == 0x298, "NfpData is an invalid size");
 #pragma pack()
 
-} // namespace Service::NFP
+}

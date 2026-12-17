@@ -31,4 +31,4 @@ namespace VideoCommon {
     return age;
 }
 
-} // namespace VideoCommon
+}

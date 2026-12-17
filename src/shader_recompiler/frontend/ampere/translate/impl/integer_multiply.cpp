@@ -36,7 +36,6 @@ void TranslatorVisitor::IMAD(const Instruction& insn) {
     }
 
     if (extended) {
-        // IMAD.X Rd, Ra, 1, Rc, Pn or IMAD.X RZ, RZ, c, Pn
         const u32 cin_bits = insn.Bits(87, 4);
         const IR::U32 cin =
             cin_bits == 7U
@@ -105,7 +104,6 @@ void TranslatorVisitor::IMAD_WIDE(const Instruction& insn) {
         b = read_reg(insn.Bits(opcode == 0x625 ? 64U : 32U, 8));
     }
 
-    // Full 32x32 -> 64 product via 4 16-bit half-products (4 IMul32s total).
     const IR::U32 mask16 = ir.Imm32(0xffffU);
     const IR::U32 shift16 = ir.Imm32(16U);
     const IR::U32 a_lo = ir.BitwiseAnd(a, mask16);
@@ -189,4 +187,4 @@ void TranslatorVisitor::IDP2A(const Instruction& insn) {
     R(insn.Bits(16, 8), ir.IAdd(dot, c));
 }
 
-} // namespace Shader::Ampere
+}

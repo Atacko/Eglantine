@@ -8,23 +8,9 @@
 #include "audio_core/renderer/command/effect/light_limiter.h"
 
 namespace AudioCore::Renderer {
-/**
- * Update the LightLimiterInfo state according to the given parameters.
- * A no-op.
- *
- * @param params - Input parameters to update the state.
- * @param state  - State to be updated.
- */
 static void UpdateLightLimiterEffectParameter(const LightLimiterInfo::ParameterVersion2& params,
                                               LightLimiterInfo::State& state) {}
 
-/**
- * Initialize a new LightLimiterInfo state according to the given parameters.
- *
- * @param params     - Input parameters to update the state.
- * @param state      - State to be updated.
- * @param workbuffer - Game-supplied memory for the state. (Unused)
- */
 static void InitializeLightLimiterEffect(const LightLimiterInfo::ParameterVersion2& params,
                                          LightLimiterInfo::State& state, const CpuAddr workbuffer) {
     state = {};
@@ -36,18 +22,6 @@ static void InitializeLightLimiterEffect(const LightLimiterInfo::ParameterVersio
     }
 }
 
-/**
- * Apply a light limiter effect if enabled, according to the current state, on the input mix
- * buffers, saving the results to the output mix buffers.
- *
- * @param params       - Input parameters to use.
- * @param state        - State to use, must be initialized (see InitializeLightLimiterEffect).
- * @param enabled      - If enabled, limiter will be applied, otherwise input is copied to output.
- * @param inputs       - Input mix buffers to perform the limiter on.
- * @param outputs      - Output mix buffers to receive the limited samples.
- * @param sample_count - Number of samples to process.
- * @params statistics  - Optional output statistics, only used with version 2.
- */
 static void ApplyLightLimiterEffect(const LightLimiterInfo::ParameterVersion2& params,
                                     LightLimiterInfo::State& state, const bool enabled,
                                     std::span<std::span<const s32>> inputs,
@@ -59,9 +33,9 @@ static void ApplyLightLimiterEffect(const LightLimiterInfo::ParameterVersion2& p
     const auto recip_estimate = [](f64 a) -> f64 {
         s32 q, s;
         f64 r;
-        q = (s32)(a * 512.0);               /* a in units of 1/512 rounded down */
-        r = 1.0 / (((f64)q + 0.5) / 512.0); /* reciprocal r */
-        s = (s32)(256.0 * r + 0.5);         /* r in units of 1/256 rounded to nearest */
+        q = (s32)(a * 512.0);
+        r = 1.0 / (((f64)q + 0.5) / 512.0);
+        s = (s32)(256.0 * r + 0.5);
         return ((f64)s / 256.0);
     };
 
@@ -87,11 +61,9 @@ static void ApplyLightLimiterEffect(const LightLimiterInfo::ParameterVersion2& p
                 state.samples_average[channel] +=
                     ((abs_sample - state.samples_average[channel]) * coeff).to_float();
 
-                // Reciprocal estimate
                 auto new_average_sample{Common::FixedPoint<49, 15>(
                     recip_estimate(state.samples_average[channel].to_double()))};
                 if (params.processing_mode != LightLimiterInfo::ProcessingMode::Mode1) {
-                    // Two Newton-Raphson steps
                     auto temp{2.0 - (state.samples_average[channel] * new_average_sample)};
                     new_average_sample = 2.0 - (state.samples_average[channel] * temp);
                 }
@@ -222,4 +194,4 @@ bool LightLimiterVersion2Command::Verify(const AudioRenderer::CommandListProcess
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

@@ -15,8 +15,6 @@ void LatchEnabled() {
     bool enabled = Settings::values.save_states.GetValue();
     std::string_view forced_by;
     if (!enabled) {
-        // yuzu-cmd's save/load switches turn save states on for that run, so test harnesses work
-        // without a config change.
         static constexpr std::array switches{
             "EDEN_NX2_SAVESTATE_LOAD",
             "EDEN_NX2_SAVESTATE_REWIND",
@@ -39,4 +37,4 @@ void LatchEnabled() {
     }
 }
 
-} // namespace Core::SaveState
+}

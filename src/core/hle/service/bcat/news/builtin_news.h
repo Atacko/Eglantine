@@ -24,4 +24,4 @@ void EnsureBuiltinNewsLoaded();
                                  const std::string& html_url,
                                  std::optional<u32> override_news_id = std::nullopt);
 
-} // namespace Service::News
+}

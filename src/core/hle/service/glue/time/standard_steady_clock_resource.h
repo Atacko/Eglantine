@@ -41,4 +41,4 @@ private:
     Result m_set_time_result;
     bool m_rtc_reset;
 };
-} // namespace Service::Glue::Time
+}

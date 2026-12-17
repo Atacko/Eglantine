@@ -59,7 +59,6 @@ class DriverGroupAdapter(
 
                 if (!isVisible && binding.recyclerReleases.adapter == null) {
                     val job = CoroutineScope(Dispatchers.Main).launch {
-                        // It prevents blocking the ui thread.
                         var adapter: ReleaseAdapter?
 
                         withContext(Dispatchers.IO) {

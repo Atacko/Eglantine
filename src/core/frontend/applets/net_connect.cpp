@@ -10,4 +10,4 @@ NetConnectApplet::~NetConnectApplet() = default;
 
 void DefaultNetConnectApplet::Close() const {}
 
-} // namespace Core::Frontend
+}

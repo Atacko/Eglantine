@@ -15,9 +15,6 @@ std::pair<IR::U32, IR::U32> Slot(IR::IREmitter& ir, Mode mode, const IR::U32& im
     case Mode::Default:
         return {imm_index, ir.IAdd(reg, imm_offset)};
     case Mode::IS: {
-        // Segmented addressing mode
-        // Ra+imm_offset points into a flat mapping of const buffer
-        // address space
         const IR::U32 address{ir.IAdd(reg, imm_offset)};
         const IR::U32 index{ir.BitFieldExtract(address, ir.Imm32(16), ir.Imm32(16))};
         const IR::U32 offset{ir.BitFieldExtract(address, ir.Imm32(0), ir.Imm32(16))};
@@ -29,7 +26,7 @@ std::pair<IR::U32, IR::U32> Slot(IR::IREmitter& ir, Mode mode, const IR::U32& im
     }
     throw NotImplementedException("Mode {}", mode);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::LDC(u64 insn) {
     const Encoding ldc{insn};
@@ -68,4 +65,4 @@ void TranslatorVisitor::LDC(u64 insn) {
     }
 }
 
-} // namespace Shader::Maxwell
+}

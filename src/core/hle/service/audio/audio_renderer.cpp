@@ -35,10 +35,10 @@ IAudioRenderer::IAudioRenderer(Core::System& system_, std::shared_ptr<Manager> m
         {7, D<&IAudioRenderer::QuerySystemEvent>, "QuerySystemEvent"},
         {8, D<&IAudioRenderer::SetRenderingTimeLimit>, "SetRenderingTimeLimit"},
         {9, D<&IAudioRenderer::GetRenderingTimeLimit>, "GetRenderingTimeLimit"},
-        {10, D<&IAudioRenderer::RequestUpdateAuto>, "RequestUpdateAuto"}, //3.0.0+
-        {11, nullptr, "ExecuteAudioRendererRendering"}, //3.0.0+
-        {12, D<&IAudioRenderer::SetVoiceDropParameter>, "SetVoiceDropParameter"}, //15.0.0+
-        {13, D<&IAudioRenderer::GetVoiceDropParameter>, "GetVoiceDropParameter"}, //15.0.0+
+        {10, D<&IAudioRenderer::RequestUpdateAuto>, "RequestUpdateAuto"},
+        {11, nullptr, "ExecuteAudioRendererRendering"},
+        {12, D<&IAudioRenderer::SetVoiceDropParameter>, "SetVoiceDropParameter"},
+        {13, D<&IAudioRenderer::GetVoiceDropParameter>, "GetVoiceDropParameter"},
     };
     // clang-format on
     RegisterHandlers(functions);
@@ -212,4 +212,4 @@ Result IAudioRenderer::GetVoiceDropParameter(Out<f32> out_voice_drop_parameter) 
     R_SUCCEED();
 }
 
-} // namespace Service::Audio
+}

@@ -9,11 +9,13 @@ To build Eglantine, you MUST have a C++ compiler.
 - On Linux, this is usually [GCC](https://gcc.gnu.org/) 11+ or [Clang](https://clang.llvm.org/) v14+
   - GCC 12 also requires Clang 14+
 - On Windows, we support:
-  - **[MSVC](https://visualstudio.microsoft.com/downloads/)** (default)
-    - It's STRONGLY RECOMMENDED to use the **Community** option and **Visual Studio 2022**
-    - You need to install: **[Desktop development with C++](https://learn.microsoft.com/en-us/cpp/build/vscpp-step-0-installation?view=msvc-170)**
-  - **[clang-cl](https://learn.microsoft.com/en-us/cpp/build/clang-support-msbuild?view=msvc-180)**
-    - You need to install: **C++ Clang tools for Windows**
+  - **[clang-cl](https://learn.microsoft.com/en-us/cpp/build/clang-support-msbuild)** (default; release builds use it)
+    - Install **[Visual Studio 2026 (18)](https://visualstudio.microsoft.com/downloads/)** or the free **[Build Tools for Visual Studio](https://visualstudio.microsoft.com/downloads/)**
+    - Select the **[Desktop development with C++](https://learn.microsoft.com/en-us/cpp/build/vscpp-step-0-installation)** workload and the **C++ Clang tools for Windows** component
+    - clang-cl uses Visual Studio's headers, libraries and linker, so the MSVC tools stay installed alongside it
+    - Use the Clang that comes with Visual Studio: its STL rejects older Clang versions (Visual Studio 18 needs Clang 22+), so a standalone LLVM earlier in `PATH` fails with `STL1000`
+  - **[MSVC](https://visualstudio.microsoft.com/downloads/)** (cl.exe)
+    - Same installation as above; the Clang component is not needed
   - **[MSYS2](https://www.msys2.org)**
 - On macOS, this is Apple Clang
   - This can be installed with `xcode-select --install`
@@ -39,10 +41,7 @@ If you are on desktop and plan to use the Qt frontend, you *must* install Qt 6, 
 
 * For help setting up Qt Creator, run `./install.sh -h qtcreator`
 
-* If you're using clang-cl and want to still use MSVC
-  - Check the option to add "C++ clang compiler for Windows" on Visual Studio installer and uncheck "x64/x86 build tool for MSVC" while selecting "C++ desktop developement tools" and change Visual Studio to 2026, from 2022.
-  - At qt creator section generator tab change Visual Studio 17 2022 to 2026.
-  - Finally, to use clang-cl: `cmake -S . -B build -G "Visual Studio 17 2026" -T ClangCL`
+* To build with clang-cl from Qt Creator or the command line, open a Visual C++ development environment and pass `-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl` to CMake (see [Build](./Build)). `clang-cl --version` should report Clang 22 or newer; if an older standalone LLVM comes first in `PATH`, put Visual Studio's `VC\Tools\Llvm\x64\bin` before it.
 
 If you are on **Windows** and building with **MSVC** or **clang-cl**, you may go [back home](./Build) and continue.
 

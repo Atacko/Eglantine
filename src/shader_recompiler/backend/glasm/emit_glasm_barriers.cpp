@@ -18,4 +18,4 @@ void EmitDeviceMemoryBarrier(EmitContext& ctx) {
     ctx.Add("MEMBAR;");
 }
 
-} // namespace Shader::Backend::GLASM
+}

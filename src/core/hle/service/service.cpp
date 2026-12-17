@@ -50,10 +50,7 @@
 
 namespace Service {
 
-/// @brief Creates a function string for logging, complete with the name (or header code, depending
-/// on what's passed in) the port name, and all the cmd_buf arguments.
 [[maybe_unused]] static std::string MakeFunctionString(std::string_view name, std::string_view port_name, const u32* cmd_buf) {
-    // Number of params == bits 0-5 + bits 6-11
     int num_params = (cmd_buf[0] & 0x3F) + ((cmd_buf[0] >> 6) & 0x3F);
     std::string function_string = fmt::format("fn '{}': port={}", name, port_name);
     for (int i = 1; i <= num_params; ++i)
@@ -70,7 +67,6 @@ ServiceFrameworkBase::ServiceFrameworkBase(Core::System& system_, const char* se
 {}
 
 ServiceFrameworkBase::~ServiceFrameworkBase() {
-    // Wait for other threads to release access before destroying
     const auto guard = ServiceFrameworkBase::LockService();
     if (stub_event) {
         stub_context->CloseEvent(stub_event);
@@ -79,9 +75,6 @@ ServiceFrameworkBase::~ServiceFrameworkBase() {
 
 namespace {
 
-// Callers read the reply words they expect without checking how many were written, so an empty
-// reply hands them the request's leftover words as data (an HDR output format, a refresh rate, a
-// device id). Stub replies carry this many zeroed words.
 constexpr u32 StubZeroedWords = 32;
 
 void PushStubZeroes(IPC::ResponseBuilder& rb) {
@@ -90,7 +83,7 @@ void PushStubZeroes(IPC::ResponseBuilder& rb) {
     }
 }
 
-} // namespace
+}
 
 bool ServiceFrameworkBase::StubAllowed(HLERequestContext& ctx) {
     static const bool env_auto_stub = std::getenv("EDEN_NX2_AUTO_STUB") != nullptr;
@@ -98,7 +91,6 @@ bool ServiceFrameworkBase::StubAllowed(HLERequestContext& ctx) {
     if (Settings::values.use_auto_stub || env_auto_stub ||
         std::string_view{service_name}.starts_with(Nx2StubPrefix) ||
         (caller != nullptr && caller->IsSwitch2())) {
-        // Logged once per command: these are still unimplemented.
         static std::mutex mutex;
         static std::set<std::pair<std::string_view, u32>> logged;
         std::scoped_lock lk{mutex};
@@ -144,31 +136,25 @@ void ServiceFrameworkBase::StubReplyInterface(HLERequestContext& ctx) {
 }
 
 void ServiceFrameworkBase::RegisterHandlersBase(const FunctionInfoBase* functions, std::size_t n) {
-    // Usually this array is sorted by id already, so hint to insert at the end
     handlers.reserve(handlers.size() + n);
     for (std::size_t i = 0; i < n; ++i)
         handlers.emplace_hint(handlers.cend(), functions[i].expected_header, functions[i]);
 }
 
 void ServiceFrameworkBase::RegisterHandlersBaseTipc(const FunctionInfoBase* functions, std::size_t n) {
-    // Usually this array is sorted by id already, so hint to insert at the end
     handlers_tipc.reserve(handlers_tipc.size() + n);
     for (std::size_t i = 0; i < n; ++i)
         handlers_tipc.emplace_hint(handlers_tipc.cend(), functions[i].expected_header, functions[i]);
 }
 
-/// Records and logs a call to an unknown command, replying with a zeroed stub when auto-stubbed.
 void ServiceFrameworkBase::ReportUnimplementedFunction(HLERequestContext& ctx,
                                                        const FunctionInfoBase* info) {
-    // EDEN_NX2_AUTO_STUB=1 auto-stubs every unknown command without touching the config. Switch 2
-    // programs are always auto-stubbed: they still call many commands nobody has implemented.
     static const bool env_auto_stub = std::getenv("EDEN_NX2_AUTO_STUB") != nullptr;
     const auto* const caller = ctx.GetThread().GetOwnerProcess();
     const bool auto_stub = Settings::values.use_auto_stub || env_auto_stub ||
                            std::string_view{service_name}.starts_with(Nx2StubPrefix) ||
                            (caller != nullptr && caller->IsSwitch2());
     {
-        // Aggregated for tools (e.g. the MCP server's unimplemented_commands): every call counts.
         auto words = ctx.CommandBuffer();
         std::string request = fmt::format("[0]={:#x}", words[0]);
         for (int i = 1; i <= 8; ++i) {
@@ -178,8 +164,6 @@ void ServiceFrameworkBase::ReportUnimplementedFunction(HLERequestContext& ctx,
                                    info == nullptr ? std::string{} : std::string{info->name},
                                    auto_stub, request, &ctx.GetThread());
     }
-    // Auto-stubbed commands are reported once each: title 1 polls nx2:camera 29 every frame
-    // (~47 calls a second), and every report wrote a Critical line, which flushes the log file.
     if (auto_stub) {
         static std::mutex reported_mutex;
         static std::set<std::pair<std::string, u32>> reported;
@@ -197,7 +181,6 @@ void ServiceFrameworkBase::ReportUnimplementedFunction(HLERequestContext& ctx,
 
     fmt::memory_buffer buf;
     fmt::format_to(std::back_inserter(buf), "function '{}({})': port='{}' cmd_buf={{[0]={:#x}", ctx.GetCommand(), function_name, service_name, cmd_buf[0]);
-    // The Switch 2 video decoder sessions are being reverse engineered: dump whole requests.
     const int last_word = std::string_view{service_name}.starts_with("nx2:vdec") ? 47 : 8;
     for (int i = 1; i <= last_word; ++i)
         fmt::format_to(std::back_inserter(buf), ", [{}]={:#x}", i, cmd_buf[i]);
@@ -220,7 +203,6 @@ void ServiceFrameworkBase::InvokeRequest(HLERequestContext& ctx) {
         return ReportUnimplementedFunction(ctx, info);
 
     LOG_TRACE(Service, "{}", MakeFunctionString(info->name, GetServiceName(), ctx.CommandBuffer()));
-    // EDEN_NX2_IPC_TRACE=1 logs every dispatched command and the result word it returned.
     static const bool ipc_trace = std::getenv("EDEN_NX2_IPC_TRACE") != nullptr;
     if (ipc_trace) {
         LOG_INFO(Service, "ipc {}::{} ({}) thread {:#x}", service_name, ctx.GetCommand(),
@@ -228,10 +210,9 @@ void ServiceFrameworkBase::InvokeRequest(HLERequestContext& ctx) {
     }
     handler_invoker(this, info->handler_callback, ctx);
     if (ipc_trace) {
-        // Response layout: [0..1] header, then 'SFCO', version, result.
         const auto* cmd_buf = ctx.CommandBuffer();
         for (int i = 0; i < 12; ++i) {
-            if (cmd_buf[i] == 0x4F434653) {  // "SFCO"
+            if (cmd_buf[i] == 0x4F434653) {
                 if (cmd_buf[i + 2] != 0) {
                     LOG_INFO(Service, "ipc {}::{} -> result {:#x}", service_name, ctx.GetCommand(),
                              cmd_buf[i + 2]);
@@ -267,37 +248,33 @@ bool IsSetupCommandForTracking(std::string_view service_name, u32 command, bool 
         return false;
     }
     if (service_name == "fsp-srv") {
-        return command == 1 || command == 210; // SetCurrentProcess
+        return command == 1 || command == 210;
     }
     if (service_name == "nx2:nvsrv" || service_name == "nvdrv") {
         return command == 0 || command == 2 || command == 3 ||
-               command == 8; // Open, Close, Initialize, SetAruid
+               command == 8;
     }
     if (service_name.starts_with("acc:")) {
         return command == 100 || command == 101 ||
-               command == 140; // InitializeApplicationInfo*
+               command == 140;
     }
     if (service_name == "hid") {
-        // The game's controller setup: without it a fresh-boot load gets no input (npads never
-        // activated for its applet resource). Activate*, StartSixAxisSensor,
-        // SetSupportedNpadStyleSet/IdType, ActivateNpad(WithRevision), SetNpadJoyHoldType,
-        // SetNpadJoyAssignmentMode*, SetNpadHandheldActivationMode.
         switch (command) {
-        case 1:   // ActivateDebugPad
-        case 11:  // ActivateTouchScreen
-        case 21:  // ActivateMouse
-        case 31:  // ActivateKeyboard
-        case 66:  // StartSixAxisSensor
-        case 82:  // ActivateGesture
-        case 100: // SetSupportedNpadStyleSet
-        case 102: // SetSupportedNpadIdType
-        case 103: // ActivateNpad
-        case 109: // ActivateNpadWithRevision
-        case 120: // SetNpadJoyHoldType
-        case 122: // SetNpadJoyAssignmentModeSingleByDefault
-        case 123: // SetNpadJoyAssignmentModeSingle
-        case 124: // SetNpadJoyAssignmentModeDual
-        case 128: // SetNpadHandheldActivationMode
+        case 1:
+        case 11:
+        case 21:
+        case 31:
+        case 66:
+        case 82:
+        case 100:
+        case 102:
+        case 103:
+        case 109:
+        case 120:
+        case 122:
+        case 123:
+        case 124:
+        case 128:
             return true;
         default:
             return false;
@@ -331,7 +308,6 @@ CapturedIpcRequest CaptureIncomingRequest(
             continue;
         }
         if (service_name == "nx2:vi2" && saved_is_tipc && saved_cmd_id == 32) {
-            // DuplicateNativeEvent ignores the incoming handle and looks up the slot index.
             continue;
         }
         if (auto tm = const_cast<HLERequestContext&>(ctx).GetObjectFromHandle<Kernel::KTransferMemory>(h);
@@ -377,8 +353,6 @@ CapturedIpcRequest CaptureIncomingRequest(
     return req;
 }
 
-// EDEN_NX2_IPC_SUMMARY: every 5 s, log how often each service command ran and with which result
-// since the last summary (finds a game polling something that never becomes ready).
 void CountRequest(const std::string& service, u32 command, u32 type, u32 result) {
     static const bool enabled = std::getenv("EDEN_NX2_IPC_SUMMARY") != nullptr;
     if (!enabled) {
@@ -408,13 +382,11 @@ void CountRequest(const std::string& service, u32 command, u32 type, u32 result)
     LOG_INFO(Service, "ipc summary ({} kinds){}", lines.size(), text);
     counts.clear();
 }
-} // Anonymous namespace
+}
 
-/// Handles one IPC request by command type, counting it and reporting it to the trace hook.
 Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
                                                HLERequestContext& ctx) {
     const auto guard = LockService();
-    // Request words for a trace observer, copied before the reply overwrites them.
     const auto ipc_hook = Core::Trace::g_ipc_hook.load(std::memory_order_relaxed);
     std::array<u32, 16> request_words{};
     if (ipc_hook != nullptr) {
@@ -426,11 +398,10 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
                                    cmd_type == IPC::CommandType::RequestWithContext ||
                                    ctx.IsTipc();
     const auto* app_proc = system.ApplicationProcess();
-    // Save states: record how the game created its service objects (replayed on a load).
     const bool track_creation = Core::SaveState::Enabled() && !ctx.IsReplay() &&
                                 is_normal_request && app_proc != nullptr &&
                                 ctx.GetThread().GetOwnerProcess() == app_proc;
-    std::array<u32, IPC::COMMAND_BUFFER_LENGTH> saved_cmd_buf; // filled and read only when track_creation
+    std::array<u32, IPC::COMMAND_BUFFER_LENGTH> saved_cmd_buf;
     u32 saved_cmd_id = 0;
     bool saved_is_tipc = false;
     bool saved_is_domain_req = false;
@@ -452,7 +423,7 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
             result_word = cmd_buf[2];
         } else {
             for (int i = 0; i < 12; ++i) {
-                if (cmd_buf[i] == 0x4F434653) { // "SFCO"
+                if (cmd_buf[i] == 0x4F434653) {
                     result_word = cmd_buf[i + 2];
                     break;
                 }
@@ -504,7 +475,6 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
         break;
     }
 
-    // Record HLE creation metadata before WriteToOutgoingCommandBuffer moves/closes objects.
     std::vector<std::pair<std::size_t, std::shared_ptr<const CreationNode>>> pending_domain_nodes;
     std::shared_ptr<SessionRequestManager> tracking_mgr;
     if (track_creation && system.IsPoweredOn() && !ctx.GetIsDeferred() &&
@@ -610,8 +580,6 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
         }
     }
 
-    // If emulation was shutdown, we are closing service threads, do not write the response back to
-    // memory that may be shutting down as well.
     if (system.IsPoweredOn()) {
         if (ctx.WriteToOutgoingCommandBuffer().IsSuccess() && tracking_mgr) {
             for (auto& [idx, node] : pending_domain_nodes) {
@@ -624,21 +592,17 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
 }
 
 namespace {
-/// Backing store of RecordUnimplementedCommand. records is guarded by mutex; origin is the time
-/// first_seen_us counts from.
 struct UnimplementedRegistry {
     std::mutex mutex;
     std::vector<UnimplementedCommandRecord> records;
     std::chrono::steady_clock::time_point origin = std::chrono::steady_clock::now();
 };
-/// Process-wide registry, created on first use.
 UnimplementedRegistry& Registry() {
     static UnimplementedRegistry registry;
     return registry;
 }
-} // namespace
+}
 
-/// Counts a call to an unimplemented command; the first call is stored and sent to the hook.
 void RecordUnimplementedCommand(const std::string& service, u32 command,
                                 const std::string& function, bool auto_stubbed,
                                 const std::string& request_words, const Kernel::KThread* caller) {
@@ -658,9 +622,6 @@ void RecordUnimplementedCommand(const std::string& service, u32 command,
             return;
         }
     }
-    // First call: who made it (outside the lock, symbolizing takes a while), only when an
-    // observer (the MCP server) is listening. The caller waits in its sync request, so its saved
-    // context is current.
     std::string backtrace;
     if (caller != nullptr && g_unimplemented_hook.load(std::memory_order_acquire) != nullptr) {
         for (const auto& frame : Core::GetBacktrace(caller)) {
@@ -674,7 +635,7 @@ void RecordUnimplementedCommand(const std::string& service, u32 command,
     {
         std::scoped_lock lock{registry.mutex};
         if (bump()) {
-            return; // another thread recorded it meanwhile
+            return;
         }
         const auto elapsed = std::chrono::steady_clock::now() - registry.origin;
         record = UnimplementedCommandRecord{
@@ -707,4 +668,4 @@ void ClearUnimplementedCommands() {
     registry.records.clear();
 }
 
-} // namespace Service
+}

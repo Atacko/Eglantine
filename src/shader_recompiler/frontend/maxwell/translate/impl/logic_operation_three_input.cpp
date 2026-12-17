@@ -7,12 +7,9 @@
 #include "shader_recompiler/frontend/maxwell/translate/impl/impl.h"
 
 namespace Shader::Maxwell {
-// https://forums.developer.nvidia.com/t/reverse-lut-for-lop3-lut/110651
-// Emulate GPU's LOP3.LUT (three-input logic op with 8-bit truth table)
 IR::U32 ApplyLUT(IR::IREmitter& ir, const IR::U32& a, const IR::U32& b, const IR::U32& c,
                  u64 ttbl) {
     switch (ttbl) {
-        // generated code, do not edit manually
     case 0:
         return ir.Imm32(0);
     case 1:
@@ -537,7 +534,6 @@ IR::U32 ApplyLUT(IR::IREmitter& ir, const IR::U32& a, const IR::U32& b, const IR
         return ir.BitwiseOr(a, ir.BitwiseOr(b, c));
     case 255:
         return ir.Imm32(0xFFFFFFFF);
-        // end of generated code
     }
     throw NotImplementedException("LOP3 with out of range ttbl");
 }
@@ -568,7 +564,7 @@ u64 GetLut48(u64 insn) {
     } const lut{insn};
     return lut.lut;
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::LOP3_reg(u64 insn) {
     union {
@@ -594,4 +590,4 @@ void TranslatorVisitor::LOP3_cbuf(u64 insn) {
 void TranslatorVisitor::LOP3_imm(u64 insn) {
     LOP3(*this, insn, GetImm20(insn), GetReg39(insn), GetLut48(insn));
 }
-} // namespace Shader::Maxwell
+}

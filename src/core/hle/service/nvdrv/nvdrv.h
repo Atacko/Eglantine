@@ -39,12 +39,12 @@ namespace Service::Nvidia {
 namespace NvCore {
 class Container;
 class SyncpointManager;
-} // namespace NvCore
+}
 
 namespace Devices {
 class nvdevice;
 class nvhost_ctrl;
-} // namespace Devices
+}
 
 class Module;
 
@@ -68,7 +68,6 @@ public:
     explicit Module(Core::System& system_);
     ~Module();
 
-    /// Returns a pointer to one of the available devices, identified by its name.
     template <typename T>
     std::shared_ptr<T> GetDevice(DeviceFD fd) {
         auto itr = open_files.find(fd);
@@ -79,10 +78,8 @@ public:
 
     NvResult VerifyFD(DeviceFD fd) const;
 
-    /// Opens a device node and returns a file descriptor to it.
     DeviceFD Open(const std::string& device_name, NvCore::SessionId session_id);
 
-    /// Sends an ioctl command to the specified file descriptor.
     NvResult Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> input, std::span<u8> output);
 
     NvResult Ioctl2(DeviceFD fd, Ioctl command, std::span<const u8> input,
@@ -91,7 +88,6 @@ public:
     NvResult Ioctl3(DeviceFD fd, Ioctl command, std::span<const u8> input, std::span<u8> output,
                     std::span<u8> inline_output);
 
-    /// Closes a device file descriptor and returns operation success.
     NvResult Close(DeviceFD fd);
 
     NvResult QueryEvent(DeviceFD fd, u32 event_id, Kernel::KEvent*& event);
@@ -100,21 +96,15 @@ public:
         return container;
     }
 
-    /// Save states: the journal of state-building ioctls (ioctl_journal.h).
     IoctlJournal& GetIoctlJournal() {
         return journal;
     }
 
-    /// Save states: the journal's kind of the device open at `fd` (nullopt: not open).
     [[nodiscard]] std::optional<JournalDevice> GetJournalDevice(DeviceFD fd) const;
 
-    /// Save states: replays saved journal entries through the device handlers, in order. Outputs
-    /// that name objects (nvmap handles, GPU offsets) must come out as saved. False (with
-    /// `error`) on the first entry that fails; state is then partly rebuilt.
     [[nodiscard]] bool ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries,
                                           std::string& error);
 
-    /// Save states: visits every open file descriptor and its device.
     template <typename Func>
     void ForEachOpenFile(Func&& func) {
         for (auto& [fd, device] : open_files) {
@@ -125,24 +115,18 @@ public:
 private:
     friend class EventInterface;
 
-    /// Manages syncpoints on the host
-    /// Builds a logged stub for nvgpu device nodes only Switch 2 drivers use.
     std::function<std::shared_ptr<Devices::nvdevice>(DeviceFD, const std::string&)> nx2_stub_builder;
     NvCore::Container container;
 
     IoctlJournal journal;
-    /// Device kind per open fd, for the journal. Open/Close/Ioctl run on several service
-    /// threads, so every access holds journal_devices_mutex.
     ::Common::unordered_map<DeviceFD, JournalDevice> journal_devices;
     mutable std::mutex journal_devices_mutex;
 
     JournalDevice JournalKind(DeviceFD fd) const;
 
-    /// Id to use for the next open file descriptor.
     DeviceFD next_fd = 1;
 
     using FilesContainerType = ::Common::unordered_map<DeviceFD, std::shared_ptr<Devices::nvdevice>>;
-    /// Mapping of file descriptors to the devices they reference.
     FilesContainerType open_files;
 
     KernelHelpers::ServiceContext service_context;
@@ -154,4 +138,4 @@ private:
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::Nvidia
+}

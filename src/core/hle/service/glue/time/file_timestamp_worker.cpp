@@ -19,8 +19,7 @@ void FileTimestampWorker::SetFilesystemPosixTime() {
     if (m_initialized && m_system_clock->GetCurrentTime(&time) == ResultSuccess &&
         m_time_zone->ToCalendarTimeWithMyRule(&calendar_time, &additional_info, time) ==
             ResultSuccess) {
-        // TODO IFileSystemProxy::SetCurrentPosixTime
     }
 }
 
-} // namespace Service::Glue::Time
+}

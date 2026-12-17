@@ -26,4 +26,4 @@ void EmitUndefU64(EmitContext& ctx, IR::Inst& inst) {
     ctx.AddU64("{}=0u;", inst);
 }
 
-} // namespace Shader::Backend::GLSL
+}

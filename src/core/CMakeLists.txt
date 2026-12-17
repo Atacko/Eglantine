@@ -1303,11 +1303,11 @@ endif()
 
 if (MSVC)
     target_compile_options(core PRIVATE
-        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-        /we4244 # 'conversion': conversion from 'type1' to 'type2', possible loss of data
-        /we4245 # 'conversion': conversion from 'type1' to 'type2', signed/unsigned mismatch
-        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+        /we4242
+        /we4244
+        /we4245
+        /we4254
+        /we4800
     )
 else()
     target_compile_options(core PRIVATE
@@ -1315,16 +1315,12 @@ else()
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-sign-conversion>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-cast-function-type>
         $<$<CXX_COMPILER_ID:Clang>:-fsized-deallocation>)
-    # pre-clang19 will spam with "OH DID YOU MEAN THIS?" otherwise...
     if (CXX_CLANG AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 20)
         target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-cast-function-type-mismatch>)
     endif()
 
     if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
         target_compile_options(core PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
-        # Core gameplay and service sources use statuses. Keep exceptions at the adapters
-        # for host libraries, the debugger RPC handlers and the resumable NUP writer.
-        # Only the precompiled NX integration is deferred.
         set_property(SOURCE
             debugger/debugger.cpp
             debugger/nx2_debug_server.cpp
@@ -1385,9 +1381,6 @@ if (HAS_NCE)
     target_link_libraries(core PRIVATE merry::oaknut)
 
     if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-        # Oaknut allocates executable memory and throws std::bad_alloc when the allocation
-        # fails. The patcher header is included by these TUs, so keep exceptions on for them
-        # rather than for the whole target.
         set_property(SOURCE
             arm/nce/arm_nce.cpp
             arm/nce/patcher.cpp
@@ -1445,7 +1438,6 @@ else()
 endif()
 
 if (ENABLE_LTO AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
-    # Fibers can migrate between host threads; keep kernel TLS lookups outside LTO callers.
     set_source_files_properties(hle/kernel/kernel.cpp PROPERTIES COMPILE_OPTIONS -fno-lto)
 endif()
 

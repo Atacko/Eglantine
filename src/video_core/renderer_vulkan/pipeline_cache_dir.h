@@ -12,9 +12,7 @@
 
 namespace Vulkan {
 
-/// Creates the title's pipeline cache directory under shader_dir.
-/// Returns an empty path on failure.
 [[nodiscard]] std::filesystem::path CreatePipelineCacheDir(const std::filesystem::path& shader_dir,
                                                            u64 title_id);
 
-} // namespace Vulkan
+}

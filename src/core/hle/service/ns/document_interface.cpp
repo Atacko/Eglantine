@@ -38,4 +38,4 @@ Result IDocumentInterface::GetRunningApplicationProgramId(Out<u64> out_program_i
     R_SUCCEED();
 }
 
-} // namespace Service::NS
+}

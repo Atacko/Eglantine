@@ -22,7 +22,6 @@ namespace Tegra {
 
 using Common::SaveState::Archive;
 
-/// Friend of the engines: reads and writes the members a save state needs.
 struct SaveStateAccess {
     template <typename Array>
     static void DoArray(Archive& ar, Array& array) {
@@ -38,12 +37,10 @@ struct SaveStateAccess {
         auto& puller = pusher.puller;
 
         if (ar.IsWriting()) {
-            // State writes the 3D engine still holds back (method sink) go to its registers first.
             m3d.ConsumeSink(*system);
             compute.ConsumeSink(*system);
         }
 
-        // 3D engine: registers, shadow RAM, constant buffer bindings, data RAM.
         static_assert(std::is_trivially_copyable_v<Engines::Maxwell3D::Regs>);
         static_assert(std::is_trivially_copyable_v<Engines::Maxwell3D::State>);
         DoArray(ar, m3d.regs.reg_array);
@@ -56,7 +53,6 @@ struct SaveStateAccess {
         ar.DoBytes(&m3d.state, sizeof(m3d.state));
         DoArray(ar, m3d.GetNativeDataRam());
 
-        // Compute engine: registers and the native register file macros write.
         DoArray(ar, compute.regs.reg_array);
         std::array<u32, 0x1000> native_registers{};
         u32 bind_pointer = 0;
@@ -75,7 +71,6 @@ struct SaveStateAccess {
         DoArray(ar, payload.maxwell_dma.regs.reg_array);
         DoArray(ar, payload.kepler_memory.regs.reg_array);
 
-        // Puller: semaphore and fence registers, engines bound per subchannel.
         DoArray(ar, puller.regs.reg_array);
         DoArray(ar, puller.bound_engines);
         std::array<u32, 8> types{};
@@ -94,8 +89,6 @@ struct SaveStateAccess {
         }
 
         if (ar.IsReading()) {
-            // Drop any split front state before publishing the restored fields so it does not
-            // survive into the next front call or resave, and ReleaseFront does not overwrite them.
             if (m3d.front) {
                 m3d.ReleaseFront();
             }
@@ -151,7 +144,6 @@ struct SaveStateAccess {
                 }
                 pusher.BindSubchannel(engine, static_cast<u32>(i), type);
             }
-            // Every register changed as far as the renderer knows.
             m3d.dirty.flags.set();
             m3d.dirty.pipeline_state_dirty = true;
         }
@@ -170,7 +162,6 @@ struct SaveStateAccess {
             ar.Do(macro.native_write_offset);
             DoArray(ar, positions);
             if (ar.IsReading()) {
-                // Any compiled or memoized calls belong to other code now.
                 ++macro.native_code_generation;
             }
         };
@@ -312,5 +303,5 @@ bool RestoreMacros(Control::ChannelState& channel, std::span<const u8> data, std
     return true;
 }
 
-} // namespace SaveState
-} // namespace Tegra
+}
+}

@@ -33,4 +33,4 @@ private:
     FileSys::VirtualDir current_dir;
 };
 
-} // namespace Service::BCAT
+}

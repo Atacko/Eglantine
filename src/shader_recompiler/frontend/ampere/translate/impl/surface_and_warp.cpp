@@ -131,7 +131,7 @@ enum class ShuffleMode : u32 {
     }
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::SULD(const Instruction& insn) {
     const u32 channels = insn.Bits(72, 4);
@@ -384,4 +384,4 @@ void TranslatorVisitor::MATCH_ALL(const Instruction& insn) {
     SetP(target, ir.VoteAll(eq));
 }
 
-} // namespace Shader::Ampere
+}

@@ -24,4 +24,4 @@ void EmitDemoteToHelperInvocation(EmitContext& ctx) {
     }
 }
 
-} // namespace Shader::Backend::SPIRV
+}

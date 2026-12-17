@@ -213,8 +213,6 @@ constexpr std::size_t page_table_const_bits = 12;
 constexpr std::size_t page_table_const_size = 1 << page_table_const_bits;
 constexpr std::size_t page_table_const_mask = (1 << page_table_const_bits) - 1;
 
-// This function may use Xscratch0 as a scratch register
-// Trashes NZCV
 template<std::size_t bitsize>
 void EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
     static_assert(bitsize == 8 || bitsize == 16 || bitsize == 32 || bitsize == 64 || bitsize == 128);
@@ -242,17 +240,12 @@ void EmitDetectMisalignedVAddr(oaknut::CodeGenerator& code, EmitContext& ctx, oa
         code.TST(Xaddr, align_mask);
         code.B(NE, *fallback);
     } else {
-        // If (addr & page_table_const_mask) > page_table_const_size - byte_size, use fallback.
         code.AND(Xscratch0, Xaddr, page_table_const_mask);
         code.CMP(Xscratch0, page_table_const_size - bitsize / 8);
         code.B(HI, *fallback);
     }
 }
 
-// Outputs Xscratch0 = page_table[addr >> page_table_const_bits]
-// May use Xscratch1 as scratch register
-// Address to read/write = [ret0 + ret1], ret0 is always Xscratch0 and ret1 is either Xaddr or Xscratch1
-// Trashes NZCV
 template<std::size_t bitsize>
 std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
     const std::size_t valid_page_index_bits = ctx.conf.page_table_address_space_bits - page_table_const_bits;
@@ -268,9 +261,7 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
         code.B(NE, *fallback);
     }
 
-    // index = index << log2
     code.LSL(Xscratch0, Xscratch0, ctx.conf.page_table_log2_stride);
-    // load x0 = *<(u8*)pagetable + index>
     code.LDR(Xscratch0, Xpagetable, Xscratch0);
 
     if (ctx.conf.page_table_marked_bit) {
@@ -282,7 +273,6 @@ std::pair<oaknut::XReg, oaknut::XReg> InlinePageTableEmitVAddrLookup(oaknut::Cod
         code.AND(Xscratch0, Xscratch0, ctx.conf.page_table_pointer_mask);
     }
 
-    // TODO: combine this with page_table_pointer_mask
     if (ctx.conf.page_table_sign_extension) {
         code.SBFM(Xscratch0, Xscratch0, 0, *ctx.conf.page_table_sign_extension);
     }
@@ -517,9 +507,6 @@ inline bool ShouldExt32(EmitContext& ctx) {
     return ctx.conf.fastmem_address_space_bits == 32 && ctx.conf.silently_mirror_fastmem;
 }
 
-// May use Xscratch0 as scratch register
-// Address to read/write = [ret0 + ret1], ret0 is always Xfastmem and ret1 is either Xaddr or Xscratch0
-// Trashes NZCV
 template<std::size_t bitsize>
 std::pair<oaknut::XReg, oaknut::XReg> FastmemEmitVAddrLookup(oaknut::CodeGenerator& code, EmitContext& ctx, oaknut::XReg Xaddr, const SharedLabel& fallback) {
     if (ctx.conf.fastmem_address_space_bits == 64 || ShouldExt32(ctx)) {
@@ -640,7 +627,7 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
     code.l(*end);
 }
 
-}  // namespace
+}
 
 template<std::size_t bitsize>
 void EmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst) {
@@ -695,4 +682,4 @@ template void EmitExclusiveWriteMemory<32>(oaknut::CodeGenerator& code, EmitCont
 template void EmitExclusiveWriteMemory<64>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
 template void EmitExclusiveWriteMemory<128>(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst);
 
-}  // namespace Dynarmic::Backend::Arm64
+}

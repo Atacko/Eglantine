@@ -33,7 +33,7 @@ void ExitFragment(TranslatorVisitor& v) {
         v.ir.SetFragDepth(v.F(src_reg + 1));
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::EXIT(u64) {
     switch (env.ShaderStage()) {
@@ -45,4 +45,4 @@ void TranslatorVisitor::EXIT(u64) {
     }
 }
 
-} // namespace Shader::Maxwell
+}

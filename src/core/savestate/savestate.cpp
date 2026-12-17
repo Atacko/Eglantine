@@ -38,13 +38,6 @@ namespace {
 
 using Common::SaveState::Archive;
 
-// Load runs Validate on every section, then Apply in this order: the memory map is rebuilt and
-// driver modes (DRVG) are set before SVCI replays creation commands (which read them) and
-// maps HLE-owned Shared memory blocks, memory is written after Shared blocks are mapped,
-// per-service state (SVST) after the sessions exist and memory holds the guest's syncpt page,
-// GPU state (GPUS) after that: mappings, nvdrv ioctl journal replay, channel engine state,
-// timing before thread contexts (with SVCI having created service-owned timing events), and CPU
-// contexts before kernel state patches pc/x0-x7 for re-executed wait SVCs.
 constexpr std::array BuiltinSubsystems{
     Subsystem{PageTableState::Tag, "page table", 1, PageTableState::Version,
               &PageTableState::Save, &PageTableState::Load},
@@ -75,8 +68,6 @@ const Subsystem* FindSubsystem(u32 tag) {
     return nullptr;
 }
 
-// Save states are off (Settings::values.save_states, latched at boot): the bookkeeping a save
-// needs never ran, so neither a save nor a load can work.
 [[nodiscard]] bool RefuseWhenDisabled() {
     if (Enabled()) {
         return false;
@@ -90,15 +81,12 @@ Result CheckReady(Core::System& system, bool require_paused) {
     if (!system.IsPoweredOn()) {
         return Result::NotPoweredOn;
     }
-    // System::Pause parks every guest thread (KernelCore::SuspendEmulation) and stops CoreTiming.
     if (require_paused && !system.IsPaused()) {
         return Result::NotPaused;
     }
     if (system.ApplicationProcess() == nullptr) {
         return Result::NoApplication;
     }
-    // VTX-HLE keeps its NVN state in host tables (bridge, runtime, recorder, Vulkan context) that
-    // no section saves yet (notes/nvn-savestate-survey-agy.md): a "successful" state would hang.
     const auto& bridge = Core::NvnHle::Bridge::Instance();
     if (bridge.IsActive() && bridge.IsHleActive()) {
         LOG_ERROR(Core, "Save state: not supported with the VTX-HLE (NVN) graphics path yet; "
@@ -214,8 +202,6 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         CpuState::ClearSavedThreadContexts();
     };
 
-    // Same boot: GPU work still queued would advance syncpoints (and memory) after SVST and
-    // PMEM put them back. Refused before anything changes if the GPU doesn't get idle.
     if (!fresh_boot) {
         if (const Result drained = GpuState::DrainBeforeSave(system); drained != Result::Success) {
             return drained;
@@ -230,7 +216,6 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         LOG_CRITICAL(Core, "Save state apply failed after validation: {}", ResultToString(result));
         return Result::ApplyFailed;
     }
-    // The sections after CTIM (CPU, kernel) ran on the clock that CTIM put at the saved time.
     if (const s64 applied = CoreTimingState::TakeClockAppliedAtNs();
         applied != 0 && system.CoreTiming().IsMulticore()) {
         const std::chrono::nanoseconds spent{Common::g_wall_clock.GetTimeNS().count() - applied};
@@ -283,12 +268,9 @@ Result ReadFileBytes(Core::System& system, const std::filesystem::path& path, bo
     return Result::Success;
 }
 
-} // namespace
+}
 
 bool AllowAnyBuild() {
-    // EDEN_NX2_SAVESTATE_ANY_BUILD=1 (testing, e.g. one gameplay state for an A/B of two builds):
-    // skip the build revision check. Section versions and the layout checks still apply, but a
-    // build whose saved structures changed without a version bump can misload.
     static const bool any_build = [] {
         const char* value = std::getenv("EDEN_NX2_SAVESTATE_ANY_BUILD");
         return value != nullptr && value[0] != '\0' && value[0] != '0';
@@ -336,15 +318,12 @@ std::span<const Subsystem> Subsystems() {
 
 namespace {
 std::atomic<s64> save_start_wall_ns{0};
-} // namespace
+}
 
 s64 SaveStartWallTimeNs() {
     return save_start_wall_ns.load(std::memory_order_relaxed);
 }
 
-/// A thread caught between a condition-variable signal and its mutex hand-off can't be saved
-/// (its wait can't be re-issued). The hand-off takes microseconds: let the game run a moment and
-/// look again.
 static Result WaitForSaveableThreads(Core::System& system) {
     constexpr int MaxTries = 200;
     for (int attempt = 0; attempt < MaxTries; ++attempt) {
@@ -423,7 +402,6 @@ Result SaveToBuffer(Core::System& system, std::vector<u8>& out_file) {
     if (const Result result = SaveBody(system, header, body); result != Result::Success) {
         return result;
     }
-    // Bulk sections compress their own data; compressing the body again costs time for little.
     out_file = Common::SaveState::PackFile(header, body, false);
     return Result::Success;
 }
@@ -446,8 +424,6 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
     if (RefuseWhenDisabled()) {
         return Result::Unsupported;
     }
-    // The guest is paused for the whole save, but the multicore guest clock follows the host
-    // clock: without this the game sees the save's duration (often 20+ s) pass in one step.
     if (CheckReady(system, true) == Result::Success) {
         if (const Result handoff = WaitForSaveableThreads(system); handoff != Result::Success) {
             return handoff;
@@ -467,8 +443,6 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
                         std::chrono::duration_cast<std::chrono::milliseconds>(spent).count());
         }
     };
-    // Header and body are written separately: packing them into one buffer would need a second
-    // copy of the 1-2 GB body.
     Common::SaveState::FileHeader header{};
     std::vector<u8> body;
     if (const Result result = SaveBody(system, header, body); result != Result::Success) {
@@ -544,4 +518,4 @@ void PrepareFreshBootLoad(Core::System& system, const std::filesystem::path& pat
     system.SetFreshBootCodeAslrOffset(header.code_aslr_offset, header.program_id);
 }
 
-} // namespace Core::SaveState
+}

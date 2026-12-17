@@ -139,7 +139,7 @@ public:
     }
 };
 
-} // namespace
+}
 
 TEST_CASE("Nx2Perf compute: reused payload upload scratch preserves query filtering",
           "[video_core][nx2_perf][compute_path]") {

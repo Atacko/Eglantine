@@ -574,7 +574,6 @@ void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_setInputSettings(JNIEnv* env, jo
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_saveControlPlayerValues(JNIEnv* env, jobject obj) {
     Settings::values.players.SetGlobal(false);
 
-    // Clear all controls from the config in case the user reverted back to globals
     per_game_config->ClearControlPlayerValues();
     for (size_t index = 0; index < Settings::values.players.GetValue().size(); ++index) {
         per_game_config->SaveAndroidControlPlayerValues(index);
@@ -638,4 +637,4 @@ void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_setExternalContentDirs(JNIEnv* e
     }
 }
 
-} // extern "C"
+}

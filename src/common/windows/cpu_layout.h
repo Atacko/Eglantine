@@ -7,4 +7,4 @@ namespace Common::Windows {
 
 void StartNx2CpuLayout();
 
-} // namespace Common::Windows
+}

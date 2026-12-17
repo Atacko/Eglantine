@@ -55,16 +55,16 @@ struct DeliveryCacheProgressImpl {
     Result result;
     DirectoryName current_directory;
     FileName current_file;
-    s64 current_downloaded_bytes; ///< Bytes downloaded on current file.
-    s64 current_total_bytes;      ///< Bytes total on current file.
-    s64 total_downloaded_bytes;   ///< Bytes downloaded on overall download.
-    s64 total_bytes;              ///< Bytes total on overall download.
+    s64 current_downloaded_bytes;
+    s64 current_total_bytes;
+    s64 total_downloaded_bytes;
+    s64 total_bytes;
     INSERT_PADDING_BYTES_NOINIT(
-        0x198); ///< Appears to be unused in official code, possibly reserved for future use.
+        0x198);
 };
 static_assert(sizeof(DeliveryCacheProgressImpl) == 0x200,
               "DeliveryCacheProgressImpl has incorrect size.");
 static_assert(std::is_trivial_v<DeliveryCacheProgressImpl>,
               "DeliveryCacheProgressImpl type must be trivially copyable.");
 
-} // namespace Service::BCAT
+}

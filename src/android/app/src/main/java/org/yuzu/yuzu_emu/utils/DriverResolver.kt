@@ -22,14 +22,11 @@ import android.net.NetworkCapabilities
 import kotlinx.coroutines.delay
 import kotlin.math.pow
 
-/**
- * Resolves driver download URLs from filenames by searching GitHub repositories
- */
 object DriverResolver {
     private const val CONNECTION_TIMEOUT_SECONDS = 30L
-    private const val CACHE_DURATION_MS = 3600000L // 1 hour
+    private const val CACHE_DURATION_MS = 3600000L
     private const val BUFFER_SIZE = 8192
-    private const val MIN_API_CALL_INTERVAL = 2000L // 2 seconds between API calls
+    private const val MIN_API_CALL_INTERVAL = 2000L
     private const val MAX_RETRY_COUNT = 3
 
     @Volatile
@@ -48,7 +45,6 @@ object DriverResolver {
         }
     }
 
-    // Driver repository paths - (from DriverFetcherFragment) might extract these to a config file later
     private val repositories = listOf(
         "MrPurple666/purple-turnip",
         "crueter/GameHub-8Elite-Drivers",
@@ -68,7 +64,6 @@ object DriverResolver {
         val filename: String
     )
 
-    // Matching helpers
     private val KNOWN_SUFFIXES = listOf(
         ".adpkg.zip",
         ".zip",
@@ -95,14 +90,12 @@ object DriverResolver {
 
     private fun normalizeName(name: String): String {
         val base = stripKnownSuffixes(name.lowercase())
-        // Remove non-alphanumerics to make substring checks resilient
         return base.replace(Regex("[^a-z0-9]+"), " ").trim()
     }
 
     private fun tokenize(name: String): Set<String> =
         normalizeName(name).split(Regex("\\s+")).filter { it.isNotBlank() }.toSet()
 
-    // Jaccard similarity between two sets
     private fun jaccard(a: Set<String>, b: Set<String>): Double {
         if (a.isEmpty() || b.isEmpty()) return 0.0
         val inter = a.intersect(b).size.toDouble()
@@ -110,17 +103,10 @@ object DriverResolver {
         return if (uni == 0.0) 0.0 else inter / uni
     }
 
-    /**
-     * Resolve a driver download URL from its filename
-     * @param filename The driver filename (e.g., "turnip_mrpurple-T19-toasted.adpkg.zip")
-     * @return ResolvedDriver with download URL and metadata, or null if not found
-     */
     suspend fun resolveDriverUrl(filename: String): ResolvedDriver? {
-        // Validate input
         require(filename.isNotBlank()) { "Filename cannot be blank" }
         require(!filename.contains("..")) { "Invalid filename: path traversal detected" }
 
-        // Check cache first
         urlCache[filename]?.let {
             Log.info("[DriverResolver] Found cached URL for $filename")
             return it
@@ -128,20 +114,17 @@ object DriverResolver {
 
         Log.info("[DriverResolver] Resolving download URL for: $filename")
 
-        // Clear cache if expired
         if (System.currentTimeMillis() - lastCacheTime > CACHE_DURATION_MS) {
             releaseCache.clear()
             lastCacheTime = System.currentTimeMillis()
         }
 
         return coroutineScope {
-            // Search all repositories in parallel
             repositories.map { repoPath ->
                 async {
                     searchRepository(repoPath, filename)
                 }
             }.firstNotNullOfOrNull { it.await() }.also { resolved ->
-                // Cache the result if found
                 resolved?.let {
                     urlCache[filename] = it
                     Log.info("[DriverResolver] Cached resolution for $filename from ${it.repoPath}")
@@ -150,18 +133,13 @@ object DriverResolver {
         }
     }
 
-    /**
-     * Search a specific repository for a driver file
-     */
     private suspend fun searchRepository(repoPath: String, filename: String): ResolvedDriver? {
         return withContext(Dispatchers.IO) {
             try {
-                // Get releases from cache or fetch
                 val releases = releaseCache[repoPath] ?: fetchReleases(repoPath).also {
                     releaseCache[repoPath] = it
                 }
 
-                // First pass: exact name (case-insensitive) against asset filenames
                 val target = filename.lowercase()
                 for (release in releases) {
                     for (artifact in release.artifacts) {
@@ -177,7 +155,6 @@ object DriverResolver {
                     }
                 }
 
-                // Second pass: fuzzy match by asset filenames only
                 val reqNorm = normalizeName(filename)
                 val reqTokens = tokenize(filename)
                 var best: ResolvedDriver? = null
@@ -189,7 +166,6 @@ object DriverResolver {
                         val artTokens = tokenize(artifact.name)
 
                         var score = jaccard(reqTokens, artTokens)
-                        // Boost if one normalized name contains the other
                         if (artNorm.contains(reqNorm) || reqNorm.contains(artNorm)) {
                             score = maxOf(score, 0.92)
                         }
@@ -206,7 +182,6 @@ object DriverResolver {
                     }
                 }
 
-                // Threshold to avoid bad guesses, this worked fine in testing but might need tuning
                 if (best != null && bestScore >= 0.6) {
                     Log.info("[DriverResolver] Fuzzy matched $filename -> ${best.filename} in ${best.repoPath} (score=%.2f)".format(bestScore))
                     return@withContext best
@@ -219,20 +194,15 @@ object DriverResolver {
         }
     }
 
-    /**
-     * Fetch releases from a GitHub repository
-     */
     private suspend fun fetchReleases(repoPath: String): List<DriverFetcherFragment.Release> = withContext(
         Dispatchers.IO
     ) {
-        // Rate limiting
         val timeSinceLastCall = System.currentTimeMillis() - lastApiCallTime
         if (timeSinceLastCall < MIN_API_CALL_INTERVAL) {
             delay(MIN_API_CALL_INTERVAL - timeSinceLastCall)
         }
         lastApiCallTime = System.currentTimeMillis()
 
-        // Retry logic with exponential backoff
         var retryCount = 0
         var lastException: Exception? = null
 
@@ -262,7 +232,6 @@ object DriverResolver {
                     val body = response.body?.string()
                         ?: throw IOException("Empty response from $repoPath")
 
-                    // Determine if this repo uses tag names (from DriverFetcherFragment logic)
                     val useTagName = repoPath.contains("K11MCH1")
                     val sortMode = if (useTagName) {
                         DriverFetcherFragment.SortMode.PublishTime
@@ -284,12 +253,6 @@ object DriverResolver {
         )
     }
 
-    /**
-     * Download a driver file to the cache directory
-     * @param resolvedDriver The resolved driver information
-     * @param context Android context for cache directory
-     * @return The downloaded file, or null if download failed
-     */
     suspend fun downloadDriver(
         resolvedDriver: ResolvedDriver,
         context: Context,
@@ -306,7 +269,6 @@ object DriverResolver {
 
                 val file = File(cacheDir, resolvedDriver.filename)
 
-                // If file already exists in cache and has content, return it
                 if (file.exists() && file.length() > 0) {
                     Log.info("[DriverResolver] Using cached file: ${file.absolutePath}")
                     return@withContext file
@@ -360,22 +322,13 @@ object DriverResolver {
         }
     }
 
-    /**
-     * Download and install a driver if not already present
-     * @param driverPath The driver filename or full path
-     * @param context Android context
-     * @param onProgress Optional progress callback (0-100)
-     * @return Uri of the installed driver, or null if failed
-     */
     suspend fun ensureDriverAvailable(
         driverPath: String,
         context: Context,
         onProgress: ((Float) -> Unit)? = null
     ): Uri? {
-        // Extract filename from path (support both separators)
         val filename = driverPath.substringAfterLast('/').substringAfterLast('\\')
 
-        // Check if driver already exists locally
         val localPath = "${GpuDriverHelper.driverStoragePath}$filename"
         val localFile = File(localPath)
 
@@ -386,25 +339,21 @@ object DriverResolver {
 
         Log.info("[DriverResolver] Driver not found locally, attempting to download: $filename")
 
-        // Resolve download URL
         val resolvedDriver = resolveDriverUrl(filename)
         if (resolvedDriver == null) {
             Log.error("[DriverResolver] Failed to resolve download URL for $filename")
             return null
         }
 
-        // Download the driver with progress callback
         val downloadedFile = downloadDriver(resolvedDriver, context, onProgress)
         if (downloadedFile == null) {
             Log.error("[DriverResolver] Failed to download driver $filename")
             return null
         }
 
-        // Install the driver to internal storage
         val downloadedUri = Uri.fromFile(downloadedFile)
         if (GpuDriverHelper.copyDriverToInternalStorage(downloadedUri)) {
             Log.info("[DriverResolver] Successfully installed driver to internal storage")
-            // Clean up cache file
             downloadedFile.delete()
             return Uri.fromFile(File(localPath))
         } else {
@@ -414,9 +363,6 @@ object DriverResolver {
         }
     }
 
-    /**
-     * Check network connectivity
-     */
     fun isNetworkAvailable(context: Context): Boolean {
         val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return false
@@ -425,9 +371,6 @@ object DriverResolver {
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    /**
-     * Clear all caches
-     */
     fun clearCache() {
         urlCache.clear()
         releaseCache.clear()
@@ -435,9 +378,6 @@ object DriverResolver {
         lastApiCallTime = 0L
     }
 
-    /**
-     * Clean up resources
-     */
     fun cleanup() {
         client?.dispatcher?.executorService?.shutdown()
         client?.connectionPool?.evictAll()

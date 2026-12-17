@@ -105,7 +105,7 @@ private:
     KConditionVariable m_cond_var;
     KAddressArbiter m_address_arbiter;
     std::array<u64, 4> m_entropy{};
-    u32 m_pointer_buffer_size = 0x8000;  // Default pointer buffer size (can be game-specific later)
+    u32 m_pointer_buffer_size = 0x8000;
     std::array<char, 13> m_name{};
     Svc::CreateProcessFlag m_flags{};
     KMemoryManager::Pool m_memory_pool{};
@@ -191,7 +191,6 @@ public:
         return m_program_id;
     }
 
-    /// Random offset the loader added to the code address (save states pin it for fresh-boot loads).
     u64 GetCodeAslrOffset() const {
         return m_code_aslr_offset;
     }
@@ -204,7 +203,6 @@ public:
         m_mkw_dynamic_fps_patch_applied.store(applied, std::memory_order_relaxed);
     }
 
-    /// Where the present path writes Ocarina of Time's frame delta, or 0 without its patch.
     u64 GetOotDeltaAddress() const {
         return m_oot_delta_address.load(std::memory_order_relaxed);
     }
@@ -213,12 +211,10 @@ public:
         m_oot_delta_address.store(address, std::memory_order_relaxed);
     }
 
-    /// Hyrule Warriors' frame interval global (see nx2_frame_interval.h), or 0 when not found.
     u64 GetFrameIntervalAddress() const {
         return m_frame_interval_address.load(std::memory_order_relaxed);
     }
 
-    /// The global the game copies into the frame interval every few frames.
     u64 GetFrameIntervalSourceAddress() const {
         return m_frame_interval_source_address.load(std::memory_order_relaxed);
     }
@@ -532,7 +528,6 @@ public:
         return m_cond_var.Signal(cv_key, count);
     }
 
-    /// Save states (KRNL load).
     KConditionVariable& GetConditionVariableForSaveState() {
         return m_cond_var;
     }
@@ -564,10 +559,8 @@ public:
     }
 
 public:
-    // Attempts to insert a watchpoint into a free slot. Returns false if none are available.
     bool InsertWatchpoint(KernelCore& kernel, KProcessAddress addr, u64 size, DebugWatchpointType type);
 
-    // Attempts to remove the watchpoint specified by the given parameters.
     bool RemoveWatchpoint(KernelCore& kernel, KProcessAddress addr, u64 size, DebugWatchpointType type);
 
     const std::array<DebugWatchpoint, Core::Hardware::NUM_WATCHPOINTS>& GetWatchpoints() const {
@@ -590,7 +583,6 @@ public:
     }
 
 public:
-    // Overridden parent functions.
     bool IsInitialized() const override {
         return m_is_initialized;
     }
@@ -623,21 +615,17 @@ private:
     }
 
     Result InitializeHandleTable(KernelCore& kernel, s32 size) {
-        // Try to initialize the handle table.
         R_TRY(m_handle_table.Initialize(kernel, size));
 
-        // We succeeded, so note that we did.
         m_is_handle_table_initialized = true;
         R_SUCCEED();
     }
 
     void FinalizeHandleTable(KernelCore& kernel) {
-        // Finalize the table.
         m_handle_table.Finalize(kernel);
 
-        // Note that the table is finalized.
         m_is_handle_table_initialized = false;
     }
 };
 
-} // namespace Kernel
+}

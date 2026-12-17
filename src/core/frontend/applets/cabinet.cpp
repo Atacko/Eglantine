@@ -22,4 +22,4 @@ void DefaultCabinetApplet::ShowCabinetApplet(
     callback(false, {});
 }
 
-} // namespace Core::Frontend
+}

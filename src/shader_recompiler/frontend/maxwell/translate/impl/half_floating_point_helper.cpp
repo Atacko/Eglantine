@@ -59,4 +59,4 @@ IR::U32 MergeResult(TranslatorVisitor& v, IR::Reg dest, const IR::F16& lhs, cons
     throw InvalidArgument("Invalid merge {}", merge);
 }
 
-} // namespace Shader::Maxwell
+}

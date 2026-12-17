@@ -53,4 +53,4 @@ private:
     Common::ScratchBuffer<u64> released_buffer;
 };
 
-} // namespace Service::Audio
+}

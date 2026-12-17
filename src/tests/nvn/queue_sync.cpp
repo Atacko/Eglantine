@@ -17,7 +17,7 @@ using namespace VideoCommon::Nvn;
 
 namespace {
 
-constexpr u32 UNSET = 0xFFFFFFFF; // what DK leaves in its events before the first frame
+constexpr u32 UNSET = 0xFFFFFFFF;
 
 constexpr u64 E0 = 0x1000;
 constexpr u64 E4 = 0x1010;
@@ -31,7 +31,6 @@ Points Sorted(Points points) {
     return points;
 }
 
-/// An EventModel over a fake guest memory that counts its reads.
 struct ModelFixture {
     std::map<u64, u32> guest;
     int reads = 0;
@@ -45,7 +44,7 @@ struct ModelFixture {
     }};
 };
 
-} // namespace
+}
 
 TEST_CASE("nvn queue sync: wait modes", "[nvn]") {
     SECTION("EQUAL compares for equality only") {
@@ -58,12 +57,10 @@ TEST_CASE("nvn queue sync: wait modes", "[nvn]") {
         REQUIRE(EventModel::Satisfies(5, EVENT_WAIT_GEQUAL_WRAP, 5));
         REQUIRE(EventModel::Satisfies(6, EVENT_WAIT_GEQUAL_WRAP, 5));
         REQUIRE_FALSE(EventModel::Satisfies(4, EVENT_WAIT_GEQUAL_WRAP, 5));
-        // Across the 32-bit wrap: 0 is "after" 0xFFFFFFFF, and 1 after 0xFFFFFFFE.
         REQUIRE(EventModel::Satisfies(0, EVENT_WAIT_GEQUAL_WRAP, UNSET));
         REQUIRE_FALSE(EventModel::Satisfies(UNSET, EVENT_WAIT_GEQUAL_WRAP, 0));
         REQUIRE(EventModel::Satisfies(1, EVENT_WAIT_GEQUAL_WRAP, 0xFFFFFFFE));
         REQUIRE_FALSE(EventModel::Satisfies(0xFFFFFFFE, EVENT_WAIT_GEQUAL_WRAP, 1));
-        // The window is half the value range.
         REQUIRE(EventModel::Satisfies(0x7FFFFFFF, EVENT_WAIT_GEQUAL_WRAP, 0));
         REQUIRE_FALSE(EventModel::Satisfies(0x80000000, EVENT_WAIT_GEQUAL_WRAP, 0));
     }
@@ -92,7 +89,7 @@ TEST_CASE("nvn queue sync: model signals", "[nvn]") {
         f.model.Signal(E0, EVENT_SIGNAL_ADD, 1, {0, 1});
         f.model.Signal(E0, EVENT_SIGNAL_ADD, 1, {1, 1});
         f.model.Signal(E0, EVENT_SIGNAL_ADD, 1, {0, 3});
-        f.model.Signal(E0, EVENT_SIGNAL_ADD, 1, {0, 2}); // an older segment of queue 0
+        f.model.Signal(E0, EVENT_SIGNAL_ADD, 1, {0, 2});
         REQUIRE(f.model.Value(E0) == 4);
         REQUIRE(f.model.Wait(E0, EVENT_WAIT_GEQUAL_WRAP, 4, deps).satisfied);
         REQUIRE(Sorted(deps) == Points{{0, 3}, {1, 1}});
@@ -190,7 +187,7 @@ TEST_CASE("nvn queue sync: model reads the guest word", "[nvn]") {
         f.guest[E0] = 8;
         f.model.CpuChange(E0, EventCpuChange::Forget, 0);
         REQUIRE(f.model.Size() == 0);
-        REQUIRE(f.reads == 1); // forgetting reads nothing by itself
+        REQUIRE(f.reads == 1);
         REQUIRE(f.model.Wait(E0, EVENT_WAIT_EQUAL, 8, deps).satisfied);
         REQUIRE(deps.empty());
         REQUIRE(f.reads == 2);
@@ -206,13 +203,12 @@ TEST_CASE("nvn queue sync: model reads the guest word", "[nvn]") {
 
 namespace {
 
-/// The fake world of the scheduler tests: events, a log of the work that ran, and the waits.
 struct World : ModelFixture {
-    std::vector<int> log;                     ///< ids of the Work steps, in execution order
-    std::map<int, Points> wait_dependencies; ///< wait label -> the points it depends on
-    std::map<u32, u64> segments;              ///< per queue: the last signal point handed out
-    int release_advances = 0;                 ///< calls of Advance(true)
-    std::vector<int> released_waits;          ///< labels of the waits passed by a release
+    std::vector<int> log;
+    std::map<int, Points> wait_dependencies;
+    std::map<u32, u64> segments;
+    int release_advances = 0;
+    std::vector<int> released_waits;
     int advances = 0;
 
     World() {
@@ -225,7 +221,7 @@ struct World : ModelFixture {
 struct Op {
     enum class Kind { Work, Signal, Wait };
     Kind kind;
-    int id;     ///< Work: marker; Wait: label
+    int id;
     u64 event;
     u32 mode;
     u32 value;
@@ -241,8 +237,6 @@ Op Wait(int label, u64 event, u32 mode, u32 value) {
     return {Op::Kind::Wait, label, event, mode, value};
 }
 
-/// A submission as a script: Work(id) logs, Signal goes through the model at a new segment of the
-/// queue, Wait stops the stream until the model satisfies it (or the scheduler releases it).
 class ScriptItem final : public StreamItem {
 public:
     ScriptItem(World& world_, u32 queue_, u64 order_, std::vector<Op> ops_)
@@ -293,7 +287,6 @@ private:
     size_t position = 0;
 };
 
-/// A present: one Advance, done at once.
 class PresentItem final : public StreamItem {
 public:
     PresentItem(World& world_, u64 order_, int id_) : world{world_}, order{order_}, id{id_} {}
@@ -319,7 +312,6 @@ std::unique_ptr<StreamItem> Script(World& world, u32 queue, u64 order, std::vect
     return std::make_unique<ScriptItem>(world, queue, order, std::move(ops));
 }
 
-// DK's two-queue frame (every value a WRITE), with a work marker between all operations.
 std::vector<Op> FrameQ1() {
     return {Wait(10, E0, EVENT_WAIT_EQUAL, 0),
             Work(11),
@@ -347,20 +339,17 @@ std::vector<Op> FrameQ0() {
 
 void CheckPingPongFrame(World& world, int frame) {
     INFO("frame " << frame);
-    // q0 runs to its first wait; q1 to its second (it signals e4=1 on the way); q0 to its
-    // second (e0=2 on the way); q1 finishes (e4=3); q0 finishes.
     REQUIRE(world.log == std::vector<int>{1, 2, 11, 12, 4, 5, 14, 15, 7, 8});
 
-    // Signal points: q0 makes 4 signals a frame (e0=0, e0=2, two resets), q1 makes 2.
     const u64 q0 = 4 * static_cast<u64>(frame);
     const u64 q1 = 2 * static_cast<u64>(frame);
-    REQUIRE(world.wait_dependencies.at(10) == Points{{0, q0 + 1}}); // e0 == 0: q0's e0=0
-    REQUIRE(world.wait_dependencies.at(3) == Points{{1, q1 + 1}});  // e4 == 1: q1's e4=1
-    REQUIRE(world.wait_dependencies.at(13) == Points{{0, q0 + 2}}); // e0 == 2: q0's e0=2
-    REQUIRE(world.wait_dependencies.at(6) == Points{{1, q1 + 2}});  // e4 == 3: q1's e4=3
+    REQUIRE(world.wait_dependencies.at(10) == Points{{0, q0 + 1}});
+    REQUIRE(world.wait_dependencies.at(3) == Points{{1, q1 + 1}});
+    REQUIRE(world.wait_dependencies.at(13) == Points{{0, q0 + 2}});
+    REQUIRE(world.wait_dependencies.at(6) == Points{{1, q1 + 2}});
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn queue sync: DK ping-pong interleaves the two queues", "[nvn]") {
     for (const bool q1_first : {true, false}) {
@@ -370,8 +359,6 @@ TEST_CASE("nvn queue sync: DK ping-pong interleaves the two queues", "[nvn]") {
         for (int frame = 0; frame < 3; ++frame) {
             world.log.clear();
             world.wait_dependencies.clear();
-            // Submission order is the Order() values; push order differs from it in the second
-            // variant.
             const u64 base = 10 * static_cast<u64>(frame);
             if (q1_first) {
                 scheduler.Push(1, Script(world, 1, base + 1, FrameQ1()), T0);
@@ -385,16 +372,14 @@ TEST_CASE("nvn queue sync: DK ping-pong interleaves the two queues", "[nvn]") {
             REQUIRE(scheduler.Idle());
             REQUIRE(scheduler.Released() == 0);
             CheckPingPongFrame(world, frame);
-            // The resets left the events as the guest had them before the first frame.
             REQUIRE(world.model.Value(E0) == UNSET);
             REQUIRE(world.model.Value(E4) == UNSET);
         }
-        REQUIRE(world.reads == 2); // each event was read from the guest once, in the first frame
+        REQUIRE(world.reads == 2);
     }
 }
 
 TEST_CASE("nvn queue sync: ping-pong order does not depend on how Pump is called", "[nvn]") {
-    // Pushing the second queue after a first Pump (the first queue blocked) gives the same result.
     World world;
     StreamScheduler scheduler{TIMEOUT};
     scheduler.Push(1, Script(world, 1, 1, FrameQ1()), T0);
@@ -435,8 +420,6 @@ TEST_CASE("nvn queue sync: submission order rules", "[nvn]") {
         REQUIRE(world.log == std::vector<int>{0, 1, 2});
     }
     SECTION("an item that does part of its work and returns is called again") {
-        // Work, a wait on an event a lower-order item of another queue signals: the first item
-        // stops after its Work, the other queue runs, the first resumes.
         scheduler.Push(0, Script(world, 0, 1, {Work(1), Wait(1, E0, EVENT_WAIT_EQUAL, 1), Work(2)}), T0);
         scheduler.Push(1, Script(world, 1, 2, {Work(3), Signal(E0, EVENT_SIGNAL_WRITE, 1), Work(4)}), T0);
         scheduler.Pump(false, T0);
@@ -457,12 +440,10 @@ TEST_CASE("nvn queue sync: a blocked stream blocks only its own queue", "[nvn]")
         REQUIRE(scheduler.Pending() == 2);
         REQUIRE(scheduler.Released() == 0);
 
-        // Not yet: the timeout is exceeded, not reached.
         scheduler.Pump(true, T0 + TIMEOUT);
         REQUIRE(scheduler.Released() == 0);
         REQUIRE(world.log == std::vector<int>{1, 4});
 
-        // Without release_old nothing moves, at the same expired time that releases it below.
         scheduler.Pump(false, T0 + TIMEOUT + std::chrono::milliseconds(1));
         REQUIRE(scheduler.Released() == 0);
         REQUIRE(world.log == std::vector<int>{1, 4});
@@ -490,7 +471,6 @@ TEST_CASE("nvn queue sync: progress restarts the timeout", "[nvn]") {
     scheduler.Pump(true, T0);
     REQUIRE(world.log.empty());
 
-    // It runs up to its second wait at 4 s: that is progress, and the 5 s count starts there.
     world.model.Signal(E0, EVENT_SIGNAL_WRITE, 1, {1, 1});
     scheduler.Pump(true, T0 + std::chrono::seconds(4));
     REQUIRE(world.log == std::vector<int>{1});
@@ -511,7 +491,6 @@ TEST_CASE("nvn queue sync: the next item of a queue is timed from when it become
     scheduler.Push(0, Script(world, 0, 1, {Wait(1, E0, EVENT_WAIT_EQUAL, 5), Work(1)}), T0);
     scheduler.Push(0, Script(world, 0, 2, {Wait(2, E0, EVENT_WAIT_EQUAL, 6), Work(2)}), T0);
 
-    // The first is released at 6 s; the second only starts waiting then.
     scheduler.Pump(true, T0 + std::chrono::seconds(6));
     REQUIRE(scheduler.Released() == 1);
     REQUIRE(world.log == std::vector<int>{1});
@@ -598,12 +577,11 @@ TEST_CASE("nvn queue sync: an ADD-signalled wait depends on every signalling que
     World world;
     world.guest[E0] = 0;
     StreamScheduler scheduler{TIMEOUT};
-    // The waiter has the lowest order and blocks until both queues have signalled.
     scheduler.Push(2, Script(world, 2, 1, {Wait(1, E0, EVENT_WAIT_GEQUAL_WRAP, 2), Work(9)}), T0);
     scheduler.Push(0, Script(world, 0, 2, {Work(1), Signal(E0, EVENT_SIGNAL_ADD, 1)}), T0);
     scheduler.Pump(true, T0);
     REQUIRE(world.log == std::vector<int>{1});
-    REQUIRE(scheduler.Pending() == 1); // the waiter: one signal is not enough
+    REQUIRE(scheduler.Pending() == 1);
 
     scheduler.Push(1, Script(world, 1, 3, {Work(2), Signal(E0, EVENT_SIGNAL_ADD, 1)}), T0);
     scheduler.Pump(true, T0);
@@ -620,7 +598,7 @@ TEST_CASE("nvn queue sync: a present waits behind a blocked submission of its qu
     scheduler.Push(0, std::make_unique<PresentItem>(world, 2, 100), T0);
     scheduler.Push(1, Script(world, 1, 3, {Work(3)}), T0);
     scheduler.Pump(true, T0);
-    REQUIRE(world.log == std::vector<int>{1, 3}); // the present has not run
+    REQUIRE(world.log == std::vector<int>{1, 3});
     REQUIRE(scheduler.Pending() == 2);
 
     scheduler.Push(1, Script(world, 1, 4, {Signal(E0, EVENT_SIGNAL_WRITE, 1)}), T0);

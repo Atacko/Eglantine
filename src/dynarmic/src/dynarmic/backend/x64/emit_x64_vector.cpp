@@ -183,7 +183,6 @@ void EmitX64::EmitVectorGetElement8(EmitContext& ctx, IR::Inst* inst) {
     ASSERT(args[1].IsImmediate());
     const u8 index = args[1].GetImmediateU8();
 
-    // TODO: DefineValue directly on Argument for index == 0
 
     auto const source = ctx.reg_alloc.UseXmm(code, args[0]);
     const Xbyak::Reg32 dest = ctx.reg_alloc.ScratchGpr(code).cvt32();
@@ -195,7 +194,7 @@ void EmitX64::EmitVectorGetElement8(EmitContext& ctx, IR::Inst* inst) {
         if (index % 2 == 1) {
             code.shr(dest, 8);
         } else {
-            code.and_(dest, 0xFF);  // TODO: Remove when zext handling is corrected
+            code.and_(dest, 0xFF);
         }
     }
 
@@ -207,7 +206,6 @@ void EmitX64::EmitVectorGetElement16(EmitContext& ctx, IR::Inst* inst) {
     ASSERT(args[1].IsImmediate());
     const u8 index = args[1].GetImmediateU8();
 
-    // TODO: DefineValue directly on Argument for index == 0
 
     auto const source = ctx.reg_alloc.UseXmm(code, args[0]);
     const Xbyak::Reg32 dest = ctx.reg_alloc.ScratchGpr(code).cvt32();
@@ -220,7 +218,6 @@ void EmitX64::EmitVectorGetElement32(EmitContext& ctx, IR::Inst* inst) {
     ASSERT(args[1].IsImmediate());
     const u8 index = args[1].GetImmediateU8();
 
-    // TODO: DefineValue directly on Argument for index == 0
 
     const Xbyak::Reg32 dest = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
@@ -242,7 +239,6 @@ void EmitX64::EmitVectorGetElement64(EmitContext& ctx, IR::Inst* inst) {
     const u8 index = args[1].GetImmediateU8();
 
     if (index == 0) {
-        // TODO: DefineValue directly on Argument for index == 0
         const Xbyak::Reg64 dest = ctx.reg_alloc.ScratchGpr(code).cvt64();
         auto const source = ctx.reg_alloc.UseXmm(code, args[0]);
         code.movq(dest, source);
@@ -538,9 +534,6 @@ template<typename T> constexpr T VShift(T x, T y) {
     if (std::is_signed_v<T>) {
         if (shift_amount >= bit_size)
             return 0;
-        // Parentheses necessary, as MSVC doesn't appear to consider cast parentheses
-        // as a grouping in terms of precedence, causing warning C4554 to fire. See:
-        // https://developercommunity.visualstudio.com/content/problem/144783/msvc-2017-does-not-understand-that-static-cast-cou.html
         if (shift_amount <= -bit_size)
             return x >> (T(bit_size - 1));
     } else if (shift_amount <= -bit_size || shift_amount >= bit_size) {
@@ -865,14 +858,10 @@ void EmitX64::EmitVectorCountLeadingZeros8(EmitContext& ctx, IR::Inst* inst) {
         auto args = ctx.reg_alloc.GetArgumentInfo(inst);
         auto const data = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const result = ctx.reg_alloc.ScratchXmm(code);
-        // Reverse bits:
         code.gf2p8affineqb(data, code.BConst<64>(xword, 0x8040201008040201), 0);
-        // Perform a tzcnt:
-        // Isolate lowest set bit
         code.pcmpeqb(result, result);
         code.paddb(result, data);
         code.pandn(result, data);
-        // Convert lowest set bit into an index
         code.gf2p8affineqb(result, code.BConst<64>(xword, 0xaaccf0ff'00000000), 8);
         ctx.reg_alloc.DefineValue(code, inst, result);
     } else if (code.HasHostFeature(HostFeature::SSSE3)) {
@@ -900,14 +889,11 @@ void EmitX64::EmitVectorCountLeadingZeros16(EmitContext& ctx, IR::Inst* inst) {
     if (code.HasHostFeature(HostFeature::AVX512_Ortho | HostFeature::AVX512CD)) {
         auto args = ctx.reg_alloc.GetArgumentInfo(inst);
         auto const tmp0 = ctx.reg_alloc.UseScratchXmm(code, args[0]);
-        // unpack 16-bit(128-bit) XMM into 32-bit(256-bit) YMM vector
-        // then just lzcnt that, truncate all eight lanes back to 16-bit
-        // then subtract 16-bit cuz of the zext32
-        /*4*/ code.vpmovzxwd(tmp0.cvt256(), tmp0);
-        /*4*/ code.vplzcntd(tmp0.cvt256(), tmp0.cvt256());
+         code.vpmovzxwd(tmp0.cvt256(), tmp0);
+         code.vplzcntd(tmp0.cvt256(), tmp0.cvt256());
               code.vpmovdw(tmp0, tmp0.cvt256());
-        /*1*/ code.vpaddw(tmp0, tmp0, code.BConst<16>(xword, 65520));
-        /*4*/ code.vzeroupper();
+         code.vpaddw(tmp0, tmp0, code.BConst<16>(xword, 65520));
+         code.vzeroupper();
         ctx.reg_alloc.DefineValue(code, inst, tmp0);
     } else if (code.HasHostFeature(HostFeature::AVX)) {
         auto args = ctx.reg_alloc.GetArgumentInfo(inst);
@@ -977,7 +963,6 @@ void EmitX64::EmitVectorCountLeadingZeros32(EmitContext& ctx, IR::Inst* inst) {
         code.vplzcntd(data, data);
         ctx.reg_alloc.DefineValue(code, inst, data);
     } else if (code.HasHostFeature(HostFeature::AVX2)) {
-        // See https://stackoverflow.com/questions/58823140/count-leading-zero-bits-for-each-element-in-avx2-vector-emulate-mm256-lzcnt-ep/58827596#58827596
         auto const data = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const temp = ctx.reg_alloc.ScratchXmm(code);
         code.vmovdqa(temp, data);
@@ -990,7 +975,6 @@ void EmitX64::EmitVectorCountLeadingZeros32(EmitContext& ctx, IR::Inst* inst) {
         code.vpminsw(data, data, code.Const(xword, 0x0000002000000020, 0x0000002000000020));
         ctx.reg_alloc.DefineValue(code, inst, data);
     } else {
-        // See https://stackoverflow.com/a/58829453
         auto const tmp0 = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const tmp1 = ctx.reg_alloc.ScratchXmm(code);
         auto const tmp2 = ctx.reg_alloc.ScratchXmm(code);
@@ -1126,7 +1110,6 @@ void EmitX64::EmitVectorDeinterleaveEvenLower32(EmitContext& ctx, IR::Inst* inst
     auto const rhs = ctx.reg_alloc.UseXmm(code, args[1]);
 
     if (code.HasHostFeature(HostFeature::SSE41)) {
-        // copy bytes 0:3 of rhs to lhs, zero out upper 8 bytes
         code.insertps(lhs, rhs, 0b00011100);
     } else {
         code.unpcklps(lhs, rhs);
@@ -1231,7 +1214,6 @@ void EmitX64::EmitVectorDeinterleaveOddLower32(EmitContext& ctx, IR::Inst* inst)
         auto const lhs = ctx.reg_alloc.UseXmm(code, args[0]);
         auto const rhs = ctx.reg_alloc.UseScratchXmm(code, args[1]);
 
-        // copy bytes 4:7 of lhs to bytes 0:3 of rhs, zero out upper 8 bytes
         code.insertps(rhs, lhs, 0b01001100);
 
         ctx.reg_alloc.DefineValue(code, inst, rhs);
@@ -1655,7 +1637,6 @@ void EmitX64::EmitVectorLogicalShiftLeft8(EmitContext& ctx, IR::Inst* inst) {
     const u8 shift_amount = args[1].GetImmediateU8();
 
     if (shift_amount == 0) {
-        // do nothing
     } else if (shift_amount >= 8) {
         code.pxor(result, result);
     } else if (shift_amount == 1) {
@@ -1714,7 +1695,6 @@ void EmitX64::EmitVectorLogicalShiftRight8(EmitContext& ctx, IR::Inst* inst) {
     const u8 shift_amount = args[1].GetImmediateU8();
 
     if (shift_amount == 0) {
-        // Do nothing
     } else if (shift_amount >= 8) {
         code.pxor(result, result);
     } else if (code.HasHostFeature(HostFeature::GFNI)) {
@@ -1775,31 +1755,24 @@ void EmitX64::EmitVectorLogicalVShift8(EmitContext& ctx, IR::Inst* inst) {
         code.pxor(tmp, tmp);
         code.vpcmpb(negative_mask, left_shift, tmp, CmpInt::LessThan);
 
-        // Reverse bits of negative-shifts
         code.vmovaps(xmm0, code.BConst<64>(xword, 0x8040201008040201));
         code.vgf2p8affineqb(result | negative_mask, result, xmm0, 0);
 
-        // Turn all negative shifts into left-shifts
         code.pabsb(left_shift, left_shift);
 
         const Xbyak::Opmask valid_index = k2;
         code.vptestnmb(valid_index, left_shift, code.BConst<8>(xword, 0xF8));
 
-        // gf2p8mulb's "x8 + x4 + x3 + x + 1"-polynomial-reduction only applies
-        // when the multiplication overflows. Masking away any bits that would have
-        // overflowed turns the polynomial-multiplication into regular modulo-multiplication
         code.movdqa(tmp, code.Const(xword, 0x01'03'07'0f'1f'3f'7f'ff, 0));
         code.vpshufb(tmp | valid_index | T_z, tmp, left_shift);
         code.pand(result, tmp);
 
-        // n << 0 == n * 1 | n << 1 == n * 2 | n << 2 == n * 4 | etc
         code.pxor(tmp, tmp);
         code.movsd(tmp, xmm0);
         code.pshufb(tmp, left_shift);
 
         code.gf2p8mulb(result, tmp);
 
-        // Un-reverse bits of negative-shifts
         code.vgf2p8affineqb(result | negative_mask, result, xmm0, 0);
 
         ctx.reg_alloc.DefineValue(code, inst, result);
@@ -1844,12 +1817,9 @@ void EmitX64::EmitVectorLogicalVShift32(EmitContext& ctx, IR::Inst* inst) {
         auto const b = ctx.reg_alloc.UseScratchXmm(code, args[1]);
         auto const result = ctx.reg_alloc.ScratchXmm(code);
         auto const mask = ctx.reg_alloc.ScratchXmm(code);
-        // store sign bit of lowest byte of each element of b to select left/right shift later
         code.vpslld(mask, b, u8(32 - 8));
-        // sse/avx shifts are only positive, with dedicated left/right forms - shift by lowest byte of abs(b)
         code.vpabsb(b, b);
         code.vpand(b, b, code.BConst<32>(xword, 0xFF));
-        // calculate shifts
         code.vpsllvd(result, a, b);
         code.vpsrlvd(a, a, b);
         code.vblendvps(result, result, a, mask);
@@ -1909,12 +1879,9 @@ void EmitX64::EmitVectorLogicalVShift64(EmitContext& ctx, IR::Inst* inst) {
         auto const b = ctx.reg_alloc.UseScratchXmm(code, args[1]);
         auto const result = ctx.reg_alloc.ScratchXmm(code);
         auto const mask = ctx.reg_alloc.ScratchXmm(code);
-        // store sign bit of lowest byte of each element of b to select left/right shift later
         code.vpsllq(mask, b, u8(64 - 8));
-        // sse/avx shifts are only positive, with dedicated left/right forms - shift by lowest byte of abs(b)
         code.vpabsb(b, b);
         code.vpand(b, b, code.BConst<64>(xword, 0xFF));
-        // calculate shifts
         code.vpsllvq(result, a, b);
         code.vpsrlvq(a, a, b);
         code.vblendvpd(result, result, a, mask);
@@ -1933,8 +1900,6 @@ enum class MinMaxOperation {
     Max,
 };
 
-// Compute the minimum/maximum of two vectors of unsigned 16-bit integers, using only SSE2 instructons.
-// The result of the operation is placed in operand a, while b is unmodified.
 void FallbackMinMaxU16(BlockOfCode& code, EmitContext& ctx, auto const& a, auto const& b, MinMaxOperation op) {
     if(op == MinMaxOperation::Min) {
         auto const c = ctx.reg_alloc.ScratchXmm(code);
@@ -1947,8 +1912,6 @@ void FallbackMinMaxU16(BlockOfCode& code, EmitContext& ctx, auto const& a, auto 
     }
 }
 
-// Compute the minimum/maximum of two vectors of signed 32-bit integers, using only SSE2 instructons.
-// The result of the operation is placed in operand a, while b is unmodified.
 void FallbackMinMaxS32(BlockOfCode& code, EmitContext& ctx, auto const& a, auto const& b, MinMaxOperation op) {
     auto const c = ctx.reg_alloc.ScratchXmm(code);
     if(op == MinMaxOperation::Min) {
@@ -1964,13 +1927,10 @@ void FallbackMinMaxS32(BlockOfCode& code, EmitContext& ctx, auto const& a, auto 
     code.por(a, c);
 }
 
-// Compute the minimum/maximum of two vectors of unsigned 32-bit integers, using only SSE2 instructons.
-// The result of the operation is placed in operand a, while b is unmodified.
 void FallbackMinMaxU32(BlockOfCode& code, EmitContext& ctx, auto const& a, auto const& b, MinMaxOperation op) {
     auto const c = ctx.reg_alloc.ScratchXmm(code);
     code.movdqa(c, code.BConst<32>(xword, 0x80000000));
 
-    // bias a and b by XORing their sign bits, then use the signed comparison function
     auto const d = ctx.reg_alloc.ScratchXmm(code);
     if(op == MinMaxOperation::Min) {
         code.movdqa(d, a);
@@ -1987,7 +1947,7 @@ void FallbackMinMaxU32(BlockOfCode& code, EmitContext& ctx, auto const& a, auto 
     code.pandn(c, b);
     code.por(a, c);
 }
-}  // anonymous namespace
+}
 
 void EmitX64::EmitVectorMaxS8(EmitContext& ctx, IR::Inst* inst) {
     if (code.HasHostFeature(HostFeature::SSE41)) {
@@ -2110,7 +2070,7 @@ void EmitX64::EmitVectorMaxU64(EmitContext& ctx, IR::Inst* inst) {
         code.vpsubq(tmp0, y, tmp1);
         code.vpsubq(tmp1, x, tmp1);
         code.vpcmpgtq(tmp1, tmp0, tmp1);
-        code.pblendvb(x, y); // XMM0 is implicit
+        code.pblendvb(x, y);
         ctx.reg_alloc.DefineValue(code, inst, x);
     } else if (code.HasHostFeature(HostFeature::SSE41)) {
         auto const tmp0 = ctx.reg_alloc.UseScratchXmm(code, args[0]);
@@ -2226,7 +2186,6 @@ void EmitX64::EmitVectorMinS64(EmitContext& ctx, IR::Inst* inst) {
         code.pand(tmp1, tmp2);
         code.pandn(tmp2, tmp0);
         code.por(tmp2, tmp1);
-        //code.movdqa(tmp0, tmp2);
         ctx.reg_alloc.DefineValue(code, inst, tmp2);
     }
 }
@@ -2574,7 +2533,7 @@ void EmitX64::EmitVectorPairedAddLower16(EmitContext& ctx, IR::Inst* inst) {
         code.paddd(xmm_a, tmp);
         code.pxor(tmp, tmp);
         code.psrad(xmm_a, 16);
-        code.packssdw(xmm_a, tmp);  // Note: packusdw is SSE4.1, hence the arithmetic shift above.
+        code.packssdw(xmm_a, tmp);
     }
 
     ctx.reg_alloc.DefineValue(code, inst, xmm_a);
@@ -2889,19 +2848,15 @@ static void EmitVectorPairedMinMax16(BlockOfCode& code, EmitContext& ctx, IR::In
     auto const y = ctx.reg_alloc.UseScratchXmm(code, args[1]);
     auto const tmp = ctx.reg_alloc.ScratchXmm(code);
 
-    // swap idxs 1 and 2 within 64-bit lanes so that both registers contain [even, odd, even, odd]-indexed pairs of elements
     code.pshuflw(x, x, 0b11'01'10'00);
     code.pshuflw(y, y, 0b11'01'10'00);
 
     code.pshufhw(x, x, 0b11'01'10'00);
     code.pshufhw(y, y, 0b11'01'10'00);
 
-    // move pairs of even/odd-indexed elements into one register each
 
-    // tmp = x[0, 2], x[4, 6], y[0, 2], y[4, 6]
     code.movaps(tmp, x);
     code.shufps(tmp, y, 0b10'00'10'00);
-    // x   = x[1, 3], x[5, 7], y[1, 3], y[5, 7]
     code.shufps(x, y, 0b11'01'11'01);
 
     if constexpr (std::is_member_function_pointer_v<Function>) {
@@ -3139,14 +3094,10 @@ void EmitX64::EmitVectorPairedMaxLowerS16(EmitContext& ctx, IR::Inst* inst) {
         auto const x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const y = ctx.reg_alloc.UseScratchXmm(code, args[1]);
         auto const tmp = ctx.reg_alloc.ScratchXmm(code);
-        // swap idxs 1 and 2 so that both registers contain even then odd-indexed pairs of elements
         code.pshuflw(x, x, 0b11'01'10'00);
         code.pshuflw(y, y, 0b11'01'10'00);
-        // move pairs of even/odd-indexed elements into one register each
-        // tmp = x[0, 2], y[0, 2], 0s...
         code.movaps(tmp, y);
         code.insertps(tmp, x, 0b01001100);
-        // x   = x[1, 3], y[1, 3], 0s...
         code.insertps(x, y, 0b00011100);
         code.pmaxsw(x, tmp);
         ctx.reg_alloc.DefineValue(code, inst, x);
@@ -3170,10 +3121,8 @@ void EmitX64::EmitVectorPairedMaxLowerS32(EmitContext& ctx, IR::Inst* inst) {
         auto const x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const y = ctx.reg_alloc.UseXmm(code, args[1]);
         auto const tmp = ctx.reg_alloc.ScratchXmm(code);
-        // tmp = x[1], y[1], 0, 0
         code.movaps(tmp, y);
         code.insertps(tmp, x, 0b01001100);
-        // x   = x[0], y[0], 0, 0
         code.insertps(x, y, 0b00011100);
         code.pmaxsd(x, tmp);
         ctx.reg_alloc.DefineValue(code, inst, x);
@@ -3210,14 +3159,10 @@ void EmitX64::EmitVectorPairedMaxLowerU16(EmitContext& ctx, IR::Inst* inst) {
         auto const x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const y = ctx.reg_alloc.UseScratchXmm(code, args[1]);
         auto const tmp = ctx.reg_alloc.ScratchXmm(code);
-        // swap idxs 1 and 2 so that both registers contain even then odd-indexed pairs of elements
         code.pshuflw(x, x, 0b11'01'10'00);
         code.pshuflw(y, y, 0b11'01'10'00);
-        // move pairs of even/odd-indexed elements into one register each
-        // tmp = x[0, 2], y[0, 2], 0s...
         code.movaps(tmp, y);
         code.insertps(tmp, x, 0b01001100);
-        // x   = x[1, 3], y[1, 3], 0s...
         code.insertps(x, y, 0b00011100);
         code.pmaxuw(x, tmp);
         ctx.reg_alloc.DefineValue(code, inst, x);
@@ -3242,10 +3187,8 @@ void EmitX64::EmitVectorPairedMaxLowerU32(EmitContext& ctx, IR::Inst* inst) {
         auto const x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const y = ctx.reg_alloc.UseXmm(code, args[1]);
         auto const tmp = ctx.reg_alloc.ScratchXmm(code);
-        // tmp = x[1], y[1], 0, 0
         code.movaps(tmp, y);
         code.insertps(tmp, x, 0b01001100);
-        // x   = x[0], y[0], 0, 0
         code.insertps(x, y, 0b00011100);
         code.pmaxud(x, tmp);
         ctx.reg_alloc.DefineValue(code, inst, x);
@@ -3290,14 +3233,10 @@ void EmitX64::EmitVectorPairedMinLowerS16(EmitContext& ctx, IR::Inst* inst) {
         auto const x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const y = ctx.reg_alloc.UseScratchXmm(code, args[1]);
         auto const tmp = ctx.reg_alloc.ScratchXmm(code);
-        // swap idxs 1 and 2 so that both registers contain even then odd-indexed pairs of elements
         code.pshuflw(x, x, 0b11'01'10'00);
         code.pshuflw(y, y, 0b11'01'10'00);
-        // move pairs of even/odd-indexed elements into one register each
-        // tmp = x[0, 2], y[0, 2], 0s...
         code.movaps(tmp, y);
         code.insertps(tmp, x, 0b01001100);
-        // x   = x[1, 3], y[1, 3], 0s...
         code.insertps(x, y, 0b00011100);
         code.pminsw(x, tmp);
         ctx.reg_alloc.DefineValue(code, inst, x);
@@ -3321,10 +3260,8 @@ void EmitX64::EmitVectorPairedMinLowerS32(EmitContext& ctx, IR::Inst* inst) {
         auto const x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const y = ctx.reg_alloc.UseXmm(code, args[1]);
         auto const tmp = ctx.reg_alloc.ScratchXmm(code);
-        // tmp = x[1], y[1], 0, 0
         code.movaps(tmp, y);
         code.insertps(tmp, x, 0b01001100);
-        // x   = x[0], y[0], 0, 0
         code.insertps(x, y, 0b00011100);
         code.pminsd(x, tmp);
         ctx.reg_alloc.DefineValue(code, inst, x);
@@ -3361,14 +3298,10 @@ void EmitX64::EmitVectorPairedMinLowerU16(EmitContext& ctx, IR::Inst* inst) {
         auto const x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const y = ctx.reg_alloc.UseScratchXmm(code, args[1]);
         auto const tmp = ctx.reg_alloc.ScratchXmm(code);
-        // swap idxs 1 and 2 so that both registers contain even then odd-indexed pairs of elements
         code.pshuflw(x, x, 0b11'01'10'00);
         code.pshuflw(y, y, 0b11'01'10'00);
-        // move pairs of even/odd-indexed elements into one register each
-        // tmp = x[0, 2], y[0, 2], 0s...
         code.movaps(tmp, y);
         code.insertps(tmp, x, 0b01001100);
-        // x   = x[1, 3], y[1, 3], 0s...
         code.insertps(x, y, 0b00011100);
         code.pminuw(x, tmp);
         ctx.reg_alloc.DefineValue(code, inst, x);
@@ -3395,10 +3328,8 @@ void EmitX64::EmitVectorPairedMinLowerU32(EmitContext& ctx, IR::Inst* inst) {
         auto const x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const y = ctx.reg_alloc.UseXmm(code, args[1]);
         auto const tmp = ctx.reg_alloc.ScratchXmm(code);
-        // tmp = x[1], y[1], 0, 0
         code.movaps(tmp, y);
         code.insertps(tmp, x, 0b01001100);
-        // x   = x[0], y[0], 0, 0
         code.insertps(x, y, 0b00011100);
         code.pminud(x, tmp);
         ctx.reg_alloc.DefineValue(code, inst, x);
@@ -3574,8 +3505,8 @@ void EmitX64::EmitVectorPopulationCount(EmitContext& ctx, IR::Inst* inst) {
         code.movdqa(high_a, low_a);
         code.psrlw(high_a, 4);
         code.movdqa(tmp1, code.Const(xword, 0x0F0F0F0F0F0F0F0F, 0x0F0F0F0F0F0F0F0F));
-        code.pand(high_a, tmp1);  // High nibbles
-        code.pand(low_a, tmp1);   // Low nibbles
+        code.pand(high_a, tmp1);
+        code.pand(low_a, tmp1);
 
         code.movdqa(tmp1, code.Const(xword, 0x0302020102010100, 0x0403030203020201));
         code.movdqa(tmp2, tmp1);
@@ -3610,12 +3541,10 @@ void EmitX64::EmitVectorReverseBits(EmitContext& ctx, IR::Inst* inst) {
         code.psrld(high_nibble_reg, 4);
 
         if (code.HasHostFeature(HostFeature::SSSE3)) {
-            // High lookup
             auto const high_reversed_reg = ctx.reg_alloc.ScratchXmm(code);
             code.movdqa(high_reversed_reg, code.Const(xword, 0xE060A020C0408000, 0xF070B030D0509010));
             code.pshufb(high_reversed_reg, data);
 
-            // Low lookup (low nibble equivalent of the above)
             code.movdqa(data, code.Const(xword, 0x0E060A020C040800, 0x0F070B030D050901));
             code.pshufb(data, high_nibble_reg);
             code.por(data, high_reversed_reg);
@@ -3730,15 +3659,12 @@ void EmitX64::EmitVectorReduceAdd8(EmitContext& ctx, IR::Inst* inst) {
     auto const data = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     auto const temp = xmm0;
 
-    // Add upper elements to lower elements
     code.pshufd(temp, data, 0b01'00'11'10);
     code.paddb(data, temp);
 
-    // Add adjacent 8-bit values into 64-bit lanes
     code.pxor(temp, temp);
     code.psadbw(data, temp);
 
-    // Zero-extend lower 8-bits
     code.pslldq(data, 15);
     code.psrldq(data, 15);
 
@@ -3757,18 +3683,14 @@ void EmitX64::EmitVectorReduceAdd16(EmitContext& ctx, IR::Inst* inst) {
         code.phaddw(data, xmm0);
         code.phaddw(data, xmm0);
     } else {
-        // Add upper elements to lower elements
         code.pshufd(temp, data, 0b00'01'10'11);
         code.paddw(data, temp);
 
-        // Add pairs of 16-bit values into 32-bit lanes
         code.movdqa(temp, code.Const(xword, 0x0001000100010001, 0x0001000100010001));
         code.pmaddwd(data, temp);
 
-        // Sum adjacent 32-bit lanes
         code.pshufd(temp, data, 0b10'11'00'01);
         code.paddd(data, temp);
-        // Zero-extend lower 16-bits
         code.pslldq(data, 14);
         code.psrldq(data, 14);
     }
@@ -3782,11 +3704,9 @@ void EmitX64::EmitVectorReduceAdd32(EmitContext& ctx, IR::Inst* inst) {
     auto const data = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     auto const temp = xmm0;
 
-    // Add upper elements to lower elements(reversed)
     code.pshufd(temp, data, 0b00'01'10'11);
     code.paddd(data, temp);
 
-    // Sum adjacent 32-bit lanes
     if (code.HasHostFeature(HostFeature::SSSE3)) {
         code.phaddd(data, data);
     } else {
@@ -3794,7 +3714,6 @@ void EmitX64::EmitVectorReduceAdd32(EmitContext& ctx, IR::Inst* inst) {
         code.paddd(data, temp);
     }
 
-    // shift upper-most result into lower-most lane
     code.psrldq(data, 12);
 
     ctx.reg_alloc.DefineValue(code, inst, data);
@@ -3806,11 +3725,9 @@ void EmitX64::EmitVectorReduceAdd64(EmitContext& ctx, IR::Inst* inst) {
     auto const data = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     auto const temp = xmm0;
 
-    // Add upper elements to lower elements
     code.pshufd(temp, data, 0b01'00'11'10);
     code.paddq(data, temp);
 
-    // Zero-extend lower 64-bits
     code.movq(data, data);
 
     ctx.reg_alloc.DefineValue(code, inst, data);
@@ -3967,40 +3884,22 @@ static void EmitUnsignedRoundingShiftLeft(BlockOfCode& code, EmitContext& ctx, I
     auto const a = ctx.reg_alloc.UseXmm(code, args[0]);
     auto const b = ctx.reg_alloc.UseXmm(code, args[1]);
 
-    // positive values of b are left shifts, while negative values are (positive) rounding right shifts
-    // only the lowest byte of each element is read as the shift amount
-    // conveniently, the behavior of bit shifts greater than element width is the same in NEON and SSE/AVX - filled with zeros
     auto const shift_amount = ctx.reg_alloc.ScratchXmm(code);
     code.vpabsb(shift_amount, b);
     code.vpand(shift_amount, shift_amount, code.BConst<esize>(xword, 0xFF));
 
-    // if b is positive, do a normal left shift
     auto const left_shift = ctx.reg_alloc.ScratchXmm(code);
     ICODE(vpsllv)(left_shift, a, shift_amount);
 
-    // if b is negative, compute the rounding right shift
-    // ARM documentation describes it as:
-    // res = (a + (1 << (b - 1))) >> b
-    // however, this may result in overflow if implemented directly as described
-    // as such, it is more convenient and correct to implement the operation as:
-    // tmp = (a >> (b - 1)) & 1
-    // res = (a >> b) + tmp
-    // to add the value of the last bit to be shifted off to the result of the right shift
     auto const right_shift = ctx.reg_alloc.ScratchXmm(code);
     code.vmovdqa(xmm0, code.BConst<esize>(xword, 1));
 
-    // find value of last bit to be shifted off
     ICODE(vpsub)(right_shift, shift_amount, xmm0);
     ICODE(vpsrlv)(right_shift, a, right_shift);
     code.vpand(right_shift, right_shift, xmm0);
-    // compute standard right shift
     ICODE(vpsrlv)(xmm0, a, shift_amount);
-    // combine results
     ICODE(vpadd)(right_shift, xmm0, right_shift);
 
-    // blend based on the sign bit of the lowest byte of each element of b
-    // using the sse forms of pblendv over avx because they have considerably better latency & throughput on intel processors
-    // note that this uses xmm0 as an implicit argument
     ICODE(vpsll)(xmm0, b, u8(esize - 8));
     if constexpr (esize == 32) {
         code.blendvps(left_shift, right_shift);
@@ -4143,7 +4042,6 @@ static void EmitVectorSignedAbsoluteDifference(size_t esize, EmitContext& ctx, I
     auto const y = ctx.reg_alloc.UseXmm(code, args[1]);
     auto const tmp = ctx.reg_alloc.ScratchXmm(code);
 
-    // only signed 16-bit min/max are available below SSE4.1
     if (code.HasHostFeature(HostFeature::SSE41) || esize == 16) {
         code.movdqa(tmp, x);
 
@@ -4280,7 +4178,6 @@ void EmitX64::EmitVectorSignedMultiply32(EmitContext& ctx, IR::Inst* inst) {
     auto const upper_result = ctx.reg_alloc.ScratchXmm(code);
     auto const lower_result = ctx.reg_alloc.ScratchXmm(code);
 
-    // calculate sign correction
     code.movdqa(tmp, x);
     code.movdqa(sign_correction, y);
     code.psrad(tmp, 31);
@@ -4290,14 +4187,12 @@ void EmitX64::EmitVectorSignedMultiply32(EmitContext& ctx, IR::Inst* inst) {
     code.paddd(sign_correction, tmp);
     code.pand(sign_correction, code.Const(xword, 0x7FFFFFFF7FFFFFFF, 0x7FFFFFFF7FFFFFFF));
 
-    // calculate unsigned multiply
     code.movdqa(tmp, x);
     code.pmuludq(tmp, y);
     code.psrlq(x, 32);
     code.psrlq(y, 32);
     code.pmuludq(x, y);
 
-    // put everything into place
     code.pcmpeqw(upper_result, upper_result);
     code.pcmpeqw(lower_result, lower_result);
     code.psllq(upper_result, 32);
@@ -4324,13 +4219,7 @@ static void EmitVectorSignedSaturatedAbs(size_t esize, BlockOfCode& code, EmitCo
     auto const data = ctx.reg_alloc.UseScratchXmm(code, args[0]);
     const Xbyak::Reg32 bit = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-    // SSE absolute value functions return an unsigned result
-    // this means abs(SIGNED_MIN) returns its value unchanged, leaving the most significant bit set
-    // so doing a movemask operation on the result of abs(data) before processing saturation is enough to determine
-    // if the QC bit needs to be set
 
-    // to perform the actual saturation, either do a minimum operation with a vector of SIGNED_MAX,
-    // or shift in sign bits to create a mask of (msb == 1 ? -1 : 0), then add to the result vector
     switch (esize) {
     case 8: {
         if (code.HasHostFeature(HostFeature::SSSE3)) {
@@ -4355,7 +4244,7 @@ static void EmitVectorSignedSaturatedAbs(size_t esize, BlockOfCode& code, EmitCo
             code.pmaxsw(data, temp);
         }
         code.pmovmskb(bit, data);
-        code.and_(bit, 0xAAAA);  // toggle mask bits that aren't the msb of an int16 to 0
+        code.and_(bit, 0xAAAA);
 
         if (code.HasHostFeature(HostFeature::SSE41)) {
             code.pminuw(data, code.BConst<16>(xword, 0x7FFF));
@@ -4403,12 +4292,9 @@ static void EmitVectorSignedSaturatedAbs(size_t esize, BlockOfCode& code, EmitCo
 
         auto const tmp = xmm0;
         if (code.HasHostFeature(HostFeature::SSE42)) {
-            // create a -1 mask if msb is set
             code.pxor(tmp, tmp);
             code.pcmpgtq(tmp, data);
         } else {
-            // replace the lower part of each 64-bit value with the upper 32 bits,
-            // then shift in sign bits from there
             code.pshufd(tmp, data, 0b11110101);
             code.psrad(tmp, 31);
         }
@@ -4487,7 +4373,6 @@ static void EmitVectorSignedSaturatedAccumulateUnsigned(BlockOfCode& code, EmitC
     }
 
     if (code.HasHostFeature(HostFeature::AVX512_Ortho)) {
-        // xmm0 = majority(~y, x, res)
         code.vpternlogd(xmm0, x, result, 0b10001110);
     } else if (code.HasHostFeature(HostFeature::AVX)) {
         code.vpor(tmp, x, result);
@@ -4706,7 +4591,6 @@ void EmitVectorSignedSaturatedDoublingMultiply32(BlockOfCode& code, EmitContext&
     auto const sign_correction = ctx.reg_alloc.ScratchXmm(code);
     auto const result = ctx.reg_alloc.ScratchXmm(code);
 
-    // calculate sign correction
     code.movdqa(tmp, x);
     code.movdqa(sign_correction, y);
     code.psrad(tmp, 31);
@@ -4716,14 +4600,12 @@ void EmitVectorSignedSaturatedDoublingMultiply32(BlockOfCode& code, EmitContext&
     code.paddd(sign_correction, tmp);
     code.pslld(sign_correction, 1);
 
-    // unsigned multiply
     code.movdqa(tmp, x);
     code.pmuludq(tmp, y);
     code.psrlq(x, 32);
     code.psrlq(y, 32);
     code.pmuludq(x, y);
 
-    // double
     code.paddq(tmp, tmp);
     code.paddq(x, x);
 
@@ -4733,7 +4615,6 @@ void EmitVectorSignedSaturatedDoublingMultiply32(BlockOfCode& code, EmitContext&
         code.paddq(x, result);
     }
 
-    // put everything into place
     code.pcmpeqw(result, result);
     code.psllq(result, 32);
     code.pand(result, x);
@@ -4916,7 +4797,7 @@ static void EmitVectorSignedSaturatedNarrowToUnsigned(size_t original_esize, Blo
         break;
     case 32:
         ASSERT(code.HasHostFeature(HostFeature::SSE41));
-        code.packusdw(dest, xmm0);  // SSE4.1
+        code.packusdw(dest, xmm0);
         code.movdqa(reconstructed, dest);
         code.punpcklwd(reconstructed, xmm0);
         break;
@@ -5009,7 +4890,6 @@ static void EmitVectorSignedSaturatedNeg(size_t esize, BlockOfCode& code, EmitCo
     code.movdqa(tmp, data);
     vector_equality(tmp, mask);
 
-    // Perform negation
     code.pxor(zero, zero);
     switch (esize) {
     case 8:
@@ -5028,7 +4908,6 @@ static void EmitVectorSignedSaturatedNeg(size_t esize, BlockOfCode& code, EmitCo
         break;
     }
 
-    // Check if any elements matched the mask prior to performing saturation. If so, set the Q bit.
     const Xbyak::Reg32 bit = ctx.reg_alloc.ScratchGpr(code).cvt32();
     code.pmovmskb(bit, tmp);
     code.or_(code.dword[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_qc], bit);
@@ -5079,7 +4958,6 @@ static bool VectorSignedSaturatedRoundingShiftLeft(VectorArray<T>& dst, const Ve
         const T element = data[i];
         const s64 shift = s64(s8(shift_values[i] & 0xFF));
         if (shift < 0) {
-            // (element + 2^(n-1)) >> n without the intermediate overflowing
             const s64 n = -shift;
             dst[i] = n >= bit_size ? T(0) : T((element >> n) + ((element >> (n - 1)) & 1));
         } else if (element == 0) {
@@ -5113,8 +4991,6 @@ void EmitX64::EmitVectorSignedSaturatedRoundingShiftLeft64(EmitContext& ctx, IR:
     EmitTwoArgumentFallbackWithSaturation(code, ctx, inst, VectorSignedSaturatedRoundingShiftLeft<s64>);
 }
 
-// MSVC requires the capture within the saturate lambda, but it's
-// determined to be unnecessary via clang and GCC.
 #ifdef __clang__
 #    pragma clang diagnostic push
 #    pragma clang diagnostic ignored "-Wunused-lambda-capture"
@@ -5294,7 +5170,6 @@ void EmitX64::EmitVectorSignedSaturatedShiftLeftUnsigned32(EmitContext& ctx, IR:
         }
         code.or_(code.byte[code.ABI_JIT_PTR + code.GetJitStateInfo().offsetof_fpsr_qc], tmp_flag.cvt8());
         ctx.reg_alloc.DefineValue(code, inst, tmp0);
-//        EmitTwoArgumentFallbackWithSaturationAndImmediate(code, ctx, inst, VectorSignedSaturatedShiftLeftUnsigned<s32>);
     }
 }
 
@@ -5319,7 +5194,6 @@ void EmitX64::EmitVectorSub64(EmitContext& ctx, IR::Inst* inst) {
 }
 
 void EmitX64::EmitVectorTable(EmitContext&, IR::Inst* inst) {
-    // Do nothing. We *want* to hold on to the refcount for our arguments, so VectorTableLookup can use our arguments.
     ASSERT(inst->UseCount() == 1 && "Table cannot be used multiple times");
 }
 
@@ -5587,7 +5461,6 @@ void EmitX64::EmitVectorTableLookup128(EmitContext& ctx, IR::Inst* inst) {
         code.vpcmpub(k1, indicies, code.BConst<8>(xword, 2 * 16), CmpInt::LessThan);
         code.vpcmpub(k2, indicies, code.BConst<8>(xword, 4 * 16), CmpInt::LessThan);
 
-        // Handle vector-table 0,1
         auto const xmm_table0 = ctx.reg_alloc.UseXmm(code, table[0]);
         auto const xmm_table1 = ctx.reg_alloc.UseXmm(code, table[1]);
 
@@ -5596,7 +5469,6 @@ void EmitX64::EmitVectorTableLookup128(EmitContext& ctx, IR::Inst* inst) {
         ctx.reg_alloc.Release(xmm_table0);
         ctx.reg_alloc.Release(xmm_table1);
 
-        // Handle vector-table 2,3
         auto const xmm_table2 = ctx.reg_alloc.UseXmm(code, table[2]);
         auto const xmm_table3 = ctx.reg_alloc.UseXmm(code, table[3]);
 
@@ -5617,7 +5489,6 @@ void EmitX64::EmitVectorTableLookup128(EmitContext& ctx, IR::Inst* inst) {
         code.vpcmpub(k1, indicies, code.BConst<8>(xword, 2 * 16), CmpInt::LessThan);
         code.vpcmpub(k2, indicies, code.BConst<8>(xword, 3 * 16), CmpInt::LessThan);
 
-        // Handle vector-table 0,1
         auto const xmm_table0 = ctx.reg_alloc.UseXmm(code, table[0]);
         auto const xmm_table1 = ctx.reg_alloc.UseXmm(code, table[1]);
 
@@ -5626,7 +5497,6 @@ void EmitX64::EmitVectorTableLookup128(EmitContext& ctx, IR::Inst* inst) {
         ctx.reg_alloc.Release(xmm_table0);
         ctx.reg_alloc.Release(xmm_table1);
 
-        // Handle vector-table 2
         auto const xmm_table2 = ctx.reg_alloc.UseXmm(code, table[2]);
 
         code.kandnw(k1, k1, k2);
@@ -5916,7 +5786,6 @@ void EmitX64::EmitVectorUnsignedAbsoluteDifference32(EmitContext& ctx, IR::Inst*
         code.vpsubd(tmp0, tmp0, tmp2);
         ctx.reg_alloc.DefineValue(code, inst, tmp0);
     } else if (code.HasHostFeature(HostFeature::SSE41)) {
-        // See https://stackoverflow.com/questions/3380785/compute-the-absolute-difference-between-unsigned-integers-using-sse/3527267#3527267
         auto const temp = ctx.reg_alloc.ScratchXmm(code);
         auto const x = ctx.reg_alloc.UseScratchXmm(code, args[0]);
         auto const y = ctx.reg_alloc.UseXmm(code, args[1]);
@@ -5938,7 +5807,6 @@ void EmitX64::EmitVectorUnsignedAbsoluteDifference32(EmitContext& ctx, IR::Inst*
         code.psubd(tmp0, tmp1);
         code.pxor(tmp0, tmp2);
         code.psubd(tmp2, tmp0);
-        //code.movdqa(tmp0, tmp2);
         ctx.reg_alloc.DefineValue(code, inst, tmp2);
     }
 }
@@ -6015,14 +5883,12 @@ void EmitX64::EmitVectorUnsignedMultiply32(EmitContext& ctx, IR::Inst* inst) {
         auto const upper_result = upper_inst ? ctx.reg_alloc.ScratchXmm(code) : Xbyak::Xmm{-1};
         auto const lower_result = lower_inst ? ctx.reg_alloc.ScratchXmm(code) : Xbyak::Xmm{-1};
 
-        // calculate unsigned multiply
         code.movdqa(tmp, x);
         code.pmuludq(tmp, y);
         code.psrlq(x, 32);
         code.psrlq(y, 32);
         code.pmuludq(x, y);
 
-        // put everything into place - only if needed
         if (upper_inst) code.pcmpeqw(upper_result, upper_result);
         if (lower_inst) code.pcmpeqw(lower_result, lower_result);
         if (upper_inst) code.psllq(upper_result, 32);
@@ -6070,16 +5936,12 @@ void EmitX64::EmitVectorUnsignedRecipSqrtEstimate(EmitContext& ctx, IR::Inst* in
     });
 }
 
-// Simple generic case for 8, 16, and 32-bit values. 64-bit values
-// will need to be special-cased as we can't simply use a larger integral size.
 template<typename T, typename U = std::make_unsigned_t<T>>
     requires std::is_signed_v<T>
 static bool EmitVectorUnsignedSaturatedAccumulateSigned(VectorArray<U>& result, const VectorArray<T>& lhs, const VectorArray<T>& rhs) {
     static_assert(mcl::bitsizeof<T> < 64, "T must be less than 64 bits in size.");
     bool qc_flag = false;
     for (size_t i = 0; i < result.size(); i++) {
-        // We treat rhs' members as unsigned, so cast to unsigned before signed to inhibit sign-extension.
-        // We use the unsigned equivalent of T, as we want zero-extension to occur, rather than a plain move.
         const s64 x = s64{lhs[i]};
         const s64 y = s64(std::make_unsigned_t<U>(rhs[i]));
         const s64 sum = x + y;
@@ -6118,7 +5980,6 @@ void EmitX64::EmitVectorUnsignedSaturatedAccumulateSigned64(EmitContext& ctx, IR
             const u64 y = rhs[i];
             const u64 res = x + y;
 
-            // Check sign bits to determine if an overflow occurred.
             if ((~x & y & ~res) & 0x8000000000000000) {
                 result[i] = UINT64_MAX;
                 qc_flag = true;
@@ -6182,7 +6043,6 @@ static bool VectorUnsignedSaturatedRoundingShiftLeft(VectorArray<T>& dst, const 
         const T element = data[i];
         const s64 shift = s64(s8(shift_values[i] & 0xFF));
         if (shift < 0) {
-            // (element + 2^(n-1)) >> n without the intermediate overflowing
             const s64 n = -shift;
             dst[i] = n > bit_size ? T(0) : T((n == bit_size ? T(0) : T(element >> n)) + ((element >> (n - 1)) & 1));
         } else if (element == 0) {
@@ -6314,7 +6174,7 @@ void EmitX64::EmitVectorZeroUpper(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     auto const a = ctx.reg_alloc.UseScratchXmm(code, args[0]);
 
-    code.movq(a, a);  // TODO: !IsLastUse
+    code.movq(a, a);
 
     ctx.reg_alloc.DefineValue(code, inst, a);
 }
@@ -6325,6 +6185,6 @@ void EmitX64::EmitZeroVector(EmitContext& ctx, IR::Inst* inst) {
     ctx.reg_alloc.DefineValue(code, inst, a);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}
 
 #undef ICODE

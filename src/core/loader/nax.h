@@ -13,25 +13,17 @@ class System;
 
 namespace FileSys {
 class NAX;
-} // namespace FileSys
+}
 
 namespace Loader {
 
 class AppLoader_NCA;
 
-/// Loads a NAX file
 class AppLoader_NAX final : public AppLoader {
 public:
     explicit AppLoader_NAX(FileSys::VirtualFile file_);
     ~AppLoader_NAX() override;
 
-    /**
-     * Identifies whether or not the given file is a NAX file.
-     *
-     * @param nax_file The file to identify.
-     *
-     * @return FileType::NAX, or FileType::Error if the file is not a NAX file.
-     */
     static FileType IdentifyType(const FileSys::VirtualFile& nax_file);
 
     FileType GetFileType() const override;
@@ -51,4 +43,4 @@ private:
     std::unique_ptr<AppLoader_NCA> nca_loader;
 };
 
-} // namespace Loader
+}

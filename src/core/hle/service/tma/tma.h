@@ -12,4 +12,4 @@ class System;
 
 namespace Service::TMA {
 void LoopProcess(Core::System& system);
-} // namespace Service::TMA
+}

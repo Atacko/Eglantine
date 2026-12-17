@@ -148,4 +148,4 @@ DescriptorBufferRing::Allocation DescriptorBufferRing::Allocate(Scheduler& sched
     };
 }
 
-} // namespace Vulkan
+}

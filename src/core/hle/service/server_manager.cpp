@@ -106,19 +106,14 @@ ServerManager::ServerManager(Core::System& system)
     : m_system{system}
     , m_selection_mutex{system}
 {
-    // Servers are made on their own host thread: workers started later belong to its process
-    // (with save states on: their loads replay requests from application threads).
     m_host_process = Kernel::GetCurrentProcessPointer(system.Kernel());
     m_host_process_known = Core::SaveState::Enabled();
 
-    // Initialize event.
     m_wakeup_event = Kernel::KEvent::Create(system.Kernel());
     m_wakeup_event->Initialize(m_system.Kernel(), nullptr);
 
-    // Register event.
     Kernel::KEvent::Register(system.Kernel(), m_wakeup_event);
 
-    // Link to holder.
     m_wakeup_holder.emplace(std::addressof(m_wakeup_event->GetReadableEvent()));
     m_wakeup_holder->LinkToMultiWait(std::addressof(m_deferred_list));
 
@@ -128,14 +123,11 @@ ServerManager::ServerManager(Core::System& system)
 ServerManager::~ServerManager() {
     m_system.Kernel().UnregisterServerManager(this);
 
-    // Signal stop.
     m_stop_source.request_stop();
     m_wakeup_event->Signal(m_system.Kernel());
 
-    // Wait for processing to stop.
     m_stopped.Wait();
 
-    // Clean up ports.
     auto port_it = m_servers.begin();
     while (port_it != m_servers.end()) {
         auto* const port = std::addressof(*port_it);
@@ -143,7 +135,6 @@ ServerManager::~ServerManager() {
         delete port;
     }
 
-    // Clean up sessions.
     auto session_it = m_sessions.begin();
     while (session_it != m_sessions.end()) {
         auto* const session = std::addressof(*session_it);
@@ -151,13 +142,11 @@ ServerManager::~ServerManager() {
         delete session;
     }
 
-    // Close wakeup event.
     m_wakeup_event->GetReadableEvent().Close(m_system.Kernel());
     m_wakeup_event->Close(m_system.Kernel());
 
     if (m_deferral_event) {
         m_deferral_event->GetReadableEvent().Close(m_system.Kernel());
-        // Write event is owned by ServiceManager
     }
 }
 
@@ -167,16 +156,13 @@ void ServerManager::RunServer(std::unique_ptr<ServerManager>&& server_manager) {
 
 Result ServerManager::RegisterSession(Kernel::KServerSession* server_session,
                                       std::shared_ptr<SessionRequestManager> manager) {
-    // We are taking ownership of the server session, so don't open it.
     auto* session = new Session(m_system.Kernel(), server_session, std::move(manager));
 
-    // Begin tracking the server session.
     {
         std::scoped_lock ll{m_deferred_list_mutex};
         m_sessions.push_back(*session);
     }
 
-    // Register to wait on the session.
     this->LinkToDeferredList(session);
 
     R_SUCCEED();
@@ -185,22 +171,18 @@ Result ServerManager::RegisterSession(Kernel::KServerSession* server_session,
 Result ServerManager::RegisterNamedService(const std::string& service_name,
                                            SessionRequestHandlerFactory&& handler_factory,
                                            u32 max_sessions) {
-    // Add the new server to sm: and get the moved server port.
     Kernel::KServerPort* server_port{};
     R_ASSERT(m_system.ServiceManager().RegisterService(std::addressof(server_port), service_name,
                                                        max_sessions, handler_factory));
 
-    // We are taking ownership of the server port, so don't open it.
     auto* server = new Port(m_system.Kernel(), server_port, std::move(handler_factory),
                             CreationKind::SmService, service_name);
 
-    // Begin tracking the server port.
     {
         std::scoped_lock ll{m_deferred_list_mutex};
         m_servers.push_back(*server);
     }
 
-    // Register to wait on the server port.
     this->LinkToDeferredList(server);
 
     R_SUCCEED();
@@ -209,84 +191,65 @@ Result ServerManager::RegisterNamedService(const std::string& service_name,
 Result ServerManager::RegisterNamedService(const std::string& service_name,
                                            std::shared_ptr<SessionRequestHandler>&& handler,
                                            u32 max_sessions) {
-    // Make the factory.
     const auto HandlerFactory = [handler]() { return handler; };
 
-    // Register the service with the new factory.
     R_RETURN(this->RegisterNamedService(service_name, std::move(HandlerFactory), max_sessions));
 }
 
 Result ServerManager::ManageNamedPort(const std::string& service_name,
                                       SessionRequestHandlerFactory&& handler_factory,
                                       u32 max_sessions) {
-    // Create a new port.
     auto* port = Kernel::KPort::Create(m_system.Kernel());
     port->Initialize(m_system.Kernel(), max_sessions, false, 0);
 
-    // Register the port.
     Kernel::KPort::Register(m_system.Kernel(), port);
 
-    // Ensure that our reference to the port is closed if we fail to register it.
     SCOPE_EXIT {
         port->GetClientPort().Close(m_system.Kernel());
         port->GetServerPort().Close(m_system.Kernel());
     };
 
-    // Register the object name with the kernel.
     R_TRY(Kernel::KObjectName::NewFromName(m_system.Kernel(), std::addressof(port->GetClientPort()),
                                            service_name.c_str()));
 
-    // Open a new reference to the server port.
     port->GetServerPort().Open(m_system.Kernel());
 
-    // Transfer ownership into a new port object.
     auto* server = new Port(m_system.Kernel(), std::addressof(port->GetServerPort()),
                             std::move(handler_factory), CreationKind::NamedPort, service_name);
 
-    // Begin tracking the port.
     {
         std::scoped_lock ll{m_deferred_list_mutex};
         m_servers.push_back(*server);
     }
 
-    // Register to wait on the port.
     this->LinkToDeferredList(server);
 
-    // We succeeded.
     R_SUCCEED();
 }
 
 Result ServerManager::ManageDeferral(Kernel::KEvent** out_event) {
-    // Create a new event.
     m_deferral_event = Kernel::KEvent::Create(m_system.Kernel());
     ASSERT(m_deferral_event != nullptr);
 
-    // Initialize the event.
     m_deferral_event->Initialize(m_system.Kernel(), nullptr);
 
-    // Register the event.
     Kernel::KEvent::Register(m_system.Kernel(), m_deferral_event);
 
-    // Set the output.
     *out_event = m_deferral_event;
 
-    // Register to wait on the event.
     m_deferral_holder.emplace(std::addressof(m_deferral_event->GetReadableEvent()));
     m_deferral_holder->SetUserData(static_cast<uintptr_t>(UserDataTag::DeferEvent));
     this->LinkToDeferredList(std::addressof(*m_deferral_holder));
 
-    // We succeeded.
     R_SUCCEED();
 }
 
 void ServerManager::SetDeferralCancelHandler(DeferralCancelHandler&& handler) {
-    // Server threads read the handler without a lock, so none may run yet.
     ASSERT(m_threads.empty());
     m_deferral_cancel_handler = std::move(handler);
 }
 
 void ServerManager::StartAdditionalHostThreads(const char* name, size_t num_threads) {
-    // A service may request workers on first use, including concurrent session opens.
     std::scoped_lock lock{m_deferred_list_mutex};
     if (m_stop_source.stop_requested()) {
         return;
@@ -309,8 +272,6 @@ void ServerManager::StartAdditionalHostThreads(const char* name, size_t num_thre
 
 Result ServerManager::LoopProcess() {
     SCOPE_EXIT {
-        // The caller can hold service state on its stack (AM's WindowSystem).
-        // Join all workers before returning to it, outside the deferred-list lock.
         std::vector<std::jthread> workers;
         {
             std::scoped_lock lock{m_deferred_list_mutex};
@@ -324,13 +285,11 @@ Result ServerManager::LoopProcess() {
 }
 
 void ServerManager::LinkToDeferredList(MultiWaitHolder* holder) {
-    // Link.
     {
         std::scoped_lock lk{m_deferred_list_mutex};
         holder->LinkToMultiWait(std::addressof(m_deferred_list));
     }
 
-    // Signal the wakeup event.
     m_wakeup_event->Signal(m_system.Kernel());
 }
 
@@ -340,23 +299,19 @@ void ServerManager::LinkDeferred() {
 }
 
 MultiWaitHolder* ServerManager::WaitSignaled() {
-    // Ensure we are the only thread waiting for this server.
     std::scoped_lock lk{m_selection_mutex};
 
     while (true) {
         this->LinkDeferred();
 
-        // If we're done, return before we start waiting.
         if (m_stop_source.stop_requested()) {
             return nullptr;
         }
 
         auto* selected = m_multi_wait.WaitAny(m_system.Kernel());
         if (selected == std::addressof(*m_wakeup_holder)) {
-            // Clear and restart if we were woken up.
             m_wakeup_event->Clear(m_system.Kernel());
         } else {
-            // Unlink and handle the event.
             selected->UnlinkFromMultiWait();
             return selected;
         }
@@ -395,16 +350,13 @@ Result ServerManager::LoopProcessImpl() {
 }
 
 Result ServerManager::OnPortEvent(Port* server) {
-    // Accept a new server session.
     auto* server_port = static_cast<Kernel::KServerPort*>(server->GetNativeHandle());
     Kernel::KServerSession* server_session = server_port->AcceptSession(m_system.Kernel());
     if (server_session == nullptr) {
-        // TryAcceptSessionForPort (save state load) took the session first.
         this->LinkToDeferredList(server);
         R_SUCCEED();
     }
 
-    // Create the session manager and install the handler.
     auto manager = std::make_shared<SessionRequestManager>(m_system.Kernel(), *this);
     manager->SetSessionHandler(server->CreateHandler());
     if (Core::SaveState::Enabled()) {
@@ -412,24 +364,19 @@ Result ServerManager::OnPortEvent(Port* server) {
             MakeCreationNode(server->GetCreationKind(), server->GetServiceName()));
     }
 
-    // Create and register the new session.
     this->RegisterSession(server_session, std::move(manager));
 
-    // Resume tracking the port.
     this->LinkToDeferredList(server);
 
-    // We succeeded.
     R_SUCCEED();
 }
 
 Result ServerManager::OnSessionEvent(Session* session) {
     Result res = ResultSuccess;
 
-    // Try to receive a message.
     auto* server_session = static_cast<Kernel::KServerSession*>(session->GetNativeHandle());
     res = server_session->ReceiveRequestHLE(m_system.Kernel(), &session->GetContext(), session->GetManager());
 
-    // If the session has been closed, we're done.
     if (res == Kernel::ResultSessionClosed) {
         this->DestroySession(session);
         R_SUCCEED();
@@ -437,7 +384,6 @@ Result ServerManager::OnSessionEvent(Session* session) {
 
     R_ASSERT(res);
 
-    // Complete the sync request with deferral handling.
     R_RETURN(this->CompleteSyncRequest(session));
 }
 
@@ -445,14 +391,10 @@ Result ServerManager::CompleteSyncRequest(Session* session) {
     Result res = ResultSuccess;
     Result service_res = ResultSuccess;
 
-    // Complete the request. We have exclusive access to this session.
     auto* server_session = static_cast<Kernel::KServerSession*>(session->GetNativeHandle());
     while (true) {
-        // Mark the request as not deferred.
         session->GetContext()->SetIsDeferred(false);
 
-        // A deferral event handled while the request runs takes the deferred list before this
-        // session can join it; the epoch tells whether that happened.
         const u64 deferral_epoch = [this] {
             std::scoped_lock ll{m_deferred_list_mutex};
             return m_deferral_epoch;
@@ -464,19 +406,10 @@ Result ServerManager::CompleteSyncRequest(Session* session) {
             break;
         }
 
-        // Only the deferral event retries a deferred request.
         ASSERT_MSG(m_deferral_event != nullptr, "Request deferred without a deferral event");
 
-        // The session is not waited on while its request is deferred, so it signals the deferral
-        // event once its client closes. Set before the check for a closed client below, the
-        // event cannot miss a close that the check does not see.
         server_session->SetClientClosedEvent(m_system.Kernel(), m_deferral_event);
 
-        // Insert into the deferred session list, unless the client closed, which retires the
-        // request, or a deferral event was handled since the request ran: that event may have
-        // been the one to retry it, so it runs again here instead, lest its wakeup be lost.
-        // Running again signals nothing, so requests cannot keep each other running: each run
-        // again follows a deferral event signaled by something else.
         bool retire = false;
         bool run_again = false;
         {
@@ -496,14 +429,10 @@ Result ServerManager::CompleteSyncRequest(Session* session) {
         R_SUCCEED();
     }
 
-    // Send the reply.
     res = server_session->SendReplyHLE(m_system.Kernel(), service_res == IPC::ResultSessionClosed);
 
-    // The reply is written: release the context, and with it the client thread, before another
-    // thread may receive the next request on this session.
     session->GetContext().reset();
 
-    // If the session has been closed, we're done.
     if (res == Kernel::ResultSessionClosed || service_res == IPC::ResultSessionClosed) {
         this->DestroySession(session);
         R_SUCCEED();
@@ -512,25 +441,20 @@ Result ServerManager::CompleteSyncRequest(Session* session) {
     R_ASSERT(res);
     R_ASSERT(service_res);
 
-    // We succeeded, so we can process future messages on this session.
     this->LinkToDeferredList(session);
 
     R_SUCCEED();
 }
 
 Result ServerManager::OnDeferralEvent() {
-    // Clear event before grabbing the list.
     m_deferral_event->Clear(m_system.Kernel());
 
-    // Get and clear list, counting the event handled.
     const auto deferrals = [&] {
         std::scoped_lock lk{m_deferred_list_mutex};
         ++m_deferral_epoch;
         return std::exchange(m_deferred_sessions, {});
     }();
 
-    // For each session, try again to complete the request, unless its client closed: the
-    // request is then retired.
     for (auto* session : deferrals) {
         const auto* server_session =
             static_cast<const Kernel::KServerSession*>(session->GetNativeHandle());
@@ -541,16 +465,12 @@ Result ServerManager::OnDeferralEvent() {
         }
     }
 
-    // Relink deferral event. Not before: deferral events signaled meanwhile stay latched for the
-    // next batch, so batches never run at once, and a retry above never has to run again.
     this->LinkToDeferredList(std::addressof(*m_deferral_holder));
 
     R_SUCCEED();
 }
 
 void ServerManager::RetireDeferredRequest(Session* session) {
-    // The client closed the session, so the request is never retried: its handler forgets it,
-    // the client gets the session closed as the result, and the session goes.
     if (m_deferral_cancel_handler) {
         m_deferral_cancel_handler(*session->GetContext());
     }
@@ -589,10 +509,6 @@ bool ServerManager::HasPort(const Kernel::KServerPort* server_port) const {
 }
 
 bool ServerManager::TryAcceptSessionForPort(const Kernel::KServerPort* server_port) {
-    // Also once the loop runs: the fresh-boot save state load calls this from am's service thread,
-    // and a loop thread on the same emulated core can't run until it returns. If the loop thread
-    // gets to the port first, AcceptSession here returns null (and OnPortEvent tolerates the
-    // reverse).
     if (server_port == nullptr) {
         return false;
     }
@@ -623,14 +539,12 @@ bool ServerManager::TryAcceptSessionForPort(const Kernel::KServerPort* server_po
 }
 
 void ServerManager::DestroySession(Session* session) {
-    // Unlink.
     {
         std::scoped_lock lk{m_deferred_list_mutex};
         m_sessions.erase(m_sessions.iterator_to(*session));
     }
 
-    // Free the session.
     delete session;
 }
 
-} // namespace Service
+}

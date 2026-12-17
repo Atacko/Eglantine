@@ -182,7 +182,7 @@ void Impl(TranslatorVisitor& v, u64 insn, ComponentType component_type, OffsetTy
         v.ir.SetPred(tld4.sparse_pred, v.ir.LogicalNot(v.ir.GetSparseFromOp(sample)));
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::TLD4(u64 insn) {
     union {
@@ -202,4 +202,4 @@ void TranslatorVisitor::TLD4_b(u64 insn) {
     Impl(*this, insn, tld4.component, tld4.offset, true);
 }
 
-} // namespace Shader::Maxwell
+}

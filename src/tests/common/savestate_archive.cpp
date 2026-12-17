@@ -23,7 +23,7 @@ constexpr u32 TagB = MakeTag("TSTB");
 constexpr u32 TagNested = MakeTag("TSTN");
 constexpr u32 TagUnknown = MakeTag("ZZZZ");
 
-constexpr size_t SectionHeaderBytes = 16; // tag u32, version u32, size u64
+constexpr size_t SectionHeaderBytes = 16;
 
 struct Pod {
     u32 a;
@@ -60,7 +60,6 @@ void WriteSample(Archive& ar) {
     }
 }
 
-/// Reads what WriteSample wrote; returns the archive's final Ok().
 bool ReadSample(std::span<const u8> body) {
     Archive in = Archive::ForRead(body);
     {
@@ -96,7 +95,7 @@ void PutAt(std::vector<u8>& data, size_t offset, T value) {
     std::memcpy(data.data() + offset, &value, sizeof(T));
 }
 
-} // namespace
+}
 
 TEST_CASE("SaveState archive round trip", "[common][savestate]") {
     const std::vector<u8> body = SampleBody();
@@ -292,7 +291,6 @@ TEST_CASE("SaveState archive section layout on disk", "[common][savestate]") {
     const std::vector<u8> body = out.TakeBuffer();
     REQUIRE(body.size() == SectionHeaderBytes + 4);
 
-    // [tag u32 little-endian][version u32][payload size u64][payload]
     CHECK(body[0] == 'A');
     CHECK(body[3] == 'D');
     u32 version = 0;
@@ -378,7 +376,7 @@ TEST_CASE("SaveState archive nested sections", "[common][savestate]") {
             {
                 SectionScope inner{in, TagNested, 1, 4};
                 u64 length = 0;
-                in.Do(length); // only the string length
+                in.Do(length);
             }
             u32 after = 0;
             in.Do(after);
@@ -473,7 +471,7 @@ TEST_CASE("SaveState archive section handling", "[common][savestate]") {
         Archive in = Archive::ForRead(two);
         {
             SectionScope s{in, TagA, 1, 1};
-            u64 too_big = 0; // reads into the next section's header
+            u64 too_big = 0;
             in.Do(too_big);
             REQUIRE(in.Ok());
         }
@@ -490,7 +488,6 @@ TEST_CASE("SaveState archive skips unknown sections", "[common][savestate]") {
         out.Do(value);
     }
     {
-        // A section from a newer writer that this reader does not know.
         SectionScope s{out, TagUnknown, 1, 42};
         const std::vector<u8> junk(333, 0x5A);
         out.WriteSpan(junk);
@@ -576,7 +573,7 @@ TEST_CASE("SaveState archive size limits", "[common][savestate]") {
 
     SECTION("a section size larger than the data is refused") {
         std::vector<u8> body = SampleBody();
-        PutAt<u64>(body, 8, u64{body.size()}); // first section claims the whole body + header
+        PutAt<u64>(body, 8, u64{body.size()});
         Archive in = Archive::ForRead(body);
         SectionScope s{in, TagA, 1, 2};
         REQUIRE(!s);
@@ -717,7 +714,6 @@ TEST_CASE("SaveState file header fields", "[common][savestate]") {
     REQUIRE(plain.size() == sizeof(FileHeader) + body.size());
     FileHeader stored{};
     std::memcpy(&stored, plain.data(), sizeof(FileHeader));
-    // PackFile owns magic, format, header size, body size and the compression flag.
     CHECK(stored.magic == FileHeader::Magic);
     CHECK(stored.format_version == FileHeader::CurrentFormatVersion);
     CHECK(stored.header_size == sizeof(FileHeader));
@@ -731,7 +727,7 @@ TEST_CASE("SaveState file header fields", "[common][savestate]") {
     REQUIRE(packed.size() >= sizeof(FileHeader));
     std::memcpy(&stored, packed.data(), sizeof(FileHeader));
     CHECK((stored.flags & FileHeader::FlagBodyCompressed) != 0);
-    CHECK(packed.size() < plain.size()); // the sample's 1000-byte run compresses
+    CHECK(packed.size() < plain.size());
 }
 
 TEST_CASE("SaveState file refusals", "[common][savestate]") {
@@ -852,12 +848,12 @@ TEST_CASE("SaveState fixed string helpers", "[common][savestate]") {
     CopyString(small, "abc");
     CHECK(ViewString(small) == "abc");
     CopyString(small, "0123456789");
-    CHECK(ViewString(small) == "0123456"); // truncated, NUL kept
+    CHECK(ViewString(small) == "0123456");
     CHECK(small[7] == '\0');
     CopyString(small, "");
     CHECK(ViewString(small).empty());
 
-    std::array<char, 4> full{'w', 'x', 'y', 'z'}; // no NUL: the view stops at the array end
+    std::array<char, 4> full{'w', 'x', 'y', 'z'};
     CHECK(ViewString(full) == "wxyz");
 }
 
@@ -882,7 +878,6 @@ TEST_CASE("SaveState file view", "[common][savestate]") {
         if (compress) {
             REQUIRE(view.data() == storage.data());
         } else {
-            // An uncompressed body is not copied: the view points into the file.
             REQUIRE(storage.empty());
             REQUIRE(view.data() == file.data() + sizeof(FileHeader));
         }

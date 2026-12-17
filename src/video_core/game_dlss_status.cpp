@@ -30,4 +30,4 @@ const char* GameDlssReasonText(GameDlssReason reason) {
     return "";
 }
 
-} // namespace VideoCore
+}

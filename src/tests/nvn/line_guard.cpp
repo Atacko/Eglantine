@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// MirrorLineGuard (nvn_line_guard.h): which pages of a pool the line-mode write-back merge may
-// store whole, and the wait that keeps a guest access from landing inside a merge in flight.
 
 #include <atomic>
 #include <chrono>
@@ -31,7 +29,7 @@ std::shared_ptr<MirrorLineGuard> MakeGuard(u64 pages, std::shared_ptr<LineGuardS
     return std::make_shared<MirrorLineGuard>(pages * PAGE, stats, replay, limit);
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NVN line guard: new pages stay exact until their first flight completes",
           "[nvn][line_guard]") {
@@ -46,7 +44,6 @@ TEST_CASE("NVN line guard: new pages stay exact until their first flight complet
     CHECK(second.arm.empty());
     CHECK_FALSE(second.token);
     CHECK_FALSE(second.runs[0].lines);
-    // A first-flight touch needs no wait, and this page never becomes eligible.
     CHECK(guard->Touched(2 * PAGE, 2 * PAGE + 4));
     CHECK(stats->waits.load() == 0);
     first.token.reset();
@@ -75,7 +72,6 @@ TEST_CASE("NVN line guard: one token retains all previous ranges of a flight",
     CHECK(guard->Touched(5 * PAGE, 6 * PAGE));
     CHECK_FALSE(guard->Touched(2 * PAGE, 3 * PAGE));
     CHECK(stats->timeouts.load() == 1);
-    // A timeout cannot drop the other access traps while this merge is still running.
     CHECK_FALSE(guard->Record(0, PAGE).disarm_all);
     flight.token.reset();
     CHECK(guard->Record(0, PAGE).disarm_all);
@@ -85,21 +81,19 @@ TEST_CASE("NVN line guard: a touched page is merged exactly from then on", "[nvn
     std::shared_ptr<LineGuardStats> stats;
     const auto guard = MakeGuard(16, stats);
     guard->Record(0, 16 * PAGE);
-    CHECK(guard->Touched(5 * PAGE + 64, 5 * PAGE + 128)); // no merge in flight: no wait
+    CHECK(guard->Touched(5 * PAGE + 64, 5 * PAGE + 128));
     CHECK(guard->HotPage(5));
     CHECK_FALSE(guard->HotPage(4));
     auto plan = guard->Record(2 * PAGE, 9 * PAGE);
     CHECK(plan.runs == std::vector<Run>{{2 * PAGE, 5 * PAGE, true},
                                         {5 * PAGE, 6 * PAGE, false},
                                         {6 * PAGE, 9 * PAGE, true}});
-    CHECK(plan.arm.empty()); // the hot page is not armed again
+    CHECK(plan.arm.empty());
     CHECK(plan.token != nullptr);
-    // A range inside the hot page is all exact and needs no token.
     auto hot_only = guard->Record(5 * PAGE + 16, 5 * PAGE + 256);
     CHECK(hot_only.runs == std::vector<Run>{{5 * PAGE + 16, 5 * PAGE + 256, false}});
     CHECK(hot_only.token == nullptr);
     CHECK(stats->hot_pages.load() == 1);
-    // Line mode off for the call: one exact run, no token, no arming.
     auto off = guard->Record(0, 4 * PAGE, false);
     CHECK(off.runs == std::vector<Run>{{0, 4 * PAGE, false}});
     CHECK(off.token == nullptr);
@@ -112,16 +106,13 @@ TEST_CASE("NVN line guard: a touch waits for the line merges in flight on its pa
     const auto guard = MakeGuard(16, stats);
     guard->Record(0, 4 * PAGE);
     auto plan = guard->Record(0, 4 * PAGE);
-    std::shared_ptr<void> token = std::move(plan.token); // the GPU is merging
+    std::shared_ptr<void> token = std::move(plan.token);
 
-    // A page no merge in flight covers does not wait.
     const auto begin = std::chrono::steady_clock::now();
     CHECK(guard->Touched(10 * PAGE, 10 * PAGE + 4));
     CHECK(std::chrono::steady_clock::now() - begin < 2000ms);
     CHECK(stats->waits.load() == 0);
 
-    // A covered page waits until the merge completes (the token dies), and is hot already while
-    // it waits: a merge recorded now is exact there.
     std::atomic<bool> returned{false};
     std::atomic<bool> finished_in_time{false};
     std::thread guest{[&] {
@@ -144,7 +135,7 @@ TEST_CASE("NVN line guard: a touch waits for the line merges in flight on its pa
     CHECK(during.runs == std::vector<Run>{{0, 2 * PAGE, true},
                                           {2 * PAGE, 3 * PAGE, false},
                                           {3 * PAGE, 4 * PAGE, true}});
-    CHECK_FALSE(returned.load()); // the new merge does not cover page 2 in line mode
+    CHECK_FALSE(returned.load());
     token.reset();
     guest.join();
     CHECK(returned.load());
@@ -169,12 +160,12 @@ TEST_CASE("NVN line guard: a wait that times out makes the pool exact for good",
     const auto guard = MakeGuard(8, stats, {}, 40ms);
     guard->Record(0, 8 * PAGE);
     auto plan = guard->Record(0, 8 * PAGE);
-    CHECK_FALSE(guard->Touched(PAGE, PAGE + 4)); // the token never dies
+    CHECK_FALSE(guard->Touched(PAGE, PAGE + 4));
     CHECK(stats->timeouts.load() == 1);
     CHECK(guard->ExactOnly());
     plan.token.reset();
     auto next = guard->Record(0, 8 * PAGE);
-    CHECK(next.disarm_all); // once
+    CHECK(next.disarm_all);
     CHECK(next.runs == std::vector<Run>{{0, 8 * PAGE, false}});
     CHECK(next.token == nullptr);
     CHECK(next.arm.empty());
@@ -192,7 +183,6 @@ TEST_CASE("NVN line guard: too many touched pages make the pool exact for good",
         CHECK(guard->Touched(page * PAGE, page * PAGE + 4));
     }
     CHECK_FALSE(guard->ExactOnly());
-    // One touch of several pages at once counts every page.
     CHECK(guard->Touched(MirrorLineGuard::MAX_HOT_PAGES * PAGE,
                          (MirrorLineGuard::MAX_HOT_PAGES + 2) * PAGE));
     CHECK(guard->ExactOnly());
@@ -209,7 +199,7 @@ TEST_CASE("NVN line guard: whole untouched words of pages are one run", "[nvn][l
     auto plan = guard->Record(0, 300 * PAGE);
     CHECK(plan.arm.empty());
     CHECK(plan.runs == std::vector<Run>{{0, 300 * PAGE, true}});
-    plan.token.reset(); // the GPU is done
+    plan.token.reset();
     CHECK(guard->Touched(130 * PAGE, 131 * PAGE));
     plan = guard->Record(10 * PAGE, 290 * PAGE);
     CHECK(plan.runs == std::vector<Run>{{10 * PAGE, 130 * PAGE, true},

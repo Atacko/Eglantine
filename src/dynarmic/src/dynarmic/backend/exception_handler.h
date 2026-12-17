@@ -17,19 +17,19 @@
 #if defined(ARCHITECTURE_x86_64)
 namespace Dynarmic::Backend::X64 {
 class BlockOfCode;
-}  // namespace Dynarmic::Backend::X64
+}
 #elif defined(ARCHITECTURE_arm64)
 namespace oaknut {
 class CodeBlock;
-}  // namespace oaknut
+}
 #elif defined(ARCHITECTURE_riscv64)
 namespace Dynarmic::Backend::RV64 {
 class CodeBlock;
-}  // namespace Dynarmic::Backend::RV64
+}
 #elif defined(ARCHITECTURE_loongarch64)
 namespace Dynarmic::Backend::LoongArch64 {
 class CodeBlock;
-}  // namespace Dynarmic::Backend::LoongArch64
+}
 #else
 #    error "Invalid architecture"
 #endif
@@ -82,4 +82,4 @@ private:
     std::unique_ptr<Impl> impl;
 };
 
-}  // namespace Dynarmic::Backend
+}

@@ -14,7 +14,7 @@
 #define BINDING_INPUT_BUFFER 0
 #define BINDING_OUTPUT_IMAGE 1
 
-#else // ^^^ Vulkan ^^^ // vvv OpenGL vvv
+#else
 
 #extension GL_NV_gpu_shader5 : enable
 #ifdef GL_NV_gpu_shader5

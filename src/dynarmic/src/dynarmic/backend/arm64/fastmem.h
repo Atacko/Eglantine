@@ -62,4 +62,4 @@ private:
     ::Common::unordered_set<DoNotFastmemMarker, DoNotFastmemMarkerHash> do_not_fastmem;
 };
 
-}  // namespace Dynarmic::Backend::Arm64
+}

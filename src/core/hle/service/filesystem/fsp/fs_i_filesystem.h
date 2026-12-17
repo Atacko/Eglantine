@@ -62,4 +62,4 @@ private:
     SizeGetter size_getter;
 };
 
-} // namespace Service::FileSystem
+}

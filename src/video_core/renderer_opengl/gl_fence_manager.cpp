@@ -59,4 +59,4 @@ void FenceManagerOpenGL::WaitFence(Fence& fence) {
     fence->Wait();
 }
 
-} // namespace OpenGL
+}

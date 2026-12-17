@@ -72,4 +72,4 @@ private:
     VirtualFile m_zero_storage;
 };
 
-} // namespace FileSys
+}

@@ -35,4 +35,4 @@ union Encoding {
     BitField<48, 3, Size> size;
 };
 
-} // namespace Shader::Maxwell::LDC
+}

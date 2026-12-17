@@ -17,7 +17,7 @@ inline std::mt19937 g_rand_int_generator = [] {
     std::mt19937 mt{rd()};
     return mt;
 }();
-}  // namespace detail
+}
 
 template<typename T>
     requires std::is_integral_v<T>

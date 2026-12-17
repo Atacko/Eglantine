@@ -46,4 +46,4 @@ private:
     std::array<ProgressServiceBackend, static_cast<size_t>(SyncType::Count)> progress;
 };
 
-} // namespace Service::BCAT
+}

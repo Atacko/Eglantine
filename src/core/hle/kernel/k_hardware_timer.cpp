@@ -12,7 +12,6 @@
 namespace Kernel {
 
 void KHardwareTimer::Initialize() {
-    // Create the timing callback to register with CoreTiming.
     m_event_type = Core::Timing::CreateEvent("KHardwareTimer::Callback",
                                              [this](s64, std::chrono::nanoseconds) {
                                                  this->DoTask();
@@ -27,7 +26,6 @@ void KHardwareTimer::Finalize() {
 }
 
 void KHardwareTimer::DoTask() {
-    // Handle the interrupt.
     {
         KScopedSchedulerLock slk{m_kernel};
         KScopedSpinLock lk(this->GetLock());
@@ -37,22 +35,14 @@ void KHardwareTimer::DoTask() {
             return;
         }
 
-        // Disable the timer interrupt while we handle this.
-        // Not necessary due to core timing already having popped this event to call it.
-        // this->DisableInterrupt();
         m_wakeup_time = (std::numeric_limits<s64>::max)();
 
         if (const s64 next_time = this->DoInterruptTaskImpl(GetTick());
             0 < next_time && next_time <= m_wakeup_time) {
-            // We have a next time, so we should set the time to interrupt and turn the interrupt
-            // on.
             this->EnableInterrupt(next_time);
         }
     }
 
-    // Clear the timer interrupt.
-    // Kernel::GetInterruptManager().ClearInterrupt(KInterruptName_NonSecurePhysicalTimer,
-    //                                              GetCurrentCoreId());
 }
 
 void KHardwareTimer::EnableInterrupt(s64 wakeup_time) {
@@ -77,4 +67,4 @@ bool KHardwareTimer::GetInterruptEnabled() {
     return m_wakeup_time != (std::numeric_limits<s64>::max)();
 }
 
-} // namespace Kernel
+}

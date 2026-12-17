@@ -22,4 +22,4 @@ private:
     Result OpenReceiver(Out<SharedPointer<IReceiver>> out_receiver);
 };
 
-} // namespace Service::PSC
+}

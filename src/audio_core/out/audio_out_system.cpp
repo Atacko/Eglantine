@@ -17,7 +17,6 @@
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/kernel/k_scheduler.h"
 
-// See texture_cache/util.h
 template<typename T, size_t N>
 #if BOOST_VERSION >= 108100 || __GNUC__ > 12
 [[nodiscard]] boost::container::static_vector<T, N> FixStaticVectorADL(const boost::container::static_vector<T, N>& v) {
@@ -123,16 +122,11 @@ void System::CaptureSaveState(Common::SaveState::Archive& ar) {
     ar.Do(started);
     ar.Do(volume);
     buffers.DoSaveState(ar);
-    // The buffers' timestamps count samples from the device's start: the restored device has to
-    // continue from the same total, or nothing it plays releases them.
     u64 played = started != 0 ? session->GetStreamPlayedSampleCountForSaveState()
                               : session->GetPlayedSampleCount();
     ar.Do(played);
-    // v3: the output device volume lives in the sink (set through an IAudioDevice the game may
-    // have closed since), so it travels with the audio out.
     f32 device_volume = system.AudioCore().GetOutputSink().GetDeviceVolume();
     ar.Do(device_volume);
-    // v4: buffer_event signal state (SVCI skips same-boot loads, and stopped sessions don't tick).
     u8 event_signaled = 0;
     {
         Kernel::KScopedSchedulerLock lk{system.Kernel()};
@@ -318,7 +312,6 @@ void System::RegisterBuffers() {
 void System::ReleaseBuffers() {
     bool signal{buffers.ReleaseBuffers(system.CoreTiming(), *session, false)};
     if (signal) {
-        // Signal if any buffer was released, or if none are registered, we need more.
         buffer_event->Signal(system.Kernel());
     }
 }
@@ -391,4 +384,4 @@ u64 System::GetPlayedSampleCount() const {
     return session->GetPlayedSampleCount();
 }
 
-} // namespace AudioCore::AudioOut
+}

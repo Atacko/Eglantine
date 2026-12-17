@@ -57,7 +57,7 @@ constexpr bool IsInvalidCharacterImpl(char c) {
             (static_cast<u64>(1) << (static_cast<u64>(c) & 0x3F))) != 0;
 }
 
-} // namespace impl
+}
 
 constexpr bool IsInvalidCharacter(char c) {
     return impl::IsInvalidCharacterImpl<InvalidCharacters, std::size(InvalidCharacters)>(c);
@@ -69,7 +69,7 @@ constexpr bool IsInvalidCharacterForMountName(char c) {
     return impl::IsInvalidCharacterImpl<InvalidCharactersForMountName, std::size(InvalidCharactersForMountName)>(c);
 }
 
-} // namespace StringTraits
+}
 
 constexpr inline size_t WindowsDriveLength = 2;
 constexpr inline size_t UncPathPrefixLength = 2;
@@ -88,7 +88,7 @@ private:
     u32 m_value;
 
 public:
-    constexpr PathFlags() : m_value(0) { /* ... */
+    constexpr PathFlags() : m_value(0) {
     }
 
 #define DECLARE_PATH_FLAG_HANDLER(__WHICH__)                                                       \
@@ -178,14 +178,11 @@ constexpr inline bool IsPathStartWithCurrentDirectory(const char* path) {
 }
 
 constexpr inline bool IsSubPath(const char* lhs, const char* rhs) {
-    // Check pre-conditions
     ASSERT(lhs != nullptr);
     ASSERT(rhs != nullptr);
 
-    // Import StringTraits names for current scope
     using namespace StringTraits;
 
-    // Special case certain paths
     if (IsUncPath(lhs) && !IsUncPath(rhs)) {
         return false;
     }
@@ -202,8 +199,7 @@ constexpr inline bool IsSubPath(const char* lhs, const char* rhs) {
         return true;
     }
 
-    // Check subpath
-    for (size_t i = 0; /* ... */; ++i) {
+    for (size_t i = 0; ; ++i) {
         if (lhs[i] == NullTerminator) {
             return rhs[i] == DirectorySeparator;
         } else if (rhs[i] == NullTerminator) {
@@ -214,7 +210,6 @@ constexpr inline bool IsSubPath(const char* lhs, const char* rhs) {
     }
 }
 
-// Path utilities
 constexpr inline void Replace(char* dst, size_t dst_size, char old_char, char new_char) {
     ASSERT(dst != nullptr);
     for (char* cur = dst; cur < dst + dst_size && *cur; ++cur) {
@@ -225,10 +220,8 @@ constexpr inline void Replace(char* dst, size_t dst_size, char old_char, char ne
 }
 
 constexpr inline Result CheckUtf8(const char* s) {
-    // Check pre-conditions
     ASSERT(s != nullptr);
 
-    // Iterate, checking for utf8-validity
     while (*s) {
         char utf8_buf[4] = {};
 
@@ -243,7 +236,6 @@ constexpr inline Result CheckUtf8(const char* s) {
     R_SUCCEED();
 }
 
-// Path formatting
 class PathNormalizer {
 private:
     enum class PathState {
@@ -257,10 +249,8 @@ private:
 
 private:
     static constexpr void ReplaceParentDirectoryPath(char* dst, const char* src) {
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
-        // Start with a dir-separator
         dst[0] = DirectorySeparator;
 
         auto i = 1;
@@ -293,14 +283,12 @@ private:
 
 public:
     static constexpr bool IsParentDirectoryPathReplacementNeeded(const char* path) {
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
         if (path[0] != DirectorySeparator && path[0] != AlternateDirectorySeparator) {
             return false;
         }
 
-        // Check to find a parent reference using alternate separators
         if (path[0] != NullTerminator && path[1] != NullTerminator && path[2] != NullTerminator) {
             size_t i;
             for (i = 0; path[i + 3] != NullTerminator; ++path) {
@@ -324,7 +312,7 @@ public:
             }
 
             if (path[i + 0] == AlternateDirectorySeparator && path[i + 1] == Dot &&
-                path[i + 2] == Dot /* && path[i + 3] == NullTerminator */) {
+                path[i + 2] == Dot ) {
                 return true;
             }
         }
@@ -334,24 +322,18 @@ public:
 
     static constexpr Result IsNormalized(bool* out, size_t* out_len, const char* path,
                                          bool allow_all_characters = false) {
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
-        // Parse the path
         auto state = PathState::Start;
         size_t len = 0;
         while (path[len] != NullTerminator) {
-            // Get the current character
             const char c = path[len++];
 
-            // Check the current character is valid
             if (!allow_all_characters && state != PathState::Start) {
                 R_UNLESS(!IsInvalidCharacter(c), ResultInvalidCharacter);
             }
 
-            // Process depending on current state
             switch (state) {
-                // Import the PathState enums for convenience
                 using enum PathState;
 
             case Start:
@@ -402,9 +384,7 @@ public:
             }
         }
 
-        // Check the final state
         switch (state) {
-            // Import the PathState enums for convenience
             using enum PathState;
         case Start:
             R_THROW(ResultInvalidPathFormat);
@@ -422,7 +402,6 @@ public:
             break;
         }
 
-        // Set the output length
         *out_len = len;
         R_SUCCEED();
     }
@@ -431,21 +410,17 @@ public:
                                       size_t max_out_size, bool is_windows_path,
                                       bool is_drive_relative_path,
                                       bool allow_all_characters = false) {
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
-        // Prepare to iterate
         const char* cur_path = path;
         size_t total_len = 0;
 
-        // If path begins with a separator, check that we're not drive relative
         if (cur_path[0] != DirectorySeparator) {
             R_UNLESS(is_drive_relative_path, ResultInvalidPathFormat);
 
             dst[total_len++] = DirectorySeparator;
         }
 
-        // We're going to need to do path replacement, potentially
         char* replacement_path = nullptr;
         size_t replacement_path_size = 0;
 
@@ -459,7 +434,6 @@ public:
             }
         };
 
-        // Perform path replacement, if necessary
         if (IsParentDirectoryPathReplacementNeeded(cur_path)) {
             if (std::is_constant_evaluated()) {
                 replacement_path_size = EntryNameLengthMax + 1;
@@ -474,24 +448,19 @@ public:
             cur_path = replacement_path;
         }
 
-        // Iterate, normalizing path components
         bool skip_next_sep = false;
         size_t i = 0;
 
         while (cur_path[i] != NullTerminator) {
-            // Process a directory separator, if we run into one
             if (cur_path[i] == DirectorySeparator) {
-                // Swallow separators
                 do {
                     ++i;
                 } while (cur_path[i] == DirectorySeparator);
 
-                // Check if we hit end of string
                 if (cur_path[i] == NullTerminator) {
                     break;
                 }
 
-                // If we aren't skipping the separator, write it, checking that we remain in bounds.
                 if (!skip_next_sep) {
                     if (total_len + 1 == max_out_size) {
                         dst[total_len] = NullTerminator;
@@ -502,15 +471,12 @@ public:
                     dst[total_len++] = DirectorySeparator;
                 }
 
-                // Don't skip the next separator
                 skip_next_sep = false;
             }
 
-            // Get the length of the current directory component
             size_t dir_len = 0;
             while (cur_path[i + dir_len] != DirectorySeparator &&
                    cur_path[i + dir_len] != NullTerminator) {
-                // Check for validity
                 if (!allow_all_characters) {
                     R_UNLESS(!IsInvalidCharacter(cur_path[i + dir_len]), ResultInvalidCharacter);
                 }
@@ -518,19 +484,15 @@ public:
                 ++dir_len;
             }
 
-            // Handle the current dir component
             if (IsCurrentDirectory(cur_path + i)) {
                 skip_next_sep = true;
             } else if (IsParentDirectory(cur_path + i)) {
-                // We should have just written a separator
                 ASSERT(dst[total_len - 1] == DirectorySeparator);
 
-                // We should have started with a separator, for non-windows paths
                 if (!is_windows_path) {
                     ASSERT(dst[0] == DirectorySeparator);
                 }
 
-                // Remove the previous component
                 if (total_len == 1) {
                     R_UNLESS(is_windows_path, ResultDirectoryUnobtainable);
 
@@ -545,15 +507,12 @@ public:
                     } while ((--total_len) != 0);
                 }
 
-                // We should be pointing to a directory separator, for non-windows paths
                 if (!is_windows_path) {
                     ASSERT(dst[total_len] == DirectorySeparator);
                 }
 
-                // We should remain in bounds
                 ASSERT(total_len < max_out_size);
             } else {
-                // Copy, possibly truncating
                 if (total_len + dir_len + 1 > max_out_size) {
                     const size_t copy_len = max_out_size - (total_len + 1);
 
@@ -571,7 +530,6 @@ public:
                 }
             }
 
-            // Advance past the current directory component
             i += dir_len;
         }
 
@@ -584,22 +542,17 @@ public:
             dst[0] = DirectorySeparator;
         }
 
-        // NOTE: Probable nintendo bug, as max_out_size must be at least total_len + 1 for the null
-        // terminator.
         R_UNLESS(max_out_size >= total_len - 1, ResultTooLongPath);
 
         dst[total_len] = NullTerminator;
 
-        // Check that the result path is normalized
         bool is_normalized;
         size_t dummy;
         R_TRY(IsNormalized(std::addressof(is_normalized), std::addressof(dummy), dst,
                            allow_all_characters));
 
-        // Assert that the result path is normalized
         ASSERT(is_normalized);
 
-        // Set the output length
         *out_len = total_len;
         R_SUCCEED();
     }
@@ -608,7 +561,6 @@ public:
 class PathFormatter {
 private:
     static constexpr Result CheckSharedName(const char* name, size_t len) {
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
         if (len == 1) {
@@ -625,7 +577,6 @@ private:
     }
 
     static constexpr Result CheckHostName(const char* name, size_t len) {
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
         if (len == 2) {
@@ -641,10 +592,8 @@ private:
 
     static constexpr Result CheckInvalidBackslash(bool* out_contains_backslash, const char* path,
                                                   bool allow_backslash) {
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
-        // Default to no backslashes, so we can just write if we see one
         *out_contains_backslash = false;
 
         while (*path != NullTerminator) {
@@ -671,34 +620,27 @@ public:
 
     static constexpr Result ParseMountName(const char** out, size_t* out_len, char* out_mount_name,
                                            size_t out_mount_name_buffer_size, const char* path) {
-        // Check pre-conditions
         ASSERT(path != nullptr);
         ASSERT(out_len != nullptr);
         ASSERT(out != nullptr);
         ASSERT((out_mount_name == nullptr) == (out_mount_name_buffer_size == 0));
 
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
-        // Determine max mount length
         const auto max_mount_len =
             out_mount_name_buffer_size == 0
                 ? MountNameLengthMax + 1
                 : (std::min)(MountNameLengthMax + 1, out_mount_name_buffer_size);
 
-        // Parse the path until we see a drive separator
         size_t mount_len = 0;
-        for (/* ... */; mount_len < max_mount_len && path[mount_len]; ++mount_len) {
+        for ( ; mount_len < max_mount_len && path[mount_len]; ++mount_len) {
             const char c = path[mount_len];
 
-            // If we see a drive separator, advance, then we're done with the pre-drive separator
-            // part of the mount.
             if (c == DriveSeparator) {
                 ++mount_len;
                 break;
             }
 
-            // If we see a directory separator, we're not in a mount name
             if (c == DirectorySeparator || c == AlternateDirectorySeparator) {
                 *out = path;
                 *out_len = 0;
@@ -706,19 +648,16 @@ public:
             }
         }
 
-        // Check to be sure we're actually looking at a mount name
         if (mount_len <= 2 || path[mount_len - 1] != DriveSeparator) {
             *out = path;
             *out_len = 0;
             R_SUCCEED();
         }
 
-        // Check that all characters in the mount name are allowable
         for (size_t i = 0; i < mount_len; ++i) {
             R_UNLESS(!IsInvalidCharacterForMountName(path[i]), ResultInvalidCharacter);
         }
 
-        // Copy out the mount name
         if (out_mount_name_buffer_size > 0) {
             R_UNLESS(mount_len < out_mount_name_buffer_size, ResultTooLongPath);
 
@@ -728,7 +667,6 @@ public:
             out_mount_name[mount_len] = NullTerminator;
         }
 
-        // Set the output
         *out = path + mount_len;
         *out_len = mount_len;
         R_SUCCEED();
@@ -743,21 +681,17 @@ public:
                                                  char* out_relative,
                                                  size_t out_relative_buffer_size,
                                                  const char* path) {
-        // Check pre-conditions
         ASSERT(path != nullptr);
         ASSERT(out_len != nullptr);
         ASSERT(out != nullptr);
         ASSERT((out_relative == nullptr) == (out_relative_buffer_size == 0));
 
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
-        // Initialize the output buffer, if we have one
         if (out_relative_buffer_size > 0) {
             out_relative[0] = NullTerminator;
         }
 
-        // Check if the path is relative
         if (path[0] == Dot && (path[1] == NullTerminator || path[1] == DirectorySeparator ||
                                path[1] == AlternateDirectorySeparator)) {
             if (out_relative_buffer_size > 0) {
@@ -772,10 +706,8 @@ public:
             R_SUCCEED();
         }
 
-        // Ensure the path isn't a parent directory
         R_UNLESS(!(path[0] == Dot && path[1] == Dot), ResultDirectoryUnobtainable);
 
-        // There was no relative dot path
         *out = path;
         *out_len = 0;
         R_SUCCEED();
@@ -783,7 +715,6 @@ public:
 
     static constexpr Result SkipWindowsPath(const char** out, size_t* out_len, bool* out_normalized,
                                             const char* path, bool has_mount_name) {
-        // We're normalized if and only if the parsing doesn't throw ResultNotNormalized()
         *out_normalized = true;
 
         R_TRY_CATCH(ParseWindowsPath(out, out_len, nullptr, 0, path, has_mount_name)) {
@@ -802,21 +733,17 @@ public:
     static constexpr Result ParseWindowsPath(const char** out, size_t* out_len, char* out_win,
                                              size_t out_win_buffer_size, const char* path,
                                              bool has_mount_name) {
-        // Check pre-conditions
         ASSERT(path != nullptr);
         ASSERT(out_len != nullptr);
         ASSERT(out != nullptr);
         ASSERT((out_win == nullptr) == (out_win_buffer_size == 0));
 
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
-        // Initialize the output buffer, if we have one
         if (out_win_buffer_size > 0) {
             out_win[0] = NullTerminator;
         }
 
-        // Handle path start
         const char* cur_path = path;
         if (has_mount_name && path[0] == DirectorySeparator) {
             if (path[1] == AlternateDirectorySeparator && path[2] == AlternateDirectorySeparator) {
@@ -830,11 +757,9 @@ public:
             }
         }
 
-        // Handle windows drive
         if (IsWindowsDrive(cur_path)) {
-            // Parse up to separator
             size_t win_path_len = WindowsDriveLength;
-            for (/* ... */; cur_path[win_path_len] != NullTerminator; ++win_path_len) {
+            for ( ; cur_path[win_path_len] != NullTerminator; ++win_path_len) {
                 R_UNLESS(!IsInvalidCharacter(cur_path[win_path_len]), ResultInvalidCharacter);
 
                 if (cur_path[win_path_len] == DirectorySeparator ||
@@ -843,13 +768,11 @@ public:
                 }
             }
 
-            // Ensure that we're normalized, if we're required to be
             if (out_win_buffer_size == 0) {
                 for (size_t i = 0; i < win_path_len; ++i) {
                     R_UNLESS(cur_path[i] != AlternateDirectorySeparator, ResultNotNormalized);
                 }
             } else {
-                // Ensure we can copy into the normalized buffer
                 R_UNLESS(win_path_len < out_win_buffer_size, ResultTooLongPath);
 
                 for (size_t i = 0; i < win_path_len; ++i) {
@@ -865,7 +788,6 @@ public:
             R_SUCCEED();
         }
 
-        // Handle DOS device
         if (IsDosDevicePath(cur_path)) {
             size_t dos_prefix_len = DosDevicePathPrefixLength;
 
@@ -876,7 +798,6 @@ public:
             }
 
             if (out_win_buffer_size > 0) {
-                // Ensure we can copy into the normalized buffer
                 R_UNLESS(dos_prefix_len < out_win_buffer_size, ResultTooLongPath);
 
                 for (size_t i = 0; i < dos_prefix_len; ++i) {
@@ -892,7 +813,6 @@ public:
             R_SUCCEED();
         }
 
-        // Handle UNC path
         if (IsUncPath(cur_path, false, true)) {
             const char* final_path = cur_path;
 
@@ -902,7 +822,7 @@ public:
 
             size_t cur_component_offset = 0;
             size_t pos = UncPathPrefixLength;
-            for (/* ... */; cur_path[pos] != NullTerminator; ++pos) {
+            for ( ; cur_path[pos] != NullTerminator; ++pos) {
                 if (cur_path[pos] == DirectorySeparator ||
                     cur_path[pos] == AlternateDirectorySeparator) {
                     if (cur_component_offset != 0) {
@@ -933,13 +853,11 @@ public:
 
             size_t unc_prefix_len = final_path - cur_path;
 
-            // Ensure that we're normalized, if we're required to be
             if (out_win_buffer_size == 0) {
                 for (size_t i = 0; i < unc_prefix_len; ++i) {
                     R_UNLESS(cur_path[i] != DirectorySeparator, ResultNotNormalized);
                 }
             } else {
-                // Ensure we can copy into the normalized buffer
                 R_UNLESS(unc_prefix_len < out_win_buffer_size, ResultTooLongPath);
 
                 for (size_t i = 0; i < unc_prefix_len; ++i) {
@@ -955,7 +873,6 @@ public:
             R_SUCCEED();
         }
 
-        // There's no windows path to parse
         *out = path;
         *out_len = 0;
         R_SUCCEED();
@@ -963,18 +880,14 @@ public:
 
     static constexpr Result IsNormalized(bool* out, size_t* out_len, const char* path,
                                          const PathFlags& flags = {}) {
-        // Ensure nothing is null
         R_UNLESS(out != nullptr, ResultNullptrArgument);
         R_UNLESS(out_len != nullptr, ResultNullptrArgument);
         R_UNLESS(path != nullptr, ResultNullptrArgument);
 
-        // Verify that the path is valid utf-8
         R_TRY(CheckUtf8(path));
 
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
-        // Handle the case where the path is empty
         if (path[0] == NullTerminator) {
             R_UNLESS(flags.IsEmptyPathAllowed(), ResultInvalidPathFormat);
 
@@ -983,32 +896,26 @@ public:
             R_SUCCEED();
         }
 
-        // All normalized paths start with a directory separator...unless they're windows paths,
-        // relative paths, or have mount names.
         if (path[0] != DirectorySeparator) {
             R_UNLESS(flags.IsWindowsPathAllowed() || flags.IsRelativePathAllowed() ||
                          flags.IsMountNameAllowed(),
                      ResultInvalidPathFormat);
         }
 
-        // Check that the path is allowed to be a windows path, if it is
         if (IsWindowsPath(path, false)) {
             R_UNLESS(flags.IsWindowsPathAllowed(), ResultInvalidPathFormat);
         }
 
-        // Skip past the mount name, if one is present
         size_t total_len = 0;
         size_t mount_name_len = 0;
         R_TRY(SkipMountName(std::addressof(path), std::addressof(mount_name_len), path));
 
-        // If we had a mount name, check that that was allowed
         if (mount_name_len > 0) {
             R_UNLESS(flags.IsMountNameAllowed(), ResultInvalidPathFormat);
 
             total_len += mount_name_len;
         }
 
-        // Check that the path starts as a normalized path should
         if (path[0] != DirectorySeparator && !IsPathStartWithCurrentDirectory(path) &&
             !IsWindowsPath(path, false)) {
             R_UNLESS(flags.IsRelativePathAllowed(), ResultInvalidPathFormat);
@@ -1018,11 +925,9 @@ public:
             R_SUCCEED();
         }
 
-        // Process relative path
         size_t relative_len = 0;
         R_TRY(SkipRelativeDotPath(std::addressof(path), std::addressof(relative_len), path));
 
-        // If we have a relative path, check that was allowed
         if (relative_len > 0) {
             R_UNLESS(flags.IsRelativePathAllowed(), ResultInvalidPathFormat);
 
@@ -1035,13 +940,11 @@ public:
             }
         }
 
-        // Process windows path
         size_t windows_len = 0;
         bool normalized_win = false;
         R_TRY(SkipWindowsPath(std::addressof(path), std::addressof(windows_len),
                               std::addressof(normalized_win), path, mount_name_len > 0));
 
-        // If the windows path wasn't normalized, we're not normalized
         if (!normalized_win) {
             R_UNLESS(flags.IsWindowsPathAllowed(), ResultInvalidPathFormat);
 
@@ -1049,22 +952,18 @@ public:
             R_SUCCEED();
         }
 
-        // If we had a windows path, check that was allowed
         if (windows_len > 0) {
             R_UNLESS(flags.IsWindowsPathAllowed(), ResultInvalidPathFormat);
 
             total_len += windows_len;
 
-            // We can't have both a relative path and a windows path
             R_UNLESS(relative_len == 0, ResultInvalidPathFormat);
 
-            // A path ending in a windows path isn't normalized
             if (path[0] == NullTerminator) {
                 *out = false;
                 R_SUCCEED();
             }
 
-            // Check that there are no windows directory separators in the path
             for (size_t i = 0; path[i] != NullTerminator; ++i) {
                 if (path[i] == AlternateDirectorySeparator) {
                     *out = false;
@@ -1073,48 +972,39 @@ public:
             }
         }
 
-        // Check that parent directory replacement is not needed if backslashes are allowed
         if (flags.IsBackslashAllowed() &&
             PathNormalizer::IsParentDirectoryPathReplacementNeeded(path)) {
             *out = false;
             R_SUCCEED();
         }
 
-        // Check that the backslash state is valid
         bool is_backslash_contained = false;
         R_TRY(CheckInvalidBackslash(std::addressof(is_backslash_contained), path,
                                     flags.IsWindowsPathAllowed() || flags.IsBackslashAllowed()));
 
-        // Check that backslashes are contained only if allowed
         if (is_backslash_contained && !flags.IsBackslashAllowed()) {
             *out = false;
             R_SUCCEED();
         }
 
-        // Check that the final result path is normalized
         size_t normal_len = 0;
         R_TRY(PathNormalizer::IsNormalized(out, std::addressof(normal_len), path,
                                            flags.IsAllCharactersAllowed()));
 
-        // Add the normal length
         total_len += normal_len;
 
-        // Set the output length
         *out_len = total_len;
         R_SUCCEED();
     }
 
     static constexpr Result Normalize(char* dst, size_t dst_size, const char* path, size_t path_len,
                                       const PathFlags& flags) {
-        // Use StringTraits names for remainder of scope
         using namespace StringTraits;
 
-        // Prepare to iterate
         const char* src = path;
         size_t cur_pos = 0;
         bool is_windows_path = false;
 
-        // Check if the path is empty
         if (src[0] == NullTerminator) {
             if (dst_size != 0) {
                 dst[0] = NullTerminator;
@@ -1125,7 +1015,6 @@ public:
             R_SUCCEED();
         }
 
-        // Handle a mount name
         size_t mount_name_len = 0;
         if (flags.IsMountNameAllowed()) {
             R_TRY(ParseMountName(std::addressof(src), std::addressof(mount_name_len), dst + cur_pos,
@@ -1134,7 +1023,6 @@ public:
             cur_pos += mount_name_len;
         }
 
-        // Handle a drive-relative prefix
         bool is_drive_relative = false;
         if (src[0] != DirectorySeparator && !IsPathStartWithCurrentDirectory(src) &&
             !IsWindowsPath(src, false)) {
@@ -1162,7 +1050,6 @@ public:
             }
         }
 
-        // Handle a windows path
         if (flags.IsWindowsPathAllowed()) {
             const char* const orig = src;
 
@@ -1175,7 +1062,6 @@ public:
             cur_pos += windows_len;
 
             if (src[0] == NullTerminator) {
-                /* NOTE: Bug in original code here repeated, should be checking cur_pos + 2. */
                 R_UNLESS(cur_pos + 1 < dst_size, ResultTooLongPath);
 
                 dst[cur_pos + 0] = DirectorySeparator;
@@ -1188,16 +1074,11 @@ public:
             }
         }
 
-        // Check for invalid backslash
         bool backslash_contained = false;
         R_TRY(CheckInvalidBackslash(std::addressof(backslash_contained), src,
                                     flags.IsWindowsPathAllowed() || flags.IsBackslashAllowed()));
 
-        // Handle backslash replacement as necessary
         if (backslash_contained && flags.IsWindowsPathAllowed()) {
-            // Create a temporary buffer holding a slash-replaced version of the path.
-            // NOTE: Nintendo unnecessarily allocates and replaces here a fully copy of the path,
-            // despite having skipped some of it already.
             const size_t replaced_src_len = path_len - (src - path);
 
             char* replaced_src = nullptr;
@@ -1227,7 +1108,6 @@ public:
                                             dst_size - cur_pos, is_windows_path, is_drive_relative,
                                             flags.IsAllCharactersAllowed()));
         } else {
-            // We can just do normalization
             size_t dummy;
             R_TRY(PathNormalizer::Normalize(dst + cur_pos, std::addressof(dummy), src,
                                             dst_size - cur_pos, is_windows_path, is_drive_relative,
@@ -1238,4 +1118,4 @@ public:
     }
 };
 
-} // namespace FileSys
+}

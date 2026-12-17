@@ -13,19 +13,15 @@
 
 namespace Shader::Ampere {
 
-/// Debug tap (EDEN_NX2_REG_TAP): before the instruction at byte offset `pc`, set R`dst` to
-/// R`value` (is_register; converted from unsigned to float when to_float) or to the 32-bit
-/// constant `value`.
 struct RegisterTap {
     u32 pc{};
     u32 dst{};
     bool is_register{};
     bool to_float{};
-    f32 scale{1.0f}; ///< Applied to a converted (to_float) value.
+    f32 scale{1.0f};
     u32 value{};
 };
 
-/// Taps TranslateBlock applies on this thread until reset with nullptr.
 void SetRegisterTaps(const std::vector<RegisterTap>* taps);
 
 void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruction> code,
@@ -34,4 +30,4 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
                     const std::vector<u8>* branch_targets, bool mkw_zero_depth_fallback = false,
                     bool strict_fp_contraction = false);
 
-} // namespace Shader::Ampere
+}

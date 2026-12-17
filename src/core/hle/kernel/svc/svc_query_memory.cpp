@@ -17,7 +17,6 @@ Result QueryMemory(Core::System& system, uint64_t out_memory_info, PageInfo* out
               "query_address={:#016x}",
               out_memory_info, query_address);
 
-    // Query memory is just QueryProcessMemory on the current process.
     R_RETURN(
         QueryProcessMemory(system, out_memory_info, out_page_info, CurrentProcess, query_address));
 }
@@ -65,4 +64,4 @@ Result QueryProcessMemory64From32(Core::System& system, uint32_t out_memory_info
     R_RETURN(QueryProcessMemory(system, out_memory_info, out_page_info, process_handle, address));
 }
 
-} // namespace Kernel::Svc
+}

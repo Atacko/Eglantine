@@ -30,4 +30,4 @@ private:
     PowerStateRequestManager& m_power_state_request_manager;
 };
 
-} // namespace Service::PSC::Time
+}

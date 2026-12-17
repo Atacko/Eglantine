@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Streamline's API as loaded from the user's sl.interposer.dll. Only for the
-// Streamline sources: it pulls in <windows.h> and Streamline's (MIT-licensed) headers.
 
 #pragma once
 
@@ -33,7 +31,6 @@ struct Api {
     PFun_slSetVulkanInfo* set_vulkan_info{};
 };
 
-/// The loaded functions; only valid while IsDlssAvailable().
 [[nodiscard]] const Api& GetApi();
 
-} // namespace Vulkan::Streamline
+}

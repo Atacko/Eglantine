@@ -4,9 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Knowing where a game is without reading screenshots: screen fingerprints (labelled thumbnails
-// matched server-side), memory probes (named addresses, module-relative or pointer chains), and
-// routes (saved per-game recipes of input + waits for a screen or probe), all stored per game.
 
 #include <algorithm>
 #include <array>
@@ -49,19 +46,14 @@ namespace {
 
 using namespace std::chrono;
 
-// ---- per-game storage ---------------------------------------------------------------------
 
-/// Guards load-modify-save of the per-game JSON store files.
 std::mutex g_store_mutex;
 
-/// <config>/mcp/<kind>/<program id>.json.
 std::filesystem::path StorePath(std::string_view kind, u64 program_id) {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "mcp" / std::string{kind} /
            fmt::format("{:016X}.json", program_id);
 }
 
-/// Reads a store file; an empty object if it is missing or not valid JSON. Callers hold
-/// g_store_mutex.
 json LoadStore(std::string_view kind, u64 program_id) {
     const std::string text =
         Common::FS::ReadStringFromFile(StorePath(kind, program_id), Common::FS::FileType::TextFile);
@@ -72,7 +64,6 @@ json LoadStore(std::string_view kind, u64 program_id) {
     return value.is_discarded() ? json::object() : std::move(value);
 }
 
-/// Writes a store file, creating its directory. A failed write is only logged.
 void SaveStore(std::string_view kind, u64 program_id, const json& data) {
     const auto path = StorePath(kind, program_id);
     std::error_code ec;
@@ -87,14 +78,9 @@ u64 ProgramId(ToolContext& ctx) {
     return ctx.system->GetApplicationProcessProgramID();
 }
 
-// ---- frames -------------------------------------------------------------------------------
 
-/// The last frame of the applet capture layer: 1280x720, no post-processing, works with the
-/// window hidden or the game paused.
 std::optional<Frame> RawCapture(ToolContext& ctx, std::string& error) {
     namespace Cap = VideoCore::Capture;
-    // The capture is a sync operation on the GPU thread, which no longer runs once the game has
-    // stopped: it would block forever.
     if (!ctx.GameRunning()) {
         error = "no game is running";
         return std::nullopt;
@@ -113,17 +99,14 @@ std::optional<Frame> RawCapture(ToolContext& ctx, std::string& error) {
         error = "applet capture buffer is empty";
         return std::nullopt;
     }
-    // The layer holds R, G, B, A bytes (despite Capture::PixelFormat): swap to B, G, R, A.
     for (size_t i = 0; i + 3 < frame.bgra.size(); i += 4) {
         std::swap(frame.bgra[i], frame.bgra[i + 2]);
     }
     return frame;
 }
 
-/// Where the last AnalysisFrame came from, for diagnostics.
 thread_local std::string t_frame_source;
 
-/// A frame for analysis: the presented display if the window can deliver one, else raw.
 std::optional<Frame> AnalysisFrame(ToolContext& ctx, std::string& error) {
     if (ctx.host) {
         if (auto frame = ctx.host->CaptureFrame(384, milliseconds{1500}, error)) {
@@ -137,7 +120,6 @@ std::optional<Frame> AnalysisFrame(ToolContext& ctx, std::string& error) {
     return frame;
 }
 
-/// PNG of a BGRA frame scaled to at most max_width.
 std::vector<u8> EncodePng(const Frame& frame, u32 max_width) {
     u32 w = frame.width;
     u32 h = frame.height;
@@ -168,17 +150,14 @@ std::vector<u8> EncodePng(const Frame& frame, u32 max_width) {
     return png;
 }
 
-// ---- fingerprints -------------------------------------------------------------------------
 
 constexpr u32 kThumbW = 48;
 constexpr u32 kThumbH = 27;
 
-/// Part of the screen in normalized 0..1 coordinates; the default is the whole screen.
 struct Region {
     double x = 0, y = 0, w = 1, h = 1;
 };
 
-/// Region from an [x, y, w, h] array; the whole screen if `v` is not a 4-element array.
 Region ParseRegion(const json& v) {
     if (!v.is_array() || v.size() != 4) {
         return {};
@@ -186,7 +165,6 @@ Region ParseRegion(const json& v) {
     return {v[0].get<double>(), v[1].get<double>(), v[2].get<double>(), v[3].get<double>()};
 }
 
-/// Luma thumbnail (tw x th) of a region (normalized coordinates) by box averaging.
 std::vector<u8> ThumbSized(const Frame& f, const Region& r, u32 tw, u32 th) {
     std::vector<u8> out(size_t{tw} * th);
     const double x0 = r.x * f.width, y0 = r.y * f.height;
@@ -215,10 +193,6 @@ std::vector<u8> Thumb(const Frame& f, const Region& r) {
     return ThumbSized(f, r, kThumbW, kThumbH);
 }
 
-/// Normalized cross-correlation of two thumbnails, clamped to 0..1: compares the pattern, not the
-/// brightness (a mean-difference score rated any two dark screens as similar). Flat (featureless)
-/// thumbnails only match other flat ones of similar brightness.
-/// `weights` (optional, same size) emphasise pixels that are stable across a label's samples.
 double Similarity(const std::vector<u8>& a, const std::vector<u8>& b,
                   const std::vector<double>* weights = nullptr) {
     if (a.size() != b.size() || a.empty()) {
@@ -240,7 +214,7 @@ double Similarity(const std::vector<u8>& a, const std::vector<u8>& b,
         saa += w(i) * da * da;
         sbb += w(i) * db * db;
     }
-    constexpr double kFlat = 16.0; // std dev below ~4 levels: featureless
+    constexpr double kFlat = 16.0;
     const bool flat_a = saa / n < kFlat, flat_b = sbb / n < kFlat;
     if (flat_a || flat_b) {
         return flat_a && flat_b ? 1.0 - std::abs(ma - mb) / 255.0 : 0.0;
@@ -248,7 +222,6 @@ double Similarity(const std::vector<u8>& a, const std::vector<u8>& b,
     return std::max(0.0, sab / std::sqrt(saa * sbb));
 }
 
-/// Lowercase hex string of the bytes, two digits each.
 std::string ToHex(const std::vector<u8>& v) {
     std::string s;
     s.reserve(v.size() * 2);
@@ -258,7 +231,6 @@ std::string ToHex(const std::vector<u8>& v) {
     return s;
 }
 
-/// Empty on malformed input (routes and labels come from editable JSON files).
 std::vector<u8> FromHex(const std::string& s) {
     const auto nibble = [](char c) -> int {
         if (c >= '0' && c <= '9') {
@@ -285,7 +257,6 @@ std::vector<u8> FromHex(const std::string& s) {
     return v;
 }
 
-/// Whether `v` is a non-empty string of an even number of hex digits.
 bool IsHexString(const json& v) {
     if (!v.is_string()) {
         return false;
@@ -294,14 +265,12 @@ bool IsHexString(const json& v) {
     return !s.empty() && s.size() % 2 == 0 && !FromHex(s).empty();
 }
 
-/// How well the current frame matches one screen label.
 struct ScreenMatch {
     std::string label;
     double score = 0.0;
     double threshold = 0.9;
 };
 
-/// Scores the frame against every label of the game (best sample per label), best first.
 std::vector<ScreenMatch> MatchScreens(const Frame& frame, const json& labels) {
     std::vector<ScreenMatch> out;
     for (const auto& [name, entry] : labels.items()) {
@@ -310,8 +279,6 @@ std::vector<ScreenMatch> MatchScreens(const Frame& frame, const json& labels) {
         for (const auto& sample : entry.value("samples", json::array())) {
             samples.push_back(FromHex(sample.get<std::string>()));
         }
-        // With several samples, pixels that vary between them (scenery behind a HUD) count
-        // less: weight = 1 / (1 + variance / 64).
         std::vector<double> weights;
         if (samples.size() >= 2) {
             weights.assign(thumb.size(), 1.0);
@@ -341,9 +308,6 @@ std::vector<ScreenMatch> MatchScreens(const Frame& frame, const json& labels) {
     return out;
 }
 
-/// {screen, scores (top 5), source} for the current frame; screen is "unknown" when no label
-/// reaches its threshold. Null with `error` set if there is no frame or no labels. Can block up
-/// to 1.5 s waiting for a display frame.
 json ScreenStateJson(ToolContext& ctx, std::string& error) {
     const auto frame = AnalysisFrame(ctx, error);
     if (!frame) {
@@ -371,10 +335,7 @@ json ScreenStateJson(ToolContext& ctx, std::string& error) {
                 {"source", t_frame_source}};
 }
 
-// ---- probes -------------------------------------------------------------------------------
 
-/// Resolves "Module+0x10->0x8->0x20" (module-relative, then pointer derefs), "0x1234" absolute,
-/// or "0x1234->0x8". Returns nullopt with error.
 std::optional<u64> ResolveAddress(ToolContext& ctx, const std::string& expr, std::string& error) {
     auto* process = ctx.system->ApplicationProcess();
     auto& memory = ctx.system->ApplicationMemory();
@@ -421,8 +382,6 @@ std::optional<u64> ResolveAddress(ToolContext& ctx, const std::string& expr, std
     return address;
 }
 
-/// Reads one probe's value from guest memory as its `type` (u32 by default), adding its
-/// `meaning` if one is defined. Errors (bad address, unmapped memory) go in an "error" field.
 json ReadProbe(ToolContext& ctx, const std::string& name, const json& probe) {
     std::string error;
     const auto address = ResolveAddress(ctx, probe.at("address").get<std::string>(), error);
@@ -458,7 +417,6 @@ json ReadProbe(ToolContext& ctx, const std::string& name, const json& probe) {
     return out;
 }
 
-/// Current values of the game's saved probes keyed by name; all of them when `names` is empty.
 json ReadAllProbes(ToolContext& ctx, const json& names) {
     json probes;
     {
@@ -477,8 +435,6 @@ json ReadAllProbes(ToolContext& ctx, const json& names) {
     return out;
 }
 
-/// Compares a probe value with `target` using `op` (equals, not_equals, greater, less). False
-/// for a non-numeric value or an unknown op.
 bool ProbeCondition(const json& value, const std::string& op, const json& target) {
     if (!value.is_number()) {
         return false;
@@ -491,9 +447,7 @@ bool ProbeCondition(const json& value, const std::string& op, const json& target
     return false;
 }
 
-// ---- waits shared by act and routes -------------------------------------------------------
 
-/// Polls until the screen matches one of `labels` or timeout. Returns the matched label or "".
 std::string WaitScreen(ToolContext& ctx, const json& labels, milliseconds timeout, json& state) {
     const auto deadline = steady_clock::now() + timeout;
     do {
@@ -507,13 +461,11 @@ std::string WaitScreen(ToolContext& ctx, const json& labels, milliseconds timeou
                 }
             }
         }
-        std::this_thread::sleep_for(milliseconds{250}); // each check captures a frame
+        std::this_thread::sleep_for(milliseconds{250});
     } while (steady_clock::now() < deadline && !ServerStopping() && !ctx.stop.stop_requested());
     return {};
 }
 
-/// Polls the probe named in `cond` about every 16 ms until its condition holds. Returns false on
-/// timeout or server stop; `values` holds the last read.
 bool WaitProbe(ToolContext& ctx, const json& cond, milliseconds timeout, json& values) {
     const auto deadline = steady_clock::now() + timeout;
     const std::string name = cond.at("name").get<std::string>();
@@ -529,11 +481,7 @@ bool WaitProbe(ToolContext& ctx, const json& cond, milliseconds timeout, json& v
     return false;
 }
 
-// ---- tools --------------------------------------------------------------------------------
 
-/// screen_label tool: adds a fingerprint of the current frame (or `region` of it) to a label,
-/// or replaces its samples, and returns a PNG of the stored region. Holds g_store_mutex while
-/// saving.
 ToolResult ScreenLabel(ToolContext& ctx, const json& args) {
     std::string error;
     const auto frame = AnalysisFrame(ctx, error);
@@ -561,7 +509,6 @@ ToolResult ScreenLabel(ToolContext& ctx, const json& args) {
                                                     {"source", t_frame_source},
                                                     {"note", "The image is the exact region "
                                                              "stored: check it shows this screen."}});
-    // Preview of what was stored: the region crop of the analysed frame.
     const u32 x0 = std::min(static_cast<u32>(region.x * frame->width), frame->width - 1);
     const u32 y0 = std::min(static_cast<u32>(region.y * frame->height), frame->height - 1);
     const u32 cw = std::max<u32>(1, std::min<u32>(frame->width - x0, static_cast<u32>(region.w * frame->width)));
@@ -576,7 +523,6 @@ ToolResult ScreenLabel(ToolContext& ctx, const json& args) {
     return result;
 }
 
-/// screen_state tool: the best matching screen label and scores for the current frame.
 ToolResult ScreenState(ToolContext& ctx, const json&) {
     std::string error;
     json state = ScreenStateJson(ctx, error);
@@ -586,7 +532,6 @@ ToolResult ScreenState(ToolContext& ctx, const json&) {
     return ToolResult::Structured(std::move(state));
 }
 
-/// screen_labels tool: lists the game's labels, first removing `remove` if given.
 ToolResult ScreenLabels(ToolContext& ctx, const json& args) {
     std::scoped_lock lock{g_store_mutex};
     json store = LoadStore("screens", ProgramId(ctx));
@@ -595,7 +540,6 @@ ToolResult ScreenLabels(ToolContext& ctx, const json& args) {
         SaveStore("screens", ProgramId(ctx), store);
     }
     json list = json::array();
-    // Named local: iterating items() of the temporary value() returns would dangle.
     const json labels = store.value("labels", json::object());
     for (const auto& [name, entry] : labels.items()) {
         list.push_back({{"label", name},
@@ -606,7 +550,6 @@ ToolResult ScreenLabels(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(json{{"labels", std::move(list)}});
 }
 
-/// screenshot_raw tool: PNG of the capture layer plus the guest frame number.
 ToolResult ScreenshotRaw(ToolContext& ctx, const json& args) {
     std::string error;
     const auto frame = RawCapture(ctx, error);
@@ -619,8 +562,6 @@ ToolResult ScreenshotRaw(ToolContext& ctx, const json& args) {
     return r;
 }
 
-/// probe_save tool: stores the probe and returns its current value. The probe is saved even if
-/// that read fails.
 ToolResult ProbeSave(ToolContext& ctx, const json& args) {
     const std::string name = args.at("name").get<std::string>();
     json probe{{"address", args.at("address")}, {"type", args.value("type", "u32")}};
@@ -638,8 +579,6 @@ ToolResult ProbeSave(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(json{{"saved", name}, {"now", std::move(check)}});
 }
 
-/// probe_read tool: reads the probes, then deletes `remove` if given (it still appears in this
-/// result).
 ToolResult ProbeRead(ToolContext& ctx, const json& args) {
     json values = ReadAllProbes(ctx, args.value("names", json::array()));
     if (args.value("remove", std::string{}) != "") {
@@ -651,16 +590,11 @@ ToolResult ProbeRead(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(json{{"probes", std::move(values)}});
 }
 
-/// Asked before every input a route sends: returns why the route may no longer drive the game, or
-/// "" while it may. Routes can run for minutes, so permissions are re-checked as they go.
 using RouteAuthority = std::function<std::string()>;
 
-/// Runs one route step; returns ok and fills `result`. `authority` is checked before every attempt;
-/// when it refuses, result["stopped"] is set and false is returned.
 bool RunStep(ToolContext& ctx, const json& step, json& result, const RouteAuthority& authority) {
     const auto timeout = milliseconds{step.value("timeout_ms", 30000)};
     const size_t npad = NpadIndex(step);
-    // Repeat: press the input until the wait condition holds (e.g. A until 'continue_menu').
     const int repeats = step.value("repeat_until", false) ? step.value("max_repeats", 20) : 1;
     for (int attempt = 0; attempt < repeats; ++attempt) {
         if (std::string reason = authority(); !reason.empty()) {
@@ -688,7 +622,6 @@ bool RunStep(ToolContext& ctx, const json& step, json& result, const RouteAuthor
             ok = !hit.empty();
         }
         if (ok && step.contains("wait_not_screen")) {
-            // Until the screen is none of these (e.g. loading finished).
             const auto deadline = steady_clock::now() + per_try;
             ok = false;
             do {
@@ -730,8 +663,6 @@ ToolResult RouteSave(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(json{{"saved", args["name"]}, {"steps", args["steps"].size()}});
 }
 
-/// route_list tool: removes `remove` if given, then lists the game's routes (full steps, or only
-/// step counts with `summary`) and the store file path.
 ToolResult RouteList(ToolContext& ctx, const json& args) {
     std::scoped_lock lock{g_store_mutex};
     json store = LoadStore("routes", ProgramId(ctx));
@@ -759,20 +690,12 @@ ToolResult RouteList(ToolContext& ctx, const json& args) {
              {"file", Common::FS::PathToUTF8String(StorePath("routes", ProgramId(ctx)))}});
 }
 
-// ---- checkpoints (recorded fingerprints) --------------------------------------------------
 
-/// Similarity (0..1) of the frame to a recorded checkpoint's thumbnail.
 double CheckpointScore(const Frame& frame, const json& checkpoint) {
     const auto thumb = Thumb(frame, ParseRegion(checkpoint.value("region", json{})));
     return Similarity(thumb, FromHex(checkpoint.at("thumb").get<std::string>()));
 }
 
-/// Waits until the screen matches the checkpoint of step `index` or of one of the next few
-/// checkpoint steps (a recording can hold presses the replay doesn't need, e.g. a second A
-/// where the first one was ignored). While waiting, if the screen still matches the previous
-/// checkpoint long after its input, that input is fired again (the replay's press was ignored).
-/// Returns the matched step index, or -1 on timeout/stop. `authority` is checked on every poll
-/// (which also renews the control lease while waiting); when it refuses, result["stopped"] is set.
 int WaitCheckpoint(ToolContext& ctx, const json& steps, size_t index, int refire_from,
                    std::stop_token stop, json& result, const RouteAuthority& authority) {
     const auto& step = steps[index];
@@ -782,9 +705,6 @@ int WaitCheckpoint(ToolContext& ctx, const json& steps, size_t index, int refire
     int refires = 0;
     int consecutive = 0;
     double best_score = 0.0;
-    // A later checkpoint may only be skipped to if its screen differs from the one just left
-    // (e.g. "back in gameplay" looks like "in gameplay" before the menu even opened), and not
-    // while the game is still reacting to the last input.
     const auto can_skip_to = [&](size_t j) {
         if (steady_clock::now() - began < milliseconds{1500}) {
             return false;
@@ -818,8 +738,6 @@ int WaitCheckpoint(ToolContext& ctx, const json& steps, size_t index, int refire
                     }
                     continue;
                 }
-                // Fire only once the screen has settled (two checks in a row): menus that are
-                // still animating in ignore input.
                 if (j == index && ++consecutive < 2) {
                     continue;
                 }
@@ -831,7 +749,6 @@ int WaitCheckpoint(ToolContext& ctx, const json& steps, size_t index, int refire
                     return static_cast<int>(j);
                 }
             }
-            // Still on the previous checkpoint's screen well after its input: press again.
             if (refire_from >= 0 && refires < 5 && steady_clock::now() - last_fire > seconds{3} &&
                 steps[refire_from].contains("input") &&
                 CheckpointScore(*frame, steps[refire_from]["checkpoint"]) >=
@@ -842,15 +759,13 @@ int WaitCheckpoint(ToolContext& ctx, const json& steps, size_t index, int refire
                 result["refired_previous"] = refires;
             }
         }
-        std::this_thread::sleep_for(milliseconds{250}); // ~4 captures a second while waiting
+        std::this_thread::sleep_for(milliseconds{250});
     }
     result["best_score"] = std::round(best_score * 1000) / 1000;
     return -1;
 }
 
-// ---- route runner (blocking and background) -----------------------------------------------
 
-/// Runs steps; reports progress to Activity and the timeline. Returns whether it completed.
 bool ExecuteRoute(ToolContext ctx, const std::string& name, const json& steps,
                   std::stop_token stop, json& results) {
     const auto set_progress = [&](size_t done, std::string state, std::string detail) {
@@ -867,10 +782,6 @@ bool ExecuteRoute(ToolContext ctx, const std::string& name, const json& steps,
         ctx.timeline->Push(EventKind::State, 0, "route", "route " + name + " started");
     }
     set_progress(0, "running", "starting");
-    // Every route stops when asked to or when the game stops. An agent's route also keeps the
-    // control lease while it runs (each check renews it, never re-takes it) and stops if it lost
-    // the lease or the user turned Allow Writes off. Routes the user starts from the menu have no
-    // session, so only the first two apply to them.
     const RouteAuthority authority = [&]() -> std::string {
         if (stop.stop_requested() || ServerStopping()) {
             return "stopped by request";
@@ -922,13 +833,11 @@ bool ExecuteRoute(ToolContext ctx, const std::string& name, const json& steps,
             i = static_cast<size_t>(matched);
             r["step"] = i;
             last_checkpoint = static_cast<int>(i);
-            // Measure here (settled screen, before the input): benchmark routes.
             if (steps[i].contains("sample")) {
                 set_progress(i, "running", fmt::format("measuring at step {}", i));
                 r["sample"] = RunPerfSample(ctx, steps[i]["sample"]);
             }
             if (steps[i].contains("input")) {
-                // The checkpoint wait and sample can be long: check again before sending input.
                 if (std::string reason = authority(); !reason.empty()) {
                     return stop_route(i, reason);
                 }
@@ -944,7 +853,6 @@ bool ExecuteRoute(ToolContext ctx, const std::string& name, const json& steps,
             if (r.contains("stopped")) {
                 return stop_route(i, r["stopped"].get<std::string>());
             }
-            // Timed steps measure after their input and waits.
             if (ok && steps[i].contains("sample")) {
                 set_progress(i, "running", fmt::format("measuring at step {}", i));
                 r["sample"] = RunPerfSample(ctx, steps[i]["sample"]);
@@ -967,25 +875,21 @@ bool ExecuteRoute(ToolContext ctx, const std::string& name, const json& steps,
     return ok;
 }
 
-/// The one route run with background:true and its results; fields are guarded by `mutex`.
 struct BackgroundRoute {
     std::mutex mutex;
     std::jthread thread;
     std::string name;
     json results = json::array();
-    std::string state; ///< running / done / failed / stopped
+    std::string state;
     steady_clock::time_point started{};
-    std::string session; ///< MCP session that started it (empty from the frontend's menu)
+    std::string session;
 };
 
-/// The process-wide background route slot.
 BackgroundRoute& Background() {
     static BackgroundRoute bg;
     return bg;
 }
 
-/// Inline `steps` if given, else the steps of the saved route `name`; nullopt with `error` set
-/// when no such route exists.
 std::optional<json> LoadRouteSteps(ToolContext& ctx, const json& args, std::string& error) {
     if (args.contains("steps")) {
         return std::optional<json>{std::in_place, args["steps"]};
@@ -1000,9 +904,6 @@ std::optional<json> LoadRouteSteps(ToolContext& ctx, const json& args, std::stri
     return std::optional<json>{std::in_place, store["routes"][name]["steps"]};
 }
 
-/// route_run tool: validates the steps, then either runs them on the calling thread (blocking
-/// until done; is_error set if the route failed) or, with `background`, starts them on the
-/// background route thread and returns at once. Refuses if a background route is running.
 ToolResult RouteRun(ToolContext& ctx, const json& args) {
     std::string error;
     const auto steps_opt = LoadRouteSteps(ctx, args, error);
@@ -1031,7 +932,6 @@ ToolResult RouteRun(ToolContext& ctx, const json& args) {
     if (args.value("background", false)) {
         auto& bg = Background();
         std::scoped_lock lock{bg.mutex};
-        // Checked under the lock the shutdown path takes, so no route starts after it.
         if (ServerStopping()) {
             return ToolResult::Error("the MCP server is stopping");
         }
@@ -1051,8 +951,7 @@ ToolResult RouteRun(ToolContext& ctx, const json& args) {
         bg.thread = std::jthread([copy = ctx, name, steps](std::stop_token stop) mutable {
             json results = json::array();
             bool ok = false;
-            copy.stop = stop; // input steps end early when the route is stopped
-            // An exception escaping this thread would terminate the emulator.
+            copy.stop = stop;
             try {
                 ok = ExecuteRoute(copy, name, steps, stop, results);
             } catch (const std::exception& e) {
@@ -1097,8 +996,6 @@ ToolResult RouteRun(ToolContext& ctx, const json& args) {
     return result;
 }
 
-/// route_status tool: progress from Activity (covers blocking and menu-started routes), plus
-/// elapsed time and per-step results when a background route has run.
 ToolResult RouteStatus(ToolContext&, const json&) {
     auto& bg = Background();
     std::scoped_lock lock{bg.mutex};
@@ -1115,8 +1012,6 @@ ToolResult RouteStatus(ToolContext&, const json&) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// Stops the background route (only if `session` started it, when given) and waits for it.
-/// Returns whether one was stopped.
 bool StopBackgroundRoute(const std::string* session = nullptr) {
     auto& bg = Background();
     std::jthread thread;
@@ -1135,27 +1030,18 @@ bool StopBackgroundRoute(const std::string* session = nullptr) {
     return true;
 }
 
-/// route_stop tool: stops the background route, if one is running.
 ToolResult RouteStop(ToolContext&, const json&) {
     return ToolResult::Text(StopBackgroundRoute() ? "route stopped" : "no background route");
 }
 
-// ---- recording ----------------------------------------------------------------------------
 
-/// Records player input every presented frame plus screen fingerprints whenever input starts
-/// (and a few times a second, to tell a settled screen from a moving one). route_record_stop
-/// turns it into a route: input after a settled screen becomes "wait for that screen, then
-/// press"; input during motion becomes timed input.
 class Recorder {
 public:
-    /// Controller state at one presented frame; t_ms is from the start of the recording, sticks
-    /// are -1..1.
     struct InputFrame {
         u64 t_ms;
         u64 buttons;
         float lx, ly, rx, ry;
     };
-    /// Full-screen luma thumbnail taken at t_ms.
     struct Snapshot {
         u64 t_ms;
         std::vector<u8> thumb;
@@ -1166,7 +1052,6 @@ public:
         return instance;
     }
 
-    /// Starts the recording thread. Returns false if a recording is already running.
     bool Start(ToolContext ctx, std::string name) {
         std::scoped_lock lock{mutex};
         if (thread.joinable()) {
@@ -1175,19 +1060,16 @@ public:
         frames.clear();
         snapshots.clear();
         record_name = std::move(name);
-        // Taken now: the game may have closed by the time the recording is saved.
         record_program_id = ProgramId(ctx);
         thread = std::jthread([this, ctx](std::stop_token stop) { Run(stop, ctx); });
         return true;
     }
 
-    /// The program that was running when the last recording started.
     [[nodiscard]] u64 RecordedProgramId() {
         std::scoped_lock lock{mutex};
         return record_program_id;
     }
 
-    /// Stops and returns what was recorded.
     bool Stop(std::vector<InputFrame>& out_frames, std::vector<Snapshot>& out_snapshots,
               std::string& out_name) {
         std::jthread t;
@@ -1212,7 +1094,6 @@ public:
         return thread.joinable();
     }
 
-    /// Stops and joins the recording thread if it is still running.
     ~Recorder() {
         if (thread.joinable()) {
             thread.request_stop();
@@ -1221,16 +1102,12 @@ public:
     }
 
 private:
-    /// No buttons held and every stick inside the 0.25 dead zone.
     static bool Neutral(const InputFrame& f) {
         constexpr float dead = 0.25f;
         return f.buttons == 0 && std::abs(f.lx) < dead && std::abs(f.ly) < dead &&
                std::abs(f.rx) < dead && std::abs(f.ry) < dead;
     }
 
-    /// Recording thread: polls every 2 ms and, per new presented frame, stores player 1's (or
-    /// handheld's) input. Takes a snapshot when input starts and at most every 500 ms otherwise.
-    /// Ends on stop request or when the system powers off.
     void Run(std::stop_token stop, ToolContext ctx) {
         const auto start = steady_clock::now();
         const auto now_ms = [&] {
@@ -1261,7 +1138,6 @@ private:
                 continue;
             }
             last_frame = frame;
-            // Player 1, or the handheld controller when player 1 isn't connected.
             auto& hid = ctx.system->HIDCore();
             auto* controller = hid.GetEmulatedControllerByIndex(0);
             if (!controller || !controller->IsConnected()) {
@@ -1279,13 +1155,11 @@ private:
                 std::scoped_lock lock{mutex};
                 frames.push_back(f);
             }
-            // The screen as it was when an input started: the checkpoint candidate.
             if (was_neutral && !neutral) {
                 snapshot();
                 last_snapshot_ms = f.t_ms;
                 ++presses;
             } else if (f.t_ms - last_snapshot_ms >= 500) {
-                // Each capture costs the renderer a frame copy: keep background ones sparse.
                 snapshot();
                 last_snapshot_ms = f.t_ms;
             }
@@ -1295,7 +1169,7 @@ private:
                 s.record_checkpoints = presses;
             });
         }
-        snapshot(); // the screen it ended on
+        snapshot();
         Activity::Get().Update([&](ActivityState& s) { s.recording = false; });
     }
 
@@ -1307,12 +1181,10 @@ private:
     std::vector<Snapshot> snapshots;
 };
 
-/// input_sequence button names by bit position in the npad button mask.
 constexpr std::array<std::string_view, 16> kNpadButtonNames{
     "A", "B", "X", "Y", "LSTICK", "RSTICK", "L", "R",
     "ZL", "ZR", "PLUS", "MINUS", "DLEFT", "DUP", "DRIGHT", "DDOWN"};
 
-/// Input frames [begin, end) as input_sequence steps (runs of equal input, wall-clock holds).
 json FramesToInput(const std::vector<Recorder::InputFrame>& frames, size_t begin, size_t end) {
     const auto quant = [](float v) { return std::round(v * 10.0f) / 10.0f; };
     json steps = json::array();
@@ -1348,7 +1220,6 @@ json FramesToInput(const std::vector<Recorder::InputFrame>& frames, size_t begin
     return steps;
 }
 
-/// The last snapshot taken at or before t_ms (20 ms slack), or null if none.
 const Recorder::Snapshot* SnapshotAt(const std::vector<Recorder::Snapshot>& snaps, u64 t_ms) {
     const Recorder::Snapshot* best = nullptr;
     for (const auto& s : snaps) {
@@ -1359,10 +1230,6 @@ const Recorder::Snapshot* SnapshotAt(const std::vector<Recorder::Snapshot>& snap
     return best;
 }
 
-/// Turns a recording into route steps.
-/// Each run of non-neutral input becomes one step: a checkpoint step if the screen was settled
-/// before it, else a timed (wait_ms) step. Ends with an optional end-screen checkpoint.
-/// `summary` gets checkpoint/timed counts, frame count and duration.
 json BuildRecordedRoute(const std::vector<Recorder::InputFrame>& frames,
                         const std::vector<Recorder::Snapshot>& snaps, double threshold,
                         json& summary) {
@@ -1384,7 +1251,6 @@ json BuildRecordedRoute(const std::vector<Recorder::InputFrame>& frames,
         }
         const u64 t0 = frames[i].t_ms;
         json step;
-        // Settled screen before the input: it was there 400 ms earlier too.
         const auto* at = SnapshotAt(snaps, t0);
         const auto* before = SnapshotAt(snaps, t0 > 400 ? t0 - 400 : 0);
         const bool settled = at && before && at != before && t0 - prev_end_ms >= 300 &&
@@ -1404,7 +1270,6 @@ json BuildRecordedRoute(const std::vector<Recorder::InputFrame>& frames,
         prev_end_ms = end < frames.size() ? frames[end].t_ms : frames.back().t_ms;
         i = end;
     }
-    // Finish by checking the screen the recording ended on.
     if (!snaps.empty()) {
         steps.push_back({{"label", "end screen"},
                          {"checkpoint", {{"thumb", ToHex(snaps.back().thumb)}, {"threshold", threshold}}},
@@ -1418,7 +1283,6 @@ json BuildRecordedRoute(const std::vector<Recorder::InputFrame>& frames,
     return steps;
 }
 
-/// route_record_start tool: starts the Recorder thread; error if one is already recording.
 ToolResult RouteRecordStart(ToolContext& ctx, const json& args) {
     const std::string name = args.at("name").get<std::string>();
     if (!Recorder::Get().Start(ctx, name)) {
@@ -1434,9 +1298,6 @@ ToolResult RouteRecordStart(ToolContext& ctx, const json& args) {
                  "Then call route_record_stop."}});
 }
 
-/// route_record_stop tool: stops the Recorder (joins its thread), builds the route and saves it
-/// under the program that was running when recording started. Error if not recording or no
-/// input was recorded.
 ToolResult RouteRecordStop(ToolContext& ctx, const json& args) {
     std::vector<Recorder::InputFrame> frames;
     std::vector<Recorder::Snapshot> snaps;
@@ -1481,7 +1342,6 @@ json RegionSchema() {
                                 "a menu box), so changing backgrounds don't matter."}};
 }
 
-/// Schema of a route's step list, shared by route_save and route_run.
 json RouteStepsSchema() {
     return json{
         {"type", "array"},
@@ -1519,7 +1379,7 @@ json RouteStepsSchema() {
           {"additionalProperties", false}}}};
 }
 
-} // namespace
+}
 
 std::optional<u64> ResolveGuestAddress(ToolContext& ctx, const std::string& expr,
                                        std::string& error) {
@@ -1561,28 +1421,24 @@ json RunRouteForTool(ToolContext& ctx, const std::string& name, std::stop_token 
                 {"elapsed_ms", duration_cast<milliseconds>(steady_clock::now() - started).count()}};
 }
 
-// ---- screenshot baselines (visual regression checks) --------------------------------------
 
 namespace {
 constexpr u32 kBaseW = 96;
 constexpr u32 kBaseH = 54;
 
-/// <config>/mcp/baselines/<program id>/<name>.png.
 std::filesystem::path BaselinePng(u64 program_id, const std::string& name) {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "mcp" / "baselines" /
            fmt::format("{:016X}", program_id) / (name + ".png");
 }
 
-/// Baseline names become file names: 1-64 letters, digits, '-' or '_'.
 bool ValidName(const std::string& name) {
     return !name.empty() && name.size() <= 64 &&
            std::all_of(name.begin(), name.end(), [](char c) {
                return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
            });
 }
-} // namespace
+}
 
-/// Writes the current frame's PNG and stores its fingerprint under `name` for this game.
 json BaselineSave(ToolContext& ctx, const std::string& name, std::string& error) {
     if (!ValidName(name)) {
         error = "name: letters, digits, '-' or '_'";
@@ -1611,7 +1467,6 @@ json BaselineSave(ToolContext& ctx, const std::string& name, std::string& error)
     return json{{"saved", name}, {"png", Common::FS::PathToUTF8String(png_path)}};
 }
 
-/// Scores the current frame's fingerprint against the stored baseline and the threshold.
 json BaselineCheck(ToolContext& ctx, const std::string& name, double threshold, std::string& error,
                    std::vector<u8>* current_png) {
     json entry;
@@ -1652,7 +1507,6 @@ void StopGameStateWork() {
     Recorder::Get().Stop(frames, snaps, name);
 }
 
-/// PNG of the raw capture layer scaled to max_width, or nullopt with `error` set.
 std::optional<std::vector<u8>> RawCapturePng(ToolContext& ctx, u32 max_width, std::string& error) {
     const auto frame = RawCapture(ctx, error);
     if (!frame) {
@@ -1661,7 +1515,6 @@ std::optional<std::vector<u8>> RawCapturePng(ToolContext& ctx, u32 max_width, st
     return EncodePng(*frame, max_width);
 }
 
-/// Registers the screen label, probe, raw screenshot and route tools.
 void RegisterGameStateTools(ToolRegistry& registry) {
     registry.Add(Tool{
         .name = "screen_label",
@@ -1847,4 +1700,4 @@ void RegisterGameStateTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

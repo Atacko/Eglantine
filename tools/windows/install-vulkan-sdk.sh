@@ -16,7 +16,6 @@ EXE_FILE="vulkansdk-windows-$VULKAN_SDK_ARCH-$VULKAN_SDK_VER.exe"
 URI="https://sdk.lunarg.com/sdk/download/$VULKAN_SDK_VER/$VULKAN_SDK_OS/$EXE_FILE"
 VULKAN_ROOT_UNIX=$(cygpath -u "$VULKAN_ROOT")
 
-# Check if Vulkan SDK is already installed
 if [ -d "$VULKAN_ROOT_UNIX" ]; then
     echo "-- Vulkan SDK already installed at $VULKAN_ROOT_UNIX"
     exit 0
@@ -37,7 +36,6 @@ fi
 
 echo "Finished installing Vulkan SDK $VULKAN_SDK_VER"
 
-# GitHub Actions integration
 if [ \"${GITHUB_ACTIONS:-false}\" = \"true\" ]; then
     echo \"VULKAN_SDK=$VULKAN_ROOT\" >> \"$GITHUB_ENV\"
     echo \"$VULKAN_ROOT/bin\" >> \"$GITHUB_PATH\"

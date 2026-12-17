@@ -14,57 +14,43 @@
 namespace Service {
 
 bool Process::Initialize(Loader::AppLoader& loader, Loader::ResultStatus& out_load_result) {
-    // First, ensure we are not holding another process.
     this->Finalize();
 
-    // Create the process.
     auto* const process = Kernel::KProcess::Create(m_system.Kernel());
     Kernel::KProcess::Register(m_system.Kernel(), process);
 
-    // On exit, ensure we free the additional reference to the process.
     SCOPE_EXIT {
         process->Close(m_system.Kernel());
     };
 
-    // Insert process modules into memory.
     const auto [load_result, load_parameters] = loader.Load(*process, m_system);
     out_load_result = load_result;
 
-    // Ensure loading was successful.
     if (load_result != Loader::ResultStatus::Success) {
         return false;
     }
 
-    // TODO: remove this, kernel already tracks this
     m_system.Kernel().AppendNewProcess(process);
 
-    // Note the load parameters from NPDM.
     m_main_thread_priority = load_parameters->main_thread_priority;
     m_main_thread_stack_size = load_parameters->main_thread_stack_size;
 
-    // This process has not started yet.
     m_process_started = false;
 
-    // Take ownership of the process object.
     m_process = process;
     m_process->Open(m_system.Kernel());
 
-    // We succeeded.
     return true;
 }
 
 void Process::Finalize() {
-    // Terminate, if we are currently holding a process.
     this->Terminate();
 
-    // Close the process.
     if (m_process) {
         m_process->Close(m_system.Kernel());
-        // TODO: remove this, kernel already tracks this
         m_system.Kernel().RemoveProcess(m_process);
     }
 
-    // Clean up.
     m_process = nullptr;
     m_main_thread_priority = 0;
     m_main_thread_stack_size = 0;
@@ -72,20 +58,16 @@ void Process::Finalize() {
 }
 
 bool Process::Run() {
-    // If we already started the process, don't start again.
     if (m_process_started) {
         return false;
     }
 
-    // Start.
     if (m_process) {
         m_process->Run(m_system.Kernel(), m_main_thread_priority, m_main_thread_stack_size);
     }
 
-    // Mark as started.
     m_process_started = true;
 
-    // We succeeded.
     return true;
 }
 
@@ -142,4 +124,4 @@ void Process::Suspend(bool suspended) {
     }
 }
 
-} // namespace Service
+}

@@ -34,13 +34,11 @@ namespace {
 using namespace Common::Literals;
 namespace ctx = boost::context::detail;
 
-// Guest calls nest on a separate stack with an inaccessible guard region.
 constexpr std::size_t StackSize = 32_MiB;
 constexpr std::size_t GuardSize = 64_KiB;
 
 bool SameContext(const Kernel::Svc::ThreadContext& a, const Kernel::Svc::ThreadContext& b,
                  bool in_svc) {
-    // An SVC returns its results in x0-x7.
     for (std::size_t i = in_svc ? 8 : 0; i < a.r.size(); i++)
         if (a.r[i] != b.r[i])
             return false;
@@ -78,7 +76,7 @@ std::string_view FaultAccess(const ScarletNxFault& fault) {
     }
 }
 
-} // namespace
+}
 
 const RtAPI* ArmScarletNx64::Runtime() {
     static const RtAPI rt = [] {
@@ -168,7 +166,6 @@ bool ArmScarletNx64::TryScalarSvc(u32 svc) {
         !NvnHle::Bridge::CanRunScalar(system, *this, m_scalar_thread, &process, core)) {
         return false;
     }
-    // Sail resumes at the instruction after SVC. Only an immutable HLE return stub is valid.
     std::array<u32, 4> words{};
     if (!process.GetMemory().TryReadNormalPage(pc - sizeof(u32), words.data(), sizeof(words)) ||
         words != NvnHle::Thunk::DirectSlotWords(svc - NvnHle::Thunk::SvcBase) ||
@@ -186,7 +183,6 @@ bool ArmScarletNx64::TryScalarSvc(u32 svc) {
 }
 
 void ArmScarletNx64::Undefined(CPU* cpu, u64 pc, u32 word) {
-    // A reserved encoding rejected from inside an instruction, which then goes on.
     if (cpu->pc != pc) {
         LOG_ERROR(Core_ARM, "reserved encoding {:08X} at {:#x}", word, pc);
         return;
@@ -197,7 +193,6 @@ void ArmScarletNx64::Undefined(CPU* cpu, u64 pc, u32 word) {
 }
 
 void ArmScarletNx64::Breakpoint(CPU* cpu, u64 pc, u32 imm) {
-    // As Dynarmic does without a debugger: report it and go on.
     LOG_CRITICAL(Core_ARM, "BRK #{:#x} at {:#x}", imm, pc);
     cpu->pc = pc + 4;
 }
@@ -232,8 +227,6 @@ void ArmScarletNx64::Miss(CPU* cpu, u64 pc) {
         } else {
             snx_recompiled_bind(function.module, cpu);
         }
-        // A guest loop may cross modules indefinitely. Discard the dispatch frame
-        // before transferring control, even with sibling-call optimization off.
 #if defined(__clang__)
         [[clang::musttail]]
 #endif
@@ -271,7 +264,6 @@ void ArmScarletNx64::Execute() {
     }
 #endif
 
-    // Every guest return to below the first frame comes back here.
     while (true)
         snx_lookup(&m_cpu, m_cpu.pc)(&m_cpu, m_cpu.pc);
 }
@@ -319,7 +311,6 @@ HaltReason ArmScarletNx64::RunThread(Kernel::KThread* thread) {
     m_scalar_thread = nullptr;
 
     SaveCpu();
-    // The first NVN call identifies a process that benefits from cross-module dispatch.
     if (m_halt == HaltReason::SupervisorCall && m_svc >= NvnHle::Thunk::SvcBase &&
         m_svc < NvnHle::Thunk::SvcBase + NvnHle::Thunk::SlotCount &&
         (!m_dispatch_cache || !m_dispatch_cache->HasNvnCache()) && NvnHle::HleRunning()) {
@@ -337,7 +328,6 @@ HaltReason ArmScarletNx64::RunThread(Kernel::KThread* thread) {
 }
 
 void ArmScarletNx64::ResolveCodeCacheMiss() {
-    // QueryInfo can reschedule. Capture the PC before handing control back to the kernel.
     m_process->Resolve(m_ctx.pc);
 }
 
@@ -353,7 +343,6 @@ void ArmScarletNx64::ReportMemoryFault() {
                    ? GetInteger(process.m_system.DeviceMemory().GetPhysicalAddr(sample.backing))
                    : 0;
     };
-    // Generated code does not materialize the guest PC for every load or store.
     LOG_CRITICAL(Core_ARM,
                  "ScarletNX fastmem fault: va={:#x} saved_pc={:#x} host_pc={:#x} access={} "
                  "exception={:#x} si_code={} page_tag={} marked={} "
@@ -374,8 +363,6 @@ void ArmScarletNx64::ReportMemoryFault() {
                      m_fault_scope.last_attempt_returned);
     }
 
-    // The scheduler-aware query runs after ExitContext. It describes the later guest mapping,
-    // not the permissions at the instant of the signal.
     const auto& table = process.m_process.GetPageTable().GetBasePageTable();
     Kernel::KMemoryInfo info{};
     Kernel::Svc::PageInfo page_info{};
@@ -390,7 +377,6 @@ void ArmScarletNx64::ReportMemoryFault() {
 }
 
 HaltReason ArmScarletNx64::StepThread(Kernel::KThread*) {
-    // Never reached: the debugger selects Dynarmic.
     LOG_ERROR(Core_ARM, "ScarletNX cannot single step");
     return HaltReason::BreakLoop;
 }
@@ -456,7 +442,6 @@ u32 ArmScarletNx64::GetSvcNumber() const {
 }
 
 void ArmScarletNx64::SignalInterrupt(Kernel::KThread*) {
-    // Generated code reads poll on backward branches and calls Poll, which yields.
     m_interrupt.store(true);
     std::atomic_ref{m_cpu.poll}.store(1, std::memory_order_relaxed);
 }
@@ -475,4 +460,4 @@ void ArmScarletNx64::InvalidateCacheOnExecuteRevocation(u64 addr, std::size_t si
     InvalidateCacheRange(addr, size);
 }
 
-} // namespace Core
+}

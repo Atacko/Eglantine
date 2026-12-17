@@ -42,14 +42,11 @@ public:
     void Initialize(KDynamicPageManager* page_allocator, size_t num_objects) {
         ASSERT(page_allocator != nullptr);
 
-        // Initialize members.
         m_address = page_allocator->GetAddress();
         m_size = page_allocator->GetSize();
 
-        // Initialize the base allocator.
         KSlabHeapImpl::Initialize();
 
-        // Allocate until we have the correct number of objects.
         while (m_count.load() < num_objects) {
             auto* allocated = reinterpret_cast<T*>(page_allocator->Allocate());
             ASSERT(allocated != nullptr);
@@ -65,19 +62,16 @@ public:
     T* Allocate(KDynamicPageManager* page_allocator) {
         T* allocated = static_cast<T*>(KSlabHeapImpl::Allocate());
 
-        // If we successfully allocated and we should clear the node, do so.
         if constexpr (ClearNode) {
             if (allocated != nullptr) [[likely]] {
                 reinterpret_cast<KSlabHeapImpl::Node*>(allocated)->next = nullptr;
             }
         }
 
-        // If we fail to allocate, try to get a new page from our next allocator.
         if (allocated == nullptr) [[unlikely]] {
             if (page_allocator != nullptr) {
                 allocated = reinterpret_cast<T*>(page_allocator->Allocate());
                 if (allocated != nullptr) {
-                    // If we succeeded in getting a page, free the rest to our slab.
                     for (size_t i = 1; i < sizeof(PageBuffer) / sizeof(T); i++) {
                         KSlabHeapImpl::Free(allocated + i);
                     }
@@ -87,10 +81,8 @@ public:
         }
 
         if (allocated != nullptr) [[likely]] {
-            // Construct the object.
             std::construct_at(allocated);
 
-            // Update our tracking.
             const size_t used = ++m_used;
             size_t peak = m_peak.load();
             while (peak < used) {
@@ -119,4 +111,4 @@ private:
     size_t m_size{};
 };
 
-} // namespace Kernel
+}

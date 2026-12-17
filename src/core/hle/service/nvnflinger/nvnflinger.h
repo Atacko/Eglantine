@@ -14,4 +14,4 @@ namespace Service::Nvnflinger {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::Nvnflinger
+}

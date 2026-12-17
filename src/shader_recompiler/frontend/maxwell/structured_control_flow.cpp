@@ -31,14 +31,11 @@ namespace Shader::Maxwell {
 namespace {
 struct Statement;
 
-// Use normal_link because we are not guaranteed to destroy the tree in order
 using ListBaseHook =
     boost::intrusive::list_base_hook<boost::intrusive::link_mode<boost::intrusive::normal_link>>;
 
 using Tree = boost::intrusive::list<Statement,
-                                    // Allow using Statement without a definition
                                     boost::intrusive::base_hook<ListBaseHook>,
-                                    // Avoid linear complexity on splice, size is never called
                                     boost::intrusive::constant_time_size<false>>;
 using Node = Tree::iterator;
 
@@ -92,7 +89,7 @@ struct IndirectBranchCond {};
 
 #ifdef _MSC_VER
 #pragma warning(push)
-#pragma warning(disable : 26495) // Always initialize a member variable, expected in Statement
+#pragma warning(disable : 26495)
 #endif
 struct Statement : ListBaseHook {
     Statement(const Flow::Block* block_, Statement* up_)
@@ -257,7 +254,7 @@ bool IsDirectlyRelated(Node goto_stmt, Node label_stmt) {
         max_level = goto_level;
         min = label_stmt;
         max = goto_stmt;
-    } else { // goto_level < label_level
+    } else {
         min_level = goto_level;
         max_level = label_level;
         min = goto_stmt;
@@ -304,8 +301,6 @@ bool AreOrdered(Node left_sibling, Node right_sibling) noexcept {
     if (left_sibling == right_sibling) {
         return false;
     }
-    // Walk forward from both siblings at once: whichever meets the other or the end first
-    // decides, so the cost is the shorter walk instead of everything after right_sibling.
     const Node end{right_sibling->up->children.end()};
     for (Node left = left_sibling, right = right_sibling;;) {
         if (++right == left_sibling) {
@@ -346,51 +341,35 @@ public:
 
 private:
     void RemoveGoto(Node goto_stmt) {
-        // Force goto_stmt and label_stmt to be directly related
         const Node label_stmt{goto_stmt->label};
         if (IsIndirectlyRelated(goto_stmt, label_stmt)) {
-            // Move goto_stmt out using outward-movement transformation until it becomes
-            // directly related to label_stmt
             while (!IsDirectlyRelated(goto_stmt, label_stmt)) {
                 goto_stmt = MoveOutward(goto_stmt);
             }
         }
-        // Force goto_stmt and label_stmt to be siblings
         if (IsDirectlyRelated(goto_stmt, label_stmt)) {
             const size_t label_level{Level(label_stmt)};
             size_t goto_level{Level(goto_stmt)};
             if (goto_level > label_level) {
-                // Move goto_stmt out of its level using outward-movement transformations
                 while (goto_level > label_level) {
                     goto_stmt = MoveOutward(goto_stmt);
                     --goto_level;
                 }
-            } else { // Level(goto_stmt) < Level(label_stmt)
+            } else {
                 if (NeedsLift(goto_stmt, label_stmt)) {
-                    // Lift goto_stmt to above stmt containing label_stmt using goto-lifting
-                    // transformations
                     goto_stmt = Lift(goto_stmt);
                 }
-                // Move goto_stmt into label_stmt's level using inward-movement transformation
                 while (goto_level < label_level) {
                     goto_stmt = MoveInward(goto_stmt);
                     ++goto_level;
                 }
             }
         }
-        // Expensive operation:
-        // if (!AreSiblings(goto_stmt, label_stmt)) {
-        //     throw LogicError("Goto is not a sibling with the label");
-        // }
-        // goto_stmt and label_stmt are guaranteed to be siblings, eliminate
         if (std::next(goto_stmt) == label_stmt) {
-            // Simply eliminate the goto if the label is next to it
             goto_stmt->up->children.erase(goto_stmt);
         } else if (AreOrdered(goto_stmt, label_stmt)) {
-            // Eliminate goto_stmt with a conditional
             EliminateAsConditional(goto_stmt, label_stmt);
         } else {
-            // Eliminate goto_stmt with a loop
             EliminateAsLoop(goto_stmt, label_stmt);
         }
     }
@@ -401,8 +380,6 @@ private:
         Flow::Function& first_function{functions.front()};
         Node insert_point{root_stmt.children.end()};
         if (converge_exits) {
-            // Every EXIT jumps to one return at the end, so all invocations reach the same
-            // epilogue (task and mesh programs emit their outputs there, after a barrier).
             Tree& root{root_stmt.children};
             exit_label = root.insert(root.end(), *pool.Create(Label{}, label_id, &root_stmt));
             ++label_id;
@@ -428,10 +405,8 @@ private:
         }
         for (Flow::Block& block : function.blocks) {
             const Node label{local_labels.at(&block)};
-            // Insertion point
             const Node ip{std::next(label)};
 
-            // Reset goto variables before the first block and after its respective label
             const auto make_reset_variable{[&]() -> Statement& {
                 return *pool.Create(SetVariable{}, label->id, false_stmt, &root_stmt);
             }};
@@ -566,7 +541,6 @@ private:
 
         switch (label_nested_stmt->type) {
         case StatementType::If:
-            // Update nested if condition
             label_nested_stmt->cond =
                 pool.Create(Or{}, variable, label_nested_stmt->cond, &root_stmt);
             break;
@@ -722,7 +696,6 @@ private:
             Statement& stmt{*it};
             switch (stmt.type) {
             case StatementType::Label:
-                // Labels can be ignored
                 break;
             case StatementType::Code: {
                 ensure_block();
@@ -746,14 +719,12 @@ private:
                 ensure_block();
                 IR::Block* const merge_block{MergeBlock(parent, stmt)};
 
-                // Implement if header block
                 IR::IREmitter ir{*current_block};
                 const IR::U1 cond{ir.ConditionRef(VisitExpr(ir, *stmt.cond))};
 
                 const size_t if_node_index{syntax_list.size()};
                 syntax_list.emplace_back();
 
-                // Visit children
                 const size_t then_block_index{syntax_list.size()};
                 Visit(stmt, break_block, merge_block);
 
@@ -792,11 +763,9 @@ private:
                 const size_t loop_node_index{syntax_list.size()};
                 syntax_list.emplace_back();
 
-                // Visit children
                 const size_t body_block_index{syntax_list.size()};
                 Visit(stmt, merge_block, continue_block);
 
-                // The continue block is located at the end of the loop
                 IR::IREmitter ir{*continue_block};
                 const IR::U1 cond{ir.ConditionRef(VisitExpr(ir, *stmt.cond))};
 
@@ -899,7 +868,6 @@ private:
     IR::Block* MergeBlock(Statement& parent, Statement& stmt) {
         Statement* merge_stmt{TryFindForwardBlock(stmt)};
         if (!merge_stmt) {
-            // Create a merge block we can visit later
             merge_stmt = stmt_pool.Create(&dummy_flow_block, &parent);
             parent.children.insert(std::next(Tree::s_iterator_to(stmt)), *merge_stmt);
         }
@@ -925,15 +893,11 @@ private:
             for (const IR::Inst& inst : node.data.block->Instructions()) {
                 const IR::Opcode op{inst.GetOpcode()};
                 if (op == IR::Opcode::DemoteToHelperInvocation) {
-                    // Skip reordering nested demote branches.
                     if (branch_depth <= 1) {
                         demote_blocks.push_back(node.data.block);
                     }
                     break;
                 }
-                // Returns count at any depth: a nested early return (an EXIT under two
-                // conditions, as native fragment programs end their discarded invocations) would
-                // otherwise leave before the demote moved to the end, and write its colours.
                 if (op == IR::Opcode::Epilogue) {
                     ++num_epilogues;
                 }
@@ -954,8 +918,6 @@ private:
                 return asn.type == Type::If && asn.data.if_node.body == demote_block;
             })};
             if (asl_it == asl.end()) {
-                // Demote without a conditional branch.
-                // No need to proceed since all fragment instances will be demoted regardless.
                 return;
             }
             const IR::Block* const end_if = asl_it->data.if_node.merge;
@@ -1021,7 +983,7 @@ private:
     bool uses_demote_to_helper{};
     const Flow::Block dummy_flow_block{};
 };
-} // Anonymous namespace
+}
 
 IR::AbstractSyntaxList BuildASL(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Block>& block_pool,
                                 Environment& env, std::span<Flow::Function> functions,
@@ -1046,4 +1008,4 @@ IR::AbstractSyntaxList BuildASL(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::
                     });
 }
 
-} // namespace Shader::Maxwell
+}

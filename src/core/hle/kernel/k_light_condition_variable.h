@@ -22,4 +22,4 @@ private:
     KernelCore& m_kernel;
     KThread::WaiterList m_wait_list{};
 };
-} // namespace Kernel
+}

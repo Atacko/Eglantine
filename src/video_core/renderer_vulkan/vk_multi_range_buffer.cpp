@@ -175,8 +175,6 @@ void MultiRangeBufferCache::RetireEntry(Scheduler& scheduler, Entry& entry) {
     if (!entry.sparse_handle && !entry.gathered) {
         return;
     }
-    // Grows past MAX_RETIRED instead of waiting synchronously: this runs while a draw binds its
-    // buffers, and waiting on the current tick would submit mid-draw.
     retired.push_back(Retired{
         .handle = std::move(entry.sparse_handle),
         .gathered = std::move(entry.gathered),
@@ -341,4 +339,4 @@ void MultiRangeBufferCache::Invalidate(u64 key) {
     }
 }
 
-} // namespace Vulkan
+}

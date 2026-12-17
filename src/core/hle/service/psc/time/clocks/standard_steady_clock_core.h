@@ -54,4 +54,4 @@ private:
     s64 m_cached_time_point{};
     ContinuousAdjustmentTimePoint m_continuous_adjustment_time_point{};
 };
-} // namespace Service::PSC::Time
+}

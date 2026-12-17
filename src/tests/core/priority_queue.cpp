@@ -106,7 +106,7 @@ void CheckQueue() {
         }
     }
 }
-} // namespace
+}
 
 TEST_CASE("Priority queue bitmap traversal preserves thread order", "[core]") {
     CheckQueue<64>();

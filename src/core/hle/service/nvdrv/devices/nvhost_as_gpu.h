@@ -29,7 +29,7 @@
 
 namespace Tegra {
 class MemoryManager;
-} // namespace Tegra
+}
 
 namespace Service::Nvidia {
 class Module;
@@ -38,7 +38,7 @@ class Module;
 namespace Service::Nvidia::NvCore {
 class Container;
 class NvMap;
-} // namespace Service::Nvidia::NvCore
+}
 
 namespace Service::Nvidia::Devices {
 
@@ -77,10 +77,10 @@ public:
 
 private:
     struct IoctlAllocAsEx {
-        u32_le flags{}; // usually passes 1
-        s32_le as_fd{}; // ignored; passes 0
+        u32_le flags{};
+        s32_le as_fd{};
         u32_le big_page_size{};
-        u32_le reserved{}; // ignored; passes 0
+        u32_le reserved{};
         u64_le va_range_start{};
         u64_le va_range_end{};
         u64_le va_range_split{};
@@ -119,10 +119,10 @@ private:
     ::Common::unordered_set<s64_le> map_buffer_offsets{};
 
     struct IoctlMapBufferEx {
-        MappingFlags flags{}; // bit0: fixed_offset, bit2: cacheable
-        u32_le kind{};        // -1 is default
+        MappingFlags flags{};
+        u32_le kind{};
         NvCore::NvMap::Handle::Id handle;
-        u32_le page_size{}; // 0 means don't care
+        u32_le page_size{};
         s64_le buffer_offset{};
         u64_le mapping_size{};
         s64_le offset{};
@@ -140,8 +140,8 @@ private:
     static_assert(sizeof(IoctlBindChannel) == 4, "IoctlBindChannel is incorrect size");
 
     struct IoctlGetVaRegions {
-        u64_le buf_addr{}; // (contained output user ptr on linux, ignored)
-        u32_le buf_size{}; // forced to 2*sizeof(struct va_region)
+        u64_le buf_addr{};
+        u32_le buf_size{};
         u32_le reserved{};
         std::array<VaRegion, 2> regions{};
     };
@@ -149,8 +149,6 @@ private:
                   "IoctlGetVaRegions is incorrect size");
 
 public:
-    /// Save states: the next AllocateSpace or MapBufferEx without a fixed offset takes this
-    /// offset (the one it got when it was recorded) instead of the allocator's choice.
     void ForceNextOffsetForSaveState(std::optional<u64> offset) {
         savestate_offset = offset;
     }
@@ -183,7 +181,7 @@ private:
         u64 size;
         NvCore::NvMap::Handle::Id handle;
         bool fixed : 1;
-        bool big_page : 1; // Only valid if fixed == false
+        bool big_page : 1;
         bool sparse_alloc : 1;
 
         Mapping(NvCore::NvMap::Handle::Id handle_, DAddr ptr_, u64 offset_, u64 size_, bool fixed_, bool big_page_, bool sparse_alloc_)
@@ -246,26 +244,22 @@ private:
     NvResult GetSyncRoMap(IoctlGetSyncRoMap& params);
     bool nx2_syncpoint_shim{};
 
-    // Switch 2: maps GPU-accessible process memory (CPU range) at a GPU address.
     void Nx2Map(u64 gpu_address, u64 cpu_address, u64 size);
     void Nx2Unmap(u64 gpu_address, u64 size);
     NvCore::SessionId nx2_session{};
     struct Nx2DeviceRange {
         DAddr address;
-        bool heap; ///< Mapped through the session's heap mapper (else an SMMU allocation)
-        bool shared{}; ///< A reference to the process's range in Nx2GpuMemoryRegistry
+        bool heap;
+        bool shared{};
         size_t asid{};
     };
     std::map<std::pair<u64, u64>, Nx2DeviceRange> nx2_device_ranges;
     void Nx2Release(u64 cpu_address, u64 size);
 
-    // Switch 2 sparse regions: a device range per region, mapped for the GPU when it's created;
-    // blocks get memory behind their device pages as the GPU writes them.
     void Nx2Sparse(u64 gpu_address, u64 size, bool create);
     void Nx2BackSparse(u64 gpu_address, u64 cpu_address, u64 size);
-    // A tile of a sparse region (nx2:gpu 216): its device pages show process memory, or nothing.
     void Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size);
-    std::map<u64, std::pair<u64, DAddr>> nx2_sparse_ranges; ///< GPU address -> (size, device)
+    std::map<u64, std::pair<u64, DAddr>> nx2_sparse_ranges;
 };
 
-} // namespace Service::Nvidia::Devices
+}

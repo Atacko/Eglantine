@@ -29,12 +29,11 @@ bool IsInputArray(Stage stage) {
     return stage == Stage::Geometry || stage == Stage::TessellationControl ||
            stage == Stage::TessellationEval;
 }
-} // Anonymous namespace
+}
 
 EmitContext::EmitContext(IR::Program& program, Bindings& bindings, const Profile& profile_,
                          const RuntimeInfo& runtime_info_)
     : info{program.info}, profile{profile_}, runtime_info{runtime_info_} {
-    // FIXME: Temporary partial implementation
     u32 cbuf_index{};
     for (const auto& desc : info.constant_buffer_descriptors) {
         if (desc.count != 1) {
@@ -160,4 +159,4 @@ EmitContext::EmitContext(IR::Program& program, Bindings& bindings, const Profile
     }
 }
 
-} // namespace Shader::Backend::GLASM
+}

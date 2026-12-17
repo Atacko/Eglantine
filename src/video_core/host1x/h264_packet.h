@@ -21,7 +21,6 @@ public:
         const bool length_prefixed = IsLengthPrefixed(data);
         if (format == Format::Unknown) {
             const bool annex_b = HasStartCode(data);
-            // An ambiguous packet cannot establish the framing of the stream.
             if (length_prefixed == annex_b) {
                 return;
             }
@@ -73,4 +72,4 @@ private:
     Format format{Format::Unknown};
 };
 
-} // namespace Tegra::Host1x
+}

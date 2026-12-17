@@ -156,7 +156,6 @@ private:
 
             m_header = ::operator new(node_size, std::align_val_t{sizeof(s64)});
 
-            // ASSERT(Common::IsAligned(m_header, sizeof(s64)));
 
             return m_header != nullptr;
         }
@@ -250,10 +249,8 @@ public:
     }
 
     Result GetOffsets(Offsets* out) {
-        // Ensure we have an offset cache.
         R_TRY(this->EnsureOffsetCache());
 
-        // Set the output.
         *out = m_offset_cache.offsets;
         R_SUCCEED();
     }
@@ -417,4 +414,4 @@ private:
     EntrySetHeader m_entry_set;
 };
 
-} // namespace FileSys
+}

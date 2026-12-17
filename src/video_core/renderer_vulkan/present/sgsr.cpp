@@ -7,7 +7,6 @@
 #include "common/div_ceil.h"
 #include "common/settings.h"
 
-//#include "video_core/sgsr.h"
 #include "video_core/host_shaders/sgsr1_shader_mobile_frag_spv.h"
 #include "video_core/host_shaders/sgsr1_shader_mobile_edge_direction_frag_spv.h"
 #include "video_core/host_shaders/sgsr1_shader_vert_spv.h"
@@ -27,7 +26,6 @@ SGSR::SGSR(const Device& device, MemoryAllocator& memory_allocator, size_t image
     , m_extent{extent}
     , m_edge_dir{edge_dir}
 {
-    // Not finished yet initializing at ctor time?
     m_dynamic_images.resize(m_image_count);
     for (auto& images : m_dynamic_images) {
         images.image = CreateWrappedImage(m_memory_allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -43,7 +41,6 @@ SGSR::SGSR(const Device& device, MemoryAllocator& memory_allocator, size_t image
     m_stage_shader = m_edge_dir
         ? BuildShader(device, SGSR1_SHADER_MOBILE_EDGE_DIRECTION_FRAG_SPV)
         : BuildShader(device, SGSR1_SHADER_MOBILE_FRAG_SPV);
-    // 2 descriptors, 2 descriptor sets per invocation
     m_descriptor_pool = CreateWrappedDescriptorPool(device,  m_image_count, m_image_count);
     m_descriptor_set_layout = CreateWrappedDescriptorSetLayout(device, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER});
 
@@ -108,12 +105,6 @@ VkImageView SGSR::Draw(const Device& device, Scheduler& scheduler, size_t image_
     const f32 edge_sharpness =
         EDGE_SHARPNESS_MAX - f32(Settings::values.fsr_sharpening_slider.GetValue()) / 200.0f;
 
-    // layout( push_constant ) uniform constants {
-    //     highp vec4 ViewportInfo[1];
-    //     highp vec2 ResizeFactor;
-    //     highp vec2 CropOffset;
-    //     highp float EdgeSharpness;
-    // };
     PushConstants viewport_con{};
     viewport_con[0] = std::bit_cast<u32>(1.f / input_image_width);
     viewport_con[1] = std::bit_cast<u32>(1.f / input_image_height);
@@ -167,12 +158,6 @@ VkImageView SGSR::Record(const Device& device, vk::CommandBuffer cmdbuf, size_t 
     const f32 edge_sharpness =
         EDGE_SHARPNESS_MAX - f32(Settings::values.fsr_sharpening_slider.GetValue()) / 200.0f;
 
-    // layout( push_constant ) uniform constants {
-    //     highp vec4 ViewportInfo[1];
-    //     highp vec2 ResizeFactor;
-    //     highp vec2 CropOffset;
-    //     highp float EdgeSharpness;
-    // };
     PushConstants viewport_con{};
     viewport_con[0] = std::bit_cast<u32>(1.f / input_image_width);
     viewport_con[1] = std::bit_cast<u32>(1.f / input_image_height);
@@ -206,4 +191,4 @@ VkImageView SGSR::Record(const Device& device, vk::CommandBuffer cmdbuf, size_t 
     return *images.image_view;
 }
 
-} // namespace Vulkan
+}

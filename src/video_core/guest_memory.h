@@ -27,4 +27,4 @@ using GpuGuestMemory = Core::Memory::GuestMemory<Tegra::MemoryManager, T, FLAGS>
 template <typename T, GuestMemoryFlags FLAGS>
 using GpuGuestMemoryScoped = Core::Memory::GuestMemoryScoped<Tegra::MemoryManager, T, FLAGS>;
 
-} // namespace Tegra::Memory
+}

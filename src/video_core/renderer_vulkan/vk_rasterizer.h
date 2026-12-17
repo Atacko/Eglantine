@@ -53,7 +53,7 @@ namespace Engines {
 class Maxwell3D;
 }
 
-} // namespace Tegra
+}
 
 namespace Vulkan {
 
@@ -177,9 +177,9 @@ public:
 
 private:
     static constexpr const u64 NEEDS_D24[] = {
-        0x01006A800016E000ULL, // SSBU
-        0x0100E95004038000ULL, // XC2
-        0x0100A6301214E000ULL, // FE:Engage
+        0x01006A800016E000ULL,
+        0x0100E95004038000ULL,
+        0x0100A6301214E000ULL,
     };
     static constexpr size_t MAX_TEXTURES = 192;
     static constexpr size_t MAX_IMAGES = 48;
@@ -191,43 +191,26 @@ private:
     void PrepareDraw(bool is_indexed, Func&&, bool use_generated_indices = false);
     void DrawIndirectWithGeneratedIndices();
     bool TryNx2IndirectReset();
-    /// Nx2Perf MacroReadWriterSet: records that draws binding the current programs write no
-    /// guest memory, when the pipeline proves it. Holds buffer_cache.mutex.
     void Nx2ProveNonWriterDraw(const GraphicsPipeline& pipeline);
 
     void FlushWork();
-    /// Nx2Perf submit_while_waited, at FlushWork's dispatch check: submits the recorded draws
-    /// when the front waits for the back or the host GPU has caught up. True when it submitted.
     bool SubmitWhileWaited();
 
-    /// Records the copies of the command list pages the work just recorded wrote and submits, so
-    /// the GPU makes them now (BufferCache::Nx2CopyListPages).
     void SubmitNx2ListCopies();
-    /// EDEN_NX2_WRITER_DEPS (diagnostic): what a command-list-writing dispatch samples.
     void NoteWriterDeps(const ComputePipeline& pipeline);
-    /// The split back's idle hook: submits pending list copies and deferred work.
     void FlushSplitIdle();
 
-    /// Waits for a new fence behind the pending report writes and downloads. False if it gave up.
     bool WaitPendingResultsFence(DAddr addr);
 
-    /// Frame dump: starts a pass when the framebuffer changed (EDEN_NX2_FRAME_DUMP).
     void FrameDumpPass(const Framebuffer* framebuffer);
-    /// Records the uniform and storage buffers of the current draw or dispatch for the frame dump.
     void TraceNormalTarget(std::string_view outcome, const GraphicsPipeline* pipeline = nullptr);
     void TraceTerrainDraw(const GraphicsPipeline& pipeline);
     bool FrameDumpBuffers(bool compute, std::span<const u64> shader_hashes);
-    /// Records the arguments and the index and vertex buffers of the current draw.
     bool FrameDumpDrawInputs(bool is_indexed, std::span<const u64> shader_hashes);
 
-    /// Records the dynamic state of the draw being prepared with `pipeline` (null for
-    /// DrawTexture's blit).
     void UpdateDynamicStates(const GraphicsPipeline* pipeline);
 
-    /// NVIDIA DLSS in place of Ocarina of Time's anti-aliasing (AccelerateCameraMotionUpscale):
-    /// notes the camera of a draw on a scene depth buffer and jitters the draw.
     void NoteCameraMotionDraw();
-    /// Starts the jitter for a frame when its scene depth is cleared.
     void NoteCameraMotionClear();
 
     void HandleTransformFeedback();
@@ -265,16 +248,12 @@ private:
 
     void UpdateVertexInput(Tegra::Engines::Maxwell3D::Regs& regs);
 
-    /// A dynamic vertex input state: what vkCmdSetVertexInputEXT is given.
     struct VertexInputState {
         boost::container::static_vector<VkVertexInputBindingDescription2EXT, 32> bindings;
         boost::container::static_vector<VkVertexInputAttributeDescription2EXT, 32> attributes;
     };
-    /// Builds the state from the attribute formats, vertex streams and repacked bindings (the
-    /// registers VideoCommon::VertexInputKey holds).
     void BuildVertexInput(const Tegra::Engines::Maxwell3D::Regs& regs, u32 max_attributes,
                           u32 max_bindings, VertexInputState& state);
-    /// Dynamic vertex input states built before, by the registers they were built from.
     VideoCommon::VertexInputCache<VertexInputState> vertex_input_cache;
 
     Tegra::GPU& gpu;
@@ -307,73 +286,60 @@ private:
     FenceManager fence_manager;
     FrameDump frame_dump;
 
-    vk::Event wfi_event; // Only used when EGLANTINE_SYNC_FIX=0
+    vk::Event wfi_event;
 
     boost::container::static_vector<u32, MAX_IMAGE_VIEWS> image_view_indices;
     std::array<VideoCommon::ImageViewId, MAX_IMAGE_VIEWS> image_view_ids;
     boost::container::static_vector<VkSampler, MAX_TEXTURES> sampler_handles;
 
     u32 draw_counter = 0;
-    /// Nx2Perf submit_while_waited (read once) and its draw minimums: while the front waits
-    /// (EDEN_NX2_SUBMIT_WAITED_DRAWS) and once the host GPU is idle (EDEN_NX2_SUBMIT_IDLE_DRAWS).
     bool submit_while_waited{};
     u32 submit_waited_draws{64};
     u32 submit_idle_draws{128};
-    bool mesh_draw{}; ///< the draw being prepared uses a task/mesh pipeline
-    /// The draw being prepared, for the frame dump: its instance count (direct draws) and its
-    /// indirect arguments (indirect draws).
+    bool mesh_draw{};
     u32 dump_instance_count{};
     const Tegra::Engines::Maxwell3D::DrawManager::IndirectParams* dump_indirect{};
-    /// Fragment output components the dynamic color write mask was last recorded with
     u32 last_color_output_mask{};
 
-    /// A depth buffer drawn with a perspective camera since the last evaluation of
-    /// AccelerateCameraMotionUpscale, and the state of its last such draw.
     struct CameraMotionScene {
         GPUVAddr depth{};
         VideoCommon::ImageInfo depth_info;
-        GPUVAddr camera{};                     ///< The camera buffer of its last draw.
-        std::array<f32, 16> view_projection{}; ///< That camera's (rows).
-        VkViewport viewport{};   ///< Viewport 0 without the jitter, on the host.
-        f32 y_sign{1.0f};        ///< -1 when the device negates y before the viewport.
-        bool depth_minus_one{};  ///< Device depth from an NDC z of -1 to 1 (else 0 to 1).
+        GPUVAddr camera{};
+        std::array<f32, 16> view_projection{};
+        VkViewport viewport{};
+        f32 y_sign{1.0f};
+        bool depth_minus_one{};
         bool rescaled{};
-        std::array<f32, 2> jitter{}; ///< The jitter of its draws.
+        std::array<f32, 2> jitter{};
         u32 draws{};
     };
     struct CameraMotion {
-        bool armed{}; ///< The game's anti-aliasing has run with DLSS on.
+        bool armed{};
         std::array<CameraMotionScene, 16> scenes;
         size_t num_scenes{};
-        /// The last evaluated scene's depth buffer: its clear starts the jitter, and the scene
-        /// camera's draws on depth buffers of its size get it while active. The game draws other
-        /// depth buffers at the same address, so its size counts too.
         GPUVAddr jitter_depth{};
         std::array<u32, 2> jitter_depth_size{};
-        bool jitter_ready{}; ///< An evaluation ran since the scene depth was last cleared.
+        bool jitter_ready{};
         bool jitter_active{};
         u32 phase{};
         std::array<f32, 2> jitter{};
-        std::array<f32, 2> applied{}; ///< The jitter in the viewports now.
-        /// The last camera buffer read, until the next evaluation.
+        std::array<f32, 2> applied{};
         struct {
             GPUVAddr address{};
             bool perspective{};
             std::array<f32, 16> view_projection{};
         } camera;
-        /// The last evaluation's world to render pixel matrix, and what it was for.
         std::optional<VideoCommon::OcarinaUpscale::Matrix> previous_screen;
         GPUVAddr previous_depth{};
         std::array<u32, 2> previous_size{};
         bool previous_rescaled{};
         std::optional<std::chrono::steady_clock::time_point> last_evaluation;
         u32 evaluations{};
-        bool jittered{}; ///< Some evaluation had jittered draws.
+        bool jittered{};
     } camera_motion;
 
-    u32 mesh_emulation_groups{};             ///< mesh workgroups of the emulated draw
-    u32 mesh_emulation_vertices_per_group{}; ///< 0 unless the draw is an emulated mesh draw
-    /// Mesh emulation diagnostics with a task program: one draw's distribution arguments.
+    u32 mesh_emulation_groups{};
+    u32 mesh_emulation_vertices_per_group{};
     struct {
         std::span<const u8> args;
         u64 tick{};
@@ -381,12 +347,10 @@ private:
         u32 capacity{};
         bool pending{};
     } mesh_task_probe;
-    /// With a task program: the vkCmdDrawIndirect arguments the distribution pass writes.
     struct {
         VkBuffer buffer{};
         VkDeviceSize offset{};
     } mesh_emulation_indirect;
-    /// Mesh emulation diagnostics: one draw's output, read back once the GPU has written it.
     struct MeshEmulationProbe {
         std::span<const u8> data;
         u64 tick{};
@@ -401,19 +365,16 @@ private:
         bool pending{};
     } mesh_probe;
     void ReadMeshEmulationProbe();
-    /// Mesh emulation with a task program: the output arena every task draw of a submission
-    /// allocates its mesh workgroups from, and its host-visible counter of allocated words.
     struct MeshArena {
         vk::Buffer buffer;
         vk::Buffer counter;
         u64 size{};
         u64 tick{};
-        bool counted{}; ///< the counter of its last submission was read
+        bool counted{};
     };
     std::vector<MeshArena> mesh_arenas;
     size_t mesh_arena_current{~size_t{}};
     u64 mesh_arena_size{64ULL << 20};
-    /// The current submission's arena, after its counter is reset.
     const MeshArena& AcquireMeshArena();
 
     struct IndirectTrace {
@@ -437,11 +398,10 @@ private:
     u64 trace_skipped{};
     u64 trace_indirect{};
     u64 trace_zero_direct{};
-    /// Vertex and fragment hashes of the draw being recorded, for GPU timing.
     std::pair<u64, u64> trace_draw_hashes{};
     u32 trace_captures{};
     u32 trace_capture_dropped{};
     u32 trace_failure_details{};
 };
 
-} // namespace Vulkan
+}

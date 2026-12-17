@@ -15,10 +15,6 @@
 
 namespace VideoCommon {
 
-/// The registers RasterizerVulkan::UpdateVertexInput builds a dynamic vertex input state from:
-/// every attribute's format word, every binding's stride, divisor and instancing, the bindings the
-/// buffer cache repacks, and how many of each the device takes. The build reads nothing else, so
-/// equal keys build equal states. From jpkto/Lichii e7581fa9f6.
 struct VertexInputKey {
     static constexpr size_t MaxEntries = 32;
 
@@ -48,9 +44,6 @@ struct VertexInputKey {
     }
 };
 
-/// Built vertex input states by their keys, direct-mapped. A state is immutable once built and
-/// shared with the recorded commands that set it, so replacing an entry never frees a state a
-/// pending command still reads.
 template <typename State>
 class VertexInputCache {
 public:
@@ -86,4 +79,4 @@ private:
     std::vector<Entry> entries;
 };
 
-} // namespace VideoCommon
+}

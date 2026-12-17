@@ -13,7 +13,7 @@ namespace Common::SaveState {
 namespace {
 constexpr size_t SectionHeaderSize = sizeof(u32) + sizeof(u32) + sizeof(u64);
 constexpr int FileCompressionLevel = 3;
-} // namespace
+}
 
 std::string TagToString(u32 tag) {
     std::string out(4, '?');
@@ -112,7 +112,7 @@ u32 Archive::BeginSection(u32 tag, u32 min_version, u32 current_version) {
     }
     if (IsWriting()) {
         u32 version = current_version;
-        u64 size = 0; // patched by EndSection
+        u64 size = 0;
         Do(tag);
         Do(version);
         Do(size);
@@ -293,7 +293,6 @@ FileCheck UnpackFileView(std::span<const u8> file, std::string_view required_rev
         out_header.body_size > std::numeric_limits<size_t>::max()) {
         return FileCheck::Corrupt;
     }
-    // Validate the zstd frame's declared content size before allocating storage.
     auto decompressed =
         Compression::TryDecompressDataZSTD(payload, static_cast<size_t>(out_header.body_size));
     if (!decompressed || decompressed->size() != out_header.body_size) {
@@ -304,4 +303,4 @@ FileCheck UnpackFileView(std::span<const u8> file, std::string_view required_rev
     return FileCheck::Ok;
 }
 
-} // namespace Common::SaveState
+}

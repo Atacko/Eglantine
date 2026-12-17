@@ -42,7 +42,7 @@ void QueuePacket(Network::ProxySocket& socket, Network::Protocol protocol,
     socket.HandleProxyPacket(packet);
 }
 
-} // namespace
+}
 
 TEST_CASE("Room UDP sockets receive queued datagrams with recv", "[core][sockets]") {
     Network::ProxySocket socket;
@@ -186,7 +186,6 @@ TEST_CASE("Closing a room socket wakes a blocked recv and drops queued packets",
 }
 
 TEST_CASE("Room stream sockets with the default protocol keep stream behavior", "[core][sockets]") {
-    // socket(AF_INET, SOCK_STREAM, 0) leaves the protocol unspecified
     Network::ProxySocket socket;
     REQUIRE(socket.Initialize(Network::Domain::INET, Network::Type::STREAM,
                               Network::Protocol::Unspecified) == Network::Errno::SUCCESS);
@@ -212,7 +211,6 @@ TEST_CASE("One room packet wakes every blocked peek reader", "[core][sockets]") 
     BindSocket(socket, Network::Protocol::UDP);
     REQUIRE(socket.SetRcvTimeo(2000) == Network::Errno::SUCCESS);
 
-    // Catch2 assertions are not thread-safe here, so the readers only record their results
     std::array<std::pair<s32, Network::Errno>, 2> results{};
     std::array<std::chrono::steady_clock::time_point, 2> finished{};
     std::chrono::steady_clock::time_point queued{};

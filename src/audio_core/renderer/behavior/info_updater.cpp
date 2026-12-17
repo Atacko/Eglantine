@@ -77,7 +77,6 @@ Result InfoUpdater::UpdateVoices(VoiceContext& voice_context,
 
     u32 new_voice_count{0};
 
-    // Two input formats exist: legacy (0x170) and v2 with float biquad (0x188).
     const bool use_v2 = behaviour.IsVoiceInParameterV2Supported();
     const u32 in_stride = use_v2 ? 0x188u : static_cast<u32>(sizeof(VoiceInfo::InParameter));
 
@@ -103,7 +102,6 @@ Result InfoUpdater::UpdateVoices(VoiceContext& voice_context,
                 u32 channel_count;
                 f32 pitch;
                 f32 volume;
-                // Two BiquadFilterParameter2 (0x18 each) -> ignored/converted
                 struct BiquadV2 {
                     bool enable;
                     u8 r1;
@@ -153,19 +151,16 @@ Result InfoUpdater::UpdateVoices(VoiceContext& voice_context,
             local_in.pitch = vin->pitch;
             local_in.volume = vin->volume;
 
-            // For REV15+, we keep float coefficients separate and only convert for compatibility
             for (size_t filter_idx = 0; filter_idx < MaxBiquadFilters; filter_idx++) {
                 const auto& src = vin->biquads[filter_idx];
                 auto& dst = local_in.biquads[filter_idx];
                 dst.enabled = src.enable;
-                // Convert float coefficients to fixed-point Q2.14 for legacy path
                 dst.b[0] = static_cast<s16>(std::clamp(src.b[0] * 16384.0f, -32768.0f, 32767.0f));
                 dst.b[1] = static_cast<s16>(std::clamp(src.b[1] * 16384.0f, -32768.0f, 32767.0f));
                 dst.b[2] = static_cast<s16>(std::clamp(src.b[2] * 16384.0f, -32768.0f, 32767.0f));
                 dst.a[0] = static_cast<s16>(std::clamp(src.a[0] * 16384.0f, -32768.0f, 32767.0f));
                 dst.a[1] = static_cast<s16>(std::clamp(src.a[1] * 16384.0f, -32768.0f, 32767.0f));
 
-                // Also store the native float version
                 float_biquads[filter_idx].enabled = src.enable;
                 float_biquads[filter_idx].numerator = src.b;
                 float_biquads[filter_idx].denominator = src.a;
@@ -207,7 +202,6 @@ Result InfoUpdater::UpdateVoices(VoiceContext& voice_context,
         BehaviorInfo::ErrorInfo update_error{};
         voice_info.UpdateParameters(update_error, in_param, pool_mapper, behaviour);
 
-        // For REV15+, store the native float biquad coefficients
         if (use_v2) {
             voice_info.use_float_biquads = true;
             voice_info.biquads_float = float_biquads;
@@ -377,7 +371,6 @@ Result InfoUpdater::UpdateMixes(MixContext& mix_context, const u32 mix_buffer_co
         auto in_dirty_params{reinterpret_cast<const MixInfo::InDirtyParameter*>(input)};
         mix_count = in_dirty_params->count;
 
-        // Validate against expected header size to ensure structure is correct
         if (mix_count < 0 || mix_count > 0x100) {
             LOG_ERROR(
                 Service_Audio,
@@ -612,8 +605,6 @@ Result InfoUpdater::UpdateBehaviorInfo(BehaviorInfo& behaviour_) {
         return Service::Audio::ResultInvalidUpdateInfo;
     }
 
-    // Compare revision numbers: Switch 2 opens the renderer with 'REV?' but tags its updates
-    // 'REv?' (lowercase v) for the same revision.
     if (GetRevisionNum(in_params->revision) != GetRevisionNum(behaviour_.GetUserRevision())) {
         LOG_ERROR(Service_Audio, "BehaviorInfo revision {:08X} does not match the renderer's {:08X}",
                   in_params->revision, behaviour_.GetUserRevision());
@@ -655,8 +646,8 @@ Result InfoUpdater::UpdateSplitterInfo(SplitterContext& splitter_context) {
 
 Result InfoUpdater::UpdateRendererInfo(const u64 elapsed_frames) {
     struct RenderInfo {
-        /* 0x00 */ u64 frames_elapsed;
-        /* 0x08 */ char unk08[0x8];
+         u64 frames_elapsed;
+         char unk08[0x8];
     };
     static_assert(sizeof(RenderInfo) == 0x10, "RenderInfo has the wrong size!");
 
@@ -681,4 +672,4 @@ Result InfoUpdater::CheckConsumedSize() {
     return ResultSuccess;
 }
 
-} // namespace AudioCore::Renderer
+}

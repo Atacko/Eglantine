@@ -19,7 +19,7 @@ class System;
 namespace Loader {
 class AppLoader;
 enum class ResultStatus : u16;
-} // namespace Loader
+}
 
 namespace Service {
 class Process;
@@ -32,4 +32,4 @@ std::unique_ptr<Process> CreateApplicationProcess(std::vector<u8>& out_control, 
 
 bool ReinitializeProcess(Core::System& system, Process& process, u64 program_id);
 
-} // namespace Service::AM
+}

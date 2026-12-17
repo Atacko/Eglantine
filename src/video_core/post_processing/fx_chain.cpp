@@ -32,7 +32,7 @@ bool IsSerializableName(std::string_view value) {
     return value.find_first_of(";|,=") == std::string_view::npos;
 }
 
-} // Anonymous namespace
+}
 
 std::vector<FxChainEntry> ParseFxChain(std::string_view value) {
     std::vector<FxChainEntry> parsed;
@@ -318,4 +318,4 @@ void FxChain::DropUnknownEntries() {
     }
 }
 
-} // namespace VideoCore
+}

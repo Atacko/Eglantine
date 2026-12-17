@@ -95,13 +95,10 @@ struct SavedThreadRecord {
     u8 svc_valid = 0;
     u32 svc_number = 0;
     std::array<u64, 8> svc_args{};
-    // Version 2 fields for recreating missing user threads and restoring TLS contents.
     u32 thread_type = 0;
     u64 stack_top = 0;
     u64 argument = 0;
     std::array<u8, Kernel::Svc::ThreadLocalRegionSize> tls_bytes{};
-    // Version 3: what a thread that already woke up inside an SVC (Runnable, svc_valid) gets back
-    // when it returns: its wait result and, for WaitSynchronization, the signalled index.
     u32 wait_result = 0;
     s32 synced_index = -1;
 };
@@ -237,8 +234,6 @@ std::pair<WaitKind, bool> ClassifyWait(Kernel::ThreadState state,
     case Kernel::Svc::SvcId::ArbitrateLock:
         return {WaitKind::ArbitrateLock, true};
     case Kernel::Svc::SvcId::WaitForAddress:
-        // DecrementAndWaitIfLessThan already decremented the word before sleeping; memory is
-        // restored to that point, so re-issuing it would decrement twice.
         return {WaitKind::WaitForAddress,
                 static_cast<Kernel::Svc::ArbitrationType>(svc.args[1]) !=
                     Kernel::Svc::ArbitrationType::DecrementAndWaitIfLessThan};
@@ -247,10 +242,6 @@ std::pair<WaitKind, bool> ClassifyWait(Kernel::ThreadState state,
     case Kernel::Svc::SvcId::SendSyncRequest:
         return {WaitKind::SendSyncRequest, true};
     case Kernel::Svc::SvcId::WaitProcessWideKeyAtomic:
-        // Not idempotent by itself (the call released the user mutex before sleeping), but the
-        // re-issued call skips the release (KThread::SetCvWaitRestorePending). A thread that was
-        // signalled and now waits for the mutex hand-off (left the cv tree, queued on the owner)
-        // can't be re-issued: it would wait on the cv again and miss the signal.
         return {WaitKind::WaitProcessWideKeyAtomic, in_condvar_tree};
     case Kernel::Svc::SvcId::ReplyAndReceive:
     case Kernel::Svc::SvcId::ReplyAndReceiveWithUserBuffer:
@@ -411,9 +402,6 @@ Result SerializeSnapshot(Archive& ar, KernelSnapshot& snapshot, u32 version) {
     return ar.Ok() ? Result::Success : Result::Corrupt;
 }
 
-/// A thread saved Runnable inside an SVC had already woken up; a recreated thread starts at the
-/// instruction after the SVC, so give it the registers that SVC returns. Only waits whose outputs
-/// are the wait result (and the signalled index) are known.
 bool IsPendingSvcReturnSupported(u32 svc_number) {
     switch (static_cast<Kernel::Svc::SvcId>(svc_number)) {
     case Kernel::Svc::SvcId::SleepThread:
@@ -626,7 +614,6 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
         }
     }
 
-    // Validate saved handle entries against live handles and saved thread records.
     std::unordered_map<u32, const SavedHandleEntry*> saved_by_handle;
     saved_by_handle.reserve(snapshot.handles.size());
     std::unordered_map<u64, size_t> saved_handle_count_by_tid;
@@ -674,7 +661,6 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
                 if (svc_id == Kernel::Svc::SvcId::SendSyncRequest ||
                     svc_id == Kernel::Svc::SvcId::SendSyncRequestWithUserBuffer ||
                     svc_id == Kernel::Svc::SvcId::SendSyncRequestLight) {
-                    // CancelWait does not dequeue the pending KSessionRequest from the server.
                     LOG_ERROR(Core,
                               "Save state: same-boot load refused, thread {:#x} has a pending "
                               "IPC request (svc {:#x})",
@@ -739,7 +725,6 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
         return false;
     };
 
-    // Check every handle present at save time.
     for (const auto& entry : snapshot.handles) {
         const auto it = current_by_handle.find(entry.handle);
         if (it == current_by_handle.end() || is_recreatable_current_handle(*it->second)) {
@@ -790,7 +775,6 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
         }
     }
 
-    // Extra handles in current_handles (not in snapshot.handles) are closed during Apply.
     const bool has_cpu_threads = CpuState::HasValidatedThreads();
     std::unordered_set<u64> tls_needed_by_created;
     size_t threads_to_create = 0;
@@ -984,7 +968,7 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
     return true;
 }
 
-} // namespace
+}
 
 u64 FindThreadInMutexHandoff(Core::System& system) {
     auto* process = system.ApplicationProcess();
@@ -1021,14 +1005,12 @@ void LogGuestThreads(Core::System& system) {
         const auto [wait_kind, idempotent] =
             ClassifyWait(thread.GetState(), svc, thread.IsWaitingForConditionVariable());
         const auto& ctx = thread.GetContext();
-        // A cv waiter whose key word lost its waiter flag is never signalled again (nn checks it).
         std::string key_word;
         if (wait_kind == WaitKind::WaitProcessWideKeyAtomic && svc.valid) {
             key_word = fmt::format(" cvkey[{:#x}]={:#x} mutex[{:#x}]={:#x}", svc.args[1],
                                    process->GetMemory().Read32(svc.args[1]), svc.args[0],
                                    process->GetMemory().Read32(svc.args[0]));
         }
-        // A runnable thread is where the guest code runs: show the code around pc and x2-x5.
         if (thread.GetState() == Kernel::ThreadState::Runnable &&
             process->GetMemory().IsValidVirtualAddressRange(ctx.pc - 32, 64)) {
             std::array<u32, 16> code{};
@@ -1051,7 +1033,6 @@ void LogGuestThreads(Core::System& system) {
     }
 }
 
-// The id of a host (dummy) thread in the process's thread list, or 0.
 static u64 FindDummyThread(Kernel::KProcess& process) {
     Kernel::KScopedLightLock list_lk{process.GetListLock()};
     for (auto& thread : process.GetThreadList()) {
@@ -1221,8 +1202,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         CpuState::ClearSavedThreadContexts();
     };
 
-    // Host (dummy) threads have no guest context: KRNL can neither keep nor terminate them. One
-    // in the application's thread list means a service started a host worker from the replay.
     if (const u64 dummy = FindDummyThread(*process); dummy != 0) {
         LOG_ERROR(Core, "Save state: host thread {:#x} is in the application's thread list; "
                         "KRNL can't restore around it", dummy);
@@ -1262,8 +1241,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     std::vector<u32> handles_to_close;
     std::vector<const SavedHandleEntry*> handles_to_register;
 
-    // Gather live threads and handles under GetListLock(), then release it before mutating
-    // threads/handles so KThread::Finalize -> KProcess::UnregisterThread never deadlocks on it.
     {
         Kernel::KScopedLightLock list_lk{process->GetListLock()};
 
@@ -1325,8 +1302,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         }
     }
 
-    // Prevent m_num_running_threads from hitting 0 and triggering KProcess::Terminate() between
-    // terminating post-save threads and starting recreated saved threads.
     if (has_saved_running_thread) {
         process->IncrementRunningThreadCount(kernel);
     }
@@ -1336,8 +1311,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         Kernel::KScopedSchedulerLock sched_lk{kernel};
         process->GetConditionVariableForSaveState().BeginSaveStateRestore();
     }
-    // Step 1: terminate post-save / replaced threads and close post-save / replaced handles so
-    // their TLS regions and thread list entries are freed before recreating missing threads.
     for (auto& ref : threads_to_remove) {
         ref->TerminateForSaveState(kernel);
     }
@@ -1349,13 +1322,10 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     const size_t removed_count = threads_to_remove.size();
     threads_to_remove.clear();
 
-    // Defer starting Initialized threads until Step 5 (after TLS/PLR and handles are restored) so
-    // no CPU core can schedule them mid-restore when System::IsPaused() is false (fresh_boot).
     std::vector<Kernel::KThread*> threads_to_start;
     const bool keep_system_suspended = system.IsPaused();
 
     LOG_INFO(Core, "Save state: KRNL apply step 2 (surviving threads)");
-    // Step 2: restore surviving threads. SetCoreMask must run outside KScopedSchedulerLock.
     for (auto& item : surviving) {
         const auto& rec = *item.rec;
         Kernel::KThread* thread = item.thread.GetPointerUnsafe();
@@ -1425,18 +1395,12 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                     thread->CancelWait(kernel, Kernel::ResultCancelled, true);
                     thread->ClearWaitCancelled();
                 }
-                // A same-boot thread is usually inside some SVC now, and the override below
-                // reloads x0-x7 from this context when that call returns: patch it first, or the
-                // thread resumes with the saved pre-return registers (2114-0010 in Hyrule's
-                // NativeWindow::Present, same as the fresh-boot case KRNL v3 fixed).
                 if (NeedsPendingSvcReturn(rec) &&
                     (!ctx.fresh_boot || !thread->GetSvcEntrySnapshot().valid)) {
                     ApplyPendingSvcReturn(rec, thread->GetContext());
                 }
             }
 
-            // A fiber still inside Svc::Call reloads x0-x7 from that call when it returns, which
-            // would undo the context CPUS restored and the patch above. Make it load these.
             if (thread->GetSvcEntrySnapshot().valid) {
                 const auto& thread_ctx = thread->GetContext();
                 std::array<u64, 8> regs{};
@@ -1485,7 +1449,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     LOG_INFO(Core, "Save state: KRNL apply step 3 (recreate threads)");
-    // Step 3: recreate threads that existed at save time (or were replaced).
     std::vector<Kernel::KScopedAutoObject<Kernel::KThread>> recreated_refs;
     recreated_refs.reserve(threads_to_create.size());
     std::unordered_map<u64, Kernel::KThread*> recreated_by_id;
@@ -1580,8 +1543,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
             }
 
             if (keep_system_suspended) {
-                // Keep the restored thread paused under System::Pause() until System::Run()
-                // resumes.
                 raw_thread->RequestSuspend(kernel, Kernel::SuspendType::System);
             }
 
@@ -1611,7 +1572,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     LOG_INFO(Core, "Save state: KRNL apply step 4 (thread handles)");
-    // Step 4: register missing saved KThread handles at their exact saved handle values.
     for (const auto* entry : handles_to_register) {
         Kernel::KThread* target = nullptr;
         if (const auto it = recreated_by_id.find(entry->thread_id); it != recreated_by_id.end()) {
@@ -1641,8 +1601,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     LOG_INFO(Core, "Save state: KRNL apply step 5 (start threads)");
-    // Step 5: start all Initialized running/waiting threads now that TLS, PLR, contexts, and
-    // handles are completely in place.
     for (Kernel::KThread* thread : threads_to_start) {
         thread->SetEnteredKernel();
         const ::Result run_res = thread->Run(kernel);
@@ -1668,4 +1626,4 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     return Result::Success;
 }
 
-} // namespace Core::SaveState::KernelState
+}

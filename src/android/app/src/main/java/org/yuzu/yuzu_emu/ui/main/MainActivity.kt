@@ -142,7 +142,6 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
             if (it) checkKeys()
         }
 
-        // Dismiss previous notifications (should not happen unless a crash occurred)
         EmulationActivity.stopForegroundService(this)
 
         val firstTimeSetup = PreferenceManager.getDefaultSharedPreferences(applicationContext)
@@ -166,7 +165,6 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
         }.start()
     }
 
-    // TODO(crueter): body, "View on Forgejo" button
     private fun showUpdateDialog(release: NativeLibrary.UpdateResult) {
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.update_available)
@@ -348,8 +346,6 @@ class MainActivity : AppCompatActivity(), ThemeProvider {
         mlpStatusShade.height = insets.top
         binding.statusBarShade.layoutParams = mlpStatusShade
 
-        // The only situation where we care to have a nav bar shade is when it's at the bottom
-        // of the screen where scrolling list elements can go behind it.
         val mlpNavShade = binding.navigationBarShade.layoutParams as MarginLayoutParams
         mlpNavShade.height = insets.bottom
         binding.navigationBarShade.layoutParams = mlpNavShade

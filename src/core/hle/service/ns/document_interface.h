@@ -22,4 +22,4 @@ private:
     Result GetRunningApplicationProgramId(Out<u64> out_program_id, u64 caller_program_id);
 };
 
-} // namespace Service::NS
+}

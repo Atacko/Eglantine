@@ -23,8 +23,6 @@ AboutDialog::AboutDialog(QWidget* parent)
     const auto yuzu_build_version = override_build.empty() ? yuzu_build : override_build;
 
     ui->setupUi(this);
-    // Everything the identity does not already carry: the label this run was
-    // given, the compiler, and when it was built. Ordered by what gets asked for.
     static const std::string details = fmt::format(
         "{} | {} | {}", std::string{Common::g_build_version}, std::string{Common::g_compiler_id},
         std::string{Common::g_build_date});

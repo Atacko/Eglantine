@@ -150,7 +150,6 @@ void RegAlloc::PrepareForCall(std::optional<Argument::copyable_reference> arg0, 
     fpsr_manager.Spill();
     SpillFlags();
 
-    // TODO: Spill into callee-save registers
 
     for (int i = 0; i < 32; i++) {
         if (mcl::bit::get_bit(i, static_cast<u32>(ABI_CALLER_SAVE))) {
@@ -166,9 +165,7 @@ void RegAlloc::PrepareForCall(std::optional<Argument::copyable_reference> arg0, 
 
     const std::array<std::optional<Argument::copyable_reference>, 4> args{arg0, arg1, arg2, arg3};
 
-    // AAPCS64 Next General-purpose Register Number
     int ngrn = 0;
-    // AAPCS64 Next SIMD and Floating-point Register Number
     int nsrn = 0;
 
     for (int i = 0; i < 4; i++) {
@@ -183,8 +180,6 @@ void RegAlloc::PrepareForCall(std::optional<Argument::copyable_reference> arg0, 
                 ngrn++;
             }
         } else {
-            // Gaps are assumed to be in general-purpose registers
-            // TODO: should there be a separate list passed for FPRs instead?
             ngrn++;
         }
     }
@@ -243,7 +238,7 @@ void RegAlloc::AssertNoMoreUses() const {
 }
 
 void RegAlloc::EmitVerboseDebuggingOutput() {
-    code.MOV(X19, std::bit_cast<u64>(&PrintVerboseDebuggingOutputLine));  // Non-volatile register
+    code.MOV(X19, std::bit_cast<u64>(&PrintVerboseDebuggingOutputLine));
 
     const auto do_location = [&](HostLocInfo& info, HostLocType type, std::size_t index) {
         using namespace oaknut::util;
@@ -325,10 +320,9 @@ int RegAlloc::RealizeReadImpl(const IR::Value& value) {
 
         switch (current_location->kind) {
         case HostLoc::Kind::Gpr:
-            UNREACHABLE(); //logic error
+            UNREACHABLE();
         case HostLoc::Kind::Fpr:
             code.FMOV(oaknut::XReg{new_location_index}, oaknut::DReg{current_location->index});
-            // ASSERT size fits
             break;
         case HostLoc::Kind::Spill:
             code.LDR(oaknut::XReg{new_location_index}, SP, spill_offset + current_location->index * spill_slot_size);
@@ -350,7 +344,7 @@ int RegAlloc::RealizeReadImpl(const IR::Value& value) {
             code.FMOV(oaknut::DReg{new_location_index}, oaknut::XReg{current_location->index});
             break;
         case HostLoc::Kind::Fpr:
-            UNREACHABLE(); //logic error
+            UNREACHABLE();
         case HostLoc::Kind::Spill:
             code.LDR(oaknut::QReg{new_location_index}, SP, spill_offset + current_location->index * spill_slot_size);
             break;
@@ -363,7 +357,7 @@ int RegAlloc::RealizeReadImpl(const IR::Value& value) {
         fprs[new_location_index].realized = true;
         return new_location_index;
     } else if constexpr (required_kind == HostLoc::Kind::Flags) {
-        UNREACHABLE(); //A simple read from flags is likely a logic error
+        UNREACHABLE();
     } else {
         UNREACHABLE();
     }
@@ -396,7 +390,6 @@ int RegAlloc::RealizeWriteImpl(const IR::Inst* value) {
 template<HostLoc::Kind kind>
 int RegAlloc::RealizeReadWriteImpl(const IR::Value& read_value, const IR::Inst* write_value) {
     defined_insts.insert(write_value);
-    // TODO: Move elimination
 
     const int write_loc = RealizeWriteImpl<kind>(write_value);
 
@@ -432,9 +425,6 @@ int RegAlloc::AllocateRegister(const std::array<HostLocInfo, 32>& regs, const st
     std::vector<int> candidates;
     std::copy_if(order.begin(), order.end(), std::back_inserter(candidates), [&](int i) { return regs[i].MaybeAllocatable(); });
 
-    // TODO: The candidate was chosen randomly before, and a LRU was
-    // suggested as an improvement. However, using an incrementing index
-    // seems to be close enough. Determine if an LRU is still needed.
     return candidates[alloc_candidate_index++ % candidates.size()];
 }
 
@@ -479,7 +469,7 @@ void RegAlloc::ReadWriteFlags(Argument& read, IR::Inst* write) {
         code.LDR(Wscratch0, SP, spill_offset + current_location->index * spill_slot_size);
         code.MSR(oaknut::SystemReg::NZCV, Xscratch0);
     } else {
-        UNREACHABLE(); //ASSERT(false && "Invalid current location for flags");
+        UNREACHABLE();
     }
 
     if (write) {
@@ -519,7 +509,6 @@ void RegAlloc::LoadCopyInto(const IR::Value& value, oaknut::XReg reg) {
         break;
     case HostLoc::Kind::Fpr:
         code.FMOV(reg, oaknut::DReg{current_location->index});
-        // ASSERT size fits
         break;
     case HostLoc::Kind::Spill:
         code.LDR(reg, SP, spill_offset + current_location->index * spill_slot_size);
@@ -547,11 +536,10 @@ void RegAlloc::LoadCopyInto(const IR::Value& value, oaknut::QReg reg) {
         code.MOV(reg.B16(), oaknut::QReg{current_location->index}.B16());
         break;
     case HostLoc::Kind::Spill:
-        // TODO: Minimize move size to max value width
         code.LDR(reg, SP, spill_offset + current_location->index * spill_slot_size);
         break;
     case HostLoc::Kind::Flags:
-        UNREACHABLE(); //ASSERT(false && "Moving from flags into fprs is not currently supported");
+        UNREACHABLE();
     }
 }
 
@@ -602,4 +590,4 @@ HostLocInfo& RegAlloc::ValueInfo(const IR::Inst* value) {
     UNREACHABLE();
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

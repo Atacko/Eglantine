@@ -131,4 +131,4 @@ VkResult TryCreateSurface(
     return VK_SUCCESS;
 }
 
-} // namespace Vulkan
+}

@@ -42,4 +42,4 @@ private:
     std::array<LsfgImage, LSFG_MIP_LEVELS> out_images;
 };
 
-} // namespace Vulkan
+}

@@ -18,9 +18,6 @@ namespace Vulkan {
 
 class MemoryAllocator;
 
-/// Checks a game's own DLSS network output against its input on the GPU
-/// (host_shaders/dlss_network_probe.comp) and reads the results back a few frames later, so the
-/// check never waits for the GPU.
 class DlssNetworkProbe final : public ComputePass {
 public:
     explicit DlssNetworkProbe(const Device& device, Scheduler& scheduler,
@@ -29,9 +26,6 @@ public:
                               MemoryAllocator& memory_allocator);
     ~DlssNetworkProbe();
 
-    /// Records a check of output against input (sampled images in the GENERAL layout) and returns
-    /// the result of the oldest earlier check the GPU has finished, if any. Skips recording while
-    /// every result slot is still in flight.
     [[nodiscard]] std::optional<VideoCore::GameDlssProbe> Probe(VkImageView input,
                                                                 VkImageView output);
 
@@ -48,9 +42,9 @@ private:
     ComputePassDescriptorQueue& descriptor_queue;
     vk::Sampler sampler;
     vk::Buffer results;
-    std::array<u64, SLOTS> ticks{}; ///< The tick each slot's check was recorded in (0: free).
-    u32 oldest{};                   ///< The slot whose result comes next.
-    u32 next{};                     ///< The slot the next check is recorded into.
+    std::array<u64, SLOTS> ticks{};
+    u32 oldest{};
+    u32 next{};
 };
 
-} // namespace Vulkan
+}

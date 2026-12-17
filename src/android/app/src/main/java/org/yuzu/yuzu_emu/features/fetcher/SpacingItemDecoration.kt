@@ -25,7 +25,6 @@ class SpacingItemDecoration(private val spacing: Int) : RecyclerView.ItemDecorat
             return
         }
 
-        // If the item is in the first row, but NOT in first column add top spacing as well
         val layoutManager = parent.layoutManager
         if (layoutManager is GridLayoutManager && layoutManager.spanSizeLookup.getSpanGroupIndex(position, layoutManager.spanCount) == 0) {
             outRect.top = spacing

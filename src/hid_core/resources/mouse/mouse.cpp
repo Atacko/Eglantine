@@ -61,4 +61,4 @@ void Mouse::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     shared_memory.mouse_lifo.WriteNextEntry(next_state);
 }
 
-} // namespace Service::HID
+}

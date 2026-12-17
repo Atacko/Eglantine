@@ -24,4 +24,4 @@ public:
     virtual void SetConfiguration() = 0;
 };
 
-} // namespace ConfigurationShared
+}

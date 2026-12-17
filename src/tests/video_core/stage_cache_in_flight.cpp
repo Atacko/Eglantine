@@ -27,12 +27,10 @@ TEST_CASE("StageCache in-flight: a claimed stage is claimed once", "[stage_cache
     StageCache cache;
     const std::array<u64, 2> hashes{1, 2};
     StageCache::InFlight first = cache.ClaimInFlight(hashes);
-    // Nothing left to claim: the other thread would wait instead.
     REQUIRE(cache.WaitForInFlight(std::array<u64, 1>{2}, 1ms));
     StageCache::InFlight second = cache.ClaimInFlight(std::array<u64, 2>{2, 3});
     first.Release();
     REQUIRE(!cache.WaitForInFlight(hashes, 1ms));
-    // 3 is still held by the second claim.
     REQUIRE(cache.WaitForInFlight(std::array<u64, 1>{3}, 1ms));
 }
 

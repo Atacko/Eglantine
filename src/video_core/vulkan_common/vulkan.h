@@ -22,12 +22,10 @@
 
 #include <vulkan/vulkan.h>
 
-// Support Vulkan headers that predate maintenance7.
 #ifndef VK_KHR_MAINTENANCE_7_EXTENSION_NAME
 #define VK_KHR_MAINTENANCE_7_EXTENSION_NAME "VK_KHR_maintenance7"
 #endif
 
-// Sanitize macros
 #undef CreateEvent
 #undef CreateSemaphore
 #undef Always
@@ -36,5 +34,4 @@
 #undef Success
 #undef True
 
-// "Catch-all" handle for both Android and.. the rest of platforms
 struct VkSurfaceKHR_T;

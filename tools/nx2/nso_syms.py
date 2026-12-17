@@ -2,10 +2,6 @@
 
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Symbol lookup for an NSO (read only).
-#   nso_syms.py <nso> addr <hex offset>...   nearest exported symbol for module offsets
-#   nso_syms.py <nso> got <hex offset>...    import bound to a GOT slot (e.g. from a PLT stub)
-#   nso_syms.py <nso> find <substring>       exported symbols whose name contains substring
 import struct
 import sys
 from pathlib import Path
@@ -52,7 +48,6 @@ def parse(img):
 
     syms = []
     idx = 1
-    # The symbol table directly precedes the string table in these modules.
     while symtab + (idx + 1) * 24 <= strtab:
         st_name, st_info, st_other, st_shndx, st_value, st_size = struct.unpack_from("<IBBHQQ", img, symtab + idx * 24)
         if st_value and st_shndx:

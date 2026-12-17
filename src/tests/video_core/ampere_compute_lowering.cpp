@@ -167,7 +167,6 @@ TEST_CASE("Ampere LEA.HI with a constant base and no carry lowers", "[video_core
     const Instruction ptr0{{0xff107624, 0x20U << 6, 0x078e00ff, Sched}};
     const Instruction ptr1{{0xff117624, 0x24U << 6, 0x078e00ff, Sched}};
     const Instruction s2r{{0x00117919, 0, 33U << 8, Sched}};
-    // LEA.HI R1, R17, c[0][0x0], RZ, 0x1e from Pokemon Pokopia's compute shaders.
     const Instruction lea_hi{{0x11017a11, 0x00c00000, 0x078ff0ff, 0x000fe400}};
     const Instruction stg{{0x10007386, 1U, 0x0010a900U, Sched}};
     const std::array code{ptr0, ptr1, s2r, lea_hi, stg, Exit};
@@ -242,7 +241,7 @@ TEST_CASE("Ampere guarded USHF.R.U32.HI translates natively", "[video_core][ampe
     IrPools pools;
     (void)TranslateDirect(pools, guarded);
 }
-} // namespace
+}
 
 TEST_CASE("Ampere predicated global loads branch before accessing memory", "[video_core][ampere]") {
     const Instruction ptr0{{0xff107624U, 0x20U << 6, 0x078e00ffU, Sched}};

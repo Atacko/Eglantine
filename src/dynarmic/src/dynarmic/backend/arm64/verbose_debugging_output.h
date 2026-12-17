@@ -17,11 +17,11 @@
 namespace oaknut {
 struct CodeGenerator;
 struct Label;
-}  // namespace oaknut
+}
 
 namespace Dynarmic::IR {
 enum class Type : u16;
-}  // namespace Dynarmic::IR
+}
 
 namespace Dynarmic::Backend::Arm64 {
 
@@ -31,7 +31,7 @@ using Vector = std::array<u64, 2>;
 
 #ifdef _MSC_VER
 #    pragma warning(push)
-#    pragma warning(disable : 4324)  // Structure was padded due to alignment specifier
+#    pragma warning(disable : 4324)
 #endif
 
 enum class HostLocType {
@@ -56,4 +56,4 @@ struct alignas(16) RegisterData {
 void EmitVerboseDebuggingOutput(oaknut::CodeGenerator& code, EmitContext& ctx);
 void PrintVerboseDebuggingOutputLine(RegisterData& reg_data, HostLocType reg_type, std::size_t reg_index, std::size_t inst_index, IR::Type inst_type);
 
-}  // namespace Dynarmic::Backend::Arm64
+}

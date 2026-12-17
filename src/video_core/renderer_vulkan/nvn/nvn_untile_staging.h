@@ -10,9 +10,6 @@
 
 namespace Vulkan::Nvn {
 
-// A transfer still reads earlier scratch bytes. Append disjoint, aligned ranges
-// and wait only when wrapping to the beginning. The caller commits the end after
-// recording so a failed upload cannot consume the dependency.
 struct UntileScratchSlice {
     u64 offset{};
     bool reuse{};
@@ -81,4 +78,4 @@ bool GatherUntileInput(std::span<u8> destination, size_t guest_size, Read&& read
     return true;
 }
 
-} // namespace Vulkan::Nvn
+}

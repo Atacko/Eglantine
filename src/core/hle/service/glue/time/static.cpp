@@ -249,4 +249,4 @@ Result StaticService::CalculateSpanBetween(Out<s64> out_time, InClockSnapshot a,
     R_RETURN(m_wrapped_service->CalculateSpanBetween(out_time, a, b));
 }
 
-} // namespace Service::Glue::Time
+}

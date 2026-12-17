@@ -16,7 +16,6 @@ namespace Kernel {
 class KClientPort;
 class KProcess;
 
-// TODO: SupportDynamicExpansion for SlabHeap
 class KLightSession final
     : public KAutoObjectWithSlabHeapAndContainer<KLightSession, KAutoObjectWithList> {
     KERNEL_AUTOOBJECT_TRAITS(KLightSession, KAutoObject);
@@ -89,4 +88,4 @@ public:
     }
 };
 
-} // namespace Kernel
+}

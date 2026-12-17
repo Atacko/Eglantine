@@ -40,4 +40,4 @@ private:
     std::shared_ptr<IRegistrar> registrar;
 };
 
-} // namespace Service::Glue
+}

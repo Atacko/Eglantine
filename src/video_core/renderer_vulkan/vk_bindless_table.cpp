@@ -24,20 +24,18 @@ constexpr std::array<Shader::TextureType, 4> TYPES{
 
 constexpr u32 DEPTH_CLASS = Shader::BindlessClass(false, true);
 
-// The device gate counts this many texture arrays.
 static_assert(TYPES.size() == Device::EMULATED_BINDLESS_TABLE_ARRAYS);
 
 [[nodiscard]] u32 BindingOf(size_t type_index) {
     return Shader::BindlessTextureBinding(TYPES[type_index], DEPTH_CLASS);
 }
 
-/// Ids in `before` missing from `now` (both sorted).
 void Removed(std::span<const u32> before, std::span<const u32> now, std::vector<u32>& out) {
     out.clear();
     std::ranges::set_difference(before, now, std::back_inserter(out));
 }
 
-} // Anonymous namespace
+}
 
 EmulatedBindlessTable::EmulatedBindlessTable(const Device& device_,
                                              MemoryAllocator& memory_allocator,
@@ -58,8 +56,6 @@ EmulatedBindlessTable::EmulatedBindlessTable(const Device& device_,
 EmulatedBindlessTable::~EmulatedBindlessTable() = default;
 
 void EmulatedBindlessTable::CreateStandIns(MemoryAllocator& memory_allocator) {
-    // One depth texel in six layers: the views of every type the table holds. The stand-in
-    // sampler compares with ALWAYS, so the texel's value is never read.
     standin_image = memory_allocator.CreateImage(VkImageCreateInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .pNext = nullptr,
@@ -127,9 +123,6 @@ void EmulatedBindlessTable::CreateStandIns(MemoryAllocator& memory_allocator) {
 }
 
 void EmulatedBindlessTable::CreateSet() {
-    // The bindings of Nvn::MakeBindlessSetLayout that depth-compare samples use: the samplers and
-    // the depth class of the four types. The other arrays would take descriptor memory (over
-    // 100 MiB on NVIDIA) for nothing, as no program here declares them.
     constexpr VkShaderStageFlags stages = VK_SHADER_STAGE_ALL_GRAPHICS;
     constexpr VkDescriptorBindingFlags update_flags =
         VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
@@ -189,7 +182,6 @@ void EmulatedBindlessTable::CreateSet() {
     VkDescriptorSet allocated{};
     vk::Check(device.GetDispatchLoader().vkAllocateDescriptorSets(*device.GetLogical(), &allocate,
                                                                   &allocated));
-    // Every entry starts as a stand-in.
     std::vector<VkDescriptorImageInfo> infos(Shader::BINDLESS_TEXTURE_CAPACITY);
     for (size_t index = 0; index < NUM_TYPES; ++index) {
         std::ranges::fill(infos, VkDescriptorImageInfo{VK_NULL_HANDLE, *standin_views[index],
@@ -308,12 +300,11 @@ void EmulatedBindlessTable::Sync(TextureCache& texture_cache) {
 bool EmulatedBindlessTable::StillValid(TextureCache& texture_cache, u32 id,
                                        VideoCommon::ImageViewId view_id) const {
     if (!view_id) {
-        return true; // No image for this header: stays the stand-in until the header changes.
+        return true;
     }
     if (!texture_cache.IsImageViewAlive(view_id)) {
         return false;
     }
-    // The slot may hold a newer view: its handles tell.
     const ImageView& view = texture_cache.GetImageView(view_id);
     for (size_t type_index = 0; type_index < NUM_TYPES; ++type_index) {
         const VkImageView handle = view.Handle(TYPES[type_index]);
@@ -331,7 +322,6 @@ void EmulatedBindlessTable::Resolve(TextureCache& texture_cache) {
     thread_local std::vector<u32> removed;
     infos.clear();
     writes.clear();
-    // Pointers into `infos` are taken once it is complete.
     struct Pending {
         u32 binding;
         u32 element;
@@ -371,8 +361,6 @@ void EmulatedBindlessTable::Resolve(TextureCache& texture_cache) {
     previous_texture_ids = texture_ids;
     previous_sampler_ids = sampler_ids;
 
-    // A stand-in entry's image may have been made since (a shadow map's header is written before
-    // its first render): look again for a few of them each frame, in turn.
     constexpr size_t RETRIES_PER_FRAME = 64;
     if (!texture_ids.empty()) {
         retry_cursor %= texture_ids.size();
@@ -386,10 +374,6 @@ void EmulatedBindlessTable::Resolve(TextureCache& texture_cache) {
         }
     }
 
-    // An entry whose header is unchanged keeps the view resolved for it while that view still
-    // exists with the same handles (most of the pool is stable from frame to frame). Making a view
-    // can delete overlapping images and so views resolved before it: check again until a pass
-    // resolves nothing.
     for (int attempt = 0; attempt < 4; ++attempt) {
         bool resolved_any = false;
         for (size_t index = 0; index < texture_ids.size(); ++index) {
@@ -452,4 +436,4 @@ void EmulatedBindlessTable::Resolve(TextureCache& texture_cache) {
     device.GetLogical().UpdateDescriptorSets(writes, {});
 }
 
-} // namespace Vulkan
+}

@@ -91,4 +91,4 @@ void ABI_PopRegisters(oaknut::CodeGenerator& code, RegisterList rl, std::size_t 
     code.ADD(SP, SP, frame_info.gprs_size + frame_info.fprs_size);
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

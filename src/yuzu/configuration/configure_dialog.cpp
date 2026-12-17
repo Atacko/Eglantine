@@ -124,7 +124,6 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
     const QSize available = screen()->availableGeometry().size() - QSize{48, 64};
     resize(sizeHint().expandedTo(QSize{1150, 780}).boundedTo(available));
 
-    // Selects the leftmost button on the bottom bar (Cancel as of writing)
     ui->buttonBox->setFocus();
 }
 
@@ -244,9 +243,7 @@ void ConfigureDialog::SelectProfilesTab() {
 
 void ConfigureDialog::OnLanguageChanged(const QString& locale) {
     emit LanguageChanged(locale);
-    //  Reloading the game list is needed to force retranslation.
     UISettings::values.is_game_list_reload_pending = true;
-    // first apply the configuration, and then restore the display
     ApplyConfiguration();
     RetranslateUI();
     SetConfiguration();

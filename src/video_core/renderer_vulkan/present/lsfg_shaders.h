@@ -27,4 +27,4 @@ private:
     bool valid{};
 };
 
-} // namespace Vulkan
+}

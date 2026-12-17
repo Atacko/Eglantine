@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The pacing of an NVN HLE present: Frame Rate Cap, speed limit and "Sync to framerate of video
-// playback" (core/hle/nvn/present_pacing.h).
 
 #include <chrono>
 
@@ -20,7 +18,7 @@ using std::chrono::nanoseconds;
 
 constexpr s64 FRAME_60 = 16'666'666;
 
-} // namespace
+}
 
 TEST_CASE("NVN present pacing: Auto cap leaves the pacing to the speed limiter", "[nvn][present]") {
     const auto plan = PlanPresentPacing({.present_interval = 1, .frame_rate_cap = 0});
@@ -181,7 +179,6 @@ TEST_CASE("NVN early submits maintain overlap without frequent splits of passes 
     CHECK_FALSE(CoalescedEarlySubmitDue(1, 1499, 1500, 4000, false, false));
     CHECK(CoalescedEarlySubmitDue(1, 1500, 1500, 4000, false, false));
 
-    // The second split leaves a longer interval, even at a natural boundary.
     CHECK_FALSE(CoalescedEarlySubmitDue(2, 3499, 1500, 4000, false, false));
     CHECK(CoalescedEarlySubmitDue(2, 3500, 1500, 4000, false, false));
     CHECK_FALSE(CoalescedEarlySubmitDue(3, 3999, 5000, 4000, false, false));
@@ -209,7 +206,6 @@ TEST_CASE("NVN present depth limit: EDEN_NX2_MAX_FRAMES_IN_FLIGHT parsing", "[nv
     REQUIRE(ParseMaxFramesInFlight("2") == 2u);
     REQUIRE(ParseMaxFramesInFlight("7") == 7u);
     REQUIRE(ParseMaxFramesInFlight("99") == Core::NvnHle::PresentDepthLimit::MaxDepth);
-    // `self`: the present waits for itself (depth 0), unlike "0" which is no limit at all.
     REQUIRE(ParseMaxFramesInFlight("self") == 0u);
     REQUIRE_FALSE(ParseMaxFramesInFlight("Self").has_value());
 }

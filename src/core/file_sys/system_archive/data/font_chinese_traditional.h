@@ -9,4 +9,4 @@ namespace FileSys::SystemArchive::SharedFontData {
 
 extern const std::array<unsigned char, 222236> FONT_CHINESE_TRADITIONAL;
 
-} // namespace FileSys::SystemArchive::SharedFontData
+}

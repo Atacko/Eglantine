@@ -60,7 +60,7 @@ void SHF(TranslatorVisitor& v, u64 insn, const IR::U32& shift, const IR::U32& hi
     const IR::U32 result{v.ir.CompositeExtract(unpacked_value, right_shift ? 0 : 1)};
     v.X(shf.dest_reg, result);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::SHF_l_reg(u64 insn) {
     SHF(*this, insn, GetReg20(insn), GetReg39(insn), false);
@@ -78,4 +78,4 @@ void TranslatorVisitor::SHF_r_imm(u64 insn) {
     SHF(*this, insn, GetImm20(insn), GetReg39(insn), true);
 }
 
-} // namespace Shader::Maxwell
+}

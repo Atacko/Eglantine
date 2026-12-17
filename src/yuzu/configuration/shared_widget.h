@@ -31,7 +31,7 @@ class QRadioButton;
 
 namespace Settings {
 class BasicSetting;
-} // namespace Settings
+}
 
 namespace ConfigurationShared {
 
@@ -58,21 +58,6 @@ class Widget : public QWidget {
     Q_OBJECT
 
 public:
-    /**
-     * @param setting The primary Setting to create the Widget for
-     * @param translations Map of translations to display on the left side label/checkbox
-     * @param combobox_translations Map of translations for enumerating combo boxes
-     * @param parent Qt parent
-     * @param runtime_lock Emulated guest powered on state, for use on settings that should be
-     * configured during guest execution
-     * @param apply_funcs_ List to append, functions to run to apply the widget state to the setting
-     * @param request What type of data representation component to create -- not always respected
-     * for the Setting data type
-     * @param managed Set true if the caller will set up component data and handling
-     * @param multiplier Value to multiply the slider feedback label
-     * @param other_setting Second setting to modify, to replace the label with a checkbox
-     * @param suffix Set to specify formats for Slider feedback labels or SpinBox
-     */
     explicit Widget(Settings::BasicSetting* setting, const TranslationMap& translations,
                     const ComboboxTranslationMap& combobox_translations, QWidget* parent,
                     bool runtime_lock, std::vector<std::function<void(bool)>>& apply_funcs_,
@@ -82,35 +67,14 @@ public:
                     const QString& suffix = default_suffix);
     virtual ~Widget();
 
-    /**
-     * @returns True if the Widget successfully created the components for the setting
-     */
     bool Valid() const;
 
-    /**
-     * Creates a button to appear when a setting has been modified. This exists for custom
-     * configurations and wasn't designed to work for the global configuration. It has public access
-     * for settings that need to be unmanaged but can be custom.
-     *
-     * @param using_global The global state of the setting this button is for
-     * @param parent QWidget parent
-     */
     [[nodiscard]] static QPushButton* CreateRestoreGlobalButton(bool using_global, QWidget* parent);
 
-    /**
-     * Greys the setting's controls out and explains why, without touching the setting or the value
-     * the controls show, so nothing is written back differently. The restore-global button of a
-     * custom configuration stays usable. An empty `reason` makes the controls available again as
-     * they were (a control that was disabled for another reason stays so).
-     *
-     * @param reason Added to the tooltip
-     * @param label_suffix Appended to the visible label (or the checkbox text)
-     */
     void SetUnavailable(const QString& reason, const QString& label_suffix);
 
-    // Direct handles to sub components created
-    QPushButton* restore_button{}; ///< Restore button for custom configurations
-    QLineEdit* line_edit{};        ///< QLineEdit, used for LineEdit and HexEdit
+    QPushButton* restore_button{};
+    QLineEdit* line_edit{};
     QSpinBox* spinbox{};
     QDoubleSpinBox* double_spinbox{};
     QCheckBox* checkbox{};
@@ -163,8 +127,8 @@ private:
     bool created{false};
     bool runtime_lock{false};
 
-    QLabel* title_label{}; ///< The label left of the controls (none for a checkbox row)
-    bool unavailable{};    ///< SetUnavailable greyed the controls out
+    QLabel* title_label{};
+    bool unavailable{};
     QString available_tooltip;
     QString available_title;
 };
@@ -189,8 +153,6 @@ public:
 
     const ComboboxTranslationMap& ComboboxTranslations() const;
 
-    /// The dialog's VTX-HLE greying: every widget built here for a setting VTX-HLE does not apply
-    /// is tracked by it.
     VtxHleGrey& VtxHle() const;
 
 private:
@@ -199,7 +161,7 @@ private:
 
     QWidget* parent;
     const bool runtime_lock;
-    VtxHleGrey* vtx_hle; ///< Owned by `parent`
+    VtxHleGrey* vtx_hle;
 };
 
-} // namespace ConfigurationShared
+}

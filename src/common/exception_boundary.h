@@ -25,5 +25,5 @@ void TryAppendRingLine(std::mutex& mutex, const std::atomic<std::size_t>& capaci
                        std::deque<RingLine>& lines, u64& next_sequence, fmt::string_view format,
                        fmt::format_args args);
 
-} // namespace Log
-} // namespace Common
+}
+}

@@ -99,7 +99,6 @@ void SMAA::CreateSampler(const Device& device) {
 }
 
 void SMAA::CreateShaders(const Device& device) {
-    // These match the order of the SMAAStage enum
     static constexpr std::array vert_shader_sources{
         ARRAY_TO_SPAN(SMAA_EDGE_DETECTION_VERT_SPV),
         ARRAY_TO_SPAN(SMAA_BLENDING_WEIGHT_CALCULATION_VERT_SPV),
@@ -118,11 +117,7 @@ void SMAA::CreateShaders(const Device& device) {
 }
 
 void SMAA::CreateDescriptorPool(const Device& device) {
-    // Edge detection: 1 descriptor
-    // Blending weight calculation: 3 descriptors
-    // Neighborhood blending: 2 descriptors
 
-    // 6 descriptors, 3 descriptor sets per image
     m_descriptor_pool = CreateWrappedDescriptorPool(device, 6 * m_image_count, 3 * m_image_count);
 }
 
@@ -278,4 +273,4 @@ void SMAA::Draw(const Device& device, Scheduler& scheduler, size_t image_index, 
     *inout_image_view = *images.image_views[Output];
 }
 
-} // namespace Vulkan
+}

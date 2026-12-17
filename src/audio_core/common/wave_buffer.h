@@ -32,4 +32,4 @@ struct WaveBufferVersion2 {
     bool stream_ended;
 };
 
-} // namespace AudioCore
+}

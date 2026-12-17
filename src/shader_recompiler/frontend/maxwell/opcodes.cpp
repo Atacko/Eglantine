@@ -22,4 +22,4 @@ const char* NameOf(Opcode opcode) {
     return NAME_TABLE[size_t(opcode)];
 }
 
-} // namespace Shader::Maxwell
+}

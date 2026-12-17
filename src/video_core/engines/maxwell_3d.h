@@ -56,15 +56,6 @@ struct SaveStateAccess;
 
 namespace Tegra::Engines {
 
-/**
- * This Engine is known as GF100_3D. Documentation can be found in:
- * https://github.com/NVIDIA/open-gpu-doc/blob/master/classes/3d/clb197.h
- * https://github.com/envytools/envytools/blob/master/rnndb/graph/gf100_3d.xml
- * https://cgit.freedesktop.org/mesa/mesa/tree/src/gallium/drivers/nouveau/nvc0/nvc0_3d.xml.h
- *
- * Note: nVidia have confirmed that their open docs have had parts redacted, so this list is
- * currently incomplete, and the gaps are still worth exploring.
- */
 
 #define MAXWELL3D_REG_INDEX(field_name) (offsetof(Maxwell3D::Regs, field_name) / sizeof(u32))
 
@@ -74,10 +65,8 @@ public:
     explicit Maxwell3D(MemoryManager& memory_manager);
     ~Maxwell3D();
 
-    /// Binds a rasterizer to this engine.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
-    /// Register structure of the Maxwell3D engine.
     struct Regs {
         static constexpr std::size_t NUM_REGS = 0xE00;
 
@@ -87,12 +76,11 @@ public:
         static constexpr std::size_t NumVertexArrays = 32;
         static constexpr std::size_t NumVertexAttributes = 32;
         static constexpr std::size_t NumVaryings = 31;
-        static constexpr std::size_t NumImages = 8; // TODO(Rodrigo): Investigate this number
+        static constexpr std::size_t NumImages = 8;
         static constexpr std::size_t NumClipDistances = 8;
         static constexpr std::size_t NumTransformFeedbackBuffers = 4;
         static constexpr std::size_t MaxShaderProgram = 6;
         static constexpr std::size_t MaxShaderStage = 5;
-        // Maximum number of const buffers per shader stage.
         static constexpr std::size_t MaxConstBuffers = 18;
         static constexpr std::size_t MaxConstBufferSize = 0x10000;
 
@@ -202,8 +190,6 @@ public:
                 case 0x1F:
                     return 0x1F;
                 default:
-                    // Thresholds begin at 0x10 (1 << 4)
-                    // Threshold is in the range 0x1 to 0x13
                     return 1U << (4 + threshold.Value() - 1);
                 }
             }
@@ -1094,13 +1080,9 @@ public:
         };
 
         enum class ShadowRamControl : u32 {
-            // write value to shadow ram
             Track = 0,
-            // write value to shadow ram ( with validation ??? )
             TrackWithFilter = 1,
-            // only write to real hw register
             Passthrough = 2,
-            // write value from shadow ram to real hw register
             Replay = 3,
         };
 
@@ -1190,10 +1172,10 @@ public:
 
             Common::Rectangle<f32> GetRect() const {
                 return {
-                    GetX(),               // left
-                    GetY() + GetHeight(), // top
-                    GetX() + GetWidth(),  // right
-                    GetY()                // bottom
+                    GetX(),
+                    GetY() + GetHeight(),
+                    GetX() + GetWidth(),
+                    GetY()
                 };
             }
 
@@ -1819,7 +1801,6 @@ public:
         };
 
         struct PsSaturate {
-            // Opposite of DepthMode
             enum class Depth : u32 {
                 ZeroToOne = 0,
                 MinusOneToOne = 1,
@@ -2258,7 +2239,6 @@ public:
                 return last >= start ? last - start + 1 : 0;
             }
 
-            /// Adjust the index buffer offset so it points to the first desired index.
             GPUVAddr IndexStart() const {
                 return StartAddress() + size_t{first} * size_t{FormatSizeInBytes()};
             }
@@ -2276,8 +2256,6 @@ public:
         struct VertexStreamInstances {
             std::array<u32, NumVertexArrays> is_instanced;
 
-            /// Returns whether the vertex array specified by index is supposed to be
-            /// accessed per instance or not.
             bool IsInstancingEnabled(std::size_t index) const {
                 return bool(is_instanced[index]);
             }
@@ -2437,7 +2415,7 @@ public:
             };
 
             enum class Report : u32 {
-                Payload = 0, // "None" in docs, but confirmed via hardware to return the payload
+                Payload = 0,
                 VerticesGenerated = 1,
                 ZPassPixelCount = 2,
                 PrimitivesGenerated = 3,
@@ -2546,7 +2524,6 @@ public:
         static_assert(sizeof(Pipeline) == 0x40);
 
         bool IsShaderConfigEnabled(std::size_t index) const {
-            // The VertexB is always enabled.
             if (index == static_cast<std::size_t>(ShaderType::VertexB)) {
                 return true;
             }
@@ -2557,10 +2534,6 @@ public:
             return IsShaderConfigEnabled(static_cast<std::size_t>(type));
         }
 
-        // Switch 2 (NVN) task and mesh pipelines (clc597.h): SET_MESH_CONTROL, SET_MESH_SHADER_A
-        // and _B, SET_MESH_INIT_SHADER. While mesh control is on, the vertex slot holds the task
-        // program (or the mesh program when there is no task), the tessellation slot the mesh
-        // program and the geometry slot a pass-through header naming the per-primitive outputs.
         static constexpr std::size_t MeshControl = 0x114c / 4;
         static constexpr std::size_t MeshShaderA = 0x1150 / 4;
         static constexpr std::size_t MeshShaderB = 0x1154 / 4;
@@ -2640,7 +2613,6 @@ public:
             u32 stop_shader_mask;
         };
 
-        // Native C597/C797 use byte counts at 0x600 rather than legacy end addresses.
         u64 NativeVertexStreamSize(std::size_t index) const {
             const std::size_t method = 0x600 / sizeof(u32) + index * 2;
             return (u64{reg_array[method] & 0xffU} << 32) | reg_array[method + 1];
@@ -2649,425 +2621,425 @@ public:
         // clang-format off
         union {
             struct {
-                ID object_id;                                                          ///< 0x0000
+                ID object_id;
                 INSERT_PADDING_BYTES_NOINIT(0xFC);
-                u32 nop;                                                               ///< 0x0100
-                Notify notify;                                                         ///< 0x0104
-                u32 wait_for_idle;                                                     ///< 0x0110
-                LoadMME load_mme;                                                      ///< 0x0114
-                ShadowRamControl shadow_ram_control;                                   ///< 0x0124
-                PeerSemaphore peer;                                                    ///< 0x0128
-                GlobalRender global_render;                                            ///< 0x0130
-                u32 go_idle;                                                           ///< 0x013C
-                u32 trigger;                                                           ///< 0x0140
-                u32 trigger_wfi;                                                       ///< 0x0144
+                u32 nop;
+                Notify notify;
+                u32 wait_for_idle;
+                LoadMME load_mme;
+                ShadowRamControl shadow_ram_control;
+                PeerSemaphore peer;
+                GlobalRender global_render;
+                u32 go_idle;
+                u32 trigger;
+                u32 trigger_wfi;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                u32 instrumentation_method_header;                                     ///< 0x0150
-                u32 instrumentation_method_data;                                       ///< 0x0154
+                u32 instrumentation_method_header;
+                u32 instrumentation_method_data;
                 INSERT_PADDING_BYTES_NOINIT(0x28);
-                Upload::Registers upload;                                              ///< 0x0180
-                LaunchDMA launch_dma;                                                  ///< 0x01B0
-                u32 inline_data;                                                       ///< 0x01B4
+                Upload::Registers upload;
+                LaunchDMA launch_dma;
+                u32 inline_data;
                 INSERT_PADDING_BYTES_NOINIT(0x24);
-                I2M i2m;                                                               ///< 0x01DC
-                u32 run_ds_now;                                                        ///< 0x0200
-                OpportunisticEarlyZ opportunistic_early_z;                             ///< 0x0204
+                I2M i2m;
+                u32 run_ds_now;
+                OpportunisticEarlyZ opportunistic_early_z;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 aliased_line_width_enabled;                                        ///< 0x020C
-                u32 mandated_early_z;                                                  ///< 0x0210
-                GeometryShaderDmFifo gs_dm_fifo;                                       ///< 0x0214
-                L2CacheControl l2_cache_control;                                       ///< 0x0218
-                InvalidateShaderCache invalidate_shader_cache;                         ///< 0x021C
+                u32 aliased_line_width_enabled;
+                u32 mandated_early_z;
+                GeometryShaderDmFifo gs_dm_fifo;
+                L2CacheControl l2_cache_control;
+                InvalidateShaderCache invalidate_shader_cache;
                 INSERT_PADDING_BYTES_NOINIT(0xA8);
-                SyncInfo sync_info;                                                    ///< 0x02C8
+                SyncInfo sync_info;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 prim_circular_buffer_throttle;                                     ///< 0x02D0
-                u32 flush_invalidate_rop_mini_cache;                                   ///< 0x02D4
-                SurfaceClipBlockId surface_clip_block_id;                              ///< 0x02D8
-                u32 alpha_circular_buffer_size;                                        ///< 0x02DC
-                DecompressSurface decompress_surface;                                  ///< 0x02E0
-                ZCullRopBypass zcull_rop_bypass;                                       ///< 0x02E4
-                ZCullSubregion zcull_subregion;                                        ///< 0x02E8
-                RasterBoundingBox raster_bounding_box;                                 ///< 0x02EC
-                u32 peer_semaphore_release;                                            ///< 0x02F0
-                u32 iterated_blend_optimization;                                       ///< 0x02F4
-                ZCullSubregionAllocation zcull_subregion_allocation;                   ///< 0x02F8
-                ZCullSubregionAlgorithm zcull_subregion_algorithm;                     ///< 0x02FC
-                PixelShaderOutputSampleMaskUsage ps_output_sample_mask_usage;          ///< 0x0300
-                u32 draw_zero_index;                                                   ///< 0x0304
-                L1Configuration l1_configuration;                                      ///< 0x0308
-                u32 render_enable_control_load_const_buffer;                           ///< 0x030C
-                SPAVersion spa_version;                                                ///< 0x0310
-                u32 ieee_clean_update;                                                 ///< 0x0314
-                SnapGrid snap_grid;                                                    ///< 0x0318
-                Tessellation tessellation;                                             ///< 0x0320
-                SubTilingPerf sub_tiling_perf;                                         ///< 0x0360
-                ZCullSubregionReport zcull_subregion_report;                           ///< 0x036C
-                BalancedPrimitiveWorkload balanced_primitive_workload;                 ///< 0x0374
-                u32 max_patches_per_batch;                                             ///< 0x0378
-                u32 rasterize_enable;                                                  ///< 0x037C
-                TransformFeedback transform_feedback;                                  ///< 0x0380
-                u32 raster_input;                                                      ///< 0x0740
-                u32 transform_feedback_enabled;                                        ///< 0x0744
-                u32 primitive_restart_topology_change_enable;                          ///< 0x0748
-                u32 alpha_fraction;                                                    ///< 0x074C
+                u32 prim_circular_buffer_throttle;
+                u32 flush_invalidate_rop_mini_cache;
+                SurfaceClipBlockId surface_clip_block_id;
+                u32 alpha_circular_buffer_size;
+                DecompressSurface decompress_surface;
+                ZCullRopBypass zcull_rop_bypass;
+                ZCullSubregion zcull_subregion;
+                RasterBoundingBox raster_bounding_box;
+                u32 peer_semaphore_release;
+                u32 iterated_blend_optimization;
+                ZCullSubregionAllocation zcull_subregion_allocation;
+                ZCullSubregionAlgorithm zcull_subregion_algorithm;
+                PixelShaderOutputSampleMaskUsage ps_output_sample_mask_usage;
+                u32 draw_zero_index;
+                L1Configuration l1_configuration;
+                u32 render_enable_control_load_const_buffer;
+                SPAVersion spa_version;
+                u32 ieee_clean_update;
+                SnapGrid snap_grid;
+                Tessellation tessellation;
+                SubTilingPerf sub_tiling_perf;
+                ZCullSubregionReport zcull_subregion_report;
+                BalancedPrimitiveWorkload balanced_primitive_workload;
+                u32 max_patches_per_batch;
+                u32 rasterize_enable;
+                TransformFeedback transform_feedback;
+                u32 raster_input;
+                u32 transform_feedback_enabled;
+                u32 primitive_restart_topology_change_enable;
+                u32 alpha_fraction;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                HybridAntiAliasControl hybrid_aa_control;                              ///< 0x0754
+                HybridAntiAliasControl hybrid_aa_control;
                 INSERT_PADDING_BYTES_NOINIT(0x24);
-                ShaderLocalMemory shader_local_memory;                                 ///< 0x077C
-                u32 color_zero_bandwidth_clear;                                        ///< 0x07A4
-                u32 z_zero_bandwidth_clear;                                            ///< 0x07A8
-                u32 isbe_save_restore_program_offset;                                  ///< 0x07AC
+                ShaderLocalMemory shader_local_memory;
+                u32 color_zero_bandwidth_clear;
+                u32 z_zero_bandwidth_clear;
+                u32 isbe_save_restore_program_offset;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                ZCullRegion zcull_region;                                              ///< 0x07C0
-                ZetaReadOnly zeta_read_only;                                           ///< 0x07F8
+                ZCullRegion zcull_region;
+                ZetaReadOnly zeta_read_only;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                std::array<RenderTargetConfig, NumRenderTargets> rt;                   ///< 0x0800
-                std::array<ViewportTransform, NumViewports> viewport_transform;        ///< 0x0A00
-                std::array<Viewport, NumViewports> viewports;                          ///< 0x0C00
-                std::array<Window, 8> windows;                                         ///< 0x0D00
-                std::array<ClipIdExtent, 4> clip_id_extent;                            ///< 0x0D40
-                u32 max_geometry_instances_per_task;                                   ///< 0x0D60
-                VisibleCallLimit visible_call_limit;                                   ///< 0x0D64
-                StatisticsCounter statistics_count;                                    ///< 0x0D68
-                ClearRect clear_rect;                                                  ///< 0x0D6C
-                VertexBuffer vertex_buffer;                                            ///< 0x0D74
-                DepthMode depth_mode;                                                  ///< 0x0D7C
-                std::array<f32, 4> clear_color;                                        ///< 0x0D80
-                f32 clear_depth;                                                       ///< 0x0D90
-                u32 shader_cache_icache_prefetch;                                      ///< 0x0D94
-                u32 force_transition_to_beta;                                          ///< 0x0D98
-                u32 reduce_colour_thresholds;                                          ///< 0x0D9C
-                s32 clear_stencil;                                                     ///< 0x0DA0
-                InvalidateShaderCacheNoWFI invalidate_shader_cache_no_wfi;             ///< 0x0DA4
-                ZCullSerialization zcull_serialization;                                ///< 0x0DA8
-                PolygonMode polygon_mode_front;                                        ///< 0x0DAC
-                PolygonMode polygon_mode_back;                                         ///< 0x0DB0
-                u32 polygon_smooth;                                                    ///< 0x0DB4
-                u32 zeta_mark_clean_ieee;                                              ///< 0x0DB8
-                ZCullDirFormat zcull_dir_format;                                       ///< 0x0DBC
-                u32 polygon_offset_point_enable;                                       ///< 0x0DC0
-                u32 polygon_offset_line_enable;                                        ///< 0x0DC4
-                u32 polygon_offset_fill_enable;                                        ///< 0x0DC8
-                u32 patch_vertices;                                                    ///< 0x0DCC
-                IteratedBlend iterated_blend;                                          ///< 0x0DD0
-                ZCullCriterion zcull_criteria;                                         ///< 0x0DD8
+                std::array<RenderTargetConfig, NumRenderTargets> rt;
+                std::array<ViewportTransform, NumViewports> viewport_transform;
+                std::array<Viewport, NumViewports> viewports;
+                std::array<Window, 8> windows;
+                std::array<ClipIdExtent, 4> clip_id_extent;
+                u32 max_geometry_instances_per_task;
+                VisibleCallLimit visible_call_limit;
+                StatisticsCounter statistics_count;
+                ClearRect clear_rect;
+                VertexBuffer vertex_buffer;
+                DepthMode depth_mode;
+                std::array<f32, 4> clear_color;
+                f32 clear_depth;
+                u32 shader_cache_icache_prefetch;
+                u32 force_transition_to_beta;
+                u32 reduce_colour_thresholds;
+                s32 clear_stencil;
+                InvalidateShaderCacheNoWFI invalidate_shader_cache_no_wfi;
+                ZCullSerialization zcull_serialization;
+                PolygonMode polygon_mode_front;
+                PolygonMode polygon_mode_back;
+                u32 polygon_smooth;
+                u32 zeta_mark_clean_ieee;
+                ZCullDirFormat zcull_dir_format;
+                u32 polygon_offset_point_enable;
+                u32 polygon_offset_line_enable;
+                u32 polygon_offset_fill_enable;
+                u32 patch_vertices;
+                IteratedBlend iterated_blend;
+                ZCullCriterion zcull_criteria;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 fragment_barrier;                                                  ///< 0x0DE0
-                u32 sm_timeout;                                                        ///< 0x0DE4
-                u32 primitive_restart_array;                                           ///< 0x0DE8
+                u32 fragment_barrier;
+                u32 sm_timeout;
+                u32 primitive_restart_array;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                LoadIteratedBlend load_iterated_blend;                                 ///< 0x0DF0
-                u32 window_offset_x;                                                   ///< 0x0DF8
-                u32 window_offset_y;                                                   ///< 0x0DFC
-                std::array<ScissorTest, NumViewports> scissor_test;                    ///< 0x0E00
+                LoadIteratedBlend load_iterated_blend;
+                u32 window_offset_x;
+                u32 window_offset_y;
+                std::array<ScissorTest, NumViewports> scissor_test;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                u32 select_texture_headers;                                            ///< 0x0F10
-                VPCPerf vpc_perf;                                                      ///< 0x0F14
-                u32 pm_local_trigger;                                                  ///< 0x0F18
-                u32 post_z_pixel_imask;                                                ///< 0x0F1C
+                u32 select_texture_headers;
+                VPCPerf vpc_perf;
+                u32 pm_local_trigger;
+                u32 post_z_pixel_imask;
                 INSERT_PADDING_BYTES_NOINIT(0x20);
-                ConstantColorRendering const_color_rendering;                          ///< 0x0F40
-                u32 stencil_back_ref;                                                  ///< 0x0F54
-                u32 stencil_back_mask;                                                 ///< 0x0F58
-                u32 stencil_back_func_mask;                                            ///< 0x0F5C
+                ConstantColorRendering const_color_rendering;
+                u32 stencil_back_ref;
+                u32 stencil_back_mask;
+                u32 stencil_back_func_mask;
                 INSERT_PADDING_BYTES_NOINIT(0x14);
-                u32 invalidate_texture_data_cache;                                     ///< 0x0F74 Assumed - Not in official docs.
+                u32 invalidate_texture_data_cache;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 tiled_cache_barrier;                                               ///< 0x0F7C Assumed - Not in official docs.
+                u32 tiled_cache_barrier;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                VertexStreamSubstitute vertex_stream_substitute;                       ///< 0x0F84
-                u32 line_mode_clip_generated_edge_do_not_draw;                         ///< 0x0F8C
-                u32 color_mask_common;                                                 ///< 0x0F90
+                VertexStreamSubstitute vertex_stream_substitute;
+                u32 line_mode_clip_generated_edge_do_not_draw;
+                u32 color_mask_common;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                VTGWarpWatermarks vtg_warp_watermarks;                                 ///< 0x0F98
-                f32 depth_bounds[2];                                                   ///< 0x0F9C
-                SampleMask::Target sample_mask_target;                                 ///< 0x0FA4
-                u32 color_target_mrt_enable;                                           ///< 0x0FAC
-                NonMultisampledZ non_multisampled_z;                                   ///< 0x0FB0
-                TIRMode tir_mode;                                                      ///< 0x0FB4
-                AntiAliasRaster anti_alias_raster;                                     ///< 0x0FB8
-                SampleMask::Pos sample_mask_pos;                                       ///< 0x0FBC
-                SurfaceClipIDMemory surface_clip_id_memory;                            ///< 0x0FCC
-                TIRModulation tir_modulation;                                          ///< 0x0FD4
-                u32 blend_control_allow_float_pixel_kills;                             ///< 0x0FDC
-                Zeta zeta;                                                             ///< 0x0FE0
-                SurfaceClip surface_clip;                                              ///< 0x0FF4
-                u32 tiled_cache_treat_heavy_as_light;                                  ///< 0x0FFC
-                L2CacheVAFRequests l2_cache_vaf;                                       ///< 0x1000
-                ViewportMulticast viewport_multicast;                                  ///< 0x1004
-                u32 tessellation_cut_height;                                           ///< 0x1008
-                u32 max_gs_instances_per_task;                                         ///< 0x100C
-                u32 max_gs_output_vertices_per_task;                                   ///< 0x1010
-                u32 reserved_sw_method0;                                               ///< 0x1014
-                u32 gs_output_cb_storage_multiplier;                                   ///< 0x1018
-                u32 beta_cb_storage_constant;                                          ///< 0x101C
-                u32 ti_output_cb_storage_multiplier;                                   ///< 0x1020
-                u32 alpha_cb_storage_constraint;                                       ///< 0x1024
-                u32 reserved_sw_method1;                                               ///< 0x1028
-                u32 reserved_sw_method2;                                               ///< 0x102C
-                std::array<TIRModulationCoeff, 5> tir_modulation_coeff;                ///< 0x1030
-                std::array<u32, 15> spare_nop;                                         ///< 0x1044
-                DrawTexture draw_texture;                                              ///< 0x1080
-                std::array<u32, 7> reserved_sw_method3_to_7;                           ///< 0x10B0
-                ReduceColorThreshold reduce_color_thresholds_unorm8;                   ///< 0x10CC
-                std::array<u32, 4> reserved_sw_method10_to_13;                         ///< 0x10D0
-                ReduceColorThreshold reduce_color_thresholds_unorm10;                  ///< 0x10E0
-                ReduceColorThreshold reduce_color_thresholds_unorm16;                  ///< 0x10E4
-                ReduceColorThreshold reduce_color_thresholds_fp11;                     ///< 0x10E8
-                ReduceColorThreshold reduce_color_thresholds_fp16;                     ///< 0x10EC
-                ReduceColorThreshold reduce_color_thresholds_srgb8;                    ///< 0x10F0
-                u32 unbind_all_constant_buffers;                                       ///< 0x10F4
-                ClearControl clear_control;                                            ///< 0x10F8
-                L2CacheRopNonInterlockedReads l2_cache_rop_non_interlocked_reads;      ///< 0x10FC
-                u32 reserved_sw_method14;                                              ///< 0x1100
-                u32 reserved_sw_method15;                                              ///< 0x1104
+                VTGWarpWatermarks vtg_warp_watermarks;
+                f32 depth_bounds[2];
+                SampleMask::Target sample_mask_target;
+                u32 color_target_mrt_enable;
+                NonMultisampledZ non_multisampled_z;
+                TIRMode tir_mode;
+                AntiAliasRaster anti_alias_raster;
+                SampleMask::Pos sample_mask_pos;
+                SurfaceClipIDMemory surface_clip_id_memory;
+                TIRModulation tir_modulation;
+                u32 blend_control_allow_float_pixel_kills;
+                Zeta zeta;
+                SurfaceClip surface_clip;
+                u32 tiled_cache_treat_heavy_as_light;
+                L2CacheVAFRequests l2_cache_vaf;
+                ViewportMulticast viewport_multicast;
+                u32 tessellation_cut_height;
+                u32 max_gs_instances_per_task;
+                u32 max_gs_output_vertices_per_task;
+                u32 reserved_sw_method0;
+                u32 gs_output_cb_storage_multiplier;
+                u32 beta_cb_storage_constant;
+                u32 ti_output_cb_storage_multiplier;
+                u32 alpha_cb_storage_constraint;
+                u32 reserved_sw_method1;
+                u32 reserved_sw_method2;
+                std::array<TIRModulationCoeff, 5> tir_modulation_coeff;
+                std::array<u32, 15> spare_nop;
+                DrawTexture draw_texture;
+                std::array<u32, 7> reserved_sw_method3_to_7;
+                ReduceColorThreshold reduce_color_thresholds_unorm8;
+                std::array<u32, 4> reserved_sw_method10_to_13;
+                ReduceColorThreshold reduce_color_thresholds_unorm10;
+                ReduceColorThreshold reduce_color_thresholds_unorm16;
+                ReduceColorThreshold reduce_color_thresholds_fp11;
+                ReduceColorThreshold reduce_color_thresholds_fp16;
+                ReduceColorThreshold reduce_color_thresholds_srgb8;
+                u32 unbind_all_constant_buffers;
+                ClearControl clear_control;
+                L2CacheRopNonInterlockedReads l2_cache_rop_non_interlocked_reads;
+                u32 reserved_sw_method14;
+                u32 reserved_sw_method15;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 no_operation_data_high;                                            ///< 0x110C
-                u32 depth_bias_control;                                                ///< 0x1110
-                u32 pm_trigger_end;                                                    ///< 0x1114
-                u32 vertex_id_base;                                                    ///< 0x1118
-                u32 stencil_compression_enabled;                                       ///< 0x111C
-                VertexOutputAttributeSkipMasks vertex_output_attribute_skip_masks;     ///< 0x1120
-                TIRControl tir_control;                                                ///< 0x1130
-                u32 mutable_method_treat_mutable_as_heavy;                             ///< 0x1134
-                u32 post_ps_use_pre_ps_coverage;                                       ///< 0x1138
-                FillViaTriangleMode fill_via_triangle_mode;                            ///< 0x113C
-                u32 blend_per_format_snorm8_unorm16_snorm16_enabled;                   ///< 0x1140
-                u32 flush_pending_writes_sm_gloal_store;                               ///< 0x1144
-                u32 conservative_raster_enable;                                        ///< 0x1148 Assumed - Not in official docs.
+                u32 no_operation_data_high;
+                u32 depth_bias_control;
+                u32 pm_trigger_end;
+                u32 vertex_id_base;
+                u32 stencil_compression_enabled;
+                VertexOutputAttributeSkipMasks vertex_output_attribute_skip_masks;
+                TIRControl tir_control;
+                u32 mutable_method_treat_mutable_as_heavy;
+                u32 post_ps_use_pre_ps_coverage;
+                FillViaTriangleMode fill_via_triangle_mode;
+                u32 blend_per_format_snorm8_unorm16_snorm16_enabled;
+                u32 flush_pending_writes_sm_gloal_store;
+                u32 conservative_raster_enable;
                 INSERT_PADDING_BYTES_NOINIT(0x14);
-                std::array<VertexAttribute, NumVertexAttributes> vertex_attrib_format; ///< 0x1160
-                std::array<MsaaSampleLocation, 4> multisample_sample_locations;        ///< 0x11E0
-                u32 offset_render_target_index_by_viewport_index;                      ///< 0x11F0
-                u32 force_heavy_method_sync;                                           ///< 0x11F4
-                MultisampleCoverageToColor multisample_coverage_to_color;              ///< 0x11F8
-                DecompressZetaSurface decompress_zeta_surface;                         ///< 0x11FC
+                std::array<VertexAttribute, NumVertexAttributes> vertex_attrib_format;
+                std::array<MsaaSampleLocation, 4> multisample_sample_locations;
+                u32 offset_render_target_index_by_viewport_index;
+                u32 force_heavy_method_sync;
+                MultisampleCoverageToColor multisample_coverage_to_color;
+                DecompressZetaSurface decompress_zeta_surface;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                ZetaSparse zeta_sparse;                                                ///< 0x1208
-                u32 invalidate_sampler_cache;                                          ///< 0x120C
-                u32 invalidate_texture_header_cache;                                   ///< 0x1210
-                VertexArray vertex_array_instance_first;                               ///< 0x1214
-                VertexArray vertex_array_instance_subsequent;                          ///< 0x1218
-                RtControl rt_control;                                                  ///< 0x121C
-                CompressionThresholdSamples compression_threshold_samples;             ///< 0x1220
-                PixelShaderInterlockControl ps_interlock_control;                      ///< 0x1224
-                ZetaSize zeta_size;                                                    ///< 0x1228
-                SamplerBinding sampler_binding;                                        ///< 0x1234
+                ZetaSparse zeta_sparse;
+                u32 invalidate_sampler_cache;
+                u32 invalidate_texture_header_cache;
+                VertexArray vertex_array_instance_first;
+                VertexArray vertex_array_instance_subsequent;
+                RtControl rt_control;
+                CompressionThresholdSamples compression_threshold_samples;
+                PixelShaderInterlockControl ps_interlock_control;
+                ZetaSize zeta_size;
+                SamplerBinding sampler_binding;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 draw_auto_byte_count;                                              ///< 0x123C
-                std::array<u32, 8> post_vtg_shader_attrib_skip_mask;                   ///< 0x1240
-                PsTicketDispenserValue ps_ticket_dispenser_value;                      ///< 0x1260
+                u32 draw_auto_byte_count;
+                std::array<u32, 8> post_vtg_shader_attrib_skip_mask;
+                PsTicketDispenserValue ps_ticket_dispenser_value;
                 INSERT_PADDING_BYTES_NOINIT(0x1C);
-                u32 circular_buffer_size;                                              ///< 0x1280
-                RegisterWatermarks vtg_register_watermarks;                            ///< 0x1284
-                InvalidateTextureDataCacheNoWfi invalidate_texture_cache_no_wfi;       ///< 0x1288
+                u32 circular_buffer_size;
+                RegisterWatermarks vtg_register_watermarks;
+                InvalidateTextureDataCacheNoWfi invalidate_texture_cache_no_wfi;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                L2CacheRopNonInterlockedReads l2_cache_rop_interlocked_reads;          ///< 0x1290
+                L2CacheRopNonInterlockedReads l2_cache_rop_interlocked_reads;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                u32 primitive_restart_topology_change_index;                           ///< 0x12A4
+                u32 primitive_restart_topology_change_index;
                 INSERT_PADDING_BYTES_NOINIT(0x20);
-                ZCullRegionEnable zcull_region_enable;                                 ///< 0x12C8
-                u32 depth_test_enable;                                                 ///< 0x12CC
-                FillMode fill_mode;                                                    ///< 0x12D0
-                ShadeMode shade_mode;                                                  ///< 0x12D4
-                L2CacheRopNonInterlockedReads l2_cache_rop_non_interlocked_writes;     ///< 0x12D8
-                L2CacheRopNonInterlockedReads l2_cache_rop_interlocked_writes;         ///< 0x12DC
-                AlphaToCoverageDither alpha_to_coverage_dither;                        ///< 0x12E0
-                u32 blend_per_target_enabled;                                          ///< 0x12E4
-                u32 depth_write_enabled;                                               ///< 0x12E8
-                u32 alpha_test_enabled;                                                ///< 0x12EC
+                ZCullRegionEnable zcull_region_enable;
+                u32 depth_test_enable;
+                FillMode fill_mode;
+                ShadeMode shade_mode;
+                L2CacheRopNonInterlockedReads l2_cache_rop_non_interlocked_writes;
+                L2CacheRopNonInterlockedReads l2_cache_rop_interlocked_writes;
+                AlphaToCoverageDither alpha_to_coverage_dither;
+                u32 blend_per_target_enabled;
+                u32 depth_write_enabled;
+                u32 alpha_test_enabled;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                InlineIndex4x8 inline_index_4x8;                                       ///< 0x1300
-                D3DCullMode d3d_cull_mode;                                             ///< 0x1308
-                ComparisonOp depth_test_func;                                          ///< 0x130C
-                f32 alpha_test_ref;                                                    ///< 0x1310
-                ComparisonOp alpha_test_func;                                          ///< 0x1314
-                u32 draw_auto_stride;                                                  ///< 0x1318
-                BlendColor blend_color;                                                ///< 0x131C
+                InlineIndex4x8 inline_index_4x8;
+                D3DCullMode d3d_cull_mode;
+                ComparisonOp depth_test_func;
+                f32 alpha_test_ref;
+                ComparisonOp alpha_test_func;
+                u32 draw_auto_stride;
+                BlendColor blend_color;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                InvalidateCacheLines invalidate_sampler_cache_lines;                   ///< 0x1330
-                InvalidateCacheLines invalidate_texture_header_cache_lines;            ///< 0x1334
-                InvalidateCacheLines invalidate_texture_data_cache_lines;              ///< 0x1338
-                Blend blend;                                                           ///< 0x133C
-                u32 stencil_enable;                                                    ///< 0x1380
-                StencilOp stencil_front_op;                                            ///< 0x1384
-                u32 stencil_front_ref;                                                 ///< 0x1394
-                u32 stencil_front_func_mask;                                           ///< 0x1398
-                u32 stencil_front_mask;                                                ///< 0x139C
+                InvalidateCacheLines invalidate_sampler_cache_lines;
+                InvalidateCacheLines invalidate_texture_header_cache_lines;
+                InvalidateCacheLines invalidate_texture_data_cache_lines;
+                Blend blend;
+                u32 stencil_enable;
+                StencilOp stencil_front_op;
+                u32 stencil_front_ref;
+                u32 stencil_front_func_mask;
+                u32 stencil_front_mask;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 draw_auto_start_byte_count;                                        ///< 0x13A4
-                PsSaturate frag_color_clamp;                                           ///< 0x13A8
-                WindowOrigin window_origin;                                            ///< 0x13AC
-                f32 line_width_smooth;                                                 ///< 0x13B0
-                f32 line_width_aliased;                                                ///< 0x13B4
+                u32 draw_auto_start_byte_count;
+                PsSaturate frag_color_clamp;
+                WindowOrigin window_origin;
+                f32 line_width_smooth;
+                f32 line_width_aliased;
                 INSERT_PADDING_BYTES_NOINIT(0x60);
-                u32 line_override_multisample;                                         ///< 0x1418
+                u32 line_override_multisample;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 alpha_hysteresis_rounds;                                           ///< 0x1420
-                InvalidateCacheLines invalidate_sampler_cache_no_wfi;                  ///< 0x1424
-                InvalidateCacheLines invalidate_texture_header_cache_no_wfi;           ///< 0x1428
+                u32 alpha_hysteresis_rounds;
+                InvalidateCacheLines invalidate_sampler_cache_no_wfi;
+                InvalidateCacheLines invalidate_texture_header_cache_no_wfi;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                u32 global_base_vertex_index;                                          ///< 0x1434
-                u32 global_base_instance_index;                                        ///< 0x1438
+                u32 global_base_vertex_index;
+                u32 global_base_instance_index;
                 INSERT_PADDING_BYTES_NOINIT(0x14);
-                RegisterWatermarks ps_warp_watermarks;                                 ///< 0x1450
-                RegisterWatermarks ps_register_watermarks;                              ///< 0x1454
+                RegisterWatermarks ps_warp_watermarks;
+                RegisterWatermarks ps_register_watermarks;
                 INSERT_PADDING_BYTES_NOINIT(0xC);
-                u32 store_zcull;                                                       ///< 0x1464
+                u32 store_zcull;
                 INSERT_PADDING_BYTES_NOINIT(0x18);
                 std::array<IteratedBlendConstants, NumRenderTargets>
-                    iterated_blend_constants;                                          ///< 0x1480
-                u32 load_zcull;                                                        ///< 0x1500
-                u32 surface_clip_id_height;                                            ///< 0x1504
-                Window surface_clip_id_clear_rect;                                     ///< 0x1508
-                UserClip::Enable user_clip_enable;                                     ///< 0x1510
-                u32 zpass_pixel_count_enable;                                          ///< 0x1514
-                f32 point_size;                                                        ///< 0x1518
-                u32 zcull_stats_enable;                                                ///< 0x151C
-                u32 point_sprite_enable;                                               ///< 0x1520
+                    iterated_blend_constants;
+                u32 load_zcull;
+                u32 surface_clip_id_height;
+                Window surface_clip_id_clear_rect;
+                UserClip::Enable user_clip_enable;
+                u32 zpass_pixel_count_enable;
+                f32 point_size;
+                u32 zcull_stats_enable;
+                u32 point_sprite_enable;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 shader_exceptions_enable;                                          ///< 0x1528
+                u32 shader_exceptions_enable;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                ClearReport clear_report_value;                                        ///< 0x1530
-                u32 anti_alias_enable;                                                 ///< 0x1534
-                u32 zeta_enable;                                                       ///< 0x1538
-                AntiAliasAlphaControl anti_alias_alpha_control;                        ///< 0x153C
+                ClearReport clear_report_value;
+                u32 anti_alias_enable;
+                u32 zeta_enable;
+                AntiAliasAlphaControl anti_alias_alpha_control;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                RenderEnable render_enable;                                            ///< 0x1550
-                TexSampler tex_sampler;                                                ///< 0x155C
+                RenderEnable render_enable;
+                TexSampler tex_sampler;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                f32 slope_scale_depth_bias;                                            ///< 0x156C
-                u32 line_anti_alias_enable;                                            ///< 0x1570
-                TexHeader tex_header;                                                  ///< 0x1574
+                f32 slope_scale_depth_bias;
+                u32 line_anti_alias_enable;
+                TexHeader tex_header;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                u32 active_zcull_region_id;                                            ///< 0x1590
-                u32 stencil_two_side_enable;                                           ///< 0x1594
-                StencilOp stencil_back_op;                                             ///< 0x1598
+                u32 active_zcull_region_id;
+                u32 stencil_two_side_enable;
+                StencilOp stencil_back_op;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                u32 framebuffer_srgb;                                                  ///< 0x15B8
-                f32 depth_bias;                                                        ///< 0x15BC
+                u32 framebuffer_srgb;
+                f32 depth_bias;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                ZCullRegionFormat zcull_region_format;                                 ///< 0x15C8
-                RtLayer rt_layer;                                                      ///< 0x15CC
-                Tegra::Texture::MsaaMode anti_alias_samples_mode;                      ///< 0x15D0
+                ZCullRegionFormat zcull_region_format;
+                RtLayer rt_layer;
+                Tegra::Texture::MsaaMode anti_alias_samples_mode;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                u32 edge_flag;                                                         ///< 0x15E4
-                u32 draw_inline_index;                                                 ///< 0x15E8
-                InlineIndex2x16 inline_index_2x16;                                     ///< 0x15EC
-                VertexGlobalBaseOffset vertex_global_base_offset;                      ///< 0x15F4
-                ZCullRegionPixelOffset zcull_region_pixel_offset;                      ///< 0x15FC
-                PointSprite point_sprite;                                              ///< 0x1604
-                ProgramRegion program_region;                                          ///< 0x1608
-                DefaultAttributes default_attributes;                                  ///< 0x1610
-                Draw draw;                                                             ///< 0x1614
-                VertexIdCopy vertex_id_copy;                                           ///< 0x161C
-                u32 add_to_primitive_id;                                               ///< 0x1620
-                u32 load_to_primitive_id;                                              ///< 0x1624
+                u32 edge_flag;
+                u32 draw_inline_index;
+                InlineIndex2x16 inline_index_2x16;
+                VertexGlobalBaseOffset vertex_global_base_offset;
+                ZCullRegionPixelOffset zcull_region_pixel_offset;
+                PointSprite point_sprite;
+                ProgramRegion program_region;
+                DefaultAttributes default_attributes;
+                Draw draw;
+                VertexIdCopy vertex_id_copy;
+                u32 add_to_primitive_id;
+                u32 load_to_primitive_id;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                ShaderBasedCull shader_based_cull;                                     ///< 0x162C
+                ShaderBasedCull shader_based_cull;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                ClassVersion class_version;                                            ///< 0x1638
+                ClassVersion class_version;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                PrimitiveRestart primitive_restart;                                    ///< 0x1644
-                OutputVertexId output_vertex_id;                                       ///< 0x164C
+                PrimitiveRestart primitive_restart;
+                OutputVertexId output_vertex_id;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                u32 anti_alias_point_enable;                                           ///< 0x1658
-                PointCenterMode point_center_mode;                                     ///< 0x165C
+                u32 anti_alias_point_enable;
+                PointCenterMode point_center_mode;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                LineSmoothParams line_smooth_params;                                   ///< 0x1668
-                u32 line_stipple_enable;                                               ///< 0x166C
-                std::array<LineSmoothEdgeTable, 4> line_smooth_edge_table;             ///< 0x1670
-                LineStippleParams line_stipple_params;                                 ///< 0x1680
-                ProvokingVertex provoking_vertex;                                      ///< 0x1684
-                u32 two_sided_light_enabled;                                           ///< 0x1688
-                u32 polygon_stipple_enabled;                                           ///< 0x168C
-                ShaderControl shader_control;                                          ///< 0x1690
+                LineSmoothParams line_smooth_params;
+                u32 line_stipple_enable;
+                std::array<LineSmoothEdgeTable, 4> line_smooth_edge_table;
+                LineStippleParams line_stipple_params;
+                ProvokingVertex provoking_vertex;
+                u32 two_sided_light_enabled;
+                u32 polygon_stipple_enabled;
+                ShaderControl shader_control;
                 INSERT_PADDING_BYTES_NOINIT(0xC);
-                ClassVersion class_version_check;                                      ///< 0x16A0
-                SphVersion sph_version;                                                ///< 0x16A4
-                SphVersion sph_version_check;                                          ///< 0x16A8
+                ClassVersion class_version_check;
+                SphVersion sph_version;
+                SphVersion sph_version_check;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                AlphaToCoverageOverride alpha_to_coverage_override;                    ///< 0x16B4
+                AlphaToCoverageOverride alpha_to_coverage_override;
                 INSERT_PADDING_BYTES_NOINIT(0x48);
-                std::array<u32, 32> polygon_stipple_pattern;                           ///< 0x1700
+                std::array<u32, 32> polygon_stipple_pattern;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                AamVersion aam_version;                                                ///< 0x1790
-                AamVersion aam_version_check;                                          ///< 0x1794
+                AamVersion aam_version;
+                AamVersion aam_version_check;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 zeta_layer_offset;                                                 ///< 0x179C
+                u32 zeta_layer_offset;
                 INSERT_PADDING_BYTES_NOINIT(0x28);
-                IndexBuffer index_buffer;                                              ///< 0x17C8
-                IndexBufferSmall index_buffer32_first;                                 ///< 0x17E4
-                IndexBufferSmall index_buffer16_first;                                 ///< 0x17E8
-                IndexBufferSmall index_buffer8_first;                                  ///< 0x17EC
-                IndexBufferSmall index_buffer32_subsequent;                            ///< 0x17F0
-                IndexBufferSmall index_buffer16_subsequent;                            ///< 0x17F4
-                IndexBufferSmall index_buffer8_subsequent;                             ///< 0x17F8
+                IndexBuffer index_buffer;
+                IndexBufferSmall index_buffer32_first;
+                IndexBufferSmall index_buffer16_first;
+                IndexBufferSmall index_buffer8_first;
+                IndexBufferSmall index_buffer32_subsequent;
+                IndexBufferSmall index_buffer16_subsequent;
+                IndexBufferSmall index_buffer8_subsequent;
                 INSERT_PADDING_BYTES_NOINIT(0x80);
-                f32 depth_bias_clamp;                                                  ///< 0x187C
-                VertexStreamInstances vertex_stream_instances;                         ///< 0x1880
+                f32 depth_bias_clamp;
+                VertexStreamInstances vertex_stream_instances;
                 INSERT_PADDING_BYTES_NOINIT(0x10);
-                AttributePointSize point_size_attribute;                               ///< 0x1910
+                AttributePointSize point_size_attribute;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 gl_cull_test_enabled;                                              ///< 0x1918
-                FrontFace gl_front_face;                                               ///< 0x191C
-                CullFace gl_cull_face;                                                 ///< 0x1920
-                Viewport::PixelCenter viewport_pixel_center;                           ///< 0x1924
+                u32 gl_cull_test_enabled;
+                FrontFace gl_front_face;
+                CullFace gl_cull_face;
+                Viewport::PixelCenter viewport_pixel_center;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 viewport_scale_offset_enabled;                                     ///< 0x192C
+                u32 viewport_scale_offset_enabled;
                 INSERT_PADDING_BYTES_NOINIT(0xC);
-                ViewportClipControl viewport_clip_control;                             ///< 0x193C
-                UserClip::Op user_clip_op;                                             ///< 0x1940
-                RenderEnable::Override render_enable_override;                         ///< 0x1944
-                PrimitiveTopologyControl primitive_topology_control;                   ///< 0x1948
-                WindowClip window_clip_enable;                                         ///< 0x194C
+                ViewportClipControl viewport_clip_control;
+                UserClip::Op user_clip_op;
+                RenderEnable::Override render_enable_override;
+                PrimitiveTopologyControl primitive_topology_control;
+                WindowClip window_clip_enable;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                InvalidateZCull invalidate_zcull;                                      ///< 0x1958
+                InvalidateZCull invalidate_zcull;
                 INSERT_PADDING_BYTES_NOINIT(0xC);
-                ZCull zcull;                                                           ///< 0x1968
-                PrimitiveTopologyOverride topology_override;                           ///< 0x1970
+                ZCull zcull;
+                PrimitiveTopologyOverride topology_override;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 zcull_sync;                                                        ///< 0x1978
-                u32 clip_id_test_enable;                                               ///< 0x197C
-                u32 surface_clip_id_width;                                             ///< 0x1980
-                u32 clip_id;                                                           ///< 0x1984
+                u32 zcull_sync;
+                u32 clip_id_test_enable;
+                u32 surface_clip_id_width;
+                u32 clip_id;
                 INSERT_PADDING_BYTES_NOINIT(0x34);
-                u32 depth_bounds_enable;                                               ///< 0x19BC
-                u32 blend_float_zero_times_anything_is_zero;                           ///< 0x19C0
-                LogicOp logic_op;                                                      ///< 0x19C4
-                u32 z_compression_enable;                                              ///< 0x19CC
-                ClearSurface clear_surface;                                            ///< 0x19D0
-                u32 clear_clip_id_surface;                                             ///< 0x19D4
+                u32 depth_bounds_enable;
+                u32 blend_float_zero_times_anything_is_zero;
+                LogicOp logic_op;
+                u32 z_compression_enable;
+                ClearSurface clear_surface;
+                u32 clear_clip_id_surface;
                 INSERT_PADDING_BYTES_NOINIT(0x8);
-                std::array<u32, NumRenderTargets> color_compression_enable;            ///< 0x19E0
-                std::array<ColorMask, NumRenderTargets> color_mask;                    ///< 0x1A00
+                std::array<u32, NumRenderTargets> color_compression_enable;
+                std::array<ColorMask, NumRenderTargets> color_mask;
                 INSERT_PADDING_BYTES_NOINIT(0xC);
-                u32 pipe_nop;                                                          ///< 0x1A2C
-                std::array<u32, 4> spare;                                              ///< 0x1A30
+                u32 pipe_nop;
+                std::array<u32, 4> spare;
                 INSERT_PADDING_BYTES_NOINIT(0xC0);
-                ReportSemaphore report_semaphore;                                      ///< 0x1B00
+                ReportSemaphore report_semaphore;
                 INSERT_PADDING_BYTES_NOINIT(0xF0);
-                std::array<VertexStream, NumVertexArrays> vertex_streams;              ///< 0x1C00
-                BlendPerTarget blend_per_target[NumRenderTargets];                     ///< 0x1E00
-                std::array<VertexStreamLimit, NumVertexArrays> vertex_stream_limits;   ///< 0x1F00
-                std::array<Pipeline, MaxShaderProgram> pipelines;                      ///< 0x2000
+                std::array<VertexStream, NumVertexArrays> vertex_streams;
+                BlendPerTarget blend_per_target[NumRenderTargets];
+                std::array<VertexStreamLimit, NumVertexArrays> vertex_stream_limits;
+                std::array<Pipeline, MaxShaderProgram> pipelines;
                 INSERT_PADDING_BYTES_NOINIT(0x180);
-                u32 falcon[32];                                                        ///< 0x2300
-                ConstantBuffer const_buffer;                                           ///< 0x2380
+                u32 falcon[32];
+                ConstantBuffer const_buffer;
                 INSERT_PADDING_BYTES_NOINIT(0x30);
-                BindGroup bind_groups[MaxShaderStage];                                 ///< 0x2400
+                BindGroup bind_groups[MaxShaderStage];
                 INSERT_PADDING_BYTES_NOINIT(0x160);
-                u32 color_clamp_enable;                                                ///< 0x2600
+                u32 color_clamp_enable;
                 INSERT_PADDING_BYTES_NOINIT(0x4);
-                u32 bindless_texture_const_buffer_slot;                                ///< 0x2608
-                u32 trap_handler;                                                      ///< 0x260C
+                u32 bindless_texture_const_buffer_slot;
+                u32 trap_handler;
                 INSERT_PADDING_BYTES_NOINIT(0x1F0);
-                std::array<std::array<StreamOutLayout, 32>, NumTransformFeedbackBuffers> stream_out_layout;                                                 ///< 0x2800
+                std::array<std::array<StreamOutLayout, 32>, NumTransformFeedbackBuffers> stream_out_layout;
                 INSERT_PADDING_BYTES_NOINIT(0x93C);
-                ShaderPerformance shader_performance;                                  ///< 0x333C
+                ShaderPerformance shader_performance;
                 INSERT_PADDING_BYTES_NOINIT(0x18);
-                std::array<u32, 0x100> shadow_scratch;                                 ///< 0x3400
+                std::array<u32, 0x100> shadow_scratch;
             };
             std::array<u32, NUM_REGS> reg_array;
         };
@@ -3080,7 +3052,7 @@ public:
             Maxwell3D::Regs::PrimitiveTopology topology{};
             DrawMode draw_mode{};
             bool draw_indexed{};
-            u32 draw_element_count{}; // Zero for indirect draws whose count is not known yet.
+            u32 draw_element_count{};
             u32 base_index{};
             Maxwell3D::Regs::VertexBuffer vertex_buffer;
             Maxwell3D::Regs::IndexBuffer index_buffer;
@@ -3088,7 +3060,6 @@ public:
             u32 array_instance{};
             bool use_array_instance_id{};
             u32 instance_count{};
-            /// Deferred instances already drawn by flushes in the middle of the current loop.
             u32 drawn_instances{};
             std::vector<u8> inline_index_draw_indexes;
         };
@@ -3113,18 +3084,14 @@ public:
             size_t buffer_size;
             size_t max_draw_counts;
             size_t stride;
-            /// The arguments are a GPU-written record the host GPU reads (FrontTakeIndirectRecord).
             bool from_record;
         };
         void ProcessMethodCall(Maxwell3D& maxwell3d, u32 method, u32 argument);
         void Clear(Maxwell3D& maxwell3d, u32 layer_count);
-        /// Draws the waiting instances. loop_continues is set when the loop goes on afterwards.
         void DrawDeferred(Maxwell3D& maxwell3d, bool loop_continues = false);
-        /// Instances after the first wait to be drawn together (DrawDeferred).
         [[nodiscard]] bool HasDeferredDraw() const noexcept {
             return draw_state.draw_mode == DrawMode::Instance && draw_state.instance_count != 0;
         }
-        /// Methods an instance loop writes between its draws; any other write ends the loop.
         [[nodiscard]] static bool IsInstanceLoopMethod(u32 method) noexcept;
         void DrawArray(Maxwell3D& maxwell3d, Maxwell3D::Regs::PrimitiveTopology topology, u32 vertex_first, u32 vertex_count, u32 base_instance, u32 num_instances);
         void DrawArrayInstanced(Maxwell3D& maxwell3d, Maxwell3D::Regs::PrimitiveTopology topology, u32 vertex_first, u32 vertex_count, bool subsequent);
@@ -3134,8 +3101,6 @@ public:
         void SetInlineIndexBuffer(Maxwell3D& maxwell3d, u32 index);
         void SetInlineIndexBuffer(Maxwell3D& maxwell3d, u32 method, const u32* base_start, u32 amount);
         void DrawBegin(Maxwell3D& maxwell3d);
-        /// Nx2Perf draw_begin_coalesce: the effect of `repeats` more DrawBegin calls right after
-        /// one, with no write in between.
         void AddInstances(Maxwell3D& maxwell3d, u32 repeats);
         void DrawEnd(Maxwell3D& maxwell3d, u32 instance_count = 1, bool force_draw = false);
         void DrawIndexSmall(Maxwell3D& maxwell3d, u32 argument);
@@ -3150,10 +3115,8 @@ public:
 
     Regs regs{};
 
-    /// Store temporary hw register values, used by some calls to restore state after a operation
     Regs shadow_state;
 
-    // None Engine
     enum class EngineHint : u32 {
         None = 0x0,
         OnHLEMacro = 0x1,
@@ -3184,16 +3147,12 @@ public:
 
     State state{};
 
-    /// Reads a register value located at the input method address
     u32 GetRegisterValue(u32 method) const;
 
-    /// Save states (GPU idle): the shadow RAM as whoever runs the macros holds it (the split
-    /// thread's front while it owns them). False while a macro call is in progress.
     bool SaveStateShadow(Regs& out) const;
 
     void TraceFirstMethodWrite(u32 method, u32 argument);
 
-    /// GPU memory, for Turing macros that read memory into their FIFO or data RAM.
     MemoryManager& GetMemoryManager() {
         return memory_manager;
     }
@@ -3206,13 +3165,9 @@ public:
         native_macro_context = std::move(context);
     }
     MacroEngine& GetNativeMacroEngine() { return native_macro_context ? native_macro_context->engine : macro_engine; }
-    /// This channel's MME data RAM (shared with its compute engine).
     std::array<u32, 0xc00>& GetNativeDataRam() { return native_data_ram; }
     std::span<u32> GetNativeMacroPositions() { return native_macro_context ? std::span<u32>{native_macro_context->positions} : std::span<u32>{macro_positions}; }
 
-    /// Root tables: eight 256-byte tables written inline (method 0x504 selects a table, bits 0-2,
-    /// and a byte offset, bits 8-15; each 0x508 writes the next word) that shaders read as constant
-    /// banks 24-31. NVN2 keeps push constants in bank 24, which the Ampere lowering reads as bank 17.
     struct RootTables {
         static constexpr u32 SelectMethod = 0x504 / 4;
         static constexpr u32 LoadMethod = 0x508 / 4;
@@ -3222,45 +3177,26 @@ public:
         bool loaded{};
     } root_tables;
 
-    /// Write the value to the register identified by method.
     void CallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call) override;
 
     void CallStateMethod(Core::System& system, u32 method, u32 argument) override;
 
-    /// Write multiple values to the register identified by method.
     void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) override;
 
-    /// GpuSplit's back (fast_maxwell3d): CallMethod for each of up to 64 single writes to the
-    /// constant buffer data registers, uploaded in one memory write within a device page.
     static constexpr u32 MaxConstBufferBatch = 64;
-    /// Replay validated split-ring method words for a constant-buffer upload.
     void ReplayConstBufferWords(Core::System& system, std::span<const u64> entries);
 
-    /// GpuSplit's back (fast_maxwell3d): processes a contiguous run of non-executable state
-    /// register writes from the SPSC ring in one loop.
     size_t CallStateMethodRun(const u64* entry, size_t max_words, bool tagged = false);
-    /// A compact ring block of consecutive state registers.
     void CallStateMethodBlock(u32 method, const u32* arguments, u32 count);
 
-    /// GPU thread split with macros on its front half (gpu_split.h, EDEN_NX2_SPLIT=2), called by
-    /// the front instead of CallMethod: runs macros and macro uploads against a copy of the
-    /// registers and sends the register writes to the back thread.
     void FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                          u32 argument, bool is_last_call);
     void FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                               const u32* base_start, u32 amount, u32 methods_pending,
                               bool allow_borrow = true);
-    /// Split front, before an entry holding the remaining 5 parameters (at `record`) of the
-    /// pending macro call: true when that macro is DrawIndexedIndirect with a topology the host
-    /// draws indirectly. The host GPU then reads the record itself (the words may still be
-    /// written by queued GPU work: culling): the caller needs neither to wait for the back nor
-    /// to read the words fresh.
     bool FrontTakeIndirectRecord(u32 parameter_method, GPUVAddr record);
-    /// Nx2Perf FrontRun: FrontCallMethod for `count` words of one command below the macro
-    /// range, `methods_pending` of the command's words left at the first one.
     void FrontCallMethodRun(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                             const u32* words, u32 count, bool incrementing, u32 methods_pending);
-    /// EDEN_NX2_PERF_VERIFY (FrontRun): FrontCallMethod appends its register writes here.
     std::vector<std::array<u32, 3>>* front_run_record{};
 
     [[nodiscard]] static bool FrontIsWriterDraw(const Regs& regs);
@@ -3268,10 +3204,6 @@ public:
         return FrontIsWriterDraw(reinterpret_cast<const Regs&>(regs));
     }
 
-    /// Nx2Perf MacroReadWriterSet: the programs a draw with these registers binds, as the
-    /// pipeline cache resolves them (ShaderCache::RefreshStages). False when the draw may write
-    /// guest memory whatever its programs are: rasterizer off, transform feedback, task and mesh
-    /// programs.
     [[nodiscard]] static bool Nx2DrawProgramsOf(const Regs& regs, bool native, u64 memory_id,
                                                 u64 map_serial, Tegra::Nx2DrawPrograms& out);
 
@@ -3326,13 +3258,10 @@ public:
 
     size_t EstimateIndexBufferSize();
 
-    /// Handles a write to the CLEAR_BUFFERS register.
     void ProcessClearBuffers(u32 layer_count);
 
-    /// Handles a write to the CB_BIND register.
     void ProcessCBBind(size_t stage_index);
 
-    /// Handles a write to the CB_DATA[i] register.
     void ProcessCBData(u32 value);
     void ProcessCBMultiData(const u32* start_base, u32 amount);
 
@@ -3351,27 +3280,16 @@ private:
 
     void ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argument, bool is_last_call);
 
-    /// CallMethod with every check, for the cases and tools CallMethodFast leaves out.
     void CallMethodSlow(Core::System& system, u32 method, u32 method_argument, bool is_last_call);
     void CallMethodFast(u32 method, u32 method_argument, bool is_last_call);
-    /// EDEN_NX2_PERF_VERIFY: CallMethodFast's register state against CallMethodSlow's.
     void VerifyCallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call);
 
-    /// Retrieves information about a specific TIC entry from the TIC buffer.
     Texture::TICEntry GetTICEntry(u32 tic_index) const;
 
-    /// Retrieves information about a specific TSC entry from the TSC buffer.
     Texture::TSCEntry GetTSCEntry(u32 tsc_index) const;
 
-    /**
-     * Call a macro on this engine.
-     *
-     * @param method Method to call
-     * @param parameters Arguments to the method call
-     */
     void CallMacroMethod(Core::System& system, u32 method, std::span<const u32> parameters);
 
-    /// Whether state register writes that keep the register's value are dropped (CallMethod).
     static bool SkipSameValueWrites() {
         static const bool skip = [] {
             const char* value = std::getenv("EDEN_NX2_SKIP_SAME");
@@ -3380,28 +3298,20 @@ private:
         return skip;
     }
 
-    /// Handles writes to the macro uploading register.
     void ProcessMacroUpload(u32 data);
 
-    /// Handles writes to the macro bind register.
     void ProcessMacroBind(u32 data);
 
-    /// Handles firmware blob 4
     void ProcessFirmwareCall4();
 
-    /// Handles a write to the QUERY_GET register.
     void ProcessQueryGet();
 
-    /// Writes the query result accordingly.
     void StampQueryResult(Core::System& system, u64 payload, bool long_query);
 
-    /// Handles conditional rendering.
     void ProcessQueryCondition();
 
-    /// Handles counter resets.
     void ProcessCounterReset();
 
-    /// Handles writes to syncing register.
     void ProcessSyncPoint();
 
     void RefreshParametersImpl();
@@ -3412,10 +3322,8 @@ private:
 
     VideoCore::RasterizerInterface* rasterizer = nullptr;
 
-    /// Start offsets of each macro in macro_memory
     std::array<u32, 0x80> macro_positions{};
 
-    /// Macro method that is currently being executed / being fed parameters.
     u32 executing_macro = 0;
 
     struct RecentWrite {
@@ -3440,10 +3348,8 @@ private:
         recent_writes[recent_write_index++ % recent_writes.size()] = {method, argument, amount, pending};
     }
     void DumpRecentWrites(u32 method);
-    /// Parameters that have been submitted to the macro call so far.
     std::vector<u32> macro_params;
 
-    /// Interpreter for the macro codes uploaded to the GPU.
     std::shared_ptr<NativeMacroContext> native_macro_context;
     std::array<u32, 0xc00> native_data_ram{};
     MacroEngine macro_engine;
@@ -3455,8 +3361,6 @@ private:
     std::vector<std::pair<GPUVAddr, size_t>> macro_segments;
     bool current_macro_dirty{};
 
-    // Split GPU thread, macros on the front (FrontCallMethod): the front's state, and whether
-    // the front owns the macro code and bindings (the back thread then leaves them alone).
     struct FrontState;
     FrontState& Front(Core::System& system, VideoCommon::GpuSplit& split);
     void ReleaseFront();
@@ -3468,19 +3372,12 @@ private:
     bool FrontSkipsLoopWrite(FrontState& state, u32 method, u32 value, bool shadow_kept);
     void FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& state, u32 macro, u32 method,
                       u32 count);
-    /// Whether the native macro `method` starts is NVN's DrawIndexedIndirect (parameters:
-    /// topology, then a 5-word VkDrawIndexedIndirectCommand-style record), told by a dry run.
     bool IsIndirectDrawMacro(FrontState& state, u32 method);
-    /// Front: draws the pending DrawIndexedIndirect call from its record (FrontTakeIndirectRecord).
     void FrontRunIndirectRecord(Core::System& system, VideoCommon::GpuSplit& split,
                                 FrontState& state, GPUVAddr record);
-    /// Back: one indexed draw whose count, instances, first index, base vertex and base instance
-    /// the host GPU reads from the guest record at `record` (as HLE_DrawIndexedIndirect).
     void BackDrawIndexedIndirect(Core::System& system, u32 topology, GPUVAddr record);
     bool FrontDmaReadEarly(VideoCommon::GpuSplit& split, FrontState& state, u32 macro, u32 method,
                            GPUVAddr source, u32 ram, u32 words);
-    /// What the draw the front's registers describe may write (MacroReadWriterSet): Draw when
-    /// the back proved its exact programs write no memory, Gpu otherwise.
     VideoCommon::SplitWriteTracker::Effect FrontDrawEffect(VideoCommon::GpuSplit& split,
                                                            FrontState& state);
     VideoCommon::SplitWriteTracker::Effect ComputeFrontDrawEffect(VideoCommon::GpuSplit &split,
@@ -3489,8 +3386,6 @@ private:
     void FinishFrontMacro(Core::System& system);
     std::unique_ptr<FrontState> front;
     bool front_macros{};
-    // EDEN_NX2_SPLIT_VERIFY: the last SET_SHADOW_RAM_CONTROL writes each side saw (argument,
-    // mode before, path), printed when the sides disagree.
     struct ControlWrite {
         u32 argument;
         u32 before;
@@ -3850,4 +3745,4 @@ ASSERT_REG_POSITION(shadow_scratch, 0x3400);
 
 #undef ASSERT_REG_POSITION
 
-} // namespace Tegra::Engines
+}

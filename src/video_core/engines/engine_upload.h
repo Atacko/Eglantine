@@ -78,7 +78,6 @@ public:
                write_offset <= copy_size && words <= (copy_size - write_offset) / sizeof(u32);
     }
 
-    /// Binds a rasterizer to this engine.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
     GPUVAddr ExecTargetAddress() const {
@@ -104,4 +103,4 @@ private:
     VideoCore::RasterizerInterface* rasterizer = nullptr;
 };
 
-} // namespace Tegra::Engines::Upload
+}

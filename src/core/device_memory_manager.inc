@@ -89,7 +89,6 @@ public:
             iter_entry = current->next_entry;
             current = &storage[iter_entry - 1];
         }
-        // Find next
         u32 next_entry = current->next_entry;
         if (next_entry != 0) {
             next = &storage[next_entry - 1];
@@ -142,7 +141,7 @@ struct EmptyAllocator {
     EmptyAllocator([[maybe_unused]] DAddr address) {}
 };
 
-} // namespace
+}
 
 template <typename DTraits>
 struct DeviceMemoryManagerAllocator {
@@ -155,7 +154,6 @@ struct DeviceMemoryManagerAllocator {
     Common::FlatAllocator<DAddr, 0, device_virtual_bits> main_allocator;
     MultiAddressContainer multi_dev_address;
 
-    /// Returns true when vaddr -> vaddr+size is fully contained in the buffer
     template <bool pin_area>
     [[nodiscard]] bool IsInBounds(VAddr addr, u64 size) const noexcept {
         return addr >= 0 && addr + size <= max_device_area;
@@ -193,7 +191,7 @@ template <typename Traits>
 void DeviceMemoryManager<Traits>::HintCold(DAddr address, size_t size) {
     struct Run {
         u64 physical_offset;
-        VAddr virtual_address; ///< 0: no CPU mapping known
+        VAddr virtual_address;
         u64 size;
     };
     if (Common::ColdHintModeInEffect() == Settings::ColdHintMode::Off) {
@@ -226,7 +224,6 @@ void DeviceMemoryManager<Traits>::HintCold(DAddr address, size_t size) {
         cold_hint_worker = std::make_unique<Common::ThreadWorker>(1, "DeviceMemory:ColdHint");
     }
     cold_hint_worker->QueueWork([this, runs = std::move(runs)] {
-        // The worker's totals, logged at most every 10 s (each uploaded range is a call).
         static u64 marked{};
         static u64 paged{};
         static std::chrono::steady_clock::duration busy{};
@@ -288,8 +285,6 @@ void DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size
     for (size_t i = 0; i < num_pages; i++) {
         const VAddr new_vaddress = virtual_address + i * Memory::YUZU_PAGESIZE;
         auto* ptr = process_memory->GetPointerSilent(Common::ProcessAddress(new_vaddress));
-        // One page per run unless tracked below: a run left from an earlier mapping of these
-        // device pages would make WalkBlock copy the host memory that followed that mapping.
         tracked_entries.GetUnchecked(start_page_d + i).continuity_tracker = 0;
         if (ptr == nullptr) [[unlikely]] {
             tracked_entries.GetUnchecked(start_page_d + i).compressed_physical_ptr = 0;
@@ -324,7 +319,7 @@ void DeviceMemoryManager<Traits>::Unmap(DAddr address, size_t size) {
     device_inter->InvalidateRegion(address, size);
     std::scoped_lock lk(mapping_guard);
 
-    tracked_entries.CommitRegion(start_page_d, start_page_d + num_pages); // should already be committed, but just in case
+    tracked_entries.CommitRegion(start_page_d, start_page_d + num_pages);
     CutContinuityAt(start_page_d);
     for (size_t i = 0; i < num_pages; i++) {
         auto& entry = tracked_entries.GetUnchecked(start_page_d + i);
@@ -352,9 +347,6 @@ void DeviceMemoryManager<Traits>::Unmap(DAddr address, size_t size) {
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::CutContinuityAt(size_t page) {
-    // Runs counted from the pages before `page` end there: the pages from `page` on are being
-    // mapped again or unmapped. A run is counted down page by page (TrackContinuityImpl), so the
-    // first page whose run already ends before `page` ends the walk.
     for (size_t index = page; index-- > 0;) {
         const size_t last_count = page - 1 - index;
         if (tracked_entries[index].continuity_tracker <= last_count) {
@@ -655,8 +647,6 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedCountNoLock(DAddr addr, size_
     const size_t page_end = Common::DivCeil(addr + size, Memory::YUZU_PAGESIZE);
     size_t page = addr >> Memory::YUZU_PAGEBITS;
     auto [asid, base_vaddress] = ExtractCPUBacking(page);
-    // Sem processo registrado nao ha o que marcar, e asid.id 0 indexaria um vetor vazio. Acontece
-    // no alvo de testes, que chama UpdatePagesCachedBatch num DeviceMemoryManager recem-criado.
     if (asid.id >= registered_processes.size()) {
         return;
     }
@@ -699,10 +689,8 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedCountNoLock(DAddr addr, size_
 
         old_vpage = vpage;
 
-        // Adds or subtracts 1, as count is a unsigned 8-bit value
         count.fetch_add(static_cast<CounterType>(delta), std::memory_order_release);
 
-        // Assume delta is either -1 or 1
         if (count.load(std::memory_order::relaxed) == 0) {
             if (uncache_bytes == 0) {
                 uncache_begin = vpage;
@@ -738,8 +726,6 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedBatch(std::span<const std::pa
     if (ranges.empty()) {
         return;
     }
-    // Runs already sorted with gaps between them (the buffer tracker's) are what the sort and
-    // merge below would produce: use them as they are instead of two heap copies.
     const bool separated =
         VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::SortedPageBatches) &&
         std::ranges::adjacent_find(ranges, [](const auto& a, const auto& b) {
@@ -755,11 +741,9 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedBatch(std::span<const std::pa
         }
         return;
     }
-    // Make a local copy and sort by address
     std::vector<std::pair<DAddr, size_t>> tmp(ranges.begin(), ranges.end());
     std::sort(tmp.begin(), tmp.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
 
-    // Coalesce adjacent/overlapping ranges
     std::vector<std::pair<DAddr, size_t>> coalesced;
     DAddr cur_addr = tmp[0].first;
     size_t cur_size = tmp[0].second;
@@ -767,7 +751,6 @@ void DeviceMemoryManager<Traits>::UpdatePagesCachedBatch(std::span<const std::pa
         DAddr next_addr = tmp[i].first;
         size_t next_size = tmp[i].second;
         if (cur_addr + cur_size >= next_addr) {
-            // overlapping or contiguous
             const DAddr end = std::max(cur_addr + cur_size, next_addr + next_size);
             cur_size = end - cur_addr;
         } else {
@@ -827,4 +810,4 @@ void DeviceMemoryManager<Traits>::ArmReadTraps(DAddr addr, size_t size) {
     release_run();
 }
 
-} // namespace Core
+}

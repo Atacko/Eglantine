@@ -47,4 +47,4 @@ bool HidbusStubbed::SetCommand(std::span<const u8> data) {
     return false;
 }
 
-} // namespace Service::HID
+}

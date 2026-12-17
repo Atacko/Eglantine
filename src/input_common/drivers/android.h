@@ -13,47 +13,18 @@
 
 namespace InputCommon {
 
-/**
- * A virtual controller that is always assigned to the game input
- */
 class Android final : public InputEngine {
 public:
     explicit Android(std::string input_engine_);
 
     ~Android() override;
 
-    /**
-     * Registers controller number to accept new inputs.
-     * @param j_input_device YuzuInputDevice object from the Android frontend to register.
-     */
     void RegisterController(jobject j_input_device);
 
-    /**
-     * Sets the status of a button on a specific controller.
-     * @param guid 32 character hexadecimal string consisting of the controller's PID+VID.
-     * @param port Port determined by controller connection order.
-     * @param button_id The Android Keycode corresponding to this event.
-     * @param value Whether the button is pressed or not.
-     */
     void SetButtonState(std::string guid, size_t port, int button_id, bool value);
 
-    /**
-     * Sets the status of an axis on a specific controller.
-     * @param guid 32 character hexadecimal string consisting of the controller's PID+VID.
-     * @param port Port determined by controller connection order.
-     * @param axis_id The Android axis ID corresponding to this event.
-     * @param value Value along the given axis.
-     */
     void SetAxisPosition(std::string guid, size_t port, int axis_id, float value);
 
-    /**
-     * Sets the status of the motion sensor on a specific controller
-     * @param guid 32 character hexadecimal string consisting of the controller's PID+VID.
-     * @param port Port determined by controller connection order.
-     * @param delta_timestamp Time passed since the last read.
-     * @param gyro_x,gyro_y,gyro_z Gyro sensor readings.
-     * @param accel_x,accel_y,accel_z Accelerometer sensor readings.
-     */
     void SetMotionState(std::string guid, size_t port, u64 delta_timestamp, float gyro_x,
                         float gyro_y, float gyro_z, float accel_x, float accel_y, float accel_z);
 
@@ -64,12 +35,6 @@ public:
 
     std::vector<Common::ParamPackage> GetInputDevices() const override;
 
-    /**
-     * Gets the axes reported by the YuzuInputDevice.
-     * @param env JNI environment pointer.
-     * @param j_device YuzuInputDevice from the Android frontend.
-     * @return Set of the axes reported by the underlying Android InputDevice
-     */
     std::set<s32> GetDeviceAxes(JNIEnv* env, jobject& j_device) const;
 
     Common::ParamPackage BuildParamPackageForAnalog(PadIdentifier identifier, int axis_x,
@@ -92,10 +57,8 @@ public:
 private:
     ::Common::unordered_map<PadIdentifier, jobject> input_devices;
 
-    /// Returns the correct identifier corresponding to the player index
     PadIdentifier GetIdentifier(const std::string& guid, size_t port) const;
 
-    /// Takes all vibrations from the queue and sends the command to the controller
     void SendVibrations(JNIEnv* env, std::stop_token token);
 
     static constexpr s32 AXIS_X = 0;
@@ -143,9 +106,8 @@ private:
     const std::vector<std::string> flipped_xy_vids{sony_vid, razer_vid, redmagic_vid,
                                                    backbone_labs_vid, xbox_vid};
 
-    /// Queue of vibration request to controllers
     Common::SPSCQueue<VibrationRequest> vibration_queue;
     std::jthread vibration_thread;
 };
 
-} // namespace InputCommon
+}

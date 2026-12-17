@@ -95,8 +95,6 @@ std::string GetReadableVersion(u32 version) {
 }
 
 std::string GetDriverVersion(const Device& device) {
-    // Extracted from
-    // https://github.com/SaschaWillems/vulkan.gpuinfo.org/blob/5dddea46ea1120b0df14eef8f15ff8e318e35462/functions.php#L308-L314
     const u32 version = device.GetDriverVersion();
 
     if (device.GetDriverID() == VK_DRIVER_ID_NVIDIA_PROPRIETARY) {
@@ -119,7 +117,7 @@ std::string BuildCommaSeparatedExtensions(
     return fmt::format("{}", fmt::join(available_extensions, ","));
 }
 
-} // Anonymous namespace
+}
 
 Device CreateDevice(const vk::Instance& instance, const vk::InstanceDispatch& dld, VkSurfaceKHR surface) {
     const std::vector<VkPhysicalDevice> devices = instance.EnumeratePhysicalDevices();
@@ -145,16 +143,13 @@ try
 #ifdef EGLANTINE_STREAMLINE
     , streamline_started(Streamline::Start())
 #endif
-    // Create raw Vulkan instance first
     , instance(CreateInstance(*library,
                             dld,
                             VK_API_VERSION_1_1,
                             render_window.GetWindowInfo().type,
                             Settings::values.renderer_debug.GetValue()))
-    // Create debug messenger if debug is enabled
     , debug_messenger(Settings::values.renderer_debug ? CreateDebugUtilsCallback(instance)
                                                     : vk::DebugUtilsMessenger{})
-    // Create surface
     , surface(CreateSurface(instance, render_window.GetWindowInfo()))
     , device(CreateDevice(instance, dld, *surface))
     , memory_allocator(device)
@@ -202,8 +197,6 @@ try
 #endif
 
     if (const Settings::NvnHleChoice choice = Settings::ResolveNvnHle(); choice.hle) {
-        // The replay needs buffer device addresses and 64-bit shader integers (raw global
-        // memory). A device without them runs the game on the emulated GPU instead.
         const bool device_ok = device.IsBufferDeviceAddressSupported() && device.IsShaderInt64Supported();
         if (!device_ok) {
             LOG_WARNING(Render_Vulkan,
@@ -216,8 +209,6 @@ try
                                                          Settings::IsDockedMode(),
                                                          Settings::values.resolution_info);
                 }
-                // Force maximum clocks: the replay submits to the queue itself, so it feeds
-                // TurboMode (the scheduler's submit hook never fires for its work).
                 nvn_context.emplace(
                     device, scheduler, present_manager, render_window, gpu.ShaderNotify(),
                     gpu.LoadProgress(),
@@ -225,13 +216,7 @@ try
                                : std::function<void()>{});
                 nvn_context->SetScreenshotRequests(renderer_settings);
                 LOG_INFO(Render_Vulkan, "[nvn] Vulkan replay context created");
-                // Shader logging mode of the replay (EDEN_NX2_SHADER_LOG=1, video_core/shader_log.h).
                 VideoCommon::ShaderLog::Start();
-                // The replay decodes ASTC itself into RGBA8 stand-ins and re-encodes them to BC
-                // per storage (Nvn::ToBcStandin, reading the saved setting directly), but
-                // MaxwellToVK::SurfaceFormat (shared with the emulated path) picks its host
-                // format from this setting: a saved Bc1/Bc3 would give every decoded stand-in a
-                // BC image. Its saved value stays untouched.
                 Settings::SetAstcRecompressionOverride(Settings::AstcRecompression::Uncompressed);
                 if (const auto gaps = Nvn::SettingsNotApplied(Nvn::CurrentPresentSettings());
                     !gaps.empty()) {
@@ -263,7 +248,6 @@ try
 }
 
 RendererVulkan::~RendererVulkan() {
-    // The VTX-HLE replay threads submit to the same queue: stop them before anything they use goes.
     nvn_context.reset();
     VideoCommon::ShaderLog::Stop();
     scheduler.RegisterOnSubmit([] {});
@@ -368,10 +352,8 @@ vk::Buffer RendererVulkan::RenderToBuffer(std::span<const Tegra::FramebufferConf
                            VkExtent3D{layout.width, layout.height, 1});
     });
 
-    // Ensure the copy is fully completed before saving the capture
     scheduler.Finish();
 
-    // Copy backing image data to the capture buffer
     dst_buffer.Invalidate();
     return dst_buffer;
 }
@@ -411,10 +393,8 @@ std::vector<u8> RendererVulkan::GetAppletCaptureBuffer() {
         DownloadColorImage(cmdbuf, *applet_frame.image, *dst_buffer, CaptureImageExtent);
     });
 
-    // Ensure the copy is fully completed before writing the capture
     scheduler.Finish();
 
-    // Swizzle image data to the capture buffer
     dst_buffer.Invalidate();
     Tegra::Texture::SwizzleTexture(out, dst_buffer.Mapped(), BytesPerPixel, LinearWidth,
                                    LinearHeight, LinearDepth, BlockHeight, BlockDepth);
@@ -442,4 +422,4 @@ void RendererVulkan::RenderAppletCaptureLayer(
                             CaptureFormat);
 }
 
-} // namespace Vulkan
+}

@@ -53,7 +53,6 @@ private:
 
     KernelHelpers::ServiceContext service_context;
     Kernel::KEvent* rendered_event;
-    // Keeps the manager alive for as long as this renderer session exists.
     std::shared_ptr<AudioCore::Renderer::Manager> manager;
     std::unique_ptr<AudioCore::Renderer::Renderer> impl;
     Kernel::KProcess* process_handle;
@@ -61,4 +60,4 @@ private:
     Common::ScratchBuffer<u8> performance_buffer;
 };
 
-} // namespace Service::Audio
+}

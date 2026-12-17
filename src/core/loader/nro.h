@@ -23,19 +23,11 @@ class KProcess;
 
 namespace Loader {
 
-/// Loads an NRO file
 class AppLoader_NRO final : public AppLoader {
 public:
     explicit AppLoader_NRO(FileSys::VirtualFile file_);
     ~AppLoader_NRO() override;
 
-    /**
-     * Identifies whether or not the given file is an NRO file.
-     *
-     * @param nro_file The file to identify.
-     *
-     * @return FileType::NRO, or FileType::Error if the file is not an NRO file.
-     */
     static FileType IdentifyType(const FileSys::VirtualFile& nro_file);
 
     bool IsHomebrew();
@@ -61,4 +53,4 @@ private:
     FileSys::VirtualFile romfs;
 };
 
-} // namespace Loader
+}

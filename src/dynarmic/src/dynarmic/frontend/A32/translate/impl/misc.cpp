@@ -12,7 +12,6 @@
 
 namespace Dynarmic::A32 {
 
-// BFC<c> <Rd>, #<lsb>, #<width>
 bool TranslatorVisitor::arm_BFC(Cond cond, Imm<5> msb, Reg d, Imm<5> lsb) {
     if (d == Reg::PC) {
         return UnpredictableInstruction();
@@ -35,7 +34,6 @@ bool TranslatorVisitor::arm_BFC(Cond cond, Imm<5> msb, Reg d, Imm<5> lsb) {
     return true;
 }
 
-// BFI<c> <Rd>, <Rn>, #<lsb>, #<width>
 bool TranslatorVisitor::arm_BFI(Cond cond, Imm<5> msb, Reg d, Imm<5> lsb, Reg n) {
     if (d == Reg::PC) {
         return UnpredictableInstruction();
@@ -60,7 +58,6 @@ bool TranslatorVisitor::arm_BFI(Cond cond, Imm<5> msb, Reg d, Imm<5> lsb, Reg n)
     return true;
 }
 
-// CLZ<c> <Rd>, <Rm>
 bool TranslatorVisitor::arm_CLZ(Cond cond, Reg d, Reg m) {
     if (d == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -74,7 +71,6 @@ bool TranslatorVisitor::arm_CLZ(Cond cond, Reg d, Reg m) {
     return true;
 }
 
-// MOVT<c> <Rd>, #<imm16>
 bool TranslatorVisitor::arm_MOVT(Cond cond, Imm<4> imm4, Reg d, Imm<12> imm12) {
     if (d == Reg::PC) {
         return UnpredictableInstruction();
@@ -107,7 +103,6 @@ bool TranslatorVisitor::arm_MOVW(Cond cond, Imm<4> imm4, Reg d, Imm<12> imm12) {
     return true;
 }
 
-// SBFX<c> <Rd>, <Rn>, #<lsb>, #<width>
 bool TranslatorVisitor::arm_SBFX(Cond cond, Imm<5> widthm1, Reg d, Imm<5> lsb, Reg n) {
     if (d == Reg::PC || n == Reg::PC) {
         return UnpredictableInstruction();
@@ -136,7 +131,6 @@ bool TranslatorVisitor::arm_SBFX(Cond cond, Imm<5> widthm1, Reg d, Imm<5> lsb, R
     return true;
 }
 
-// SEL<c> <Rd>, <Rn>, <Rm>
 bool TranslatorVisitor::arm_SEL(Cond cond, Reg n, Reg d, Reg m) {
     if (n == Reg::PC || d == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -154,7 +148,6 @@ bool TranslatorVisitor::arm_SEL(Cond cond, Reg n, Reg d, Reg m) {
     return true;
 }
 
-// UBFX<c> <Rd>, <Rn>, #<lsb>, #<width>
 bool TranslatorVisitor::arm_UBFX(Cond cond, Imm<5> widthm1, Reg d, Imm<5> lsb, Reg n) {
     if (d == Reg::PC || n == Reg::PC) {
         return UnpredictableInstruction();
@@ -179,4 +172,4 @@ bool TranslatorVisitor::arm_UBFX(Cond cond, Imm<5> widthm1, Reg d, Imm<5> lsb, R
     return true;
 }
 
-}  // namespace Dynarmic::A32
+}

@@ -23,13 +23,11 @@ std::string description{"driver shader cache settings unchanged"};
 std::string mesa_description;
 
 #if defined(__linux__) && !defined(__ANDROID__)
-/// A driver's cache pointed at a private folder, until CreateDriverShaderCacheFolder creates it.
 struct PendingCache {
     const char* name;
     const char* path_variable;
     const char* size_variable;
     std::filesystem::path folder;
-    /// The size variable it replaced, restored when the folder can't be created.
     std::optional<std::string> replaced_size;
 };
 PendingCache nvidia{
@@ -46,8 +44,6 @@ bool IsTrue(const char* value) {
                                 value[0] == 'y' || value[0] == 'Y');
 }
 
-// Mesa (RADV, ANV, its OpenGL drivers) keeps one shader cache folder for every application, 1 GiB
-// by default. Same folder rule as NVIDIA's: the user's own path or a disabled cache wins.
 void ConfigureMesaShaderCache(unsigned size_gib) {
     for (const char* variable : {"MESA_SHADER_CACHE_DIR", "MESA_GLSL_CACHE_DIR"}) {
         if (const char* path = std::getenv(variable)) {
@@ -95,7 +91,7 @@ void CreateFolder(PendingCache& cache, std::string& cache_description) {
 }
 #endif
 
-} // Anonymous namespace
+}
 
 void ConfigureDriverShaderCache([[maybe_unused]] bool enabled, [[maybe_unused]] unsigned size_gib) {
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -107,7 +103,6 @@ void ConfigureDriverShaderCache([[maybe_unused]] bool enabled, [[maybe_unused]] 
         description = "Driver shader caches left shared (EDEN_NX2_PRIVATE_DRIVER_CACHE=0)";
         return;
     }
-    // Which driver loads isn't known yet; each reads only its own variables.
     ConfigureMesaShaderCache(size_gib);
     if (const char* path = std::getenv("__GL_SHADER_DISK_CACHE_PATH")) {
         description =
@@ -118,12 +113,9 @@ void ConfigureDriverShaderCache([[maybe_unused]] bool enabled, [[maybe_unused]] 
         description = "NVIDIA driver shader cache turned off by the user";
         return;
     }
-    // The folder is created later (CreateDriverShaderCacheFolder): creating it now would make
-    // the user data migration find a cache folder in the way.
     const auto path = Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir) / "nvidia";
     setenv("__GL_SHADER_DISK_CACHE_PATH", path.c_str(), 1);
     nvidia.folder = path;
-    // A size in the environment is the user's limit for the shared cache, not for this folder.
     std::string notes;
     if (const char* const environment_size = std::getenv("__GL_SHADER_DISK_CACHE_SIZE")) {
         nvidia.replaced_size = environment_size;
@@ -131,7 +123,6 @@ void ConfigureDriverShaderCache([[maybe_unused]] bool enabled, [[maybe_unused]] 
     }
     const std::string size = std::to_string(u64{size_gib} << 30);
     setenv("__GL_SHADER_DISK_CACHE_SIZE", size.c_str(), 1);
-    // Steam sets this for its own per-game caches; here it would turn the limit off.
     if (std::getenv("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP") != nullptr) {
         unsetenv("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP");
         notes += ", __GL_SHADER_DISK_CACHE_SKIP_CLEANUP ignored";
@@ -153,4 +144,4 @@ std::string DriverShaderCacheDescription() {
                                     : fmt::format("{}; {}", description, mesa_description);
 }
 
-} // namespace Common
+}

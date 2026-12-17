@@ -26,7 +26,6 @@
 
 namespace Common {
 
-/// Make a string lowercase
 std::string ToLower(const std::string_view sv) {
     std::string str{sv};
     std::transform(str.begin(), str.end(), str.begin(),
@@ -34,7 +33,6 @@ std::string ToLower(const std::string_view sv) {
     return str;
 }
 
-/// Make a string uppercase
 std::string ToUpper(const std::string_view sv) {
     std::string str{sv};
     std::transform(str.begin(), str.end(), str.begin(),
@@ -56,7 +54,6 @@ bool SplitPath(const std::string& full_path, std::string* _pPath, std::string* _
 #endif
 
     std::size_t dir_end = full_path.find_last_of("/"
-// windows needs the : included for something like just "C:" to be considered a directory
 #ifdef _WIN32
                                                  "\\:"
 #endif
@@ -144,7 +141,7 @@ std::basic_string<Char> ConvertFromUTF8(std::string_view input) {
     return output;
 }
 
-} // namespace
+}
 
 std::string UTF16ToUTF8(std::u16string_view input) {
     if (input.empty()) {
@@ -237,4 +234,4 @@ std::u16string UTF16StringFromFixedZeroTerminatedBuffer(std::u16string_view buff
     return std::u16string(buffer.begin(), buffer.begin() + len);
 }
 
-} // namespace Common
+}

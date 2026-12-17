@@ -98,7 +98,7 @@ vk::Buffer CreateBuffer(const Device& device, const MemoryAllocator& memory_allo
     }
     return memory_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal);
 }
-} // Anonymous namespace
+}
 
 Buffer::Buffer(BufferCacheRuntime& runtime, VideoCommon::NullBufferParams null_params)
     : VideoCommon::BufferBase(null_params), scheduler{&runtime.scheduler}, tracker{4096},
@@ -160,10 +160,8 @@ bool Buffer::IsRegionUsedInPass(u64 offset, u64 size) const noexcept {
 
 VkBufferView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format) {
     if (!device) {
-        // Null buffer supported, return a null descriptor
         return VK_NULL_HANDLE;
     } else if (is_null) {
-        // Null buffer not supported, adjust offset and size
         offset = 0;
         size = 0;
     }
@@ -208,13 +206,10 @@ public:
             return;
         }
 
-        // Commands recorded so far may still use the old buffer: it stays until the GPU is past
-        // them. Waiting for the GPU here stalled the thread ~150 ms in the middle of a load.
         if (buffer) {
             retired_buffers.emplace_back(scheduler.CurrentTick(), std::move(buffer));
         }
 
-        // Grown by at least half, so that a draw count creeping up doesn't redo this every time.
         num_indices = (std::max)(num_indices_, num_indices + num_indices / 2);
         index_type = IndexTypeFromNumElements(device, num_indices);
 
@@ -308,7 +303,7 @@ protected:
     const bool provoke_last;
 
     vk::Buffer buffer{};
-    std::vector<std::pair<u64, vk::Buffer>> retired_buffers; ///< GPU tick that frees each one
+    std::vector<std::pair<u64, vk::Buffer>> retired_buffers;
     MemoryCommit memory_commit{};
     VkIndexType index_type{};
     u32 num_indices = 0;
@@ -512,8 +507,6 @@ void BufferCacheRuntime::WaitSubmittedTick(u64 tick) {
     if (master.IsFree(tick)) {
         return;
     }
-    // EDEN_NX2_LIST_COPY_STATS=1 (diagnostic): how a front wait for a tick splits into waiting for
-    // its submission and for the GPU after it, and how much GPU work was in flight.
     static const bool stats = [] {
         const char* value = std::getenv("EDEN_NX2_LIST_COPY_STATS");
         return value != nullptr && value[0] == '1';
@@ -547,9 +540,6 @@ void BufferCacheRuntime::WaitSubmittedTick(u64 tick) {
             }
         }
     };
-    // The copy's submission may be deferred (Scheduler::DeferFlush): the split's front asks the
-    // back for it rather than waiting for the back's next submission. If the back has stopped,
-    // nothing else uses the scheduler and Wait submits it.
     if (!scheduler.IsSubmitted(tick) && VideoCommon::GpuSplit::Get().Active() &&
         !VideoCommon::GpuSplit::OnBackThread() && !scheduler.WaitSubmitted(tick)) {
         submitted = stats ? Clock::now() : submitted;
@@ -565,7 +555,6 @@ void BufferCacheRuntime::Finish() {
 }
 
 namespace {
-// EDEN_NX2_UPLOAD_HOIST=0: in-order buffer uploads end the render pass, as before.
 bool UploadHoistEnabled() {
     static const bool enabled = [] {
         const char* value = std::getenv("EDEN_NX2_UPLOAD_HOIST");
@@ -573,7 +562,7 @@ bool UploadHoistEnabled() {
     }();
     return enabled;
 }
-} // namespace
+}
 
 bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
                                           std::span<const VideoCommon::BufferCopy> copies) {
@@ -584,10 +573,6 @@ bool BufferCacheRuntime::CanReorderUpload(Buffer& buffer,
         std::ranges::all_of(copies, [&](const VideoCommon::BufferCopy& copy) {
             return !buffer.IsRegionUsed(copy.dst_offset, copy.size);
         });
-    // Used earlier in the submission: the upload must come after that use. If no draw of the
-    // held render pass used it yet, it can run just before that pass instead of ending it
-    // (CopyBuffer). Its destination then counts as used in the pass, so a second upload of the
-    // same bytes, or one after a draw read them, keeps its place.
     hoist_next_upload = false;
     if (!can_use_upload_cmdbuf && UploadHoistEnabled() && scheduler.CanHoistUpload() &&
         std::ranges::none_of(copies, [&](const VideoCommon::BufferCopy& copy) {
@@ -621,7 +606,6 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
         .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
     };
 
-    // Measuring a popular game, this number never exceeds the specified size once data is warmed up
     boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
     std::ranges::transform(copies, vk_copies.begin(), MakeBufferCopy);
     if (src_buffer == staging_pool.StreamBuf() && can_reorder_upload) {
@@ -633,8 +617,6 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     }
     if (std::exchange(hoist_next_upload, false) && src_buffer == staging_pool.StreamBuf() &&
         scheduler.CanHoistUpload()) {
-        // Before the held render pass (CanReorderUpload); the scheduler puts the barriers
-        // around all of the pass's hoisted uploads.
         scheduler.RecordBeforeRenderPass(
             Scheduler::PrePassStage::Upload,
             [src_buffer, dst_buffer, vk_copies](vk::CommandBuffer cmdbuf) {
@@ -647,7 +629,6 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     if (barrier && !vk_copies.empty() &&
         (src_buffer == staging_pool.StreamBuf() ||
          VideoCommon::Nx2GpuSide::On(VideoCommon::Nx2GpuSide::Opt::CopyBatch))) {
-        // Independent in-order copies share barriers; resource lifetime still follows the tick.
         scheduler.RecordUpload(src_buffer, dst_buffer,
                                std::span<const VkBufferCopy>{vk_copies.data(), vk_copies.size()});
         return;
@@ -659,8 +640,6 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
         }
         cmdbuf.CopyBuffer(src_buffer, dst_buffer, vk_copies);
         if (barrier) {
-            // Later transfers too: a reordered upload of the same bytes in a later submission
-            // has no barrier of its own before it.
             cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                                    vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, 0, WRITE_BARRIER);
         }
@@ -690,7 +669,6 @@ void BufferCacheRuntime::PostCopyBarrier() {
     };
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Record([](vk::CommandBuffer cmdbuf) {
-        // Copies bracketed explicitly need the same ordering as CopyBuffer(barrier = true).
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
                                vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, 0, WRITE_BARRIER);
     });
@@ -777,11 +755,9 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
         }
     }
     if (vk_buffer == VK_NULL_HANDLE) {
-        // Vulkan doesn't support null index buffers. Replace it with our own null buffer.
         ReserveNullBuffer();
         vk_buffer = *null_buffer;
     }
-    // The same index buffer is still bound in this command buffer (PR #161): skip the rebind.
     if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::IndexRebind) && !VideoCommon::Nx2Perf::Verify()) {
         const u64 epoch = scheduler.RecordingEpoch();
         if (bound_index_valid && vk_buffer == bound_index_buffer &&
@@ -930,12 +906,9 @@ void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bi
 void BufferCacheRuntime::BindTransformFeedbackBuffer(u32 index, VkBuffer buffer, u32 offset,
                                                      u32 size) {
     if (!device.IsExtTransformFeedbackSupported()) {
-        // Already logged in the rasterizer
         return;
     }
     if (buffer == VK_NULL_HANDLE) {
-        // Vulkan doesn't support null transform feedback buffers.
-        // Replace it with our own null buffer.
         ReserveNullBuffer();
         buffer = *null_buffer;
         offset = 0;
@@ -950,7 +923,6 @@ void BufferCacheRuntime::BindTransformFeedbackBuffer(u32 index, VkBuffer buffer,
 
 void BufferCacheRuntime::BindTransformFeedbackBuffers(VideoCommon::HostBindings<Buffer>& bindings) {
     if (!device.IsExtTransformFeedbackSupported()) {
-        // Already logged in the rasterizer
         return;
     }
     boost::container::static_vector<VkBuffer, VideoCommon::NUM_VERTEX_BUFFERS> buffer_handles(bindings.buffers.size());
@@ -1006,4 +978,4 @@ vk::Buffer BufferCacheRuntime::CreateNullBuffer() {
     return ret;
 }
 
-} // namespace Vulkan
+}

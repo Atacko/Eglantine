@@ -3,13 +3,6 @@
 
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Offline shader translation bench over raw native dumps (EDEN_NX2_SHADER_DUMP output). Hidden:
-//   EGLANTINE_SHADER_BENCH=<dump dir> ./tests "[.shader_bench]"
-// Each program is lowered, translated (CFG, frontend and IR passes) and emitted to SPIR-V, timed
-// per step. Dumps carry no program header, so graphics programs are translated as fragment
-// programs (vertex when that fails) with an empty header: the code paths and their cost are the
-// real ones, the outputs are not the game's. EGLANTINE_SHADER_BENCH_OUT=<file> writes one line
-// per program (key, stage, SPIR-V hash or error) to compare two builds.
 
 #include <algorithm>
 #include <chrono>
@@ -202,14 +195,13 @@ Sample Run(const std::filesystem::path& path) {
     return sample;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Shader translation bench over native dumps", "[.shader_bench]") {
     const char* const directory = std::getenv("EGLANTINE_SHADER_BENCH");
     if (directory == nullptr) {
         SKIP("EGLANTINE_SHADER_BENCH is not set");
     }
-    // One file per native program key (dumps repeat a program at each address it was met).
     std::map<std::string, std::filesystem::path> files;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         const std::string name = entry.path().filename().string();

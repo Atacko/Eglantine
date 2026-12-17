@@ -27,5 +27,5 @@ enum class CoprocReg {
     C15
 };
 
-}  // namespace A32
-}  // namespace Dynarmic
+}
+}

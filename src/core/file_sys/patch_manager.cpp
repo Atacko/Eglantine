@@ -57,7 +57,6 @@ struct BuiltinPatchWord {
     u32 replacement;
 };
 
-/// All of a patch's words apply together, or none of them do.
 struct BuiltinPatch {
     std::string_view name;
     u64 title_id;
@@ -67,22 +66,19 @@ struct BuiltinPatch {
 };
 
 constexpr std::array OCARINA_MAX_RESOLUTION{
-    BuiltinPatchWord{0x805BD0, 0x360041E8, 0x1400020F}, // tbz w8, #0, 0x80640c -> b 0x80640c
+    BuiltinPatchWord{0x805BD0, 0x360041E8, 0x1400020F},
 };
 
 constexpr std::array OCARINA_REAL_TIME{
-    BuiltinPatchWord{Service::Nx2OotTime::DeltaOffset, 0x00000000, 0x3F800000}, // 1.0f
+    BuiltinPatchWord{Service::Nx2OotTime::DeltaOffset, 0x00000000, 0x3F800000},
     BuiltinPatchWord{Service::Nx2OotTime::LoadDeltaOffset, 0x00000000,
-                     0x1CFFFFE8}, // ldr s8, 0x3c461e0
-    BuiltinPatchWord{Service::Nx2OotTime::ReturnOffset, 0x00000000, 0x172A82B8}, // b 0x6e6cc8
-    // fdiv s8, s1, s0 -> b 0x3c461e4
+                     0x1CFFFFE8},
+    BuiltinPatchWord{Service::Nx2OotTime::ReturnOffset, 0x00000000, 0x172A82B8},
     BuiltinPatchWord{Service::Nx2OotTime::HookOffset, 0x1E201828,
                      Service::Nx2OotTime::HookInstruction},
 };
 
 constexpr std::array BUILTIN_PATCHES{
-    // Ocarina of Time takes its "dynamic resolution disabled" path, so the 3D renders at full scale
-    // instead of following the GPU-time controller down to its 480p floor.
     BuiltinPatch{
         .name = "Max Resolution (built-in)",
         .title_id = Common::GameIds::OcarinaOfTimeProgramId,
@@ -90,8 +86,6 @@ constexpr std::array BUILTIN_PATCHES{
         .build_id = "E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348",
         .words = OCARINA_MAX_RESOLUTION,
     },
-    // Ocarina of Time's frame delta comes from the measured frame time, so it doesn't run in slow
-    // motion below 60 fps: see nx2_oot_time.h.
     BuiltinPatch{
         .name = "Real-time speed (built-in)",
         .title_id = Common::GameIds::OcarinaOfTimeProgramId,
@@ -102,8 +96,8 @@ constexpr std::array BUILTIN_PATCHES{
 };
 
 enum class TitleVersionFormat : u8 {
-    ThreeElements, ///< vX.Y.Z
-    FourElements,  ///< vX.Y.Z.W
+    ThreeElements,
+    FourElements,
 };
 
 std::string FormatTitleVersion(u32 version,
@@ -121,8 +115,6 @@ std::string FormatTitleVersion(u32 version,
     return fmt::format("v{}.{}.{}", bytes[3], bytes[2], bytes[1]);
 }
 
-// Returns a directory with name matching name case-insensitive. Returns nullptr if directory
-// doesn't have a directory with name.
 VirtualDir FindSubdirectoryCaseless(const VirtualDir dir, std::string_view name) {
 #ifdef _WIN32
     return dir->GetSubdirectory(name);
@@ -241,7 +233,7 @@ std::string GetUpdateVersionStringFromSlot(const ContentProvider* provider, u64 
 YUZU_NO_INLINE std::optional<u64> GetParentApplicationId(const ContentProvider* provider, u64 title_id) {
     return provider == nullptr ? std::nullopt : provider->GetParentApplicationId(title_id);
 }
-} // Anonymous namespace
+}
 
 PatchManager::PatchManager(u64 title_id_,
                            const Service::FileSystem::FileSystemController& fs_controller_,
@@ -307,8 +299,6 @@ VirtualDir PatchManager::PatchExeFS(VirtualDir exefs) const {
     }
 
     if (updates.empty()) {
-        // Only enable NAND update if it exists AND is not disabled
-        // We need to check if an update actually exists in the content provider
         const bool has_nand_update = content_provider.HasEntry(update_tid, ContentRecordType::Program);
 
         if (has_nand_update) {
@@ -365,7 +355,6 @@ VirtualDir PatchManager::PatchExeFSMods(VirtualDir exefs) const {
     }
     const auto disabled = GetDisabledAddons();
 
-    // LayeredExeFS
     const auto load_dir = GetModificationLoadRoot();
     const auto sdmc_load_dir = GetModificationLoadRoot(true);
 
@@ -604,7 +593,6 @@ std::vector<Core::Memory::CheatEntry> PatchManager::CreateCheatList(const BuildI
     auto patch_dirs = load_dir->GetSubdirectories();
     std::sort(patch_dirs.begin(), patch_dirs.end(), [](auto const& l, auto const& r) { return l->GetName() < r->GetName(); });
 
-    // <mod dir> / <folder> / cheats / <build id>.txt
     std::vector<Core::Memory::CheatEntry> out;
     for (const auto& subdir : patch_dirs) {
         if (std::find(disabled.cbegin(), disabled.cend(), subdir->GetName()) == disabled.cend()) {
@@ -616,8 +604,6 @@ std::vector<Core::Memory::CheatEntry> PatchManager::CreateCheatList(const BuildI
             }
         }
     }
-    // Uncareless user-friendly loading of patches (must start with 'cheat_')
-    // <mod dir> / <cheat file>.txt
     for (auto const& f : load_dir->GetFiles()) {
         auto const name = f->GetName();
         if (name.starts_with("cheat_") && std::find(disabled.cbegin(), disabled.cend(), name) == disabled.cend()) {
@@ -668,7 +654,6 @@ void PatchManager::ApplyLayeredFS(VirtualFile& romfs, ContentRecordType type) co
         if (romfs_dir != nullptr)
             layers.emplace_back(std::make_shared<CachedVfsDirectory>(std::move(romfs_dir)));
 
-        // Support for romfslite introduced in Atmosphere 1.9.5
         auto romfslite_dir = FindSubdirectoryCaseless(subdir, "romfslite");
         if (romfslite_dir != nullptr)
             layers.emplace_back(std::make_shared<CachedVfsDirectory>(std::move(romfslite_dir)));
@@ -684,7 +669,6 @@ void PatchManager::ApplyLayeredFS(VirtualFile& romfs, ContentRecordType type) co
         }
     }
 
-    // When there are no layers to apply, return early as there is no need to rebuild the RomFS
     if (layers.empty() && layers_ext.empty()) {
         return;
     }
@@ -724,7 +708,6 @@ VirtualFile PatchManager::PatchRomFS(const NCA* base_nca, VirtualFile base_romfs
 
     auto romfs = base_romfs;
 
-    // Game Updates
     const auto update_tid = GetUpdateTitleID(title_id);
     const auto disabled = GetDisabledAddons();
 
@@ -798,7 +781,6 @@ VirtualFile PatchManager::PatchRomFS(const NCA* base_nca, VirtualFile base_romfs
         }
     }
 
-    // LayeredFS
     if (apply_layeredfs) {
         ApplyLayeredFS(romfs, type);
     }
@@ -815,7 +797,6 @@ std::vector<Patch> PatchManager::GetPatches(
     std::vector<Patch> out;
     const auto& disabled = Settings::values.disabled_addons[title_id];
 
-    // Game Updates
     const auto update_tid = GetUpdateTitleID(title_id);
 
     std::vector<Patch> external_update_patches;
@@ -950,7 +931,6 @@ std::vector<Patch> PatchManager::GetPatches(
         }
     }
 
-    // General Mods (LayeredFS and IPS)
     const auto mod_dir = fs_controller.GetModificationLoadRoot(title_id);
     if (mod_dir != nullptr) {
         for (auto const& f : mod_dir->GetFiles())
@@ -1018,7 +998,6 @@ std::vector<Patch> PatchManager::GetPatches(
         }
     }
 
-    // SDMC mod directory (RomFS LayeredFS)
     const auto sdmc_mod_dir = fs_controller.GetSDMCModificationLoadRoot(title_id);
     if (sdmc_mod_dir != nullptr) {
         std::string types;
@@ -1058,7 +1037,6 @@ std::vector<Patch> PatchManager::GetPatches(
                        .source = PatchSource::Unknown});
     }
 
-    // DLC
     std::vector<ContentProviderEntry> dlc_match;
     bool has_external_dlc = false;
     bool has_nand_dlc = false;
@@ -1116,9 +1094,6 @@ std::vector<Patch> PatchManager::GetPatches(
         dlc_match.push_back(entry);
     }
 
-    // Add-on content packed with the game's own file (e.g. inside a NUP container) has no NCA in
-    // the content provider; the loader already filtered these against the application they
-    // belong to, so list them alongside the installed entries.
     for (const auto& [dlc_title_id, version] : packed_add_ons) {
         if (dlc_title_id == 0 ||
             std::any_of(dlc_match.begin(), dlc_match.end(),
@@ -1132,7 +1107,6 @@ std::vector<Patch> PatchManager::GetPatches(
     }
 
     if (!dlc_match.empty()) {
-        // Ensure sorted so DLC IDs show in order.
         std::sort(dlc_match.begin(), dlc_match.end());
 
         std::string list;
@@ -1218,35 +1192,28 @@ PatchManager::Metadata PatchManager::ParseControlRomFS(const VirtualFile& romfs)
 
     auto nacp = nacp_file == nullptr ? nullptr : std::make_unique<NACP>(nacp_file);
 
-    // Get language code from settings
     const auto language_code = Service::Set::GetLanguageCodeFromIndex(
         static_cast<u32>(Settings::values.language_index.GetValue()));
 
-    // Convert to application language and get priority list
     const auto application_language =
         Service::NS::ConvertToApplicationLanguage(language_code)
             .value_or(Service::NS::ApplicationLanguage::AmericanEnglish);
     const auto language_priority_list =
         Service::NS::GetApplicationLanguagePriorityList(application_language);
 
-    // Convert to language names
-    auto priority_language_names = FileSys::LANGUAGE_NAMES; // Copy
+    auto priority_language_names = FileSys::LANGUAGE_NAMES;
     if (language_priority_list) {
         for (size_t i = 0; i < priority_language_names.size(); ++i) {
-            // Relies on FileSys::LANGUAGE_NAMES being in the same order as
-            // Service::NS::ApplicationLanguage
             const auto language_index = static_cast<u8>(language_priority_list->at(i));
 
             if (language_index < FileSys::LANGUAGE_NAMES.size()) {
                 priority_language_names[i] = FileSys::LANGUAGE_NAMES[language_index];
             } else {
-                // Not a catastrophe, unlikely to happen
                 LOG_WARNING(Loader, "Invalid language index {}", language_index);
             }
         }
     }
 
-    // Get first matching icon
     VirtualFile icon_file;
     for (const auto& language : priority_language_names) {
         icon_file = extracted->GetFile(std::string("icon_").append(language).append(".dat"));
@@ -1267,4 +1234,32 @@ PatchManager::Metadata PatchManager::ParseControlRomFS(const VirtualFile& romfs)
     return pm_update.GetControlMetadata();
 }
 
-} // namespace FileSys
+PatchManager::Metadata PatchManager::GetRunningApplicationLoaderMetadata(Core::System& system,
+                                                                         u64 application_id) {
+    const u64 running_id = system.GetApplicationProcessProgramID();
+    if (application_id == 0 || running_id == 0) {
+        return {};
+    }
+    const u64 requested_base = GetBaseTitleID(application_id);
+    const u64 running_base = GetBaseTitleID(running_id);
+    if (requested_base != running_base &&
+        GetSwitch1ApplicationID(requested_base) != GetSwitch1ApplicationID(running_base)) {
+        return {};
+    }
+
+    auto& loader = system.GetAppLoader();
+    auto nacp = std::make_unique<NACP>();
+    if (loader.ReadControlData(*nacp) != Loader::ResultStatus::Success) {
+        return {};
+    }
+    VirtualFile icon;
+    std::vector<u8> icon_bytes;
+    if (loader.ReadIcon(icon_bytes) == Loader::ResultStatus::Success && !icon_bytes.empty()) {
+        icon = std::make_shared<VectorVfsFile>(std::move(icon_bytes), "icon");
+    }
+    LOG_DEBUG(Loader, "control data for {:016X} from the running application's loader",
+              application_id);
+    return {std::move(nacp), std::move(icon)};
+}
+
+}

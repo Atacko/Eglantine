@@ -51,4 +51,4 @@ static inline u64 OrderedRDTSC() {
 
 u64 EstimateRDTSCFrequency();
 
-} // namespace Common::X64
+}

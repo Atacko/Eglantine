@@ -47,7 +47,7 @@ constexpr std::array PROGRAM_LUT{
         return gl_format;
     }
 }
-} // Anonymous namespace
+}
 
 Buffer::Buffer(BufferCacheRuntime&, VideoCommon::NullBufferParams null_params)
     : VideoCommon::BufferBase(null_params) {}
@@ -76,13 +76,10 @@ void Buffer::ImmediateDownload(size_t offset, std::span<u8> data) noexcept {
 }
 
 void Buffer::MakeResident(GLenum access) noexcept {
-    // Abuse GLenum's order to exit early
-    // GL_NONE (default) < GL_READ_ONLY < GL_READ_WRITE
     if (access <= current_residency_access || buffer.handle == 0) {
         return;
     }
     if (std::exchange(current_residency_access, access) != GL_NONE) {
-        // If the buffer is already resident, remove its residency before promoting it
         glMakeNamedBufferNonResidentNV(buffer.handle);
     }
     glMakeNamedBufferResidentNV(buffer.handle, access);
@@ -143,7 +140,7 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_,
         if (device.CanReportMemoryUsage()) {
             return device.GetCurrentDedicatedVideoMemory() + 512_MiB;
         }
-        return 2_GiB; // Return minimum requirements
+        return 2_GiB;
     }();
 }
 
@@ -198,7 +195,6 @@ void BufferCacheRuntime::CopyBuffer(Buffer& dst_buffer, Buffer& src_buffer,
 }
 
 void BufferCacheRuntime::PreCopyBarrier() {
-    // TODO: finer grained barrier?
     glMemoryBarrier(GL_ALL_BARRIER_BITS);
 }
 
@@ -243,7 +239,6 @@ void BufferCacheRuntime::BindVertexBuffer(u32 index, Buffer& buffer, u32 offset,
 }
 
 void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bindings) {
-    // TODO: Should HostBindings provide the correct runtime types to avoid these transforms?
     std::array<GLuint, 32> buffer_handles;
     std::array<GLsizei, 32> buffer_strides;
     std::ranges::transform(bindings.buffers, buffer_handles.begin(),
@@ -389,4 +384,4 @@ GLuint BufferCacheRuntime::GetTransformFeedbackObject(GPUVAddr tfb_object_addr) 
     return tfb_objects[tfb_object_addr].handle;
 }
 
-} // namespace OpenGL
+}

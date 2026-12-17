@@ -19,7 +19,6 @@ KClientPort::KClientPort(KernelCore& kernel) : KSynchronizationObject{kernel} {}
 KClientPort::~KClientPort() = default;
 
 void KClientPort::Initialize(KernelCore& kernel, KPort* parent, s32 max_sessions) {
-    // Set member variables.
     m_num_sessions = 0;
     m_peak_sessions = 0;
     m_parent = parent;
@@ -45,10 +44,8 @@ bool KClientPort::IsServerClosed(KernelCore& kernel) const {
 }
 
 void KClientPort::Destroy(KernelCore& kernel) {
-    // Note with our parent that we're closed.
     m_parent->OnClientClosed(kernel);
 
-    // Close our reference to our parent.
     m_parent->Close(kernel);
 }
 
@@ -57,28 +54,21 @@ bool KClientPort::IsSignaled(KernelCore& kernel) const {
 }
 
 Result KClientPort::CreateSession(KernelCore& kernel, KClientSession** out) {
-    // Declare the session we're going to allocate.
     KSession* session{};
 
-    // Reserve a new session from the resource limit.
     KScopedResourceReservation session_reservation(kernel, GetCurrentProcessPointer(kernel),
                                                    LimitableResource::SessionCountMax);
     R_UNLESS(session_reservation.Succeeded(), ResultLimitReached);
 
-    // Allocate a session normally.
-    // TODO: Dynamic resource limits
     session = KSession::Create(kernel);
 
-    // Check that we successfully created a session.
     R_UNLESS(session != nullptr, ResultOutOfResource);
 
-    // Update the session counts.
     {
         ON_RESULT_FAILURE {
             session->Close(kernel);
         };
 
-        // Atomically increment the number of sessions.
         s32 new_sessions{};
         {
             const auto max = m_max_sessions;
@@ -90,7 +80,6 @@ Result KClientPort::CreateSession(KernelCore& kernel, KClientSession** out) {
                                                            std::memory_order_relaxed));
         }
 
-        // Atomically update the peak session tracking.
         {
             auto peak = m_peak_sessions.load(std::memory_order_acquire);
             do {
@@ -102,49 +91,37 @@ Result KClientPort::CreateSession(KernelCore& kernel, KClientSession** out) {
         }
     }
 
-    // Initialize the session.
     session->Initialize(kernel, this, m_parent->GetName());
 
-    // Commit the session reservation.
     session_reservation.Commit();
 
-    // Register the session.
     KSession::Register(kernel, session);
     ON_RESULT_FAILURE {
         session->GetClientSession().Close(kernel);
         session->GetServerSession().Close(kernel);
     };
 
-    // Enqueue the session with our parent.
     R_TRY(m_parent->EnqueueSession(kernel, std::addressof(session->GetServerSession())));
 
-    // We succeeded, so set the output.
     *out = std::addressof(session->GetClientSession());
     R_SUCCEED();
 }
 
 Result KClientPort::CreateLightSession(KernelCore& kernel, KLightClientSession** out) {
-    // Declare the session we're going to allocate.
     KLightSession* session{};
 
-    // Reserve a new session from the resource limit.
     KScopedResourceReservation session_reservation(kernel, GetCurrentProcessPointer(kernel), Svc::LimitableResource::SessionCountMax);
     R_UNLESS(session_reservation.Succeeded(), ResultLimitReached);
 
-    // Allocate a session normally.
-    // TODO: Dynamic resource limits
     session = KLightSession::Create(kernel);
 
-    // Check that we successfully created a session.
     R_UNLESS(session != nullptr, ResultOutOfResource);
 
-    // Update the session counts.
     {
         ON_RESULT_FAILURE {
             session->Close(kernel);
         };
 
-        // Atomically increment the number of sessions.
         s32 new_sessions;
         {
             const auto max = m_max_sessions;
@@ -156,7 +133,6 @@ Result KClientPort::CreateLightSession(KernelCore& kernel, KLightClientSession**
                                                            std::memory_order_relaxed));
         }
 
-        // Atomically update the peak session tracking.
         {
             auto peak = m_peak_sessions.load(std::memory_order_acquire);
             do {
@@ -168,25 +144,20 @@ Result KClientPort::CreateLightSession(KernelCore& kernel, KLightClientSession**
         }
     }
 
-    // Initialize the session.
     session->Initialize(kernel, this, m_parent->GetName());
 
-    // Commit the session reservation.
     session_reservation.Commit();
 
-    // Register the session.
     KLightSession::Register(kernel, session);
     ON_RESULT_FAILURE {
         session->GetClientSession().Close(kernel);
         session->GetServerSession().Close(kernel);
     };
 
-    // Enqueue the session with our parent.
     R_TRY(m_parent->EnqueueSession(kernel, std::addressof(session->GetServerSession())));
 
-    // We succeeded, so set the output.
     *out = std::addressof(session->GetClientSession());
     R_SUCCEED();
 }
 
-} // namespace Kernel
+}

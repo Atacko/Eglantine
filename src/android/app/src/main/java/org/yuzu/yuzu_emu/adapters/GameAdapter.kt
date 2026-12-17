@@ -77,7 +77,6 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 listBinding.cardGameList.scaleX = 1f
                 listBinding.cardGameList.scaleY = 1f
                 listBinding.cardGameList.alpha = 1f
-                // Reset layout params to XML defaults
                 listBinding.root.layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT
                 listBinding.root.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
             }
@@ -87,7 +86,6 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 gridBinding.cardGameGrid.scaleX = 1f
                 gridBinding.cardGameGrid.scaleY = 1f
                 gridBinding.cardGameGrid.alpha = 1f
-                // Reset layout params to XML defaults
                 gridBinding.root.layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT
                 gridBinding.root.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
             }
@@ -97,14 +95,12 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 gridCompactBinding.cardGameGridCompact.scaleX = 1f
                 gridCompactBinding.cardGameGridCompact.scaleY = 1f
                 gridCompactBinding.cardGameGridCompact.alpha = 1f
-                // Reset layout params to XML defaults (same as normal grid)
                 gridCompactBinding.root.layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT
                 gridCompactBinding.root.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
             }
 
             VIEW_TYPE_CAROUSEL -> {
                 val carouselBinding = holder.binding as CardGameCarouselBinding
-                // soothens transient flickering
                 carouselBinding.cardGameCarousel.scaleY = 0f
                 carouselBinding.cardGameCarousel.alpha = 0f
             }
@@ -169,7 +165,6 @@ class GameAdapter(private val activity: AppCompatActivity) :
             listBinding.cardGameList.setOnClickListener { onClick(model) }
             listBinding.cardGameList.setOnLongClickListener { onLongClick(model) }
 
-            // Reset layout params to XML defaults
             listBinding.root.layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT
             listBinding.root.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
         }
@@ -186,7 +181,6 @@ class GameAdapter(private val activity: AppCompatActivity) :
             gridBinding.cardGameGrid.setOnClickListener { onClick(model) }
             gridBinding.cardGameGrid.setOnLongClickListener { onLongClick(model) }
 
-            // Reset layout params to XML defaults
             gridBinding.root.layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT
             gridBinding.root.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
         }
@@ -203,7 +197,6 @@ class GameAdapter(private val activity: AppCompatActivity) :
             gridCompactBinding.cardGameGridCompact.setOnClickListener { onClick(model) }
             gridCompactBinding.cardGameGridCompact.setOnLongClickListener { onLongClick(model) }
 
-            // Reset layout params to XML defaults (same as normal grid)
             gridCompactBinding.root.layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT
             gridCompactBinding.root.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
         }
@@ -222,7 +215,6 @@ class GameAdapter(private val activity: AppCompatActivity) :
             carouselBinding.imageGameScreen.contentDescription =
                 binding.root.context.getString(R.string.game_image_desc, model.title)
 
-            // Ensure zero-heighted-full-width cards for carousel
             carouselBinding.root.layoutParams.width = cardSize
         }
 

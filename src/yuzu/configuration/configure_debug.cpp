@@ -35,9 +35,6 @@ ConfigureDebug::ConfigureDebug(const Core::System& system_, QWidget* parent)
     connect(ui->toggle_gdbstub, &QCheckBox::toggled,
             [&]() { ui->gdbport_spinbox->setEnabled(ui->toggle_gdbstub->isChecked()); });
 
-    // RenHDrum's no-controller warning escalates its countdown per acknowledgement (10 s,
-    // then 5 s, then none); this knob resets the ladder. It lives here because it is a
-    // developer-ish knob, not a rumble choice.
     reset_renhdrum_warning = new QPushButton(tr("Reset RenHDrum warning"));
     reset_renhdrum_warning->setToolTip(tr(
         "Resets the no-controller warning's escalation streak: the next time the HD Rumble "
@@ -54,16 +51,12 @@ ConfigureDebug::ConfigureDebug(const Core::System& system_, QWidget* parent)
     reset_renhdrum_warning->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     reset_renhdrum_warning->adjustSize();
     ui->gridLayout_3->addWidget(reset_renhdrum_warning, ui->gridLayout_3->rowCount(), 0, 1, -1);
-    // Disabled widgets swallow their own tooltips; forward them from the group so the
-    // button explains itself in its disabled (no-op) state too.
     ui->groupBox_5->installEventFilter(this);
 }
 
 ConfigureDebug::~ConfigureDebug() = default;
 
 bool ConfigureDebug::eventFilter(QObject* watched, QEvent* event) {
-    // Disabled widgets do not receive tooltip events, and the reset button spends most of
-    // its life disabled: when the cursor rests on it, re-show its tooltip from here.
     if (event->type() == QEvent::ToolTip && reset_renhdrum_warning &&
         !reset_renhdrum_warning->isEnabled()) {
         const auto* help_event = static_cast<const QHelpEvent*>(event);
@@ -106,7 +99,6 @@ void ConfigureDebug::SetConfiguration() {
     ui->disable_web_applet->setChecked(true);
 #endif
 
-    // Immutable after starting
     ui->homebrew_args_edit->setEnabled(runtime_lock);
     ui->homebrew_args_edit->setText(
         QString::fromStdString(Settings::values.program_args.GetValue()));

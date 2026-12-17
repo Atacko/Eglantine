@@ -37,4 +37,4 @@ private:
     std::set<Event*> m_vsync_events;
 };
 
-} // namespace Service::VI
+}

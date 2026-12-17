@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Tests of the NVN counters, reports and render conditions (Vulkan::Nvn::CounterEngine and the
-// replay ops built on it). They need a GPU: every test SKIPs without a Vulkan device.
 
 #include <chrono>
 #include <cstring>
@@ -42,7 +40,6 @@ using Vulkan::Nvn::CounterFlight;
 namespace CT = Vulkan::Nvn::CounterType;
 namespace CM = Vulkan::Nvn::ConditionMode;
 
-// --- guest memory, record encoding, headless Vulkan ------------------------------------------
 
 class FakeMemory final : public VC::GuestMemory {
 public:
@@ -184,10 +181,8 @@ u64 SteadyNanoseconds() {
                                 .count());
 }
 
-/// A guest clock that shares no epoch with the host steady clock.
 constexpr u64 GUEST_EPOCH_SHIFT = 1'000'000'000'000;
 
-// --- engine rig: a counter engine plus a tiny render target and pipeline ---------------------
 
 #include "indirect_test_shaders.inc"
 
@@ -278,8 +273,6 @@ public:
             hint);
     }
 
-    /// One render pass with `draws` full-target draws. With `gate`, every draw sits in its own
-    /// conditional rendering scope on the predicate of `gate_slot`.
     void DrawPass(Vulkan::vk::CommandBuffer cmd, u32 draws, bool gate = false, u32 gate_slot = 0) {
         BeginPass(cmd);
         for (u32 i = 0; i < draws; ++i) {
@@ -294,7 +287,6 @@ public:
         cmd.EndRenderPass();
     }
 
-    /// A render pass with the triangle pipeline bound (draws: cmd.Draw(3, 1, 0, 0)).
     void BeginPass(Vulkan::vk::CommandBuffer cmd) {
         const VkRenderPassBeginInfo begin{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
@@ -548,7 +540,7 @@ private:
     Vulkan::vk::Pipeline pipeline;
 };
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NVN indirect: occlusion samples accumulate across queries and render passes",
           "[nvn]") {
@@ -564,18 +556,15 @@ TEST_CASE("NVN indirect: occlusion samples accumulate across queries and render 
 
     CounterFlight flight;
     rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
-        // 1: one draw.
         auto query = engine.BeginOcclusion(cmd, flight);
         rig.DrawPass(cmd, 1);
         engine.FoldOcclusion(cmd, flight, query, QUEUE, 1);
         engine.CopyAccumulator(cmd, QUEUE, *result, 0);
-        // 2: the query spans two whole render passes (three draws): the total is cumulative.
         query = engine.BeginOcclusion(cmd, flight);
         rig.DrawPass(cmd, 2);
         rig.DrawPass(cmd, 1);
         engine.FoldOcclusion(cmd, flight, query, QUEUE, 1);
         engine.CopyAccumulator(cmd, QUEUE, *result, 16);
-        // 3: a reset starts from zero again; a query in flight when it happens is discarded.
         query = engine.BeginOcclusion(cmd, flight);
         rig.DrawPass(cmd, 1);
         engine.EndOcclusion(cmd, flight, query);
@@ -584,7 +573,6 @@ TEST_CASE("NVN indirect: occlusion samples accumulate across queries and render 
         rig.DrawPass(cmd, 1);
         engine.FoldOcclusion(cmd, flight, query, QUEUE, 1);
         engine.CopyAccumulator(cmd, QUEUE, *result, 32);
-        // 4: another queue's accumulator never saw a draw.
         engine.CopyAccumulator(cmd, QUEUE + 1, *result, 48);
     });
     result.Invalidate();
@@ -613,16 +601,16 @@ TEST_CASE("NVN indirect: a counter batch knows which report bytes are still to b
     CHECK_FALSE(batch.Room(CounterBatch::MAX_EVENTS + 1));
     batch.AddQuery({0, 0});
     batch.AddReset();
-    batch.AddReset(); // a reset after a reset is no event
+    batch.AddReset();
     CHECK(batch.events.size() == 2);
     CHECK_FALSE(batch.HasReports());
     CHECK_FALSE(batch.Writes(&pool_a, 0, 1_MiB));
     batch.AddReport(VK_NULL_HANDLE, 0x100, &pool_a);
     CHECK(batch.HasReports());
     CHECK(batch.Writes(&pool_a, 0x100, 8));
-    CHECK(batch.Writes(&pool_a, 0x104, 4));   // the high word of the counter
-    CHECK(batch.Writes(&pool_a, 0xF0, 0x20)); // a range around it
-    CHECK_FALSE(batch.Writes(&pool_a, 0x108, 8)); // the time field (the completion thread's)
+    CHECK(batch.Writes(&pool_a, 0x104, 4));
+    CHECK(batch.Writes(&pool_a, 0xF0, 0x20));
+    CHECK_FALSE(batch.Writes(&pool_a, 0x108, 8));
     CHECK_FALSE(batch.Writes(&pool_a, 0xF8, 8));
     CHECK_FALSE(batch.Writes(&pool_b, 0x100, 8));
     CHECK(batch.Room(CounterBatch::MAX_EVENTS - 3));
@@ -644,7 +632,7 @@ TEST_CASE("NVN indirect: in-pass occlusion queries resolve to cumulative reports
         SKIP("no host query reset: occlusion queries span whole render passes");
     }
     constexpr u32 QUEUE = 5;
-    constexpr u32 BIG = 200; // queries of one batch: more than a query block holds
+    constexpr u32 BIG = 200;
     Vulkan::vk::Buffer result = rig.HostBuffer(
         128, VK_BUFFER_USAGE_TRANSFER_DST_BIT, Vulkan::MemoryUsage::Download);
     CounterFlight flight;
@@ -661,7 +649,6 @@ TEST_CASE("NVN indirect: in-pass occlusion queries resolve to cumulative reports
 
     rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
         cmd.FillBuffer(*result, 0, 128, 0xCDCDCDCDu);
-        // 1: one pass with three reports and a reset between them, written once the pass ended.
         rig.BeginPass(cmd);
         counted(cmd, 1);
         report(0);
@@ -673,7 +660,6 @@ TEST_CASE("NVN indirect: in-pass occlusion queries resolve to cumulative reports
         cmd.EndRenderPass();
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
         CHECK(batch.Empty());
-        // 2: the queries of a pass without a report count into the next one (no reset between).
         rig.BeginPass(cmd);
         counted(cmd, 1);
         cmd.EndRenderPass();
@@ -682,17 +668,14 @@ TEST_CASE("NVN indirect: in-pass occlusion queries resolve to cumulative reports
         report(24);
         cmd.EndRenderPass();
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
-        // 3: the same report address twice in one batch: the later value stays.
         rig.BeginPass(cmd);
         report(32);
         counted(cmd, 1);
         report(32);
         cmd.EndRenderPass();
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
-        // 4: the accumulator holds the batch total; another queue's never saw a draw.
         engine.CopyAccumulator(cmd, QUEUE, *result, 40);
         engine.CopyAccumulator(cmd, QUEUE + 1, *result, 48);
-        // 5: a reset, then more queries than a query block holds, in one pass and one batch.
         rig.BeginPass(cmd);
         batch.AddReset();
         for (u32 i = 0; i < BIG; ++i) {
@@ -701,7 +684,6 @@ TEST_CASE("NVN indirect: in-pass occlusion queries resolve to cumulative reports
         report(56);
         cmd.EndRenderPass();
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
-        // 6: a batch ending in a reset leaves the accumulator at zero.
         batch.AddReset();
         engine.ResolveBatch(cmd, flight, batch, QUEUE, 1);
         engine.CopyAccumulator(cmd, QUEUE, *result, 64);
@@ -739,8 +721,6 @@ TEST_CASE("NVN indirect: a counter batch longer than one resolve dispatch keeps 
         SKIP("no host query reset: occlusion queries span whole render passes");
     }
     constexpr u32 QUEUE = 3;
-    // A query and a report per draw, a reset in the middle: 2 * 300 + 1 events, three dispatches
-    // of RESOLVE_CHUNK_EVENTS, a reset and reports on both sides of a chunk boundary.
     constexpr u32 DRAWS = 300;
     constexpr u32 RESET_AFTER = 150;
     static_assert(2 * DRAWS + 1 > 2 * CounterEngine::RESOLVE_CHUNK_EVENTS);
@@ -751,7 +731,6 @@ TEST_CASE("NVN indirect: a counter batch longer than one resolve dispatch keeps 
     CounterFlight flight;
     Vulkan::Nvn::CounterBatch batch;
     rig.Immediate([&](Vulkan::vk::CommandBuffer cmd) {
-        // Zero: an untouched slot fails the `value > 0` check of non-precise devices.
         cmd.FillBuffer(*result, 0, ACCUMULATOR + 8, 0);
         engine.ResetAccumulator(cmd, QUEUE);
         rig.BeginPass(cmd);
@@ -792,25 +771,20 @@ TEST_CASE("NVN counters: resolve areas come from a ring reused oldest first", "[
     Vulkan::Nvn::AreaRing ring{256};
     std::vector<std::pair<u64, u32>> waits;
     const auto wait = [&](u64 seq, u32 begin) { waits.emplace_back(seq, begin); };
-    // Rounded up to 16 bytes, handed out in order.
     CHECK(ring.Allocate(1, 1, wait) == 0);
     CHECK(ring.Allocate(1, 100, wait) == 16);
     CHECK(ring.Allocate(2, 96, wait) == 128);
     CHECK(ring.Live() == 3);
     CHECK(waits.empty());
-    // 48 bytes do not fit behind 224: the tail is skipped and the oldest areas at 0 and 16 are
-    // reused, seq 1's after a wait for it.
     CHECK(ring.Allocate(3, 48, wait) == 0);
     REQUIRE(waits.size() == 2);
     CHECK((waits[0] == std::pair<u64, u32>{1, 0}));
     CHECK((waits[1] == std::pair<u64, u32>{1, 16}));
     CHECK(ring.Live() == 2);
-    // The same submission's own areas are reused without a wait.
     waits.clear();
     CHECK(ring.Allocate(2, 160, wait) == 48);
     CHECK(waits.empty());
     CHECK(ring.Live() == 2);
-    // Up to the end of the ring exactly, then the area at 0 (seq 3) is next.
     CHECK(ring.Allocate(2, 48, wait) == 208);
     CHECK(ring.Allocate(4, 16, wait) == 0);
     REQUIRE(waits.size() == 1);
@@ -840,10 +814,8 @@ TEST_CASE("NVN indirect: a render condition compares the 64-bit counters of a re
         {5, 5, CM::RenderIfNotEqual, false},
         {5, 7, CM::RenderIfEqual, false},
         {5, 7, CM::RenderIfNotEqual, true},
-        // Same low word, different high word: the comparison is 64-bit.
         {0x1'0000'0005, 0x2'0000'0005, CM::RenderIfEqual, false},
         {0x1'0000'0005, 0x2'0000'0005, CM::RenderIfNotEqual, true},
-        // The DK pattern: one counter set by the CPU, the other never written.
         {1, 0, CM::RenderIfNotEqual, true},
         {0, 0, CM::RenderIfNotEqual, false},
         {0, 0, CM::RenderIfEqual, true},
@@ -865,7 +837,7 @@ TEST_CASE("NVN indirect: a render condition compares the 64-bit counters of a re
             const u32 slot = engine.AllocateSlot(seq++);
             engine.RecordCondition(cmd, *pair, 0, *pair, 16, c.mode, slot);
             const auto query = engine.BeginOcclusion(cmd, flight);
-            rig.DrawPass(cmd, 2, true, slot); // both draws are gated
+            rig.DrawPass(cmd, 2, true, slot);
             engine.FoldOcclusion(cmd, flight, query, QUEUE, seq);
             engine.CopyAccumulator(cmd, QUEUE, *result, 0);
         });
@@ -892,14 +864,11 @@ TEST_CASE("NVN indirect: counter and value reports reach the guest, on both pool
         for (const bool real : {true, false}) {
         INFO("real timestamps " << real);
         VC::SetTimestampModeOverride(real ? VC::TimestampMode::Real : VC::TimestampMode::Legacy);
-        // `real` runs as a Switch 2 title (the field is nanoseconds) on a guest clock that is
-        // the steady clock plus a fixed epoch shift: reports must land on the guest clock.
         Settings::SetCurrentProgramIsSwitch2(real);
         VC::SetGuestClockSource([] { return SteadyNanoseconds() + GUEST_EPOCH_SHIFT; });
         constexpr u64 FAKE_TICKS = 0x1234'0000;
         std::atomic<u64> next_tick{FAKE_TICKS};
         VC::SetLegacyTickSource([&] { return next_tick.fetch_add(1); });
-        // Restored even when an assertion aborts, after the Context below stopped.
         SCOPE_EXIT {
             VC::SetTimestampModeOverride(std::nullopt);
             VC::SetLegacyTickSource({});
@@ -923,8 +892,8 @@ TEST_CASE("NVN indirect: counter and value reports reach the guest, on both pool
         };
         report(CT::Timestamp, 0x100);
         report(CT::TimestampTop, 0x120);
-        report(CT::SamplesPassed, 0x140); // no draws: zero samples
-        report(0x7, 0x160);               // GEOMETRY_SHADER_INVOCATIONS: not counted
+        report(CT::SamplesPassed, 0x140);
+        report(0x7, 0x160);
         Push(list, VC::Op::ResetCounter, VC::ResetCounterPayload{.counter_type = CT::SamplesPassed});
         report(CT::SamplesPassed, 0x180);
         Push(list, VC::Op::ReportValue, VC::ReportValuePayload{.address = POOL_VA + 0x1A0,
@@ -935,9 +904,6 @@ TEST_CASE("NVN indirect: counter and value reports reach the guest, on both pool
         REQUIRE(context.Wait(1, 20s));
         const u64 after = SteadyNanoseconds() + GUEST_EPOCH_SHIFT;
 
-        // Counter 0 in both modes. `real`: a time between the submit and now (the GPU timeline
-        // mapped onto the guest clock). `legacy`: the guest GPU tick source's value (one per
-        // report, in order), whatever the GPU did.
         for (const u64 offset : {u64{0x100}, u64{0x120}}) {
             CHECK(Get<u64>(data, offset) == 0);
             const u64 time = Get<u64>(data, offset + 8);
@@ -950,7 +916,6 @@ TEST_CASE("NVN indirect: counter and value reports reach the guest, on both pool
             }
         }
         if (!real) {
-            // Every report, SAMPLES_PASSED included, carries a tick (the type does not matter).
             for (const u64 offset : {u64{0x148}, u64{0x168}, u64{0x188}}) {
                 CHECK(Get<u64>(data, offset) >= FAKE_TICKS);
                 CHECK(Get<u64>(data, offset) < FAKE_TICKS + 16);
@@ -961,8 +926,7 @@ TEST_CASE("NVN indirect: counter and value reports reach the guest, on both pool
         CHECK(Get<u64>(data, 0x160) == 0);
         CHECK(Get<u64>(data, 0x180) == 0);
         CHECK(Get<u32>(data, 0x1A0) == 0xCAFE);
-        CHECK(Get<u32>(data, 0x1A4) == 0xABABABAB); // ReportValue is 4 bytes
-        // Report ordering: the second timestamp was taken after the first.
+        CHECK(Get<u32>(data, 0x1A4) == 0xABABABAB);
         CHECK(Get<u64>(data, 0x128) >= Get<u64>(data, 0x108));
 
         const Vulkan::Nvn::ContextStats stats = context.Stats();
@@ -971,14 +935,13 @@ TEST_CASE("NVN indirect: counter and value reports reach the guest, on both pool
         CHECK(stats.counter_reports_unsupported == 1);
         CHECK(stats.counter_reports_value == 1);
         CHECK(stats.ops_failed == 0);
-        // The pool path that ran: the import is only covered when the device took it.
         if (!import) {
             CHECK(stats.pools_imported == 0);
         } else if (stats.pools_imported == 0) {
             WARN("host import unavailable: the reports ran on the mirror path only");
         }
-        } // real
-    }     // import
+        }
+    }
 }
 
 TEST_CASE("NVN indirect: render conditions evaluated on the CPU read the report pair",
@@ -1000,8 +963,6 @@ TEST_CASE("NVN indirect: render conditions evaluated on the CPU read the report 
         context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 64_KiB,
                             .flags = POOL_CPU_CACHED});
 
-        // Pair 0x100: the CPU wrote 1 and nothing else (the DK pattern). Pair 0x200: a timestamp
-        // report on the GPU (counter 0) against a CPU-written 1.
         Put<u64>(data, 0x100, 1);
         Put<u64>(data, 0x110, 0);
         Put<u64>(data, 0x210, 1);
@@ -1009,17 +970,15 @@ TEST_CASE("NVN indirect: render conditions evaluated on the CPU read the report 
             return VC::SetRenderConditionPayload{.kind = 0, .mode = mode, .address = address};
         };
         std::vector<u64> list;
-        Push(list, VC::Op::SetRenderCondition, condition(CM::RenderIfNotEqual, POOL_VA + 0x100)); // renders
-        Push(list, VC::Op::SetRenderCondition, condition(CM::RenderIfEqual, POOL_VA + 0x100));    // off
+        Push(list, VC::Op::SetRenderCondition, condition(CM::RenderIfNotEqual, POOL_VA + 0x100));
+        Push(list, VC::Op::SetRenderCondition, condition(CM::RenderIfEqual, POOL_VA + 0x100));
         Push(list, VC::Op::SetRenderCondition, VC::SetRenderConditionPayload{.kind = 1});
         Push(list, VC::Op::ReportCounter,
              VC::ReportCounterPayload{.address = POOL_VA + 0x200, .counter_type = CT::Timestamp});
-        Push(list, VC::Op::SetRenderCondition, condition(CM::RenderIfEqual, POOL_VA + 0x200));    // off
-        Push(list, VC::Op::SetRenderCondition, condition(CM::RenderIfNotEqual, POOL_VA + 0x200)); // renders
-        // The submission goes on after every flush.
+        Push(list, VC::Op::SetRenderCondition, condition(CM::RenderIfEqual, POOL_VA + 0x200));
+        Push(list, VC::Op::SetRenderCondition, condition(CM::RenderIfNotEqual, POOL_VA + 0x200));
         Push(list, VC::Op::ReportValue, VC::ReportValuePayload{.address = POOL_VA + 0x300,
                                                                 .value = 0xBEEF});
-        // An address outside every pool: counted, rendering stays on.
         Push(list, VC::Op::SetRenderCondition, condition(CM::RenderIfEqual, 0x9000'0000));
         PushEnd(list);
         context.Submit(MakeSubmission(1, 0, std::move(list)));
@@ -1031,7 +990,7 @@ TEST_CASE("NVN indirect: render conditions evaluated on the CPU read the report 
         CHECK(stats.render_conditions_gpu == 0);
         CHECK(stats.render_conditions_unresolved == 1);
         CHECK(Get<u32>(data, 0x300) == 0xBEEF);
-        CHECK(Get<u64>(data, 0x200) == 0); // the GPU-written counter the CPU path read
+        CHECK(Get<u64>(data, 0x200) == 0);
     }
 }
 
@@ -1062,8 +1021,6 @@ TEST_CASE("NVN indirect: render conditions are evaluated on the GPU when the dev
     const Vulkan::Nvn::ContextStats stats = context.Stats();
     if (vulkan->device->IsExtConditionalRendering()) {
         CHECK(stats.render_conditions_cpu == 0);
-        // The first condition computes both modes of the pair in one batch; the second and
-        // the third (mode 0 again) are served by those predicates (imported and mirrored pools alike).
         CHECK(stats.render_conditions_gpu == 2);
         CHECK(stats.render_conditions_prefetched == 2);
     } else {
@@ -1073,7 +1030,6 @@ TEST_CASE("NVN indirect: render conditions are evaluated on the GPU when the dev
     CHECK(stats.ops_failed == 0);
 }
 
-// --- render conditions gating the draw path's clears (the composite clear DK wraps) ----------
 
 namespace {
 
@@ -1126,7 +1082,7 @@ bool Pixel(const u8* snapshot, int r, int g, int b) {
            close_to(snapshot[3], 255);
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NVN indirect: ClearColor under SetRenderEnableConditional follows the report pair",
           "[nvn]") {
@@ -1158,13 +1114,9 @@ TEST_CASE("NVN indirect: ClearColor under SetRenderEnableConditional follows the
         texture.pool_serial = 1;
         context.CreateTexture(texture);
 
-        // The pattern DK uses (TOTK as well): the CPU sets the first counter of a report pair to 1
-        // when its target needs a clear; the clear is followed by a TIMESTAMP_TOP report on that
-        // address (counter 0) and the second counter is never written.
         const u64 report = CLEAR_BUFFER_POOL_VA + REPORT_OFFSET;
         Put<u64>(buffers, REPORT_OFFSET, 1);
         Put<u64>(buffers, REPORT_OFFSET + 16, 0);
-        // A second pair that is all zero.
         Put<u64>(buffers, REPORT_OFFSET + 0x100, 0);
         Put<u64>(buffers, REPORT_OFFSET + 0x110, 0);
 
@@ -1173,28 +1125,24 @@ TEST_CASE("NVN indirect: ClearColor under SetRenderEnableConditional follows the
         std::vector<u64> list;
         PushWith(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
                  {reinterpret_cast<const u8*>(&target), sizeof(target)});
-        PushClear(list, 0.0f, 0.0f, 1.0f); // blue, unconditional
-        // 1 counters 1 / 0, render if not equal: the red clear happens ...
+        PushClear(list, 0.0f, 0.0f, 1.0f);
         PushCondition(list, 0, CM::RenderIfNotEqual, report);
         PushClear(list, 1.0f, 0.0f, 0.0f);
         Push(list, VC::Op::ReportCounter,
              VC::ReportCounterPayload{.address = report, .counter_type = CT::TimestampTop});
         PushCondition(list, 1);
-        PushSnapshot(list, 0); // red
-        // 2 ... the report made the counters 0 / 0: the same condition now skips the green clear.
+        PushSnapshot(list, 0);
         PushCondition(list, 0, CM::RenderIfNotEqual, report);
         PushClear(list, 0.0f, 1.0f, 0.0f);
         PushCondition(list, 1);
-        // 3 SetRenderEnable(false) skips the yellow clear.
         PushCondition(list, 2);
         PushClear(list, 1.0f, 1.0f, 0.0f);
         PushCondition(list, 1);
-        PushSnapshot(list, 1); // still red
-        // 4 counters 0 / 0, render if equal: the magenta clear happens.
+        PushSnapshot(list, 1);
         PushCondition(list, 0, CM::RenderIfEqual, report + 0x100);
         PushClear(list, 1.0f, 0.0f, 1.0f);
         PushCondition(list, 1);
-        PushSnapshot(list, 2); // magenta
+        PushSnapshot(list, 2);
         PushEnd(list);
         context.Submit(MakeSubmission(1, 0, std::move(list)));
         REQUIRE(context.Wait(1, 20s));
@@ -1209,19 +1157,19 @@ TEST_CASE("NVN indirect: ClearColor under SetRenderEnableConditional follows the
         CHECK(Pixel(first + (CLEAR_SIZE * CLEAR_SIZE - 1) * 4, 255, 0, 0));
         CHECK(Pixel(buffers + SNAPSHOT_STRIDE, 255, 0, 0));
         CHECK(Pixel(buffers + 2 * SNAPSHOT_STRIDE, 255, 0, 255));
-        CHECK(Get<u64>(buffers, REPORT_OFFSET) == 0); // the GPU wrote the counter
+        CHECK(Get<u64>(buffers, REPORT_OFFSET) == 0);
 
         const Vulkan::Nvn::ContextStats stats = context.Stats();
         CHECK(stats.ops_failed == 0);
         CHECK(stats.ops_unsupported == 0);
         if (gpu_conditions && vulkan->device->IsExtConditionalRendering()) {
             CHECK(stats.render_conditions_gpu == 3);
-            CHECK(stats.render_ops_gated == 3);   // red, green, magenta
-            CHECK(stats.render_ops_skipped == 1); // yellow
+            CHECK(stats.render_ops_gated == 3);
+            CHECK(stats.render_ops_skipped == 1);
         } else {
             CHECK(stats.render_conditions_cpu == 3);
             CHECK(stats.render_conditions_false == 1);
-            CHECK(stats.render_ops_skipped == 2); // green, yellow
+            CHECK(stats.render_ops_skipped == 2);
         }
     }
 }
@@ -1235,7 +1183,7 @@ TEST_CASE("NVN indirect: indirect draws that cannot run are counted, not dropped
     FakeMemory memory;
     memory.Add(CLEAR_TEXTURE_POOL_VA, 1_MiB);
     u8* buffers = memory.Add(CLEAR_BUFFER_POOL_VA, 1_MiB);
-    Put<u32>(buffers, 0, 3); // vertex count of an indirect command
+    Put<u32>(buffers, 0, 3);
     Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
     context.SetGuestMemory(&memory);
     context.CreatePool({.serial = 1, .guest_address = CLEAR_TEXTURE_POOL_VA, .size = 1_MiB,
@@ -1262,23 +1210,23 @@ TEST_CASE("NVN indirect: indirect draws that cannot run are counted, not dropped
     draw.instance_count = 1;
     draw.max_draws = 1;
     draw.indirect = CLEAR_BUFFER_POOL_VA;
-    draw.mode = 2; // LINE_LOOP: needs indices built from the GPU-written count
+    draw.mode = 2;
     Push(list, VC::Op::Draw, draw);
     draw.mode = 4;
-    draw.indirect = 0x9000'0000; // not in any pool
+    draw.indirect = 0x9000'0000;
     Push(list, VC::Op::Draw, draw);
     draw.indirect = CLEAR_BUFFER_POOL_VA;
     draw.count_address = CLEAR_BUFFER_POOL_VA + 64;
     draw.max_draws = 4;
-    draw.stride = 6; // not a multiple of 4
+    draw.stride = 6;
     Push(list, VC::Op::Draw, draw);
     PushEnd(list);
     context.Submit(MakeSubmission(1, 0, std::move(list)));
     REQUIRE(context.Wait(1, 20s));
     const Vulkan::Nvn::ContextStats stats = context.Stats();
-    CHECK(stats.indirect_unsupported == 2); // LINE_LOOP and the odd stride
+    CHECK(stats.indirect_unsupported == 2);
     CHECK(stats.indirect_draws == 0);
-    CHECK(stats.ops_failed >= 1); // the address outside every pool
+    CHECK(stats.ops_failed >= 1);
 }
 
 TEST_CASE("NVN indirect: a timestamp report inside an open render pass is written in full",
@@ -1293,14 +1241,11 @@ TEST_CASE("NVN indirect: a timestamp report inside an open render pass is writte
         memory.Add(CLEAR_TEXTURE_POOL_VA, 1_MiB);
         u8* buffers = memory.Add(CLEAR_BUFFER_POOL_VA, 1_MiB);
         std::memset(buffers, 0xAB, 1_MiB);
-        // The overrides set below are restored even when an assertion aborts, after the Context
-        // stopped.
         SCOPE_EXIT {
             VC::SetTimestampModeOverride(std::nullopt);
             VC::SetGuestClockSource({});
             Settings::SetCurrentProgramIsSwitch2(false);
         };
-        // No early submission: a piece would end the pass the reports must land in.
         Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr,
                                      {.allow_host_import = import, .early_submit = false});
         context.SetGuestMemory(&memory);
@@ -1325,7 +1270,6 @@ TEST_CASE("NVN indirect: a timestamp report inside an open render pass is writte
         PushWith(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
                  {reinterpret_cast<const u8*>(&target), sizeof(target)});
         PushClear(list, 1.0f, 0.0f, 0.0f);
-        // The pass of the clear is still open here.
         const u64 before = SteadyNanoseconds() + GUEST_EPOCH_SHIFT;
         for (u64 i = 0; i < 3; ++i) {
             Push(list, VC::Op::ReportCounter,
@@ -1336,7 +1280,6 @@ TEST_CASE("NVN indirect: a timestamp report inside an open render pass is writte
         }
         PushSnapshot(list, 0);
         PushEnd(list);
-        // GPU time on the guest clock, in a Switch 2 title's unit (nanoseconds).
         VC::SetTimestampModeOverride(VC::TimestampMode::Real);
         Settings::SetCurrentProgramIsSwitch2(true);
         VC::SetGuestClockSource([] { return SteadyNanoseconds() + GUEST_EPOCH_SHIFT; });
@@ -1359,7 +1302,6 @@ TEST_CASE("NVN indirect: a timestamp report inside an open render pass is writte
         CHECK(Pixel(buffers, 0, 255, 0));
         const Vulkan::Nvn::ContextStats stats = context.Stats();
         CHECK(stats.ops_failed == 0);
-        // The pool path that ran: the import is only covered when the device took it.
         if (!import) {
             CHECK(stats.pools_imported == 0);
         } else if (stats.pools_imported == 0) {

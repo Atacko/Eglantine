@@ -56,7 +56,6 @@ public:
     bool CaptureSaveState(SaveStateBlob& out) override;
     bool RestoreSaveState(const SaveStateBlob& blob) override;
     SameBootPolicy SaveStateSameBootPolicy() const override {
-        // EDEN_NX2_SS_AUDIOOUT_KEEP=1 (diagnostic): leave the live session alone on a rewind.
         static const bool keep = std::getenv("EDEN_NX2_SS_AUDIOOUT_KEEP") != nullptr;
         return keep ? SameBootPolicy::KeepCurrent : SameBootPolicy::Restore;
     }
@@ -69,4 +68,4 @@ private:
     std::shared_ptr<AudioCore::AudioOut::Out> impl;
 };
 
-} // namespace Service::Audio
+}

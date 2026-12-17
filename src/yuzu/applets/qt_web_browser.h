@@ -55,34 +55,12 @@ public:
                                InputCommon::InputSubsystem* input_subsystem_);
     ~QtNXWebEngineView() override;
 
-    /**
-     * Loads a HTML document that exists locally. Cannot be used to load external websites.
-     *
-     * @param main_url The url to the file.
-     * @param additional_args Additional arguments appended to the main url.
-     */
     void LoadLocalWebPage(const std::string& main_url, const std::string& additional_args);
 
-    /**
-     * Loads an external website. Cannot be used to load local urls.
-     *
-     * @param main_url The url to the website.
-     * @param additional_args Additional arguments appended to the main url.
-     */
     void LoadExternalWebPage(const std::string& main_url, const std::string& additional_args);
 
-    /**
-     * Sets the background color of the web page.
-     *
-     * @param color The color to set.
-     */
     void SetBackgroundColor(QColor color);
 
-    /**
-     * Sets the user agent of the web browser.
-     *
-     * @param user_agent The user agent enum.
-     */
     void SetUserAgent(UserAgent user_agent);
 
     [[nodiscard]] bool IsFinished() const;
@@ -94,12 +72,6 @@ public:
     [[nodiscard]] const std::string& GetLastURL() const;
     void SetLastURL(std::string last_url_);
 
-    /**
-     * This gets the current URL that has been requested by the webpage.
-     * This only applies to the main frame. Sub frames and other resources are ignored.
-     *
-     * @return Currently requested URL
-     */
     [[nodiscard]] QString GetCurrentURL() const;
 
 public slots:
@@ -110,46 +82,17 @@ protected:
     void keyReleaseEvent(QKeyEvent* event) override;
 
 private:
-    /**
-     * Handles button presses to execute functions assigned in yuzu_key_callbacks.
-     * yuzu_key_callbacks contains specialized functions for the buttons in the window footer
-     * that can be overridden by games to achieve desired functionality.
-     *
-     * @tparam HIDButton The list of buttons contained in yuzu_key_callbacks
-     */
     template <Core::HID::NpadButton... T>
     void HandleWindowFooterButtonPressedOnce();
 
-    /**
-     * Handles button presses and converts them into keyboard input.
-     * This should only be used to convert D-Pad or Analog Stick input into arrow keys.
-     *
-     * @tparam HIDButton The list of buttons that can be converted into keyboard input.
-     */
     template <Core::HID::NpadButton... T>
     void HandleWindowKeyButtonPressedOnce();
 
-    /**
-     * Handles button holds and converts them into keyboard input.
-     * This should only be used to convert D-Pad or Analog Stick input into arrow keys.
-     *
-     * @tparam HIDButton The list of buttons that can be converted into keyboard input.
-     */
     template <Core::HID::NpadButton... T>
     void HandleWindowKeyButtonHold();
 
-    /**
-     * Sends a key press event to QWebEngineView.
-     *
-     * @param key Qt key code.
-     */
     void SendKeyPressEvent(int key);
 
-    /**
-     * Sends multiple key press events to QWebEngineView.
-     *
-     * @tparam int Qt key code.
-     */
     template <int... T>
     void SendMultipleKeyPressEvents() {
         (SendKeyPressEvent(T), ...);
@@ -158,10 +101,8 @@ private:
     void StartInputThread();
     void StopInputThread();
 
-    /// Loads the extracted fonts using JavaScript.
     void LoadExtractedFonts();
 
-    /// Brings focus to the first available link element.
     void FocusFirstLinkElement();
 
     InputCommon::InputSubsystem* input_subsystem;

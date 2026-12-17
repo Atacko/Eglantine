@@ -23,14 +23,11 @@ bool PartitionFilesystem::Header::HasValidMagicValue() const {
 }
 
 PartitionFilesystem::PartitionFilesystem(VirtualFile file) {
-    // At least be as large as the header
     if (file->GetSize() < sizeof(Header)) {
         status = Loader::ResultStatus::ErrorBadPFSHeader;
         return;
     }
 
-    // For cartridges, HFSs can get very large, so we need to calculate the size up to
-    // the actual content itself instead of just blindly reading in the entire file.
     if (sizeof(Header) != file->ReadObject(&pfs_header)) {
         status = Loader::ResultStatus::ErrorBadPFSHeader;
         return;
@@ -47,7 +44,6 @@ PartitionFilesystem::PartitionFilesystem(VirtualFile file) {
     std::size_t metadata_size =
         sizeof(Header) + (pfs_header.num_entries * entry_size) + pfs_header.strtab_size;
 
-    // Actually read in now...
     std::vector<u8> file_data = file->ReadBytes(metadata_size);
     const std::size_t total_size = file_data.size();
     file_data.push_back(0);
@@ -104,8 +100,7 @@ std::string PartitionFilesystem::GetName() const {
 }
 
 VirtualDir PartitionFilesystem::GetParentDirectory() const {
-    // TODO(DarkLordZach): Add support for nested containers.
     return nullptr;
 }
 
-} // namespace FileSys
+}

@@ -33,7 +33,7 @@ Timing At(u64 ns) {
     return {std::chrono::nanoseconds{ns}, ns * 384 / 625};
 }
 
-} // namespace
+}
 
 TEST_CASE("Ampere report timestamps use driver and VI nanoseconds", "[video_core][gpu_timestamp]") {
     constexpr u64 HostTimeNs = 293'036'000'000'000;
@@ -115,7 +115,6 @@ TEST_CASE("Mario Kart World keeps GPU tick timestamps", "[video_core][gpu_timest
     REQUIRE_FALSE(Tegra::UsesLegacyAmpereTimestamps(0));
     REQUIRE_FALSE(
         Tegra::UsesLegacyAmpereTimestamps(Common::GameIds::OcarinaOfTimeProgramId));
-    // The legacy path is the non-ampere one: GPU ticks over the clock setting's divisor.
     constexpr u64 Ns = 293'036'000'000'000;
     REQUIRE(Tegra::ReadGpuTimestamp(At(Ns), false, Settings::GpuClock::Boost, Ns) ==
             At(Ns).gpu_ticks / 256);

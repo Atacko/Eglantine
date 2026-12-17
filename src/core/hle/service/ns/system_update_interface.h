@@ -38,4 +38,4 @@ private:
     Event update_notification_event;
 };
 
-} // namespace Service::NS
+}

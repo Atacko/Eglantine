@@ -43,7 +43,6 @@ void TurboMode::Run(std::stop_token stop_token) {
 #ifndef __ANDROID__
     auto& dld = m_device.GetLogical();
 
-    // Allocate buffer. 2MiB should be sufficient.
     const VkBufferCreateInfo buffer_ci = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .pNext = nullptr,
@@ -56,7 +55,6 @@ void TurboMode::Run(std::stop_token stop_token) {
     };
     vk::Buffer buffer = m_allocator.CreateBuffer(buffer_ci, MemoryUsage::DeviceLocal);
 
-    // Create the descriptor pool to contain our descriptor.
     static constexpr VkDescriptorPoolSize pool_size{
         .type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         .descriptorCount = 1,
@@ -71,7 +69,6 @@ void TurboMode::Run(std::stop_token stop_token) {
         .pPoolSizes = &pool_size,
     });
 
-    // Create the descriptor set layout from the pool.
     static constexpr VkDescriptorSetLayoutBinding layout_binding{
         .binding = 0,
         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
@@ -88,7 +85,6 @@ void TurboMode::Run(std::stop_token stop_token) {
         .pBindings = &layout_binding,
     });
 
-    // Actually create the descriptor set.
     auto descriptor_set = descriptor_pool.Allocate(VkDescriptorSetAllocateInfo{
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
         .pNext = nullptr,
@@ -97,10 +93,8 @@ void TurboMode::Run(std::stop_token stop_token) {
         .pSetLayouts = descriptor_set_layout.address(),
     });
 
-    // Create the shader.
     auto shader = BuildShader(m_device, VULKAN_TURBO_MODE_COMP_SPV);
 
-    // Create the pipeline layout.
     auto pipeline_layout = dld.CreatePipelineLayout(VkPipelineLayoutCreateInfo{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
         .pNext = nullptr,
@@ -111,7 +105,6 @@ void TurboMode::Run(std::stop_token stop_token) {
         .pPushConstantRanges = nullptr,
     });
 
-    // Actually create the pipeline.
     const VkPipelineShaderStageCreateInfo shader_stage{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
         .pNext = nullptr,
@@ -132,14 +125,12 @@ void TurboMode::Run(std::stop_token stop_token) {
         .basePipelineIndex = 0,
     });
 
-    // Create a fence to wait on.
     auto fence = dld.CreateFence(VkFenceCreateInfo{
         .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
         .pNext = nullptr,
         .flags = 0,
     });
 
-    // Create a command pool to allocate a command buffer from.
     auto command_pool = dld.CreateCommandPool(VkCommandPoolCreateInfo{
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .pNext = nullptr,
@@ -148,7 +139,6 @@ void TurboMode::Run(std::stop_token stop_token) {
         .queueFamilyIndex = m_device.GetGraphicsFamily(),
     });
 
-    // Create a single command buffer.
     auto cmdbufs = command_pool.Allocate(1, VK_COMMAND_BUFFER_LEVEL_PRIMARY);
     auto cmdbuf = vk::CommandBuffer{cmdbufs[0], m_device.GetDispatchLoader()};
 #endif
@@ -159,10 +149,8 @@ void TurboMode::Run(std::stop_token stop_token) {
         adrenotools_set_turbo(true);
 #endif
 #else
-        // Reset the fence.
         fence.Reset();
 
-        // Update descriptor set.
         const VkDescriptorBufferInfo buffer_info{
             .buffer = *buffer,
             .offset = 0,
@@ -184,7 +172,6 @@ void TurboMode::Run(std::stop_token stop_token) {
 
         dld.UpdateDescriptorSets(std::array{buffer_write}, {});
 
-        // Set up the command buffer.
         cmdbuf.Begin(VkCommandBufferBeginInfo{
             .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
             .pNext = nullptr,
@@ -192,20 +179,15 @@ void TurboMode::Run(std::stop_token stop_token) {
             .pInheritanceInfo = nullptr,
         });
 
-        // Clear the buffer.
         cmdbuf.FillBuffer(*buffer, 0, VK_WHOLE_SIZE, 0);
 
-        // Bind descriptor set.
         cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline_layout, 0,
                                   descriptor_set, {});
 
-        // Bind the pipeline.
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *pipeline);
 
-        // Dispatch.
         cmdbuf.Dispatch(64, 64, 1);
 
-        // Finish.
         cmdbuf.End();
 
         const VkSubmitInfo submit_info{
@@ -222,10 +204,8 @@ void TurboMode::Run(std::stop_token stop_token) {
 
         m_device.GetGraphicsQueue().Submit(std::array{submit_info}, *fence);
 
-        // Wait for completion.
         fence.Wait();
 #endif
-        // Wait for the next graphics queue submission if necessary.
         std::unique_lock lk{m_submission_lock};
         m_submission_cv.wait(lk, stop_token, [this] {
             return (std::chrono::steady_clock::now() - m_submission_time) <=
@@ -237,4 +217,4 @@ void TurboMode::Run(std::stop_token stop_token) {
 #endif
 }
 
-} // namespace Vulkan
+}

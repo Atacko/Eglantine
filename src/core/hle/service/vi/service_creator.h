@@ -28,4 +28,4 @@ Result GetApplicationDisplayService(
     Core::System& system, std::shared_ptr<Container> container, Permission permission,
     Policy policy);
 
-} // namespace Service::VI
+}

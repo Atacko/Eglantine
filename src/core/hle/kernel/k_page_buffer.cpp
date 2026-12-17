@@ -15,4 +15,4 @@ KPageBuffer* KPageBuffer::FromPhysicalAddress(Core::System& system, KPhysicalAdd
     return system.DeviceMemory().GetPointer<KPageBuffer>(phys_addr);
 }
 
-} // namespace Kernel
+}

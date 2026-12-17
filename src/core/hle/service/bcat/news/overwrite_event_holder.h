@@ -17,7 +17,7 @@ class System;
 namespace Kernel {
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Service::News {
 
@@ -33,4 +33,4 @@ private:
     KernelHelpers::ServiceContext service_context;
 };
 
-} // namespace Service::News
+}

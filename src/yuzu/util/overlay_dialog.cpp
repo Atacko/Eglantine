@@ -20,7 +20,7 @@ constexpr float BASE_FONT_SIZE = 18.0f;
 constexpr float BASE_WIDTH = 1280.0f;
 constexpr float BASE_HEIGHT = 720.0f;
 
-} // Anonymous namespace
+}
 
 OverlayDialog::OverlayDialog(QWidget* parent, Core::System& system, const QString& title_text,
                              const QString& body_text, const QString& left_button_text,
@@ -44,7 +44,6 @@ OverlayDialog::OverlayDialog(QWidget* parent, Core::System& system, const QStrin
 
     MoveAndResizeWindow();
 
-    // TODO (Morph): Remove this when InputInterpreter no longer relies on the HID backend
     if (system.IsPoweredOn() && !ui->buttonsDialog->isHidden()) {
         input_interpreter = std::make_unique<InputInterpreter>(system);
 
@@ -118,7 +117,6 @@ void OverlayDialog::InitializeRichTextDialog(const QString& title_text, const QS
     ui->button_cancel_rich->setText(left_button_text);
     ui->button_ok_rich->setText(right_button_text);
 
-    // TODO (Morph/Rei): Replace this with something that works better
     ui->text_browser_dialog->setAlignment(alignment);
 
     if (title_text.isEmpty()) {
@@ -164,7 +162,6 @@ void OverlayDialog::MoveAndResizeWindow() {
     const auto width = static_cast<float>(parentWidget()->width());
     const auto height = static_cast<float>(parentWidget()->height());
 
-    // High DPI
     const float dpi_scale = screen()->logicalDotsPerInch() / 96.0f;
 
     const auto title_text_font_size = BASE_TITLE_FONT_SIZE * (height / BASE_HEIGHT) / dpi_scale;
@@ -207,8 +204,6 @@ void OverlayDialog::TranslateButtonPress(Core::HID::NpadButton button) {
     QPushButton* left_button = use_rich_text ? ui->button_cancel_rich : ui->button_cancel;
     QPushButton* right_button = use_rich_text ? ui->button_ok_rich : ui->button_ok_label;
 
-    // TODO (Morph): Handle QTextBrowser text scrolling
-    // TODO (Morph): focusPrevious/NextChild() doesn't work well with the rich text dialog, fix it
 
     switch (button) {
     case Core::HID::NpadButton::A:

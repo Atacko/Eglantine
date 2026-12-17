@@ -13,7 +13,6 @@
 namespace Core::NvnHle {
 namespace {
 
-// ---- A64 decoders (only the forms the SDK's switches use) -------------------------------------
 
 constexpr u32 RetWord = 0xD65F03C0;
 
@@ -42,18 +41,15 @@ constexpr bool IsBl(u32 w) {
 constexpr u64 BranchTarget(u64 pc, u32 w) {
     return pc + static_cast<u64>(SignExtend(w & 0x3FFFFFF, 26) * 4);
 }
-/// b.hi
 constexpr bool IsBhi(u32 w) {
     return (w & 0xFF00001F) == 0x54000008;
 }
 constexpr u64 ConditionalTarget(u64 pc, u32 w) {
     return pc + static_cast<u64>(SignExtend((w >> 5) & 0x7FFFF, 19) * 4);
 }
-/// add xd, xn, xm, lsl #2
 constexpr bool IsAddLsl2(u32 w) {
     return (w & 0xFF200000) == 0x8B000000 && ((w >> 22) & 3) == 0 && ((w >> 10) & 63) == 2;
 }
-/// ldrb wt, [xn, xm] (no extend, no shift)
 constexpr bool IsLdrbRegister(u32 w) {
     return (w & 0xFFE00C00) == 0x38600800 && ((w >> 13) & 7) == 3 && ((w >> 12) & 1) == 0;
 }
@@ -66,15 +62,12 @@ constexpr bool IsAdrp(u32 w) {
 constexpr s64 AdrImmediate(u32 w) {
     return SignExtend((((w >> 5) & 0x7FFFF) << 2) | ((w >> 29) & 3), 21);
 }
-/// add xd, xn, #imm
 constexpr bool IsAddImmediate64(u32 w) {
     return (w & 0xFF800000) == 0x91000000;
 }
-/// sub xd, xn, #imm
 constexpr bool IsSubImmediate64(u32 w) {
     return (w & 0xFF800000) == 0xD1000000;
 }
-/// sub wd, wn, #imm
 constexpr bool IsSubImmediate32(u32 w) {
     return (w & 0xFF800000) == 0x51000000;
 }
@@ -82,39 +75,33 @@ constexpr u32 ArithmeticImmediate(u32 w) {
     const u32 imm = (w >> 10) & 0xFFF;
     return ((w >> 22) & 1) != 0 ? imm << 12 : imm;
 }
-/// cmp wn, #imm (subs wzr, wn, #imm)
 constexpr bool IsCmpImmediate32(u32 w) {
     return (w & 0xFF80001F) == 0x7100001F;
 }
-/// mov wd, wm (orr wd, wzr, wm; wm = wzr gives `mov wd, wzr`)
 constexpr bool IsMovRegister32(u32 w) {
     return (w & 0xFFE0FFE0) == 0x2A0003E0;
 }
-/// ldur wt, [xn, #simm9]
 constexpr bool IsLdur32(u32 w) {
     return (w & 0xFFE00C00) == 0xB8400000;
 }
-/// str wt, [xn] (unsigned offset 0)
 constexpr bool IsStr32ZeroOffset(u32 w) {
     return (w & 0xFFFFFC00) == 0xB9000000;
 }
 
-/// The value a 32-bit `mov wd, #imm` (movz, movn or the bitmask form of orr) writes to wd.
 std::optional<std::pair<u32, u32>> DecodeMoveImmediate32(u32 w) {
-    // The 32-bit forms only allow hw 0 or 1 (shift 0 or 16); hw 2 and 3 are reserved.
-    if ((w & 0xFF800000) == 0x52800000) { // movz
+    if ((w & 0xFF800000) == 0x52800000) {
         if (((w >> 21) & 3) > 1) {
             return std::nullopt;
         }
         return std::pair{Rd(w), ((w >> 5) & 0xFFFF) << (((w >> 21) & 1) * 16)};
     }
-    if ((w & 0xFF800000) == 0x12800000) { // movn
+    if ((w & 0xFF800000) == 0x12800000) {
         if (((w >> 21) & 3) > 1) {
             return std::nullopt;
         }
         return std::pair{Rd(w), ~(((w >> 5) & 0xFFFF) << (((w >> 21) & 1) * 16))};
     }
-    if ((w & 0xFF800000) == 0x32000000 && Rn(w) == 31 && ((w >> 22) & 1) == 0) { // orr wd, wzr, #imm
+    if ((w & 0xFF800000) == 0x32000000 && Rn(w) == 31 && ((w >> 22) & 1) == 0) {
         const u32 immr = (w >> 16) & 63;
         const u32 imms = (w >> 10) & 63;
         const u32 pattern = ~imms & 0x3F;
@@ -144,7 +131,6 @@ std::optional<std::pair<u32, u32>> DecodeMoveImmediate32(u32 w) {
     return std::nullopt;
 }
 
-// ---- Image access -------------------------------------------------------------------------------
 
 class Words {
 public:
@@ -172,24 +158,19 @@ private:
     std::span<const u8> image;
 };
 
-// ---- Jump-table switch --------------------------------------------------------------------------
 
-/// Instructions inspected before an indirect branch to find the switch around it. The compiler
-/// interleaves the table setup, the preloaded values and the bound check differently per SDK
-/// build (the three SDKs checked differ in their order), so each part is looked up in the window
-/// rather than at a fixed distance.
 constexpr u64 WindowInstructions = 24;
 
 struct Switch {
-    u64 branch{};         ///< address of the `br`
-    u64 table{};          ///< byte table: index -> (target - base) / 4
-    u64 base{};           ///< address the table offsets are relative to
-    u32 bound{};          ///< largest valid index
-    u32 index_offset{};   ///< item = index + index_offset
-    u64 default_target{}; ///< `b.hi` destination of the bound check
-    u64 call_target{};    ///< `bl` before the bound check (0 when none)
-    std::array<std::optional<u32>, 32> preloaded{}; ///< `mov wN, #imm` between check and branch
-    u32 stack_slot_register_offset{};               ///< `sub x1, x29, #n` before the call (0 when none)
+    u64 branch{};
+    u64 table{};
+    u64 base{};
+    u32 bound{};
+    u32 index_offset{};
+    u64 default_target{};
+    u64 call_target{};
+    std::array<std::optional<u32>, 32> preloaded{};
+    u32 stack_slot_register_offset{};
 };
 
 std::optional<Switch> ParseSwitch(const Words& words, u64 branch) {
@@ -206,8 +187,6 @@ std::optional<Switch> ParseSwitch(const Words& words, u64 branch) {
         const u64 address = branch - (WindowInstructions - i) * 4;
         ops[i] = {address, *words.At(address)};
     }
-    // The nearest add xN, xB, xA, lsl #2 before the branch, then the ldrb that loads xA and the
-    // adr that sets xB.
     const auto find_last = [&](auto&& match) -> const Op* {
         for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
             if (match(*it)) {
@@ -235,7 +214,6 @@ std::optional<Switch> ParseSwitch(const Words& words, u64 branch) {
     result.branch = branch;
     result.base = adr->address + static_cast<u64>(AdrImmediate(adr->word));
 
-    // adrp xT, page ; add xT, xT, #lo
     bool have_table = false;
     for (size_t i = 0; i < ops.size() && !have_table; ++i) {
         if (!IsAdrp(ops[i].word) || Rd(ops[i].word) != table_register) {
@@ -262,7 +240,6 @@ std::optional<Switch> ParseSwitch(const Words& words, u64 branch) {
         result.table = table->address + static_cast<u64>(AdrImmediate(table->word));
     }
 
-    // cmp wX, #bound ; b.hi default
     size_t cmp_index = ops.size();
     u32 cmp_register = 0;
     for (size_t i = 0; i + 1 < ops.size(); ++i) {
@@ -276,8 +253,6 @@ std::optional<Switch> ParseSwitch(const Words& words, u64 branch) {
     if (cmp_index == ops.size()) {
         return std::nullopt;
     }
-    // The table is indexed by the checked register itself, a copy of it (mov w8, w20), and the
-    // checked register is `item - k` (sub w9, w8, #k) or the item.
     if (index_register != cmp_register) {
         const bool copy = std::ranges::any_of(ops, [&](const Op& op) {
             return IsMovRegister32(op.word) && Rd(op.word) == index_register &&
@@ -301,13 +276,11 @@ std::optional<Switch> ParseSwitch(const Words& words, u64 branch) {
         if (IsBl(ops[i].word)) {
             result.call_target = BranchTarget(ops[i].address, ops[i].word);
         }
-        // sub x1, x29, #n: the out-pointer handed to the inner function
         if (IsSubImmediate64(ops[i].word) && Rd(ops[i].word) == 1 && Rn(ops[i].word) == 29) {
             result.stack_slot_register_offset = ArithmeticImmediate(ops[i].word);
         }
     }
 
-    // The byte table and every target it names must be inside the image.
     for (u32 index = 0; index <= result.bound; ++index) {
         const auto entry = words.Byte(result.table + index);
         if (!entry || !words.At(result.base + u64{*entry} * 4)) {
@@ -319,8 +292,8 @@ std::optional<Switch> ParseSwitch(const Words& words, u64 branch) {
 
 enum class Source : u8 {
     Constant,
-    Device, ///< a field of the device object, not a constant
-    Inner,  ///< the stack slot the inner function filled
+    Device,
+    Inner,
 };
 
 struct CaseValue {
@@ -328,7 +301,6 @@ struct CaseValue {
     s32 value{};
 };
 
-/// A case body: `exit` itself, or `[mov wR, #imm]` followed by `b exit` / the exit block.
 CaseValue ClassifyBody(const Words& words, u64 target, u32 value_register,
                        const std::array<std::optional<u32>, 32>& preloaded, u64 exit) {
     const auto preset = [&]() -> CaseValue {
@@ -370,8 +342,6 @@ struct Inner {
     u64 exit{};
 };
 
-/// The inner function: its default (index out of range) is `ret` with the slot left at zero,
-/// its exit block is `mov w0, #1; str wV, [x1]` and every case produces wV.
 std::optional<Inner> ParseInner(const Words& words, u64 entry) {
     if (entry == 0) {
         return std::nullopt;
@@ -385,7 +355,6 @@ std::optional<Inner> ParseInner(const Words& words, u64 entry) {
         if (!sw || words.At(sw->default_target) != RetWord) {
             return std::nullopt;
         }
-        // The exit block is where most constant cases jump to.
         std::map<u64, u32> exits;
         for (u32 index = 0; index <= sw->bound; ++index) {
             const u64 target = sw->base + u64{*words.Byte(sw->table + index)} * 4;
@@ -417,8 +386,6 @@ struct Outer {
     u64 exit{};
 };
 
-/// The outer function: the default of its bound check is `ldur w0, [x29, #-n]` (the stack slot of
-/// the inner call, whose address was formed with `sub x1, x29, #n`) then `b exit`.
 std::optional<Outer> ParseOuter(const Words& words, u64 branch) {
     auto sw = ParseSwitch(words, branch);
     if (!sw || sw->call_target == 0 || sw->stack_slot_register_offset == 0 ||
@@ -435,7 +402,6 @@ std::optional<Outer> ParseOuter(const Words& words, u64 branch) {
     return Outer{*sw, BranchTarget(sw->default_target + 4, *jump)};
 }
 
-/// A standalone loader can report the API version directly and delegate other device queries.
 std::optional<std::array<s32, 2>> InlineVersion(const Words& words, u64 branch) {
     const auto sw = ParseSwitch(words, branch);
     if (!sw || sw->index_offset != 0 || sw->bound < 2 || sw->bound >= 0x200) {
@@ -469,7 +435,7 @@ std::optional<std::array<s32, 2>> InlineVersion(const Words& words, u64 branch) 
     return std::array{major.value, minor.value};
 }
 
-} // namespace
+}
 
 std::optional<SdkDeviceInfo> SdkDeviceInfo::Read(std::span<const u8> image, bool standalone) {
     const Words words{image};
@@ -502,7 +468,7 @@ std::optional<SdkDeviceInfo> SdkDeviceInfo::Read(std::span<const u8> image, bool
             continue;
         }
         if (outer) {
-            return std::nullopt; // two SDK-shaped functions: do not guess
+            return std::nullopt;
         }
         outer = candidate;
         inner = candidate_inner;
@@ -520,7 +486,7 @@ std::optional<SdkDeviceInfo> SdkDeviceInfo::Read(std::span<const u8> image, bool
 
     const auto inner_answer = [&](u32 item) -> Entry {
         if (item < inner_first || item > inner_last) {
-            return {true, 0}; // the slot stays zero
+            return {true, 0};
         }
         const u32 index = item - inner_first;
         const u64 target = inner->sw.base + u64{*words.Byte(inner->sw.table + index)} * 4;
@@ -546,8 +512,6 @@ std::optional<SdkDeviceInfo> SdkDeviceInfo::Read(std::span<const u8> image, bool
         info.entries[item] = entry;
         info.constants += entry.known ? 1 : 0;
     }
-    // Item 0 is the API major version: every NVN2 SDK answers it with a constant. Anything else
-    // means the shape was misread.
     if (!info.entries[0].known) {
         return std::nullopt;
     }
@@ -562,4 +526,4 @@ std::optional<s32> SdkDeviceInfo::Get(u32 item) const {
     return entry.known ? std::optional<s32>{entry.value} : std::nullopt;
 }
 
-} // namespace Core::NvnHle
+}

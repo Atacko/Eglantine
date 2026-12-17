@@ -34,10 +34,8 @@ public:
 
     CodePtr Get(IR::LocationDescriptor descriptor);
 
-    // Returns "most likely" LocationDescriptor assocated with the emitted code at that location
     std::optional<IR::LocationDescriptor> ReverseGetLocation(CodePtr host_pc);
 
-    // Returns "most likely" entry_point associated with the emitted code at that location
     CodePtr ReverseGetEntryPoint(CodePtr host_pc);
 
     CodePtr GetOrEmit(IR::LocationDescriptor descriptor);
@@ -74,8 +72,6 @@ protected:
     oaknut::CodeBlock mem;
     oaknut::CodeGenerator code;
 
-    // A IR::LocationDescriptor will have one current CodePtr.
-    // However, there can be multiple other CodePtrs which are older, previously invalidated blocks.
     std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
     ::Common::unordered_map<IR::LocationDescriptor, CodePtr> block_entries;
     ::Common::unordered_map<CodePtr, EmittedBlockInfo> block_infos;
@@ -136,4 +132,4 @@ protected:
     } prelude_info;
 };
 
-}  // namespace Dynarmic::Backend::Arm64
+}

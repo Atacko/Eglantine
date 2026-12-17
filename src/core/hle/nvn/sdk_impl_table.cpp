@@ -11,7 +11,6 @@ namespace {
 
 constexpr u32 Ret = 0xd65f03c0;
 
-/// The two words of a function at module offset `address` are `first; ret`.
 bool IsAccessor(std::span<const u8> image, u64 address, u32 first) {
     return address % 4 == 0 && image.size() >= 8 && address <= image.size() - 8 &&
            SdkImageWord(image, address) == first && SdkImageWord(image, address + 4) == Ret;
@@ -26,7 +25,7 @@ std::optional<size_t> IndexOf(std::span<const std::string> names, std::string_vi
     return static_cast<size_t>(it - names.begin());
 }
 
-} // namespace
+}
 
 u32 SdkImageWord(std::span<const u8> image, u64 offset) {
     u32 word{};
@@ -42,8 +41,6 @@ u64 SdkImageU64(std::span<const u8> image, u64 offset) {
 
 std::vector<u64> FindSdkImplTables(std::span<const u8> image,
                                    std::span<const std::string> proc_names) {
-    // The names are sorted (the SDK binary-searches them); the implementation table is indexed
-    // the same way.
     if (!std::ranges::is_sorted(proc_names)) {
         return {};
     }
@@ -54,7 +51,6 @@ std::vector<u64> FindSdkImplTables(std::span<const u8> image,
     if (!get_device || !set_device || !get_flags || !set_flags) {
         return {};
     }
-    // ldr x0, [x0] / str x1, [x0] / ldr w0, [x0, #0x20] / str w1, [x0, #0x20], each then `ret`.
     constexpr u32 LdrX0 = 0xf9400000;
     constexpr u32 StrX1 = 0xf9000001;
     constexpr u32 LdrW0Flags = 0xb9402000;
@@ -99,7 +95,7 @@ std::optional<u64> SdkImplOffset(std::span<const u8> image,
 
 bool SdkTextureHandleNullForTextureZero(std::span<const u8> image, u64 address) {
     constexpr u32 MaxInstructions = 8;
-    constexpr u32 CmpW1Zero = 0x7100003f; // subs wzr, w1, #0
+    constexpr u32 CmpW1Zero = 0x7100003f;
     if (address % 4 != 0) {
         return false;
     }
@@ -113,7 +109,6 @@ bool SdkTextureHandleNullForTextureZero(std::span<const u8> image, u64 address) 
         if (w == CmpW1Zero) {
             compared = true;
         }
-        // csel x0, xzr, xM, eq  /  csel x0, xN, xzr, ne, consuming the flags of that compare
         if (compared && ((w & 0xffe0ffff) == 0x9a8003e0 || (w & 0xfffffc1f) == 0x9a9f1000)) {
             selects_null = true;
         }
@@ -121,4 +116,4 @@ bool SdkTextureHandleNullForTextureZero(std::span<const u8> image, u64 address) 
     return false;
 }
 
-} // namespace Core::NvnHle
+}

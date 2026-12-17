@@ -11,9 +11,6 @@
 #include "frozen/map.h"
 #include "frozen/string.h"
 
-/// Small helper to look up enums.
-/// res = the result code
-/// base = the base matching value in the StringKey table
 #define LOOKUP_ENUM(res, base)                                                                     \
     QtCommon::StringLookup::Lookup(                                                                \
         QtCommon::StringLookup::StringKey((int)res + (int)QtCommon::StringLookup::base))
@@ -22,7 +19,6 @@ namespace QtCommon::StringLookup {
 
 Q_NAMESPACE
 
-// TODO(crueter): QML interface
 enum StringKey {
     DataManagerSavesTooltip,
     DataManagerShadersTooltip,
@@ -30,25 +26,21 @@ enum StringKey {
     DataManagerSysNandTooltip,
     DataManagerModsTooltip,
 
-    // Key install results
     KeyInstallSuccess,
     KeyInstallInvalidDir,
     KeyInstallErrorFailedCopy,
     KeyInstallErrorWrongFilename,
     KeyInstallErrorFailedInit,
 
-    // Firmware install results
     FwInstallSuccess,
     FwInstallNoNCAs,
     FwInstallFailedDelete,
     FwInstallFailedCopy,
     FwInstallFailedCorrupted,
 
-    // Firmware Check results
     FwCheckErrorFirmwareMissing,
     FwCheckErrorFirmwareCorrupted,
 
-    // user data migrator
     MigrationPromptPrefix,
     MigrationPrompt,
     MigrationTooltipClearShader,
@@ -56,7 +48,6 @@ enum StringKey {
     MigrationTooltipClearOld,
     MigrationTooltipLinkOld,
 
-    // ryujinx
     KvdbNonexistent,
     KvdbNoHeader,
     KvdbInvalidMagic,
@@ -65,10 +56,7 @@ enum StringKey {
     RyujinxNoSaveId,
 };
 
-// NB: the constexpr check always succeeds (in clangd at least) if size arg < size
-// always triple-check the size arg
 static const constexpr frozen::map<StringKey, frozen::string, 29> strings = {
-    // 0-4
     {DataManagerSavesTooltip,
      QT_TR_NOOP("Contains game save data. DO NOT REMOVE UNLESS YOU KNOW WHAT YOU'RE DOING!")},
     {DataManagerShadersTooltip,
@@ -77,8 +65,6 @@ static const constexpr frozen::map<StringKey, frozen::string, 29> strings = {
     {DataManagerSysNandTooltip, QT_TR_NOOP("Contains firmware and applet data.")},
     {DataManagerModsTooltip, QT_TR_NOOP("Contains game mods, patches, and cheats.")},
 
-    // Key install
-    // 5-9
     {KeyInstallSuccess, QT_TR_NOOP("Decryption Keys were successfully installed")},
     {KeyInstallInvalidDir, QT_TR_NOOP("Unable to read key directory, aborting")},
     {KeyInstallErrorFailedCopy, QT_TR_NOOP("One or more keys failed to copy.")},
@@ -89,8 +75,6 @@ static const constexpr frozen::map<StringKey, frozen::string, 29> strings = {
          "Decryption Keys failed to initialize. Check that your dumping tools are up to date and "
          "re-dump keys.")},
 
-    // fw install
-    // 10-14
     {FwInstallSuccess, QT_TR_NOOP("Successfully installed firmware version %1")},
     {FwInstallNoNCAs, QT_TR_NOOP("Unable to locate potential firmware NCA files")},
     {FwInstallFailedDelete, QT_TR_NOOP("Failed to delete one or more firmware files.")},
@@ -108,8 +92,6 @@ static const constexpr frozen::map<StringKey, frozen::string, 29> strings = {
          "Firmware reported as present, but was unable to be read. Check for decryption keys and "
          "redump firmware if necessary.")},
 
-    // migrator
-    // 17-22
     {MigrationPromptPrefix,
      QT_TR_NOOP("Eglantine has detected user data for the following emulators:")},
     {MigrationPrompt,
@@ -128,8 +110,6 @@ static const constexpr frozen::map<StringKey, frozen::string, 29> strings = {
      QT_TR_NOOP("Creates a filesystem link between the old directory and Eglantine directory.\n"
                 "This is recommended if you want to share data between emulators.")},
 
-    // why am I writing these comments again
-    // 23-28
     {KvdbNonexistent, QT_TR_NOOP("Ryujinx title database does not exist.")},
     {KvdbNoHeader, QT_TR_NOOP("Invalid header on Ryujinx title database.")},
     {KvdbInvalidMagic, QT_TR_NOOP("Invalid magic header on Ryujinx title database.")},
@@ -142,4 +122,4 @@ static inline const QString Lookup(StringKey key) {
     return QObject::tr(strings.at(key).data());
 }
 
-} // namespace QtCommon::StringLookup
+}

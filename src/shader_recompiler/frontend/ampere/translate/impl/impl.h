@@ -23,7 +23,6 @@ public:
                                bool uses_async_copy, u32& required_texture_buffer,
                                const std::vector<u8>* branch_targets, bool strict_fp_contraction);
 
-    // Moves, constant loads, special registers, no-ops
     void MOV(const Instruction& insn);
     void UMOV(const Instruction& insn);
     void LDC(const Instruction& insn);
@@ -34,18 +33,15 @@ public:
     void LEPC(const Instruction& insn, u32 index);
     void EXIT();
 
-    // Integer add, effective address, abs, min/max
     void IADD3(const Instruction& insn);
     void LEA(const Instruction& insn);
     void IABS(const Instruction& insn);
     void IMNMX(const Instruction& insn);
 
-    // Integer multiply & dot product
     void IMAD(const Instruction& insn);
     void IMAD_WIDE(const Instruction& insn);
     void IDP2A(const Instruction& insn);
 
-    // Logic & bit manipulation
     void LOP3(const Instruction& insn);
     void SHF(const Instruction& insn);
     void SGXT(const Instruction& insn);
@@ -55,7 +51,6 @@ public:
     void POPC(const Instruction& insn);
     void BREV(const Instruction& insn);
 
-    // Predicate & select
     void ISETP(const Instruction& insn);
     void SEL(const Instruction& insn);
     void PLOP3(const Instruction& insn);
@@ -64,12 +59,10 @@ public:
     void UP2UR(const Instruction& insn);
     void CSMTEST(const Instruction& insn);
 
-    // Warp & uniform instructions
     void VOTE(const Instruction& insn);
     void R2UR(const Instruction& insn);
     void REDUX(const Instruction& insn);
 
-    // Floating-point ALU & fragment interpolation (Tier 2)
     void FFMA(const Instruction& insn);
     void FMUL(const Instruction& insn);
     void FADD(const Instruction& insn);
@@ -80,7 +73,6 @@ public:
     void FSET(const Instruction& insn);
     void FSETP(const Instruction& insn);
 
-    // FP16, scalar/packed conversions, and swizzled FP add
     void F2F(const Instruction& insn);
     void F2F_64(const Instruction& insn);
     void DADD(const Instruction& insn);
@@ -102,7 +94,6 @@ public:
     void I2F(const Instruction& insn);
     void I2FP(const Instruction& insn);
 
-    // Memory, atomics, barriers, attributes, geometry OUT, stage buffers
     void LDG(const Instruction& insn);
     void STG(const Instruction& insn);
     void ATOMG(const Instruction& insn);
@@ -121,7 +112,6 @@ public:
     void OUT(const Instruction& insn);
     void ISBE(const Instruction& insn);
 
-    // Texture operations
     void TEX(const Instruction& insn);
     void TLD4(const Instruction& insn, u32 index);
     void TLD(const Instruction& insn);
@@ -129,7 +119,6 @@ public:
     void TXD(const Instruction& insn);
     void TXQ(const Instruction& insn);
 
-    // Surface and warp operations
     void SULD(const Instruction& insn);
     void SUST(const Instruction& insn);
     void SUST_D(const Instruction& insn);
@@ -138,7 +127,6 @@ public:
     void SHFL(const Instruction& insn);
     void MATCH_ALL(const Instruction& insn);
 
-    // Tensor / matrix operations
     void MOVM(const Instruction& insn);
     void HMMA(const Instruction& insn);
     void LDSM(const Instruction& insn);
@@ -211,4 +199,4 @@ private:
     std::optional<IR::U1> active_guard;
 };
 
-} // namespace Shader::Ampere
+}

@@ -1,45 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Storage shadows: device-local copies that stand in for written storage ranges of imported pools.
-//
-// An imported pool is the guest's own memory (host memory mapped into the GPU). Shader stores and
-// atomics into it cross PCIe: DK's shadow-map pass does one OpAtomicUMax per fragment into a small
-// storage buffer, 15-19 ns each (4.5 ms per frame at 720x405; DESIGN.md "GPU profiler"). A written
-// storage range of at most `shadow_max_bytes` (1 MiB) is therefore bound through a device-local
-// shadow:
-//
-//   * created when a draw or dispatch binds the written range and the pass is not open (a pass
-//     cannot copy): copy host -> shadow (the shadow starts as an exact copy of the guest bytes);
-//   * while it is live the shadow is the truth for [begin, end) and the pool's host memory is stale.
-//     Later draws and dispatches that bind a range inside it (storage or uniform) are served from
-//     it too (no copies at all for repeated use); every other use of those bytes (another range
-//     that only partly overlaps, vertex/index/indirect reads, copies, clears, reports, inline
-//     updates, raw global memory) first copies the shadow back and ends it;
-//   * copied back (shadow -> host) when it ends: on such a conflict, and at the latest before the
-//     host barrier of the command buffer (`Recorder::EndSegment` calls FlushShadows). A completion
-//     callback therefore never fires before the guest bytes hold what the GPU wrote, and another
-//     queue that waits for a fence of the segment reads the bytes through host memory as before.
-//
-// Kept in host memory (as before): ranges bigger than the limit, size-0 "rest of the pool" ranges,
-// draws with raw global memory (their shaders reach every pool by address), ranges that another use
-// of the same draw overlaps (any use that is not a descriptor binding inside the range), ranges
-// that first appear in an open pass (a pass break would cost more than it gains; counted), and
-// everything when `EDEN_NX2_NVN_SHADOW_STORAGE=0`.
-//
-// Shadows never outlive a command buffer: the recorder flushes them before it ends one, so a
-// submission boundary, a cross-queue wait or an early partial submit sees host memory up to date.
-//
-// Pool mirrors (EDEN_NX2_NVN_POOL_MIRROR, DESIGN.md "Pool mirrors") replace the shadows' copies
-// with a VRAM copy of the whole pool that outlives command buffers (Pool::vram_mirror). The same
-// entries and conflict rules apply, with three differences: an entry's buffer is the mirror, so
-// creating one copies in only the pages that are stale in the mirror (never copied, or written by
-// the guest CPU or the replay since); read-only storage ranges are served from the mirror too
-// (copied in the same way, no entry); and an entry ends with a word merge (snapshot of the mirror
-// taken before the GPU wrote, then only the words that differ go back to the guest bytes), which
-// keeps the mirror valid for the next command buffer and keeps the guest CPU's writes to the other
-// words of the range. After the idea of switch2-recomp (nvn_gpu_pool.cpp) and totk-pc-recomp
-// (vk_memory.c: VRAM mirror of buffer-bound pools, write-back merge).
 
 #include <algorithm>
 #include <bit>
@@ -53,21 +14,16 @@
 namespace Vulkan::Nvn {
 namespace {
 
-/// Live storage shadows (copies in per-command-buffer chunks); entries of pool mirrors may use all
-/// of DrawContext::MAX_LIVE_SHADOWS.
 constexpr size_t MAX_LIVE_COPY_SHADOWS = 32;
 constexpr u64 SHADOW_ALIGNMENT = 256;
 constexpr u32 MAX_LOGGED_SHADOWS = 96;
-/// EDEN_NX2_NVN_WB_MONITOR arms access traps on partial-pool entries up to this size (the raw
-/// dispatches' whole-pool entries stay unarmed: protecting them every segment would dominate the
-/// measurement).
 constexpr u64 MONITOR_MAX_ENTRY_BYTES = u64{32} << 20;
 
 [[nodiscard]] constexpr bool Overlaps(u64 begin, u64 end, u64 other_begin, u64 other_end) {
     return begin < other_end && other_begin < end;
 }
 
-} // namespace
+}
 
 DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
     ShadowDecision decision;
@@ -77,10 +33,6 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
         return decision;
     }
     if (plan.raw_global) {
-        // The shaders reach every pool by address: nothing may stay in a shadow. A mirror entry
-        // lives in the pool's mirror, which the raw table resolves the pool's addresses to
-        // (EDEN_NX2_TRY_RAW_KEEP_ENTRIES): the raw loads and stores meet the entry's bytes, and its
-        // word merge sees the raw stores as GPU changes too, so it can stay.
         const bool keep_mirror_entries = impl.raw_keep_entries && impl.try_storage_vram;
         for (size_t i = 0; i < shadows.size(); ++i) {
             if (!keep_mirror_entries || !shadows[i].mirror) {
@@ -102,8 +54,6 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
                 continue;
             }
             decision.any = true;
-            // A descriptor binding inside the shadow is served from it; anything else would read or
-            // write stale host bytes.
             const bool inside = use.info_index != DrawPlan::RangeUse::NO_INFO &&
                                 use.offset >= shadow.begin && use_end <= shadow.end;
             if (!inside) {
@@ -130,8 +80,6 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
 }
 
 void DrawContext::ApplyShadows(DrawPlan& plan, bool allow_create) {
-    // In an open pass PrepareOutsidePass already confirmed that no live shadow conflicts.
-    // Outside a pass, image and buffer preparation may have changed the live shadows.
     if (allow_create) {
         const ShadowDecision decision = ClassifyShadows(plan);
         if (!decision.any) {
@@ -152,7 +100,6 @@ void DrawContext::ApplyShadows(DrawPlan& plan, bool allow_create) {
         ApplyMirrors(plan, allow_create);
         return;
     }
-    // 2. Written storage ranges become shadows.
     if (plan.shadow_candidates) {
         const ShadowCopyBatch batch{*this};
         for (DrawPlan::RangeUse& use : plan.ranges) {
@@ -161,7 +108,7 @@ void DrawContext::ApplyShadows(DrawPlan& plan, bool allow_create) {
             }
             const u64 use_end = use.offset + use.size;
             if (FindShadow(*use.pool, use.offset, use_end) != shadows.size()) {
-                continue; // inside a live shadow: served from it below
+                continue;
             }
             if (!allow_create) {
                 ++counters.shadow_skipped_open_pass;
@@ -176,7 +123,6 @@ void DrawContext::ApplyShadows(DrawPlan& plan, bool allow_create) {
             }
         }
     }
-    // 3. Descriptor bindings inside a live shadow are served from it.
     if (shadows.empty()) {
         return;
     }
@@ -205,19 +151,15 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         use.redirected = true;
         ++served_bindings;
     };
-    // A mirror entry's buffer holds the pool at its own offsets, a copy shadow's slot does not.
     const auto serve_entry = [&](DrawPlan::RangeUse& use, const Shadow& entry) {
         scratch_buffers[use.info_index] = {entry.buffer, entry.offset + (use.offset - entry.begin),
                                            use.size};
         use.redirected = true;
         ++served_bindings;
     };
-    // A raw pointer can address any byte of a mirrored pool. Bring every stale page in before
-    // dispatch, and snapshot the complete pool when the shader may write through that pointer.
     if (plan.raw_global) {
         for (Pool* const pool : impl.vram_mirrored) {
             PoolMirror* const mirror = impl.VramMirror(*pool, false);
-            // Read-only mirrors are not in the raw table: raw pointers reach their guest bytes.
             if (mirror == nullptr || !mirror->storage) {
                 continue;
             }
@@ -229,15 +171,10 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             if (!plan.raw_global_writes || FindShadow(*pool, 0, pool->size) != shadows.size()) {
                 continue;
             }
-            // These stores also reach the imported guest backing, so a whole-pool snapshot and
-            // merge would only repeat bytes already visible to the guest.
             if (plan.raw_stores_written_through && mirror->written_through) {
                 continue;
             }
             if (shadows.size() >= MAX_LIVE_SHADOWS) {
-                // Kept entries (EDEN_NX2_TRY_RAW_KEEP_ENTRIES) can fill the table: a partial
-                // entry goes back (a whole-pool entry of this draw or an earlier one covers its
-                // range) so that no pool of a raw-writing draw is left without a snapshot.
                 const auto partial = std::ranges::find_if(shadows, [](const Shadow& entry) {
                     return entry.mirror && !entry.snapshot_pending &&
                            !(entry.begin == 0 && entry.end >= entry.pool->size);
@@ -264,8 +201,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             impl.stats.vram_write_bytes.fetch_add(pool->size, std::memory_order_relaxed);
         }
     }
-    // A written range served from guest memory makes every other range of the plan it overlaps
-    // stay there too: one draw must not see the same bytes in two places.
     const auto host_write_overlaps = [&](const DrawPlan::RangeUse& use) {
         for (const DrawPlan::RangeUse& other : plan.ranges) {
             if (&other != &use && other.write && other.pool == use.pool && !other.redirected &&
@@ -276,7 +211,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         }
         return false;
     };
-    // Pass 1: written ranges (entries), so that pass 2 knows which writes stay in guest memory.
     for (DrawPlan::RangeUse& use : plan.ranges) {
         if (!use.shadowable || !use.write) {
             continue;
@@ -287,8 +221,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             continue;
         }
         if (!allow_create) {
-            // The snapshot needs a copy: the write goes to guest memory (Recorder::NotePoolWrite
-            // makes the mirror copy those pages in again at their next use).
             ++counters.shadow_skipped_open_pass;
             impl.stats.vram_bindings_host.fetch_add(1, std::memory_order_relaxed);
             continue;
@@ -299,8 +231,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         }
         PoolMirror* const mirror = impl.VramMirror(*use.pool, true);
         if (mirror == nullptr) {
-            // No mirror for this pool (EDEN_NX2_TRY_REFUSED_SHADOW): a small range goes through a
-            // copy shadow as with mirrors off. Raw-global plans end copy shadows, so not for them.
             const Debug::Config& debug = Debug::Get();
             const bool copy_shadow =
                 impl.refused_shadow && !plan.raw_global && debug.shadow_storage &&
@@ -330,8 +260,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             continue;
         }
         if (shadows.size() >= MAX_LIVE_SHADOWS) {
-            // The oldest entry goes back first (merged; its mirror pages stay valid), unless this
-            // plan made it or already binds it (its writes would land after the merge).
             const Shadow& front = shadows.front();
             const bool served =
                 std::ranges::any_of(plan.ranges, [&](const DrawPlan::RangeUse& other) {
@@ -374,7 +302,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         }
         serve(use, *mirror->buffer);
     }
-    // Pass 2: read-only ranges.
     for (DrawPlan::RangeUse& use : plan.ranges) {
         if (!use.shadowable || use.write) {
             continue;
@@ -393,7 +320,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         if (mirror == nullptr) {
             continue;
         }
-        // A read-only mirror does not hold what a raw store of this draw writes.
         if (!mirror->storage && plan.raw_global_writes) {
             impl.stats.vram_bindings_host.fetch_add(1, std::memory_order_relaxed);
             continue;
@@ -431,7 +357,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
                     }
                 }
             }
-            // The pages uniform bindings use: PrefetchMirrors keeps them current from now on.
             impl.MirrorMarkPrefetch(*use.pool, use.offset, use.size);
         }
         if (!allow_create) {
@@ -456,7 +381,6 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
     if (!snapshots_pending) {
         return;
     }
-    // The snapshots: the mirror's bytes (copied in above) before the GPU writes them.
     GpuProf::Flight* const prof = ProfFlight();
     const GpuProf::Scope prof_scope{
         prof, prof ? host->HostCmd() : vk::CommandBuffer{},
@@ -489,9 +413,6 @@ void DrawContext::RecordMirrorCopies(bool before_vertex_input) {
     if (mirror_copies.empty()) {
         return;
     }
-    // A page copied in must not overwrite what a live entry's GPU writes left in the mirror (an
-    // entry need not cover whole pages): its bytes are left out, and the page stays stale so that
-    // a use after the entry's merge copies it whole (with the guest CPU's writes, if any).
     for (const Shadow& entry : shadows) {
         if (!entry.mirror || entry.snapshot_pending) {
             continue;
@@ -527,7 +448,6 @@ void DrawContext::RecordMirrorCopies(bool before_vertex_input) {
                             .count = static_cast<u32>((std::min<u64>)(bytes, ~u32{0})),
                             .hash_a = GpuProf::SUB_MIRROR}
              : GpuProf::Tag{}};
-    // Earlier commands may still read these mirror pages (or write the guest bytes).
     thread_local std::vector<BufferAccess> accesses;
     accesses.clear();
     for (const MirrorCopy& copy : mirror_copies) {
@@ -554,8 +474,6 @@ void DrawContext::RecordMirrorCopies(bool before_vertex_input) {
         host->HostCmd().CopyBuffer(pool->Handle(), *pool->vram_mirror->buffer, mirror_regions);
     }
     if (before_vertex_input) {
-        // The pass that begins next fetches vertices and indices from these pages (the pending
-        // barrier is not emitted before a render pass begins).
         const VkMemoryBarrier barrier{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -570,8 +488,6 @@ void DrawContext::RecordMirrorCopies(bool before_vertex_input) {
 }
 
 void DrawContext::PrefetchMirrors() {
-    // Uniform ranges, and the vertex/index ranges EDEN_NX2_TRY_VTXCOV_INPASS/_SHADERWRITES found
-    // stale at their bind, mark the pages they want (PoolMirror::wanted).
     if (!impl.ubo_mirror && (impl.vtxcov & (VTXCOV_INPASS | VTXCOV_SHADER_WRITES)) == 0) {
         return;
     }
@@ -588,8 +504,6 @@ void DrawContext::PrefetchMirrors() {
             }
         }
     }
-    // Before the barrier flush of the pass begin: its barrier orders the copies before the draws'
-    // uniform reads.
     RecordMirrorCopies();
 }
 
@@ -612,7 +526,6 @@ bool DrawContext::ShadowIsAloneIn(const DrawPlan& plan, const DrawPlan::RangeUse
             !Overlaps(candidate.offset, end, other.offset, other.offset + other.size)) {
             continue;
         }
-        // Another descriptor binding inside the range is served from the same shadow.
         const bool inside = other.info_index != DrawPlan::RangeUse::NO_INFO &&
                             other.offset >= candidate.offset && other.offset + other.size <= end;
         if (!inside) {
@@ -624,8 +537,6 @@ bool DrawContext::ShadowIsAloneIn(const DrawPlan& plan, const DrawPlan::RangeUse
 
 bool DrawContext::AllocShadow(u64 size, u64 begin, VkBuffer& buffer, u64& offset) {
     InFlight& flight = host->HostFlight();
-    // The shadow offset keeps the pool offset's alignment modulo 256: a binding inside it has the
-    // alignment its host binding had (uniform and storage offset limits).
     const u64 skew = begin % SHADOW_ALIGNMENT;
     const auto start_in = [&](const ShadowChunk& chunk) {
         return (chunk.used + SHADOW_ALIGNMENT - 1) / SHADOW_ALIGNMENT * SHADOW_ALIGNMENT + skew;
@@ -657,7 +568,6 @@ bool DrawContext::CreateShadow(DrawPlan& plan, const DrawPlan::RangeUse& use) {
                             .count = static_cast<u32>(use.size),
                             .hash_a = GpuProf::SUB_SHADOW}
              : GpuProf::Tag{}};
-    // Earlier commands may have written these bytes.
     const std::array<BufferAccess, 2> accesses{{
         {use.pool->Handle(), use.offset, use.offset + use.size, false},
         {buffer, offset, offset + use.size, true},
@@ -698,8 +608,6 @@ void DrawContext::OnCpuWrite(Pool& pool, u64 offset, u64 size) {
         }
         const u64 begin = (std::max)(shadow.begin, offset);
         const u64 finish = (std::min)(shadow.end, end);
-        // vkCmdCopyBuffer requires 4-byte aligned offsets and size. Storage-shadow ranges are
-        // word-aligned, so include the complete words touched by the CPU write.
         const u64 copy_begin = begin & ~u64{3};
         const u64 copy_end = (finish + 3) & ~u64{3};
         if (copy_begin < shadow.begin || copy_end > shadow.end) {
@@ -736,7 +644,6 @@ void DrawContext::FlushShadow(size_t index, std::atomic<u64> DrawCounters::*caus
                             .count = static_cast<u32>(size),
                             .hash_a = GpuProf::SUB_SHADOW}
              : GpuProf::Tag{}};
-    // The shader writes of the passes and dispatches that used the shadow.
     const std::array<BufferAccess, 2> accesses{{
         {shadow.buffer, shadow.offset, shadow.offset + size, false},
         {shadow.pool->Handle(), shadow.begin, shadow.begin + size, true},
@@ -744,7 +651,6 @@ void DrawContext::FlushShadow(size_t index, std::atomic<u64> DrawCounters::*caus
     host->HostBeginBufferOp(accesses);
     const VkBufferCopy region{.srcOffset = shadow.offset, .dstOffset = shadow.begin, .size = size};
     host->HostCmd().CopyBuffer(shadow.buffer, shadow.pool->Handle(), region);
-    // The guest sees the bytes through the host barrier at the end of the command buffer.
     host->HostNotePoolWrite(*shadow.pool, shadow.begin, size);
     EndShadowCopy();
     (counters.*cause)++;
@@ -783,11 +689,6 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
                             .count = static_cast<u32>((std::min<u64>)(bytes, ~u32{0})),
                             .hash_a = GpuProf::SUB_SHADOW}
              : GpuProf::Tag{}};
-    // The shader writes of the passes and dispatches that used the entries. Entries cover disjoint
-    // pool ranges, so the write-back of one needs no barrier before the write-back of another that
-    // the loop of a conflict flush records after it (EDEN_NX2_TRY_BARRIER_MERGE): the merge reads
-    // the entry's mirror and snapshot bytes and rewrites the pool's bytes of its range; line mode
-    // stores whole units around a changed word, so every range is widened by the unit reach.
     thread_local std::vector<BufferAccess> accesses;
     accesses.clear();
     constexpr u64 REACH = 256;
@@ -824,7 +725,6 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
                 add_range(entry.begin, entry.end, false);
                 continue;
             }
-            // Line runs only on pages with an access trap and no touch since (nvn_line_guard.h).
             auto& plan = host->HostFlight().line_merges[mirror.line_guard.get()];
             mirror.line_guard->RecordInto(plan, entry.begin, entry.end);
             if (plan.disarm_all) {
@@ -845,7 +745,6 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
         }
         merge->Record(host->HostCmd(), ranges);
     } else {
-        // No merge shader: the whole ranges go back (the storage shadows' behaviour).
         for (const Shadow& entry : entries) {
             const VkBufferCopy region{
                 .srcOffset = entry.begin, .dstOffset = entry.begin, .size = entry.end - entry.begin};
@@ -854,7 +753,6 @@ void DrawContext::WriteBackMirrorEntries(std::span<const Shadow> entries,
         impl.stats.vram_write_backs_plain.fetch_add(entries.size(), std::memory_order_relaxed);
     }
     for (const Shadow& entry : entries) {
-        // The guest bytes now hold what the mirror holds: its pages stay valid.
         host->HostNoteMirrorWriteBack(*entry.pool, entry.begin, entry.end - entry.begin);
         (counters.*cause)++;
         counters.shadow_bytes_out += entry.end - entry.begin;
@@ -888,7 +786,6 @@ void DrawContext::FlushShadows() {
     if (pass_open) {
         EndPass(BreakCause::ShadowAlias);
     }
-    // Mirror entries go back together (one barrier, one merge recording).
     thread_local std::vector<Shadow> entries;
     entries.clear();
     for (const Shadow& shadow : shadows) {
@@ -945,9 +842,6 @@ void DrawContext::ResolveIndirectSource(BufferRef& ref, u64 size) {
         return;
     }
     if (ref.pool->vram_mirror) {
-        // GPU-driven arguments (a culling dispatch writes them) are read where they were written:
-        // inside a live entry, or wherever the mirror holds the current bytes and no entry of
-        // this command buffer overlaps the range.
         const u64 end = ref.pool_offset + size;
         bool serve = FindShadow(*ref.pool, ref.pool_offset, end) != shadows.size();
         if (!serve && impl.MirrorCurrent(*ref.pool, ref.pool_offset, size)) {
@@ -963,11 +857,10 @@ void DrawContext::ResolveIndirectSource(BufferRef& ref, u64 size) {
             return;
         }
     }
-    // Read through the guest memory: the live shadows over it go back first.
     if (!shadows.empty()) {
         FlushShadowsOverlapping(*ref.pool, ref.pool_offset, (std::max<u64>)(size, 1));
     }
     NoteExtraRead(ref, size);
 }
 
-} // namespace Vulkan::Nvn
+}

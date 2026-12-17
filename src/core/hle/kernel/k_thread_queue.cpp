@@ -15,32 +15,24 @@ void KThreadQueue::NotifyAvailable(KernelCore& kernel, KThread* waiting_thread, 
 }
 
 void KThreadQueue::EndWait(KernelCore& kernel, KThread* waiting_thread, Result wait_result) {
-    // Set the thread's wait result.
     waiting_thread->SetWaitResult(wait_result);
 
-    // Set the thread as runnable.
     waiting_thread->SetState(kernel, ThreadState::Runnable);
 
-    // Clear the thread's wait queue.
     waiting_thread->ClearWaitQueue();
 
-    // Cancel the thread task.
     if (m_hardware_timer != nullptr) {
         m_hardware_timer->CancelTask(waiting_thread);
     }
 }
 
 void KThreadQueue::CancelWait(KernelCore& kernel, KThread* waiting_thread, Result wait_result, bool cancel_timer_task) {
-    // Set the thread's wait result.
     waiting_thread->SetWaitResult(wait_result);
 
-    // Set the thread as runnable.
     waiting_thread->SetState(kernel, ThreadState::Runnable);
 
-    // Clear the thread's wait queue.
     waiting_thread->ClearWaitQueue();
 
-    // Cancel the thread task.
     if (cancel_timer_task && m_hardware_timer != nullptr) {
         m_hardware_timer->CancelTask(waiting_thread);
     }
@@ -50,4 +42,4 @@ void KThreadQueueWithoutEndWait::EndWait(KernelCore& kernel, KThread* waiting_th
     UNREACHABLE();
 }
 
-} // namespace Kernel
+}

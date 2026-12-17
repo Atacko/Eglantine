@@ -33,4 +33,4 @@ Result IApplicationRootService::GetDisplayService(
                                           Permission::User, policy));
 }
 
-} // namespace Service::VI
+}

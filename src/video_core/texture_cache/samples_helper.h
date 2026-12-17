@@ -95,4 +95,4 @@ namespace VideoCommon {
     return 1;
 }
 
-} // namespace VideoCommon
+}

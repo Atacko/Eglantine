@@ -95,4 +95,4 @@ private:
     size_t m_tick{};
 };
 
-} // namespace Common
+}

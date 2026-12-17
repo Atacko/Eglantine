@@ -75,7 +75,6 @@ void ClusteringProcessor::OnControllerUpdate(Core::HID::ControllerTriggerType ty
             if (cluster.pixel_count < current_config.pixel_count_min) {
                 continue;
             }
-            // Cluster object limit reached
             if (next_state.object_count >= next_state.data.size()) {
                 continue;
             }
@@ -115,7 +114,6 @@ ClusteringProcessor::ClusteringData ClusteringProcessor::GetClusterProperties(st
         const auto point = search_points.front();
         search_points.pop();
 
-        // Avoid negative numbers
         if (point.x == 0 || point.y == 0) {
             continue;
         }
@@ -264,4 +262,4 @@ void ClusteringProcessor::SetConfig(Core::IrSensor::PackedClusteringProcessorCon
     npad_device->SetCameraFormat(format);
 }
 
-} // namespace Service::IRS
+}

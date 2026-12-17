@@ -24,7 +24,7 @@ class KernelCore;
 namespace Common {
 class Event;
 class Fiber;
-} // namespace Common
+}
 
 namespace Core {
 
@@ -41,12 +41,10 @@ public:
     CpuManager& operator=(const CpuManager&) = delete;
     CpuManager& operator=(CpuManager&&) = delete;
 
-    /// Sets if emulation is multicore or single core, must be set before Initialize
     void SetMulticore(bool is_multi) {
         is_multicore = is_multi;
     }
 
-    /// Sets if emulation is using an asynchronous GPU.
     void SetAsyncGpu(bool is_async) {
         is_async_gpu = is_async;
     }
@@ -109,4 +107,4 @@ private:
     bool is_multicore{};
 };
 
-} // namespace Core
+}

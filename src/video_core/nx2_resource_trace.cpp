@@ -80,7 +80,7 @@ void SaveHistory() {
     Save("history.jsonl");
     Save("critical-events.jsonl", &critical_journal);
 }
-} // namespace
+}
 
 u64 NewIdentity() {
     return identity.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -257,4 +257,4 @@ bool WatchesBuffer(DAddr address, u64 size) {
         return address < range.first + range.second && range.first < address + size;
     });
 }
-} // namespace VideoCommon::ResourceTrace
+}

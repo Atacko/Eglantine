@@ -35,4 +35,4 @@ private:
     std::shared_ptr<Service::HID::IHidServer> m_hid_server;
 };
 
-} // namespace Service::AM
+}

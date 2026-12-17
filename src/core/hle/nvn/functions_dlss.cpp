@@ -16,42 +16,24 @@
 #include "core/hle/nvn/hle_runtime.h"
 #include "video_core/nvn/record.h"
 
-// DLSS family of NVN2: NVNdlssNetworkBuilder, NVNdlssNetwork and NVNdlssParameters, all kept in
-// place in guest memory, and nvnCommandBufferEvaluateDlss. Every layout, argument list and rule
-// here is the one of the games' own nnSdk (Ocarina of Time's 0400486024DEC000 update, API 231.40,
-// and Star Fox's, API 231.39; the same semantics in both): builder accessors OoT sdk+0x65ab90..
-// +0x65ad54, GetOptimalSettings +0x659ae0, GetStorageSize +0x659fc0, Initialize +0x659b40, Finalize
-// +0x659f20, Resize +0x6599d0, parameter accessors +0x65ad60..+0x65b010, EvaluateDlss +0x65a4e0.
-// Older SDKs lay the objects out differently (Donkey Kong Bananza's 231.30 and 231.16 SDKs: a
-// 0xB8-byte builder, 0x220- and 0x218-byte networks with other field offsets, 0xC8-byte
-// parameters): the sizes come from the game's own SDK code (DeviceState::GetDlssLayout,
-// sdk_dlss_layout.h) and no body writes past the object the game's SDK defines. The builder and
-// parameter fields sit at the same offsets in every SDK.
-// The DLSS backend itself (the optimal render sizes, the feature and its evaluation) is not in the
-// game: the SDK loads a system library named "dlss" at run time and calls its handshake interface
-// (OoT sdk+0x6593b0). So the render sizes GetOptimalSettings answers are the host's (a known
-// limitation, see there), the backend feature is a handle the replay maps to a Streamline viewport,
-// and the evaluation is the replay's (an Op::EvaluateDlss record).
 namespace Core::NvnHle::Hle {
 namespace {
 
 namespace VC = VideoCommon::Nvn;
 
-/// NVNdlssNetworkBuilder in place, 0xC0 bytes (OoT sdk+0x65ab90..: SetDefaults and the accessors);
-/// the 231.30 SDK's has no `reserved` field (0xB8 bytes).
 struct Builder {
-    u64 device;                 // +0x00, kept by SetDefaults
-    u64 texture_pool;           // +0x08
-    u64 storage;                // +0x10
-    u64 storage_size;           // +0x18
-    u32 flags;                  // +0x20 (DLSS_FLAG_*)
-    u32 method;                 // +0x24 (NGX perf quality)
-    u32 preset;                 // +0x28 (NGX render preset hint)
-    s32 width;                  // +0x2c output resolution
-    s32 height;                 // +0x30
-    s32 max_evaluation_entries; // +0x34
-    std::array<u8, 0x80> texture_ids; // +0x38, copied whole (no count argument exists)
-    u64 reserved;               // +0xb8, cleared by SetDefaults; no function sets it
+    u64 device;
+    u64 texture_pool;
+    u64 storage;
+    u64 storage_size;
+    u32 flags;
+    u32 method;
+    u32 preset;
+    s32 width;
+    s32 height;
+    s32 max_evaluation_entries;
+    std::array<u8, 0x80> texture_ids;
+    u64 reserved;
 };
 static_assert(std::is_standard_layout_v<Builder> && std::is_trivially_copyable_v<Builder>);
 static_assert(offsetof(Builder, device) == 0x00);
@@ -68,22 +50,16 @@ static_assert(offsetof(Builder, texture_ids) == 0x38);
 static_assert(offsetof(Builder, reserved) == 0xb8);
 static_assert(sizeof(Builder) == 0xc0);
 
-/// The game's builder, as many bytes as its SDK's builder has (the rest zero): a smaller builder
-/// may end right where the game's mapping ends.
 Builder LoadBuilder(Call& c, u64 va, const DlssLayout& layout) {
     Builder b{};
     c.mem.Read(va, &b, std::min<size_t>(layout.builder_size, sizeof(Builder)));
     return b;
 }
 
-/// One NVNdlssNetwork's bytes in the layout of the game's SDK (DlssNetworkLayout: the game gives
-/// 0x800 bytes; the SDK's network is 0x218..0x258 of them). The ranges no field covers are written
-/// by the backend or not at all; Initialize leaves them zero.
 class Network {
 public:
     explicit Network(const DlssNetworkLayout& layout_) : layout{layout_} {}
 
-    /// Reads the network's bytes; false (all zero) when they are not guest memory.
     bool Load(Call& c, u64 va) {
         if (c.mem.Read(va, bytes.data(), layout.size)) {
             return true;
@@ -116,37 +92,35 @@ private:
     std::array<u8, MaxDlssNetworkSize> bytes{};
 };
 
-/// One NVNtexture and its optional NVNtextureView, as the parameters keep them.
 struct TextureEntry {
     u64 texture;
     u64 view;
 };
 
-/// NVNdlssParameters in place, 0xC0 bytes (OoT sdk+0x65ad60..: SetDefaults and the accessors).
 struct Parameters {
-    TextureEntry input_color;     // +0x00
-    TextureEntry output_color;    // +0x10
-    TextureEntry motion_vectors;  // +0x20
-    TextureEntry depth;           // +0x30
-    TextureEntry bias_mask;       // +0x40
-    float jitter[2];              // +0x50
-    float motion_scale[2];        // +0x58
-    float pre_exposure;           // +0x60
+    TextureEntry input_color;
+    TextureEntry output_color;
+    TextureEntry motion_vectors;
+    TextureEntry depth;
+    TextureEntry bias_mask;
+    float jitter[2];
+    float motion_scale[2];
+    float pre_exposure;
     u32 reserved_64;
-    TextureEntry exposure;        // +0x68
-    u8 history_reset;             // +0x78 (NVNboolean, one byte)
+    TextureEntry exposure;
+    u8 history_reset;
     u8 reserved_79[3];
-    s32 evaluation_index;         // +0x7c: only the SDK's devtools trace reads it
-    s32 input_size[2];            // +0x80
-    s32 input_base[2];            // +0x88
-    s32 depth_base[2];            // +0x90
-    s32 motion_vector_base[2];    // +0x98
-    s32 bias_base[2];             // +0xa0
-    s32 output_base[2];           // +0xa8
-    u32 overlay_debug_layer;      // +0xb0: the four debug overlays, each a u32 NVNboolean,
-    u32 overlay_full_screen;      // +0xb4  ~0 by default; stored and never applied (the host
-    u32 overlay_show_nans;        // +0xb8  draws no DLSS overlay, and no getter exists)
-    u32 overlay_jitter_debug;     // +0xbc
+    s32 evaluation_index;
+    s32 input_size[2];
+    s32 input_base[2];
+    s32 depth_base[2];
+    s32 motion_vector_base[2];
+    s32 bias_base[2];
+    s32 output_base[2];
+    u32 overlay_debug_layer;
+    u32 overlay_full_screen;
+    u32 overlay_show_nans;
+    u32 overlay_jitter_debug;
 };
 static_assert(std::is_standard_layout_v<Parameters> && std::is_trivially_copyable_v<Parameters>);
 static_assert(offsetof(Parameters, input_color) == 0x00);
@@ -172,8 +146,6 @@ static_assert(offsetof(Parameters, overlay_show_nans) == 0xb8);
 static_assert(offsetof(Parameters, overlay_jitter_debug) == 0xbc);
 static_assert(sizeof(Parameters) == 0xc0);
 
-/// NGX_PerfQuality_Value, which is what the game feeds `SetMethod` and the SDK passes to the
-/// backend as its quality argument.
 constexpr u32 MethodMaxPerf = 0;
 constexpr u32 MethodBalanced = 1;
 constexpr u32 MethodMaxQuality = 2;
@@ -181,20 +153,14 @@ constexpr u32 MethodUltraPerformance = 3;
 constexpr u32 MethodUltraQuality = 4;
 constexpr u32 MethodDlaa = 5;
 
-/// NVN formats used by the network's working textures.
 constexpr u64 FormatR16F = 0x05;
 constexpr u64 FormatRG16F = 0x11;
 constexpr u64 FormatRGBA16F = 0x29;
 
-/// Device builder flags that select the SDK's larger set of sub-allocations in GetStorageSize.
 constexpr u32 DeviceFlagsLargeDlss = 0xc00;
 
-/// Scratch builders live below the caller's stack pointer: nothing else uses those bytes while the
-/// body runs (the SDK builds its texture builder on its stack the same way).
 constexpr u64 BuilderScratch = 0x200;
 
-/// Feature handles: what the backend's create returns in the SDK. Process-wide, never 0, unique per
-/// Initialize (the replay keys its Streamline viewport on it).
 std::atomic<u32> next_network_handle{1};
 
 u32 NewNetworkHandle() {
@@ -205,27 +171,16 @@ u32 NewNetworkHandle() {
     return handle;
 }
 
-/// The backend's create flags (OoT sdk+0x659e40): bits 0x4e as given and NGX's IsHDR, which is
-/// the inverse of the builder's bit 0.
 constexpr u32 NgxCreateFlags(u32 flags) {
     return (flags & VC::DLSS_FLAGS_TO_NGX) | ((flags & VC::DLSS_FLAG_LDR) != 0 ? 0u : 1u);
 }
 
-/// The render sizes GetOptimalSettings reports (and Initialize/Resize keep in the network).
 struct RenderSizes {
     s32 optimal[2];
     s32 max[2];
     s32 min[2];
 };
 
-/// Known limitation: the SDK asks the system "dlss" library for these numbers, which is not in
-/// the game, so they are the host's. Scale ratio of the input resolution to the output one, by
-/// method: MaxPerf 1/2, Balanced 0.58, MaxQuality 2/3, UltraPerformance 1/3 and DLAA 1 are NGX's
-/// documented factors; UltraQuality is 0.77 (the host's reading of NGX's ultra quality factor).
-/// Balanced is 29/50 and UltraQuality 77/100 exactly, so the rounding does not depend on float
-/// representation. The maximum is the full output, the minimum a third of it (DLSS's lowest
-/// scale, UltraPerformance), never above the optimal size. An unknown method or an output size
-/// that is not positive has no sizes (refused).
 std::optional<RenderSizes> RenderSizesFor(u32 method, s32 width, s32 height) {
     struct Ratio {
         u64 numerator;
@@ -275,7 +230,6 @@ std::optional<RenderSizes> RenderSizesFor(u32 method, s32 width, s32 height) {
     return sizes;
 }
 
-/// Writes a network's render sizes for its output size (Initialize, Resize).
 void PutRenderSizes(Network& n, const RenderSizes& sizes) {
     n.PutPair(n.layout.optimal, sizes.optimal[0], sizes.optimal[1]);
     n.PutPair(n.layout.max_render, sizes.max[0], sizes.max[1]);
@@ -286,8 +240,6 @@ constexpr u64 Page(u64 bytes) {
     return bytes & ~u64{0xfff};
 }
 
-/// nvnTextureBuilderGetStorageSize of a default 2D texture builder of the builder's output size and
-/// `format`, asked through our own texture builder as the SDK asks the driver's.
 u64 WorkingTextureSize(Call& c, const Builder& b, u64 format) {
     const u64 builder = c.ctx.sp - BuilderScratch;
     c.CallNvn("nvnTextureBuilderSetDefaults", {builder});
@@ -298,7 +250,6 @@ u64 WorkingTextureSize(Call& c, const Builder& b, u64 format) {
     return c.CallNvn("nvnTextureBuilderGetStorageSize", {builder});
 }
 
-/// API 231.16 storage layout (Donkey Kong Bananza 1.0.0 sdk+0x5b8ee0).
 u64 OlderStorageSizeFor(Call& c, const Builder& b) {
     const u64 width = static_cast<u64>(static_cast<s64>(b.width));
     const u64 height = static_cast<u64>(static_cast<s64>(b.height));
@@ -336,16 +287,9 @@ u64 OlderStorageSizeFor(Call& c, const Builder& b) {
     if (preset_8) {
         total += Page(2 * area + 0xfff) + 0x1000;
     }
-    // The release configuration leaves the SDK's additional global scratch option off.
     return Page(total + rg16f + temp + 2 * rgba16f + 0xa000 + 0xfff);
 }
 
-/// nvnDlssNetworkBuilderGetStorageSize as the SDK computes it (OoT sdk+0x659fc0, Star Fox
-/// sdk+0x661790; checked against both SDKs' code for 2560 input combinations each): the sum of its
-/// page-aligned sub-allocations, which depend on the output size, the entries, Balanced (method 1),
-/// presets 8/9, the device's flags 0xc00 (device +8, its builder flags), flag bit 29 and, except
-/// for presets 8/9, the storage of an RG16F and an RGBA16F texture of the output size. All
-/// arithmetic wraps like the SDK's 64-bit registers; the sizes and entries are sign-extended.
 u64 StorageSizeFor(Call& c, const Builder& b) {
     if (c.runtime.device.OlderSdk()) {
         return OlderStorageSizeFor(c, b);
@@ -367,9 +311,6 @@ u64 StorageSizeFor(Call& c, const Builder& b) {
         rg16f = Page(WorkingTextureSize(c, b, FormatRG16F) + 0xfff);
         rgba16f = Page(WorkingTextureSize(c, b, FormatRGBA16F) + 0xfff);
     }
-    // The two rodata tables of fixed sub-allocations (OoT sdk+0xbb3200.., Star Fox sdk+0xbaa840..):
-    // 0x34000+0x54000+0x5000+0x12000+0x84000+0x47000+0x1b000+0x37000 for the large device and
-    // 0x23000+0x13000+0x2000+0x9000+0x43000+0x43000+0x12000+0x16000 otherwise.
     constexpr u64 TableLarge = 0x1bc000;
     constexpr u64 TableSmall = 0xef000;
     const u64 history = 2 * Page(2 * area + 0x357ff);
@@ -437,7 +378,6 @@ void SetField(Call& c, u64 object, size_t offset, T value) {
     c.Store<T>(object + offset, value);
 }
 
-/// Per-call-site warning, the first few per boot (the game evaluates every frame).
 #define DLSS_WARN(...)                                                                             \
     do {                                                                                           \
         static Common::BootCounter dlss_warned;                                                    \
@@ -446,10 +386,7 @@ void SetField(Call& c, u64 object, size_t offset, T value) {
         }                                                                                          \
     } while (false)
 
-// ---- NVNdlssNetworkBuilder -------------------------------------------------------------------------
 
-/// Clears everything but the device (+0x00), up to the end of the SDK's builder, and sets one
-/// evaluation entry.
 void nvnDlssNetworkBuilderSetDefaults(Call& c) {
     const u64 builder = c.args.NextPointer();
     const u32 size = c.runtime.device.GetDlssLayout().builder_size;
@@ -500,8 +437,6 @@ void nvnDlssNetworkBuilderSetStorage(Call& c) {
     SetField(c, builder, DLSS_FIELD(storage_size), size);
 }
 
-/// (builder, texture pool, const void* ids): the pool and the 128 bytes of texture IDs the
-/// network may use, copied into the builder (the SDK takes no count).
 void nvnDlssNetworkBuilderSetTextureIDs(Call& c) {
     const u64 builder = c.args.NextPointer();
     const u64 pool = c.args.NextPointer();
@@ -522,7 +457,6 @@ void nvnDlssNetworkBuilderGetMaxEvaluationEntries(Call& c) {
     c.ret.SetU32(c.Load<u32>(c.args.NextPointer() + DLSS_FIELD(max_evaluation_entries)));
 }
 
-/// GetMemory / GetMemorySize: the storage SetStorage was given.
 void nvnDlssNetworkBuilderGetMemory(Call& c) {
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + DLSS_FIELD(storage)));
 }
@@ -539,8 +473,6 @@ void nvnDlssNetworkBuilderGetPreset(Call& c) {
     c.ret.SetU32(c.Load<u32>(c.args.NextPointer() + DLSS_FIELD(preset)));
 }
 
-/// (const builder, int* width, int* height): both stored, as the SDK does (it has no NULL check;
-/// a NULL pointer is a write the guest memory refuses here).
 void nvnDlssNetworkBuilderGetOutputResolution(Call& c) {
     const Builder b = LoadBuilder(c, c.args.NextPointer(), c.runtime.device.GetDlssLayout());
     const u64 width = c.args.NextPointer();
@@ -553,7 +485,6 @@ void nvnDlssNetworkBuilderGetTexturePool(Call& c) {
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + DLSS_FIELD(texture_pool)));
 }
 
-/// (const builder, void* ids): copies the 128 bytes of texture IDs out; no return value.
 void nvnDlssNetworkBuilderGetTextureIDs(Call& c) {
     const u64 builder = c.args.NextPointer();
     const u64 ids = c.args.NextPointer();
@@ -565,10 +496,6 @@ void nvnDlssNetworkBuilderGetStorageSize(Call& c) {
     c.ret.SetU64(StorageSizeFor(c, b));
 }
 
-/// (const builder, int* optimal_w, int* optimal_h, int* max_w, int* max_h, int* min_w, int* min_h)
-/// -> NVNboolean: the six pointers the SDK forwards to the backend (OoT sdk+0x659ae0). The sizes
-/// are the host's (RenderSizesFor: a known limitation); every pointer may be NULL. Refused, with
-/// nothing written, for an unknown method or an output size that is not positive.
 void nvnDlssNetworkBuilderGetOptimalSettings(Call& c) {
     const Builder b = LoadBuilder(c, c.args.NextPointer(), c.runtime.device.GetDlssLayout());
     const u64 optimal_w = c.args.NextPointer();
@@ -597,15 +524,7 @@ void nvnDlssNetworkBuilderGetOptimalSettings(Call& c) {
     c.ret.SetBool(true);
 }
 
-// ---- NVNdlssNetwork --------------------------------------------------------------------------------
 
-/// (network, const builder) -> NVNboolean (OoT sdk+0x659b40). The SDK clears the network (all of
-/// the bytes of its layout, DlssNetworkLayout::size) before anything else, so a refused network is
-/// left zeroed (handle 0). Refused (host: the backend's create would fail) for no device, no
-/// storage, an output size that is not positive, an unknown method (GetOptimalSettings refuses) or
-/// storage smaller than GetStorageSize (the backend allocates from it). On success the game's
-/// storage is cleared as the SDK does (sdk+0x659d10) and the network gets a new feature handle.
-/// An SDK whose network is of no known layout gets nothing written and every network refused.
 void nvnDlssNetworkInitialize(Call& c) {
     const u64 network = c.args.NextPointer();
     const u64 builder = c.args.NextPointer();
@@ -626,7 +545,6 @@ void nvnDlssNetworkInitialize(Call& c) {
         return;
     }
     if (!c.Zero(b.storage, b.storage_size)) {
-        // (host) Storage the guest does not map is no memory the backend could work in.
         LOG_WARNING(Core,
                     "[nvn] nvnDlssNetworkInitialize: storage {:#x}+{:#x} is not guest memory; the "
                     "network is refused",
@@ -658,17 +576,10 @@ void nvnDlssNetworkInitialize(Call& c) {
     c.ret.SetBool(n.Store(c, network));
 }
 
-/// (network): the SDK destroys the backend feature and clears the handle; nothing else of the
-/// network changes (OoT sdk+0x659f20).
 void nvnDlssNetworkFinalize(Call& c) {
     SetField<u64>(c, c.args.NextPointer(), DlssNetworkHandle, 0);
 }
 
-/// (network, int width, int height) -> NVNboolean (OoT sdk+0x6599d0): never larger than the output
-/// size the network was initialized with. Also refused (host) for a network without a feature
-/// and a size that is not positive. Sets the current and the reported output size and recomputes
-/// the render sizes for the network's method. An SDK without a Resize (its network keeps no
-/// initial size, API 231.16) gives the game no way to call it: refused.
 void nvnDlssNetworkResize(Call& c) {
     const u64 network = c.args.NextPointer();
     const s32 width = c.args.NextS32();
@@ -699,12 +610,9 @@ void nvnDlssNetworkResize(Call& c) {
     c.ret.SetBool(n.Store(c, network));
 }
 
-// ---- NVNdlssParameters ------------------------------------------------------------------------------
 
 #define DLSS_PARAM(member) (offsetof(Parameters, member))
 
-/// (params, texture, view): the image and the optional NVNtextureView selecting its level, layer
-/// and format; the replay resolves both when the evaluation is recorded.
 void SetTexture(Call& c, size_t offset) {
     const u64 params = c.args.NextPointer();
     TextureEntry entry{};
@@ -713,7 +621,6 @@ void SetTexture(Call& c, size_t offset) {
     c.Store(params + offset, entry);
 }
 
-/// (params, int x, int y): the origin of one of the rectangles in its image.
 void SetBase(Call& c, size_t offset) {
     const u64 params = c.args.NextPointer();
     const s32 x = c.args.NextS32();
@@ -722,8 +629,6 @@ void SetBase(Call& c, size_t offset) {
     c.Store(params + offset, base);
 }
 
-/// (const params, T* first, T* second): a pair of stored values (rectangle origins, the input size,
-/// jitter, motion vector scale); either pointer may be NULL.
 template <typename T>
 void GetPair(Call& c, size_t offset) {
     const u64 params = c.args.NextPointer();
@@ -737,8 +642,6 @@ void GetPair(Call& c, size_t offset) {
     }
 }
 
-/// Every byte of the SDK's parameters: zero, motion vector scale (1, 1), pre-exposure 1 and every
-/// overlay ~0 (0xC0 bytes; the API 231.16 SDK's are 0xC8, the last 8 zero).
 void nvnDlssParametersSetDefaults(Call& c) {
     const u64 params = c.args.NextPointer();
     const u32 size = c.runtime.device.GetDlssLayout().parameters_size;
@@ -839,7 +742,6 @@ void nvnDlssParametersSetEvaluationIndex(Call& c) {
     SetField(c, params, DLSS_PARAM(evaluation_index), c.args.NextS32());
 }
 
-/// (params, NVNboolean): the SDK stores the whole 32-bit w1 into the overlay's own field.
 void SetOverlay(Call& c, size_t offset) {
     const u64 params = c.args.NextPointer();
     SetField(c, params, offset, c.args.NextU32());
@@ -893,31 +795,19 @@ void nvnDlssParametersGetJitterOffset(Call& c) {
     GetPair<float>(c, DLSS_PARAM(jitter));
 }
 
-/// (const params) -> float.
 void nvnDlssParametersGetPreExposure(Call& c) {
     c.ret.SetF32(c.Load<float>(c.args.NextPointer() + DLSS_PARAM(pre_exposure)));
 }
 
-/// (const params) -> NVNboolean.
 void nvnDlssParametersGetHistoryReset(Call& c) {
     c.ret.SetBool(c.Load<u8>(c.args.NextPointer() + DLSS_PARAM(history_reset)) != 0);
 }
 
-/// (const params) -> int.
 void nvnDlssParametersGetEvaluationIndex(Call& c) {
     c.ret.SetU32(static_cast<u32>(c.Load<s32>(c.args.NextPointer() + DLSS_PARAM(evaluation_index))));
 }
 
-// ---- Evaluation ---------------------------------------------------------------------------------------
 
-/// (command buffer, const network, const parameters): the game's upscale, recorded as one command
-/// that reads both objects now (the game reuses them for the next frame), with the SDK's rules
-/// (OoT sdk+0x65a4e0, EvaluateDlssPayload in record.h): the input size is the input texture's when
-/// the game left it 0x0 (sdk+0x65a9a0), the output origin counts only with the output-subrects
-/// flag, the exposure texture and pre-exposure only for HDR colour without automatic exposure.
-/// The SDK validates nothing; the host drops (with a warning) only what cannot be evaluated at
-/// all: a network without a feature (never initialized, refused or finalized) and parameters
-/// without an input or an output texture. Rectangles are the replay's to judge.
 void nvnCommandBufferEvaluateDlss(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u64 network = c.args.NextPointer();
@@ -965,7 +855,6 @@ void nvnCommandBufferEvaluateDlss(Call& c) {
         args.exposure_texture = p.exposure.texture;
         args.exposure_view = p.exposure.view;
     }
-    // The SDK passes 0 ("none") without exposure; 1.0 is the same for Streamline.
     args.pre_exposure = exposure ? p.pre_exposure : 1.0f;
     args.input_base = rect(p.input_base);
     args.depth_base = rect(p.depth_base);
@@ -977,8 +866,6 @@ void nvnCommandBufferEvaluateDlss(Call& c) {
     args.input_width = p.input_size[0];
     args.input_height = p.input_size[1];
     if (p.input_size[0] == 0 && p.input_size[1] == 0) {
-        // The input texture's level 0 size (the SDK reads the texture's +0x20/+0x24, the height's
-        // low 16 bits).
         if (const std::optional<VC::TextureDesc> input = c.rec.GetTexture(p.input_color.texture)) {
             args.input_width = static_cast<s32>(input->width);
             args.input_height = static_cast<s32>(input->height & 0xFFFF);
@@ -1000,7 +887,7 @@ void nvnCommandBufferEvaluateDlss(Call& c) {
 #undef DLSS_WARN
 #undef DLSS_FIELD
 
-} // namespace
+}
 
 void RegisterDlssFunctions(Registry& registry) {
     NVN_HLE(registry, nvnDlssNetworkBuilderSetDefaults);
@@ -1063,4 +950,4 @@ void RegisterDlssFunctions(Registry& registry) {
     NVN_HLE(registry, nvnDlssParametersGetEvaluationIndex);
 }
 
-} // namespace Core::NvnHle::Hle
+}

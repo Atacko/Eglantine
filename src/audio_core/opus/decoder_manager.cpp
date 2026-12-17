@@ -29,7 +29,7 @@ bool IsValidStreamCount(u32 channel_count, u32 total_stream_count, u32 stereo_st
            total_stream_count + stereo_stream_count <= channel_count;
 }
 
-} // namespace
+}
 
 OpusDecoderManager::OpusDecoderManager(Core::System& system_)
     : system{system_}, hardware_opus{system} {
@@ -99,4 +99,4 @@ Result OpusDecoderManager::GetWorkBufferSizeForMultiStreamExEx(
     R_SUCCEED();
 }
 
-} // namespace AudioCore::OpusDecoder
+}

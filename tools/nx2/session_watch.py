@@ -34,7 +34,7 @@ NUMBER = re.compile(r"0x[0-9a-fA-F]+|\d+")
 UNMAPPED = re.compile(r"Unmapped (?:Read|Write)\d+ @")
 DEVICE_LOSS = re.compile(r"DEVICE_LOST|device (?:was )?lost", re.I)
 COOLDOWN = {"guest-corruption": 120, "crash": 10, "host-fault": 10, "device-loss": 60}
-UNMAPPED_BURST = 20  # accesses within one second
+UNMAPPED_BURST = 20
 
 
 class Watcher:
@@ -56,7 +56,7 @@ class Watcher:
         self.last_fire = {}
         self.unmapped = collections.deque()
         self.last_status = {}
-        self.run = None  # [key, first_event, count, last_seq, written_count, last_time]
+        self.run = None
         self.timeline = open(self.out / "timeline.jsonl", "a", buffering=1)
         self.status_log = open(self.out / "status.jsonl", "a", buffering=1)
         self.symbols = Path(args.symbols) if args.symbols else self.out.parent / "symbols"
@@ -64,7 +64,6 @@ class Watcher:
     def say(self, text):
         print(time.strftime("%H:%M:%S ") + text, flush=True)
 
-    # ------------------------------------------------------------------ http / mcp
     def request(self, path, timeout, body=None, sid=None):
         req = urllib.request.Request(self.url + path, data=body, method="POST" if body else "GET")
         if TOKEN:
@@ -96,7 +95,6 @@ class Watcher:
                     raise
                 self.sid = None
 
-    # ------------------------------------------------------------------ timeline
     def flush_run(self):
         run = self.run
         if run and run[2] != run[4]:
@@ -107,7 +105,6 @@ class Watcher:
     def record(self, e):
         now = time.time()
         if e["kind"] == "ipc":
-            # Hundreds per second: count per command on disk, keep the last few thousand in full.
             with self.lock:
                 self.ipc_ring.append(e)
                 self.ipc_counts[e["msg"].split(" req [")[0]] += 1
@@ -150,7 +147,6 @@ class Watcher:
                 self.flush_run()
                 self.flush_ipc()
 
-    # ------------------------------------------------------------------ triggers
     def inspect(self, e):
         msg, now = e["msg"], time.time()
         if e["kind"] == "ipc":
@@ -210,7 +206,6 @@ class Watcher:
         except (OSError, ValueError) as e:
             self.say(f"could not pause: {e}")
 
-    # ------------------------------------------------------------------ health
     def health(self):
         misses, last_sample = 0, 0.0
         while not self.stop.is_set():
@@ -243,7 +238,6 @@ class Watcher:
                 except (OSError, ValueError) as e:
                     self.say(f"{call[0]} failed: {e}")
 
-    # ------------------------------------------------------------------ post-mortem
     def new_dumps(self):
         return sorted(p for p in Path(self.a.crash_dir).glob("*.dmp")
                       if p.stat().st_mtime >= self.started)
@@ -279,7 +273,6 @@ class Watcher:
         for module, items in by_module.items():
             if not (addr2line and Path(module).is_file()):
                 continue
-            # Return addresses point past the call: look one byte back to land on it.
             r = subprocess.run([addr2line, "-f", "-C", "-p", "-e", module,
                                 *(hex(off - 1) for _, off in items)],
                                capture_output=True, text=True, timeout=180)
@@ -340,7 +333,6 @@ class Watcher:
         path.write_text("\n".join(report) + "\n")
         self.say(f"post-mortem: {path}")
 
-    # ------------------------------------------------------------------ symbols
     def ensure_symbols(self):
         exe, dump_syms = self.a.binary, shutil.which("dump_syms")
         if not (exe and dump_syms and Path(exe).is_file()):

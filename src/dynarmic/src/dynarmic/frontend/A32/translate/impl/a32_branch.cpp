@@ -12,7 +12,6 @@
 
 namespace Dynarmic::A32 {
 
-// B <label>
 bool TranslatorVisitor::arm_B(Cond cond, Imm<24> imm24) {
     if (!ArmConditionPassed(cond)) {
         return true;
@@ -24,7 +23,6 @@ bool TranslatorVisitor::arm_B(Cond cond, Imm<24> imm24) {
     return false;
 }
 
-// BL <label>
 bool TranslatorVisitor::arm_BL(Cond cond, Imm<24> imm24) {
     if (!ArmConditionPassed(cond)) {
         return true;
@@ -39,7 +37,6 @@ bool TranslatorVisitor::arm_BL(Cond cond, Imm<24> imm24) {
     return false;
 }
 
-// BLX <label>
 bool TranslatorVisitor::arm_BLX_imm(bool H, Imm<24> imm24) {
     ir.PushRSB(ir.current_location.AdvancePC(4));
     ir.SetRegister(Reg::LR, ir.Imm32(ir.current_location.PC() + 4));
@@ -50,7 +47,6 @@ bool TranslatorVisitor::arm_BLX_imm(bool H, Imm<24> imm24) {
     return false;
 }
 
-// BLX <Rm>
 bool TranslatorVisitor::arm_BLX_reg(Cond cond, Reg m) {
     if (m == Reg::PC) {
         return UnpredictableInstruction();
@@ -67,7 +63,6 @@ bool TranslatorVisitor::arm_BLX_reg(Cond cond, Reg m) {
     return false;
 }
 
-// BX <Rm>
 bool TranslatorVisitor::arm_BX(Cond cond, Reg m) {
     if (!ArmConditionPassed(cond)) {
         return true;
@@ -84,8 +79,7 @@ bool TranslatorVisitor::arm_BX(Cond cond, Reg m) {
 }
 
 bool TranslatorVisitor::arm_BXJ(Cond cond, Reg m) {
-    // Jazelle not supported
     return arm_BX(cond, m);
 }
 
-}  // namespace Dynarmic::A32
+}

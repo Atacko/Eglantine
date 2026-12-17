@@ -108,7 +108,6 @@ ConfigurePerGameTweaks::ConfigurePerGameTweaks(u64 title_id, const Core::System&
 
     layout->addStretch(1);
 
-    // Only scroll vertically: widen the tab to fit the setting table instead.
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setMinimumWidth(content->minimumSizeHint().width() +
                             scroll->verticalScrollBar()->sizeHint().width());

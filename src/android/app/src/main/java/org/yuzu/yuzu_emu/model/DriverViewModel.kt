@@ -46,7 +46,6 @@ class DriverViewModel : ViewModel() {
     private val _driverList = MutableStateFlow(emptyList<Driver>())
     val driverList: StateFlow<List<Driver>> get() = _driverList
 
-    // Used for showing which driver is currently installed within the driver manager card
     private val _selectedDriverTitle = MutableStateFlow("")
     val selectedDriverTitle: StateFlow<String> get() = _selectedDriverTitle
 
@@ -87,7 +86,6 @@ class DriverViewModel : ViewModel() {
             Driver(
                 selectedDriver == GpuDriverMetadata(),
                 systemDriverTitle,
-                //systemDriverData?.get(0) ?: "",
                 NativeLibrary.getVulkanDriverVersion().takeIf { !it.isNullOrEmpty() } ?: systemDriverTitle,
                 systemDriverData?.get(1) ?: ""
             )
@@ -214,8 +212,6 @@ class DriverViewModel : ViewModel() {
         }
     }
 
-    // It is the Emulation Fragment's responsibility to load per-game settings so that this function
-    // knows what driver to load.
     fun onLaunchGame() {
         _isDriverReady.value = false
 
@@ -261,7 +257,6 @@ class DriverViewModel : ViewModel() {
 
     private fun updateName() {
         val systemDriverTitle = YuzuApplication.appContext.getString(R.string.system_gpu_driver)
-        //val systemDriverVersion = GpuDriverHelper.getSystemDriverInfo()?.get(0) ?: systemDriverTitle //title as fallback just in case
         val systemDriverVersion = NativeLibrary.getVulkanDriverVersion().takeIf { !it.isNullOrEmpty() } ?: systemDriverTitle
         val customDriver = GpuDriverHelper.customDriverSettingData
 

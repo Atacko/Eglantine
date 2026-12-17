@@ -229,7 +229,6 @@ struct Entry {
     u32 capture_slot{NoSlot};
 };
 
-/// One PNG of the request.
 struct Slot {
     std::string file;
     std::string note;
@@ -268,7 +267,6 @@ void AppendNote(std::string& note, std::string_view text) {
     note += text;
 }
 
-/// Rewrites textures-nvn.json (state mutex held).
 void WriteIndex(const State& state) {
     std::string json = fmt::format("{{\"path\": \"nvn\", \"draws\": {}, \"textures\": [", state.draws);
     bool first = true;
@@ -304,7 +302,7 @@ void WriteIndex(const State& state) {
     Common::DiagRequest::WriteTextFile(state.directory / "textures-nvn.json", json);
 }
 
-} // namespace
+}
 
 std::string NvnFormatName(s32 format) {
     for (const FormatName& entry : kFormatNames) {
@@ -418,7 +416,7 @@ void Complete(const Readback& readback, std::span<const u8> pixels) {
         VideoCommon::BufferImageCopy copy{};
         copy.image_subresource.num_layers = 1;
         copy.image_extent = {readback.width, readback.height, 1};
-        copy.buffer_row_length = (readback.width + 3) / 4 * 4; // DecompressBCn steps rows by it
+        copy.buffer_row_length = (readback.width + 3) / 4 * 4;
         VideoCommon::DecompressBCn(pixels, decoded, copy, readback.pixel_format);
         pixels = decoded;
         format = bytes == 1   ? VK_FORMAT_R8_UNORM
@@ -475,4 +473,4 @@ void Complete(const Readback& readback, std::span<const u8> pixels) {
     WriteIndex(state);
 }
 
-} // namespace Vulkan::Nvn::DiagTextures
+}

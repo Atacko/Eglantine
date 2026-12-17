@@ -58,16 +58,12 @@ MAP_MEMBER(void)::MapLocked(VaType virt, PaType phys, VaType size, ExtraBlockInf
     auto block_end_predecessor{std::prev(block_end_successor)};
 
     if (block_end_successor != blocks.end()) {
-        // We have blocks in front of us, if one is directly in front then we don't have to add a
-        // tail
         if (block_end_successor->virt != virt_end) {
             PaType tailPhys{[&]() -> PaType {
                 if constexpr (!PaContigSplit) {
-                    // Always propagate unmapped regions rather than calculating offset
                     return block_end_predecessor->phys;
                 } else {
                     if (block_end_predecessor->Unmapped()) {
-                        // Always propagate unmapped regions rather than calculating offset
                         return block_end_predecessor->phys;
                     } else {
                         return block_end_predecessor->phys + virt_end - block_end_predecessor->virt;
@@ -76,16 +72,12 @@ MAP_MEMBER(void)::MapLocked(VaType virt, PaType phys, VaType size, ExtraBlockInf
             }()};
 
             if (block_end_predecessor != blocks.begin() && block_end_predecessor->virt >= virt) {
-                // If this block's start would be overlapped by the map then reuse it as a tail
-                // block
                 block_end_predecessor->virt = virt_end;
                 block_end_predecessor->phys = tailPhys;
                 block_end_predecessor->extra_info = block_end_predecessor->extra_info;
 
-                // No longer predecessor anymore
                 block_end_successor = block_end_predecessor--;
             } else {
-                // Else insert a new one and we're done
                 blocks.insert(block_end_successor,
                               {Block(virt, phys, extra_info),
                                Block(virt_end, tailPhys, block_end_predecessor->extra_info)});
@@ -97,16 +89,11 @@ MAP_MEMBER(void)::MapLocked(VaType virt, PaType phys, VaType size, ExtraBlockInf
             }
         }
     } else {
-        // block_end_predecessor will always be unmapped as blocks has to be terminated by an
-        // unmapped chunk
         if (block_end_predecessor != blocks.begin() && block_end_predecessor->virt >= virt) {
-            // Move the unmapped block start backwards
             block_end_predecessor->virt = virt_end;
 
-            // No longer predecessor anymore
             block_end_successor = block_end_predecessor--;
         } else {
-            // Else insert a new one and we're done
             blocks.insert(block_end_successor,
                           {Block(virt, phys, extra_info), Block(virt_end, UnmappedPa, {})});
             if (unmap_callback) {
@@ -119,25 +106,19 @@ MAP_MEMBER(void)::MapLocked(VaType virt, PaType phys, VaType size, ExtraBlockInf
 
     auto block_start_successor{block_end_successor};
 
-    // Walk the block vector to find the start successor as this is more efficient than another
-    // binary search in most scenarios
     while (std::prev(block_start_successor)->virt >= virt) {
         block_start_successor--;
     }
 
-    // Check that the start successor is either the end block or something in between
     if (block_start_successor->virt > virt_end) {
         ASSERT_MSG(false, "Unsorted block in AS map: virt: {:#x}", block_start_successor->virt);
     } else if (block_start_successor->virt == virt_end) {
-        // We need to create a new block as there are none spare that we would overwrite
         blocks.insert(block_start_successor, Block(virt, phys, extra_info));
     } else {
-        // Erase overwritten blocks
         if (auto eraseStart{std::next(block_start_successor)}; eraseStart != block_end_successor) {
             blocks.erase(eraseStart, block_end_successor);
         }
 
-        // Reuse a block that would otherwise be overwritten as a start block
         block_start_successor->virt = virt;
         block_start_successor->phys = phys;
         block_start_successor->extra_info = extra_info;
@@ -179,18 +160,13 @@ MAP_MEMBER(void)::UnmapLocked(VaType virt, VaType size) {
 
         auto eraseEnd{[&]() {
             if (block_start_predecessor->Unmapped()) {
-                // If the start predecessor is unmapped then we can erase everything in our region
-                // and be done
                 return std::next(unmappedEnd);
             } else {
-                // Else reuse the end predecessor as the start of our unmapped region then erase all
-                // up to it
                 unmappedEnd->virt = virt;
                 return unmappedEnd;
             }
         }()};
 
-        // We can't have two unmapped regions after each other
         if (eraseEnd != blocks.end() &&
             (eraseEnd == block_start_successor ||
              (block_start_predecessor->Unmapped() && eraseEnd->Unmapped()))) {
@@ -200,7 +176,6 @@ MAP_MEMBER(void)::UnmapLocked(VaType virt, VaType size) {
         blocks.erase(block_start_successor, eraseEnd);
     }};
 
-    // We can avoid any splitting logic if these are the case
     if (block_end_predecessor->Unmapped()) {
         if (block_end_predecessor->virt > virt) {
             erase_blocks_with_end_unmapped(block_end_predecessor);
@@ -210,7 +185,7 @@ MAP_MEMBER(void)::UnmapLocked(VaType virt, VaType size) {
             unmap_callback(virt, size);
         }
 
-        return; // The region is unmapped, bail out early
+        return;
     } else if (block_end_successor->virt == virt_end && block_end_successor->Unmapped()) {
         erase_blocks_with_end_unmapped(block_end_successor);
 
@@ -218,14 +193,11 @@ MAP_MEMBER(void)::UnmapLocked(VaType virt, VaType size) {
             unmap_callback(virt, size);
         }
 
-        return; // The region is unmapped here and doesn't need splitting, bail out early
+        return;
     } else if (block_end_successor == blocks.end()) {
-        // This should never happen as the end should always follow an unmapped block
         ASSERT_MSG(false, "Unexpected Memory Manager state!");
     } else if (block_end_successor->virt != virt_end) {
-        // If one block is directly in front then we don't have to add a tail
 
-        // The previous block is mapped so we will need to add a tail with an offset
         PaType tailPhys{[&]() {
             if constexpr (PaContigSplit) {
                 return block_end_predecessor->phys + virt_end - block_end_predecessor->virt;
@@ -235,11 +207,9 @@ MAP_MEMBER(void)::UnmapLocked(VaType virt, VaType size) {
         }()};
 
         if (block_end_predecessor->virt >= virt) {
-            // If this block's start would be overlapped by the unmap then reuse it as a tail block
             block_end_predecessor->virt = virt_end;
             block_end_predecessor->phys = tailPhys;
 
-            // No longer predecessor anymore
             block_end_successor = block_end_predecessor--;
         } else {
             blocks.insert(block_end_successor,
@@ -249,37 +219,27 @@ MAP_MEMBER(void)::UnmapLocked(VaType virt, VaType size) {
                 unmap_callback(virt, size);
             }
 
-            // The previous block is mapped and ends before
             return;
         }
     }
 
-    // Walk the block vector to find the start predecessor as this is more efficient than another
-    // binary search in most scenarios
     auto block_start_predecessor{walk_back_to_predecessor(block_end_successor)};
     auto block_start_successor{std::next(block_start_predecessor)};
 
     if (block_start_successor->virt > virt_end) {
         ASSERT_MSG(false, "Unsorted block in AS map: virt: {:#x}", block_start_successor->virt);
     } else if (block_start_successor->virt == virt_end) {
-        // There are no blocks between the start and the end that would let us skip inserting a new
-        // one for head
 
-        // The previous block is may be unmapped, if so we don't need to insert any unmaps after it
         if (block_start_predecessor->Mapped()) {
             blocks.insert(block_start_successor, Block(virt, UnmappedPa, {}));
         }
     } else if (block_start_predecessor->Unmapped()) {
-        // If the previous block is unmapped
         blocks.erase(block_start_successor, block_end_predecessor);
     } else {
-        // Erase overwritten blocks, skipping the first one as we have written the unmapped start
-        // block there
         if (auto eraseStart{std::next(block_start_successor)}; eraseStart != block_end_successor) {
             blocks.erase(eraseStart, block_end_successor);
         }
 
-        // Add in the unmapped block header
         block_start_successor->virt = virt;
         block_start_successor->phys = UnmappedPa;
     }
@@ -297,7 +257,6 @@ ALLOC_MEMBER(VaType)::Allocate(VaType size) {
     VaType alloc_start{UnmappedVa};
     VaType alloc_end{current_linear_alloc_end + size};
 
-    // Avoid searching backwards in the address space if possible
     if (alloc_end >= current_linear_alloc_end && alloc_end <= this->va_limit) {
         auto alloc_end_successor{
             std::lower_bound(this->blocks.begin(), this->blocks.end(), alloc_end)};
@@ -309,7 +268,6 @@ ALLOC_MEMBER(VaType)::Allocate(VaType size) {
         if (alloc_end_predecessor->virt <= current_linear_alloc_end) {
             alloc_start = current_linear_alloc_end;
         } else {
-            // Skip over fixed any mappings in front of us
             while (alloc_end_successor != this->blocks.end()) {
                 if (alloc_end_successor->virt - alloc_end_predecessor->virt < size ||
                     alloc_end_predecessor->Mapped()) {
@@ -319,8 +277,6 @@ ALLOC_MEMBER(VaType)::Allocate(VaType size) {
 
                 alloc_end_predecessor = alloc_end_successor++;
 
-                // Use the VA limit to calculate if we can fit in the final block since it has no
-                // successor
                 if (alloc_end_successor == this->blocks.end()) {
                     alloc_end = alloc_end_predecessor->virt + size;
 
@@ -334,7 +290,7 @@ ALLOC_MEMBER(VaType)::Allocate(VaType size) {
 
     if (alloc_start != UnmappedVa) {
         current_linear_alloc_end = alloc_start + size;
-    } else { // If linear allocation overflows the AS then find a gap
+    } else {
         if (this->blocks.size() <= 2) {
             ASSERT_MSG(false, "Unexpected allocator state!");
         }
@@ -351,7 +307,7 @@ ALLOC_MEMBER(VaType)::Allocate(VaType size) {
         if (search_successor != this->blocks.end()) {
             alloc_start = search_predecessor->virt;
         } else {
-            return {}; // AS is full
+            return {};
         }
     }
 
@@ -366,4 +322,4 @@ ALLOC_MEMBER(void)::AllocateFixed(VaType virt, VaType size) {
 ALLOC_MEMBER(void)::Free(VaType virt, VaType size) {
     this->Unmap(virt, size);
 }
-} // namespace Common
+}

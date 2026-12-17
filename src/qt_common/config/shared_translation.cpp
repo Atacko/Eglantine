@@ -31,9 +31,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
 #define INSERT(SETTINGS, ID, NAME, TOOLTIP)                                                        \
     translations->insert(std::pair{SETTINGS::values.ID.Id(), std::pair{(NAME), (TOOLTIP)}})
 
-    // A setting can be ignored by giving it a blank name
 
-    // Applets
     INSERT(Settings, cabinet_applet_mode, tr("Amiibo editor"), QString());
     INSERT(Settings, controller_applet_mode, tr("Controller configuration"), QString());
     INSERT(Settings, data_erase_applet_mode, tr("Data erase"), QString());
@@ -53,7 +51,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Enables Horizon\'s built-in overlay applet. Press and hold the home button for 1 "
               "second to show it."));
 
-    // Audio
     INSERT(Settings, sink_id, tr("Output Engine:"), QString());
     INSERT(Settings, audio_output_device_id, tr("Output Device:"), QString());
     INSERT(Settings, audio_input_device_id, tr("Input Device:"), QString());
@@ -62,7 +59,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, dump_audio_commands, QString(), QString());
     INSERT(UISettings, mute_when_in_background, tr("Mute audio when in background"), QString());
 
-    // Core
     INSERT(Settings, use_multi_core, tr("Multicore CPU Emulation"),
            tr("This option increases CPU emulation thread use from 1 to the maximum of 4.\n"
               "This is mainly a debug option and shouldn't be disabled."));
@@ -94,7 +90,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Takes effect when a game starts: restart the game after changing it.\n"
               "Uses some extra memory and CPU time while a game runs, even when you never save."));
 
-    // Cpu
     INSERT(Settings, cpu_accuracy, tr("Accuracy:"),
            tr("Change the accuracy of the emulated CPU (for debugging only)."));
     INSERT(Settings, cpu_backend, tr("Backend:"), QString());
@@ -114,9 +109,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "cache thrashing."));
     INSERT(Settings, cpu_backend, tr("Backend:"), QString());
 
-    // Cpu Debug
 
-    // Cpu Unsafe
     INSERT(
         Settings, cpuopt_unsafe_host_mmu, tr("Enable Host MMU Emulation (fastmem)"),
         tr("This optimization speeds up memory accesses by the guest program.\nEnabling it causes "
@@ -147,7 +140,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            "safety of exclusive access instructions.\nPlease note this may result in deadlocks and "
            "other race conditions."));
 
-    // Renderer
     INSERT(Settings, renderer_backend, tr("API:"),
            tr("Changes the output graphics API.\nVulkan is recommended."));
     INSERT(Settings, vulkan_device, tr("Device:"),
@@ -282,7 +274,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
     INSERT(Settings, frame_gen_queue_target, tr("Queue Target"), QString());
     INSERT(Settings, frame_gen_dump_flow, tr("Dump Optical Flow"), QString());
 
-    // Renderer (Advanced Graphics)
     INSERT(Settings, use_asynchronous_gpu_emulation, QString(), QString());
 
     INSERT(Settings, sync_memory_operations, tr("Sync Memory Operations"),
@@ -405,7 +396,6 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "quality and performance consistency in some games."));
     INSERT(Settings, fix_bloom_effects, tr("Fix bloom effects"), tr("Removes bloom in Burnout."));
 
-    // Renderer (Extensions)
     INSERT(Settings, dyna_state, tr("Extended Dynamic State"),
            tr("Controls the number of features that can be used in Extended Dynamic State.\n"
               "Higher states allow for more features and can increase performance, but may cause "
@@ -420,9 +410,7 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            "instead of once per fragment. Improves graphics quality at the cost of performance.\n"
            "Higher values improve quality but degrade performance."));
 
-    // Renderer (Debug)
 
-    // System
     INSERT(Settings, rng_seed, tr("RNG Seed"),
            tr("Controls the seed of the random number generator.\nMainly used for speedrunning."));
     INSERT(Settings, rng_seed_enabled, QString(), QString());
@@ -446,21 +434,13 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "Setting to Handheld can help improve performance for low end systems."));
     INSERT(Settings, current_user, QString(), QString());
 
-    // Controls
 
-    // Data Storage
 
-    // Debugging
 
-    // Debugging Graphics
 
-    // Network
 
-    // Web Service
 
-    // Ui
 
-    // Ui General
     INSERT(UISettings, select_user_on_boot, tr("Prompt for user profile on boot"),
            tr("Useful if multiple people use the same PC."));
     INSERT(UISettings, start_in_home_menu, tr("Start in Home Menu"),
@@ -483,18 +463,14 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
               "When a release has no PGO build, the non-PGO one is used.\n"
               "Experimental builds compiled on this computer are always non-PGO."));
 
-    // Linux
     INSERT(UISettings, enable_gamemode, tr("Enable Gamemode"), QString());
 #ifdef __unix__
     INSERT(UISettings, gui_force_x11, tr("Force X11 as Graphics Backend"), QString());
     INSERT(UISettings, gui_hide_backend_warning, QString(), QString());
 #endif
 
-    // Ui Debugging
 
-    // Ui Multiplayer
 
-    // Ui Games list
 
 #undef INSERT
 
@@ -510,7 +486,6 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
 
 #define PAIR(ENUM, VALUE, TRANSLATION) {static_cast<u32>(Settings::ENUM::VALUE), (TRANSLATION)}
 
-    // Intentionally skipping VSyncMode to let the UI fill that one out
     translations->insert({Settings::EnumMetadata<Settings::AppletMode>::Index(),
                           {
                               PAIR(AppletMode, HLE, tr("Custom frontend")),
@@ -883,4 +858,4 @@ std::unique_ptr<ComboboxTranslationMap> ComboboxEnumeration(QObject* parent) {
 
     return translations;
 }
-} // namespace ConfigurationShared
+}

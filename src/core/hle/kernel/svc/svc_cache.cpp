@@ -34,20 +34,16 @@ Result StoreProcessDataCache(Core::System& system, Handle process_handle, uint64
 }
 
 Result FlushProcessDataCache(Core::System& system, Handle process_handle, u64 address, u64 size) {
-    // Validate address/size.
     R_UNLESS(size > 0, ResultInvalidSize);
     R_UNLESS(address == static_cast<uint64_t>(address), ResultInvalidCurrentMemory);
     R_UNLESS(size == static_cast<uint64_t>(size), ResultInvalidCurrentMemory);
 
-    // Get the process from its handle.
     KScopedAutoObject process = GetCurrentProcess(system.Kernel()).GetHandleTable().GetObject<KProcess>(system.Kernel(), process_handle);
     R_UNLESS(process.IsNotNull(), ResultInvalidHandle);
 
-    // Verify the region is within range.
     auto& page_table = process->GetPageTable();
     R_UNLESS(page_table.Contains(address, size), ResultInvalidCurrentMemory);
 
-    // Perform the operation.
     R_RETURN(GetCurrentMemory(system.Kernel()).FlushDataCache(address, size));
 }
 
@@ -97,4 +93,4 @@ Result FlushProcessDataCache64From32(Core::System& system, Handle process_handle
     R_RETURN(FlushProcessDataCache(system, process_handle, address, size));
 }
 
-} // namespace Kernel::Svc
+}

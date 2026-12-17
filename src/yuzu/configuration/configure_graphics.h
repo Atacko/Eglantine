@@ -30,7 +30,7 @@ class QComboBox;
 namespace Settings {
 enum class NvdecEmulation : u32;
 enum class RendererBackend : u32;
-} // namespace Settings
+}
 
 namespace Core {
 class System;
@@ -72,14 +72,11 @@ private:
     void UpdateVsyncSetting() const;
     void UpdateBackgroundColorButton(QColor color);
     void UpdateAPILayout();
-    /// Tells the dialog's VTX-HLE greying which Graphics path and API the page shows.
     void UpdateVtxHle();
     void UpdateDeviceSelection(int device);
 
     void RetrieveVulkanDevices();
 
-    /* Turns a Vulkan present mode into a textual string for a UI
-     * (and eventually for a human to read) */
     const QString TranslateVSyncMode(VkPresentModeKHR mode,
                                      Settings::RendererBackend backend) const;
 
@@ -96,8 +93,7 @@ private:
     std::vector<QString> vulkan_devices;
     std::vector<std::vector<VkPresentModeKHR>> device_present_modes;
     std::vector<VkPresentModeKHR>
-        vsync_mode_combobox_enum_map{}; //< Keeps track of which present mode corresponds to which
-                                        // selection in the combobox
+        vsync_mode_combobox_enum_map{};
     u32 vulkan_device{};
     const std::function<void()>& expose_compute_option;
     const std::function<void(Settings::AspectRatio, Settings::ResolutionSetup)> update_aspect_ratio;

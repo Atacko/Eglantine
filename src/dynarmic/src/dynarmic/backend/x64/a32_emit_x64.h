@@ -52,17 +52,12 @@ public:
     A32EmitX64(BlockOfCode& code, A32::UserConfig conf, A32::Jit* jit_interface);
     ~A32EmitX64() override;
 
-    /**
-     * Emit host machine code for a basic block with intermediate representation `block`.
-     * @note block is modified.
-     */
     [[nodiscard]] int Emit(IR::Block& block, CodePtr& output);
 
     void ClearCache() override;
 
     [[nodiscard]] int InvalidateCacheRanges(const boost::icl::interval_set<u32>& ranges);
 
-//protected:
     void EmitCondPrelude(const A32EmitContext& ctx);
 
     struct FastDispatchEntry {
@@ -76,7 +71,6 @@ public:
     void GenFastmemFallbacks();
     void GenTerminalHandlers();
 
-    // Microinstruction emitters
 #define OPCODE(...)
 #define A32OPC(name, type, ...) void EmitA32##name(A32EmitContext& ctx, IR::Inst* inst);
 #define A64OPC(...)
@@ -85,12 +79,9 @@ public:
 #undef A32OPC
 #undef A64OPC
 
-    // Helpers
     std::string LocationDescriptorToFriendlyName(const IR::LocationDescriptor&) const override;
 
-    // Fastmem information
     using DoNotFastmemMarker = std::tuple<IR::LocationDescriptor, unsigned>;
-    /// Where a fastmem access that faults goes: code addresses are offsets in the code space.
     struct FastmemPatchInfo {
         u32 rip;
         u32 resume_rip;
@@ -103,7 +94,6 @@ public:
     void AddFastmemPatch(CodePtr location, CodePtr resume_location, void (*callback)(), const DoNotFastmemMarker& marker, bool recompile);
     FakeCall FastmemCallback(u64 rip);
 
-    // Memory access helpers
     void EmitCheckMemoryAbort(A32EmitContext& ctx, IR::Inst* inst, Xbyak::Label* end = nullptr);
     template<std::size_t bitsize, auto callback>
     void EmitMemoryRead(A32EmitContext& ctx, IR::Inst* inst);
@@ -118,12 +108,10 @@ public:
     template<std::size_t bitsize, auto callback>
     void EmitExclusiveWriteMemoryInline(A32EmitContext& ctx, IR::Inst* inst);
 
-    // Terminal instruction emitters
     void EmitSetUpperLocationDescriptor(IR::LocationDescriptor new_location, IR::LocationDescriptor old_location);
     bool EmitLeafTerminal(IR::Term::LeafTerminal const& terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
     bool EmitTerminal(IR::Term::Terminal const& terminal, IR::LocationDescriptor initial_location, bool is_single_step) override;
 
-    // Patching
     void Unpatch(const IR::LocationDescriptor& target_desc) override;
     void EmitPatchJg(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) override;
     void EmitPatchJz(const IR::LocationDescriptor& target_desc, CodePtr target_code_ptr = nullptr) override;
@@ -131,21 +119,21 @@ public:
     void EmitPatchMovRcx(CodePtr target_code_ptr = nullptr) override;
 
     const A32::UserConfig conf;
-    RegAlloc reg_alloc; //reusable reg alloc
+    RegAlloc reg_alloc;
     BlockRangeInformation<u32> block_ranges;
     std::array<FastDispatchEntry, fast_dispatch_table_size> fast_dispatch_table;
-    std::vector<FastmemPatchInfo> fastmem_patch_info;  // sorted by rip
+    std::vector<FastmemPatchInfo> fastmem_patch_info;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> read_fallbacks;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> write_fallbacks;
     ::Common::unordered_map<std::tuple<bool, size_t, int, int>, void (*)()> exclusive_write_fallbacks;
     ::Common::unordered_set<DoNotFastmemMarker> do_not_fastmem;
     boost::container::stable_vector<Xbyak::Label> shared_labels;
-    void (*memory_read_128)() = nullptr;   // Dummy
-    void (*memory_write_128)() = nullptr;  // Dummy
+    void (*memory_read_128)() = nullptr;
+    void (*memory_write_128)() = nullptr;
     const void* terminal_handler_pop_rsb_hint;
     const void* terminal_handler_fast_dispatch_hint = nullptr;
     FastDispatchEntry& (*fast_dispatch_table_lookup)(u64) = nullptr;
     A32::Jit* jit_interface;
 };
 
-}  // namespace Dynarmic::Backend::X64
+}

@@ -124,7 +124,6 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("nvmemp", std::make_shared<NVMEMP>(system));
     server_manager->RegisterNamedService("nvgem:c", std::make_shared<NVGEM_C>(system));
     server_manager->RegisterNamedService("nvgem:cd", std::make_shared<NVGEM_CD>(system));
-    // +10.0.0
     if (FirmwareManager::GetFirmwareVersion(system).first.major >= 10) {
         server_manager->RegisterNamedService("nvdbg:d", std::make_shared<NVDBG_D>(system));
     }
@@ -133,9 +132,6 @@ void LoopProcess(Core::System& system) {
 
 Module::Module(Core::System& system)
     : container{system.Host1x()}, service_context{system, "nvdrv"}, events_interface{*this} {
-    // Switch 2 state kept in globals belongs to one emulation session. A game started after another
-    // in the same window inherited the previous game's GPU mappings and queue semaphore regions
-    // (their table filled up, so the new game's GPU waits never completed) and the Switch 2 flags.
     Devices::Nx2GpuMemoryRegistry::Get().Reset();
     Tegra::Nx2ClearSemaphoreRegions();
     Tegra::Nx2ClearSparseRegions();
@@ -196,7 +192,7 @@ JournalDevice JournalDeviceOf(const ::Common::unordered_map<DeviceFD, JournalDev
     const auto it = devices.find(fd);
     return it != devices.end() ? it->second : JournalDevice::Other;
 }
-} // namespace
+}
 
 bool Module::ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries, std::string& error) {
     const auto read_u32 = [](const std::vector<u8>& bytes, size_t offset) {
@@ -218,7 +214,6 @@ bool Module::ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries, st
         const auto device = static_cast<JournalDevice>(entry.device);
         DeviceFD fd = entry.fd;
         if (fd < 0 && device == JournalDevice::Nvmap) {
-            // Its fd closed after making the handle: any nvmap fd reaches the same handles.
             std::scoped_lock lk{journal_devices_mutex};
             for (const auto& [open_fd, kind] : journal_devices) {
                 if (kind == JournalDevice::Nvmap) {
@@ -253,7 +248,6 @@ bool Module::ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries, st
         }
         if (device == JournalDevice::AsGpu && command.group == 'A' &&
             (command.cmd == 0x2 || command.cmd == 0x6)) {
-            // Non-fixed AllocateSpace / MapBufferEx: the offset they got when recorded.
             const u32 flags = read_u32(entry.input, command.cmd == 0x2 ? 8 : 0);
             const bool fixed = (flags & 1) != 0;
             const bool remap = command.cmd == 0x6 && (flags & (1u << 8)) != 0;
@@ -264,7 +258,6 @@ bool Module::ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries, st
         }
         if (device == JournalDevice::AsGpu && entry.kind == 1 && command.group == 'A' &&
             command.cmd == 0x1) {
-            // BindChannel: older saves kept binds of channels that were closed before the save.
             const s32 channel_fd = static_cast<s32>(read_u32(entry.input, 0));
             if (GetJournalDevice(channel_fd) != JournalDevice::Gpu) {
                 LOG_WARNING(Service_NVDRV,
@@ -337,8 +330,6 @@ NvResult Module::VerifyFD(DeviceFD fd) const {
 DeviceFD Module::Open(const std::string& device_name, NvCore::SessionId session_id) {
     auto it = builders.find(device_name);
     if (it == builders.end() && device_name.starts_with("/dev/nvhost-")) {
-        // Newer nvgpu nodes used by Switch 2 drivers (e.g. /dev/nvhost-tsg-gpu): serve them with
-        // a logged stub instead of failing the open.
         LOG_WARNING(Service_NVDRV, "Opening unknown device {} as a Switch 2 stub", device_name);
         const DeviceFD fd = next_fd++;
         auto device = nx2_stub_builder(fd, device_name);
@@ -475,4 +466,4 @@ NvResult Module::QueryEvent(DeviceFD fd, u32 event_id, Kernel::KEvent*& event) {
     return NvResult::Success;
 }
 
-} // namespace Service::Nvidia
+}

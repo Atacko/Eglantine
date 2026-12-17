@@ -120,7 +120,6 @@ Result NpadAbstractIrSensorHandler::GetXcdHandleForNpadWithIrSensor(u64& handle)
     if (sensor_state < NpadIrSensorState::Available) {
         return ResultIrSensorIsNotReady;
     }
-    // handle = xcd_handle;
     return ResultSuccess;
 }
 
@@ -128,4 +127,4 @@ NpadIrSensorState NpadAbstractIrSensorHandler::GetSensorState() const {
     return sensor_state;
 }
 
-} // namespace Service::HID
+}

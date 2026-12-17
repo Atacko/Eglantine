@@ -30,11 +30,9 @@ class GameFolderPropertiesDialogFragment : DialogFragment() {
         val binding = DialogFolderPropertiesBinding.inflate(layoutInflater)
         val gameDir = requireArguments().parcelable<GameDir>(GAME_DIR)!!
 
-        // Hide deepScan for external content, do automatically
         if (gameDir.type == DirectoryType.EXTERNAL_CONTENT) {
             binding.deepScanSwitch.visibility = View.GONE
         } else {
-            // Restore checkbox state for game dirs
             binding.deepScanSwitch.isChecked =
                 savedInstanceState?.getBoolean(DEEP_SCAN) ?: gameDir.deepScan
 

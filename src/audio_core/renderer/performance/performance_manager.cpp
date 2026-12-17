@@ -113,7 +113,6 @@ void PerformanceManagerImpl<
     max_frames = frame_count - 1;
     translated_buffer = memory_pool.Translate(CpuAddr(workbuffer.data()), workbuffer_size);
 
-    // The first frame is the "current" frame we're writing to.
     auto buffer_offset{workbuffer.data()};
     frame_header = reinterpret_cast<PerformanceFrameHeaderVersion1*>(buffer_offset);
     buffer_offset += sizeof(PerformanceFrameHeaderVersion1);
@@ -121,11 +120,8 @@ void PerformanceManagerImpl<
     buffer_offset += entries_per_frame * sizeof(PerformanceEntryVersion1);
     detail_buffer = {reinterpret_cast<PerformanceDetailVersion1*>(buffer_offset), max_detail_count};
 
-    // After the current, is a ringbuffer of history frames, the current frame will be copied here
-    // before a new frame is written.
     frame_history = std::span<u8>(workbuffer.data() + frame_size, workbuffer_size - frame_size);
 
-    // If there's room for any history frames.
     if (frame_count >= 2) {
         buffer_offset = frame_history.data();
         frame_history_header = reinterpret_cast<PerformanceFrameHeaderVersion1*>(buffer_offset);
@@ -167,7 +163,6 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version1, PerformanceFrameHeaderV
         return 0;
     }
 
-    // Are there any new frames waiting to be output?
     if (last_output_frame_index == output_frame_index) {
         return 0;
     }
@@ -190,9 +185,6 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version1, PerformanceFrameHeaderV
             history_details = {reinterpret_cast<PerformanceDetailVersion1*>(frame_offset),
                                history_header->detail_count};
         } else {
-            // Original code does not break here, but will crash when trying to dereference the
-            // header in the next if, so let's just skip this frame and continue...
-            // Hopefully this will not happen.
             LOG_WARNING(Service_Audio,
                         "max_frames should not be 0! Skipping frame to avoid a crash");
             last_output_frame_index++;
@@ -245,8 +237,6 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version1, PerformanceFrameHeaderV
         last_output_frame_index = (last_output_frame_index + 1) % max_frames;
     }
 
-    // We're out of frames to output, so if there's enough left in the output buffer for another
-    // header, and we output at least 1 frame, set the next header to null.
     if (out_size > sizeof(PerformanceFrameHeaderVersion1) && out_header != nullptr) {
         std::memset(out_buffer, 0, sizeof(PerformanceFrameHeaderVersion1));
     }
@@ -372,7 +362,6 @@ void PerformanceManagerImpl<
     max_frames = frame_count - 1;
     translated_buffer = memory_pool.Translate(CpuAddr(workbuffer.data()), workbuffer_size);
 
-    // The first frame is the "current" frame we're writing to.
     auto buffer_offset{workbuffer.data()};
     frame_header = reinterpret_cast<PerformanceFrameHeaderVersion2*>(buffer_offset);
     buffer_offset += sizeof(PerformanceFrameHeaderVersion2);
@@ -380,11 +369,8 @@ void PerformanceManagerImpl<
     buffer_offset += entries_per_frame * sizeof(PerformanceEntryVersion2);
     detail_buffer = {reinterpret_cast<PerformanceDetailVersion2*>(buffer_offset), max_detail_count};
 
-    // After the current, is a ringbuffer of history frames, the current frame will be copied here
-    // before a new frame is written.
     frame_history = std::span<u8>(workbuffer.data() + frame_size, workbuffer_size - frame_size);
 
-    // If there's room for any history frames.
     if (frame_count >= 2) {
         buffer_offset = frame_history.data();
         frame_history_header = reinterpret_cast<PerformanceFrameHeaderVersion2*>(buffer_offset);
@@ -426,7 +412,6 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version2, PerformanceFrameHeaderV
         return 0;
     }
 
-    // Are there any new frames waiting to be output?
     if (last_output_frame_index == output_frame_index) {
         return 0;
     }
@@ -449,9 +434,6 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version2, PerformanceFrameHeaderV
             history_details = {reinterpret_cast<PerformanceDetailVersion2*>(frame_offset),
                                history_header->detail_count};
         } else {
-            // Original code does not break here, but will crash when trying to dereference the
-            // header in the next if, so let's just skip this frame and continue...
-            // Hopefully this will not happen.
             LOG_WARNING(Service_Audio,
                         "max_frames should not be 0! Skipping frame to avoid a crash");
             last_output_frame_index++;
@@ -507,8 +489,6 @@ u32 PerformanceManagerImpl<PerformanceVersion::Version2, PerformanceFrameHeaderV
         last_output_frame_index = (last_output_frame_index + 1) % max_frames;
     }
 
-    // We're out of frames to output, so if there's enough left in the output buffer for another
-    // header, and we output at least 1 frame, set the next header to null.
     if (out_size > sizeof(PerformanceFrameHeaderVersion2) && out_header != nullptr) {
         std::memset(out_buffer, 0, sizeof(PerformanceFrameHeaderVersion2));
     }
@@ -643,4 +623,4 @@ void PerformanceManagerImpl<PerformanceVersion::Version2, PerformanceFrameHeader
     target_node_id = target_node_id_;
 }
 
-} // namespace AudioCore::Renderer
+}

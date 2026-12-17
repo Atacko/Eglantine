@@ -278,8 +278,6 @@ public:
     }
 
     bool IsInUnsafeAliasRegion(KProcessAddress addr, size_t size) const {
-        // Even though Unsafe physical memory is KMemoryState_Normal, it must be mapped inside the
-        // alias code region.
         return this->CanContain(addr, size, Svc::MemoryState::AliasCode);
     }
 
@@ -309,9 +307,6 @@ public:
     [[nodiscard]] Common::PageTable const& GetImpl() const noexcept { return m_impl; }
     [[nodiscard]] size_t GetNumGuardPages() const noexcept { return this->IsKernel() ? 1 : 4; }
 protected:
-    // NOTE: These three functions (Operate, Operate, FinalizeUpdate) are virtual functions
-    // in Nintendo's kernel. We devirtualize them, since KPageTable is the only derived
-    // class, and this avoids unnecessary virtual function calls.
     Result Operate(PageLinkedList* page_list, KProcessAddress virt_addr, size_t num_pages,
                    KPhysicalAddress phys_addr, bool is_pa_valid, const KPageProperties properties,
                    OperationType operation, bool reuse_ll);
@@ -475,7 +470,6 @@ private:
     size_t GetSize(KMemoryState state) const;
 
     bool GetPhysicalAddressLocked(KPhysicalAddress* out, KProcessAddress virt_addr) const {
-        // Validate pre-conditions.
         ASSERT(this->IsLockedByCurrentThread());
 
         if (virt_addr > (1ULL << m_address_space_width)) {
@@ -490,10 +484,8 @@ private:
 
 public:
     bool GetPhysicalAddress(KPhysicalAddress* out, KProcessAddress virt_addr) const {
-        // Validate pre-conditions.
         ASSERT(!this->IsLockedByCurrentThread());
 
-        // Acquire exclusive access to the table while doing address translation.
         KScopedLightLock lk(m_general_lock);
 
         return this->GetPhysicalAddressLocked(out, virt_addr);
@@ -705,7 +697,6 @@ public:
     }
 
     size_t GetNormalMemorySize() const {
-        // Lock the table.
         KScopedLightLock lk(m_general_lock);
 
         return (m_current_heap_end - m_heap_region_start) + m_mapped_physical_memory_size;
@@ -737,7 +728,6 @@ public:
     }
 
 public:
-    // Linear mapped
     static u8* GetLinearMappedVirtualPointer(KernelCore& kernel, KPhysicalAddress addr) {
         return kernel.System().DeviceMemory().GetPointer<u8>(addr);
     }
@@ -752,7 +742,6 @@ public:
         return kernel.MemoryLayout().GetLinearVirtualAddress(addr);
     }
 
-    // Heap
     static u8* GetHeapVirtualPointer(KernelCore& kernel, KPhysicalAddress addr) {
         return kernel.System().DeviceMemory().GetPointer<u8>(addr);
     }
@@ -765,7 +754,6 @@ public:
         return GetLinearMappedVirtualAddress(kernel, addr);
     }
 
-    // Member heap
     u8* GetHeapVirtualPointer(KPhysicalAddress addr) {
         return GetHeapVirtualPointer(m_system.Kernel(), addr);
     }
@@ -778,8 +766,6 @@ public:
         return GetHeapVirtualAddress(m_system.Kernel(), addr);
     }
 
-    // TODO: GetPageTableVirtualAddress
-    // TODO: GetPageTablePhysicalAddress
 };
 
-} // namespace Kernel
+}

@@ -197,16 +197,12 @@ QString FormatGameName(const std::string& physical_name) {
     return physical_name_as_qstring;
 }
 
-// Loose ExeFS dumps (<game>/exefs/main, <game>/base/exefs/main, updates in
-// <game>/updates/<title id>/exefs/main) have no control data, so they are named after their
-// game folder.
 QString LooseExeFSName(const std::string& physical_name) {
     QDir dir = QFileInfo(QString::fromStdString(physical_name)).dir();
     if (dir.dirName().compare(QStringLiteral("exefs"), Qt::CaseInsensitive) != 0 || !dir.cdUp()) {
         return {};
     }
 
-    // Storage levels sit between the game folder and its content directories.
     const auto is_storage_level = [](const QString& name) {
         if (name.compare(QStringLiteral("base"), Qt::CaseInsensitive) == 0 ||
             name.compare(QStringLiteral("update"), Qt::CaseInsensitive) == 0 ||
@@ -261,7 +257,6 @@ QString FormatPatchNameVersions(const FileSys::PatchManager& patch_manager,
         } else {
             auto ver = patch.version;
 
-            // Display container name for packed updates
             if (is_update && ver == "PACKED") {
                 ver = Loader::GetFileTypeString(loader.GetFileType());
             }
@@ -274,7 +269,6 @@ QString FormatPatchNameVersions(const FileSys::PatchManager& patch_manager,
     return out;
 }
 
-/// `nacp` is null when the game has none.
 GameListPatchInfo ReadPatchInfo(Loader::AppLoader& loader, const FileSys::PatchManager& patch,
                                 const FileSys::NACP* nacp) {
     QString patch_versions = GetGameListCachedObject(
@@ -283,7 +277,6 @@ GameListPatchInfo ReadPatchInfo(Loader::AppLoader& loader, const FileSys::PatchM
         });
 
     const auto file_type = loader.GetFileType();
-    // An NX tree snapshot, like a NUP, is already the updated game: no patch manager update.
     if ((file_type == Loader::FileType::NUP ||
          (file_type == Loader::FileType::NX && !loader.IsRomFSUpdatable())) && nacp) {
         const std::string version_string = nacp->GetVersionString();
@@ -341,7 +334,7 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
         path_column_item,
     };
 }
-} // Anonymous namespace
+}
 
 GameListPatchInfo ReadGameListPatchInfo(Loader::AppLoader& loader,
                                         const FileSys::PatchManager& patch) {
@@ -359,7 +352,6 @@ GameListWorker::GameListWorker(FileSys::VirtualFilesystem vfs_,
     : vfs{std::move(vfs_)}, provider{provider_}, game_dirs{game_dirs_},
       play_time_manager{play_time_manager_},
       system{system_} {
-    // We want the game list to manage our lifetime.
     setAutoDelete(false);
 }
 
@@ -375,24 +367,19 @@ void GameListWorker::Stop() {
 }
 
 void GameListWorker::ProcessEvents(GameListModel* model) {
-    // An event may spin a nested event loop that replaces this worker, in which case stop.
     while (model->current_worker.get() == this) {
         std::function<void(GameListModel*)> func;
         {
-            // Lock queue to protect concurrent modification.
             std::scoped_lock lk(lock);
 
-            // If we can't pop a function, return.
             if (queued_events.empty()) {
                 return;
             }
 
-            // Pop a function.
             func = std::move(queued_events.back());
             queued_events.pop_back();
         }
 
-        // Run the function.
         func(model);
     }
 }
@@ -401,10 +388,8 @@ template <typename F>
 void GameListWorker::RecordEvent(F&& func) {
     bool notify;
     {
-        // Lock queue to protect concurrent modification.
         std::scoped_lock lk(lock);
 
-        // Add the function into the front of the queue.
         notify = queued_events.empty();
         queued_events.emplace_front(std::move(func));
     }
@@ -474,7 +459,6 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::fi
                                     GameListDir* parent_dir) {
     const auto process_candidate = [this, target,
                                     parent_dir](const std::filesystem::path& path) {
-        // The VFS opens lazily. Check access before handing a locked copy to the format probes.
         Common::FS::IOFile readable;
         readable.Open(path, Common::FS::FileAccessMode::Read, Common::FS::FileType::BinaryFile,
                       Common::FS::FileShareFlag::ShareReadOnly, false);
@@ -541,7 +525,6 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::fi
                 if ((res3 != Loader::ResultStatus::Success || name.empty() || name == " ") &&
                     (app_loader->GetFileType() == Loader::FileType::NX ||
                      app_loader->GetFileType() == Loader::FileType::NUP)) {
-                    // A dump without control data has no title: show the file name.
                     name = QFileInfo(QString::fromStdString(physical_name))
                                .completeBaseName()
                                .toStdString();
@@ -574,8 +557,6 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::fi
                 (file_type == Loader::FileType::XCI || file_type == Loader::FileType::XCZ ||
                  file_type == Loader::FileType::NSP || file_type == Loader::FileType::NSZ)) {
                 for (const auto id : program_ids) {
-                    // dravee suggested this, only viable way to
-                    // not show sub-games in qlaunch for now.
                     if ((id & 0xFFF) != 0) {
                         continue;
                     }
@@ -596,7 +577,6 @@ void GameListWorker::ScanFileSystem(ScanTarget target, const std::vector<std::fi
         if (stop_requested) {
             break;
         }
-        // Loose executables cannot contribute NCA content to the manual provider.
         if (target == ScanTarget::FillManualContentProvider &&
             IsExtractedNCAMain(Common::FS::PathToUTF8String(path))) {
             continue;

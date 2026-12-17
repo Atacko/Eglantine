@@ -53,7 +53,7 @@ void TraceDrawIntake(const Maxwell3D& maxwell, bool indexed, u32 instances, bool
         indirect ? indirect->max_draw_counts : 0));
 }
 
-} // namespace
+}
 
 void Maxwell3D::DrawManager::ProcessMethodCall(Maxwell3D& maxwell3d, u32 method, u32 argument) {
     switch (method) {
@@ -121,8 +121,6 @@ void Maxwell3D::DrawManager::DrawDeferred(Maxwell3D& maxwell3d, bool loop_contin
         }
         return;
     }
-    // The first draw of a batch also covers the loop's first instance; a batch that continues a
-    // loop split by a register write draws only the instances after the ones already drawn.
     const bool continued = draw_state.drawn_instances != 0;
     DrawEnd(maxwell3d, draw_state.instance_count + (continued ? 0 : 1), true);
     draw_state.drawn_instances =
@@ -260,7 +258,6 @@ void Maxwell3D::DrawManager::DrawBegin(Maxwell3D& maxwell3d) {
 }
 
 void Maxwell3D::DrawManager::AddInstances(Maxwell3D& maxwell3d, u32 repeats) {
-    // The front counts only Subsequent begins (an instance loop): each adds one instance.
     if (maxwell3d.regs.draw.instance_id == Maxwell3D::Regs::Draw::InstanceId::Subsequent) {
         draw_state.instance_count += repeats;
     }
@@ -363,8 +360,6 @@ void Maxwell3D::DrawManager::ProcessDraw(Maxwell3D& maxwell3d, bool draw_indexed
         draw_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count;
     LOG_TRACE(HW_GPU, "called, topology={}, count={}", draw_state.topology, draw_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count);
     UpdateTopology(maxwell3d);
-    // EDEN_NX2_DRAW_STATS=1: how many draws reach the rasterizer, and how many of them are empty
-    // (no elements or no instances) or skipped by a render-enable condition (diagnostic).
     static const bool stats_enabled = std::getenv("EDEN_NX2_DRAW_STATS") != nullptr;
     const bool execute = maxwell3d.ShouldExecute();
     TraceDrawIntake(maxwell3d, draw_indexed, instance_count, execute);
@@ -402,4 +397,4 @@ void Maxwell3D::DrawManager::ProcessDrawIndirect(Maxwell3D& maxwell3d) {
         maxwell3d.rasterizer->DrawIndirect();
     }
 }
-} // namespace Tegra::Engines
+}

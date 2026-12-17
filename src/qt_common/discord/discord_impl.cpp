@@ -33,15 +33,11 @@ namespace DiscordRPC {
 
 namespace {
 
-// The application registered for Eglantine's presence; it supplies the name
-// and the assets Discord resolves for external image URLs.
 constexpr char APPLICATION_ID[] = "1566479696022081606";
 
-// Community-maintained names and covers, keyed by title ID: <TITLEID>.txt and <TITLEID>.png
 constexpr char COVERS_HOST[] = "raw.githubusercontent.com";
 constexpr char COVERS_PATH[] = "/mushymeow/eglantine-covers/main/";
 
-// Fallback covers used by the game compatibility page, keyed by title name.
 constexpr char BOXART_HOST[] = "raw.githubusercontent.com";
 constexpr char BOXART_PATH[] = "/eden-emulator/boxart/refs/heads/master/img/";
 
@@ -80,7 +76,7 @@ bool RemoteImageExists(const std::string& host, const std::string& path) {
     return res && res->status == 200;
 }
 
-} // namespace
+}
 
 DiscordImpl::DiscordImpl(Core::System& system_) : system{system_}, ipc{APPLICATION_ID} {}
 
@@ -91,24 +87,19 @@ void DiscordImpl::Pause() {
 }
 
 std::string DiscordImpl::GetGameString(const std::string& title) {
-    // Convert to lowercase
     std::string icon_name = Common::ToLower(title);
 
-    // Replace spaces with dashes
     std::replace(icon_name.begin(), icon_name.end(), ' ', '-');
     boost::replace_all(icon_name, "é", "e");
 
-    // Remove non-alphanumeric characters but keep dashes
     std::erase_if(icon_name, [](char c) { return !std::isalnum(c) && c != '-'; });
 
-    // Remove dashes from the start and end of the string
     icon_name.erase(icon_name.begin(), std::find_if(icon_name.begin(), icon_name.end(),
                                                     [](int ch) { return ch != '-'; }));
     icon_name.erase(
         std::find_if(icon_name.rbegin(), icon_name.rend(), [](int ch) { return ch != '-'; }).base(),
         icon_name.end());
 
-    // Remove double dashes
     icon_name.erase(std::unique(icon_name.begin(), icon_name.end(),
                                 [](char a, char b) { return a == '-' && b == '-'; }),
                     icon_name.end());
@@ -140,14 +131,12 @@ void DiscordImpl::Update() {
         game_title.clear();
         system.GetAppLoader().ReadTitle(game_title);
 
-        // Read the version from the patched metadata so installed updates are reflected
         const FileSys::PatchManager pm(system.GetApplicationProcessProgramID(),
                                        system.GetFileSystemController(),
                                        system.GetContentProvider());
         const auto metadata = pm.GetControlMetadata();
         game_version = metadata.first != nullptr ? metadata.first->GetVersionString() : "";
         if (game_version.empty()) {
-            // Loose dumps without control data can still report a version from their RomFS
             system.GetAppLoader().ReadDisplayVersion(game_version);
         }
 
@@ -163,7 +152,6 @@ void DiscordImpl::Update() {
             return;
         }
 
-        // Fall back to the boxart used by the game compatibility page
         const std::string icon_name = GetGameString(game_title);
         const std::string boxart_path = fmt::format("{}{}.png", BOXART_PATH, icon_name);
         UpdateGameStatus(fmt::format("https://{}{}", BOXART_HOST, boxart_path),
@@ -183,4 +171,4 @@ void DiscordImpl::Update() {
     activity.buttons.push_back({DOWNLOAD_BUTTON_TEXT, DOWNLOAD_BUTTON_URL});
     ipc.SetActivity(activity);
 }
-} // namespace DiscordRPC
+}

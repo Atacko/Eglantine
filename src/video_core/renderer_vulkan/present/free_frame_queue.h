@@ -23,4 +23,4 @@ auto AcquireFreeFrame(Queue& queue, std::mutex& mutex, std::condition_variable& 
     return frame;
 }
 
-} // namespace Vulkan
+}

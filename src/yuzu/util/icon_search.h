@@ -32,7 +32,6 @@ enum class IconSearchStatus {
     InternalError,
 };
 
-// What a SteamGridDB-only search looks for.
 enum class SgdbArtKind {
     Icon,
     Hero,
@@ -46,10 +45,6 @@ struct IconSearchResult {
     std::string error;
 };
 
-// Looks an icon up by game name on switchiconshowdown.com, falling back to SteamGridDB when the
-// user has set an API key. The search runs in the background under one 10 second deadline; errors,
-// the API key prompt and the choice between several icons are handled here, so a caller only
-// connects IconSelected.
 class IconSearch : public QObject {
     Q_OBJECT
 public:
@@ -57,15 +52,12 @@ public:
     ~IconSearch() override;
 
     void Start(const QString& name, u64 title_id = 0);
-    // Searches SteamGridDB only and always lets the user pick, for the game details sidebar.
     void StartSteamGridDb(const QString& name, u64 title_id, SgdbArtKind kind);
     bool IsRunning() const;
 
 signals:
     void RunningChanged(bool running);
-    // A 256x256 PNG, and the canonical title when the name was an alias (else empty).
     void IconSelected(const QByteArray& png, const QString& resolved_title);
-    // A wide banner image (JPEG, at most HeroMaxWidth wide).
     void HeroSelected(const QByteArray& image);
 
 private:

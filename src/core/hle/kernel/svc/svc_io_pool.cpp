@@ -68,4 +68,4 @@ Result UnmapIoRegion64From32(Core::System& system, Handle io_region, uint32_t ad
     R_RETURN(UnmapIoRegion(system, io_region, address, size));
 }
 
-} // namespace Kernel::Svc
+}

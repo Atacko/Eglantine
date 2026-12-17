@@ -14,4 +14,4 @@ namespace Service::PCTL {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::PCTL
+}

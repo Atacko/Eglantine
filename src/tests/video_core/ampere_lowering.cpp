@@ -106,13 +106,12 @@ size_t CountOpcode(const Shader::IR::Program& program, Shader::IR::Opcode op) {
 
 TEST_CASE("Ampere capture follows code after a secondary-predicate EXIT", "[video_core][ampere]") {
     ProgramCaptureState capture;
-    constexpr Instruction conditional_exit{{0x0000794d, 0, 0, 0}}; // EXIT P0
+    constexpr Instruction conditional_exit{{0x0000794d, 0, 0, 0}};
     CHECK(capture.Observe(conditional_exit, 0) == ProgramCaptureState::Result::Continue);
     CHECK(capture.Observe(EXIT, 1) == ProgramCaptureState::Result::Complete);
 }
 
 TEST_CASE("Ampere BRA.CONV always branches and BRA.DIV never does", "[video_core][ampere]") {
-    // BRA.CONV UR6 skips Stg(8); BRA.DIV ~URZ falls through to Stg(8).
     const std::array<Instruction, 6> convergent{{
         PTR0,
         PTR1,
@@ -142,7 +141,7 @@ TEST_CASE("Ampere TLD.SCR.LZ takes its handle from a uniform register", "[video_
     const std::array<Instruction, 6> code{{
         PTR0,
         PTR1,
-        {{0x00047ab9, 0x00800800, 0x00000800, Sched}}, // ULDC UR4
+        {{0x00047ab9, 0x00800800, 0x00000800, Sched}},
         {{0x04087f66, 0x30000405, 0x089e0705, 0x001f4200}},
         Stg(5),
         EXIT,
@@ -375,7 +374,6 @@ TEST_CASE("Ampere guarded uniform comparisons keep the output when the guard is 
 
 TEST_CASE("Ampere gathers take arrays, per-pixel offsets and depth references",
           "[video_core][ampere]") {
-    // Ocarina: TLD4.R.2D.ARRAY
     {
         IrPools pools;
         CHECK(CountOpcode(
@@ -388,7 +386,6 @@ TEST_CASE("Ampere gathers take arrays, per-pixel offsets and depth references",
                   Shader::IR::Opcode::ImageGather) == 1);
     }
 
-    // Ocarina: @!P1 TLD4.R.PTP
     {
         IrPools pools;
         CHECK(CountOpcode(
@@ -400,7 +397,6 @@ TEST_CASE("Ampere gathers take arrays, per-pixel offsets and depth references",
                   Shader::IR::Opcode::ImageGather) == 1);
     }
 
-    // Ocarina: TLD4.R.DC
     {
         IrPools pools;
         CHECK(CountOpcode(
@@ -412,13 +408,11 @@ TEST_CASE("Ampere gathers take arrays, per-pixel offsets and depth references",
                   Shader::IR::Opcode::ImageGatherDref) == 1);
     }
 
-    // Offset mode 3 is not an offset form.
     CHECK_FALSE(static_cast<bool>(AnalyzeProgram(
         std::array{Instruction{{0x082c7b63, 0xb0801004, 0x001e3f2a, 0x00014200}}, EXIT})));
 
-    // A gather from a second descriptor buffer works with and without AOFFI.
-    const Instruction depth_gather{{0x180c7b63, 0x30800e1c, 0x001e4f0e, 0x000f4200}}; // binding 2
-    const Instruction plain_b14{{0x040a7b63, 0x33800408, 0x041e0f08, 0x100fc200}};    // binding 14
+    const Instruction depth_gather{{0x180c7b63, 0x30800e1c, 0x001e4f0e, 0x000f4200}};
+    const Instruction plain_b14{{0x040a7b63, 0x33800408, 0x041e0f08, 0x100fc200}};
     auto aoffi_b14 = plain_b14;
     aoffi_b14.words[2] |= 1U << 12;
 
@@ -467,7 +461,6 @@ TEST_CASE("Ampere Ocarina sign extends, uniform shifts and carries, LEA.HI and S
                   Shader::IR::Opcode::ImageAtomicOr32) == 1);
     }
 
-    // Aligned LDG.E.128 R216 succeeds natively while unaligned R218 is rejected by AnalyzeProgram.
     {
         const Instruction load{{0xd8d87381, 0, 0x001ead00, 0x000f2800}};
         IrPools pools;
@@ -626,4 +619,4 @@ TEST_CASE("Ampere MOV with a one-lane quad mask writes only that lane", "[video_
     }};
     REQUIRE(!static_cast<bool>(AnalyzeProgram(two_lanes)));
 }
-} // namespace
+}

@@ -11,15 +11,12 @@ namespace Kernel {
 
 Result KSessionRequest::SessionMappings::PushMap(KProcessAddress client, KProcessAddress server,
                                                  size_t size, KMemoryState state, size_t index) {
-    // At most 15 buffers of each type (4-bit descriptor counts).
     ASSERT(index < ((1ul << 4) - 1) * 3);
 
-    // Get the mapping.
     Mapping* mapping;
     if (index < NumStaticMappings) {
         mapping = std::addressof(m_static_mappings[index]);
     } else {
-        // Allocate a page for the extra mappings.
         if (m_mappings == nullptr) {
             KPageBuffer* page_buffer = KPageBuffer::Allocate(kernel);
             R_UNLESS(page_buffer != nullptr, ResultOutOfMemory);
@@ -30,7 +27,6 @@ Result KSessionRequest::SessionMappings::PushMap(KProcessAddress client, KProces
         mapping = std::addressof(m_mappings[index - NumStaticMappings]);
     }
 
-    // Set the mapping.
     mapping->Set(client, server, size, state);
 
     R_SUCCEED();
@@ -62,4 +58,4 @@ void KSessionRequest::SessionMappings::Finalize() {
     }
 }
 
-} // namespace Kernel
+}

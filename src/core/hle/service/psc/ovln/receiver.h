@@ -43,4 +43,4 @@ private:
     std::map<std::string, std::vector<std::pair<OverlayNotification, MessageFlags>>> message_sources;
 };
 
-} // namespace Service::PSC
+}

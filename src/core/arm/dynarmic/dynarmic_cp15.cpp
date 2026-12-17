@@ -45,15 +45,12 @@ std::optional<Callback> DynarmicCP15::CompileInternalOperation(bool two, unsigne
 CallbackOrAccessOneWord DynarmicCP15::CompileSendOneWord(bool two, unsigned opc1, CoprocReg CRn,
                                                          CoprocReg CRm, unsigned opc2) {
     if (!two && CRn == CoprocReg::C7 && opc1 == 0 && CRm == CoprocReg::C5 && opc2 == 4) {
-        // CP15_FLUSH_PREFETCH_BUFFER
-        // This is a dummy write, we ignore the value written here.
         return &dummy_value;
     }
 
     if (!two && CRn == CoprocReg::C7 && opc1 == 0 && CRm == CoprocReg::C10) {
         switch (opc2) {
         case 4:
-            // CP15_DATA_SYNC_BARRIER
             return Callback{
                 [](void*, std::uint32_t, std::uint32_t) -> std::uint64_t {
 #if defined(_MSC_VER) && defined(ARCHITECTURE_x86_64)
@@ -69,7 +66,6 @@ CallbackOrAccessOneWord DynarmicCP15::CompileSendOneWord(bool two, unsigned opc1
                 std::nullopt,
             };
         case 5:
-            // CP15_DATA_MEMORY_BARRIER
             return Callback{
                 [](void*, std::uint32_t, std::uint32_t) -> std::uint64_t {
 #if defined(_MSC_VER) && defined(ARCHITECTURE_x86_64)
@@ -87,7 +83,6 @@ CallbackOrAccessOneWord DynarmicCP15::CompileSendOneWord(bool two, unsigned opc1
     }
 
     if (!two && CRn == CoprocReg::C13 && opc1 == 0 && CRm == CoprocReg::C0 && opc2 == 2) {
-        // CP15_THREAD_UPRW
         return &uprw;
     }
 
@@ -106,10 +101,8 @@ CallbackOrAccessOneWord DynarmicCP15::CompileGetOneWord(bool two, unsigned opc1,
     if (!two && CRn == CoprocReg::C13 && opc1 == 0 && CRm == CoprocReg::C0) {
         switch (opc2) {
         case 2:
-            // CP15_THREAD_UPRW
             return &uprw;
         case 3:
-            // CP15_THREAD_URO
             return &uro;
         }
     }
@@ -121,7 +114,6 @@ CallbackOrAccessOneWord DynarmicCP15::CompileGetOneWord(bool two, unsigned opc1,
 
 CallbackOrAccessTwoWords DynarmicCP15::CompileGetTwoWords(bool two, unsigned opc, CoprocReg CRm) {
     if (!two && opc == 0 && CRm == CoprocReg::C14) {
-        // CNTPCT
         const auto callback = [](void* arg, u32, u32) -> u64 {
             const auto& parent_arg = *static_cast<ArmDynarmic32*>(arg);
             return parent_arg.m_system.CoreTiming().GetClockTicks();
@@ -157,4 +149,4 @@ std::optional<Callback> DynarmicCP15::CompileStoreWords(bool two, bool long_tran
     return std::nullopt;
 }
 
-} // namespace Core
+}

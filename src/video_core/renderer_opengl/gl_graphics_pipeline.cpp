@@ -79,10 +79,6 @@ GLenum AssemblyStage(size_t stage_index) {
     return GL_NONE;
 }
 
-/// Translates hardware transform feedback indices
-/// @param location Hardware location
-/// @return Pair of ARB_transform_feedback3 token stream first and third arguments
-/// @note Read https://www.khronos.org/registry/OpenGL/extensions/ARB/ARB_transform_feedback3.txt
 std::pair<GLint, GLint> TransformFeedbackEnum(u32 location) {
     const auto index = location / 4;
     if (index >= 8 && index <= 39) {
@@ -177,7 +173,7 @@ struct DefaultSpec {
 ConfigureFuncPtr ConfigureFunc(const std::array<Shader::Info, 5>& infos, u32 enabled_mask) {
     return FindSpec<SimpleVertexSpec, SimpleVertexFragmentSpec, DefaultSpec>(infos, enabled_mask);
 }
-} // Anonymous namespace
+}
 
 GraphicsPipeline::GraphicsPipeline(const Device& device, TextureCache& texture_cache_,
                                    BufferCache& buffer_cache_, ProgramManager& program_manager_,
@@ -266,7 +262,6 @@ GraphicsPipeline::GraphicsPipeline(const Device& device, TextureCache& texture_c
         if (force_context_flush || in_parallel) {
             std::scoped_lock lock{built_mutex};
             built_fence.Create();
-            // Flush this context to ensure compilation commands and fence are in the GPU pipe.
             glFlush();
             built_condvar.notify_one();
         } else {
@@ -315,7 +310,6 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
         const auto read_handle{[&](const auto& desc, u32 index) {
             if (desc.handle_program != ~0U) {
-                // Read by the shader from a storage buffer: computed for this draw.
                 return TexturePair(VideoCommon::EvaluateTextureHandle(
                                        info, desc.handle_program, *gpu_memory,
                                        [&](u32 cbuf) -> GPUVAddr {
@@ -593,8 +587,6 @@ void GraphicsPipeline::ConfigureTransformFeedbackImpl() const {
 }
 
 void GraphicsPipeline::GenerateTransformFeedbackState() {
-    // TODO(Rodrigo): Inject SKIP_COMPONENTS*_NV when required. An unimplemented message will signal
-    // when this is required.
     GLint* cursor{xfb_attribs.data()};
 
     num_xfb_buffers_active = 0;
@@ -628,7 +620,6 @@ void GraphicsPipeline::GenerateTransformFeedbackState() {
             const auto index = attribute / 4U;
 
             if (current_index == index) {
-                // Increase number of components of the previous attachment
                 ++cursor[-2];
                 continue;
             }
@@ -662,4 +653,4 @@ bool GraphicsPipeline::IsBuilt() noexcept {
     return is_built;
 }
 
-} // namespace OpenGL
+}

@@ -28,9 +28,7 @@ static void* EmitCallReadTrampoline(oaknut::CodeGenerator& code, T* this_, size_
     const auto info = Devirtualize<mfp>(this_);
     oaknut::Label l_addr, l_this;
     void* target = code.xptr<void*>();
-    // params = { this, vaddr, bitsize }
     code.LDR(X0, l_this);
-    // X1 = vaddr
     code.MOV(X2, bitsize);
     code.LDR(Xscratch0, l_addr);
     code.BR(Xscratch0);
@@ -48,10 +46,7 @@ static void* EmitCallWriteTrampoline(oaknut::CodeGenerator& code, T* this_, size
     const auto info = Devirtualize<mfp>(this_);
     oaknut::Label l_addr, l_this;
     void* target = code.xptr<void*>();
-    // params = { this, vaddr, value, bitsize }
     code.LDR(X0, l_this);
-    // X1 = vaddr
-    // X2 = value
     code.MOV(X3, bitsize);
     code.LDR(Xscratch0, l_addr);
     code.BR(Xscratch0);
@@ -621,4 +616,4 @@ void A64AddressSpace::RegisterNewBasicBlock(const IR::Block& block, const Emitte
     block_ranges.AddRange(range, descriptor);
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

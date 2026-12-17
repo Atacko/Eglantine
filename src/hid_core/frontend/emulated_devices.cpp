@@ -22,12 +22,9 @@ void EmulatedDevices::ReloadFromSettings() {
 }
 
 void EmulatedDevices::ReloadInput() {
-    // If you load any device here add the equivalent to the UnloadInput() function
 
-    // Native Mouse is mapped on port 1, pad 0
     const Common::ParamPackage mouse_params{"engine:mouse,port:1,pad:0"};
 
-    // Keyboard keys is mapped on port 1, pad 0 for normal keys, pad 1 for moddifier keys
     const Common::ParamPackage keyboard_params{"engine:keyboard,port:1"};
 
     std::size_t key_index = 0;
@@ -46,7 +43,6 @@ void EmulatedDevices::ReloadInput() {
     mouse_position_params.Set("threshold", 0.0f);
     mouse_stick_device = Common::Input::CreateInputDevice(mouse_position_params);
 
-    // First two axis are reserved for mouse position
     key_index = 2;
     for (auto& mouse_device : mouse_wheel_devices) {
         Common::ParamPackage mouse_wheel_params = mouse_params;
@@ -184,7 +180,6 @@ void EmulatedDevices::SetKeyboardButton(const Common::Input::CallbackStatus& cal
     auto& current_status = device_status.keyboard_values[index];
     current_status.toggle = new_status.toggle;
 
-    // Update button status with current status
     if (!current_status.toggle) {
         current_status.locked = false;
         if (current_status.value != new_status.value) {
@@ -192,14 +187,12 @@ void EmulatedDevices::SetKeyboardButton(const Common::Input::CallbackStatus& cal
             value_changed = true;
         }
     } else {
-        // Toggle button and lock status
         if (new_status.value && !current_status.locked) {
             current_status.locked = true;
             current_status.value = !current_status.value;
             value_changed = true;
         }
 
-        // Unlock button, ready for next press
         if (!new_status.value && current_status.locked) {
             current_status.locked = false;
         }
@@ -215,7 +208,6 @@ void EmulatedDevices::SetKeyboardButton(const Common::Input::CallbackStatus& cal
         return;
     }
 
-    // Index should be converted from NativeKeyboard to KeyboardKeyIndex
     UpdateKey(index, current_status.value);
 
     lock.unlock();
@@ -244,7 +236,6 @@ void EmulatedDevices::SetKeyboardModifier(const Common::Input::CallbackStatus& c
     auto& current_status = device_status.keyboard_moddifier_values[index];
     current_status.toggle = new_status.toggle;
 
-    // Update button status with current
     if (!current_status.toggle) {
         current_status.locked = false;
         if (current_status.value != new_status.value) {
@@ -252,14 +243,12 @@ void EmulatedDevices::SetKeyboardModifier(const Common::Input::CallbackStatus& c
             value_changed = true;
         }
     } else {
-        // Toggle button and lock status
         if (new_status.value && !current_status.locked) {
             current_status.locked = true;
             current_status.value = !current_status.value;
             value_changed = true;
         }
 
-        // Unlock button ready for next press
         if (!new_status.value && current_status.locked) {
             current_status.locked = false;
         }
@@ -316,7 +305,6 @@ void EmulatedDevices::SetMouseButton(const Common::Input::CallbackStatus& callba
     auto& current_status = device_status.mouse_button_values[index];
     current_status.toggle = new_status.toggle;
 
-    // Update button status with current
     if (!current_status.toggle) {
         current_status.locked = false;
         if (current_status.value != new_status.value) {
@@ -324,14 +312,12 @@ void EmulatedDevices::SetMouseButton(const Common::Input::CallbackStatus& callba
             value_changed = true;
         }
     } else {
-        // Toggle button and lock status
         if (new_status.value && !current_status.locked) {
             current_status.locked = true;
             current_status.value = !current_status.value;
             value_changed = true;
         }
 
-        // Unlock button ready for next press
         if (!new_status.value && current_status.locked) {
             current_status.locked = false;
         }
@@ -482,4 +468,4 @@ void EmulatedDevices::DeleteCallback(int key) {
     ASSERT_MSG(it != callback_list.end(), "Tried to delete non-existent callback {}", key);
     callback_list.erase(it);
 }
-} // namespace Core::HID
+}

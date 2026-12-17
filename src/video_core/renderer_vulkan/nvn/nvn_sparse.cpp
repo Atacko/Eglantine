@@ -20,21 +20,16 @@
 namespace Vulkan::Nvn {
 namespace {
 
-/// Sparse storages smaller than this stay ordinary images (a remap re-uploads them whole, which is
-/// cheap at this size).
 constexpr u64 MIN_SPARSE_STORAGE_BYTES = u64{8} << 20;
 
-/// Tiles one `NextVerifyTile` call looks at before giving up.
 constexpr u32 VERIFY_SCAN_LIMIT = 4096;
 
 u32 CeilDiv(u32 value, u32 divisor) {
     return (value + divisor - 1) / divisor;
 }
 
-} // Anonymous namespace
+}
 
-// Row batching follows mkw-recomp's 30af22de9062367d3831d3787d136a6f43ebe275
-// (runtime/gfx/vk/tex/vk_sparse.c). Vulkan lays out the blocks of a bind x first.
 void CompactSparseImageBinds(std::vector<VkSparseImageMemoryBind>& binds, u32 granule_x,
                              u32 granule_y) {
     if (binds.size() < 2 || granule_x == 0 || granule_y == 0) {
@@ -77,7 +72,6 @@ void CompactSparseImageBinds(std::vector<VkSparseImageMemoryBind>& binds, u32 gr
     binds.resize(count);
 }
 
-// ---- SparsePagePool ---------------------------------------------------------------------------
 
 SparsePagePool::SparsePagePool(const MemoryAllocator& allocator, u64 budget_bytes)
     : allocator_{allocator}, budget_{budget_bytes} {}
@@ -152,8 +146,6 @@ u32 SparsePagePool::AllocateLocked(u32 memory_type_bits) {
     if (used_ + PageBytes > budget_) {
         return NoPage;
     }
-    // A block was allocated for one mask of allowed memory types and the allocator picked one of
-    // them (it does not say which): only an image with the same mask is sure to accept it.
     const auto usable = [&](u32 page) {
         return blocks_[page / PagesPerBlock].type_bits == memory_type_bits;
     };
@@ -254,7 +246,7 @@ void SparsePagePool::TrimUnusedBlocks() {
     std::erase_if(free_, [&](u32 page) {
         return blocks_[page / PagesPerBlock].allocation == VK_NULL_HANDLE;
     });
-    ++free_generation_; // a failed allocation may fit after releasing another format's blocks
+    ++free_generation_;
 }
 
 SparsePagePool::Where SparsePagePool::Get(u32 page) const {
@@ -280,7 +272,6 @@ bool SparsePagePool::HasRoom() const {
     return used_ + PageBytes <= budget_;
 }
 
-// ---- SparseBacking ----------------------------------------------------------------------------
 
 std::shared_ptr<SparseBacking> SparseBacking::Make(const Storage& s, const Device& device,
                                                    u64 pool_size, const char*& reason) {
@@ -391,9 +382,6 @@ bool SparseBacking::Attach(Context::Impl& impl, const Storage& s, const char*& r
     }
     memory_type_bits_ = memory.memoryTypeBits;
     aspect_ = props.aspectMask;
-    // Tiles of the same guest bytes decode to the same texels when everything that shapes the
-    // decode and the host block layout matches: guest and host formats, the stand-in, the tile and
-    // host block shape, and the image's flags, usage and memory types.
     share_ = impl.SparseShareEnabled();
     {
         u64 h = 0xCBF29CE484222325ULL;
@@ -430,7 +418,6 @@ bool SparseBacking::Attach(Context::Impl& impl, const Storage& s, const char*& r
         reason = "the host has a mip tail the guest layout does not";
         return false;
     }
-    // Levels the guest keeps in its tail but the host binds in sparse blocks.
     tail_host_tiles_.clear();
     u32 slot = 0;
     for (u32 level = static_cast<u32>(layout_.level.size()); level < tail_first_lod_; ++level) {
@@ -462,8 +449,6 @@ bool SparseBacking::Attach(Context::Impl& impl, const Storage& s, const char*& r
                 local += heap.size;
             }
         }
-        // MKW also respects the usable budget and simulated heap limit. Keep physical memory
-        // as the fallback on devices without VK_EXT_memory_budget.
         if (impl.mario_kart_world) {
             const u64 budget = impl.device.GetDeviceMemoryBudget();
             if (budget != 0) {
@@ -475,9 +460,6 @@ bool SparseBacking::Attach(Context::Impl& impl, const Storage& s, const char*& r
         impl.sparse_pages = std::make_shared<SparsePagePool>(*impl.allocator, device_budget);
     }
     pool_ = impl.sparse_pages;
-    // MKW's foliage/lightmap atlas copies write the coarse levels without MapVirtual for
-    // their guest tail bytes. Keep host backing for these levels, as mkw-recomp does in
-    // runtime/gfx/vk/tex/vk_sparse.c (tail_alloc), rather than discarding those GPU writes.
     persistent_tails_ = impl.mario_kart_world && layout_.HasTail();
     if (persistent_tails_) {
         for (u32 layer = 0; layer < layout_.layers; ++layer) {
@@ -588,7 +570,7 @@ void SparseBacking::HostTilesOfTile(u32 id, std::vector<HostTile>& out) const {
             const u32 y = ref.y * layout_.tile_height + ky * granule_y_;
             const u32 slot = ky * host_per_x_ + kx;
             if (x >= level.width || y >= level.height) {
-                continue; // past the edge of the level: the host has no block there
+                continue;
             }
             out.push_back({ref.level, x, y, (std::min)(granule_x_, level.width - x),
                            (std::min)(granule_y_, level.height - y), slot});
@@ -614,8 +596,6 @@ Pool* SparseBacking::TileSource(Context::Impl& impl, const Storage& s, u32 id,
 }
 
 void TrackSparseTiles(Context::Impl& impl, std::span<SparseTileSource> sources) {
-    // Arm contiguous mapped pages together. Do not span holes, remaps, or pool
-    // boundaries. Each generation still describes exactly one guest tile.
     for (auto& source : sources) {
         source.generation = 0;
         const Pool* pool = source.physical;
@@ -654,7 +634,7 @@ void TrackSparseTiles(Context::Impl& impl, std::span<SparseTileSource> sources) 
 void SparseGuestSnapshot::CaptureOverwrite(Context::Impl& impl, const SparseTileSource& source) {
     *this = {};
     if (!source.physical) {
-        return; // Host-service writes explicitly notify GPU-only tiles.
+        return;
     }
     if (source.generation != 0) {
         pool_serial = source.physical->serial;
@@ -662,7 +642,6 @@ void SparseGuestSnapshot::CaptureOverwrite(Context::Impl& impl, const SparseTile
         generation = source.generation;
         return;
     }
-    // Only untracked CPU-visible backing needs a hash. Never gather a whole virtual texture.
     Common::ScratchBuffer<u8> scratch;
     if (const u8* bytes =
             impl.GuestBytes(*source.physical, source.offset, SPARSE_TILE_BYTES, scratch)) {
@@ -682,8 +661,6 @@ void SparseBacking::CaptureOverwrites(Context::Impl& impl, const Storage& s,
     if (!share_ || tiles.empty()) {
         return;
     }
-    // This path skips staging and can cover thousands of tiles. Keep scratch
-    // bounded and use the same page tracking as an ordinary tile upload.
     std::array<SparseTileSource, 64> batch;
     while (!tiles.empty()) {
         auto sources = std::span{batch}.first((std::min)(batch.size(), tiles.size()));
@@ -711,7 +688,6 @@ bool SparseBacking::TilePagesCurrent(Context::Impl& impl, const Storage& s, u32 
         if (page == SparsePagePool::NoPage) {
             return false;
         }
-        // A private page stays right for an unshareable tile; a shared one only for its key.
         if (shareable) {
             if (!pool_->HoldsKey(page, KeyOf(source, tile.slot, tile.width, tile.height))) {
                 return false;
@@ -753,12 +729,10 @@ bool SparseBacking::BindUnit(Context::Impl& impl, const Storage& s, bool tail, u
         pages[index] = SparsePagePool::NoPage;
     };
     if (bind) {
-        // Tiles mapped to the same guest bytes share a page, as they share memory on the console.
         u64 source = 0;
         const bool shared = share_ && !tail && TileSource(impl, s, id, source);
         bool all_reused = shared;
         const u64 epoch = impl.sparse_prepare_epoch;
-        // Memory for every host block first: a failure leaves nothing bound.
         const auto need = [&](u32 index, u32 width, u32 height) {
             if (pages[index] == SparsePagePool::NoPage) {
                 if (shared) {
@@ -881,8 +855,6 @@ void Context::Impl::WaitSparseImageBinds(const Storage& storage) {
                                          return entry.storage.get() == &storage;
                                      });
     if (flight != sparse_bind_flights.rend()) {
-        // Replacing an image changes which handle its Storage owns. The old image must first
-        // finish any submitted residency operation even if no consuming draw was submitted.
         static_cast<void>(sparse_bind_timeline.Wait(flight->value));
         RetireSparseBinds();
     }
@@ -982,7 +954,6 @@ VkResult Context::Impl::SubmitSparseBind(VkBindSparseInfo info,
                      std::chrono::duration<double, std::milli>(wait).count(), image_binds);
         }
         if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
-            // An accepted bind is still owned by the queue if a host fence query failed.
             std::scoped_lock lock{submit_mutex};
             result = device.GetLogical().WaitIdle();
         }
@@ -1015,8 +986,6 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
         BindUnit(impl, s, tail, id, false, image_binds, opaque_binds);
         unbound_now.push_back({tail, id, first, deferred_free_.size() - first});
     };
-    // The first unit that finds no page ends the allocating of this call; the generation is read
-    // first, so a page freed meanwhile makes the units worth trying again.
     bool exhausted = false;
     const u64 generation = pool_->FreeGeneration();
     ++impl.sparse_prepare_epoch;
@@ -1030,9 +999,6 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
             bool reused = false;
             if (want && have && share_ && !tail && (flags & Dirty) != 0 &&
                 !TilePagesCurrent(impl, s, id)) {
-                // The guest mapped other bytes here: move the tile to the page of its new source
-                // (or a private one). The new binds replace the old ones; the old pages go once
-                // the binds ran. Out of memory: unbind it, it waits like a starved tile.
                 const u32 slots = host_per_x_ * host_per_y_;
                 u32* pages = &tile_pages_[static_cast<size_t>(id) * slots];
                 std::vector<u32> old(pages, pages + slots);
@@ -1041,7 +1007,7 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
                 if (BindUnit(impl, s, false, id, true, image_binds, opaque_binds, &reused,
                              !exhausted && pool_->HasRoom())) {
                     rebound_now.push_back({id, std::move(old)});
-                    bound_pages_ = bound_before; // as many blocks bound as before
+                    bound_pages_ = bound_before;
                 } else {
                     std::copy(old.begin(), old.end(), pages);
                     unbind(false, id);
@@ -1064,7 +1030,7 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
                                     s.extent.width, s.extent.height, layout_.layers,
                                     pool_->UsedBytes() >> 20, pool_->BudgetBytes() >> 20);
                     }
-                    keep.push_back(id); // tried again at the next use
+                    keep.push_back(id);
                     continue;
                 }
                 flags |= Bound;
@@ -1075,9 +1041,6 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
             }
             flags &= static_cast<u8>(~Queued);
             if (reused) {
-                // Its shared page already holds these bytes' texels (uploaded or GPU-written
-                // earlier in the stream): uploading the guest bytes again could only undo a
-                // GPU write the console would show through every alias.
                 flags &= static_cast<u8>(~Dirty);
             }
             if (mapped && (flags & Dirty) != 0) {
@@ -1087,7 +1050,6 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
         pending = std::move(keep);
     };
     if (persistent_tails_) {
-        // Reserve the small coarse levels before spending the budget on the detailed tiles.
         process(true, pending_tails_, tail_flags_);
         process(false, pending_tiles_, tile_flags_);
     } else {
@@ -1099,7 +1061,6 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
     starved_generation_ = generation;
     bool queued = false;
     if (!image_binds.empty() || !opaque_binds.empty()) {
-        // Flush recorded replay submissions before submitting the residency change.
         impl.FlushSubmitBatch();
         if (impl.mario_kart_world) {
             CompactSparseImageBinds(image_binds, granule_x_, granule_y_);
@@ -1145,8 +1106,6 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
             LOG_ERROR(Render_Vulkan, "[nvn] sparse texture {}x{}x{}: binding {} blocks failed ({})",
                       s.extent.width, s.extent.height, layout_.layers,
                       image_binds.size() + opaque_binds.size(), static_cast<int>(result));
-            // A rejected submission left the old bindings in place. Give new claims back and
-            // retain the ones still mapped so the units can be tried again safely.
             const size_t old_detached = deferred_free_.size();
             for (const auto& [tail, id] : bound_now) {
                 u8& flags = tail ? tail_flags_[id] : tile_flags_[id];
@@ -1224,4 +1183,4 @@ bool SparseBacking::Prepare(Context::Impl& impl, const Storage& s, Uploads& uplo
     return true;
 }
 
-} // namespace Vulkan::Nvn
+}

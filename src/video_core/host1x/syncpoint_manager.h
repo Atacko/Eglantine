@@ -58,14 +58,9 @@ public:
 
     void IncrementGuest(u32 syncpoint_id);
 
-    /// Called with a syncpoint's new guest value on every guest increment, before the value is
-    /// published and the actions it meets run (empty to stop). Switch 2 clients read syncpoint values from a page the
-    /// gsv service fills, and an action may wake a client that reads it right away.
     using GuestMirror = std::function<void(u32 syncpoint_id, u32 value)>;
     void SetGuestMirror(GuestMirror mirror);
 
-    /// Runs func with guest increments held off, so a copy of the guest values it makes can't
-    /// overwrite a newer value the mirror wrote.
     template <typename Func>
     void WithGuestValuesStable(Func&& func) {
         std::scoped_lock lk(guard);
@@ -74,14 +69,8 @@ public:
 
     void IncrementHost(u32 syncpoint_id);
 
-    /// Save states (same-boot load): puts a guest-only syncpoint back to an earlier value. Only
-    /// for a syncpoint one service owns and has stopped using; actions still registered wait
-    /// for values above the old one and stay registered.
     void SetGuestValueForSaveState(u32 syncpoint_id, u32 value);
 
-    /// Save states (same-boot load, GPU idle): moves a syncpoint's guest and host values back to
-    /// the saved ones, which the restored guest memory counts from. Actions still registered are
-    /// moved back by the same amount, so they stay as many increments away as before.
     void RewindForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value);
 
     void WaitGuest(u32 syncpoint_id, u32 expected_value);
@@ -116,11 +105,11 @@ private:
     std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> host_action_storage;
 
     std::mutex guard;
-    GuestMirror guest_mirror; ///< Guarded by `guard`.
+    GuestMirror guest_mirror;
     std::condition_variable wait_guest_cv;
     std::condition_variable wait_host_cv;
 };
 
-} // namespace Host1x
+}
 
-} // namespace Tegra
+}

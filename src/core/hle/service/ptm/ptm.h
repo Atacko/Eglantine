@@ -14,4 +14,4 @@ namespace Service::PTM {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::PTM
+}

@@ -111,4 +111,4 @@ void* DynamicLibrary::GetSymbolAddress(const char* name) const {
 #endif
 }
 
-} // namespace Common
+}

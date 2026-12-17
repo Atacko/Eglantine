@@ -17,8 +17,6 @@ namespace VideoCommon {
 using Tegra::Texture::TICEntry;
 using VideoCore::Surface::PixelFormat;
 
-// Native descriptors address the selected view directly. The legacy NVN
-// layer-base bookkeeping is not an additional array prefix for this ABI.
 inline TICEntry TextureViewHeader(TICEntry entry, bool native) {
     if (native) {
         entry.layer_base_0_2.Assign(0);
@@ -59,8 +57,7 @@ struct ImageInfo {
     bool forced_flushed = false;
     bool dma_downloaded = false;
     bool is_sparse = false;
-    // ASTC data whose blocks carry no alpha: re-compressed to BC1 instead of BC3 (half the size).
     bool astc_opaque = false;
 };
 
-} // namespace VideoCommon
+}

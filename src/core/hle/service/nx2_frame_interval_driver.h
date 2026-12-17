@@ -15,10 +15,6 @@
 
 namespace Service::Nx2FrameInterval {
 
-/// Hyrule Warriors with hyrule_dynamic_fps: 30 fps (the split-screen interval) while 60 can't be
-/// held, so slowdowns don't slow the game down; with hyrule_30fps: always 30 fps. Hands the game's
-/// own value back when both are off. Called once per guest present by whichever path presents:
-/// the nx2:vi2 service, or nvnQueuePresentTexture when the NVN renderer (VTX-HLE) replaces it.
 class Driver {
 public:
     void Update(Core::Memory::Memory& memory, const Kernel::KProcess& process,
@@ -77,11 +73,11 @@ public:
 
 private:
     Controller m_controller;
-    std::optional<u32> m_game_frame_interval; ///< The game's value while Eden owns the interval
+    std::optional<u32> m_game_frame_interval;
     u32 m_presents{};
     u32 m_at_two{};
     u32 m_probes{};
     bool m_locked{};
 };
 
-} // namespace Service::Nx2FrameInterval
+}

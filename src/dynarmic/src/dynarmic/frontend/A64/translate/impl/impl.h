@@ -70,32 +70,26 @@ struct TranslatorVisitor final {
     IR::U32U64 ShiftReg(size_t bitsize, Reg reg, Imm<2> shift, IR::U8 amount);
     IR::U32U64 ExtendReg(size_t bitsize, Reg reg, Imm<3> option, u8 shift);
 
-    // Data processing - Immediate - PC relative addressing
     bool ADR(Imm<2> immlo, Imm<19> immhi, Reg Rd);
     bool ADRP(Imm<2> immlo, Imm<19> immhi, Reg Rd);
 
-    // Data processing - Immediate - Add/Sub (with tag)
     bool ADDG(Imm<6> offset_imm, Imm<4> tag_offset, Reg Rn, Reg Rd);
     bool SUBG(Imm<6> offset_imm, Imm<4> tag_offset, Reg Rn, Reg Rd);
 
-    // Data processing - Immediate - Add/Sub
     bool ADD_imm(bool sf, Imm<2> shift, Imm<12> imm12, Reg Rn, Reg Rd);
     bool ADDS_imm(bool sf, Imm<2> shift, Imm<12> imm12, Reg Rn, Reg Rd);
     bool SUB_imm(bool sf, Imm<2> shift, Imm<12> imm12, Reg Rn, Reg Rd);
     bool SUBS_imm(bool sf, Imm<2> shift, Imm<12> imm12, Reg Rn, Reg Rd);
 
-    // Data processing - Immediate - Logical
     bool AND_imm(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, Reg Rd);
     bool ORR_imm(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, Reg Rd);
     bool EOR_imm(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, Reg Rd);
     bool ANDS_imm(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, Reg Rd);
 
-    // Data processing - Immediate - Move Wide
     bool MOVN(bool sf, Imm<2> hw, Imm<16> imm16, Reg Rd);
     bool MOVZ(bool sf, Imm<2> hw, Imm<16> imm16, Reg Rd);
     bool MOVK(bool sf, Imm<2> hw, Imm<16> imm16, Reg Rd);
 
-    // Data processing - Immediate - Bitfield
     bool SBFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, Reg Rd);
     bool BFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, Reg Rd);
     bool UBFM(bool sf, bool N, Imm<6> immr, Imm<6> imms, Reg Rn, Reg Rd);
@@ -107,13 +101,10 @@ struct TranslatorVisitor final {
     bool SXTH_2(Reg Rn, Reg Rd);
     bool SXTW(Reg Rn, Reg Rd);
 
-    // Data processing - Immediate - Extract
     bool EXTR(bool sf, bool N, Reg Rm, Imm<6> imms, Reg Rn, Reg Rd);
 
-    // Conditional branch
     bool B_cond(Imm<19> imm19, Cond cond);
 
-    // Exception generation
     bool SVC(Imm<16> imm16);
     bool HVC(Imm<16> imm16);
     bool SMC(Imm<16> imm16);
@@ -123,7 +114,6 @@ struct TranslatorVisitor final {
     bool DCPS2(Imm<16> imm16);
     bool DCPS3(Imm<16> imm16);
 
-    // System
     bool MSR_imm(Imm<3> op1, Imm<4> CRm, Imm<3> op2);
     bool HINT(Imm<4> CRm, Imm<3> op2);
     bool NOP();
@@ -159,17 +149,14 @@ struct TranslatorVisitor final {
     bool SYSL(Imm<3> op1, Imm<4> CRn, Imm<4> CRm, Imm<3> op2, Reg Rt);
     bool MRS(Imm<1> o0, Imm<3> op1, Imm<4> CRn, Imm<4> CRm, Imm<3> op2, Reg Rt);
 
-    // System - Flag manipulation instructions
     bool CFINV();
     bool RMIF(Imm<6> lsb, Reg Rn, Imm<4> mask);
     bool SETF8(Reg Rn);
     bool SETF16(Reg Rn);
 
-    // System - Flag format instructions
     bool XAFlag();
     bool AXFlag();
 
-    // SYS: Data Cache
     bool DC_IVAC(Reg Rt);
     bool DC_ISW(Reg Rt);
     bool DC_CSW(Reg Rt);
@@ -180,12 +167,10 @@ struct TranslatorVisitor final {
     bool DC_CVAP(Reg Rt);
     bool DC_CIVAC(Reg Rt);
 
-    // SYS: Instruction Cache
     bool IC_IALLU();
     bool IC_IALLUIS();
     bool IC_IVAU(Reg Rt);
 
-    // Unconditional branch (Register)
     bool BR(Reg Rn);
     bool BRA(bool Z, bool M, Reg Rn, Reg Rm);
     bool BLR(Reg Rn);
@@ -196,23 +181,19 @@ struct TranslatorVisitor final {
     bool ERETA(bool M);
     bool DRPS();
 
-    // Unconditional branch (immediate)
     bool B_uncond(Imm<26> imm26);
     bool BL(Imm<26> imm26);
 
-    // Compare and branch (immediate)
     bool CBZ(bool sf, Imm<19> imm19, Reg Rt);
     bool CBNZ(bool sf, Imm<19> imm19, Reg Rt);
     bool TBZ(Imm<1> b5, Imm<5> b40, Imm<14> imm14, Reg Rt);
     bool TBNZ(Imm<1> b5, Imm<5> b40, Imm<14> imm14, Reg Rt);
 
-    // Loads and stores - Advanced SIMD Load/Store multiple structures
     bool STx_mult_1(bool Q, Imm<4> opcode, Imm<2> size, Reg Rn, Vec Vt);
     bool STx_mult_2(bool Q, Reg Rm, Imm<4> opcode, Imm<2> size, Reg Rn, Vec Vt);
     bool LDx_mult_1(bool Q, Imm<4> opcode, Imm<2> size, Reg Rn, Vec Vt);
     bool LDx_mult_2(bool Q, Reg Rm, Imm<4> opcode, Imm<2> size, Reg Rn, Vec Vt);
 
-    // Loads and stores - Advanced SIMD Load/Store single structures
     bool ST1_sngl_1(bool Q, Imm<2> upper_opcode, bool S, Imm<2> size, Reg Rn, Vec Vt);
     bool ST1_sngl_2(bool Q, Reg Rm, Imm<2> upper_opcode, bool S, Imm<2> size, Reg Rn, Vec Vt);
     bool ST3_sngl_1(bool Q, Imm<2> upper_opcode, bool S, Imm<2> size, Reg Rn, Vec Vt);
@@ -238,7 +219,6 @@ struct TranslatorVisitor final {
     bool LD4R_1(bool Q, Imm<2> size, Reg Rn, Vec Vt);
     bool LD4R_2(bool Q, Reg Rm, Imm<2> size, Reg Rn, Vec Vt);
 
-    // Loads and stores - Load/Store Exclusive
     bool STXR(Imm<2> size, Reg Rs, Reg Rn, Reg Rt);
     bool STLXR(Imm<2> size, Reg Rs, Reg Rn, Reg Rt);
     bool STXP(Imm<1> size, Reg Rs, Reg Rt2, Reg Rn, Reg Rt);
@@ -256,24 +236,20 @@ struct TranslatorVisitor final {
     bool CASH(bool L, Reg Rs, bool o0, Reg Rn, Reg Rt);
     bool CAS(bool sz, bool L, Reg Rs, bool o0, Reg Rn, Reg Rt);
 
-    // Loads and stores - Load register (literal)
     bool LDR_lit_gen(bool opc_0, Imm<19> imm19, Reg Rt);
     bool LDR_lit_fpsimd(Imm<2> opc, Imm<19> imm19, Vec Vt);
     bool LDRSW_lit(Imm<19> imm19, Reg Rt);
     bool PRFM_lit(Imm<19> imm19, Imm<5> prfop);
 
-    // Loads and stores - Load/Store no-allocate pair
     bool STNP_LDNP_gen(Imm<1> upper_opc, Imm<1> L, Imm<7> imm7, Reg Rt2, Reg Rn, Reg Rt);
     bool STNP_LDNP_fpsimd(Imm<2> opc, Imm<1> L, Imm<7> imm7, Vec Vt2, Reg Rn, Vec Vt);
 
-    // Loads and stores - Load/Store register pair
     bool STP_LDP_gen(Imm<2> opc, bool not_postindex, bool wback, Imm<1> L, Imm<7> imm7, Reg Rt2, Reg Rn, Reg Rt);
     bool STP_LDP_fpsimd(Imm<2> opc, bool not_postindex, bool wback, Imm<1> L, Imm<7> imm7, Vec Vt2, Reg Rn, Vec Vt);
     bool STGP_1(Imm<7> offset_imm, Reg Rt2, Reg Rn, Reg Rt);
     bool STGP_2(Imm<7> offset_imm, Reg Rt2, Reg Rn, Reg Rt);
     bool STGP_3(Imm<7> offset_imm, Reg Rt2, Reg Rn, Reg Rt);
 
-    // Loads and stores - Load/Store register (immediate)
     bool STRx_LDRx_imm_1(Imm<2> size, Imm<2> opc, Imm<9> imm9, bool not_postindex, Reg Rn, Reg Rt);
     bool STRx_LDRx_imm_2(Imm<2> size, Imm<2> opc, Imm<12> imm12, Reg Rn, Reg Rt);
     bool STURx_LDURx(Imm<2> size, Imm<2> opc, Imm<9> imm9, Reg Rn, Reg Rt);
@@ -286,7 +262,6 @@ struct TranslatorVisitor final {
     bool STUR_fpsimd(Imm<2> size, Imm<1> opc_1, Imm<9> imm9, Reg Rn, Vec Vt);
     bool LDUR_fpsimd(Imm<2> size, Imm<1> opc_1, Imm<9> imm9, Reg Rn, Vec Vt);
 
-    // Loads and stores - Load/Store register (unprivileged)
     bool STTRB(Imm<9> imm9, Reg Rn, Reg Rt);
     bool LDTRB(Imm<9> imm9, Reg Rn, Reg Rt);
     bool LDTRSB(Imm<2> opc, Imm<9> imm9, Reg Rn, Reg Rt);
@@ -297,7 +272,6 @@ struct TranslatorVisitor final {
     bool LDTR(Imm<2> size, Imm<9> imm9, Reg Rn, Reg Rt);
     bool LDTRSW(Imm<9> imm9, Reg Rn, Reg Rt);
 
-    // Loads and stores - Atomic memory options
     bool LDADDB(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
     bool LDCLRB(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
     bool LDEORB(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
@@ -329,8 +303,6 @@ struct TranslatorVisitor final {
     bool SWP(bool A, bool R, Reg Rs, Reg Rn, Reg Rt);
     bool LDAPR(Reg Rn, Reg Rt);
 
-    // ARMv8.1+ forms decoded for Switch 2 code (load_store_atomic.cpp, pointer_authentication.cpp,
-    // memory_tagging.cpp)
     bool AtomicMemOp(Imm<2> size, bool A, bool R, Reg Rs, Imm<4> op, Reg Rn, Reg Rt);
     bool LDAPR_sz(Imm<2> size, Reg Rn, Reg Rt);
     bool CompareAndSwap(Imm<2> size, bool L, Reg Rs, bool o0, Reg Rn, Reg Rt);
@@ -340,13 +312,11 @@ struct TranslatorVisitor final {
     bool STG_family(Imm<2> opc, Imm<9> imm9, Imm<2> mode, Reg Rn, Reg Rt);
     bool STGP(Imm<2> mode, Imm<7> imm7, Reg Rt2, Reg Rn, Reg Rt);
 
-    // Loads and stores - Load/Store register (register offset)
     bool STRx_reg(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3> option, bool S, Reg Rn, Reg Rt);
     bool LDRx_reg(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3> option, bool S, Reg Rn, Reg Rt);
     bool STR_reg_fpsimd(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3> option, bool S, Reg Rn, Vec Vt);
     bool LDR_reg_fpsimd(Imm<2> size, Imm<1> opc_1, Reg Rm, Imm<3> option, bool S, Reg Rn, Vec Vt);
 
-    // Loads and stores - Load/Store memory tags
     bool STG_1(Imm<9> imm9, Reg Rn);
     bool STG_2(Imm<9> imm9, Reg Rn);
     bool STG_3(Imm<9> imm9, Reg Rn);
@@ -363,10 +333,8 @@ struct TranslatorVisitor final {
     bool STZ2G_3(Imm<9> offset_imm, Reg Rn);
     bool LDGV(Reg Rn, Reg Rt);
 
-    // Loads and stores - Load/Store register (pointer authentication)
     bool LDRA(bool M, bool S, Imm<9> imm9, bool W, Reg Rn, Reg Rt);
 
-    // Data Processing - Register - 2 source
     bool UDIV(bool sf, Reg Rm, Reg Rn, Reg Rd);
     bool SDIV(bool sf, Reg Rm, Reg Rn, Reg Rd);
     bool LSLV(bool sf, Reg Rm, Reg Rn, Reg Rd);
@@ -381,7 +349,6 @@ struct TranslatorVisitor final {
     bool GMI(Reg Rm, Reg Rn, Reg Rd);
     bool SUBPS(Reg Rm, Reg Rn, Reg Rd);
 
-    // Data Processing - Register - 1 source
     bool RBIT_int(bool sf, Reg Rn, Reg Rd);
     bool REV16_int(bool sf, Reg Rn, Reg Rd);
     bool REV(bool sf, bool opc_0, Reg Rn, Reg Rd);
@@ -393,7 +360,6 @@ struct TranslatorVisitor final {
     bool AUTDA(bool Z, Reg Rn, Reg Rd);
     bool AUTDB(bool Z, Reg Rn, Reg Rd);
 
-    // Data Processing - Register - Logical (shifted register)
     bool AND_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd);
     bool BIC_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd);
     bool ORR_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd);
@@ -403,37 +369,31 @@ struct TranslatorVisitor final {
     bool ANDS_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd);
     bool BICS(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd);
 
-    // Data Processing - Register - Add/Sub (shifted register)
     bool ADD_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd);
     bool ADDS_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd);
     bool SUB_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd);
     bool SUBS_shift(bool sf, Imm<2> shift, Reg Rm, Imm<6> imm6, Reg Rn, Reg Rd);
 
-    // Data Processing - Register - Add/Sub (shifted register)
     bool ADD_ext(bool sf, Reg Rm, Imm<3> option, Imm<3> imm3, Reg Rn, Reg Rd);
     bool ADDS_ext(bool sf, Reg Rm, Imm<3> option, Imm<3> imm3, Reg Rn, Reg Rd);
     bool SUB_ext(bool sf, Reg Rm, Imm<3> option, Imm<3> imm3, Reg Rn, Reg Rd);
     bool SUBS_ext(bool sf, Reg Rm, Imm<3> option, Imm<3> imm3, Reg Rn, Reg Rd);
 
-    // Data Processing - Register - Add/Sub (with carry)
     bool ADC(bool sf, Reg Rm, Reg Rn, Reg Rd);
     bool ADCS(bool sf, Reg Rm, Reg Rn, Reg Rd);
     bool SBC(bool sf, Reg Rm, Reg Rn, Reg Rd);
     bool SBCS(bool sf, Reg Rm, Reg Rn, Reg Rd);
 
-    // Data Processing - Register - Conditional compare
     bool CCMN_reg(bool sf, Reg Rm, Cond cond, Reg Rn, Imm<4> nzcv);
     bool CCMP_reg(bool sf, Reg Rm, Cond cond, Reg Rn, Imm<4> nzcv);
     bool CCMN_imm(bool sf, Imm<5> imm5, Cond cond, Reg Rn, Imm<4> nzcv);
     bool CCMP_imm(bool sf, Imm<5> imm5, Cond cond, Reg Rn, Imm<4> nzcv);
 
-    // Data Processing - Register - Conditional select
     bool CSEL(bool sf, Reg Rm, Cond cond, Reg Rn, Reg Rd);
     bool CSINC(bool sf, Reg Rm, Cond cond, Reg Rn, Reg Rd);
     bool CSINV(bool sf, Reg Rm, Cond cond, Reg Rn, Reg Rd);
     bool CSNEG(bool sf, Reg Rm, Cond cond, Reg Rn, Reg Rd);
 
-    // Data Processing - Register - 3 source
     bool MADD(bool sf, Reg Rm, Reg Ra, Reg Rn, Reg Rd);
     bool MSUB(bool sf, Reg Rm, Reg Ra, Reg Rn, Reg Rd);
     bool SMADDL(Reg Rm, Reg Ra, Reg Rn, Reg Rd);
@@ -443,13 +403,11 @@ struct TranslatorVisitor final {
     bool UMSUBL(Reg Rm, Reg Ra, Reg Rn, Reg Rd);
     bool UMULH(Reg Rm, Reg Rn, Reg Rd);
 
-    // Data Processing - FP and SIMD - AES
     bool AESE(Vec Vn, Vec Vd);
     bool AESD(Vec Vn, Vec Vd);
     bool AESMC(Vec Vn, Vec Vd);
     bool AESIMC(Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SHA
     bool SHA1C(Vec Vm, Vec Vn, Vec Vd);
     bool SHA1P(Vec Vm, Vec Vn, Vec Vd);
     bool SHA1M(Vec Vm, Vec Vn, Vec Vd);
@@ -461,10 +419,8 @@ struct TranslatorVisitor final {
     bool SHA1SU1(Vec Vn, Vec Vd);
     bool SHA256SU0(Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Scalar copy
     bool DUP_elt_1(Imm<5> imm5, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Scalar three
     bool FMULX_vec_1(Vec Vm, Vec Vn, Vec Vd);
     bool FMULX_vec_2(bool sz, Vec Vm, Vec Vn, Vec Vd);
     bool FCMEQ_reg_1(Vec Vm, Vec Vn, Vec Vd);
@@ -484,7 +440,6 @@ struct TranslatorVisitor final {
     bool FACGT_1(Vec Vm, Vec Vn, Vec Vd);
     bool FACGT_2(bool sz, Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Two register misc FP16
     bool FCVTNS_1(Vec Vn, Vec Vd);
     bool FCVTMS_1(Vec Vn, Vec Vd);
     bool FCVTAS_1(Vec Vn, Vec Vd);
@@ -506,7 +461,6 @@ struct TranslatorVisitor final {
     bool FCVTZU_int_1(Vec Vn, Vec Vd);
     bool FRSQRTE_1(Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Two register misc
     bool FCVTNS_2(bool sz, Vec Vn, Vec Vd);
     bool FCVTMS_2(bool sz, Vec Vn, Vec Vd);
     bool FCVTAS_2(bool sz, Vec Vn, Vec Vd);
@@ -528,7 +482,6 @@ struct TranslatorVisitor final {
     bool FCVTZU_int_2(bool sz, Vec Vn, Vec Vd);
     bool FRSQRTE_2(bool sz, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Scalar two register misc FP16
     bool FCVTNS_3(bool Q, Vec Vn, Vec Vd);
     bool FCVTMS_3(bool Q, Vec Vn, Vec Vd);
     bool FCVTAS_3(bool Q, Vec Vn, Vec Vd);
@@ -549,7 +502,6 @@ struct TranslatorVisitor final {
     bool FCVTZU_int_3(bool Q, Vec Vn, Vec Vd);
     bool FRSQRTE_3(bool Q, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Scalar two register misc
     bool FCVTNS_4(bool Q, bool sz, Vec Vn, Vec Vd);
     bool FCVTMS_4(bool Q, bool sz, Vec Vn, Vec Vd);
     bool FCVTAS_4(bool Q, bool sz, Vec Vn, Vec Vd);
@@ -570,13 +522,11 @@ struct TranslatorVisitor final {
     bool FCVTZU_int_4(bool Q, bool sz, Vec Vn, Vec Vd);
     bool FRSQRTE_4(bool Q, bool sz, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Scalar three same extra
     bool SQRDMLAH_vec_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SQRDMLAH_vec_2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SQRDMLSH_vec_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SQRDMLSH_vec_2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Scalar two-register misc
     bool SUQADD_1(Imm<2> size, Vec Vn, Vec Vd);
     bool SQABS_1(Imm<2> size, Vec Vn, Vec Vd);
     bool CMGT_zero_1(Imm<2> size, Vec Vn, Vec Vd);
@@ -593,7 +543,6 @@ struct TranslatorVisitor final {
     bool UQXTN_1(Imm<2> size, Vec Vn, Vec Vd);
     bool FCVTXN_1(bool sz, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Scalar pairwise
     bool ADDP_pair(Imm<2> size, Vec Vn, Vec Vd);
     bool FMAXNMP_pair_1(Vec Vn, Vec Vd);
     bool FMAXNMP_pair_2(bool sz, Vec Vn, Vec Vd);
@@ -606,12 +555,10 @@ struct TranslatorVisitor final {
     bool FMINP_pair_1(Vec Vn, Vec Vd);
     bool FMINP_pair_2(bool sz, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Scalar three different
     bool SQDMLAL_vec_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SQDMLSL_vec_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SQDMULL_vec_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Scalar three same
     bool SQADD_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SQSUB_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool CMGT_reg_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
@@ -635,7 +582,6 @@ struct TranslatorVisitor final {
     bool CMEQ_reg_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SQRDMULH_vec_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Scalar shift by immediate
     bool SSHR_1(Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
     bool SSRA_1(Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
     bool SRSHR_1(Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
@@ -661,7 +607,6 @@ struct TranslatorVisitor final {
     bool UCVTF_fix_1(Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
     bool FCVTZU_fix_1(Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Scalar x indexed element
     bool SQDMLAL_elt_1(Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd);
     bool SQDMLSL_elt_1(Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd);
     bool SQDMULL_elt_1(Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd);
@@ -678,11 +623,9 @@ struct TranslatorVisitor final {
     bool FMULX_elt_1(Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd);
     bool FMULX_elt_2(bool sz, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Table Lookup
     bool TBL(bool Q, Vec Vm, Imm<2> len, size_t Vn, Vec Vd);
     bool TBX(bool Q, Vec Vm, Imm<2> len, size_t Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Permute
     bool UZP1(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool TRN1(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool ZIP1(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
@@ -690,10 +633,8 @@ struct TranslatorVisitor final {
     bool TRN2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool ZIP2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Extract
     bool EXT(bool Q, Vec Vm, Imm<4> imm4, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Copy
     bool DUP_elt_2(bool Q, Imm<5> imm5, Vec Vn, Vec Vd);
     bool DUP_gen(bool Q, Imm<5> imm5, Reg Rn, Vec Vd);
     bool SMOV(bool Q, Imm<5> imm5, Vec Vn, Reg Rd);
@@ -701,7 +642,6 @@ struct TranslatorVisitor final {
     bool INS_gen(Imm<5> imm5, Reg Rn, Vec Vd);
     bool INS_elt(Imm<5> imm5, Imm<4> imm4, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Three same
     bool FMULX_vec_3(bool Q, Vec Vm, Vec Vn, Vec Vd);
     bool FCMEQ_reg_3(bool Q, Vec Vm, Vec Vn, Vec Vd);
     bool FRECPS_3(bool Q, Vec Vm, Vec Vn, Vec Vd);
@@ -727,13 +667,11 @@ struct TranslatorVisitor final {
     bool FMINNMP_vec_1(bool Q, Vec Vm, Vec Vn, Vec Vd);
     bool FMINP_vec_1(bool Q, Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Three same extra
     bool SDOT_vec(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool UDOT_vec(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool FCMLA_vec(bool Q, Imm<2> size, Vec Vm, Imm<2> rot, Vec Vn, Vec Vd);
     bool FCADD_vec(bool Q, Imm<2> size, Vec Vm, Imm<1> rot, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Two register misc
     bool REV64_asimd(bool Q, Imm<2> size, Vec Vn, Vec Vd);
     bool REV16_asimd(bool Q, Imm<2> size, Vec Vn, Vec Vd);
     bool SADDLP(bool Q, Imm<2> size, Vec Vn, Vec Vd);
@@ -792,7 +730,6 @@ struct TranslatorVisitor final {
     bool FRINT32Z_1(bool Q, bool sz, Vec Vn, Vec Vd);
     bool FRINT64Z_1(bool Q, bool sz, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD across lanes
     bool SADDLV(bool Q, Imm<2> size, Vec Vn, Vec Vd);
     bool SMAXV(bool Q, Imm<2> size, Vec Vn, Vec Vd);
     bool SMINV(bool Q, Imm<2> size, Vec Vn, Vec Vd);
@@ -809,7 +746,6 @@ struct TranslatorVisitor final {
     bool UMAXV(bool Q, Imm<2> size, Vec Vn, Vec Vd);
     bool UMINV(bool Q, Imm<2> size, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD three different
     bool SADDL(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SADDW(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SSUBL(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
@@ -837,7 +773,6 @@ struct TranslatorVisitor final {
     bool SQDMLSL_vec_2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SQDMULL_vec_2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD three same
     bool SHADD(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SRHADD(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SHSUB(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
@@ -920,12 +855,10 @@ struct TranslatorVisitor final {
     bool CMEQ_reg_2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
     bool SQRDMULH_vec_2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD modified immediate
     bool MOVI(bool Q, bool op, Imm<1> a, Imm<1> b, Imm<1> c, Imm<4> cmode, Imm<1> d, Imm<1> e, Imm<1> f, Imm<1> g, Imm<1> h, Vec Vd);
     bool FMOV_2(bool Q, bool op, Imm<1> a, Imm<1> b, Imm<1> c, Imm<1> d, Imm<1> e, Imm<1> f, Imm<1> g, Imm<1> h, Vec Vd);
     bool FMOV_3(bool Q, Imm<1> a, Imm<1> b, Imm<1> c, Imm<1> d, Imm<1> e, Imm<1> f, Imm<1> g, Imm<1> h, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD Shift by immediate
     bool SSHR_2(bool Q, Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
     bool SSRA_2(bool Q, Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
     bool SRSHR_2(bool Q, Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
@@ -955,7 +888,6 @@ struct TranslatorVisitor final {
     bool UCVTF_fix_2(bool Q, Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
     bool FCVTZU_fix_2(bool Q, Imm<4> immh, Imm<3> immb, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SIMD vector x indexed element
     bool SMLAL_elt(bool Q, Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd);
     bool SQDMLAL_elt_2(bool Q, Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd);
     bool SMLSL_elt(bool Q, Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd);
@@ -988,13 +920,11 @@ struct TranslatorVisitor final {
     bool FMULX_elt_4(bool Q, bool sz, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd);
     bool FCMLA_elt(bool Q, Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<2> rot, Imm<1> H, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Cryptographic three register
     bool SM3TT1A(Vec Vm, Imm<2> imm2, Vec Vn, Vec Vd);
     bool SM3TT1B(Vec Vm, Imm<2> imm2, Vec Vn, Vec Vd);
     bool SM3TT2A(Vec Vm, Imm<2> imm2, Vec Vn, Vec Vd);
     bool SM3TT2B(Vec Vm, Imm<2> imm2, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SHA512 three register
     bool SHA512H(Vec Vm, Vec Vn, Vec Vd);
     bool SHA512H2(Vec Vm, Vec Vn, Vec Vd);
     bool SHA512SU1(Vec Vm, Vec Vn, Vec Vd);
@@ -1004,22 +934,18 @@ struct TranslatorVisitor final {
     bool SM3PARTW2(Vec Vm, Vec Vn, Vec Vd);
     bool SM4EKEY(Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Cryptographic four register
     bool EOR3(Vec Vm, Vec Va, Vec Vn, Vec Vd);
     bool BCAX(Vec Vm, Vec Va, Vec Vn, Vec Vd);
     bool SM3SS1(Vec Vm, Vec Va, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - SHA512 two register
     bool SHA512SU0(Vec Vn, Vec Vd);
     bool SM4E(Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Conversion between floating point and fixed point
     bool SCVTF_float_fix(bool sf, Imm<2> type, Imm<6> scale, Reg Rn, Vec Vd);
     bool UCVTF_float_fix(bool sf, Imm<2> type, Imm<6> scale, Reg Rn, Vec Vd);
     bool FCVTZS_float_fix(bool sf, Imm<2> type, Imm<6> scale, Vec Vn, Reg Rd);
     bool FCVTZU_float_fix(bool sf, Imm<2> type, Imm<6> scale, Vec Vn, Reg Rd);
 
-    // Data Processing - FP and SIMD - Conversion between floating point and integer
     bool FCVTNS_float(bool sf, Imm<2> type, Vec Vn, Reg Rd);
     bool FCVTNU_float(bool sf, Imm<2> type, Vec Vn, Reg Rd);
     bool SCVTF_float_int(bool sf, Imm<2> type, Reg Rn, Vec Vd);
@@ -1035,7 +961,6 @@ struct TranslatorVisitor final {
     bool FCVTZU_float_int(bool sf, Imm<2> type, Vec Vn, Reg Rd);
     bool FJCVTZS(Vec Vn, Reg Rd);
 
-    // Data Processing - FP and SIMD - Floating point data processing
     bool FMOV_float(Imm<2> type, Vec Vn, Vec Vd);
     bool FABS_float(Imm<2> type, Vec Vn, Vec Vd);
     bool FNEG_float(Imm<2> type, Vec Vn, Vec Vd);
@@ -1053,18 +978,14 @@ struct TranslatorVisitor final {
     bool FRINT32Z_float(Imm<2> type, Vec Vn, Vec Vd);
     bool FRINT64Z_float(Imm<2> type, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Floating point compare
     bool FCMP_float(Imm<2> type, Vec Vm, Vec Vn, bool cmp_with_zero);
     bool FCMPE_float(Imm<2> type, Vec Vm, Vec Vn, bool cmp_with_zero);
 
-    // Data Processing - FP and SIMD - Floating point immediate
     bool FMOV_float_imm(Imm<2> type, Imm<8> imm8, Vec Vd);
 
-    // Data Processing - FP and SIMD - Floating point conditional compare
     bool FCCMP_float(Imm<2> type, Vec Vm, Cond cond, Vec Vn, Imm<4> nzcv);
     bool FCCMPE_float(Imm<2> type, Vec Vm, Cond cond, Vec Vn, Imm<4> nzcv);
 
-    // Data Processing - FP and SIMD - Floating point data processing two register
     bool FMUL_float(Imm<2> type, Vec Vm, Vec Vn, Vec Vd);
     bool FDIV_float(Imm<2> type, Vec Vm, Vec Vn, Vec Vd);
     bool FADD_float(Imm<2> type, Vec Vm, Vec Vn, Vec Vd);
@@ -1075,10 +996,8 @@ struct TranslatorVisitor final {
     bool FMINNM_float(Imm<2> type, Vec Vm, Vec Vn, Vec Vd);
     bool FNMUL_float(Imm<2> type, Vec Vm, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Floating point conditional select
     bool FCSEL_float(Imm<2> type, Vec Vm, Cond cond, Vec Vn, Vec Vd);
 
-    // Data Processing - FP and SIMD - Floating point data processing three register
     bool FMADD_float(Imm<2> type, Vec Vm, Vec Va, Vec Vn, Vec Vd);
     bool FMSUB_float(Imm<2> type, Vec Vm, Vec Va, Vec Vn, Vec Vd);
     bool FNMADD_float(Imm<2> type, Vec Vm, Vec Va, Vec Vn, Vec Vd);
@@ -1097,4 +1016,4 @@ inline std::optional<size_t> FPGetDataSize(Imm<2> type) {
     return std::nullopt;
 }
 
-}  // namespace Dynarmic::A64
+}

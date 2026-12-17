@@ -26,8 +26,6 @@ class QPushButton;
 class QToolButton;
 class QVBoxLayout;
 
-/// Banner across the top with the game icon overlapping its lower edge, title and developer
-/// beside the icon. Hovering the banner or the icon shows the button to change it.
 class GameDetailsHeader : public QWidget {
     Q_OBJECT
 
@@ -38,7 +36,6 @@ public:
     void SetIcon(const QPixmap& icon);
     void SetEditable(bool editable);
     void SetBusy(bool busy);
-    /// Shows each edit button while its artwork is hovered, focused or showing its menu.
     void UpdateEditButtons();
 
     QToolButton* BannerEditButton() const {
@@ -84,7 +81,6 @@ private:
     bool glyph_refresh_queued = false;
 };
 
-/// Single line label that elides a path to whatever width it gets and opens it on click.
 class PathLinkLabel : public QLabel {
     Q_OBJECT
 
@@ -104,7 +100,6 @@ private:
     QString path;
 };
 
-/// Sidebar opened by clicking a game on the home screen: artwork, info and actions.
 class GameDetailsPanel : public HomeSidePanel {
     Q_OBJECT
 
@@ -113,7 +108,6 @@ public:
     ~GameDetailsPanel() override;
 
     void SetGame(const GameDetailsInfo& info);
-    /// Ignored unless it belongs to the game currently shown.
     void SetExtras(const GameDetailsExtras& extras);
     void SetFavorite(bool favorite);
     void SetIcon(const QPixmap& icon);
@@ -127,11 +121,9 @@ signals:
     void FavoriteToggled();
     void MoreRequested(const QPoint& global_pos);
     void IconChanged(u64 program_id);
-    /// The shown game's banner file was saved or removed.
     void HeroChanged(u64 program_id);
     void OpenLocationRequested();
     void PrecompileShadersRequested();
-    /// The full list of add-ons that should be disabled for the shown game.
     void DisabledAddOnsChanged(const QStringList& disabled);
 
 protected:
@@ -183,6 +175,5 @@ private:
 
     GameArtwork* artwork = nullptr;
 
-    /// Decoded banners by program ID, cost in KiB.
     QCache<u64, QImage> hero_cache{48 * 1024};
 };

@@ -31,4 +31,4 @@ bool NpadVibrationBase::IsVibrationMounted() const {
     return is_mounted;
 }
 
-} // namespace Service::HID
+}

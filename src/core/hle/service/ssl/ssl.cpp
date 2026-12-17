@@ -25,25 +25,21 @@
 
 namespace Service::SSL {
 
-// This is nn::ssl::sf::CertificateFormat
 enum class CertificateFormat : u32 {
     Pem = 1,
     Der = 2,
 };
 
-// This is nn::ssl::sf::ContextOption
 enum class ContextOption : u32 {
     None = 0,
     CrlImportDateCheckEnable = 1,
 };
 
-// This is nn::ssl::Connection::IoMode
 enum class IoMode : u32 {
     Blocking = 1,
     NonBlocking = 2,
 };
 
-// This is nn::ssl::sf::OptionType
 enum class OptionType : u32 {
     DoNotCloseSocket = 0,
     GetServerCertChain = 1,
@@ -51,13 +47,11 @@ enum class OptionType : u32 {
     EnableAlpn = 3,
 };
 
-// This is nn::ssl::sf::RenegotiationMode
 enum RenegotiationMode : u32 {
-    None = 0, ///< None
-    Secure = 1, ///< Secure
+    None = 0,
+    Secure = 1,
 };
 
-// This is nn::ssl::sf::SslVersion
 struct SslVersion {
     union {
         u32 raw{};
@@ -170,7 +164,6 @@ private:
             u32 offset;
         };
         if (!get_server_cert_chain) {
-            // Just return the first one, unencoded.
             ASSERT_OR_EXECUTE_MSG(!certs.empty(), { return {}; }, "Should be at least one server cert");
             return certs[0];
         }
@@ -425,9 +418,6 @@ private:
         R_SUCCEED();
     }
 
-    // Replies with two words, the ALPN state and the size written to the buffer. It used to reply
-    // with one and copy the caller's (output) buffer over the protocols SetNextAlpnProto stored.
-    // No TLS negotiation happens here, so report that nothing was negotiated.
     Result GetNextAlpnProto(OutBuffer<BufferAttr_HipcMapAlias> data, Out<u32> out_state,
                             Out<u32> out_size) {
         LOG_DEBUG(Service_SSL, "GetNextAlpnProto called, buffer size={}", data.size());
@@ -572,7 +562,6 @@ private:
         rb.Push(client_id);
     }
 
-    // Replies with a u64 (the registered certificate's id); the reply used to carry no data.
     Result RegisterInternalPki(Out<u64> out_id) {
         LOG_WARNING(Service_SSL, "(STUBBED) called");
         *out_id = 0;
@@ -674,9 +663,6 @@ class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem>
             RegisterHandlers(functions);
         };
 
-        // 0 and 100(SslVersion, padding, u64 pid placeholder; pid): an ISslContext, like ssl's
-        // CreateContext; 100 returns ISslContextForSystem, which adds CreateConnectionEx. The empty
-        // reply returned no object, so the caller got handle 0 (Minecraft calls 100).
         void CreateContext(HLERequestContext& ctx) {
             struct Parameters {
                 SslVersion ssl_version;
@@ -719,7 +705,6 @@ class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem>
         Result DebugIoctl() {
             LOG_DEBUG(Service_SSL, "(STUBBED) called.");
 
-            // TODO (jarrodnorwell)
 
             return ResultSuccess;
         };
@@ -727,7 +712,6 @@ class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem>
         Result SetInterfaceVersion() {
             LOG_DEBUG(Service_SSL, "(STUBBED) called.");
 
-            // TODO (jarrodnorwell)
 
             return ResultSuccess;
         };
@@ -741,7 +725,6 @@ class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem>
         Result SetDebugOption() {
             LOG_DEBUG(Service_SSL, "(STUBBED) called.");
 
-            // TODO (jarrodnorwell)
 
             return ResultSuccess;
         };
@@ -749,7 +732,6 @@ class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem>
         Result GetDebugOption() {
             LOG_DEBUG(Service_SSL, "(STUBBED) called.");
 
-            // TODO (jarrodnorwell)
 
             return ResultSuccess;
         };
@@ -757,7 +739,6 @@ class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem>
         Result ClearTls12FallbackFlag() {
             LOG_DEBUG(Service_SSL, "(STUBBED) called.");
 
-            // TODO (jarrodnorwell)
 
             return ResultSuccess;
         };
@@ -765,7 +746,6 @@ class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem>
         Result SetThreadCoreMask() {
             LOG_DEBUG(Service_SSL, "(STUBBED) called.");
 
-            // TODO (jarrodnorwell)
 
             return ResultSuccess;
         };
@@ -779,7 +759,6 @@ class ISslServiceForSystem final : public ServiceFramework<ISslServiceForSystem>
         Result VerifySignature() {
             LOG_DEBUG(Service_SSL, "(STUBBED) called.");
 
-            // TODO (jarrodnorwell)
 
             return ResultSuccess;
         };
@@ -796,4 +775,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::SSL
+}

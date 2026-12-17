@@ -32,4 +32,4 @@ void DefaultWebBrowserApplet::OpenExternalWebPage(const std::string& external_ur
     callback(Service::AM::Frontend::WebExitReason::WindowClosed, "http://localhost/");
 }
 
-} // namespace Core::Frontend
+}

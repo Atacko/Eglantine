@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// `act`: input, wait and observe in one call, so a "press A and see what happened" step costs one
-// agent turn instead of four or five.
 
 #include <chrono>
 #include <thread>
@@ -23,7 +21,6 @@ namespace Mcp {
 
 namespace {
 
-/// Whether the `capture` array names `what`.
 bool Wants(const json& capture, std::string_view what) {
     for (const auto& c : capture) {
         if (c.get<std::string>() == what) {
@@ -33,16 +30,11 @@ bool Wants(const json& capture, std::string_view what) {
     return false;
 }
 
-/// act tool: runs optional input, waits (event, screen, frames, then ms, each with its own
-/// timeout), then captures what was asked for. Blocks the calling thread for the whole wait.
-/// Input needs writes and the control lease; a timed-out wait is reported, not an error.
 ToolResult Act(ToolContext& ctx, const json& args) {
     using namespace std::chrono;
     const auto started = steady_clock::now();
     const bool has_input = args.contains("input");
 
-    // Input changes emulator state: same gates as the input tools, checked here because act is
-    // also useful read-only (wait + capture).
     if (has_input) {
         if (!ctx.writes_allowed) {
             return ToolResult::Error(
@@ -71,7 +63,6 @@ ToolResult Act(ToolContext& ctx, const json& args) {
         }
     }
 
-    // Wait: for an event (if given), then for frames, then for wall time.
     const json wait = args.value("wait", json{{"frames", 10}});
     json waited = json::object();
     if (wait.contains("event") && ctx.timeline) {
@@ -101,7 +92,7 @@ ToolResult Act(ToolContext& ctx, const json& args) {
         const u64 got = WaitFrames(want, timeout);
         waited["frames"] = got;
         if (got < want) {
-            waited["frames_timed_out"] = true; // paused, loading or very slow
+            waited["frames_timed_out"] = true;
         }
     }
     if (wait.contains("ms")) {
@@ -117,7 +108,7 @@ ToolResult Act(ToolContext& ctx, const json& args) {
     if (Wants(capture, "timeline") && ctx.timeline) {
         json filter = args.value("timeline", json::object());
         if (!filter.contains("min_level")) {
-            filter["min_level"] = "warning"; // info logs drown everything else
+            filter["min_level"] = "warning";
         }
         Timeline::Query q = ParseQuery(filter);
         q.since_seq = since_seq;
@@ -167,7 +158,6 @@ ToolResult Act(ToolContext& ctx, const json& args) {
     }
     out["elapsed_ms"] = duration_cast<milliseconds>(steady_clock::now() - started).count();
 
-    // Structured data first (as text too), then the image.
     ToolResult structured = ToolResult::Structured(std::move(out));
     for (auto& block : result.content) {
         structured.content.push_back(std::move(block));
@@ -175,9 +165,8 @@ ToolResult Act(ToolContext& ctx, const json& args) {
     return structured;
 }
 
-} // namespace
+}
 
-/// Registers act, which runs input steps and reports what happened.
 void RegisterActTools(ToolRegistry& registry) {
     json event_filter = FilterProperties();
     event_filter.erase("since_seq");
@@ -240,4 +229,4 @@ void RegisterActTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

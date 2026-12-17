@@ -89,4 +89,4 @@ private:
     AppletId id;
 };
 
-} // namespace Service::AM::Frontend
+}

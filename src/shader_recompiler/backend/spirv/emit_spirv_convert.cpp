@@ -40,7 +40,7 @@ Id ExtractS8(EmitContext& ctx, Id value) {
         return ctx.OpBitFieldSExtract(ctx.U32[1], value, ctx.u32_zero_value, ctx.Const(8u));
     }
 }
-} // Anonymous namespace
+}
 
 Id EmitConvertS16F16(EmitContext& ctx, Id value) {
     if (ctx.profile.support_int16) {
@@ -306,7 +306,6 @@ Id EmitConvertU32U8(EmitContext& ctx, Id value) {
     }
 }
 
-// in signed
 Id EmitConvertS32S8(EmitContext& ctx, Id value) {
     if (ctx.profile.support_int8) {
         return ctx.OpSConvert(ctx.U32[1], value);
@@ -323,4 +322,4 @@ Id EmitConvertS32S16(EmitContext& ctx, Id value) {
     }
 }
 
-} // namespace Shader::Backend::SPIRV
+}

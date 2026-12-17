@@ -615,7 +615,6 @@ bool ValidateBlockListIntegrity(const Snapshot& s) {
                 }
                 run_bytes += run.size;
             }
-            // Allow 0 runs only if the underlying PageEntry was unmapped; otherwise require exact sum.
             if (blk.phys_run_count > 0 && run_bytes != blk.size) {
                 return false;
             }
@@ -693,8 +692,6 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
     ResolveAliases(saved, plan.saved_aliases, plan.saved_src_claimed);
     ResolveAliases(current, plan.current_aliases, plan.current_src_claimed);
 
-    // Identify any single non-aliased Stack block (the main thread stack from KProcess::Run) so
-    // ASLR-relocated main stacks can be moved inside StackRegion when sizes match.
     const size_t main_stack_size = process.GetMainStackSize();
     std::optional<size_t> unaliased_saved_stack;
     std::optional<size_t> unaliased_current_stack;
@@ -893,7 +890,6 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
             }
             break;
         case Svc::MemoryState::ThreadLocal: {
-            // KRNL reconciles KThreadLocalPage allocations and ThreadLocal mappings during Apply.
             if (blk.Permission() != KMemoryPermission::UserReadWrite ||
                 attr != KMemoryAttribute::None ||
                 !page_table.CanContain(blk.address, blk.size, KMemoryState::ThreadLocal)) {
@@ -935,8 +931,6 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
         }
     }
 
-    // Ensure every differing block currently in the target process can be cleanly removed or
-    // modified without violating kernel object ownership (e.g. live TransferMemory/SharedMemory).
     for (size_t i = 0; i < current.blocks.size(); ++i) {
         const auto& blk = current.blocks[i];
         if (HasIdenticalBlock(saved, blk)) {
@@ -982,7 +976,6 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
                               "current process has a live TransferMemory mapping not in save state");
             break;
         case Svc::MemoryState::ThreadLocal:
-            // KRNL frees extra ThreadLocal regions when terminating post-save threads in Apply.
             if (blk.Permission() != KMemoryPermission::UserReadWrite ||
                 attr != KMemoryAttribute::None) {
                 RecordUnsupported(
@@ -1029,7 +1022,6 @@ bool ReconcileAliasRegion(KProcessPageTable& page_table, const Snapshot& saved,
         return it;
     };
 
-    // Pass 1: unmap Normal ranges in AliasRegion that are Free in the saved state.
     u64 pos = alias_start;
     u64 unmap_start = 0;
     u64 unmap_size = 0;
@@ -1060,7 +1052,6 @@ bool ReconcileAliasRegion(KProcessPageTable& page_table, const Snapshot& saved,
         return false;
     }
 
-    // Pass 2: map Normal ranges in AliasRegion that are Free in the current process.
     pos = alias_start;
     u64 map_start = 0;
     u64 map_size = 0;
@@ -1094,8 +1085,6 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
                      const Snapshot& current, const ResolutionPlan& plan) {
     auto& page_table = process.GetPageTable();
 
-    // Step 1a: unmap runtime Stack and AliasCode/AliasCodeData aliases in the current process so
-    // their Normal/CodeData sources become unlocked before heap resizing or remapping.
     for (size_t i = 0; i < current.blocks.size(); ++i) {
         if (!plan.current_aliases[i].matched) {
             continue;
@@ -1123,7 +1112,6 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    // Step 1b: unmap relocated main-thread stack if its address changed.
     bool need_map_main_stack = false;
     if (plan.main_stack_current_idx && plan.main_stack_saved_idx) {
         const auto& cur_stk = current.blocks[*plan.main_stack_current_idx];
@@ -1138,9 +1126,6 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    // Step 1c: normalize unlocked, non-PermissionLocked Normal and CodeData blocks in the current
-    // process back to ReadWrite / Attribute::None so SetHeapSize and UnmapPhysicalMemory can
-    // operate cleanly.
     {
         const u64 start = saved.layout.address_space_start;
         const u64 end = start + saved.layout.address_space_size;
@@ -1182,7 +1167,6 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    // Step 2a: resize the heap.
     if (page_table.GetCurrentHeapSize() != saved.layout.current_heap_size) {
         KProcessAddress unused{};
         if (page_table.SetHeapSize(std::addressof(unused), saved.layout.current_heap_size)
@@ -1191,12 +1175,10 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    // Step 2b: reconcile Normal blocks in AliasRegion via MapPhysicalMemory / UnmapPhysicalMemory.
     if (!ReconcileAliasRegion(page_table, saved, current)) {
         return Result::LayoutMismatch;
     }
 
-    // Step 3: map relocated main-thread stack if unmapped in Step 1b.
     if (need_map_main_stack) {
         const auto& sav_stk = saved.blocks[*plan.main_stack_saved_idx];
         if (page_table
@@ -1207,7 +1189,6 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    // Step 4a: recreate Stack aliases via MapMemory.
     for (size_t i = 0; i < saved.blocks.size(); ++i) {
         if (saved.blocks[i].SvcState() != Svc::MemoryState::Stack) {
             continue;
@@ -1222,9 +1203,6 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    // Step 4b: recreate AliasCode / AliasCodeData via MapCodeMemory + SetProcessMemoryPermission.
-    // Coalesce contiguous runs that share the same Normal source block so the source block splits
-    // match the original MapCodeMemory call boundaries.
     for (size_t i = 0; i < saved.blocks.size();) {
         const auto svc_state = saved.blocks[i].SvcState();
         if ((svc_state != Svc::MemoryState::AliasCode &&
@@ -1263,8 +1241,6 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         for (size_t j = group_start; j < i; ++j) {
             const auto& blk = saved.blocks[j];
             if (blk.MemoryState() == KMemoryState::AliasCodeData) {
-                // Transition AliasCode -> AliasCodeData first; Step 5 adjusts to Read/None if
-                // needed.
                 if (page_table
                         .SetProcessMemoryPermission(blk.address, blk.size,
                                                     Svc::MemoryPermission::ReadWrite)
@@ -1283,7 +1259,6 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    // Step 4c: recreate intra-process TransferMemory mappings if not already identically mapped.
     for (size_t i = 0; i < saved.blocks.size(); ++i) {
         const auto svc_state = saved.blocks[i].SvcState();
         if ((svc_state != Svc::MemoryState::Transferred &&
@@ -1305,15 +1280,12 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
         const ::Result map_res = page_table.MapPageGroup(dst.address, pg, dst.MemoryState(),
                                                        KMemoryPermission::UserReadWrite);
-        // Drop the temporary open from LockForTransferMemory; src and dst hold page refs.
         pg.CloseAndReset(kernel);
         if (map_res.IsError()) {
             return Result::LayoutMismatch;
         }
     }
 
-    // Step 4d: lock any remaining Locked Normal / CodeData blocks (e.g. TransferMemory or
-    // CodeMemory handles held by services without an in-process alias mapping).
     for (size_t i = 0; i < saved.blocks.size(); ++i) {
         const auto& blk = saved.blocks[i];
         const auto state = blk.MemoryState();
@@ -1348,8 +1320,6 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    // Step 5: apply permissions and attributes (permissions first because SetMemoryPermission
-    // requires Attribute::None, then Uncached/GpuAccessible, then one-way PermissionLocked).
     for (const auto& blk : saved.blocks) {
         const auto state = blk.MemoryState();
         const auto attr = blk.Attribute();
@@ -1404,7 +1374,7 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
     return Result::Success;
 }
 
-} // namespace
+}
 
 Result Save(Core::System& system, Archive& ar) {
     auto* process = system.ApplicationProcess();
@@ -1488,4 +1458,4 @@ void ClearPendingSharedBlocks() {
     g_pending_shared_blocks.clear();
 }
 
-} // namespace Core::SaveState::PageTableState
+}

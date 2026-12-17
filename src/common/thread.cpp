@@ -38,7 +38,6 @@
 #include <sys/cpuset.h>
 #include <sys/_cpuset.h>
 #include <pthread_np.h>
-// Compatibility with CPUset
 #define cpu_set_t cpuset_t
 #elif defined(__DragonFly__) || defined(__OpenBSD__) || defined(__Bitrig__)
 #include <pthread_np.h>
@@ -90,7 +89,7 @@ int NiceValueForPriority(Common::ThreadPriority priority) {
     }();
     return (std::max)(wanted, (std::min)(NICE_DEFAULT, LowestAllowedNice()));
 }
-} // Anonymous namespace
+}
 #endif
 
 #ifdef __ANDROID__
@@ -107,7 +106,6 @@ int NiceValueForPriority(Common::ThreadPriority priority) {
 namespace {
 constexpr size_t ANDROID_MINIMUM_PERFORMANCE_CORES = 4;
 
-// A core counts as a performance core while it is within this much of the fastest one.
 constexpr s64 ANDROID_PERFORMANCE_CAPACITY_PERCENT = 50;
 
 constexpr std::chrono::nanoseconds ANDROID_POLICY_POLL_INTERVAL = std::chrono::milliseconds{500};
@@ -445,7 +443,7 @@ void RememberCurrentThreadNice(pid_t tid, s32 nice_value) {
     policy.nice_value = nice_value;
     policy.has_nice = true;
 }
-} // Anonymous namespace
+}
 #endif
 
 #include "common/cpu_features.h"
@@ -460,10 +458,6 @@ void RememberCurrentThreadNice(pid_t tid, s32 nice_value) {
 
 #ifdef _WIN32
 namespace {
-// Hybrid CPUs (Intel P/E cores): Windows alone may run the emulator's time-critical threads on an
-// efficiency core, where a frame takes much longer. Keep them on the fastest cores with CPU sets
-// (a soft affinity the power manager respects) and background workers on the slower ones.
-// EDEN_HYBRID_CORES=0 turns this off.
 struct WindowsCpuSets {
     std::vector<ULONG> performance;
     std::vector<ULONG> efficiency;
@@ -542,7 +536,7 @@ void SelectCurrentThreadCpuSets(const std::vector<ULONG>& ids) {
         LOG_WARNING(Common, "SetThreadSelectedCpuSets failed: {}", Common::GetLastErrorMsg());
     }
 }
-} // Anonymous namespace
+}
 #endif
 
 namespace Common {
@@ -716,7 +710,7 @@ void SetCurrentThreadWin32Group(Win32CoreGroup group) {
     }
 }
 
-} // Anonymous namespace
+}
 #elif defined(__linux__) && !defined(__ANDROID__)
 namespace {
 
@@ -867,7 +861,7 @@ void SetCurrentThreadLinuxGroup(LinuxCoreGroup group) {
     state.policies.push_back(LinuxThreadPolicy{tid, group});
 }
 
-} // Anonymous namespace
+}
 #endif
 
 void SetCurrentThreadPriority(ThreadPriority new_priority) {
@@ -884,7 +878,6 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
     }();
     SetThreadPriority(GetCurrentThread(), windows_priority);
 #elif defined(__HAIKU__)
-    // TODO: We have priorities for 3D rendering applications - may help lavapipe?
     int priority = [&]() {
         switch (new_priority) {
         case ThreadPriority::Low: return B_LOW_PRIORITY;
@@ -926,8 +919,6 @@ void SetCurrentThreadPriority(ThreadPriority new_priority) {
 
 void SetCurrentThreadName(const char* name) {
 #ifdef _WIN32
-    // Sets the debugger-visible name of the current thread. GetProcAddress because the export
-    // lives in KernelBase.dll, and not every Windows toolchain declares SetThreadDescription.
     using SetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     if (const auto set_description = reinterpret_cast<SetThreadDescriptionFn>(
             GetProcAddress(GetModuleHandleW(L"KernelBase.dll"), "SetThreadDescription"))) {
@@ -944,8 +935,6 @@ void SetCurrentThreadName(const char* name) {
 #elif defined(__linux__) || defined(__CYGWIN__) || defined(__sun__) || defined(__glibc__) || defined(__managarm__)
     int ret = pthread_setname_np(pthread_self(), name);
     if (ret == ERANGE) {
-        // Linux limits thread names to 15 characters and will outright reject any
-        // attempt to set a longer name with ERANGE.
         char buf[16];
         size_t const len = std::min<size_t>(std::strlen(name), sizeof(buf) - 1);
         std::memcpy(buf, name, len);
@@ -1107,14 +1096,6 @@ void PollThreadPolicies() {
 }
 
 #ifdef ARCHITECTURE_x86_64
-// On Linux and UNIX systems, a futex would nominally be used to cover the costs
-// the idea is that it's intuitivelly cheaper to use a direct instruction as opposed to a full futex call
-// the underlying libc++ implementation uses pthread_cond_timedwait which MAY invoke a futex
-// Let's pretend the OS is too expensive to jump into, and avoid ANY context switches
-// this should *IN THEORY* lower CPU usage while just waiting for stuff effectively
-// For windows the minimal quanta resolution is about 500us, and normal CRT cond var is 1.5ms(?)
-// so may as well avoid that too
-// Let's just give ALL platforms the same mechanisms (almost) for when they have umonitor OR waitpkg
 #ifdef __clang__
 __attribute__((target("waitpkg,mwaitx")))
 #elif defined(__GNUC__)
@@ -1134,21 +1115,14 @@ bool Event::WaitFor(const std::chrono::nanoseconds time) {
     const u64 ticks_per_second = Common::g_wall_clock.NsToTicks(std::chrono::seconds{1});
     if (caps.monitorx) {
         while (true) {
-            // Armed monitor, as per manual, MWAITX must be conditional if the condition isn't satisfied
-            // to prevent a race condition.
             _mm_monitorx(reinterpret_cast<u64*>(std::addressof(is_set)), 0, 0);
             if (!is_set.load()) {
                 const u32 cycles = MwaitxTimeoutCycles(remaining(), ticks_per_second);
                 if (cycles != 0) {
-                    // See here: https://github.com/torvalds/linux/blob/948a64995aca6820abefd17f1a4258f5835c5ad9/arch/x86/lib/delay.c#L93
-                    // MWAITX accepts a 32-bit input timer which determines the total number of cycles to wait for
-                    // NOT THE TOTAL ABSOLUTE TSC VALUE, it's just a delta
-                    // BIT[1] = use a timer
-                    // Hint = 0: Use C1 state when sleepy (means slower wakeup but better savings)
                     _mm_mwaitx(1 << 1, 0u, cycles);
                     continue;
                 } else
-                    return false; //timeout
+                    return false;
             }
             bool expected = true;
             if (is_set.compare_exchange_weak(expected, false, std::memory_order_release))
@@ -1156,17 +1130,13 @@ bool Event::WaitFor(const std::chrono::nanoseconds time) {
         }
     }
     if (caps.waitpkg) {
-        // #UD If CPUID.7.0:ECX.WAITPKG[bit 5]=0.
         while (true) {
             _umonitor(std::addressof(is_set));
             if (!is_set.load()) {
-                // UMWAIT also wakes early on interrupts, and its result (CF) only reports the OS
-                // limit (IA32_UMWAIT_CONTROL). Wait again until the deadline, as for MWAITX. The
-                // bounded budget keeps the absolute TSC deadline from wrapping.
                 const u32 cycles = MwaitxTimeoutCycles(remaining(), ticks_per_second);
                 if (cycles == 0)
-                    return false; // timeout
-                _umwait(0, Common::X64::FencedRDTSC() + cycles); // umwait is absolute time!!!
+                    return false;
+                _umwait(0, Common::X64::FencedRDTSC() + cycles);
                 continue;
             }
             bool expected = true;
@@ -1211,4 +1181,4 @@ bool Event::WaitFor(const std::chrono::nanoseconds time) {
 }
 #endif
 
-} // namespace Common
+}

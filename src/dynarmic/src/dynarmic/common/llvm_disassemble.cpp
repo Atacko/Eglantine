@@ -121,4 +121,4 @@ std::string DisassembleAArch64([[maybe_unused]] u32 instruction, [[maybe_unused]
 #endif
 }
 
-}  // namespace Dynarmic::Common
+}

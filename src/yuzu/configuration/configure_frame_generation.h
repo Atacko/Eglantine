@@ -33,7 +33,6 @@ public:
     void ApplyConfiguration() override;
     void SetConfiguration() override;
 
-    // Settings shown here rather than on the Graphics tab.
     static bool IsFrameGenerationSetting(u32 id);
 
 private:

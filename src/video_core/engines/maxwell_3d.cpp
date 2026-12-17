@@ -39,10 +39,8 @@
 
 namespace Tegra::Engines {
 
-/// First register id that is actually a Macro call.
 constexpr u32 MacroRegistersStart = 0xE00;
 
-// EDEN_NX2_3D_METHODS: log the first write to each 3D register (finds methods Eden doesn't model).
 static const bool g_trace_first_method_writes = std::getenv("EDEN_NX2_3D_METHODS") != nullptr;
 
 Maxwell3D::Maxwell3D(MemoryManager& memory_manager_)
@@ -72,16 +70,11 @@ void Maxwell3D::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
 }
 
 void Maxwell3D::InitializeRegisterDefaults() {
-    // Initializes registers to their default values - what games expect them to be at boot. This is
-    // for certain registers that may not be explicitly set by games.
 
-    // Reset all registers to zero
     std::memset(&regs, 0, sizeof(regs));
 
     regs.sample_mask_pos = {~0u, ~0u, ~0u, ~0u};
 
-    // Depth range near/far is not always set, but is expected to be the default 0.0f, 1.0f. This is
-    // needed for ARMS.
     for (auto& viewport : regs.viewports) {
         viewport.depth_range_near = 0.0f;
         viewport.depth_range_far = 1.0f;
@@ -93,8 +86,6 @@ void Maxwell3D::InitializeRegisterDefaults() {
         viewport.swizzle.w.Assign(Regs::ViewportSwizzle::PositiveW);
     }
 
-    // Doom and Bomberman seems to use the uninitialized registers and just enable blend
-    // so initialize blend registers with sane values
     regs.blend.color_op = Regs::Blend::Equation::Add_D3D;
     regs.blend.color_source = Regs::Blend::Factor::One_D3D;
     regs.blend.color_dest = Regs::Blend::Factor::Zero_D3D;
@@ -127,12 +118,8 @@ void Maxwell3D::InitializeRegisterDefaults() {
     regs.gl_front_face = Regs::FrontFace::CounterClockWise;
     regs.gl_cull_face = Regs::CullFace::Back;
 
-    // TODO(Rodrigo): Most games do not set a point size. I think this is a case of a
-    // register carrying a default value. Assume it's OpenGL's default (1).
     regs.point_size = 1.0f;
 
-    // TODO(bunnei): Some games do not initialize the color masks (e.g. Sonic Mania). Assuming a
-    // default of enabled fixes rendering here.
     for (auto& color_mask : regs.color_mask) {
         color_mask.R.Assign(1);
         color_mask.G.Assign(1);
@@ -144,7 +131,6 @@ void Maxwell3D::InitializeRegisterDefaults() {
         format.constant.Assign(1);
     }
 
-    // NVN games expect these values to be enabled at boot
     regs.rasterize_enable = 1;
     regs.color_target_mrt_enable = 1;
     regs.framebuffer_srgb = 1;
@@ -228,7 +214,6 @@ bool Maxwell3D::IsMethodExecutable(u32 method) {
 
 void Maxwell3D::ProcessMacro(Core::System& system, u32 method, const u32* base_start, u32 amount, bool is_last_call) {
     if (executing_macro == 0) {
-        // A macro call must begin by writing the macro method's register, not its argument.
         ASSERT((method % 2) == 0 && "Can't start macro execution by writing to the ARGS register");
         executing_macro = method;
     }
@@ -237,12 +222,6 @@ void Maxwell3D::ProcessMacro(Core::System& system, u32 method, const u32* base_s
     current_macro_dirty |= current_dirty;
     current_dirty = false;
 
-    // Nearly every call arrives whole in one method run (title 1 makes ~1,000,000 a second):
-    // copy it to the stack instead of growing the parameter vector. Still a copy: the command
-    // list is often guest memory read in place, which the guest may reuse while the macro runs
-    // (and the macro memo stores the parameters after it ran). Only accurate GPU mode rewrites
-    // the parameters in place (RefreshParameters), so it keeps the vector.
-    // EDEN_NX2_MACRO_COPY=1: always use the vector (for comparisons).
     static const bool always_copy = std::getenv("EDEN_NX2_MACRO_COPY") != nullptr;
     if (is_last_call && macro_params.empty() && amount <= 64 && !always_copy &&
         !Settings::IsGPULevelHigh()) {
@@ -256,7 +235,6 @@ void Maxwell3D::ProcessMacro(Core::System& system, u32 method, const u32* base_s
     }
     macro_params.insert(macro_params.end(), base_start, base_start + amount);
 
-    // Call the macro when there are no more parameters in the command buffer
     if (is_last_call) {
         ConsumeSink(system);
         CallMacroMethod(system, executing_macro, macro_params);
@@ -321,7 +299,6 @@ size_t Maxwell3D::EstimateIndexBufferSize() {
 }
 
 u32 Maxwell3D::ProcessShadowRam(u32 method, u32 argument) {
-    // Keep track of the register value in shadow_state when requested.
     auto const c = shadow_state.shadow_ram_control;
     if (c == Regs::ShadowRamControl::Track || c == Regs::ShadowRamControl::TrackWithFilter)
         return shadow_state.reg_array[method] = argument;
@@ -332,8 +309,6 @@ u32 Maxwell3D::ProcessShadowRam(u32 method, u32 argument) {
 
 void Maxwell3D::ConsumeSinkImpl(Core::System& system) {
     const auto control = shadow_state.shadow_ram_control;
-    // Sunk methods are state writes only (not in execution_mask): skip unchanged values, as
-    // CallMethod does.
     const bool skip_same = SkipSameValueWrites();
     const auto process = [&](u32 method, u32 value) {
         if (!skip_same || regs.reg_array[method] != value) {
@@ -356,9 +331,6 @@ void Maxwell3D::ConsumeSinkImpl(Core::System& system) {
 }
 
 void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
-    // The instances after the first are drawn together once their loop ends, and they must see
-    // the state they were begun with: NVN's draw macros reset the base instance (and its copy in
-    // c[0][0x644]) right after the loop, before the macro returns.
     if (draw_manager.HasDeferredDraw() && !DrawManager::IsInstanceLoopMethod(method)) [[unlikely]] {
         draw_manager.DrawDeferred(*this, true);
     }
@@ -403,7 +375,6 @@ void Maxwell3D::ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argume
     case MAXWELL3D_REG_INDEX(shadow_ram_control):
         shadow_state.shadow_ram_control = static_cast<Regs::ShadowRamControl>(nonshadow_argument);
         return;
-    // With macros on the split GPU thread's front (FrontWrite), the front loads and binds them.
     case MAXWELL3D_REG_INDEX(load_mme.instruction_ptr):
         if (front_macros) return;
         return GetNativeMacroEngine().ClearCode(regs.load_mme.instruction_ptr);
@@ -472,14 +443,11 @@ void Maxwell3D::ProcessMethodCall(u32 method, u32 argument, u32 nonshadow_argume
 }
 
 void Maxwell3D::CallMacroMethod(Core::System& system, u32 method, std::span<const u32> parameters) {
-    // Reset the current macro.
     executing_macro = 0;
 
-    // Lookup the macro offset
     const u32 entry =
         ((method - MacroRegistersStart) >> 1) % static_cast<u32>(GetNativeMacroPositions().size());
 
-    // Execute the current macro.
     GetNativeMacroEngine().Execute(system, *this, GetNativeMacroPositions()[entry], parameters);
     draw_manager.DrawDeferred(*this);
 }
@@ -527,7 +495,6 @@ void Maxwell3D::CallMethod(Core::System& system, u32 method, u32 method_argument
 
 namespace {
 
-// Executable methods the draw manager does nothing for (ProcessDirtyRegisters is all they do).
 bool IsStoreOnlyExecutable(u32 method) {
     switch (method) {
     case MAXWELL3D_REG_INDEX(vertex_buffer.first):
@@ -540,11 +507,8 @@ bool IsStoreOnlyExecutable(u32 method) {
     }
 }
 
-} // Anonymous namespace
+}
 
-// CallMethodSlow without the checks that cannot apply (CallMethod): no macro collects parameters,
-// no write history, trace or profile, not a macro call or SET_SHADOW_RAM_CONTROL. The hot
-// executable methods go straight to their handler.
 void Maxwell3D::CallMethodFast(u32 method, u32 method_argument, bool is_last_call) {
     const u32 argument = ProcessShadowRam(method, method_argument);
     if (!execution_mask[method]) {
@@ -585,8 +549,6 @@ void Maxwell3D::CallMethodFast(u32 method, u32 method_argument, bool is_last_cal
 
 void Maxwell3D::VerifyCallMethod(Core::System& system, u32 method, u32 method_argument,
                                  bool is_last_call) {
-    // Only register writes can run twice: handlers draw, upload and bind, and a deferred draw
-    // ProcessDirtyRegisters may issue is a draw too.
     if ((execution_mask[method] && !IsStoreOnlyExecutable(method)) ||
         draw_manager.HasDeferredDraw()) {
         return CallMethodSlow(system, method, method_argument, is_last_call);
@@ -631,7 +593,6 @@ void Maxwell3D::ReplayConstBufferWords(Core::System& system, std::span<const u64
     const u32 offset = regs.const_buffer.offset;
     const u64 bytes = entries.size() * sizeof(u32);
     const GPUVAddr address = regs.const_buffer.Address();
-    // Keep per-word translation across device pages and per-word clipping at buffer limits.
     if (!fast_maxwell3d || executing_macro != 0 || address == 0 ||
         offset > regs.const_buffer.size || bytes > regs.const_buffer.size - offset ||
         bytes > Core::DEVICE_PAGESIZE - ((address + offset) & Core::DEVICE_PAGEMASK)) {
@@ -670,7 +631,6 @@ void Maxwell3D::ReplayConstBufferWords(Core::System& system, std::span<const u64
         }
         return;
     }
-    // As CallMethodFast for each word: the first may issue a deferred draw, before any upload.
     for (const u64 entry : entries) {
         const u32 method = method_of(entry);
         ProcessDirtyRegisters(method, ProcessShadowRam(method, argument_of(entry)));
@@ -682,7 +642,6 @@ void Maxwell3D::ReplayConstBufferWords(Core::System& system, std::span<const u64
 void Maxwell3D::CallStateMethodBlock(u32 method, const u32* arguments, u32 count) {
     DEBUG_ASSERT(method + count <= Regs::NUM_REGS);
     const bool skip_same = SkipSameValueWrites();
-    // A draw may observe the prefix of a block before the first non-loop state change.
     if (draw_manager.HasDeferredDraw()) [[unlikely]] {
         for (u32 i = 0; i < count; ++i) {
             const u32 value = ProcessShadowRam(method + i, arguments[i]);
@@ -727,7 +686,7 @@ void Maxwell3D::CallStateMethodBlock(u32 method, const u32* arguments, u32 count
 size_t Maxwell3D::CallStateMethodRun(const u64* entry, size_t max_words, bool tagged) {
     const auto control = shadow_state.shadow_ram_control;
     const bool skip_same = SkipSameValueWrites();
-    const u64 state_kind = tagged ? 5 : 2; // GpuSplit::Kind::StateMethod / Method
+    const u64 state_kind = tagged ? 5 : 2;
     size_t count = 0;
     if (control == Regs::ShadowRamControl::Track ||
         control == Regs::ShadowRamControl::TrackWithFilter) {
@@ -793,8 +752,6 @@ size_t Maxwell3D::CallStateMethodRun(const u64* entry, size_t max_words, bool ta
 }
 
 void Maxwell3D::CallMethodSlow(Core::System& system, u32 method, u32 method_argument, bool is_last_call) {
-    // It is an error to write to a register other than the current macro's ARG register before
-    // it has finished execution.
     if (executing_macro != 0 && method != executing_macro + 1) {
         DumpRecentWrites(method);
     }
@@ -803,8 +760,6 @@ void Maxwell3D::CallMethodSlow(Core::System& system, u32 method, u32 method_argu
     }
     RecordWrite(method, method_argument, 1, is_last_call ? 1 : 2);
 
-    // Methods after 0xE00 are special, they're actually triggers for some microcode that was
-    // uploaded to the GPU during initialization.
     if (method >= MacroRegistersStart) {
         ProcessMacro(system, method, &method_argument, 1, is_last_call);
         return;
@@ -825,13 +780,7 @@ void Maxwell3D::CallMethodSlow(Core::System& system, u32 method, u32 method_argu
             method_argument, static_cast<u32>(shadow_state.shadow_ram_control), is_last_call ? 1U : 0U};
     }
     const u32 argument = ProcessShadowRam(method, method_argument);
-    // A state register written with the value it holds changes nothing: no dirty flags (they
-    // would make the next draw re-check that state), no method processing. Title 1 makes ~6
-    // million 3D register writes a second, ~60% of them same-value, most from macro replays.
-    // Methods with side effects (execution_mask: draws, clears, constant buffer data and
-    // binds, semaphores, ...) always run. EDEN_NX2_SKIP_SAME=0 turns it off.
     if (!execution_mask[method]) {
-        // ProcessMethodCall (and the draw manager behind it) acts only on executable methods.
         if (!SkipSameValueWrites() || regs.reg_array[method] != argument) {
             ProcessDirtyRegisters(method, argument);
         }
@@ -866,13 +815,10 @@ void Maxwell3D::CallMultiMethod(Core::System& system, u32 method, const u32* bas
         ReleaseFront();
     }
     RecordWrite(method, amount ? base_start[0] : 0, amount, methods_pending);
-    // Methods after 0xE00 are special, they're actually triggers for some microcode that was
-    // uploaded to the GPU during initialization.
     if (method >= MacroRegistersStart) {
         ProcessMacro(system, method, base_start, amount, amount == methods_pending);
         return;
     }
-    // As in ProcessDirtyRegisters: the paths below write without it.
     if (draw_manager.HasDeferredDraw() && !DrawManager::IsInstanceLoopMethod(method)) [[unlikely]] {
         draw_manager.DrawDeferred(*this, true);
     }
@@ -931,8 +877,6 @@ void Maxwell3D::ProcessMacroBind(u32 data) {
 void Maxwell3D::ProcessFirmwareCall4() {
     LOG_DEBUG(HW_GPU, "(STUBBED) called");
 
-    // Firmware call 4 is a blob that changes some registers depending on its parameters.
-    // These registers don't affect emulation and so are stubbed by setting 0xd00 to 1.
     regs.shadow_scratch[0] = 1;
 }
 
@@ -964,8 +908,6 @@ void Maxwell3D::ProcessQueryGet() {
         rasterizer->Query(sequence_address, query_type, flags, payload, subreport);
         break;
     case Regs::ReportSemaphore::Operation::Acquire:
-        // TODO(Blinkhawk): Under this operation, the GPU waits for the CPU to write a value that
-        // matches the current payload.
         UNIMPLEMENTED_MSG("Unimplemented query operation ACQUIRE");
         break;
     case Regs::ReportSemaphore::Operation::ReportOnly:
@@ -1063,8 +1005,6 @@ void Maxwell3D::ProcessSyncPoint() {
 }
 
 void Maxwell3D::ProcessCBBind(size_t stage_index) {
-    // Bind the buffer currently in CB_ADDRESS to the specified index in the desired shader
-    // stage.
     const auto& bind_data = regs.bind_groups[stage_index];
     static std::array<std::array<bool, 32>, 5> seen{};
     if (!seen[stage_index][bind_data.shader_slot]) {
@@ -1073,7 +1013,7 @@ void Maxwell3D::ProcessCBBind(size_t stage_index) {
                  bind_data.shader_slot.Value(), regs.const_buffer.Address(), regs.const_buffer.size);
     }
     if (bind_data.shader_slot >= Regs::MaxConstBuffers) {
-        return; // slot field is 5 bits; the state array holds 18
+        return;
     }
     auto& buffer = state.shader_stages[stage_index].const_buffers[bind_data.shader_slot];
     buffer.enabled = bind_data.valid.Value() != 0;
@@ -1091,11 +1031,9 @@ void Maxwell3D::ProcessCBBind(size_t stage_index) {
 }
 
 void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
-    // Write the input value to the current const buffer at the current position.
     const GPUVAddr buffer_address = regs.const_buffer.Address();
     ASSERT(buffer_address != 0);
 
-    // Don't allow writing past the end of the buffer.
     const size_t copy_size = amount * sizeof(u32);
     const size_t room = regs.const_buffer.offset < regs.const_buffer.size
                             ? regs.const_buffer.size - regs.const_buffer.offset
@@ -1115,7 +1053,6 @@ void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
         }
     }
 
-    // Increment the current buffer position.
     regs.const_buffer.offset += static_cast<u32>(copy_size);
 }
 
@@ -1161,7 +1098,6 @@ void Maxwell3D::SetHLEReplacementAttributeType(u32 bank, u32 offset,
 
 namespace {
 
-// The front macro switches (Nx2Perf), read once.
 struct FrontMacroSwitches {
     bool batch;
     bool borrow;
@@ -1176,13 +1112,8 @@ const FrontMacroSwitches &FrontMacroOptions() {
     return switches;
 }
 
-} // Anonymous namespace
+}
 
-// Split GPU thread with macros on its front half (gpu_split.h, EDEN_NX2_SPLIT=2). The front keeps
-// what macros read: the registers as the back thread will hold them when it reaches the same
-// point of the method stream. That is every write the front sends, with the shadow RAM applied,
-// plus the few changes the back makes on its own (constant buffer offset, shadow_scratch[0] on
-// falcon[4], the macro bind pointer); the front loads and binds the macro code itself.
 struct Maxwell3D::FrontState {
     std::array<ControlWrite, 16> control_writes{};
     u32 control_count{};
@@ -1191,9 +1122,7 @@ struct Maxwell3D::FrontState {
     Regs::ShadowRamControl control{};
     u32 executing_macro{};
     std::vector<u32> parameters;
-    std::vector<u32> dma_words; ///< FrontDmaReadEarly's words
-    /// Nx2Perf dma_forward: registers the back writes from DMA words the front never read
-    /// (regs holds a stale value), and macros (by index) seen doing an MME DMA read.
+    std::vector<u32> dma_words;
     std::bitset<Regs::NUM_REGS> unknown_regs;
     u32 unknown_count{};
     std::bitset<256> dma_macros;
@@ -1209,7 +1138,6 @@ struct Maxwell3D::FrontState {
             --unknown_count;
         }
     }
-    /// Takes a forwarded register's value (and shadow copy) from the back, after draining it.
     void Learn(Maxwell3D& engine, VideoCommon::GpuSplit& split, u32 method) {
         split.Drain(VideoCommon::DrainSite::MacroDmaRead);
         regs[method] = engine.regs.reg_array[method];
@@ -1217,18 +1145,13 @@ struct Maxwell3D::FrontState {
         ForgetUnknown(method);
     }
     u64 calls{};
-    /// A method the draw manager handles was sent since the back last ran DrawDeferred: only
-    /// then can it have a deferred instanced draw to issue at the end of a macro.
     bool draw_pending{true};
-    bool skip_same{}; ///< SkipSameValueWrites() && FrontSkipSame(), read once
-    /// The pending DrawIndexedIndirect call's record, drawn by the host GPU (FrontTakeIndirectRecord).
+    bool skip_same{};
     GPUVAddr indirect_record{};
-    /// Per macro: 0 unknown, 1 DrawIndexedIndirect, 2 something else (for indirect_generation).
     std::vector<u8> indirect_macros;
     u64 indirect_generation{~u64{0}};
-    /// The back's draw manager is in an instance loop (DrawMode::Instance): draw.end does nothing.
     bool instance_loop{};
-    bool same_first{};  ///< Nx2Perf FrontSameFirst, read once
+    bool same_first{};
     bool lean{};
     bool instance_coalesce{};
     FrontMacroSwitches options{};
@@ -1237,34 +1160,26 @@ struct Maxwell3D::FrontState {
     bool macro_draw_valid{};
     VideoCommon::GpuSplit::Effect macro_draw_effect{};
     u64 macro_draw_epoch{};
-    bool class_table{}; ///< Nx2Perf FrontClassTable, read once
-    bool draw_begin_coalesce{}; ///< Nx2Perf DrawBeginCoalesce, read once
-    bool verify{};      ///< Nx2Perf::Verify(), read once
-    /// MacroReadWriterSet (FrontDrawEffect): the last lookup of the programs the registers bind,
-    /// valid while those registers, the program epoch, the proofs and the GPU map are unchanged.
+    bool class_table{};
+    bool draw_begin_coalesce{};
+    bool verify{};
     bool draw_key_valid{};
     bool draw_key_native{};
     bool draw_non_writer{};
     u64 draw_key_epoch{};
     u64 draw_key_version{};
     u64 draw_key_map{};
-    /// Since draw_pending was last cleared: a draw the back issues may use any register state
-    /// the front had meanwhile (state writes wait in its method sink), so one writer state or a
-    /// change of program epoch makes every entry until then a writer.
     bool draw_window_writer{};
     u64 draw_window_epoch{};
 };
 
 namespace {
 
-// EDEN_NX2_SPLIT_VERIFY=1: every 4096 front macro calls, wait for the back and compare the
-// front's registers with the back's (logs and resynchronizes differences).
 bool FrontVerifyEnabled() {
     static const bool verify = std::getenv("EDEN_NX2_SPLIT_VERIFY") != nullptr;
     return verify;
 }
 
-// Executable methods ProcessMethodCall handles itself; the rest go to the draw manager.
 bool FrontHandledOutsideDrawManager(u32 method) {
     constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
     if (method >= cb_data && method < cb_data + 16) {
@@ -1299,8 +1214,6 @@ bool FrontHandledOutsideDrawManager(u32 method) {
     }
 }
 
-// What an executable method may write on the back, besides a deferred draw it may issue
-// (GpuSplit::Effect). Constant buffer data and reports write ranges the front notes.
 VideoCommon::GpuSplit::Effect FrontMethodEffect(u32 method) {
     using Effect = VideoCommon::GpuSplit::Effect;
     constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
@@ -1334,31 +1247,24 @@ VideoCommon::GpuSplit::Effect FrontMethodEffect(u32 method) {
     }
 }
 
-// Where the next constant buffer data word goes (ProcessCBMultiData), from the front's registers.
 GPUVAddr ConstBufferWriteAddress(std::span<const u32> regs) {
     return ((GPUVAddr{regs[MAXWELL3D_REG_INDEX(const_buffer.address_high)]} << 32) |
             regs[MAXWELL3D_REG_INDEX(const_buffer.address_low)]) +
            regs[MAXWELL3D_REG_INDEX(const_buffer.offset)];
 }
 
-// How many of the next constant buffer data words land before the bank's end (ProcessCBMultiData
-// drops the rest).
 u32 ConstBufferRoomWords(std::span<const u32> regs) {
     const u32 offset = regs[MAXWELL3D_REG_INDEX(const_buffer.offset)];
     const u32 size = regs[MAXWELL3D_REG_INDEX(const_buffer.size)];
     return offset < size ? (size - offset) / sizeof(u32) : 0;
 }
 
-// A report and what it may write: payload and timestamp.
 GPUVAddr ReportAddress(std::span<const u32> regs) {
     return (GPUVAddr{regs[MAXWELL3D_REG_INDEX(report_semaphore.address_high)]} << 32) |
            regs[MAXWELL3D_REG_INDEX(report_semaphore.address_low)];
 }
 constexpr u64 ReportBytes = 16;
 
-// Counters and timed releases are written when the host query completes, not when the back runs
-// them: early MME DMA reads of their bytes wait until the back ran the report and the result
-// landed (lichii #179, 166c21d96c). Short payload releases land when the back runs them.
 void NoteLateReport(VideoCommon::GpuSplit& split, const MemoryManager& memory,
                     std::span<const u32> regs) {
     using Report = Maxwell3D::Regs::ReportSemaphore;
@@ -1392,7 +1298,6 @@ void NoteFrontReport(VideoCommon::GpuSplit& split, const MemoryManager& memory,
                       single && payload && VideoCommon::GpuSplit::PayloadReleaseSynchronous(is_fence));
 }
 
-// EDEN_NX2_SPLIT_SKIP=0: send state writes that keep the register's value too.
 bool FrontSkipSame() {
     static const bool skip = [] {
         const char* value = std::getenv("EDEN_NX2_SPLIT_SKIP");
@@ -1419,9 +1324,8 @@ bool FrontSkipSame() {
     }
 }
 
-// Nx2Perf FrontClassTable: the four functions above for each method, in one byte.
 constexpr u8 ClassOutsideDrawManager = 1 << 0;
-constexpr u32 ClassEffectShift = 1; ///< Two bits: GpuSplit::Effect
+constexpr u32 ClassEffectShift = 1;
 constexpr u8 ClassDraw = 1 << 3;
 constexpr u8 ClassCbData = 1 << 4;
 constexpr u8 ClassDrawsOnly = 1 << 5;
@@ -1445,7 +1349,6 @@ const std::array<u8, Maxwell3D::Regs::NUM_REGS> front_class_table = [] {
     return table;
 }();
 
-// The method's class from the table; with PERF_VERIFY, from the functions (logs differences).
 u8 FrontClass(u32 method, bool verify) {
     const u8 cls = front_class_table[method];
     if (verify) [[unlikely]] {
@@ -1466,7 +1369,6 @@ VideoCommon::GpuSplit::Effect ClassEffect(u8 cls) {
     return static_cast<VideoCommon::GpuSplit::Effect>((cls >> ClassEffectShift) & 3);
 }
 
-// MacroReadWriterSet: the registers Nx2DrawProgramsOf reads.
 [[nodiscard]] constexpr bool IsDrawProgramRegister(u32 method) noexcept {
     constexpr u32 pipelines = MAXWELL3D_REG_INDEX(pipelines);
     constexpr u32 pipelines_end =
@@ -1478,16 +1380,12 @@ VideoCommon::GpuSplit::Effect ClassEffect(u8 cls) {
            method == Maxwell3D::Regs::MeshControl;
 }
 
-// Draw manager methods that only draw with the bound pipeline (or do nothing): a clear and a
-// texture draw go through the texture cache instead and stay GPU work of unknown effect.
 [[nodiscard]] bool FrontDrawsOnly(u32 method) noexcept {
     return !FrontHandledOutsideDrawManager(method) &&
            method != MAXWELL3D_REG_INDEX(clear_surface) &&
            method != MAXWELL3D_REG_INDEX(draw_texture.src_y0);
 }
 
-// The effect of an executable method's entry: what it had before (effect, a deferred draw), the
-// method's class, and what the method may write (draw_effect for a draws-only method).
 template <typename DrawEffect>
 VideoCommon::GpuSplit::Effect FrontExecEffect(VideoCommon::GpuSplit::Effect effect, u32 method,
                                               u8 cls, bool class_table, bool lean,
@@ -1504,12 +1402,10 @@ VideoCommon::GpuSplit::Effect FrontExecEffect(VideoCommon::GpuSplit::Effect effe
     return SplitWriteTracker::Combine(effect, method_effect);
 }
 
-} // Anonymous namespace
+}
 
 bool Maxwell3D::Nx2DrawProgramsOf(const Regs& regs, bool native, u64 memory_id, u64 map_serial,
                                   Tegra::Nx2DrawPrograms& out) {
-    // As ShaderCache::RefreshStages resolves them. Without rasterization (no pixel program),
-    // with transform feedback or with task and mesh programs a draw counts as a writer.
     if (regs.rasterize_enable == 0 || regs.transform_feedback_enabled != 0 ||
         (native && regs.IsMeshEnabled())) {
         return false;
@@ -1527,7 +1423,6 @@ bool Maxwell3D::Nx2DrawProgramsOf(const Regs& regs, bool native, u64 memory_id, 
         const GPUVAddr address =
             native ? (static_cast<u64>(config.reserved[0] & 0xff) << 32) | config.reserved[1]
                    : base_addr + config.offset;
-        // Bit 63 tells an enabled program at address 0 from a disabled slot.
         out.addresses[index] = address | (u64{1} << 63);
     }
     return true;
@@ -1543,7 +1438,6 @@ Maxwell3D::FrontDrawEffect(VideoCommon::GpuSplit &split, FrontState &fs) {
         fs.macro_draw_epoch = fs.draw_window_epoch;
         fs.macro_draw_valid = true;
     } else if (fs.macro_draw_effect == VideoCommon::GpuSplit::Effect::Draw) {
-        // Every committed Draw needs its epoch, even when the proof lookup is reused.
         split.DrawEpoch(fs.macro_draw_epoch);
     }
     return fs.macro_draw_effect;
@@ -1556,7 +1450,6 @@ Maxwell3D::ComputeFrontDrawEffect(VideoCommon::GpuSplit &split, FrontState &fs) 
         fs.draw_window_writer) {
         return Effect::Gpu;
     }
-    // The epoch before the proofs: a proof found below then holds for this epoch or is stale.
     const u64 epoch = Tegra::g_nx2_code_epoch.load(std::memory_order_acquire);
     const u64 version = Tegra::Nx2NonWriters().version.load(std::memory_order_acquire);
     const u64 map = memory_manager.GetMapSerial();
@@ -1607,8 +1500,6 @@ bool Maxwell3D::FrontIsWriterDraw(const Regs& regs) {
 
 Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSplit& split) {
     if (!front) [[unlikely]] {
-        // Copy the back's state and take the macros over while it is idle (state writes it
-        // still holds in its method sink first).
         split.Drain(VideoCommon::DrainSite::FrontStart);
         ConsumeSink(system);
         front = std::make_unique<FrontState>();
@@ -1652,7 +1543,6 @@ bool Maxwell3D::SaveStateShadow(Regs& out) const {
         if (front->unknown_count == 0) {
             std::memcpy(out.reg_array.data(), front->shadow.data(), sizeof(front->shadow));
         } else {
-            // Forwarded DMA writes updated the back's shadow while leaving the front word unknown.
             for (size_t i = 0; i < Regs::NUM_REGS; ++i) {
                 if (!front->unknown_regs[i]) {
                     out.reg_array[i] = front->shadow[i];
@@ -1664,9 +1554,6 @@ bool Maxwell3D::SaveStateShadow(Regs& out) const {
     return true;
 }
 
-// With the split on, engine methods run on its back only: one here on another thread means the
-// split stopped (accuracy settings changed mid-game). Hand the macros back: the front's copy
-// goes stale from now on, and a restart copies the registers again (Front).
 void Maxwell3D::ReleaseFront() {
     executing_macro = front->executing_macro;
     macro_params = std::move(front->parameters);
@@ -1683,15 +1570,12 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     static_assert(MAXWELL3D_REG_INDEX(index_buffer.count) == 0x5f8);
     namespace Profile = VideoCommon::Nx2Profile;
     if (Profile::Enabled()) [[unlikely]] {
-        // The uniform stream is the bulk of what a native title writes: count it separately.
         constexpr u32 cb_first = MAXWELL3D_REG_INDEX(const_buffer.buffer);
         if (method >= cb_first && method < cb_first + 16) {
             Profile::Add(Profile::Counter::CbWords, 1);
         }
     }
     if (fs.unknown_count != 0 && fs.unknown_regs[method]) [[unlikely]] {
-        // dma_forward: a tracked write sets both the register and its shadow copy again; any
-        // other mode keeps or reads one of them, so take the back's values first.
         if (fs.control == Regs::ShadowRamControl::Track ||
             fs.control == Regs::ShadowRamControl::TrackWithFilter) {
             fs.ForgetUnknown(method);
@@ -1699,8 +1583,6 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             fs.Learn(*this, split, method);
         }
     }
-    // Nx2Perf FrontSameFirst: the same-value state write skip below, decided first. Outside
-    // Replay the value is the argument, and a tracked shadow RAM keeps it only if it holds it.
     bool same_first = false;
     if (fs.same_first) {
         const bool tracked = fs.control == Regs::ShadowRamControl::Track ||
@@ -1719,7 +1601,6 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
             return;
         }
     }
-    // As ProcessShadowRam does on the back.
     u32 value = argument;
     bool shadow_kept = true;
     if (fs.control == Regs::ShadowRamControl::Track ||
@@ -1746,8 +1627,6 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         Profile::Add(from_macro ? Profile::Counter::MacroWrites : Profile::Counter::DirectWrites, 1);
     }
     using Effect = VideoCommon::GpuSplit::Effect;
-    // What the entry may write on the back (FrontDmaRead): any method may issue a deferred
-    // instanced draw first.
     Effect effect = fs.draw_pending ? FrontDrawEffect(split, fs) : Effect::None;
     if (execution_mask[method] && FrontSkipsLoopWrite(fs, method, value, shadow_kept)) {
         if (Profile::Enabled()) [[unlikely]] {
@@ -1756,8 +1635,6 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         return;
     }
     if (!execution_mask[method]) {
-        // Nothing would change on the back: CallMethod and ConsumeSinkImpl skip same-value state
-        // writes, and the shadow RAM (tracked by default) holds the value already.
         if (fs.regs[method] == value && shadow_kept && fs.skip_same) {
             if (Profile::Enabled()) [[unlikely]] {
                 Profile::Add(Profile::Counter::SameValueWrites, 1);
@@ -1799,8 +1676,6 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
     switch (method) {
     case MAXWELL3D_REG_INDEX(shadow_ram_control):
-        // The back's mode is shadow_state.shadow_ram_control: the shadow copy of this very
-        // register, which a later Replay write reads back.
         fs.control = static_cast<Regs::ShadowRamControl>(argument);
         fs.shadow[method] = argument;
         break;
@@ -1841,9 +1716,6 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
     }
     if ((fs.draw_begin_coalesce || fs.instance_coalesce) &&
         method == MAXWELL3D_REG_INDEX(draw.begin) && ((value >> 26) & 3) == 1) [[unlikely]] {
-        // Nx2Perf draw_begin_coalesce: an instance loop's begin right after the same one only
-        // counts one more instance on the back (DrawManager::AddInstances). With Verify it is
-        // sent anyway, flagged for the back to check.
         if (split.RepeatableMethod(this, method, argument, is_last_call, from_macro, effect,
                                    fs.verify, fs.instance_coalesce) &&
             Profile::Enabled()) [[unlikely]] {
@@ -1865,7 +1737,6 @@ void Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split, FrontState& fs, u32 met
         }
     }
     if (cb_write) {
-        // The back writes the value after its shadow RAM step (ProcessCBData), as `value` here.
         split.NoteConstBufferWrite(memory_manager, *cb_write, &value, 1, (std::min)(cb_room, 1U));
     } else if (method == MAXWELL3D_REG_INDEX(report_semaphore.query)) {
         NoteFrontReport(split, memory_manager, fs.regs);
@@ -1894,7 +1765,6 @@ void Maxwell3D::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& spl
 void Maxwell3D::FrontCallMethodRun(Core::System& system, VideoCommon::GpuSplit& split,
                                    u32 method, const u32* words, u32 count, bool incrementing,
                                    u32 methods_pending) {
-    // FrontCallMethod for each word, as DmaPusher::ProcessCommands calls it word by word.
     DEBUG_ASSERT(count <= methods_pending &&
                  (incrementing ? method + count : method + 1) <= MacroRegistersStart);
     auto &fs = front && front->lean ? *front : Front(system, split);
@@ -1961,7 +1831,6 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         const auto &options = fs.lean ? fs.options : FrontMacroOptions();
         if (allow_borrow && options.borrow && amount != 0 && amount == methods_pending &&
             fs.executing_macro == 0 && fs.parameters.empty()) {
-            // The whole call in this run: the macro reads the words where they are.
             fs.executing_macro = method;
             if (!options.verify) [[likely]] {
                 FrontRunMacro(system, split, fs, {base_start, amount});
@@ -1989,7 +1858,6 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         }
         return;
     }
-    // What CallMultiMethod does to the registers on the back, then one entry for all the words.
     constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
     const auto tracked = [&fs] {
         return fs.control == Regs::ShadowRamControl::Track ||
@@ -2005,7 +1873,6 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         cb_room = ConstBufferRoomWords(fs.regs);
         fs.regs[MAXWELL3D_REG_INDEX(const_buffer.offset)] += amount * sizeof(u32);
     } else if (method == MAXWELL3D_REG_INDEX(inline_data)) {
-        // Upload data only.
         effect = Effect::Unknown;
     } else if ((method == MAXWELL3D_REG_INDEX(draw_inline_index) ||
                 method == MAXWELL3D_REG_INDEX(inline_index_2x16.even) ||
@@ -2022,8 +1889,6 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         fs.draw_pending = true;
         effect = VideoCommon::SplitWriteTracker::Combine(effect, FrontDrawEffect(split, fs));
     } else {
-        // CallMethod for each word, macro uploads among them (load_mme.instruction). A word may
-        // change the shadow RAM mode for the next (a run of SET_SHADOW_RAM_CONTROL writes).
         for (u32 i = 0; i < amount; ++i) {
             const u32 argument = base_start[i];
             u32 value = argument;
@@ -2037,7 +1902,7 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
                 value = fs.shadow[method];
             }
             fs.regs[method] = value;
-            FrontTrackInstanceLoop(fs, method, value); // DrawBegin runs for every word
+            FrontTrackInstanceLoop(fs, method, value);
             if (IsDrawProgramRegister(method)) {
                 fs.draw_key_valid = false;
                 fs.macro_draw_valid = false;
@@ -2050,7 +1915,7 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
             switch (method) {
             case MAXWELL3D_REG_INDEX(shadow_ram_control):
                 fs.control = static_cast<Regs::ShadowRamControl>(argument);
-                fs.shadow[method] = argument; // The same word on the back (see FrontWrite)
+                fs.shadow[method] = argument;
                 break;
             case MAXWELL3D_REG_INDEX(load_mme.instruction_ptr):
                 GetNativeMacroEngine().ClearCode(value);
@@ -2096,7 +1961,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                               FrontState& fs, std::span<const u32> borrowed) {
 #ifdef ARCHITECTURE_x86_64
     namespace Profile = VideoCommon::Nx2Profile;
-    // A queued function may still remap the programs; don't cache across that transition.
     fs.in_macro = fs.lean && split.MappingsSettled(split.ConsumedNow());
     fs.macro_draw_valid = false;
     SCOPE_EXIT {
@@ -2115,8 +1979,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     const u32 start = positions[((method - MacroRegistersStart) >> 1) % positions.size()];
     const auto &options = fs.lean ? fs.options : FrontMacroOptions();
     const bool profile = Profile::Enabled();
-    // EDEN_NX2_MACRO_TRACE=<macro index>: log the first 32 calls of one macro (its parameters,
-    // every write in order, the words its DMA reads return) and its code once.
     static const u32 trace_macro = [] {
         const char* value = std::getenv("EDEN_NX2_MACRO_TRACE");
         return value != nullptr ? static_cast<u32>(std::strtoul(value, nullptr, 0)) : ~0U;
@@ -2152,13 +2014,8 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         same_before = Profile::CounterValue(Profile::Counter::SameValueWrites);
         ring_before = split.WritePosition();
     }
-    // Nx2Perf dma_forward: a macro that did an MME DMA read before is dry-run first. When its
-    // DMA words only feed its last writes (render enable: macro 0x16 in Ocarina of Time), the
-    // front sends the other writes and doesn't wait; the back reads the words in ring order,
-    // after the same flushes FrontDmaRead waits for, and writes those values.
     const u32 macro_index = (method - MacroRegistersStart) >> 1;
     namespace DmaForward = VideoCommon::DmaForward;
-    // Analyzed on demand: a shadow RAM replay call uses a static plan.
     std::optional<DmaForward::Plan> analyzed_plan;
     const DmaForward::Plan* dma_plan = nullptr;
     bool forwarded_call = false;
@@ -2188,7 +2045,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                                        read, forwardable);
         };
         if (fs.control == Regs::ShadowRamControl::Replay) {
-            // The back would write the shadow copy, not the words.
             static const DmaForward::Plan replay_plan = [] {
                 DmaForward::Plan plan;
                 plan.reason = "shadow RAM replay";
@@ -2208,9 +2064,8 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                          dma_plan->reason);
             }
         } else if (VideoCommon::Nx2Perf::Verify()) {
-            verify_forward = true; // The old path runs; its writes are compared below.
+            verify_forward = true;
         } else {
-            // The back's half: the read's flushes, the words, the forwarded writes.
             struct ForwardRead {
                 static void Run(Maxwell3D* engine, GPUVAddr source, u32 dma_words, u32* words) {
                     auto& memory = engine->memory_manager;
@@ -2252,7 +2107,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                     fs.MarkUnknown(write.method);
                     continue;
                 }
-                // The DMA read's own write goes to the back as before; the read doesn't happen.
                 FrontWrite(split, fs, write.method, write.value, true, true);
             }
             for (size_t i = 0; i < dma_plan->num_ram_writes; ++i) {
@@ -2266,7 +2120,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         }
     }
     static constexpr bool lazy_verify_buffers = true;
-    // Verification reads only the prefixes filled by front_emit.
     std::array<std::array<u32, 2>, DmaForward::MaxWrites> verify_writes;
     size_t verify_count{};
     std::array<u32, DmaForward::MaxDmaWords> verify_words;
@@ -2284,8 +2137,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         engine.native_jit->Prepare(engine.native_code, engine.native_code_generation,
                                    options.batch);
         const size_t parameter_count = borrowed.empty() ? fs.parameters.size() : borrowed.size();
-        // The early return FrontWrite takes for a write that changes nothing: it reads and
-        // writes only fs.regs/fs.shadow at the method, so a batched write sees the earlier ones.
         const auto same_value = [&fs, this](u32 address, u32 value) NX2_FRONT_LAMBDA_INLINE {
             if (execution_mask[address] || !fs.skip_same) {
                 return false;
@@ -2342,9 +2193,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                               fs.shadow[address], split.WritePosition() - ring, differences);
                 }
             }
-            // MME_DMA_READ (into data RAM) and MME_DMA_READ_FIFOED (into the load FIFO).
             if (address == 0x157 || address == 0x158) {
-                // The read waits for the back, which may write the borrowed words.
                 if (!borrowed.empty() && fs.parameters.empty()) {
                     fs.parameters.assign(borrowed.begin(), borrowed.end());
                 }
@@ -2406,7 +2255,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             for (u32 i = 0; i < count; ++i) {
                 const u32 address = pairs[i * 2];
                 const u32 value = pairs[i * 2 + 1];
-                // 0x157/0x158: MME DMA reads, which front_emit starts after the write.
                 if (address >= MacroRegistersStart || execution_mask[address] ||
                     address == 0x157 || address == 0x158 ||
                     (fs.unknown_count != 0 && fs.unknown_regs[address]) ||
@@ -2418,7 +2266,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                 if (same_value(address, value)) {
                     continue;
                 }
-                // FrontWrite's state write: ProcessShadowRam, then the register.
                 u32 stored = value;
                 if (tracked) {
                     fs.shadow[address] = value;
@@ -2467,7 +2314,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                       start, result.consumed, parameter_count, result.error);
         }
         if (verify_forward) [[unlikely]] {
-            // The forwarded path's answer against this drained run's.
             static u64 checked{};
             static u64 differed{};
             bool same = verify_count == dma_plan->num_writes;
@@ -2534,7 +2380,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
 void Maxwell3D::FrontTrackInstanceLoop(FrontState& fs, u32 method, u32 value) {
     switch (method) {
     case MAXWELL3D_REG_INDEX(draw.begin):
-        // Instance id, bits 27:26: First leaves an instance loop, Subsequent enters one.
         if (((value >> 26) & 3) == 0) {
             fs.instance_loop = false;
         } else if (((value >> 26) & 3) == 1) {
@@ -2544,7 +2389,7 @@ void Maxwell3D::FrontTrackInstanceLoop(FrontState& fs, u32 method, u32 value) {
     case MAXWELL3D_REG_INDEX(draw_inline_index):
     case MAXWELL3D_REG_INDEX(inline_index_2x16.even):
     case MAXWELL3D_REG_INDEX(inline_index_4x8.index0):
-        fs.instance_loop = false; // DrawMode::InlineIndex: draw.end draws
+        fs.instance_loop = false;
         break;
     default:
         break;
@@ -2564,17 +2409,12 @@ bool Maxwell3D::FrontSkipsLoopWrite(FrontState& fs, u32 method, u32 value, bool 
     if (!fs.skip_same || !shadow_kept || fs.regs[method] != value) {
         return false;
     }
-    // Instance loop methods flush no deferred draw, and the draw manager ignores these: DrawEnd
-    // draws nothing in an instance loop, and it only reads the vertex buffer first and count
-    // (index_buffer writes also mark the index buffer dirty, so they are always sent).
     return method != MAXWELL3D_REG_INDEX(draw.end) || fs.instance_loop;
 }
 
 void Maxwell3D::FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& fs, u32 macro, u32 method,
                              u32 count) {
     fs.macro_draw_valid = false;
-    // The words may be written by methods still queued for the back (indirect draw arguments
-    // from a culling dispatch), and the caches that may hold newer ones belong to it.
     const GPUVAddr source = (GPUVAddr{fs.regs[0x154] & 0x1ffffff} << 32) | fs.regs[0x155];
     const u32 ram = fs.regs[0x156];
     const u32 words = std::min<u32>(count, 0x1000);
@@ -2587,9 +2427,6 @@ void Maxwell3D::FrontDmaRead(VideoCommon::GpuSplit& split, FrontState& fs, u32 m
     if (VideoCommon::Nx2Profile::Enabled()) {
         VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::DmaReadBytes, read_bytes);
     }
-    // Occlusion reports and semaphore writes held in the query cache land before the read, or
-    // macros read stale counts and the guest culls visible objects. The query cache belongs to
-    // the back, so this runs there, in one call with the buffer flush.
     const bool flush_buffers =
         memory_manager.IsMemoryDirty(source, read_bytes, VideoCommon::CacheType::BufferCache);
     split.Run(
@@ -2620,13 +2457,11 @@ bool Maxwell3D::FrontDmaReadEarly(VideoCommon::GpuSplit& split, FrontState& fs, 
         return false;
     }
     const u64 consumed = split.SettleWrites();
-    // MacroReadWriterSet: wait only for the entries that can write memory, not for the draws
-    // the back proved write none (checked again below, once the wait is over).
     const bool writer_set =
         VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::MacroReadWriterSet);
     std::array<u64, 5> pages;
-    std::array<std::pair<u64, u64>, 5> read_ranges; // device bytes read in each page
-    std::array<u64, 5> read_offsets;                 // their byte offsets in the read
+    std::array<std::pair<u64, u64>, 5> read_ranges;
+    std::array<u64, 5> read_offsets;
     size_t page_count = 0;
     using WriteKind = VideoCommon::SplitWriteTracker::WriteKind;
     for (GPUVAddr page = source & ~GPUVAddr{0xfff}; page < source + bytes; page += 0x1000) {
@@ -2644,7 +2479,7 @@ bool Maxwell3D::FrontDmaReadEarly(VideoCommon::GpuSplit& split, FrontState& fs, 
     }
     u64 target = 0;
     u64 write_target = 0;
-    u64 other_write_target = 0; // noted writes other than constant buffer data
+    u64 other_write_target = 0;
     for (size_t i = 0; i < page_count; ++i) {
         const u64 begin = pages[i];
         const u64 end = pages[i] + 0x1000;
@@ -2654,12 +2489,6 @@ bool Maxwell3D::FrontDmaReadEarly(VideoCommon::GpuSplit& split, FrontState& fs, 
         other_write_target = (std::max)(other_write_target,
                                         split.Writes().LastWriteTo(begin, end, WriteKind::Other));
     }
-    // MacroReadCbOverlay: when the only queued writes noted to these pages are constant buffer
-    // data, wait only for the unknown and GPU writers, then lay the queued words over what memory
-    // holds. Invariant: after those, the entries still queued write the read bytes only through
-    // noted writes (Effect::None), so no writer but the queued constant buffer words (kept in
-    // order, by device address like the tracker) touches them before the back runs those words.
-    // Async writes are checked below as before.
     const bool cb_overlay =
         VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::MacroReadCbOverlay);
     const u64 unlocalized_target =
@@ -2675,9 +2504,6 @@ bool Maxwell3D::FrontDmaReadEarly(VideoCommon::GpuSplit& split, FrontState& fs, 
                                                       : Profile::Counter::DmaReadsWaitGpu;
     split.WaitUntil(target, VideoCommon::DrainSite::MacroDmaWrites);
     const u64 consumed_now = split.ConsumedNow();
-    // Draws still queued that the read did not wait for: their proofs must still hold (no
-    // program dropped or deferred-written since they were classified), and no queued write
-    // before them may reach proven code (the shader cache applies those at the next draw).
     const bool skipped_draws = writer_set && split.Writes().LastGpu() > consumed_now;
     if (skipped_draws) {
         const u64 epoch = Tegra::g_nx2_code_epoch.load(std::memory_order_acquire);
@@ -2698,8 +2524,6 @@ bool Maxwell3D::FrontDmaReadEarly(VideoCommon::GpuSplit& split, FrontState& fs, 
         if (Tegra::Nx2IsGpuWrittenRegion(pages[i]) || Tegra::Nx2IsGpuWritten(pages[i])) {
             return false;
         }
-        // A counter report or delayed release to these bytes: read early only once the back ran
-        // it and its result landed. The words in memory are then what a drained read sees.
         const auto [range_begin, range_size] = read_ranges[i];
         if (const u64 async_position = split.HasAsyncWrite(range_begin, range_size);
             async_position != 0 && (async_position > consumed_now ||
@@ -2729,7 +2553,6 @@ bool Maxwell3D::FrontDmaReadEarly(VideoCommon::GpuSplit& split, FrontState& fs, 
                          1);
         }
     }
-    // Words the back ran up to consumed_now are in memory; the newer ones come from the overlay.
     const auto apply_overlay = [&](u32* out) {
         for (size_t i = 0; i < page_count; ++i) {
             split.OverlayConstBufferWords(consumed_now, read_ranges[i].first, read_ranges[i].second,
@@ -2767,7 +2590,6 @@ bool Maxwell3D::FrontDmaReadEarly(VideoCommon::GpuSplit& split, FrontState& fs, 
     if (overlay) {
         apply_overlay(read.data());
     }
-    // The old path: drain, flush, read again. Its words are the ones used.
     split.Drain(VideoCommon::DrainSite::MacroDmaRead);
     const bool verify_flush_buffers =
         memory_manager.IsMemoryDirty(source, bytes, VideoCommon::CacheType::BufferCache);
@@ -2822,7 +2644,6 @@ void Maxwell3D::FrontVerify(VideoCommon::GpuSplit& split, FrontState& fs) {
     static u64 checks{};
     static u64 differences{};
     ++checks;
-    // State writes the back still holds in its method sink count as done.
     std::array<u32, Regs::NUM_REGS> expected;
     std::memcpy(expected.data(), regs.reg_array.data(), sizeof(expected));
     for (const auto& [method, value] : method_sink) {
@@ -2846,7 +2667,6 @@ void Maxwell3D::FrontVerify(VideoCommon::GpuSplit& split, FrontState& fs) {
     }
     for (u32 i = 0; i < Regs::NUM_REGS; ++i) {
         if (fs.unknown_count != 0 && fs.unknown_regs[i]) {
-            // Forwarded (dma_forward): the back's values are the right ones.
             fs.regs[i] = expected[i];
             fs.shadow[i] = shadow_state.reg_array[i];
             fs.ForgetUnknown(i);
@@ -2858,7 +2678,6 @@ void Maxwell3D::FrontVerify(VideoCommon::GpuSplit& split, FrontState& fs) {
                             fs.regs[i], expected[i]);
             }
             fs.regs[i] = expected[i];
-            // The front's draw states were wrong: trust none of them until the window ends.
             fs.draw_key_valid = false;
             fs.macro_draw_valid = false;
             fs.draw_window_writer = true;
@@ -2888,9 +2707,6 @@ void Maxwell3D::FrontVerify(VideoCommon::GpuSplit& split, FrontState& fs) {
 
 void Maxwell3D::FrontRunIndirectRecord(Core::System& system, VideoCommon::GpuSplit& split,
                                        FrontState& fs, GPUVAddr record) {
-    // DrawIndexedIndirect with a record GPU work may still write: the back draws it indirectly,
-    // then the macro's own clean-up writes follow (zero bases, the driver constants at 0x640
-    // cleared). The record's words in fs.parameters are not used.
     VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::IndirectRecords, 1);
     const u32 topology = fs.parameters[0];
     fs.parameters.clear();
@@ -2932,10 +2748,6 @@ bool Maxwell3D::IsIndirectDrawMacro(FrontState& fs, u32 method) {
     if (fs.indirect_macros[index] != 0) {
         return fs.indirect_macros[index] == 1;
     }
-    // Dry run with recognizable parameters against a copy of the data RAM: NVN's
-    // DrawIndexedIndirect writes the record's fields to these registers and the base vertex and
-    // instance to the driver constants at 0x640 (as HLE_DrawIndexedIndirect's extended form),
-    // draws once, and clears the bases again.
     constexpr u32 topology = 4, count = 0x111, instances = 1, first = 0x222, base_vertex = 0x333,
                   base_instance = 0x444;
     std::vector<u32> parameters{topology, count, instances, first, base_vertex, base_instance};
@@ -2975,7 +2787,6 @@ bool Maxwell3D::IsIndirectDrawMacro(FrontState& fs, u32 method) {
 }
 
 bool Maxwell3D::FrontTakeIndirectRecord(u32 parameter_method, GPUVAddr record) {
-    // EDEN_NX2_INDIRECT_RECORDS=0: read the records on the CPU as before.
     static const bool enabled = [] {
         const char* value = std::getenv("EDEN_NX2_INDIRECT_RECORDS");
         return value == nullptr || value[0] != '0';
@@ -2988,7 +2799,6 @@ bool Maxwell3D::FrontTakeIndirectRecord(u32 parameter_method, GPUVAddr record) {
         fs.parameters.size() != 1) {
         return false;
     }
-    // Topologies the host draws indirectly as they are (no quad or polygon conversion).
     const u32 topology = fs.parameters[0];
     if (!(topology <= 6 || (topology >= 0xA && topology <= 0xD))) {
         return false;
@@ -3001,20 +2811,12 @@ bool Maxwell3D::FrontTakeIndirectRecord(u32 parameter_method, GPUVAddr record) {
 }
 
 void Maxwell3D::BackDrawIndexedIndirect(Core::System& system, u32 topology, GPUVAddr record) {
-    // State writes the front sent before this call wait in the method sink until an executable
-    // method arrives (the macro's draw methods did that): apply them first, or the draw uses the
-    // previous draw's index buffer, vertex buffers and shaders.
     ConsumeSink(system);
     const u32 estimate = static_cast<u32>(EstimateIndexBufferSize());
     regs.vertex_id_base = 0;
     regs.global_base_vertex_index = 0;
     regs.global_base_instance_index = 0;
     dirty.flags[VideoCommon::Dirty::IndexBuffer] = true;
-    // The macro copies the record's base vertex and instance to the driver constants at 0x640 of
-    // the selected constant buffer, which this draw skips: shaders read them from the draw
-    // instead (the host GPU takes them from the record). NVN's draw macros keep them in c[0] in
-    // Mario Kart World (2ad0830d2f); the bank is looked up rather than assumed.
-    // EDEN_NX2_INDIRECT_REPLACE=0: leave the constants at zero.
     static const bool replace_enabled = [] {
         const char* value = std::getenv("EDEN_NX2_INDIRECT_REPLACE");
         return value == nullptr || value[0] != '0';
@@ -3069,9 +2871,8 @@ void Maxwell3D::BackDrawIndexedIndirect(Core::System& system, u32 topology, GPUV
 }
 
 void Maxwell3D::FinishFrontMacro(Core::System& system) {
-    // What ProcessMacro and CallMacroMethod do around the macro.
     ConsumeSink(system);
     draw_manager.DrawDeferred(*this);
 }
 
-} // namespace Tegra::Engines
+}

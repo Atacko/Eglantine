@@ -70,4 +70,4 @@ bool DynarmicExclusiveMonitor::ExclusiveWrite128(std::size_t core_index, VAddr v
     });
 }
 
-} // namespace Core
+}

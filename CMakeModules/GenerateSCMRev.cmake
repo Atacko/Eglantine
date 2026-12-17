@@ -7,7 +7,6 @@
 # SPDX-FileCopyrightText: 2019 yuzu Emulator Project
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# generate git/build information
 include(GetSCMRev)
 
 function(get_timestamp _var)
@@ -35,13 +34,11 @@ endif()
 
 set(GIT_DESC ${BUILD_VERSION})
 
-# Generate cpp with Git revision from template
 
 set(BUILD_AUTO_UPDATE_WEBSITE "https://github.com")
 set(BUILD_AUTO_UPDATE_API "api.github.com")
 set(BUILD_AUTO_UPDATE_REPO "${EGLANTINE_UPDATE_REPO}")
 set(BUILD_RELEASE_PLATFORM "${EGLANTINE_RELEASE_PLATFORM}")
-# The name ends up in a C string, so anything unusual means no branch.
 if (EGLANTINE_FOLLOW_BRANCH MATCHES "^[A-Za-z0-9/._+@-]+$")
     set(BUILD_FOLLOW_BRANCH "${EGLANTINE_FOLLOW_BRANCH}")
 else()

@@ -32,7 +32,7 @@ public:
     }
 };
 
-} // namespace Tegra::Host1x
+}
 
 namespace {
 
@@ -503,7 +503,6 @@ TEST_CASE("Nx2 video host GPU probe keeps a host GPU that rejects a later packet
 }
 
 TEST_CASE("Nx2 video decodes on the CPU even with GPU video decoding", "[nx2_video]") {
-    // A host GPU decoder competes with the renderer for the GPU; EDEN_NX2_VIDEO_GPU=1 opts in.
     if (std::getenv("EDEN_NX2_VIDEO_GPU") != nullptr) {
         SKIP("EDEN_NX2_VIDEO_GPU is set");
     }

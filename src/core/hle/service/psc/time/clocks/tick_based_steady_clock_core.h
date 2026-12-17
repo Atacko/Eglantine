@@ -41,4 +41,4 @@ private:
 
     ClockSourceId m_clock_source_id{Common::UUID::MakeRandom()};
 };
-} // namespace Service::PSC::Time
+}

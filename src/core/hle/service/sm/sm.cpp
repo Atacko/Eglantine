@@ -77,7 +77,6 @@ Result ServiceManager::RegisterService(Kernel::KServerPort** out_server_port, st
     auto* port = Kernel::KPort::Create(kernel);
     port->Initialize(kernel, max_sessions, false, 0);
 
-    // Register the port.
     Kernel::KPort::Register(kernel, port);
 
     service_ports.emplace(name, std::addressof(port->GetClientPort()));
@@ -86,10 +85,8 @@ Result ServiceManager::RegisterService(Kernel::KServerPort** out_server_port, st
         deferral_event->Signal(kernel);
     }
 
-    // Set our output.
     *out_server_port = std::addressof(port->GetServerPort());
 
-    // We succeeded.
     R_SUCCEED();
 }
 
@@ -139,13 +136,6 @@ std::optional<std::string> ServiceManager::FindServiceName(
     return std::nullopt;
 }
 
-/**
- * SM::Initialize service function
- *  Inputs:
- *      0: 0x00000000
- *  Outputs:
- *      0: Result
- */
 void SM::Initialize(HLERequestContext& ctx) {
     LOG_DEBUG(Service_SM, "called");
 
@@ -159,7 +149,6 @@ void SM::GetServiceCmif(HLERequestContext& ctx) {
     Kernel::KClientSession* client_session{};
     auto result = GetServiceImpl(&client_session, ctx);
     if (ctx.GetIsDeferred()) {
-        // Don't overwrite the command buffer.
         return;
     }
 
@@ -177,7 +166,6 @@ void SM::GetServiceTipc(HLERequestContext& ctx) {
     Kernel::KClientSession* client_session{};
     auto result = GetServiceImpl(&client_session, ctx);
     if (ctx.GetIsDeferred()) {
-        // Don't overwrite the command buffer.
         return;
     }
 
@@ -199,8 +187,6 @@ static std::string PopServiceName(IPC::RequestParser& rp) {
 
 namespace {
 
-// A session served by a Switch 2 stub interface named after the missing service (see
-// nx2_stub_interface.h), set up like a session handed out by a service.
 Kernel::KClientSession* CreateStubSession(Core::System& system, HLERequestContext& ctx,
                                           const std::string& name) {
     auto& kernel = system.Kernel();
@@ -226,7 +212,7 @@ Kernel::KClientSession* CreateStubSession(Core::System& system, HLERequestContex
     return &session->GetClientSession();
 }
 
-} // namespace
+}
 
 Result SM::GetServiceImpl(Kernel::KClientSession** out_client_session, HLERequestContext& ctx) {
     if (!ctx.GetManager()->GetIsInitializedForSm()) {
@@ -236,7 +222,6 @@ Result SM::GetServiceImpl(Kernel::KClientSession** out_client_session, HLEReques
     IPC::RequestParser rp{ctx};
     std::string name(PopServiceName(rp));
 
-    // Find the named port.
     Kernel::KClientPort* client_port{};
     auto port_result = service_manager.GetServicePort(&client_port, name);
     if (port_result == Service::SM::ResultInvalidServiceName) {
@@ -245,10 +230,6 @@ Result SM::GetServiceImpl(Kernel::KClientSession** out_client_session, HLEReques
     }
 
     if (port_result != ResultSuccess) {
-        // Switch 2 programs also ask for services Eden does not have at all (newer Mario Kart
-        // World updates open chat:u, GameChat, while booting). Nothing ever registers those, so
-        // waiting would hang them for good: hand out a placeholder whose commands are all
-        // auto-stubbed, like their unknown commands on existing services.
         const auto* const caller = ctx.GetThread().GetOwnerProcess();
         if (caller != nullptr && caller->IsSwitch2()) {
             LOG_WARNING(Service_SM, "(STUBBED) Switch 2 service {} does not exist, returning a stub",
@@ -261,7 +242,6 @@ Result SM::GetServiceImpl(Kernel::KClientSession** out_client_session, HLEReques
         return Service::SM::ResultNotRegistered;
     }
 
-    // Create a new session.
     Kernel::KClientSession* session{};
     if (const auto result = client_port->CreateSession(kernel, &session); result.IsError()) {
         LOG_ERROR(Service_SM, "called service={} -> error {:#08x}", name, result.raw);
@@ -342,7 +322,6 @@ SM::SM(ServiceManager& service_manager_, Core::System& system_)
         {2, &SM::RegisterServiceCmif, "RegisterService"},
         {3, &SM::UnregisterService, "UnregisterService"},
         {4, nullptr, "DetachClient"},
-        // TODO: are these non-TIPC as well?
         {65000, nullptr, "AtmosphereInstallMitm"},
         {65001, nullptr, "AtmosphereUninstallMitm"},
         {65002, nullptr, "Deprecated_AtmosphereAssociatePidTidForMitm"},
@@ -387,4 +366,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::SM
+}

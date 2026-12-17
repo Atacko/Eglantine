@@ -46,10 +46,6 @@ import org.yuzu.yuzu_emu.overlay.model.OverlayControlData
 import org.yuzu.yuzu_emu.overlay.model.OverlayLayout
 import org.yuzu.yuzu_emu.utils.NativeConfig
 
-/**
- * Draws the interactive input overlay on top of the
- * emulation rendering surface.
- */
 class InputOverlay(context: Context, attrs: AttributeSet?) :
     View(context, attrs),
     OnTouchListener {
@@ -80,7 +76,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
 
     var layout = OverlayLayout.Landscape
 
-    // External listener for EmulationFragment joypad overlay auto-hide
     var touchEventListener: ((MotionEvent) -> Unit)? = null
 
     override fun onCheckIsTextEditor(): Boolean = true
@@ -152,23 +147,18 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             checkForNewControls(overlayControlData)
         }
 
-        // Load the controls.
         refreshControls()
 
-        // Set the on touch listener.
         setOnTouchListener(this)
 
-        // Force draw
         setWillNotDraw(false)
 
-        // Request focus for the overlay so it has priority on presses.
         requestFocus()
     }
 
     override fun draw(canvas: Canvas) {
         super.draw(canvas)
 
-        // Draw grid when in edit mode and snap-to-grid is enabled
         if (inEditMode && BooleanSetting.OVERLAY_SNAP_TO_GRID.getBoolean()) {
             drawGrid(canvas)
         }
@@ -208,14 +198,12 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         val width = canvas.width
         val height = canvas.height
 
-        // Draw vertical lines
         var x = 0
         while (x <= width) {
             canvas.drawLine(x.toFloat(), 0f, x.toFloat(), height.toFloat(), gridPaint)
             x += gridSize
         }
 
-        // Draw horizontal lines
         var y = 0
         while (y <= height) {
             canvas.drawLine(0f, y.toFloat(), width.toFloat(), y.toFloat(), gridPaint)
@@ -377,11 +365,9 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         val fingerPositionY = event.getY(pointerIndex).toInt()
 
         for (button in overlayButtons) {
-            // Determine the button state to apply based on the MotionEvent action flag.
             when (event.action and MotionEvent.ACTION_MASK) {
                 MotionEvent.ACTION_DOWN,
                 MotionEvent.ACTION_POINTER_DOWN ->
-                    // If no button is being moved now, remember the currently touched button to move.
                     if (buttonBeingConfigured == null &&
                         button.bounds.contains(fingerPositionX, fingerPositionY)
                     ) {
@@ -431,11 +417,9 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         }
 
         for (dpad in overlayDpads) {
-            // Determine the button state to apply based on the MotionEvent action flag.
             when (event.action and MotionEvent.ACTION_MASK) {
                 MotionEvent.ACTION_DOWN,
                 MotionEvent.ACTION_POINTER_DOWN ->
-                    // If no button is being moved now, remember the currently touched button to move.
                     if (buttonBeingConfigured == null &&
                         dpad.bounds.contains(fingerPositionX, fingerPositionY)
                     ) {
@@ -463,7 +447,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                 MotionEvent.ACTION_UP,
                 MotionEvent.ACTION_POINTER_UP -> if (dpadBeingConfigured === dpad) {
                     if (!hasMoved) {
-                        // This was a click, show scale dialog for dpad
                         showScaleDialog(
                             null,
                             dpadBeingConfigured,
@@ -472,7 +455,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                             fingerPositionY
                         )
                     } else {
-                        // This was a move, save position
                         saveControlPosition(
                             OverlayControl.COMBINED_DPAD.id,
                             dpadBeingConfigured!!.bounds.centerX(),
@@ -794,17 +776,14 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
     }
 
     fun refreshControls(gameless: Boolean = false) {
-        // Store gameless mode if set to true
         if (gameless) {
             gamelessMode = true
         }
 
-        // Remove all the overlay buttons from the HashSet.
         overlayButtons.clear()
         overlayDpads.clear()
         overlayJoysticks.clear()
 
-        // Add all the enabled overlay items back to the HashSet.
         if (gamelessMode || BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean()) {
             addOverlayControls(layout)
         }
@@ -857,7 +836,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         x: Int, y: Int
     ) {
         val overlayControlData = NativeConfig.getOverlayControlData()
-        // prevent dialog from being spam opened
         scaleDialog?.dismiss()
 
 
@@ -927,21 +905,12 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
     }
 
 
-    /**
-     * Applies and saves all default values for the overlay
-     */
     private fun populateDefaultConfig() {
         val newConfig = OverlayControl.entries.map { it.toOverlayControlData() }
         NativeConfig.setOverlayControlData(newConfig.toTypedArray())
         NativeConfig.saveGlobalConfig()
     }
 
-    /**
-     * Checks if any new controls were added to OverlayControl that do not exist within deserialized
-     * config and adds / saves them if necessary
-     *
-     * @param overlayControlData Overlay control data from [NativeConfig.getOverlayControlData]
-     */
     private fun checkForNewControls(overlayControlData: Array<OverlayControlData>) {
         val missingControls = mutableListOf<OverlayControlData>()
         OverlayControl.entries.forEach { defaultControl ->
@@ -1003,10 +972,8 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
 
     companion object {
 
-        // Increase this number every time there is a breaking change to every overlay layout
         const val OVERLAY_VERSION = 1
 
-        // Increase the corresponding layout version number whenever that layout has a breaking change
         private const val LANDSCAPE_OVERLAY_VERSION = 1
         private const val PORTRAIT_OVERLAY_VERSION = 1
         private const val FOLDABLE_OVERLAY_VERSION = 1
@@ -1016,14 +983,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             FOLDABLE_OVERLAY_VERSION
         )
 
-        /**
-         * Resizes a [Bitmap] by a given scale factor
-         *
-         * @param context       Context for getting the vector drawable
-         * @param drawableId    The ID of the drawable to scale.
-         * @param scale         The scale factor for the bitmap.
-         * @return The scaled [Bitmap]
-         */
         private fun getBitmap(context: Context, drawableId: Int, scale: Float): Bitmap {
             val vectorDrawable = ContextCompat.getDrawable(context, drawableId) as VectorDrawable
 
@@ -1052,18 +1011,10 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             return scaledBitmap
         }
 
-        /**
-         * Gets the safe screen size for drawing the overlay
-         *
-         * @param context   Context for getting the window metrics
-         * @return A pair of points, the first being the top left corner of the safe area,
-         *                  the second being the bottom right corner of the safe area
-         */
         private fun getSafeScreenSize(
             context: Context,
             screenSize: Pair<Int, Int>
         ): Pair<Point, Point> {
-            // Get screen size
             val windowMetrics = WindowMetricsCalculator.getOrCreate()
                 .computeCurrentWindowMetrics(context as Activity)
             var maxX = screenSize.first.toFloat()
@@ -1071,7 +1022,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             var minX = 0
             var minY = 0
 
-            // If we have API access, calculate the safe area to draw the overlay
             var cutoutLeft = 0
             var cutoutBottom = 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1096,9 +1046,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                 }
             }
 
-            // This makes sure that if we have an inset on one side of the screen, we mirror it on
-            // the other side. Since removing space from one of the max values messes with the scale,
-            // we also have to account for it using our min values.
             if (maxX.toInt() != windowMetrics.bounds.width()) minX += cutoutLeft
             if (maxY.toInt() != windowMetrics.bounds.height()) minY += cutoutBottom
             if (minX > 0 && maxX.toInt() == windowMetrics.bounds.width()) {
@@ -1115,33 +1062,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             return Pair(Point(minX, minY), Point(maxX.toInt(), maxY.toInt()))
         }
 
-        /**
-         * Initializes an InputOverlayDrawableButton, given by resId, with all of the
-         * parameters set for it to be properly shown on the InputOverlay.
-         *
-         *
-         * This works due to the way the X and Y coordinates are stored within
-         * the [SharedPreferences].
-         *
-         *
-         * In the input overlay configuration menu,
-         * once a touch event begins and then ends (ie. Organizing the buttons to one's own liking for the overlay).
-         * the X and Y coordinates of the button at the END of its touch event
-         * (when you remove your finger/stylus from the touchscreen) are then stored in a native .
-         *
-         * Technically no modifications should need to be performed on the returned
-         * InputOverlayDrawableButton. Simply add it to the HashSet of overlay items and wait
-         * for Android to call the onDraw method.
-         *
-         * @param context            The current [Context].
-         * @param windowSize         The size of the window to draw the overlay on.
-         * @param defaultResId       The resource ID of the [Drawable] to get the [Bitmap] of (Default State).
-         * @param pressedResId       The resource ID of the [Drawable] to get the [Bitmap] of (Pressed State).
-         * @param buttonId           Identifier for determining what type of button the initialized InputOverlayDrawableButton represents.
-         * @param overlayControlData Identifier for determining where a button appears on screen.
-         * @param position           The position on screen as represented by an x and y value between 0 and 1.
-         * @return An [InputOverlayDrawableButton] with the correct drawing bounds set.
-         */
         private fun initializeOverlayButton(
             context: Context,
             windowSize: Pair<Point, Point>,
@@ -1151,10 +1071,8 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             overlayControlData: OverlayControlData,
             position: Pair<Double, Double>
         ): InputOverlayDrawableButton {
-            // Resources handle for fetching the initial Drawable resource.
             val res = context.resources
 
-            // Decide scale based on button preference ID and user preference
             var scale: Float = when (overlayControlData.id) {
                 OverlayControl.BUTTON_HOME.id,
                 OverlayControl.BUTTON_CAPTURE.id,
@@ -1174,10 +1092,8 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             scale *= (IntSetting.OVERLAY_SCALE.getInt() + 50).toFloat()
             scale /= 100f
 
-            // Apply individual scale
             scale *= overlayControlData.individualScale.let { if (it > 0f) it else 1f }
 
-            // Initialize the InputOverlayDrawableButton.
             val defaultStateBitmap = getBitmap(context, defaultResId, scale)
             val pressedStateBitmap = getBitmap(context, pressedResId, scale)
             val overlayDrawable = InputOverlayDrawableButton(
@@ -1188,19 +1104,14 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                 overlayControlData
             )
 
-            // Get the minimum and maximum coordinates of the screen where the button can be placed.
             val min = windowSize.first
             val max = windowSize.second
 
-            // The X and Y coordinates of the InputOverlayDrawableButton on the InputOverlay.
-            // These were set in the input overlay configuration menu.
             val drawableX = (position.first * max.x + min.x).toInt()
             val drawableY = (position.second * max.y + min.y).toInt()
             val width = overlayDrawable.width
             val height = overlayDrawable.height
 
-            // Now set the bounds for the InputOverlayDrawableButton.
-            // This will dictate where on the screen (and the what the size) the InputOverlayDrawableButton will be.
             overlayDrawable.setBounds(
                 drawableX - (width / 2),
                 drawableY - (height / 2),
@@ -1208,7 +1119,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                 drawableY + (height / 2)
             )
 
-            // Need to set the image's position
             overlayDrawable.setPosition(
                 drawableX - (width / 2),
                 drawableY - (height / 2)
@@ -1217,17 +1127,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             return overlayDrawable
         }
 
-        /**
-         * Initializes an [InputOverlayDrawableDpad]
-         *
-         * @param context                   The current [Context].
-         * @param windowSize                The size of the window to draw the overlay on.
-         * @param defaultResId              The [Bitmap] resource ID of the default state.
-         * @param pressedOneDirectionResId  The [Bitmap] resource ID of the pressed state in one direction.
-         * @param pressedTwoDirectionsResId The [Bitmap] resource ID of the pressed state in two directions.
-         * @param position                  The position on screen as represented by an x and y value between 0 and 1.
-         * @return The initialized [InputOverlayDrawableDpad]
-         */
         private fun initializeOverlayDpad(
             context: Context,
             windowSize: Pair<Point, Point>,
@@ -1236,24 +1135,19 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             pressedTwoDirectionsResId: Int,
             position: Pair<Double, Double>
         ): InputOverlayDrawableDpad {
-            // Resources handle for fetching the initial Drawable resource.
             val res = context.resources
 
-            // Get the dpad control data for individual scale
             val overlayControlData = NativeConfig.getOverlayControlData()
             val dpadData = overlayControlData.firstOrNull { it.id == OverlayControl.COMBINED_DPAD.id }
 
-            // Decide scale based on button ID and user preference
             var scale = 0.25f
             scale *= (IntSetting.OVERLAY_SCALE.getInt() + 50).toFloat()
             scale /= 100f
 
-            // Apply individual scale
             if (dpadData != null) {
                 scale *= dpadData.individualScale.let { if (it > 0f) it else 1f }
             }
 
-            // Initialize the InputOverlayDrawableDpad.
             val defaultStateBitmap =
                 getBitmap(context, defaultResId, scale)
             val pressedOneDirectionStateBitmap = getBitmap(context, pressedOneDirectionResId, scale)
@@ -1267,19 +1161,14 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                 pressedTwoDirectionsStateBitmap
             )
 
-            // Get the minimum and maximum coordinates of the screen where the button can be placed.
             val min = windowSize.first
             val max = windowSize.second
 
-            // The X and Y coordinates of the InputOverlayDrawableDpad on the InputOverlay.
-            // These were set in the input overlay configuration menu.
             val drawableX = (position.first * max.x + min.x).toInt()
             val drawableY = (position.second * max.y + min.y).toInt()
             val width = overlayDrawable.width
             val height = overlayDrawable.height
 
-            // Now set the bounds for the InputOverlayDrawableDpad.
-            // This will dictate where on the screen (and the what the size) the InputOverlayDrawableDpad will be.
             overlayDrawable.setBounds(
                 drawableX - (width / 2),
                 drawableY - (height / 2),
@@ -1287,26 +1176,11 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                 drawableY + (height / 2)
             )
 
-            // Need to set the image's position
             overlayDrawable.setPosition(drawableX - (width / 2), drawableY - (height / 2))
             overlayDrawable.setOpacity(IntSetting.OVERLAY_OPACITY.getInt() * 255 / 100)
             return overlayDrawable
         }
 
-        /**
-         * Initializes an [InputOverlayDrawableJoystick]
-         *
-         * @param context         The current [Context]
-         * @param windowSize      The size of the window to draw the overlay on.
-         * @param resOuter        Resource ID for the outer image of the joystick (the static image that shows the circular bounds).
-         * @param defaultResInner Resource ID for the default inner image of the joystick (the one you actually move around).
-         * @param pressedResInner Resource ID for the pressed inner image of the joystick.
-         * @param joystick        Identifier for which joystick this is.
-         * @param buttonId          Identifier for which joystick button this is.
-         * @param overlayControlData Identifier for determining where a button appears on screen.
-         * @param position           The position on screen as represented by an x and y value between 0 and 1.
-         * @return The initialized [InputOverlayDrawableJoystick].
-         */
         private fun initializeOverlayJoystick(
             context: Context,
             windowSize: Pair<Point, Point>,
@@ -1318,34 +1192,25 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             overlayControlData: OverlayControlData,
             position: Pair<Double, Double>
         ): InputOverlayDrawableJoystick {
-            // Resources handle for fetching the initial Drawable resource.
             val res = context.resources
 
-            // Decide scale based on user preference
             var scale = 0.3f
             scale *= (IntSetting.OVERLAY_SCALE.getInt() + 50).toFloat()
             scale /= 100f
 
-            // Apply individual scale
             scale *= overlayControlData.individualScale.let { if (it > 0f) it else 1f }
 
-            // Initialize the InputOverlayDrawableJoystick.
             val bitmapOuter = getBitmap(context, resOuter, scale)
             val bitmapInnerDefault = getBitmap(context, defaultResInner, 1.0f)
             val bitmapInnerPressed = getBitmap(context, pressedResInner, 1.0f)
 
-            // Get the minimum and maximum coordinates of the screen where the button can be placed.
             val min = windowSize.first
             val max = windowSize.second
 
-            // The X and Y coordinates of the InputOverlayDrawableButton on the InputOverlay.
-            // These were set in the input overlay configuration menu.
             val drawableX = (position.first * max.x + min.x).toInt()
             val drawableY = (position.second * max.y + min.y).toInt()
             val outerScale = 1.66f
 
-            // Now set the bounds for the InputOverlayDrawableJoystick.
-            // This will dictate where on the screen (and the what the size) the InputOverlayDrawableJoystick will be.
             val outerSize = bitmapOuter.width
             val outerRect = Rect(
                 drawableX - (outerSize / 2),
@@ -1356,7 +1221,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
             val innerRect =
                 Rect(0, 0, (outerSize / outerScale).toInt(), (outerSize / outerScale).toInt())
 
-            // Send the drawableId to the joystick so it can be referenced when saving control position.
             val overlayDrawable = InputOverlayDrawableJoystick(
                 res,
                 bitmapOuter,
@@ -1369,7 +1233,6 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
                 overlayControlData.id
             )
 
-            // Need to set the image's position
             overlayDrawable.setPosition(drawableX, drawableY)
             overlayDrawable.setOpacity(IntSetting.OVERLAY_OPACITY.getInt() * 255 / 100)
             return overlayDrawable

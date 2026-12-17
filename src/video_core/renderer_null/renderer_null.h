@@ -38,4 +38,4 @@ private:
     RasterizerNull m_rasterizer;
 };
 
-} // namespace Null
+}

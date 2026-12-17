@@ -35,9 +35,6 @@ namespace Shader::Maxwell {
 
 void ConvertLegacyToGeneric(IR::Program& program, const RuntimeInfo& runtime_info);
 
-// Maxwell v1 and older Nvidia cards don't support setting gl_Layer from non-geometry stages.
-// This creates a workaround by setting the layer as a generic output and creating a
-// passthrough geometry shader that reads the generic and sets the layer.
 [[nodiscard]] IR::Program GenerateGeometryPassthrough(ObjectPool<IR::Inst>& inst_pool,
                                                       ObjectPool<IR::Block>& block_pool,
                                                       const HostTranslateInfo& host_info,
@@ -49,4 +46,4 @@ void ConvertLegacyToGeneric(IR::Program& program, const RuntimeInfo& runtime_inf
     const IR::Program& vertex, u32 patch_size, const std::array<u32, 6>& levels,
     bool copy_clip_distances);
 
-} // namespace Shader::Maxwell
+}

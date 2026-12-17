@@ -12,4 +12,4 @@ QString GuiConfigPath();
 void SetForceX11(bool state);
 bool GetForceX11();
 
-} // namespace GraphicsBackend
+}

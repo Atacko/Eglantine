@@ -17,8 +17,6 @@ struct FramebufferSize {
     u32 layers;
 };
 
-// Draws without attachments take their size from the surface clip, which games leave at
-// 32768x32768. Apple GPUs allow 16384, and Metal loses the device on a larger framebuffer.
 constexpr FramebufferSize ClampFramebufferSize(FramebufferSize size, FramebufferSize max) {
     return {
         (std::max)(1U, (std::min)(size.width, max.width)),
@@ -27,4 +25,4 @@ constexpr FramebufferSize ClampFramebufferSize(FramebufferSize size, Framebuffer
     };
 }
 
-} // namespace Vulkan
+}

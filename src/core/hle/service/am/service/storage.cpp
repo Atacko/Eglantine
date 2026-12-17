@@ -45,4 +45,4 @@ std::vector<u8> IStorage::GetData() const {
     return m_impl->GetData();
 }
 
-} // namespace Service::AM
+}

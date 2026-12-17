@@ -15,51 +15,40 @@
 
 namespace Service::News {
 
-// The news app renders plain text.
 std::string SanitizeMarkdown(std::string_view markdown) try {
-    // our current structure for markdown is after "# Packages" remove everything.
     std::string text{markdown};
     if (auto pos = text.find("# Packages"); pos != std::string::npos) {
         text = text.substr(0, pos);
     }
 
-    // Fix line endings
     boost::replace_all(text, "\r", "");
 
-    // Remove backticks
     boost::replace_all(text, "`", "");
 
-    // Remove excessive newlines
     static const boost::regex newlines(R"(\n\n\n+)");
     text = boost::regex_replace(text, newlines, "\n\n");
 
-    // Remove markdown headers
     static const boost::regex headers(R"(^#+ )");
     text = boost::regex_replace(text, headers, "");
 
-    // Convert bullet points to something nicer
     static const boost::regex list1(R"(^- )");
     text = boost::regex_replace(text, list1, "• ");
 
     static const boost::regex list2(R"(^  \* )");
     text = boost::regex_replace(text, list2, "  • ");
 
-    // what
     static const boost::regex list2_dash(R"(^ - )");
     text = boost::regex_replace(text, list2_dash, "  • ");
 
-    // Convert bold/italic text into normal text
     static const boost::regex bold(R"(\*\*(.*?)\*\*)");
     text = boost::regex_replace(text, bold, "$1");
 
     static const boost::regex italic(R"(\*(.*?)\*)");
     text = boost::regex_replace(text, italic, "$1");
 
-    // Remove links and convert to normal text
     static const boost::regex link(R"(\[([^\]]+)\]\([^)]*\))");
     text = boost::regex_replace(text, link, "$1");
 
-    // Trim trailing whitespace/newlines
     while (!text.empty() && (text.back() == '\n' || text.back() == ' ')) {
         text.pop_back();
     }
@@ -92,4 +81,4 @@ void StartNewsRefresh(void (*refresh)()) try {
     LOG_WARNING(Service_BCAT, "Could not start the news refresh: {}", error.what());
 }
 
-} // namespace Service::News
+}

@@ -16,24 +16,21 @@
 namespace Vulkan::Nvn {
 namespace {
 
-/// The push constant block of bc_encoder.comp.
 struct PushConstants {
     u32 blocks_x;
     u32 blocks_y;
     u32 width;
     u32 height;
-    u32 mode;       ///< BcBlocks, | MODE_REFINE
-    u32 out_offset; ///< in 8-byte units
+    u32 mode;
+    u32 out_offset;
 };
 static_assert(sizeof(PushConstants) == 24);
 
-/// bc_encoder.comp's REFINE bit of `mode`.
 constexpr u32 MODE_REFINE = 16;
 
 constexpr u32 BINDING_SOURCE = 0;
 constexpr u32 BINDING_OUTPUT = 1;
 
-/// The push constant block of bc7_encoder.comp.
 struct Bc7PushConstants {
     u32 blocks_x;
     u32 blocks_y;
@@ -47,15 +44,13 @@ constexpr u32 BC7_BINDING_SOURCE = 0;
 constexpr u32 BC7_BINDING_MODES = 1;
 constexpr u32 BC7_BINDING_OUTPUT = 2;
 
-/// bc7_encoder.comp's STAGE specialization constant: modes 4-6, one partitioned mode, encode.
 constexpr u32 BC7_STAGE_456 = 0;
 constexpr u32 BC7_STAGE_PARTITIONS = 1;
 constexpr u32 BC7_STAGE_ENCODE = 2;
 
-/// Blocks per workgroup of each stage (64 invocations: 16, 64 and 1 per block).
 constexpr std::array<u32, 3> BC7_BLOCKS_PER_GROUP{4, 1, 64};
 
-} // Anonymous namespace
+}
 
 u32 ParseBc7Quality(const char* text) {
     if (text != nullptr && text[0] >= '0' && text[0] <= '0' + static_cast<char>(BC7_QUALITY_MAX) &&
@@ -258,7 +253,6 @@ BcGpuEncoder::BcGpuEncoder(const Device& device_, bool bc7, std::span<const u32>
                 .basePipelineHandle = {},
                 .basePipelineIndex = 0,
             },
-            // Compiled on a worker like the ASTC decoder: no shared, externally synchronized cache.
             VK_NULL_HANDLE);
     };
     pipeline = make_pipeline(0u);
@@ -386,7 +380,6 @@ void BcGpuEncoder::RecordBc7(vk::CommandBuffer cmd, VkImageView source, u32 widt
         .height = height,
         .mode = 0,
     };
-    // Each pass reads and rewrites the modes the previous one left.
     const VkMemoryBarrier modes_written{
         .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .pNext = nullptr,
@@ -402,7 +395,6 @@ void BcGpuEncoder::RecordBc7(vk::CommandBuffer cmd, VkImageView source, u32 widt
     cmd.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *bc7_pipelines[BC7_STAGE_456]);
     cmd.PushDescriptorSetKHR(VK_PIPELINE_BIND_POINT_COMPUTE, *bc7_pipeline_layout, 0, writes);
     dispatch(BC7_STAGE_456);
-    // DirectXTex's order: 1, 3, 7, then the rarely chosen and slower three-subset modes.
     constexpr std::array<u32, 5> PARTITIONED_MODES{1, 3, 7, 0, 2};
     const u32 partitioned = quality >= 2 ? 5 : (quality >= 1 ? 3 : 0);
     for (u32 i = 0; i < partitioned; ++i) {
@@ -549,8 +541,6 @@ std::vector<BcChunk> SplitBcUpload(u32 level, u32 first_layer, u32 layers, u32 w
         row_alignment >= height) {
         return SplitBcLayers(level, first_layer, layers, width, height);
     }
-    // A whole tile row may itself be over budget. Splitting inside one would change the
-    // decoder's GOB addressing. The full width stays intact, including any padding.
     const u64 row_bytes = u64{width} * row_alignment * 4;
     const u32 rows = static_cast<u32>((std::max)(u64{1}, BC_SCRATCH_BUDGET / row_bytes));
     const u32 band_height = rows * row_alignment;
@@ -590,4 +580,4 @@ std::vector<BcChunk> SplitBcLayers(u32 level, u32 first_layer, u32 layers, u32 w
     return chunks;
 }
 
-} // namespace Vulkan::Nvn
+}

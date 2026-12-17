@@ -89,7 +89,6 @@ class GameFoldersFragment : Fragment() {
         }
 
         binding.buttonAdd.setOnClickListener {
-            // Show a model to choose between Game and External Content
             val options = arrayOf(
                 getString(R.string.games),
                 getString(R.string.external_content)
@@ -99,10 +98,10 @@ class GameFoldersFragment : Fragment() {
                 .setTitle(R.string.add_folders)
                 .setItems(options) { _, which ->
                     when (which) {
-                        0 -> { // Game Folder
+                        0 -> {
                             getGamesDirectory.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).data)
                         }
-                        1 -> { // External Content Folder
+                        1 -> {
                             getExternalContentDirectory.launch(null)
                         }
                     }

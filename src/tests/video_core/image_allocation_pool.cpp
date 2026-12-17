@@ -165,7 +165,7 @@ TEST_CASE("Image allocation pool bounds whole pinned memory blocks without doubl
     CHECK(pool.Evicted() == 1);
     CHECK(pool.Bytes() == 60);
     CHECK(pool.AllocationBytes() == 10);
-    REQUIRE(pool.Recycle(key, d, 5, 0, done, 0, 50)); // Dedicated allocations charge individually.
+    REQUIRE(pool.Recycle(key, d, 5, 0, done, 0, 50));
     CHECK(pool.Bytes() == 50);
     CHECK(pool.AllocationBytes() == 5);
     pool.Tick(true);

@@ -37,6 +37,15 @@
         "bin": "."
       }
     },
+    "git": {
+      "version": "2.56.1.2",
+      "when_missing": "git",
+      "windows-x86_64": {
+        "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+        "sha256": "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
+        "bin": "cmd"
+      }
+    },
     "glslang": {
       "version": "16.6.0",
       "windows-x86_64": {
@@ -71,6 +80,7 @@
     "yuzu"
   ],
   "windows": {
+    "vs_bootstrapper": "https://aka.ms/vs/18/stable/vs_buildtools.exe",
     "winget": [
       {
         "provides": "msvc",

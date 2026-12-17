@@ -196,7 +196,7 @@ FxEffectDesc DescribeEffect(const std::filesystem::path& path, const std::filesy
     return desc;
 }
 
-} // Anonymous namespace
+}
 
 std::filesystem::path GetFxRootDirectory() {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::PostShaderDir);
@@ -304,4 +304,4 @@ const FxUniformDesc* FindFxUniform(const FxEffectDesc& effect, std::string_view 
     return &*it;
 }
 
-} // namespace VideoCore
+}

@@ -11,10 +11,6 @@
 #include "core/hle/nvn/sdk_dlss_layout.h"
 #include "core/hle/nvn/sdk_impl_table.h"
 
-// The DLSS object sizes read from the game's own SDK (ReadSdkDlssSizes) and the per-SDK network
-// layouts (KnownDlssNetworkLayouts). The images are synthetic: the SDK's GetProcAddress
-// implementation table and the three functions of the shapes the NVN2 SDKs compile them to,
-// assembled here from the instruction forms (the real images are not part of the repository).
 
 using namespace Core::NvnHle;
 
@@ -22,8 +18,8 @@ namespace {
 
 constexpr u32 Ret = 0xD65F03C0;
 constexpr u32 Pacibsp = 0xD503237F;
-constexpr u32 MoviV0Zero = 0x6F00E400;      // movi v0.2d, #0
-constexpr u32 FmovV0One = 0x0F03F600;       // fmov v0.2s, #1.0
+constexpr u32 MoviV0Zero = 0x6F00E400;
+constexpr u32 FmovV0One = 0x0F03F600;
 constexpr u32 XZR = 31;
 
 constexpr u32 MovZ32(u32 rd, u32 imm16, u32 halfword = 0) {
@@ -82,15 +78,14 @@ constexpr u32 CODE = 0x100;
 constexpr u32 TABLE = 0x3000;
 constexpr u32 DECOY_TABLE = 0x2800;
 
-/// One SDK generation's object sizes, as its functions are shaped.
 struct Generation {
     u32 builder;
     u32 network;
     u32 parameters;
 };
-constexpr Generation NEWEST{0xC0, 0x258, 0xC0}; // API 231.39/231.40
-constexpr Generation SDK_20_5{0xB8, 0x220, 0xC0}; // API 231.30
-constexpr Generation OLDEST{0xC0, 0x218, 0xC8};   // API 231.16
+constexpr Generation NEWEST{0xC0, 0x258, 0xC0};
+constexpr Generation SDK_20_5{0xB8, 0x220, 0xC0};
+constexpr Generation OLDEST{0xC0, 0x218, 0xC8};
 
 std::vector<std::string> Names() {
     std::vector<std::string> names{
@@ -118,14 +113,13 @@ struct Image {
     void Word(u32 offset, u32 value) {
         std::memcpy(bytes.data() + offset, &value, sizeof(value));
     }
-    /// Appends a function; returns its address.
     u32 Function(std::initializer_list<u32> words) {
         const u32 start = pc;
         for (const u32 w : words) {
             Word(pc, w);
             pc += 4;
         }
-        pc += 0x10; // padding between functions
+        pc += 0x10;
         return start;
     }
     void Entry(u32 table, std::string_view name, u64 target) {
@@ -136,8 +130,6 @@ struct Image {
     }
 };
 
-/// nvnDlssNetworkBuilderSetDefaults: everything from +8 cleared, one evaluation entry; the 0xC0
-/// builders also clear their last word.
 u32 BuilderSetDefaults(Image& image, u32 size) {
     if (size == 0xC0) {
         return image.Function({MoviV0Zero, MovZ32(8, 1), StrX(XZR, 0, 0xB8), SturQ(0, 0, 0x28),
@@ -153,8 +145,6 @@ u32 BuilderSetDefaults(Image& image, u32 size) {
                            SturQ(0, 0, 0xA8), Ret});
 }
 
-/// nvnDlssParametersSetDefaults: zero, scale (1, 1), pre-exposure 1, overlays ~0; the 0xC8
-/// parameters clear their last word with the second half of an STP.
 u32 ParametersSetDefaults(Image& image, u32 size) {
     const u32 tail = size == 0xC8 ? StpX(8, XZR, 0, 0xB8) : StpX(8, 8, 0, 0xB0);
     const u32 overlays = size == 0xC8 ? StrX(8, 0, 0xB0) : FmovV0One;
@@ -164,7 +154,6 @@ u32 ParametersSetDefaults(Image& image, u32 size) {
                            StpQ(0, 0, 0, 0x90), overlays, FmovV0One, StrD(0, 0, 0x58), Ret});
 }
 
-/// nvnDlssNetworkInitialize: the prologue, then memset(network, 0, size).
 u32 Initialize(Image& image, u32 size, u32 memset) {
     const u32 start = image.pc;
     return image.Function({Pacibsp, SubSp(0x90), MovReg64(20, 1), MovZ32(2, size),
@@ -193,8 +182,6 @@ Image MakeImage(const Generation& g) {
     image.Entry(TABLE, "nvnDlssNetworkBuilderSetDefaults", builder);
     image.Entry(TABLE, "nvnDlssNetworkInitialize", initialize);
     image.Entry(TABLE, "nvnDlssParametersSetDefaults", parameters);
-    // A table of thunks (the SDK's exported nvn* symbols jump through a runtime table): none of
-    // its entries is an accessor, so it is not the implementation table.
     const u32 thunk = image.Function({B(image.pc, get_device)});
     for (const std::string& name : image.names) {
         image.Entry(DECOY_TABLE, name, thunk);
@@ -203,13 +190,12 @@ Image MakeImage(const Generation& g) {
     return image;
 }
 
-/// ReadSdkDlssSizes over the implementation tables FindSdkImplTables finds, as the bridge reads.
 std::optional<SdkDlssSizes> Read(const std::vector<u8>& bytes,
                                  const std::vector<std::string>& names) {
     return ReadSdkDlssSizes(bytes, names, FindSdkImplTables(bytes, names));
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn sdk dlss layout: the sizes of each SDK generation come from its own code",
           "[nvn][dlss]") {
@@ -232,7 +218,6 @@ TEST_CASE("nvn sdk dlss layout: the sizes of each SDK generation come from its o
 
 TEST_CASE("nvn sdk dlss layout: anything but the expected shapes leaves the sizes unknown",
           "[nvn][dlss]") {
-    // Not an NVN2 SDK with DLSS: no names, or no DLSS names.
     {
         const Image image = MakeImage(NEWEST);
         CHECK(!Read(image.bytes, {}).has_value());
@@ -240,20 +225,17 @@ TEST_CASE("nvn sdk dlss layout: anything but the expected shapes leaves the size
         std::erase(names, "nvnDlssNetworkInitialize");
         CHECK(!Read(image.bytes, names).has_value());
     }
-    // No implementation table: the accessors are not where the table says.
     {
         Image image = MakeImage(NEWEST);
         image.Entry(TABLE, "nvnDlssNetworkBuilderGetFlags", CODE);
         CHECK(!Read(image.bytes, image.names).has_value());
     }
-    // SetDefaults calls a function (another shape): not read.
     {
         Image image = MakeImage(NEWEST);
         const u32 builder = image.Function({MoviV0Zero, Bl(image.pc + 4, CODE), Ret});
         image.Entry(TABLE, "nvnDlssNetworkBuilderSetDefaults", builder);
         CHECK(!Read(image.bytes, image.names).has_value());
     }
-    // Initialize's memset size comes from a register, or x0 is replaced before the call.
     {
         Image image = MakeImage(NEWEST);
         const u32 start = image.pc;
@@ -271,7 +253,6 @@ TEST_CASE("nvn sdk dlss layout: anything but the expected shapes leaves the size
         image.Entry(TABLE, "nvnDlssNetworkInitialize", initialize);
         CHECK(!Read(image.bytes, image.names).has_value());
     }
-    // A second implementation table: the same answer is kept, a different one is no answer.
     {
         constexpr u32 SECOND_TABLE = TABLE + 0x400;
         Image image = MakeImage(NEWEST);
@@ -290,13 +271,11 @@ TEST_CASE("nvn sdk dlss layout: the network layouts of the three SDK generations
           "[nvn][dlss]") {
     const auto layouts = KnownDlssNetworkLayouts();
     REQUIRE(layouts.size() == 3);
-    // Newest first, and the default without an SDK.
     CHECK(layouts[0].size == 0x258);
     CHECK(NewestDlssLayout().network == &layouts[0]);
     CHECK(NewestDlssLayout().builder_size == 0xC0);
     CHECK(NewestDlssLayout().parameters_size == 0xC0);
 
-    // Ocarina of Time / Star Fox (sdk+0x659b40 / +0x661340).
     const DlssNetworkLayout* newest = FindDlssNetworkLayout(0x258);
     REQUIRE(newest != nullptr);
     CHECK(newest->storage == 0xC8);
@@ -310,7 +289,6 @@ TEST_CASE("nvn sdk dlss layout: the network layouts of the three SDK generations
     CHECK(newest->initial_output == 0x248);
     CHECK(newest->flags == 0x250);
 
-    // API 231.30 (SDK 20.5): 0x38 bytes shorter; storage 0x18 bytes earlier.
     const DlssNetworkLayout* sdk20 = FindDlssNetworkLayout(0x220);
     REQUIRE(sdk20 != nullptr);
     CHECK(sdk20->storage_device == 0xA8);
@@ -330,14 +308,12 @@ TEST_CASE("nvn sdk dlss layout: the network layouts of the three SDK generations
     CHECK(sdk20->initial_output == 0x210);
     CHECK(sdk20->flags == 0x218);
 
-    // API 231.16: no initial output (no Resize); the flags follow the current output.
     const DlssNetworkLayout* oldest = FindDlssNetworkLayout(0x218);
     REQUIRE(oldest != nullptr);
     CHECK(oldest->current_output == 0x208);
     CHECK(oldest->initial_output == 0);
     CHECK(oldest->flags == 0x210);
 
-    // Every field of every layout lies inside the network.
     for (const DlssNetworkLayout& l : layouts) {
         INFO(l.sdk);
         CHECK(l.size <= MaxDlssNetworkSize);
@@ -350,7 +326,6 @@ TEST_CASE("nvn sdk dlss layout: the network layouts of the three SDK generations
         }
     }
 
-    // A size no known SDK has: no layout.
     CHECK(FindDlssNetworkLayout(0x230) == nullptr);
     CHECK(DlssLayoutFor(SdkDlssSizes{.builder = 0xC0, .network = 0x230, .parameters = 0xC0})
               .network == nullptr);

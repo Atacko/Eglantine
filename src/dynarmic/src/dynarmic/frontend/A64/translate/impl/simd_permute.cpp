@@ -52,7 +52,7 @@ bool VectorUnzip(TranslatorVisitor& v, bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec 
     v.V(datasize, Vd, result);
     return true;
 }
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::TRN1(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
     return VectorTranspose(*this, Q, size, Vm, Vn, Vd, Transposition::TRN1);
@@ -101,7 +101,6 @@ bool TranslatorVisitor::ZIP2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
             return ir.VectorInterleaveUpper(esize, operand1, operand2);
         }
 
-        // TODO: Urgh.
         const IR::U128 interleaved = ir.VectorInterleaveLower(esize, operand1, operand2);
         return ir.VectorZeroUpper(ir.VectorRotateWholeVectorRight(interleaved, 64));
     }();
@@ -110,4 +109,4 @@ bool TranslatorVisitor::ZIP2(bool Q, Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
     return true;
 }
 
-}  // namespace Dynarmic::A64
+}

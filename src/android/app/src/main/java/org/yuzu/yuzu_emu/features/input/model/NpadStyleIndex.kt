@@ -6,7 +6,6 @@ package org.yuzu.yuzu_emu.features.input.model
 import androidx.annotation.StringRes
 import org.yuzu.yuzu_emu.R
 
-// Must match enum in src/core/hid/hid_types.h
 enum class NpadStyleIndex(val int: Int, @StringRes val nameId: Int = 0) {
     None(0),
     Fullkey(3, R.string.pro_controller),

@@ -49,7 +49,6 @@ object InputHandler {
         MotionEvent.AXIS_RTRIGGER
     )
 
-    // Currently, Android doesn't support Joy-Con D-pad buttons. We fall back to the scan code
     private const val LINUX_BUTTON_DPAD_UP = 0x220
     private const val LINUX_BUTTON_DPAD_DOWN = 0x221
     private const val LINUX_BUTTON_DPAD_LEFT = 0x222
@@ -154,7 +153,6 @@ object InputHandler {
             NativeInput.registerController(it.value)
         }
 
-        // Register the input overlay on a dedicated port for all player 1 vibrations
         NativeInput.registerController(YuzuInputOverlayDevice(androidControllers.isEmpty(), 100))
         registeredControllers.clear()
         NativeInput.getInputDevices().forEach {

@@ -71,4 +71,4 @@ BlockLinearSwizzle3DParams MakeBlockLinearSwizzle3DParams(const SwizzleParameter
     };
 }
 
-} // namespace VideoCommon::Accelerated
+}

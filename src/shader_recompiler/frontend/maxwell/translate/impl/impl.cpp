@@ -21,7 +21,7 @@ namespace {
     }
     return ir.GetCbuf(binding, IR::U32{IR::Value{offset}});
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::SetAddress(u32 address) {
     if (remaps.empty()) {
@@ -305,4 +305,4 @@ void TranslatorVisitor::ResetOFlag() {
     SetOFlag(ir.Imm1(false));
 }
 
-} // namespace Shader::Maxwell
+}

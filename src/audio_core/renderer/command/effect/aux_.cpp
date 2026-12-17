@@ -11,12 +11,6 @@
 #include "core/memory.h"
 
 namespace AudioCore::Renderer {
-/**
- * Reset an AuxBuffer.
- *
- * @param memory   - Core memory for writing.
- * @param aux_info - Memory address pointing to the AuxInfo to reset.
- */
 static void ResetAuxBufferDsp(Core::Memory::Memory& memory, const CpuAddr aux_info) {
     if (aux_info == 0) {
         LOG_ERROR(Service_Audio, "Aux info is 0!");
@@ -33,21 +27,6 @@ static void ResetAuxBufferDsp(Core::Memory::Memory& memory, const CpuAddr aux_in
     memory.WriteBlockUnsafe(aux_info, &info, sizeof(AuxInfo::AuxInfoDsp));
 }
 
-/**
- * Write the given input mix buffer to the memory at send_buffer, and update send_info_ if
- * update_count is set, to notify the game that an update happened.
- *
- * @param memory       - Core memory for writing.
- * @param send_info_   - Meta information for where to write the mix buffer.
- * @param sample_count - Unused.
- * @param send_buffer  - Memory address to write the mix buffer to.
- * @param count_max    - Maximum number of samples in the receiving buffer.
- * @param input        - Input mix buffer to write.
- * @param write_count_ - Number of samples to write.
- * @param write_offset - Current offset to begin writing the receiving buffer at.
- * @param update_count - If non-zero, send_info_ will be updated.
- * @return Number of samples written.
- */
 static u32 WriteAuxBufferDsp(Core::Memory::Memory& memory, CpuAddr send_info_,
                              [[maybe_unused]] u32 sample_count, CpuAddr send_buffer, u32 count_max,
                              std::span<const s32> input, u32 write_count_, u32 write_offset,
@@ -107,20 +86,6 @@ static u32 WriteAuxBufferDsp(Core::Memory::Memory& memory, CpuAddr send_info_,
     return write_count_;
 }
 
-/**
- * Read the given memory at return_buffer into the output mix buffer, and update return_info_ if
- * update_count is set, to notify the game that an update happened.
- *
- * @param memory        - Core memory for reading.
- * @param return_info_  - Meta information for where to read the mix buffer.
- * @param return_buffer - Memory address to read the samples from.
- * @param count_max     - Maximum number of samples in the receiving buffer.
- * @param output        - Output mix buffer which will receive the samples.
- * @param count_        - Number of samples to read.
- * @param read_offset   - Current offset to begin reading the return_buffer at.
- * @param update_count  - If non-zero, send_info_ will be updated.
- * @return Number of samples read.
- */
 static u32 ReadAuxBufferDsp(Core::Memory::Memory& memory, CpuAddr return_info_,
                             CpuAddr return_buffer, u32 count_max, std::span<s32> output,
                             u32 read_count_, u32 read_offset, u32 update_count) {
@@ -215,4 +180,4 @@ bool AuxCommand::Verify(const AudioRenderer::CommandListProcessor& processor) {
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

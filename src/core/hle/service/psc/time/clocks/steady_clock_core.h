@@ -81,4 +81,4 @@ private:
     bool m_initialized{};
     bool m_reset_detected{};
 };
-} // namespace Service::PSC::Time
+}

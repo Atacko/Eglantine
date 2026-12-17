@@ -25,13 +25,11 @@ GlobalSchedulerContext::GlobalSchedulerContext(KernelCore& kernel)
 
 GlobalSchedulerContext::~GlobalSchedulerContext() = default;
 
-/// @brief Adds a new thread to the scheduler
 void GlobalSchedulerContext::AddThread(KThread* thread) noexcept {
     std::scoped_lock lock{m_global_list_guard};
     m_thread_list.push_back(thread);
 }
 
-/// @brief Removes a thread from the scheduler
 void GlobalSchedulerContext::RemoveThread(KThread* thread) noexcept {
     std::scoped_lock lock{m_global_list_guard};
     m_thread_list.erase(std::ranges::find(m_thread_list, thread));
@@ -44,14 +42,7 @@ void GlobalSchedulerContext::RemoveThreadIfPresent(KThread* thread) noexcept {
     }
 }
 
-/// @brief Rotates the scheduling queues of threads at a preemption priority
-///  and then does some core rebalancing. Preemption priorities can be found
-/// in the array 'preemption_priorities'.
-/// @note This operation happens every 10ms.
 void GlobalSchedulerContext::PreemptThreads(KernelCore& kernel) noexcept {
-    // The priority levels at which the global scheduler preempts threads every 10 ms. They are
-    // ordered from Core 0 to Core 5; core 3 is shared with the system, 4 and 5 are application
-    // cores like 0..2.
     static constexpr std::array<u32, Core::Hardware::NUM_CPU_CORES> per_core{
         59,
         59,
@@ -65,7 +56,6 @@ void GlobalSchedulerContext::PreemptThreads(KernelCore& kernel) noexcept {
         KScheduler::RotateScheduledQueue(kernel, core_id, per_core[core_id]);
 }
 
-/// @brief Returns true if the global scheduler lock is acquired
 bool GlobalSchedulerContext::IsLocked() const noexcept {
     return m_scheduler_lock.IsLockedByCurrentThread();
 }
@@ -92,4 +82,4 @@ void GlobalSchedulerContext::WakeupWaitingDummyThreads(KernelCore& kernel) noexc
     }
 }
 
-} // namespace Kernel
+}

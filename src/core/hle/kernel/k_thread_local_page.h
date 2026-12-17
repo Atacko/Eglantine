@@ -112,4 +112,4 @@ private:
     std::array<bool, RegionsPerPage> m_is_region_free{};
 };
 
-} // namespace Kernel
+}

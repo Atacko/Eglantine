@@ -17,10 +17,6 @@ enum class ResultStatus : u16;
 
 namespace FileSys {
 
-/**
- * Helper which implements an interface to parse PFS/HFS filesystems.
- * Data can either be loaded from a file path or data with an offset into it.
- */
 class PartitionFilesystem : public ReadOnlyVfsDirectory {
 public:
     explicit PartitionFilesystem(VirtualFile file);
@@ -87,4 +83,4 @@ private:
     std::vector<VirtualFile> pfs_files;
 };
 
-} // namespace FileSys
+}

@@ -17,68 +17,40 @@ namespace AudioCore::Renderer {
 class BiquadFilterInfo : public EffectInfoBase {
 public:
     struct ParameterVersion1 {
-        /* 0x00 */ std::array<s8, MaxChannels> inputs;
-        /* 0x06 */ std::array<s8, MaxChannels> outputs;
-        /* 0x0C */ std::array<s16, 3> b;
-        /* 0x12 */ std::array<s16, 2> a;
-        /* 0x16 */ s8 channel_count;
-        /* 0x17 */ ParameterState state;
+         std::array<s8, MaxChannels> inputs;
+         std::array<s8, MaxChannels> outputs;
+         std::array<s16, 3> b;
+         std::array<s16, 2> a;
+         s8 channel_count;
+         ParameterState state;
     };
     static_assert(sizeof(ParameterVersion1) <= sizeof(EffectInfoBase::InParameterVersion1),
                   "BiquadFilterInfo::ParameterVersion1 has the wrong size!");
 
     struct ParameterVersion2 {
-        /* 0x00 */ std::array<s8, MaxChannels> inputs;
-        /* 0x06 */ std::array<s8, MaxChannels> outputs;
-        /* 0x0C */ u32 padding;
-        /* 0x10 */ std::array<f32, 3> b;
-        /* 0x1C */ std::array<f32, 2> a;
-        /* 0x24 */ s8 channel_count;
-        /* 0x25 */ ParameterState state;
-        /* 0x26 */ u16 reserved;
+         std::array<s8, MaxChannels> inputs;
+         std::array<s8, MaxChannels> outputs;
+         u32 padding;
+         std::array<f32, 3> b;
+         std::array<f32, 2> a;
+         s8 channel_count;
+         ParameterState state;
+         u16 reserved;
     };
     static_assert(sizeof(ParameterVersion2) <= sizeof(EffectInfoBase::InParameterVersion2),
                   "BiquadFilterInfo::ParameterVersion2 has the wrong size!");
 
-    /**
-     * Update the info with new parameters, version 1.
-     *
-     * @param error_info  - Used to write call result code.
-     * @param in_params   - New parameters to update the info with.
-     * @param pool_mapper - Pool for mapping buffers.
-     */
     void Update(BehaviorInfo::ErrorInfo& error_info, const InParameterVersion1& in_params,
                 const PoolMapper& pool_mapper) override;
 
-    /**
-     * Update the info with new parameters, version 2.
-     *
-     * @param error_info  - Used to write call result code.
-     * @param in_params   - New parameters to update the info with.
-     * @param pool_mapper - Pool for mapping buffers.
-     */
     void Update(BehaviorInfo::ErrorInfo& error_info, const InParameterVersion2& in_params,
                 const PoolMapper& pool_mapper) override;
 
-    /**
-     * Update the info after command generation. Usually only changes its state.
-     */
     void UpdateForCommandGeneration() override;
 
-    /**
-     * Initialize a new result state. Version 2 only, unused.
-     *
-     * @param result_state - Result state to initialize.
-     */
     void InitializeResultState(EffectResultState& result_state) override;
 
-    /**
-     * Update the host-side state with the ADSP-side state. Version 2 only, unused.
-     *
-     * @param cpu_state - Host-side result state to update.
-     * @param dsp_state - AudioRenderer-side result state to update from.
-     */
     void UpdateResultState(EffectResultState& cpu_state, EffectResultState& dsp_state) override;
 };
 
-} // namespace AudioCore::Renderer
+}

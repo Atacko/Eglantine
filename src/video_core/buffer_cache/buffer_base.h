@@ -25,17 +25,8 @@ enum class BufferFlagBits {
 };
 DECLARE_ENUM_FLAG_OPERATORS(BufferFlagBits)
 
-/// Tag for creating null buffers with no storage or size
 struct NullBufferParams {};
 
-/**
- * Range tracking buffer container.
- *
- * It keeps track of the modified CPU and GPU ranges on a CPU page granularity, notifying the given
- * rasterizer about state changes in the tracking behavior of the buffer.
- *
- * The buffer size and address is forcefully aligned to CPU page boundaries.
- */
 class BufferBase {
 public:
     static constexpr u64 BASE_PAGE_BITS = 16;
@@ -53,7 +44,6 @@ public:
     BufferBase& operator=(BufferBase&&) = default;
     BufferBase(BufferBase&&) = default;
 
-    /// Mark buffer as picked
     void Pick() noexcept {
         flags |= BufferFlagBits::Picked;
     }
@@ -62,32 +52,26 @@ public:
         flags |= BufferFlagBits::PreemtiveDownload;
     }
 
-    /// Unmark buffer as picked
     void Unpick() noexcept {
         flags &= ~BufferFlagBits::Picked;
     }
 
-    /// Increases the likeliness of this being a stream buffer
     void IncreaseStreamScore(int score) noexcept {
         stream_score += score;
     }
 
-    /// Returns the likeliness of this being a stream buffer
     [[nodiscard]] int StreamScore() const noexcept {
         return stream_score;
     }
 
-    /// Returns true when vaddr -> vaddr+size is fully contained in the buffer
     [[nodiscard]] bool IsInBounds(VAddr addr, u64 size) const noexcept {
         return addr >= cpu_addr && addr + size <= cpu_addr + SizeBytes();
     }
 
-    /// Returns true if the buffer has been marked as picked
     [[nodiscard]] bool IsPicked() const noexcept {
         return True(flags & BufferFlagBits::Picked);
     }
 
-    /// Returns true when the buffer has pending cached writes
     [[nodiscard]] bool HasCachedWrites() const noexcept {
         return True(flags & BufferFlagBits::CachedWrites);
     }
@@ -96,20 +80,17 @@ public:
         return True(flags & BufferFlagBits::PreemtiveDownload);
     }
 
-    /// Returns the base CPU address of the buffer
     [[nodiscard]] VAddr CpuAddr() const noexcept {
         return cpu_addr;
     }
 
-    mutable u64 trace_identity{}; ///< Diagnostic identity, retained across slot-vector moves.
+    mutable u64 trace_identity{};
     DAddr cpu_addr_cached = 0;
 
     u64 upload_clean_epoch{};
     DAddr upload_clean_begin{};
     DAddr upload_clean_end{};
 
-    /// Returns the offset relative to the given CPU address
-    /// @pre IsInBounds returns true
     [[nodiscard]] u32 Offset(VAddr other_cpu_addr) const noexcept {
         return static_cast<u32>(other_cpu_addr - cpu_addr);
     }
@@ -143,4 +124,4 @@ private:
     u64 write_tick = 0;
 };
 
-} // namespace VideoCommon
+}

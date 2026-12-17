@@ -21,4 +21,4 @@ public:
     ~IBtmDebug() override;
 };
 
-} // namespace Service::BTM
+}

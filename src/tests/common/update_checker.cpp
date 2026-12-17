@@ -19,7 +19,6 @@ using namespace UpdateChecker;
 
 constexpr std::string_view kPlatform = "windows-x86_64";
 
-// A release shaped like the GitHub API; each file name becomes an asset of the release.
 Common::Net::Release MakeRelease(
     const std::string& tag,
     const std::vector<std::string>& files = {"eglantine-windows-x86_64.zip"},
@@ -61,7 +60,7 @@ std::string Select(const std::vector<Common::Net::Release>& releases, std::strin
     return update ? update->tag : std::string{};
 }
 
-} // namespace
+}
 
 TEST_CASE("UpdateChecker: tag parsing", "[updater]") {
     for (const char* tag : {"v0.1.0", "v1.20.300", "v0.1.0-rc1", "v0.1.0-rc10"}) {
@@ -225,11 +224,9 @@ TEST_CASE("UpdateChecker: a daily build rebuilt the same day", "[updater]") {
     CHECK(Select(rebuilt, "daily-20261112", Channel::Daily, kPlatform, old_commit) ==
           "daily-20261112");
     CHECK(Select(rebuilt, "daily-20261112", Channel::Daily, kPlatform, new_commit) == "");
-    // Without a known commit on both sides, the same day is not a rebuild.
     CHECK(Select(rebuilt, "daily-20261112", Channel::Daily, kPlatform, "") == "");
     CHECK(Select(MakeReleases({"daily-20261112"}), "daily-20261112", Channel::Daily, kPlatform,
                  old_commit) == "");
-    // A later day still wins over the rebuild.
     const auto both = std::vector{rebuilt[0], MakeRelease("daily-20261113")};
     CHECK(Select(both, "daily-20261112", Channel::Daily, kPlatform, old_commit) ==
           "daily-20261113");
@@ -336,7 +333,6 @@ TEST_CASE("UpdateChecker: download platform of a variant", "[updater]") {
     CHECK(DownloadPlatform(UpdateVariant::Pgo, "linux-aarch64-pgo") == "linux-aarch64-pgo");
     CHECK(DownloadPlatform(UpdateVariant::Pgo, "").empty());
 
-    // PGO falls back to the standard asset of a release that has no PGO one.
     const auto both = MakeRelease("v1.0.0", {"eglantine-windows-x86_64.zip",
                                              "eglantine-windows-x86_64-pgo.zip"});
     const auto standard = MakeRelease("v1.0.0");

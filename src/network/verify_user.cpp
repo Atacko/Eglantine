@@ -14,4 +14,4 @@ UserData NullBackend::LoadUserData([[maybe_unused]] const std::string& verify_ui
     return {};
 }
 
-} // namespace Network::VerifyUser
+}

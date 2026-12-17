@@ -17,7 +17,7 @@
 namespace mcl {
 template<typename T>
 constexpr std::size_t bitsizeof = CHAR_BIT * sizeof(T);
-}  // namespace mcl
+}
 
 namespace mcl::bit {
 
@@ -60,7 +60,6 @@ constexpr u64 swap_words_64(u64 value) {
          | ((value & 0x00000000ffffffffull) << 32);
 }
 
-/// Create a mask with `count` number of one bits.
 template<size_t count, std::integral T>
 constexpr T ones() {
     static_assert(count <= bitsizeof<T>, "count larger than bitsize of T");
@@ -71,7 +70,6 @@ constexpr T ones() {
     }
 }
 
-/// Create a mask with `count` number of one bits.
 template<std::integral T>
 constexpr T ones(size_t count) {
     ASSERT(count <= bitsizeof<T> && "count larger than bitsize of T");
@@ -80,7 +78,6 @@ constexpr T ones(size_t count) {
     return T(~T(0)) >> (bitsizeof<T> - count);
 }
 
-/// Create a mask of type T for bits [begin_bit, end_bit] inclusive.
 template<size_t begin_bit, size_t end_bit, std::integral T>
 constexpr T mask() {
     static_assert(begin_bit <= end_bit, "invalid bit range (position of beginning bit cannot be greater than that of end bit)");
@@ -89,7 +86,6 @@ constexpr T mask() {
     return ones<end_bit - begin_bit + 1, T>() << begin_bit;
 }
 
-/// Create a mask of type T for bits [begin_bit, end_bit] inclusive.
 template<std::integral T>
 constexpr T mask(size_t begin_bit, size_t end_bit) {
     ASSERT(begin_bit <= end_bit && "invalid bit range (position of beginning bit cannot be greater than that of end bit)");
@@ -98,91 +94,78 @@ constexpr T mask(size_t begin_bit, size_t end_bit) {
     return ones<T>(end_bit - begin_bit + 1) << begin_bit;
 }
 
-/// Extract bits [begin_bit, end_bit] inclusive from value of type T.
 template<size_t begin_bit, size_t end_bit, std::integral T>
 constexpr T get_bits(T value) {
     constexpr T m = mask<begin_bit, end_bit, T>();
     return (value & m) >> begin_bit;
 }
 
-/// Extract bits [begin_bit, end_bit] inclusive from value of type T.
 template<std::integral T>
 constexpr T get_bits(size_t begin_bit, size_t end_bit, T value) {
     const T m = mask<T>(begin_bit, end_bit);
     return (value & m) >> begin_bit;
 }
 
-/// Clears bits [begin_bit, end_bit] inclusive of value of type T.
 template<size_t begin_bit, size_t end_bit, std::integral T>
 constexpr T clear_bits(T value) {
     constexpr T m = mask<begin_bit, end_bit, T>();
     return value & ~m;
 }
 
-/// Clears bits [begin_bit, end_bit] inclusive of value of type T.
 template<std::integral T>
 constexpr T clear_bits(size_t begin_bit, size_t end_bit, T value) {
     const T m = mask<T>(begin_bit, end_bit);
     return value & ~m;
 }
 
-/// Modifies bits [begin_bit, end_bit] inclusive of value of type T.
 template<size_t begin_bit, size_t end_bit, std::integral T>
 constexpr T set_bits(T value, T new_bits) {
     constexpr T m = mask<begin_bit, end_bit, T>();
     return (value & ~m) | ((new_bits << begin_bit) & m);
 }
 
-/// Modifies bits [begin_bit, end_bit] inclusive of value of type T.
 template<std::integral T>
 constexpr T set_bits(size_t begin_bit, size_t end_bit, T value, T new_bits) {
     const T m = mask<T>(begin_bit, end_bit);
     return (value & ~m) | ((new_bits << begin_bit) & m);
 }
 
-/// Extract bit at bit_position from value of type T.
 template<size_t bit_position, std::integral T>
 constexpr bool get_bit(T value) {
     constexpr T m = mask<bit_position, bit_position, T>();
     return (value & m) != 0;
 }
 
-/// Extract bit at bit_position from value of type T.
 template<std::integral T>
 constexpr bool get_bit(size_t bit_position, T value) {
     const T m = mask<T>(bit_position, bit_position);
     return (value & m) != 0;
 }
 
-/// Clears bit at bit_position of value of type T.
 template<size_t bit_position, std::integral T>
 constexpr T clear_bit(T value) {
     constexpr T m = mask<bit_position, bit_position, T>();
     return value & ~m;
 }
 
-/// Clears bit at bit_position of value of type T.
 template<std::integral T>
 constexpr T clear_bit(size_t bit_position, T value) {
     const T m = mask<T>(bit_position, bit_position);
     return value & ~m;
 }
 
-/// Modifies bit at bit_position of value of type T.
 template<size_t bit_position, std::integral T>
 constexpr T set_bit(T value, bool new_bit) {
     constexpr T m = mask<bit_position, bit_position, T>();
     return (value & ~m) | (new_bit ? m : T(0));
 }
 
-/// Modifies bit at bit_position of value of type T.
 template<std::integral T>
 constexpr T set_bit(size_t bit_position, T value, bool new_bit) {
     const T m = mask<T>(bit_position, bit_position);
     return (value & ~m) | (new_bit ? m : T(0));
 }
 
-/// Sign-extends a value that has bit_count bits to the full bitwidth of type T.
 template<size_t bit_count, std::integral T>
 constexpr T sign_extend(T value) {
     static_assert(bit_count != 0, "cannot sign-extend zero-sized value");
@@ -191,7 +174,6 @@ constexpr T sign_extend(T value) {
     return T(S(value << shift_amount) >> shift_amount);
 }
 
-/// Sign-extends a value that has bit_count bits to the full bitwidth of type T.
 template<std::integral T>
 constexpr T sign_extend(size_t bit_count, T value) {
     ASSERT(bit_count != 0 && "cannot sign-extend zero-sized value");
@@ -200,7 +182,6 @@ constexpr T sign_extend(size_t bit_count, T value) {
     return T(S(value << shift_amount) >> shift_amount);
 }
 
-/// Replicate an element across a value of type T.
 template<size_t element_size, std::integral T>
 constexpr T replicate_element(T value) {
     static_assert(element_size <= bitsizeof<T>, "element_size is too large");
@@ -212,14 +193,12 @@ constexpr T replicate_element(T value) {
     }
 }
 
-/// Replicate an element of type U across a value of type T.
 template<std::integral U, std::integral T>
 constexpr T replicate_element(T value) {
     static_assert(bitsizeof<U> <= bitsizeof<T>, "element_size is too large");
     return replicate_element<bitsizeof<U>, T>(value);
 }
 
-/// Replicate an element across a value of type T.
 template<std::integral T>
 constexpr T replicate_element(size_t element_size, T value) {
     ASSERT(element_size <= bitsizeof<T> && "element_size is too large");
@@ -239,4 +218,4 @@ constexpr int highest_set_bit(T x) {
     return std::bit_width(x) - 1;
 }
 
-}  // namespace mcl::bit
+}

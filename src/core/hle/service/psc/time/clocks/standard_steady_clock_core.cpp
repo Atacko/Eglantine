@@ -101,4 +101,4 @@ void StandardSteadyClockCore::SetInternalOffsetImpl(s64 offset) {
     m_internal_offset = offset;
 }
 
-} // namespace Service::PSC::Time
+}

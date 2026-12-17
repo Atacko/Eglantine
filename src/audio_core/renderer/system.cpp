@@ -144,8 +144,6 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
     process_handle->GetMemory().ZeroBlock(transfer_memory->GetSourceAddress(),
                                           transfer_memory_size);
 
-    // Note: We're not actually using the transfer memory because it's a pain to code for.
-    // Allocate the memory normally instead and hope the game doesn't try to read anything back
     workbuffer = std::make_unique<u8[]>(transfer_memory_size);
     workbuffer_size = transfer_memory_size;
 
@@ -172,7 +170,6 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
         return Service::Audio::ResultInsufficientBuffer;
     }
 
-    // invalidate samples_workbuffer DSP cache
 
     auto voice_infos{allocator.Allocate<VoiceInfo>(params.voices, 0x10)};
     for (auto& voice_info : voice_infos) {
@@ -380,7 +377,6 @@ Result System::Initialize(const AudioRendererParameterInternal& params,
     command_buffer_size = 0;
     reset_command_buffers = true;
 
-    // nn::audio::dsp::FlushDataCache(transferMemory, transferMemorySize);
 
     if (behavior.IsCommandProcessingTimeEstimatorVersion5Supported()) {
         command_processing_time_estimator =
@@ -430,8 +426,6 @@ void System::Finalize() {
             }
         }
 
-        // dsp::ProcessCleanup
-        // close handle
     }
     initialized = false;
 }
@@ -451,7 +445,6 @@ void System::Stop() {
     }
 
     if (execution_mode == ExecutionMode::Auto) {
-        // The system manager thread signals this; it may already be gone during shutdown.
         if (!terminate_event.WaitFor(std::chrono::seconds(1))) {
             LOG_WARNING(Service_Audio, "Timed out waiting for the renderer to terminate");
         }
@@ -489,7 +482,6 @@ std::vector<u8> System::CaptureRoutingForSaveState() {
             mixes.push_back(p);
         }
     }
-    // Mixes first: a load checks them before the splitters are applied.
     auto ar = Common::SaveState::Archive::ForWrite();
     ar.Do(mixes);
     splitter_context.CaptureForSaveState(ar);
@@ -525,7 +517,6 @@ bool System::RestoreRoutingForSaveState(std::span<const u8> data, std::string& e
             return false;
         }
     }
-    // Splitters check everything (including trailing bytes) before applying anything.
     if (!splitter_context.RestoreForSaveState(ar, mix_context.GetCount(), error)) {
         return false;
     }
@@ -774,7 +765,6 @@ void System::SendCommandToDsp() {
             } else if (behavior.IsAudioRendererProcessingTimeLimit75PercentSupported()) {
                 time_limit_percent = 75.0f;
             } else {
-                // result ignored and 70 is used anyway
                 behavior.IsAudioRendererProcessingTimeLimit70PercentSupported();
                 time_limit_percent = 70.0f;
             }
@@ -874,7 +864,6 @@ u64 System::GenerateCommand(std::span<u8> in_command_buffer,
                        ->IsAudioRendererProcessingTimeLimit75PercentSupported()) {
             time_limit_percent = 75.0f;
         } else {
-            // result is ignored
             render_context.behavior->IsAudioRendererProcessingTimeLimit70PercentSupported();
             time_limit_percent = 70.0f;
         }
@@ -925,7 +914,6 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
     auto command_list{command_buffer.command_list.data() + sizeof(CommandListHeader)};
     ICommand* cmd{nullptr};
 
-    // Find a first valid voice to drop
     while (i < command_buffer.count) {
         cmd = reinterpret_cast<ICommand*>(command_list);
         if (cmd->type == CommandId::Performance ||
@@ -951,7 +939,6 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
         const auto node_id_type{cmd->node_id >> 28};
         const auto node_id_base{(cmd->node_id >> 16) & 0xFFF};
 
-        // If the new estimated process time falls below the limit, we're done dropping.
         if (estimated_process_time <= time_limit) {
             break;
         }
@@ -960,7 +947,6 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
             break;
         }
 
-        // Don't drop voices marked with the highest priority.
         auto& voice_info{voice_context.GetInfo(node_id_base)};
         if (voice_info.priority == HighestVoicePriority) {
             break;
@@ -969,10 +955,6 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
         voices_dropped++;
         voice_info.voice_dropped = true;
 
-        // First iteration should drop the voice, and then iterate through all of the commands tied
-        // to the voice. We don't need reverb on a voice which we've just removed, for example.
-        // Depops can't be removed otherwise we'll introduce audio popping, and we don't
-        // remove perf commands. Lower the estimated time for each command dropped.
         while (i < command_buffer.count && cmd->node_id == node_id) {
             if (cmd->type == CommandId::DepopPrepare) {
                 cmd->enabled = true;
@@ -990,4 +972,4 @@ u32 System::DropVoices(CommandBuffer& command_buffer, u32 estimated_process_time
     return voices_dropped;
 }
 
-} // namespace AudioCore::Renderer
+}

@@ -17,12 +17,12 @@
 namespace Service::AM::Frontend {
 
 enum class WebAppletVersion : u32_le {
-    Version0 = 0x0,          // Only used by WifiWebAuthApplet
-    Version131072 = 0x20000, // 1.0.0 - 2.3.0
-    Version196608 = 0x30000, // 3.0.0 - 4.1.0
-    Version327680 = 0x50000, // 5.0.0 - 5.1.0
-    Version393216 = 0x60000, // 6.0.0 - 7.0.1
-    Version524288 = 0x80000, // 8.0.0+
+    Version0 = 0x0,
+    Version131072 = 0x20000,
+    Version196608 = 0x30000,
+    Version327680 = 0x50000,
+    Version393216 = 0x60000,
+    Version524288 = 0x80000,
 };
 
 enum class ShimKind : u32 {
@@ -178,4 +178,4 @@ static_assert(sizeof(WebCommonReturnValue) == 0x1010, "WebCommonReturnValue has 
 
 using WebArgInputTLVMap = ::Common::unordered_map<WebArgInputTLVType, std::vector<u8>>;
 
-} // namespace Service::AM::Frontend
+}

@@ -10,25 +10,15 @@
 #include "core/hle/nvn/hle_call.h"
 #include "core/hle/nvn/hle_runtime.h"
 
-// Event family: NVNeventBuilder (kept in place, nxnative `ev_builder_t`) and NVNevent. An event is a
-// 32-bit value in a memory pool (the builder's storage); the Recorder keeps its address, the game's
-// CPU reads and writes it directly and the GPU signals it through `nvnCommandBufferSignalEvent`.
-// There is no nvnEventWait in names.txt (NVN waits on events through command buffers and by polling
-// the value), so no body blocks here.
 namespace Core::NvnHle::Hle {
 namespace {
 
-// NVNeventBuilder in place (nxnative ev_builder_t {const pool_t* pool; int64_t off;}, 0x10 of the
-// builder's 0x20 bytes).
 constexpr u64 EbPool = 0x00;
 constexpr u64 EbOffset = 0x08;
 constexpr u64 EbBytes = 0x10;
 
 constexpr u32 SignalModeAdd = 1;
 
-/// The storage an event was initialized with, by serial: the Recorder keeps the event's address but
-/// not the pool object it came from, and NVN returns that pointer (`nvnEventGetMemoryPool`).
-/// Written at initialize and finalize only. [INFERENCE] Obsolete once the Recorder exposes it.
 struct EventStorage {
     u64 pool;
     s64 offset;
@@ -60,12 +50,10 @@ private:
 };
 
 StorageTable& Storage() {
-    // Leaked on purpose: a late guest call must not meet a destroyed table at process exit.
     static StorageTable* const table = new StorageTable;
     return *table;
 }
 
-/// Serial of the tagged object at `va` (0 when untagged).
 u64 TagSerial(Call& c, u64 va) {
     const auto tag = c.Load<VideoCommon::Nvn::GuestTag>(va);
     return tag.magic == VideoCommon::Nvn::GUEST_TAG_MAGIC &&
@@ -86,7 +74,6 @@ void nvnEventBuilderSetStorage(Call& c) {
     c.Store<s64>(builder + EbOffset, offset);
 }
 
-/// No prototype in nvn.h; the pointer and offset the builder keeps (nxnative NOPROTO bodies).
 void nvnEventBuilderGetMemoryPool(Call& c) {
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + EbPool));
 }
@@ -95,7 +82,6 @@ void nvnEventBuilderGetMemoryOffset(Call& c) {
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + EbOffset));
 }
 
-/// Switch 2 SDK (sdk+0x65c9d0): returns the pool pointer and optionally stores the offset.
 void nvnEventBuilderGetStorage(Call& c) {
     const u64 builder = c.args.NextPointer();
     const u64 offset_out = c.args.NextPointer();
@@ -138,15 +124,11 @@ void nvnEventGetValue(Call& c) {
     c.ret.SetU32(value ? *value : 0);
 }
 
-/// CPU-side signal: mode 0 (WRITE) stores `value`, mode 1 (ADD) adds it. The value changes in
-/// guest memory, where the game polls it; a guest thread sleeping on a condition that reads it is
-/// woken to re-check.
 void nvnEventSignal(Call& c) {
     const u64 event = c.args.NextPointer();
     const u32 mode = c.args.NextU32();
     const u32 value = c.args.NextU32();
     if (Runtime::TimelineEnabled()) {
-        // The enq_eventcpu line that follows names the event's memory address.
         Runtime::TimelineNote("guest_eventsignal", 0,
                               fmt::format("event={:#x} mode={} value={}", event, mode, value));
     }
@@ -154,7 +136,6 @@ void nvnEventSignal(Call& c) {
     c.runtime.WakeWaiters();
 }
 
-/// No prototype in nvn.h; returns the storage the event was initialized with.
 void nvnEventGetMemoryPool(Call& c) {
     EventStorage storage{};
     const u64 serial = TagSerial(c, c.args.NextPointer());
@@ -169,7 +150,7 @@ void nvnEventGetMemoryOffset(Call& c) {
                      : 0);
 }
 
-} // namespace
+}
 
 void RegisterEventFunctions(Registry& registry) {
     NVN_HLE(registry, nvnEventBuilderSetDefaults);
@@ -185,4 +166,4 @@ void RegisterEventFunctions(Registry& registry) {
     NVN_HLE(registry, nvnEventGetMemoryOffset);
 }
 
-} // namespace Core::NvnHle::Hle
+}

@@ -8,8 +8,6 @@
 
 namespace Vulkan::Nvn {
 
-// Continue feeding the GPU during long replays. Space later pieces farther apart to
-// amortize command buffer submission and avoid splitting short passes and storage shadows.
 [[nodiscard]] constexpr bool CoalescedEarlySubmitDue(u32 pieces, u64 elapsed_us, u64 normal_us,
                                                       u64 pass_us, bool pass_open, bool shadows) {
     if (pieces >= 2) {
@@ -24,4 +22,4 @@ namespace Vulkan::Nvn {
     return elapsed_us >= normal_us;
 }
 
-} // namespace Vulkan::Nvn
+}

@@ -28,10 +28,6 @@ struct FragmentProbe {
     f32 band{120.0f};
 };
 
-// EDEN_NX2_FS_PROBE=<native key>[:<band px>]: that fragment program writes |generic N|.xyz to
-// render target 0 instead of its colour, N being the generic inputs it reads in order, one per
-// horizontal band of <band px> rows (the last band repeats to the bottom). A frame capture then
-// shows every varying of the draw at once.
 std::optional<FragmentProbe> ReadFragmentProbe() {
     const char* const value = std::getenv("EDEN_NX2_FS_PROBE");
     if (value == nullptr || value[0] == '\0') {
@@ -108,9 +104,6 @@ void ApplyFragmentProbe(IR::AbstractSyntaxList& syntax_list, u64 key) {
     }
 }
 
-// EDEN_NX2_REG_TAP=<file>: lines "<native key> <pc> R<dst>=R<src>|uR<src>[*<scale>]|0x<u32>|f<float>" set a
-// register before the instruction at byte offset <pc> of that program. The file is read on every
-// translation, so rejecting and restoring the program applies an edited file without a restart.
 std::vector<RegisterTap> ReadRegisterTaps(u64 key) {
     std::vector<RegisterTap> taps;
     const char* const path = std::getenv("EDEN_NX2_REG_TAP");
@@ -163,7 +156,7 @@ std::vector<RegisterTap> ReadRegisterTaps(u64 key) {
     return taps;
 }
 
-} // Anonymous namespace
+}
 
 IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Block>& block_pool,
                              ObjectPool<Maxwell::Flow::Block>& flow_block_pool, Environment& env,
@@ -206,7 +199,6 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     IR::Program program{
         Maxwell::FinalizeProgram(std::move(syntax_list), env, normalized_host_info)};
     if (!register_taps.empty()) {
-        // The finalized IR next to the tap file, to compare with an offline translation.
         const std::string path{fmt::format("{}.{:016x}.ir", std::getenv("EDEN_NX2_REG_TAP"),
                                            native_key)};
         std::ofstream(path) << IR::DumpProgram(program);
@@ -214,4 +206,4 @@ IR::Program TranslateProgram(ObjectPool<IR::Inst>& inst_pool, ObjectPool<IR::Blo
     return program;
 }
 
-} // namespace Shader::Ampere
+}

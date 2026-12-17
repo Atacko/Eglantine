@@ -116,17 +116,12 @@ bool TranslatorVisitor::thumb32_LDR_reg(Reg n, Reg t, Imm<2> imm2, Reg m) {
 }
 
 bool TranslatorVisitor::thumb32_LDRT(Reg n, Reg t, Imm<8> imm8) {
-    // TODO: Add an unpredictable instruction path if this
-    //       is executed in hypervisor mode if we ever support
-    //       privileged execution levels.
 
     if (t == Reg::PC) {
         return UnpredictableInstruction();
     }
 
-    // Treat it as a normal LDR, given we don't support
-    // execution levels other than EL0 currently.
     return thumb32_LDR_imm8(n, t, true, true, false, imm8);
 }
 
-}  // namespace Dynarmic::A32
+}

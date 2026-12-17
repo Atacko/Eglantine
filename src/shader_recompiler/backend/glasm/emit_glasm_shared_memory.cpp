@@ -54,4 +54,4 @@ void EmitWriteSharedU64(EmitContext& ctx, ScalarU32 offset, Register value) {
 void EmitWriteSharedU128(EmitContext& ctx, ScalarU32 offset, Register value) {
     ctx.Add("STS.U32X4 {},shared_mem[{}];", value, offset);
 }
-} // namespace Shader::Backend::GLASM
+}

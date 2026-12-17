@@ -43,7 +43,6 @@ std::optional<NvdecCommon::VideoCodec> CodecFromMime(std::string_view mime) {
     if (mime.find("vp8") != std::string_view::npos) {
         return NvdecCommon::VideoCodec::VP8;
     }
-    // "video/av01" or "video/av1". FFmpeg decodes AV1 with libdav1d.
     if (mime.find("av01") != std::string_view::npos || mime.find("av1") != std::string_view::npos) {
         return NvdecCommon::VideoCodec::AV1;
     }
@@ -53,11 +52,11 @@ std::optional<NvdecCommon::VideoCodec> CodecFromMime(std::string_view mime) {
     return std::nullopt;
 }
 
-} // namespace
+}
 
 bool CanDetectVideoKeyframe(std::string_view mime) {
     if (mime.empty()) {
-        return true; // Empty codec only auto-detects H.264 in DecodeLoop.
+        return true;
     }
     const auto codec = CodecFromMime(mime);
     return codec == NvdecCommon::VideoCodec::H264 ||
@@ -93,7 +92,6 @@ VideoRecoveryPacket ClassifyVideoRecoveryPacket(std::string_view mime, std::span
                 }
             }
         } else {
-            // Length-prefixed (AVCC) NAL units.
             size_t pos = 0;
             while (pos + 5 <= data.size()) {
                 const u32 len = (u32{data[pos]} << 24) | (u32{data[pos + 1]} << 16) |
@@ -119,19 +117,18 @@ VideoRecoveryPacket ClassifyVideoRecoveryPacket(std::string_view mime, std::span
         }
         const u8 b = data[0];
         if ((b >> 6) != 2) {
-            return VideoRecoveryPacket::Drop; // no frame marker
+            return VideoRecoveryPacket::Drop;
         }
         const u32 profile = ((b >> 5) & 1) | (((b >> 4) & 1) << 1);
-        const u32 bit = profile == 3 ? 2 : 3; // profile 3 has a reserved bit first
+        const u32 bit = profile == 3 ? 2 : 3;
         const bool show_existing = ((b >> bit) & 1) != 0;
         if (show_existing) {
             return VideoRecoveryPacket::Drop;
         }
         return ((b >> (bit - 1)) & 1) == 0 ? VideoRecoveryPacket::Keyframe
-                                           : VideoRecoveryPacket::Drop; // frame_type 0: key frame
+                                           : VideoRecoveryPacket::Drop;
     }
     if (codec == NvdecCommon::VideoCodec::VP8) {
-        // RFC 6386 section 9.1: bit 0 is frame_type (0 = key frame), followed by 0x9d 0x01 0x2a.
         if (data.size() >= 10 && (data[0] & 1) == 0 && data[3] == 0x9d && data[4] == 0x01 &&
             data[5] == 0x2a) {
             return VideoRecoveryPacket::Keyframe;
@@ -189,12 +186,10 @@ struct Nx2VideoDecoder::Impl {
     bool on_gpu{};
     bool received{};
     H264PacketConverter h264_packets;
-    /// FFmpeg normally propagates pts. Some hardware decoders lose theirs, so use the earliest
-    /// pending timestamp in that case.
     std::multiset<u64> pending_pts;
     std::vector<std::pair<std::vector<u8>, u64>> gpu_packets;
     bool gpu_packets_lost{};
-    std::vector<u8> packet; ///< FFmpeg reads up to AV_INPUT_BUFFER_PADDING_SIZE past the data
+    std::vector<u8> packet;
 
     ~Impl() {
         sws_freeContext(scaler);
@@ -302,9 +297,6 @@ struct Nx2VideoDecoder::Impl {
 
 Nx2VideoDecoder::Nx2VideoDecoder(std::string_view mime)
     : Nx2VideoDecoder{mime, {
-          // A host GPU decoder shares the GPU with the renderer: CUDA decoding on NVIDIA kept
-          // Mario Kart World at 6 fps while its looping 640x360 movie played. Movies decode on
-          // the CPU unless EDEN_NX2_VIDEO_GPU=1.
           .initialize_hardware = [](auto& hardware, auto& context, const auto& decoder) {
               static const bool gpu_decode = [] {
                   const char* value = std::getenv("EDEN_NX2_VIDEO_GPU");
@@ -365,7 +357,6 @@ void Nx2VideoDecoder::Decode(std::span<const u8> data, u64 pts, std::vector<Nx2P
     impl->packet.assign(data.size() + AV_INPUT_BUFFER_PADDING_SIZE, 0);
     std::memcpy(impl->packet.data(), data.data(), data.size());
 
-    // Convert MP4/avcC length-prefixed NALUs to Annex-B start codes for FFmpeg if needed.
     if (impl->name.find("avc") != std::string::npos || impl->name.find("264") != std::string::npos) {
         impl->h264_packets.Convert(std::span<u8>{impl->packet.data(), data.size()});
     }
@@ -375,7 +366,6 @@ void Nx2VideoDecoder::Decode(std::span<const u8> data, u64 pts, std::vector<Nx2P
     const bool waiting = impl->on_gpu && !impl->received;
     const int ret = impl->Send(packet.GetPacket());
     if (ret == 0) {
-        // Hidden VP9 frames never come out: keep the set from growing over a long movie.
         if (impl->pending_pts.size() >= 64) {
             impl->pending_pts.erase(impl->pending_pts.begin());
         }
@@ -430,9 +420,6 @@ void Nx2VideoDecoder::Render(const Nx2Picture& picture, Nx2PictureFormat format,
     const AVPixelFormat target = format == Nx2PictureFormat::Nv12    ? AV_PIX_FMT_NV12
                                  : format == Nx2PictureFormat::Rgba8 ? AV_PIX_FMT_RGBA
                                                                      : AV_PIX_FMT_BGRA;
-    // Frames copied back from a host GPU decoder are already NV12. Copy them as they are:
-    // FFmpeg 6.1's swscale leaves the chroma plane of an NV12 to NV12 copy at zero, which shows
-    // the movies green.
     if (target == AV_PIX_FMT_NV12 && f->format == AV_PIX_FMT_NV12 &&
         static_cast<u32>(f->width) == width && static_cast<u32>(f->height) == height) {
         for (u32 y = 0; y < height; ++y) {
@@ -455,7 +442,6 @@ void Nx2VideoDecoder::Render(const Nx2Picture& picture, Nx2PictureFormat format,
         return;
     }
     if (format != Nx2PictureFormat::Nv12) {
-        // The stream's matrix and range; untagged HD video is BT.709.
         int space = SWS_CS_ITU601;
         if (f->colorspace == AVCOL_SPC_BT709 ||
             (f->colorspace == AVCOL_SPC_UNSPECIFIED && f->height >= 720)) {
@@ -476,4 +462,4 @@ void Nx2VideoDecoder::Render(const Nx2Picture& picture, Nx2PictureFormat format,
     sws_scale(impl->scaler, f->data, f->linesize, 0, f->height, planes.data(), strides.data());
 }
 
-} // namespace Tegra::Host1x
+}

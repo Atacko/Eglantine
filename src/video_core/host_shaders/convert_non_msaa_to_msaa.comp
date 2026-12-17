@@ -13,7 +13,6 @@ void main() {
         return;
     }
 
-    // TODO: Specialization constants for num_samples?
     const int num_samples = imageSamples(output_msaa);
     const ivec3 msaa_size = imageSize(output_msaa);
     const ivec3 out_size = imageSize(img_in);

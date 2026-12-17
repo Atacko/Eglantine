@@ -104,7 +104,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetTestInstanceProc(VkInstance, const c
     return reinterpret_cast<PFN_vkVoidFunction>(RejectXlibSurface);
 }
 
-} // namespace
+}
 
 TEST_CASE("Vulkan surface creation preserves driver errors", "[vulkan_surface]") {
     Vulkan::vk::InstanceDispatch dispatch{};

@@ -28,9 +28,6 @@ VkResult Swapchain::AcquireNextImage(bool may_flush, bool renderer_paced) {
         return VK_ERROR_OUT_OF_DATE_KHR;
     }
 
-    // The acquire semaphore must have no wait pending: the submission that last waited on it must
-    // have run. Only submissions of frames that are not renderer paced record one (for the others
-    // the renderer tick below keeps the frames apart).
     if (const u64 tick = present_semaphore_ticks.Pending(frame_index); tick != 0) {
         u64 completed_tick{};
         if (const VkResult result = present_timeline.TryGetCounter(completed_tick);
@@ -143,4 +140,4 @@ VkResult Swapchain::Present(VkSemaphore render_semaphore) {
     return result;
 }
 
-} // namespace Vulkan
+}

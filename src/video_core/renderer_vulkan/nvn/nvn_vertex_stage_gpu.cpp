@@ -13,7 +13,6 @@
 namespace Vulkan::Nvn {
 namespace {
 
-/// The push constant block of nvn_vertex_stage.comp.
 struct PushConstants {
     u32 first_task;
 };
@@ -21,7 +20,7 @@ static_assert(sizeof(PushConstants) == 4);
 
 constexpr u32 MAX_GROUPS_X = 65535;
 
-} // Anonymous namespace
+}
 
 bool VertexStageGpu::Supported(const Device& device) {
     return device.IsKhrPushDescriptorSupported() && device.MaxPushDescriptors() >= 3;
@@ -88,8 +87,6 @@ VertexStageGpu::VertexStageGpu(const Device& device_) : device{device_} {
             .basePipelineHandle = {},
             .basePipelineIndex = 0,
         },
-        // Created on the replay thread while other threads create theirs: the shared static
-        // pipeline cache is externally synchronized, this one small pipeline skips it.
         VK_NULL_HANDLE);
 }
 
@@ -130,4 +127,4 @@ void VertexStageGpu::Copy(vk::CommandBuffer cmd, VkBuffer source, u64 source_off
     }
 }
 
-} // namespace Vulkan::Nvn
+}

@@ -27,4 +27,4 @@ std::unique_ptr<WindowAdaptPass> MakeScaleForce(const Device& device);
 std::unique_ptr<WindowAdaptPass> MakeArea(const Device& device);
 std::unique_ptr<WindowAdaptPass> MakeMmpx(const Device& device);
 
-} // namespace OpenGL
+}

@@ -42,4 +42,4 @@ private:
     std::mutex m_mutex;
 };
 
-} // namespace Service::PSC::Time
+}

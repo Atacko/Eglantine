@@ -32,4 +32,4 @@ void Digitizer::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     header.last_entry_index = 0;
 }
 
-} // namespace Service::HID
+}

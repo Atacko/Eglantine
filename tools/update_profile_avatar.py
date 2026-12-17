@@ -69,7 +69,6 @@ def array_literal(data: bytes) -> str:
         "        " + ", ".join(f"0x{byte:02x}" for byte in data[i : i + BYTES_PER_LINE]) + ","
         for i in range(0, len(data), BYTES_PER_LINE)
     )
-    # Not an f-string on purpose: the closing braces are literal text and must stay doubled.
     closing = "        }};"
     return (
         f"const std::array<u8, {len(data)}> ACCOUNT_BACKUP_JPEG{{\n"

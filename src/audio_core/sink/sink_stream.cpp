@@ -103,7 +103,6 @@ void SinkStream::QueueOutput(SinkBuffer buffer, std::span<const s16> samples) {
         return;
     }
 
-    // The callback takes the same lock, so it sees the descriptor, PCM, and queue count together.
     const auto free_frames = (SampleBufferCapacity - samples_buffer.Size()) / device_channels;
     buffer.frames_stored = static_cast<u32>((std::min)(
         {buffer.frames, static_cast<u64>(free_frames),
@@ -131,11 +130,7 @@ std::vector<s16> SinkStream::PopSamples(u64 num_samples) {
 std::vector<s16> SinkStream::ReleaseBuffer(u64 num_samples) {
     auto samples{PopSamples(num_samples)};
 
-    // TODO: Up-mix to 6 channels if the game expects it.
-    // For audio input this is unlikely to ever be the case though.
 
-    // Incoming mic volume seems to always be very quiet, so multiply by an additional 8 here.
-    // TODO: Play with this and find something that works better.
     constexpr s32 min = (std::numeric_limits<s16>::min)();
     constexpr s32 max = (std::numeric_limits<s16>::max)();
     auto volume{GetSystemVolume() * GetDeviceVolume() * 8};
@@ -166,27 +161,19 @@ void SinkStream::ProcessAudioIn(std::span<const s16> input_buffer, std::size_t n
     const std::size_t frame_size = num_channels;
     size_t frames_written{0};
 
-    // If we're paused or going to shut down, we don't want to consume buffers as coretiming is
-    // paused and we'll desync, so just return.
     if (system.IsPaused() || system.IsShuttingDown())
         return;
 
     while (frames_written < num_frames) {
-        // If the playing buffer has been consumed or has no frames, we need a new one
         if (playing_buffer.consumed || playing_buffer.frames == 0) {
             if (!queue.TryPop(playing_buffer)) {
-                // If no buffer was available we've underrun, just push the samples and
-                // continue.
                 samples_buffer.Push(&input_buffer[frames_written * frame_size], (num_frames - frames_written) * frame_size);
                 frames_written = num_frames;
                 continue;
             }
-            // Successfully dequeued a new buffer.
             queued_buffers--;
         }
 
-        // Get the minimum frames available between the currently playing buffer, and the
-        // amount we have left to fill
         size_t frames_available{std::min<u64>(playing_buffer.frames - playing_buffer.frames_played, num_frames - frames_written)};
 
         samples_buffer.Push(&input_buffer[frames_written * frame_size], frames_available * frame_size);
@@ -194,13 +181,10 @@ void SinkStream::ProcessAudioIn(std::span<const s16> input_buffer, std::size_t n
         frames_written += frames_available;
         playing_buffer.frames_played += frames_available;
 
-        // If that's all the frames in the current buffer, add its samples and mark it as
-        // consumed
         if (playing_buffer.frames_played >= playing_buffer.frames)
             playing_buffer.consumed = true;
     }
 
-    // EDEN_NX2_AUDIO_IN_LEVEL: log the captured peak about every two seconds (is the mic heard?).
     if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_IN_LEVEL") != nullptr; meter) {
         for (size_t i = 0; i < frames_written * frame_size; ++i) {
             level_peak = std::max<s32>(level_peak, std::abs(static_cast<s32>(input_buffer[i])));
@@ -214,7 +198,6 @@ void SinkStream::ProcessAudioIn(std::span<const s16> input_buffer, std::size_t n
         }
     }
 
-    // update sample counts fuer audio-ins
     {
         std::scoped_lock lk{sample_count_lock};
         last_sample_count_update_time = system.CoreTiming().GetGlobalTimeNs();
@@ -290,7 +273,6 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
                                  channels);
         }
 
-        // A truncated descriptor still occupies its guest playback time. An empty queue does not.
         guest_frames_elapsed += available;
     }
 
@@ -300,7 +282,6 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
         output_underrun.Fill(output_buffer.subspan(guest_frames_elapsed * channels), channels);
     }
 
-    // EDEN_NX2_AUDIO_LEVEL: log the output peak about every two seconds (is a game audible?).
     if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_LEVEL") != nullptr; meter) {
         for (size_t i = 0; i < num_frames * channels; ++i) {
             level_peak = std::max<s32>(level_peak, std::abs(static_cast<s32>(output_buffer[i])));
@@ -344,7 +325,6 @@ u64 SinkStream::GetExpectedPlayedSampleCount() {
         (std::max)(cur_time - last_sample_count_update_time, std::chrono::nanoseconds{0})};
     auto exp_played_sample_count{min_played_sample_count + (TargetSampleRate * time_delta) / std::chrono::seconds{1}};
 
-    // Add 25ms of latency in sample reporting to allow for some leeway in scheduler timings
     return std::min<u64>(exp_played_sample_count, max_played_sample_count) + TargetSampleCount * 5;
 }
 
@@ -385,7 +365,6 @@ void SinkStream::StartSilentDevice() {
         constexpr auto period = std::chrono::nanoseconds{std::chrono::seconds{1}} * TargetSampleCount / TargetSampleRate;
         auto next = std::chrono::steady_clock::now();
         while (!stop_token.stop_requested()) {
-            // No burst to catch up after a stall, a real device would not do that either.
             next = (std::max)(next + period, std::chrono::steady_clock::now());
             std::this_thread::sleep_until(next);
             if (paused)
@@ -400,4 +379,4 @@ void SinkStream::StartSilentDevice() {
     });
 }
 
-} // namespace AudioCore::Sink
+}

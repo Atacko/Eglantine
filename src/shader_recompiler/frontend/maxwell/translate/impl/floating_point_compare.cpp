@@ -25,7 +25,7 @@ void FCMP(TranslatorVisitor& v, u64 insn, const IR::U32& src_a, const IR::F32& o
 
     v.X(fcmp.dest_reg, result);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::FCMP_reg(u64 insn) {
     FCMP(*this, insn, GetReg20(insn), GetFloatReg39(insn));
@@ -51,4 +51,4 @@ void TranslatorVisitor::FCMP_imm(u64 insn) {
     FCMP(*this, insn, ir.Imm32(value | sign_bit), GetFloatReg39(insn));
 }
 
-} // namespace Shader::Maxwell
+}

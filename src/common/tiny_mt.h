@@ -13,8 +13,6 @@
 
 namespace Common {
 
-// Implementation of TinyMT (mersenne twister RNG).
-// Like Nintendo, we will use the sample parameters.
 class TinyMT {
 public:
     static constexpr std::size_t NumStateWords = 4;
@@ -49,7 +47,6 @@ private:
     State state{};
 
 private:
-    // Internal API.
     void FinalizeInitialization() {
         const u32 state0 = this->state.data[0] & TopBitmask;
         const u32 state1 = this->state.data[1];
@@ -103,9 +100,7 @@ private:
 public:
     constexpr TinyMT() = default;
 
-    // Public API.
 
-    // Initialization.
     void Initialize(u32 seed) {
         this->state.data[0] = seed;
         this->state.data[1] = ParamMat1;
@@ -145,7 +140,6 @@ public:
         this->FinalizeInitialization();
     }
 
-    // State management.
     void GetState(TinyMT::State& out) const {
         out.data = this->state.data;
     }
@@ -154,20 +148,17 @@ public:
         this->state.data = state_.data;
     }
 
-    // Random generation.
     void GenerateRandomBytes(void* dst, std::size_t size) {
         const uintptr_t start = reinterpret_cast<uintptr_t>(dst);
         const uintptr_t end = start + size;
         const uintptr_t aligned_start = Common::AlignUp(start, 4);
         const uintptr_t aligned_end = Common::AlignDown(end, 4);
 
-        // Make sure we're aligned.
         if (start < aligned_start) {
             const u32 rnd = this->GenerateRandomU32();
             std::memcpy(dst, &rnd, aligned_start - start);
         }
 
-        // Write as many aligned u32s as we can.
         {
             u32* cur_dst = reinterpret_cast<u32*>(aligned_start);
             u32* const end_dst = reinterpret_cast<u32*>(aligned_end);
@@ -177,7 +168,6 @@ public:
             }
         }
 
-        // Handle any leftover unaligned data.
         if (aligned_end < end) {
             const u32 rnd = this->GenerateRandomU32();
             std::memcpy(reinterpret_cast<void*>(aligned_end), &rnd, end - aligned_end);
@@ -185,7 +175,6 @@ public:
     }
 
     u32 GenerateRandomU32() {
-        // Advance state.
         const u32 x0 =
             (this->state.data[0] & TopBitmask) ^ this->state.data[1] ^ this->state.data[2];
         const u32 y0 = this->state.data[3];
@@ -207,7 +196,6 @@ public:
         this->state.data[2] = state2;
         this->state.data[3] = state3;
 
-        // Temper.
         const u32 t1 = state0 + (state2 >> 8);
         u32 t0 = state3 ^ t1;
 
@@ -219,18 +207,11 @@ public:
     }
 
     float GenerateRandomF32() {
-        // Floats have 24 bits of mantissa.
         constexpr u32 MantissaBits = 24;
         return static_cast<float>(GenerateRandomU24()) * (1.0f / (1U << MantissaBits));
     }
 
     double GenerateRandomF64() {
-        // Doubles have 53 bits of mantissa.
-        // The smart way to generate 53 bits of random would be to use 32 bits
-        // from the first rnd32() call, and then 21 from the second.
-        // Nintendo does not. They use (32 - 5) = 27 bits from the first rnd32()
-        // call, and (32 - 6) bits from the second. We'll do what they do, but
-        // There's not a clear reason why.
         constexpr u32 MantissaBits = 53;
         constexpr u32 Shift1st = (64 - MantissaBits) / 2;
         constexpr u32 Shift2nd = (64 - MantissaBits) - Shift1st;
@@ -243,4 +224,4 @@ public:
     }
 };
 
-} // namespace Common
+}

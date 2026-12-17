@@ -44,9 +44,9 @@ endif()
 
 if (MSVC)
     target_compile_options(input_common PRIVATE
-        /we4242 # 'identifier': conversion from 'type1' to 'type2', possible loss of data
-        /we4254 # 'operator': conversion from 'type1:field_bits' to 'type2:field_bits', possible loss of data
-        /we4800 # Implicit conversion from 'type' to bool. Possible information loss
+        /we4242
+        /we4254
+        /we4800
     )
 else()
     target_compile_options(input_common PRIVATE $<$<COMPILE_LANGUAGE:C,CXX>:-Wconversion>)
@@ -109,14 +109,10 @@ if (ENABLE_RENHDRUM AND NOT ANDROID)
         target_compile_definitions(input_common PRIVATE RENHDRUM_SDL_HDRUMBLE)
     endif()
     if (RENHDRUM_LIBRARY_PATH)
-        # A generated header rather than -DRENHDRUM_LIBRARY_PATH="...": CMake mangles the quotes
-        # of a compile definition that carries a path, and the loader then looks for a truncated
-        # filename. Fail the build here if the packager named something that is not there.
         if (NOT EXISTS "${RENHDRUM_LIBRARY_PATH}")
             message(FATAL_ERROR
                 "RENHDRUM_LIBRARY_PATH does not exist: ${RENHDRUM_LIBRARY_PATH}")
         endif()
-        # The path lands inside a C++ string literal: escape what a literal cannot carry raw.
         string(REPLACE "\\" "\\\\" RENHDRUM_LIBRARY_PATH_ESCAPED "${RENHDRUM_LIBRARY_PATH}")
         string(REPLACE "\"" "\\\"" RENHDRUM_LIBRARY_PATH_ESCAPED "${RENHDRUM_LIBRARY_PATH_ESCAPED}")
         string(REPLACE "\r" "" RENHDRUM_LIBRARY_PATH_ESCAPED "${RENHDRUM_LIBRARY_PATH_ESCAPED}")

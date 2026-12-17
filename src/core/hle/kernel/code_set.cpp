@@ -8,4 +8,4 @@ namespace Kernel {
 CodeSet::CodeSet() = default;
 CodeSet::~CodeSet() = default;
 
-} // namespace Kernel
+}

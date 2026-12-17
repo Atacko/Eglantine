@@ -19,54 +19,54 @@ namespace {
 
 std::optional<std::tuple<size_t, size_t, size_t>> DecodeType(Imm<4> type, size_t size, size_t align) {
     switch (type.ZeroExtend()) {
-    case 0b0111:  // VST1 A1 / VLD1 A1
+    case 0b0111:
         if (mcl::bit::get_bit<1>(align)) {
             return std::nullopt;
         }
         return std::tuple<size_t, size_t, size_t>{1, 1, 0};
-    case 0b1010:  // VST1 A2 / VLD1 A2
+    case 0b1010:
         if (align == 0b11) {
             return std::nullopt;
         }
         return std::tuple<size_t, size_t, size_t>{1, 2, 0};
-    case 0b0110:  // VST1 A3 / VLD1 A3
+    case 0b0110:
         if (mcl::bit::get_bit<1>(align)) {
             return std::nullopt;
         }
         return std::tuple<size_t, size_t, size_t>{1, 3, 0};
-    case 0b0010:  // VST1 A4 / VLD1 A4
+    case 0b0010:
         return std::tuple<size_t, size_t, size_t>{1, 4, 0};
-    case 0b1000:  // VST2 A1 / VLD2 A1
+    case 0b1000:
         if (size == 0b11 || align == 0b11) {
             return std::nullopt;
         }
         return std::tuple<size_t, size_t, size_t>{2, 1, 1};
-    case 0b1001:  // VST2 A1 / VLD2 A1
+    case 0b1001:
         if (size == 0b11 || align == 0b11) {
             return std::nullopt;
         }
         return std::tuple<size_t, size_t, size_t>{2, 1, 2};
-    case 0b0011:  // VST2 A2 / VLD2 A2
+    case 0b0011:
         if (size == 0b11) {
             return std::nullopt;
         }
         return std::tuple<size_t, size_t, size_t>{2, 2, 2};
-    case 0b0100:  // VST3 / VLD3
+    case 0b0100:
         if (size == 0b11 || mcl::bit::get_bit<1>(align)) {
             return std::nullopt;
         }
         return std::tuple<size_t, size_t, size_t>{3, 1, 1};
-    case 0b0101:  // VST3 / VLD3
+    case 0b0101:
         if (size == 0b11 || mcl::bit::get_bit<1>(align)) {
             return std::nullopt;
         }
         return std::tuple<size_t, size_t, size_t>{3, 1, 2};
-    case 0b0000:  // VST4 / VLD4
+    case 0b0000:
         if (size == 0b11) {
             return std::nullopt;
         }
         return std::tuple<size_t, size_t, size_t>{4, 1, 1};
-    case 0b0001:  // VST4 / VLD4
+    case 0b0001:
         if (size == 0b11) {
             return std::nullopt;
         }
@@ -74,7 +74,7 @@ std::optional<std::tuple<size_t, size_t, size_t>> DecodeType(Imm<4> type, size_t
     }
     UNREACHABLE();
 }
-}  // namespace
+}
 
 bool TranslatorVisitor::v8_VST_multiple(bool D, Reg n, size_t Vd, Imm<4> type, size_t size, size_t align, Reg m) {
     if (type == 0b1011 || type.Bits<2, 3>() == 0b11) {
@@ -279,7 +279,6 @@ bool TranslatorVisitor::v8_VST_single(bool D, Reg n, size_t Vd, size_t sz, size_
         return UndefinedInstruction();
     }
 
-    // TODO: alignment
 
     const ExtReg d = ToExtRegD(Vd, D);
     const size_t d_last = RegNumber(d) + inc * (nelem - 1);
@@ -343,7 +342,6 @@ bool TranslatorVisitor::v8_VLD_single(bool D, Reg n, size_t Vd, size_t sz, size_
         return UndefinedInstruction();
     }
 
-    // TODO: alignment
 
     const ExtReg d = ToExtRegD(Vd, D);
     const size_t d_last = RegNumber(d) + inc * (nelem - 1);
@@ -375,4 +373,4 @@ bool TranslatorVisitor::v8_VLD_single(bool D, Reg n, size_t Vd, size_t sz, size_
 
     return true;
 }
-}  // namespace Dynarmic::A32
+}

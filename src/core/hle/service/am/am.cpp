@@ -19,8 +19,6 @@ namespace Service::AM {
 
 void LoopProcess(Core::System& system) {
     WindowSystem window_system(system);
-    // With save states on, the poller and observer are made after the services (the order the
-    // save-state service inventory was built with); off, before them as upstream does.
     const bool save_states = Core::SaveState::Enabled();
     std::optional<ButtonPoller> button_poller;
     std::optional<EventObserver> event_observer;
@@ -42,4 +40,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::AM
+}

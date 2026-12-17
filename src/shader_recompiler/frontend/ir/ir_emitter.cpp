@@ -28,7 +28,7 @@ Value MakeLodClampPair(IREmitter& ir, const F32& bias_lod, const F32& lod_clamp)
         return Value{};
     }
 }
-} // Anonymous namespace
+}
 
 U1 IREmitter::Imm1(bool value) const {
     return U1{Value{value}};
@@ -1358,7 +1358,6 @@ U1 IREmitter::IEqual(const U32U64& lhs, const U32U64& rhs) {
     case Type::U32:
         return Inst<U1>(Opcode::IEqual, lhs, rhs);
     case Type::U64: {
-        // Manually compare the unpacked values
         const Value lhs_vector{UnpackUint2x32(lhs)};
         const Value rhs_vector{UnpackUint2x32(rhs)};
         return LogicalAnd(IEqual(IR::U32{CompositeExtract(lhs_vector, 0)},
@@ -1787,7 +1786,6 @@ U8U16U32U64 IREmitter::UConvert(size_t result_bitsize, const U8U16U32U64& value)
     case 8:
         switch (value.Type()) {
         case Type::U8:
-            // Nothing to do
             return value;
         case Type::U32:
             return Inst<U8>(Opcode::ConvertU8U32, value);
@@ -1798,7 +1796,6 @@ U8U16U32U64 IREmitter::UConvert(size_t result_bitsize, const U8U16U32U64& value)
     case 16:
         switch (value.Type()) {
         case Type::U16:
-            // Nothing to do
             return value;
         case Type::U32:
             return Inst<U16>(Opcode::ConvertU16U32, value);
@@ -1813,7 +1810,6 @@ U8U16U32U64 IREmitter::UConvert(size_t result_bitsize, const U8U16U32U64& value)
         case Type::U16:
             return Inst<U32>(Opcode::ConvertU32U16, value);
         case Type::U32:
-            // Nothing to do
             return value;
         case Type::U64:
             return Inst<U32>(Opcode::ConvertU32U64, value);
@@ -1826,7 +1822,6 @@ U8U16U32U64 IREmitter::UConvert(size_t result_bitsize, const U8U16U32U64& value)
         case Type::U32:
             return Inst<U64>(Opcode::ConvertU64U32, value);
         case Type::U64:
-            // Nothing to do
             return value;
         default:
             break;
@@ -1861,7 +1856,6 @@ F16F32F64 IREmitter::FPConvert(size_t result_bitsize, const F16F32F64& value, Fp
     case 16:
         switch (value.Type()) {
         case Type::F16:
-            // Nothing to do
             return value;
         case Type::F32:
             return Inst<F16>(Opcode::ConvertF16F32, Flags{control}, value);
@@ -1876,7 +1870,6 @@ F16F32F64 IREmitter::FPConvert(size_t result_bitsize, const F16F32F64& value, Fp
         case Type::F16:
             return Inst<F32>(Opcode::ConvertF32F16, Flags{control}, value);
         case Type::F32:
-            // Nothing to do
             return value;
         case Type::F64:
             return Inst<F32>(Opcode::ConvertF32F64, Flags{control}, value);
@@ -1891,7 +1884,6 @@ F16F32F64 IREmitter::FPConvert(size_t result_bitsize, const F16F32F64& value, Fp
         case Type::F32:
             return Inst<F64>(Opcode::ConvertF64F32, Flags{control}, value);
         case Type::F64:
-            // Nothing to do
             return value;
         default:
             break;
@@ -2170,4 +2162,4 @@ F32 IREmitter::DPdyCoarse(const F32& a) {
     return Inst<F32>(Opcode::DPdyCoarse, a);
 }
 
-} // namespace Shader::IR
+}

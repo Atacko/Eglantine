@@ -14,4 +14,4 @@ namespace Service::USB {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::USB
+}

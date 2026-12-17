@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// All architectures must define NumBoardDeviceRegions.
 constexpr inline const auto NumBoardDeviceRegions = 6;
-// UNUSED: .Derive(NumBoardDeviceRegions, 0);
 constexpr inline const auto KMemoryRegionType_MemoryController =
     KMemoryRegionType_BoardDeviceBase.Derive(NumBoardDeviceRegions, 1)
         .SetAttribute(KMemoryRegionAttr_NoUserMap);

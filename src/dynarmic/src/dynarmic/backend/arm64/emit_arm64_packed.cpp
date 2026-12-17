@@ -387,7 +387,7 @@ void EmitIR<IR::Opcode::PackedAbsDiffSumU8>(oaknut::CodeGenerator& code, EmitCon
     EmitPackedOp(code, ctx, inst, [&](auto& Vresult, auto& Va, auto& Vb) {
         code.MOVI(D2, oaknut::RepImm{0b00001111});
         code.UABD(Vresult->B8(), Va->B8(), Vb->B8());
-        code.AND(Vresult->B8(), Vresult->B8(), V2.B8());  // TODO: Zext tracking
+        code.AND(Vresult->B8(), Vresult->B8(), V2.B8());
         code.UADDLV(Vresult->toH(), Vresult->B8());
     });
 }
@@ -402,8 +402,8 @@ void EmitIR<IR::Opcode::PackedSelect>(oaknut::CodeGenerator& code, EmitContext& 
     auto Vb = ctx.reg_alloc.ReadD(args[2]);
     RegAlloc::Realize(Vresult, Vge, Va, Vb);
 
-    code.FMOV(Vresult, Vge);  // TODO: Move elimination
+    code.FMOV(Vresult, Vge);
     code.BSL(Vresult->B8(), Vb->B8(), Va->B8());
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

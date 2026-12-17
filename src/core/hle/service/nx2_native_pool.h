@@ -8,14 +8,9 @@
 #include "common/alignment.h"
 #include "common/common_types.h"
 
-// The Switch 2 graphics server's native image layout (nx2_gsv.h), shared with the NVN HLE.
 
 namespace Service {
 
-// Block-linear layout of an InterModuleUserImagePreference (16 words): word 2 holds
-// (width - 1) | (height - 1) << 16, word 4 the block height (log2 of GOB rows), word 5 the row
-// pitch in 64-byte GOBs. Formula from changes.patch (native_image_layout.h); preferences outside
-// it fall back to 4 bytes per pixel and 128-row blocks.
 struct Nx2ImageLayout {
     u32 width;
     u32 height;
@@ -45,4 +40,4 @@ inline Nx2ImageLayout Nx2CalculateImageLayout(const u32* preference) {
     return layout;
 }
 
-} // namespace Service
+}

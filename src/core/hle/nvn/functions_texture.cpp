@@ -27,8 +27,6 @@
 #include "video_core/renderer_vulkan/nvn/nvn_texture_layout.h"
 #include "video_core/textures/decoders.h"
 
-// Texture family: NVNtextureBuilder (kept in place, nxnative `tex_builder_t`), NVNtexture (host
-// state in the Recorder, tagged at +0), NVNtextureView (kept in place, `GuestTextureView`).
 namespace Core::NvnHle::Hle {
 namespace {
 
@@ -39,9 +37,7 @@ using ::VideoCommon::Nvn::GuestTextureView;
 using ::VideoCommon::Nvn::ObjectKind;
 using ::VideoCommon::Nvn::TextureDesc;
 
-// ---- NVNtextureBuilder in place (nxnative nvn_obj.h tex_builder_t, 0x60 bytes) ----------------
 
-/// nxnative `nvn_texdesc` (nvn_tex.h), the part of a texture that determines its storage.
 struct GuestTextureDesc {
     s32 target;
     s32 format;
@@ -52,21 +48,20 @@ struct GuestTextureDesc {
     u32 depth;
     u32 levels;
     u32 stride;
-    s32 pkg_block_h; ///< packaged layout byte 0 + 1, 0 = automatic
+    s32 pkg_block_h;
 };
 static_assert(sizeof(GuestTextureDesc) == 40);
 
-/// `tex_builder_t`. `gl_name` takes the 4 padding bytes at the end (nxnative has no GL interop).
 struct GuestTextureBuilder {
     u64 device;
     GuestTextureDesc desc;
-    u64 pool;   ///< guest VA of the NVNmemoryPool object (0 = none)
-    s64 offset; ///< byte offset of the storage in the pool
+    u64 pool;
+    s64 offset;
     u8 has_layout;
     u8 layout[8];
-    u64 pkg_data; ///< guest VA of the packaged texture data
-    u8 bits;      ///< set_swizzle:1, stencil:1
-    u16 swizzle;  ///< r | g << 3 | b << 6 | a << 9
+    u64 pkg_data;
+    u8 bits;
+    u16 swizzle;
     u32 gl_name;
 };
 static_assert(offsetof(GuestTextureBuilder, desc) == 0x08);
@@ -112,13 +107,12 @@ constexpr s32 SWIZZLE_B = 4;
 constexpr s32 SWIZZLE_A = 5;
 constexpr u16 IDENTITY_SWIZZLE = SWIZZLE_R | SWIZZLE_G << 3 | SWIZZLE_B << 6 | SWIZZLE_A << 9;
 constexpr s32 DEPTH_STENCIL_MODE_STENCIL = 1;
-constexpr s32 FLAGS_LINEAR_ANY = 0x50; // LINEAR | LINEAR_RENDER_TARGET
+constexpr s32 FLAGS_LINEAR_ANY = 0x50;
 
 u16 PackSwizzle(s32 r, s32 g, s32 b, s32 a) {
     return static_cast<u16>((r & 7) | (g & 7) << 3 | (b & 7) << 6 | (a & 7) << 9);
 }
 
-/// `NVNtextureSparseTileLayout`: {numTiledLevels, tileWidth, tileHeight, tileDepth, reserved[16]}.
 struct GuestSparseTileLayout {
     s32 num_tiled_levels;
     s32 tile_width;
@@ -128,7 +122,6 @@ struct GuestSparseTileLayout {
 };
 static_assert(sizeof(GuestSparseTileLayout) == 32);
 
-/// `NVNcopyRegion`.
 struct GuestCopyRegion {
     s32 x;
     s32 y;
@@ -139,14 +132,12 @@ struct GuestCopyRegion {
 };
 static_assert(sizeof(GuestCopyRegion) == 24);
 
-/// Both `GuestTextureDesc` and the sink's `TextureDesc` carry these fields under the same names.
 template <typename Desc>
 Layout::TextureLayoutDesc ToLayout(const Desc& d) {
     return {d.target, d.format, d.flags, d.samples, d.width, d.height, d.depth, d.levels, d.stride,
             d.pkg_block_h};
 }
 
-// ---- Sparse tile layout (nxnative nvn_tex_sparse_tiles; nvn_texture_layout.h has no port) --------
 
 u32 Mip(u32 size, u32 level) {
     if (level >= 32) {
@@ -172,7 +163,6 @@ GuestSparseTileLayout ComputeSparseTileLayout(const Layout::TextureLayoutDesc& d
     if (!sparse || !t.bytes) {
         return out;
     }
-    // Dimensions per layer as in nxnative `shape`: 1D and 1D arrays 1, 3D 3, the rest 2.
     const u32 dims = (d.target == 0 || d.target == 3) ? 1 : d.target == 2 ? 3 : 2;
     const u32 w = d.width;
     const u32 h = dims == 1 ? 1 : d.height;
@@ -191,7 +181,7 @@ GuestSparseTileLayout ComputeSparseTileLayout(const Layout::TextureLayoutDesc& d
     const u32 sh = (dims == 2 && !d.pkg_block_h && SparseTileHeight(t.bytes) >= 0)
                        ? static_cast<u32>(SparseTileHeight(t.bytes))
                        : layout.tile_h;
-    u32 gob_columns = 128u >> (sh + layout.tile_d); // GOB columns of one 64 KiB tile
+    u32 gob_columns = 128u >> (sh + layout.tile_d);
     if (!gob_columns) {
         gob_columns = 1;
     }
@@ -200,7 +190,7 @@ GuestSparseTileLayout ComputeSparseTileLayout(const Layout::TextureLayoutDesc& d
     out.tile_depth = static_cast<s32>(dims >= 3 ? 1u << layout.tile_d : 1);
     const u32 levels = d.levels ? d.levels : 1;
     u32 n = 0;
-    for (; n < levels; ++n) { // a level at least one tile wide, high and deep
+    for (; n < levels; ++n) {
         const u32 lwb = Blk(Mip(w * sx, n), t.width) * t.bytes;
         const u32 lh = dims >= 2 ? Blk(Mip(h * sy, n), t.height) : 1;
         const u32 ld = dims >= 3 ? Mip(z, n) : 1;
@@ -212,27 +202,6 @@ GuestSparseTileLayout ComputeSparseTileLayout(const Layout::TextureLayoutDesc& d
     return out;
 }
 
-// ---- SDK storage rules ----------------------------------------------------------------------------
-//
-// nvnTextureBuilderGetStorageSize / GetStorageAlignment / GetStorageClass / GetZCullStorageSize as
-// the SDK answers them (3.2.0 sdk+0x5ed1d0 / +0x5ece10 / +0x5ed260 / +0x5ee8e0; 1.0.0 sdk+0x5c92e0
-// / +0x5c8f10 / +0x5c9360 / +0x5caa30), for the device the SDK opens on our emulated GPU:
-//  * Layout: sdk+0x5ed6f0 fills the layout library's parameters (sdk+0x5c0b8c), picks the block
-//    shape (sdk+0x5c0c28: VIDEO_DECODE, sparse tiles sdk+0x5c0dc0, automatic sdk+0x6324a0,
-//    MINIMAL_LAYOUT) or takes the packaged one, and sizes the level chain (sdk+0x5c0ff0 ->
-//    sdk+0x632540, layered targets sdk+0x632200), times the depth field for every target but 3D.
-//    Ported line for line and checked against the SDK code itself run on 5568 random builders.
-//  * Kind (the PTE kind a texture's storage needs): sdk+0x5e2f90 asks NvRmGpuDeviceChooseKind
-//    (sdk+0x59f8d0), which on the GA10F the emulator reports (chip 0x17e, nvhost_ctrl_gpu.cpp) runs
-//    the arch at vtable sdk+0xdcd388 (choose sdk+0x5a60d8). Color formats get GENERIC (6), or
-//    GENERIC_COMPRESSIBLE (8) with the COMPRESSIBLE flag unless the format has blocks wider than one
-//    texel; depth / stencil formats get their Z kinds (SdkDepthKind). The device's default kind is
-//    6 (device +0x1d68, sdk+0x5d93c0; 1.0.0 +0x1da0), compression is allowed (+0x1d6c from the
-//    driver setting +0x1c48 = 1, sdk+0x5d8910). [INFERENCE] The arch's "disable PLC" open attribute
-//    (attribute byte 7, sdk+0x5a7168) is 0 as in the default attributes (sdk+0xb990d0).
-//  * A storage whose kind is not the default is padded to, and aligned on, the device's
-//    compression page alignment (device +0xd4 = NvRmGpuDeviceInfo +0x17c, sdk+0x5aafdc: 0x1000 for
-//    GA10F when the GPU reports a compression page size, nvhost_ctrl_gpu.cpp 0x20000).
 
 constexpr s32 FLAG_DISPLAY = 0x1;
 constexpr s32 FLAG_VIDEO_DECODE = 0x2;
@@ -245,11 +214,8 @@ constexpr s32 Target3D = 2;
 
 constexpr u32 KindGeneric = 6;
 constexpr u32 CompressionPageAlignment = 0x1000;
-/// Device flag bit 16 (device +0xa bit 0): block-linear storage classes get bit 9 as well.
 constexpr u32 DeviceFlagStorageClassHigh = 0x10000;
 
-/// NVNgpuZcullInfo as our nvhost_ctrl_gpu ZCULL_GET_INFO answers it (nvhost_ctrl_gpu.cpp
-/// ZCullGetInfo); the SDK copies it to device +0xe4 (sdk+0x5ab294, sdk+0x5e2f84).
 constexpr u32 ZcullWidthAlign = 0x20;
 constexpr u32 ZcullHeightAlign = 0x20;
 constexpr u32 ZcullPixelSquaresByAliquots = 0x400;
@@ -260,7 +226,6 @@ constexpr u32 ZcullSubregionHeaderSize = 0xc0;
 constexpr u32 ZcullSubregionWidthAlign = 0x20;
 constexpr u32 ZcullSubregionHeightAlign = 0x40;
 
-/// What the SDK rules read from a builder (or a texture's description).
 struct SdkTexture {
     s32 target;
     s32 format;
@@ -271,12 +236,10 @@ struct SdkTexture {
     u32 depth;
     u32 levels;
     u32 stride;
-    u16 packaged; ///< SDK encoding (builder +0x54): bit 0 set, block height, depth, tile width
+    u16 packaged;
     u32 gl_name;
 };
 
-/// SetPackagedTextureLayout keeps the first two bytes as the SDK does (3.2.0 sdk+0x5ed400): byte 0
-/// low nibble the block height, high nibble the block depth, byte 1 low nibble the tile width.
 u16 SdkPackaged(bool has_layout, const u8* layout) {
     if (!has_layout) {
         return 0;
@@ -305,14 +268,13 @@ constexpr u32 Shr(u32 value, u32 shift) {
     return value >> (shift & 31);
 }
 
-/// The SDK's format table entry (sdk+0xe03968): formats 0x01-0x18, 0x22-0x50 and 0x6d-0xa2 exist.
 std::optional<Layout::BlockInfo> SdkFormatBlock(s32 format) {
     if (format < 1 || format > 0xA2 || (format > 0x18 && format < 0x22) ||
         (format > 0x50 && format < 0x6D)) {
         return std::nullopt;
     }
     switch (format) {
-    case 0x9D: // the BC formats NVN2 added after ASTC: 4x4 blocks of 8 and 16 bytes
+    case 0x9D:
     case 0x9F:
         return Layout::BlockInfo{8, 4, 4};
     case 0x9E:
@@ -331,7 +293,6 @@ struct DepthStencilBits {
     u32 stencil;
 };
 
-/// Entry +0xe / +0xf of the format table: STENCIL8 .. DEPTH32F_STENCIL8.
 DepthStencilBits SdkDepthStencil(s32 format) {
     switch (format) {
     case 0x31:
@@ -351,7 +312,6 @@ DepthStencilBits SdkDepthStencil(s32 format) {
     }
 }
 
-/// GA10F Z kinds (sdk+0x5a7028 plain, sdk+0x5a70c0 compressible) of the depth / stencil formats.
 u32 SdkDepthKind(s32 format, bool compressible) {
     switch (format) {
     case 0x31:
@@ -363,13 +323,11 @@ u32 SdkDepthKind(s32 format, bool compressible) {
         return compressible ? 12 : 3;
     case 0x34:
         return compressible ? 9 : KindGeneric;
-    default: // 0x36
+    default:
         return compressible ? 13 : 4;
     }
 }
 
-/// Storage kind (3.2.0 sdk+0x5ed260 / sdk+0x5e2f90). Linear and buffer textures take the device's
-/// default; a format without a table entry gets 0.
 u32 SdkKind(const SdkTexture& t) {
     if (t.target == TargetBuffer || (t.flags & FLAGS_LINEAR_ANY) != 0) {
         return KindGeneric;
@@ -386,14 +344,12 @@ u32 SdkKind(const SdkTexture& t) {
     return SdkDepthKind(t.format, compressible);
 }
 
-/// Block shape, log2 in GOBs: `w` is the tile width the GOB columns round to.
 struct SdkBlockShape {
     u32 w;
     u32 h;
     u32 d;
 };
 
-/// The layout library's parameters (sdk+0x5c0b8c).
 struct SdkLayoutParams {
     u32 flags;
     s32 target;
@@ -409,12 +365,10 @@ struct SdkLayoutParams {
     bool layered;
 };
 
-/// Index of the sample-count tables: (samples - 2) / 2, out of range for odd counts.
 constexpr u32 SampleIndex(u32 samples) {
     return ((samples - 2) >> 1) | (samples << 31);
 }
 
-/// Horizontal sample factor (sdk+0xaed1f0, same as sdk+0xae6910) by SampleIndex.
 constexpr std::array<u32, 8> SAMPLE_SCALE_X{2, 2, 1, 4, 1, 1, 1, 4};
 
 u32 SampleScaleX(u32 samples) {
@@ -426,7 +380,6 @@ u32 SampleScaleY(u32 samples) {
     return samples == 4 || samples == 8 ? 2 : samples == 16 ? 4 : 1;
 }
 
-/// Width and height in samples (sdk+0x5c0ff0 / sdk+0x5c0c28).
 std::pair<u32, u32> SampleExtent(const SdkLayoutParams& p) {
     if (p.samples < 2) {
         return {p.width, p.height};
@@ -434,8 +387,6 @@ std::pair<u32, u32> SampleExtent(const SdkLayoutParams& p) {
     return {p.width * SampleScaleX(p.samples), p.height * SampleScaleY(p.samples)};
 }
 
-/// Bytes of a level chain (sdk+0x632540, no border, `round` = flag 0x800, `tile` = the tile width in
-/// GOBs a level at least one tile large rounds its GOB columns to).
 u64 SdkChainSize(const SdkBlockShape& blk, u32 width, u32 height, u32 depth, u32 dims, u32 bytes,
                  u32 block_w, u32 block_h, u32 levels, u32 round, u32 tile) {
     u64 total = 0;
@@ -495,7 +446,6 @@ u64 SdkChainSize(const SdkBlockShape& blk, u32 width, u32 height, u32 depth, u32
     return total;
 }
 
-/// A layer of an array target: the chain rounded up to the block of level 0 (sdk+0x632200).
 u64 SdkLayerChainSize(const SdkBlockShape& blk, u32 width, u32 height, u32 depth, u32 dims,
                       u32 bytes, u32 block_w, u32 block_h, u32 levels, u32 round, u32 tile) {
     u64 size =
@@ -540,7 +490,6 @@ u64 SdkLayerChainSize(const SdkBlockShape& blk, u32 width, u32 height, u32 depth
     return whole != size ? unit + whole : size;
 }
 
-/// Bytes of one layer with the block shape `blk` (sdk+0x5c0ff0).
 u64 SdkLayerSize(const SdkLayoutParams& p, const SdkBlockShape& blk) {
     const auto [w, h] = SampleExtent(p);
     const u32 d = p.target == Target3D ? p.depth : 1;
@@ -553,7 +502,6 @@ u64 SdkLayerSize(const SdkLayoutParams& p, const SdkBlockShape& blk) {
                                     p.levels, round, tile);
 }
 
-/// A sparse texture's tile shape (sdk+0x5c0dc0), when at least its first level holds a tile.
 std::optional<SdkBlockShape> SdkSparseShape(const SdkLayoutParams& p) {
     if (p.bytes == 12 || (p.flags & 0x12) != 0 ||
         (p.target >= 0 && p.target < 11 && ((0x409u >> p.target) & 1) != 0) ||
@@ -607,7 +555,6 @@ std::optional<SdkBlockShape> SdkSparseShape(const SdkLayoutParams& p) {
     return blk;
 }
 
-/// The automatic block shape (sdk+0x6324a0): about two thirds of the extent in GOBs.
 SdkBlockShape SdkAutoShape(u32 dims, u32 rows, u32 slices) {
     if (dims == 3) {
         const u32 z = slices + (slices >> 1);
@@ -617,7 +564,6 @@ SdkBlockShape SdkAutoShape(u32 dims, u32 rows, u32 slices) {
     return {0, y >= 0x80 ? 4u : y >= 0x40 ? 3u : y >= 0x20 ? 2u : y >= 0x10 ? 1u : 0u, 0};
 }
 
-/// sdk+0x5c0c28.
 SdkBlockShape SdkSelectShape(const SdkLayoutParams& p) {
     if ((p.flags & FLAG_VIDEO_DECODE) != 0) {
         return {0, 1, 0};
@@ -634,7 +580,6 @@ SdkBlockShape SdkSelectShape(const SdkLayoutParams& p) {
     if ((p.flags & 0x2200) == 0) {
         return blk;
     }
-    // MINIMAL_LAYOUT keeps the automatic shape only when 1-GOB blocks take as many bytes.
     constexpr SdkBlockShape flat{0, 0, 0};
     if ((p.flags & Layout::TexFlag::MinimalLayout) != 0 &&
         SdkLayerSize(p, flat) == SdkLayerSize(p, blk)) {
@@ -685,7 +630,6 @@ SdkBlockShape SdkShapeOf(const SdkTexture& t, const SdkLayoutParams& p) {
     return SdkSelectShape(p);
 }
 
-/// The layout's storage size (sdk+0x5ed6f0), padded for a kind other than the default.
 u64 SdkLayoutSize(const SdkTexture& t, const Layout::BlockInfo& block) {
     constexpr u64 Mask48 = (u64{1} << 48) - 1;
     if (t.target == TargetBuffer) {
@@ -707,11 +651,6 @@ u64 SdkLayoutSize(const SdkTexture& t, const Layout::BlockInfo& block) {
     return size;
 }
 
-/// A DISPLAY texture's size and alignment (3.2.0 sdk+0x5e22b0): the SDK asks the graphics server
-/// (nn::wsi::nv::CalculateTextureRequirement -> nn::gsv::shim::CalculateRequirements, sdk+0x412070,
-/// gsv 1510) for a block-linear image of the texture's size, block height and pitch, and raises
-/// the alignment to 4 KiB. Answered with our gsv service's formula (Nx2CalculateImageLayout).
-/// 1.0.0 has no such path (its DISPLAY textures take the layout, 1.0.0 sdk+0x5c92e0).
 struct DisplayRequirement {
     u64 size;
     u64 alignment;
@@ -721,11 +660,9 @@ DisplayRequirement SdkDisplayRequirement(const SdkTexture& t) {
     const Layout::BlockInfo block = SdkFormatBlock(t.format).value_or(Layout::BlockInfo{0, 0, 0});
     const SdkLayoutParams p = SdkParamsOf(t, block);
     const SdkBlockShape blk = SdkShapeOf(t, p);
-    // The pitch in GOBs, rounded to the tile width; a tile width (sparse or packaged) needs the
-    // tile column count of sdk+0x632890, which no DISPLAY texture has: 1 GOB here.
     const u32 columns = block.width != 0 ? (t.width + block.width - 1) / block.width : 0;
     const u32 pitch_gobs = (block.bytes * columns + 63) / 64;
-    u32 format_code = 0; // sdk+0x5e22b0's pixel format switch
+    u32 format_code = 0;
     switch (t.format) {
     case 0x25:
     case 0x38:
@@ -752,9 +689,9 @@ DisplayRequirement SdkDisplayRequirement(const SdkTexture& t) {
         break;
     }
     std::array<u32, 16> preference{};
-    preference[1] = 2; // block-linear (MakeInterModuleBlockUserImagePreference, sdk+0x4121c0)
+    preference[1] = 2;
     preference[2] = ((t.width - 1) & 0xFFFF) | ((t.height - 1) & 0xFFFF) << 16;
-    preference[4] = blk.h + 3; // log2 of the block's rows
+    preference[4] = blk.h + 3;
     preference[5] = pitch_gobs;
     preference[6] = format_code;
     const ::Service::Nx2ImageLayout layout = ::Service::Nx2CalculateImageLayout(preference.data());
@@ -762,8 +699,6 @@ DisplayRequirement SdkDisplayRequirement(const SdkTexture& t) {
     return {(layout.size + alignment - 1) & ~(alignment - 1), alignment};
 }
 
-/// nvnTextureBuilderGetStorageSize (3.2.0 sdk+0x5ed1d0): 0 for a GL texture name or a format
-/// without a table entry. The 1.0.0 SDK has no DISPLAY path (`older_sdk`, DeviceState::OlderSdk).
 u64 SdkStorageSize(const SdkTexture& t, bool older_sdk) {
     if (t.gl_name != 0) {
         return 0;
@@ -775,8 +710,6 @@ u64 SdkStorageSize(const SdkTexture& t, bool older_sdk) {
     return block ? SdkLayoutSize(t, *block) : 0;
 }
 
-/// nvnTextureBuilderGetStorageAlignment (3.2.0 sdk+0x5ece10). 1.0.0 (sdk+0x5c8f10, `older_sdk`)
-/// differs for texture buffers of 1-byte formats (0x200 there, 1 here) and has no DISPLAY path.
 u64 SdkStorageAlignment(const SdkTexture& t, bool older_sdk) {
     u64 alignment = 0x200;
     if ((t.flags & Layout::TexFlag::LinearRenderTarget) != 0) {
@@ -795,8 +728,6 @@ u64 SdkStorageAlignment(const SdkTexture& t, bool older_sdk) {
     return SdkKind(t) != KindGeneric ? CompressionPageAlignment : alignment;
 }
 
-/// nvnTextureBuilderGetStorageClass (3.2.0 sdk+0x5ed260): 0x100 for the default kind, else
-/// kind | 0x100; kind | 0x300 on a device with flag bit 16 for block-linear storage.
 u32 SdkStorageClass(const SdkTexture& t, u32 device_flags) {
     const u32 kind = SdkKind(t) & 0xFF;
     const bool plain = t.target == TargetBuffer || (t.flags & FLAGS_LINEAR_ANY) != 0;
@@ -806,7 +737,6 @@ u32 SdkStorageClass(const SdkTexture& t, u32 device_flags) {
     return kind == KindGeneric ? 0x100 : kind | 0x100;
 }
 
-/// Raw classes distinguish linear layouts and the depth/stencil formats from tiled color.
 u32 SdkRawStorageClass(const SdkTexture& texture) {
     if ((texture.flags & (Layout::TexFlag::Linear | Layout::TexFlag::LinearRenderTarget)) != 0) {
         return 1;
@@ -827,7 +757,6 @@ u32 SdkRawStorageClass(const SdkTexture& texture) {
     }
 }
 
-/// Scaled aliquot count of a zcull mode letter (sdk+0x631b40).
 u32 ZcullScaled(u32 count, u8 mode) {
     switch (mode) {
     case 0:
@@ -850,14 +779,6 @@ u32 ZcullScaled(u32 count, u8 mode) {
     }
 }
 
-/// Aliquots the SDK's mode mix for `half` half-aliquots per subregion uses (sdk+0x631660 ->
-/// sdk+0x631b40). Below 16 the mix is `half` subregions of the last (cheapest) letter; past the
-/// end of the SDK's mix tables (48 entries for 3 letters, 112 for 4) all 16 take the first letter.
-/// In between the SDK picks a mix of the 16 subregions from a table whose letters' weights (8, 4,
-/// 2, 1 half-aliquots for scale 4, 2, 1, 1/2) add up to `half`: for an even subregion count every
-/// such mix uses count x half / 2 aliquots. The table is not reproduced (SDK data): for an odd
-/// count the cheapest letter's share rounds up, so the HLE takes it at its minimum (half & 1) and
-/// can answer up to a few aliquots less than the SDK (open item).
 u32 ZcullMixAliquots(u32 count, std::span<const u8> modes, u32 half) {
     if (half < 16) {
         return half * ZcullScaled(count, modes.back());
@@ -869,11 +790,6 @@ u32 ZcullMixAliquots(u32 count, std::span<const u8> modes, u32 half) {
     return count * (half - cheapest) / 2 + cheapest * ((count + 1) >> 1);
 }
 
-/// nvnTextureBuilderGetZCullStorageSize (3.2.0 sdk+0x5ee8e0 -> sdk+0x5edaf0): region header +
-/// region byte multiplier x aliquots + subregion header; 0 for a format without depth (or, with
-/// ZCULL_SUPPORT_STENCIL, stencil). Without ADAPTIVE_ZCULL the aliquots cover the aligned extent
-/// (sdk+0x632160) per layer; with it the device's adaptive setting (device +0x1c50 = 1, its default,
-/// sdk+0x5d8910) sizes subregions (sdk+0x631ee0 -> sdk+0x631660) out of the aliquot total.
 u32 SdkZcullStorageSize(const SdkTexture& t) {
     const DepthStencilBits bits = SdkDepthStencil(t.format);
     const bool depth_only = (t.flags & FLAG_ZCULL_SUPPORT_STENCIL) == 0 || bits.stencil == 0;
@@ -894,7 +810,6 @@ u32 SdkZcullStorageSize(const SdkTexture& t) {
                       ZcullSubregionHeightAlign;
         const u32 squares = (w * h + ZcullPixelSquaresByAliquots - 1) / ZcullPixelSquaresByAliquots;
         const u32 subregions = ((squares + 15) >> 4) * layers;
-        // Mode letters (sdk+0xbdba90.. 0xbdba96): depth only or with stencil, 8 samples or not.
         static constexpr std::array<u8, 4> depth_modes{8, 5, 2, 0};
         static constexpr std::array<u8, 4> depth_modes_8x{8, 6, 3, 0};
         static constexpr std::array<u8, 3> stencil_modes{5, 2, 0};
@@ -903,7 +818,7 @@ u32 SdkZcullStorageSize(const SdkTexture& t) {
         const std::span<const u8> modes =
             depth_only ? std::span<const u8>{samples8 ? depth_modes_8x : depth_modes}
                        : std::span<const u8>{samples8 ? stencil_modes_8x : stencil_modes};
-        const u32 cap = ZcullAliquotTotal; // device +0x1c60 = ~0 (no cap of its own)
+        const u32 cap = ZcullAliquotTotal;
         u32 per_subregion;
         if ((subregions & 1) == 0) {
             per_subregion = subregions != 0 ? cap * 2 / subregions : 0;
@@ -917,8 +832,6 @@ u32 SdkZcullStorageSize(const SdkTexture& t) {
             used = ZcullMixAliquots(subregions, modes, half);
         }
         aliquots = std::min(used, cap) * layers;
-        // The table-free mix is inexact only here (ZcullMixAliquots): tell a diagnostic run whether
-        // the game reaches it, once per extent and flags, at most 8 lines.
         const u32 table_end = 16 + (modes.size() == 3 ? 0x30u : 0x70u);
         if ((subregions & 1) != 0 && half > 16 && half < table_end) {
             static std::mutex logged_mutex;
@@ -941,16 +854,13 @@ u32 SdkZcullStorageSize(const SdkTexture& t) {
     return ZcullRegionHeaderSize + ZcullRegionByteMultiplier * aliquots + ZcullSubregionHeaderSize;
 }
 
-// ---- Host side tables ---------------------------------------------------------------------------
 
-/// Where a texture's storage lives. The Recorder keeps the pool by serial; `NVNtexture` getters
-/// answer with guest addresses, and the guest object may not hold anything but its tag.
 struct StorageBinding {
     u64 pool_va;
-    u64 address; ///< GPU address = guest VA of the first byte of the storage
+    u64 address;
 };
 std::mutex bindings_mutex;
-std::unordered_map<u64, StorageBinding> bindings; // by texture serial
+std::unordered_map<u64, StorageBinding> bindings;
 
 std::optional<StorageBinding> FindBinding(u64 serial) {
     std::lock_guard lock{bindings_mutex};
@@ -961,7 +871,6 @@ std::optional<StorageBinding> FindBinding(u64 serial) {
     return it->second;
 }
 
-/// The tag of a live texture object at `va`, if it carries one.
 std::optional<GuestTag> ReadTextureTag(Call& c, u64 va) {
     const GuestTag tag = c.Load<GuestTag>(va);
     if (tag.magic != GUEST_TAG_MAGIC || tag.kind != static_cast<u32>(ObjectKind::Texture)) {
@@ -970,7 +879,6 @@ std::optional<GuestTag> ReadTextureTag(Call& c, u64 va) {
     return tag;
 }
 
-/// Returns the bytes copied (less than `size` when a read or write failed).
 u64 CopyPackagedData(Call& c, u64 source, u64 destination, u64 size) {
     std::array<u8, 16384> buffer;
     u64 done = 0;
@@ -987,17 +895,11 @@ u64 CopyPackagedData(Call& c, u64 source, u64 destination, u64 size) {
         }
         done += chunk;
     }
-    // The driver's own copy into the storage: the replay's copies of those bytes (a pool mirror)
-    // follow, as they do for a store of the guest CPU.
     c.rec.NotifyHostWrite(destination, done);
     return done;
 }
 
-// ---- Texture builder: setters -------------------------------------------------------------------
 
-/// SDK (3.2.0 sdk+0x5ecb60, 1.0.0 sdk+0x5c8c60): target 2D, width, height and depth 0, one level,
-/// format, samples, flags, stride, storage and packaged layout 0, identity swizzle; the device is
-/// kept.
 void nvnTextureBuilderSetDefaults(Call& c) {
     const u64 builder = c.args.NextPointer();
     GuestTextureBuilder defaults;
@@ -1041,7 +943,7 @@ void nvnTextureBuilderSetDepth(Call& c) {
 void nvnTextureBuilderSetSize1D(Call& c) {
     const u64 builder = c.args.NextPointer();
     const s32 width = c.args.NextS32();
-    const std::array<s32, 3> size{width, 1, 1}; // width, height, depth are adjacent
+    const std::array<s32, 3> size{width, 1, 1};
     static_assert(TbHeight == TbWidth + 4 && TbDepth == TbWidth + 8);
     c.Store(builder + TbWidth, size);
 }
@@ -1087,7 +989,7 @@ void nvnTextureBuilderSetStorage(Call& c) {
     const u64 builder = c.args.NextPointer();
     const u64 pool = c.args.NextPointer();
     const s64 offset = c.args.NextS64();
-    const std::array<u64, 2> storage{pool, static_cast<u64>(offset)}; // pool, offset are adjacent
+    const std::array<u64, 2> storage{pool, static_cast<u64>(offset)};
     static_assert(TbOffset == TbPool + 8);
     c.Store(builder + TbPool, storage);
 }
@@ -1120,8 +1022,6 @@ void nvnTextureBuilderSetSwizzle(Call& c) {
     c.Store<u16>(builder + TbSwizzle, PackSwizzle(r, g, b, a));
 }
 
-/// STENCIL: the texture reads the stencil of its depth-stencil storage, as a stencil-mode view
-/// does (Unreal Engine 4.27 builds its stencil shader resources this way).
 void nvnTextureBuilderSetDepthStencilMode(Call& c) {
     const u64 builder = c.args.NextPointer();
     const s32 mode = c.args.NextS32();
@@ -1135,10 +1035,8 @@ void nvnTextureBuilderSetGLTextureName(Call& c) {
     c.Store<u32>(builder + TbGlName, c.args.NextU32());
 }
 
-// ---- Texture builder: getters -------------------------------------------------------------------
 
 void nvnTextureBuilderGetDevice(Call& c) {
-    // No prototype in the nxnative header: the device pointer set with SetDevice.
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + TbDevice));
 }
 
@@ -1179,7 +1077,6 @@ void nvnTextureBuilderGetStride(Call& c) {
 }
 
 void nvnTextureBuilderGetMemoryPool(Call& c) {
-    // The pool object set with SetStorage (EA SPORTS FC reads it back before initializing).
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + TbPool));
 }
 
@@ -1224,7 +1121,6 @@ void nvnTextureBuilderGetGLTextureName(Call& c) {
     c.ret.SetU32(c.Load<u32>(c.args.NextPointer() + TbGlName));
 }
 
-/// The SDK rules (SdkStorageSize): ~12 calls per frame in DK, one guest read, no allocation.
 void nvnTextureBuilderGetStorageSize(Call& c) {
     const GuestTextureBuilder b = c.Load<GuestTextureBuilder>(c.args.NextPointer());
     c.ret.SetU64(SdkStorageSize(SdkTextureOf(b), c.runtime.device.OlderSdk()));
@@ -1247,8 +1143,6 @@ void nvnTextureBuilderGetSparseTileLayout(Call& c) {
     c.Store(out, ComputeSparseTileLayout(ToLayout(desc)));
 }
 
-/// The kind's storage class (SdkStorageClass). DK forwards it into its MemoryPoolMapVirtual
-/// requests, which the HLE maps without looking at the class (functions_pool.cpp).
 void nvnTextureBuilderGetStorageClass(Call& c) {
     const GuestTextureBuilder b = c.Load<GuestTextureBuilder>(c.args.NextPointer());
     c.ret.SetU32(SdkStorageClass(SdkTextureOf(b), c.runtime.device.flags.load()));
@@ -1259,7 +1153,6 @@ void nvnTextureBuilderGetRawStorageClass(Call& c) {
     c.ret.SetU32(SdkRawStorageClass(SdkTextureOf(builder)));
 }
 
-// ---- Texture views (in place, GuestTextureView) --------------------------------------------------
 
 void nvnTextureViewSetDefaults(Call& c) {
     c.Store(c.args.NextPointer(), GuestTextureView{});
@@ -1320,7 +1213,6 @@ void nvnTextureViewSetSwizzle(Call& c) {
     c.Store(va, view);
 }
 
-/// The 2-bit mode sits in bits 6..7 of the first byte, next to the set flags.
 void nvnTextureViewSetDepthStencilMode(Call& c) {
     const u64 va = c.args.NextPointer();
     const s32 mode = c.args.NextS32();
@@ -1395,8 +1287,6 @@ void nvnTextureViewGetDepthStencilMode(Call& c) {
     c.ret.SetBool((view.set_bits & ::VideoCommon::Nvn::GUEST_VIEW_SET_DSMODE) != 0);
 }
 
-/// Two views are equal when they set the same parameters to the same values (parameters that are
-/// not set inherit from the texture and do not count). nxnative has no body for this.
 void nvnTextureViewCompare(Call& c) {
     namespace L = ::VideoCommon::Nvn;
     const GuestTextureView a = c.Load<GuestTextureView>(c.args.NextPointer());
@@ -1424,11 +1314,7 @@ void nvnTextureViewCompare(Call& c) {
     c.ret.SetBool(equal);
 }
 
-// ---- Texture objects ------------------------------------------------------------------------------
 
-/// A failed nvnTextureInitialize: the SDK clears the whole 0x80-byte object before it checks
-/// anything (3.2.0 sdk+0x5ee120; the last two bytes become 0xffff), so a texture object that was
-/// live is no longer one. The recorder retires its old host object, the side table its entry.
 void FailTextureInitialize(Call& c, u64 texture) {
     constexpr size_t TextureObjectBytes = 0x80;
     constexpr u64 TextureObjectMarker = 0x78;
@@ -1463,11 +1349,6 @@ void nvnTextureInitialize(Call& c) {
     const u64 offset = static_cast<u64>(b.offset);
     const u64 storage = pool->address + offset;
 
-    // The SDK's refusals (3.2.0 sdk+0x5ee120, 1.0.0 sdk+0x5ca240): a PHYSICAL pool, a format without
-    // a table entry, COMPRESSIBLE in a pool neither COMPRESSIBLE nor VIRTUAL, and block-linear
-    // storage of a kind other than the default outside a VIRTUAL pool unless the pool is
-    // COMPRESSIBLE and the storage starts on the compression page (sdk+0x5e1278, which maps the
-    // range with that kind; the size is padded to the page already).
     {
         constexpr u32 PoolCompressible = 0x80;
         constexpr u32 PoolPhysical = 0x100;
@@ -1501,13 +1382,7 @@ void nvnTextureInitialize(Call& c) {
     }
     const Layout::TextureLayoutDesc layout_desc = ToLayout(b.desc);
 
-    // Packaged texture data in CPU memory: NVN copies it into the texture storage here (the CPU
-    // cannot write a compressible pool; the driver copies). 13 Sentinels creates all its textures
-    // this way. The storage is the texture's content from then on, so the desc does not carry the
-    // CPU pointer on (the buffer behind it is the game's to free).
     if (b.pkg_data != 0 && offset < pool->size) {
-        // Never more than the storage the game sized with nvnTextureBuilderGetStorageSize (the
-        // host layout pads sparse layers further) nor than the pool holds.
         const u64 size = std::min({Layout::ComputeTextureLayout(layout_desc).size,
                                    SdkStorageSize(SdkTextureOf(b), c.runtime.device.OlderSdk()),
                                    pool->size - offset});
@@ -1532,8 +1407,6 @@ void nvnTextureInitialize(Call& c) {
     desc.swizzle = b.swizzle;
     desc.pkg_data = 0;
 
-    // SMBW re-initializes its transient render targets on the same object every frame and never
-    // finalizes them: the Recorder retires the old host object, the side table drops its entry.
     const std::optional<GuestTag> previous = ReadTextureTag(c, texture);
     if (!c.rec.TextureInitialize(texture, desc, b.pool, offset)) {
         FailTextureInitialize(c, texture);
@@ -1548,7 +1421,6 @@ void nvnTextureInitialize(Call& c) {
         bindings.insert_or_assign(tag.serial, StorageBinding{b.pool, storage});
     }
     if (packaged_bytes != 0) {
-        // After CreateTexture in submit order: the replay looks at the storage again.
         c.rec.NotifyTextureWritten(texture);
     }
     c.ret.SetBool(true);
@@ -1569,10 +1441,7 @@ void nvnTextureSetDebugLabel(Call& c) {
     static_cast<void>(c.args.NextPointer());
 }
 
-// The getters read the Recorder's copy of the description (no allocation). A texture that was
-// never initialized, or was finalized, answers 0.
 
-/// The SDK keeps the flags as 16 bits and sign-extends them (3.2.0 sdk+0x5eea60).
 void nvnTextureGetFlags(Call& c) {
     const auto desc = c.rec.GetTexture(c.args.NextPointer());
     c.ret.SetU32(desc ? static_cast<u32>(static_cast<s32>(static_cast<s16>(desc->flags))) : 0);
@@ -1588,7 +1457,6 @@ void nvnTextureGetWidth(Call& c) {
     c.ret.SetU32(desc ? desc->width : 0);
 }
 
-/// The SDK keeps the height as 16 bits (3.2.0 sdk+0x5eeac0).
 void nvnTextureGetHeight(Call& c) {
     const auto desc = c.rec.GetTexture(c.args.NextPointer());
     c.ret.SetU32(desc ? desc->height & 0xFFFF : 0);
@@ -1614,7 +1482,6 @@ void nvnTextureGetSamples(Call& c) {
     c.ret.SetU32(desc ? static_cast<u32>(desc->samples) : 0);
 }
 
-/// The row stride of a linear texture as built (0 for block-linear ones).
 void nvnTextureGetStride(Call& c) {
     const auto desc = c.rec.GetTexture(c.args.NextPointer());
     c.ret.SetU64(desc ? desc->stride : 0);
@@ -1636,8 +1503,6 @@ void nvnTextureGetDepthStencilMode(Call& c) {
     c.ret.SetU32(desc && desc->stencil ? DEPTH_STENCIL_MODE_STENCIL : 0);
 }
 
-/// The builder's rules applied to the texture's description. [INFERENCE: the texture-side
-/// getters were not decompiled; DK does not call them.]
 void nvnTextureGetStorageSize(Call& c) {
     const auto desc = c.rec.GetTexture(c.args.NextPointer());
     c.ret.SetU32(desc ? static_cast<u32>(SdkStorageSize(SdkTextureOf(*desc),
@@ -1667,8 +1532,6 @@ void nvnTextureGetRawStorageClass(Call& c) {
 }
 
 void nvnTextureGetMemoryPool(Call& c) {
-    // Engage (Unity) maps "the pool the texture lives in" at startup; the Recorder only knows the
-    // pool by serial, so the guest address comes from the side table.
     const auto desc = c.rec.GetTexture(c.args.NextPointer());
     const auto binding = desc ? FindBinding(desc->serial) : std::nullopt;
     c.ret.SetU64(binding ? binding->pool_va : 0);
@@ -1679,7 +1542,6 @@ void nvnTextureGetMemoryOffset(Call& c) {
     c.ret.SetU64(desc ? desc->pool_offset : 0);
 }
 
-/// Pool address + offset, the address space of nvnMemoryPoolGetBufferAddress (DRAGON QUEST XI S).
 void nvnTextureGetTextureAddress(Call& c) {
     const auto desc = c.rec.GetTexture(c.args.NextPointer());
     const auto binding = desc ? FindBinding(desc->serial) : std::nullopt;
@@ -1690,9 +1552,6 @@ void nvnTextureGetDebugID(Call& c) {
     c.ret.SetU64(0);
 }
 
-/// Two textures compare equal when they describe the same storage the same way. The channel
-/// mapping counts: BotW and Odyssey rebuild captures on the same storage with a new mapping and
-/// replace the registered descriptor only if the two compare different.
 void nvnTextureCompare(Call& c) {
     const auto a = c.rec.GetTexture(c.args.NextPointer());
     const auto b = c.rec.GetTexture(c.args.NextPointer());
@@ -1711,7 +1570,6 @@ void nvnTextureCompare(Call& c) {
                   swizzle(*a) == swizzle(*b));
 }
 
-/// Byte offset of a view's first level and layer inside the texture storage.
 u64 ViewOffset(Call& c, const Layout::TextureLayoutDesc& desc, u64 view_va) {
     if (view_va == 0) {
         return 0;
@@ -1752,8 +1610,6 @@ void nvnTextureGetNvRmSurfaceNVX(Call& c) {
     c.Store<u64>(out + 0x38, SdkStorageSize(SdkTextureOf(*desc), c.runtime.device.OlderSdk()));
 }
 
-/// No prototype and no nxnative body: the builder form of GetViewOffset, same arguments with the
-/// builder first. [INFERENCE]
 void nvnTextureBuilderGetViewOffset(Call& c) {
     const u64 builder = c.args.NextPointer();
     const u64 view = c.args.NextPointer();
@@ -1761,20 +1617,6 @@ void nvnTextureBuilderGetViewOffset(Call& c) {
     c.ret.SetU64(ViewOffset(c, ToLayout(desc), view));
 }
 
-// ---- CPU texel access ------------------------------------------------------------------------------
-//
-// nxnative (WriteTexels / ReadTexels, hle_nvn.c 569-587 and 2626-2680) de-swizzles and swizzles
-// block-linear storage in guest memory and tells the replay layer the texture was written.
-//  * Linear textures (flags LINEAR / LINEAR_RENDER_TARGET, one level): rows are copied between the
-//    caller's buffer and the storage in guest memory.
-//  * Block-linear textures: the region is swizzled into (or unswizzled from) the level's bytes in
-//    guest memory with the Switch 2 GOB order (`native_tiling`), 2D and 2D-array textures, one
-//    slice per call. 3D regions and storage in virtual pools have no guest bytes to touch and are
-//    reported once.
-//  * A write tells the replay (NotifyTextureWritten) so its image is uploaded again. A read first
-//    asks the replay to flush the texture to guest memory (FlushTextureToGuest): when the GPU
-//    wrote the texture, its guest bytes are stale until then.
-// FlushTexels / InvalidateTexels do nothing (unified memory; nxnative the same) but are counted.
 
 Common::BootCounter write_texels_calls;
 Common::BootCounter read_texels_calls;
@@ -1801,10 +1643,6 @@ bool CopyGuest(Call& c, u64 from, u64 to, size_t size) {
     return true;
 }
 
-/// The guest ranges one texel access wrote through the HLE's own copies (the storage of a write,
-/// the caller's buffer of a read), told to the replay when the call ends: its copies of those bytes
-/// (a pool mirror) follow, as they do for a store of the guest CPU. One notification per range, not
-/// per row.
 class HostWrites {
 public:
     explicit HostWrites(Call& call_) : call{call_} {}
@@ -1843,7 +1681,7 @@ private:
 
 void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u64 data, s64 row,
                  s64 image) {
-    static_cast<void>(image); // one slice per call: no image stride
+    static_cast<void>(image);
     const auto desc = c.rec.GetTexture(texture);
     if (!desc) {
         return;
@@ -1917,8 +1755,6 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
         bad("several slices of a linear texture");
         return;
     }
-    // A write replaces part of what the guest bytes hold: when the GPU wrote the texture they are
-    // stale, so a partial write would erase the rest of the GPU's texels.
     if (!c.rec.FlushTextureToGuest(texture)) {
         bad("the texture could not be flushed to guest memory");
         return;
@@ -1955,7 +1791,6 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
         return;
     }
 
-    // Block-linear: the bytes of the level in guest memory.
     if (level >= std::max<u32>(desc->levels, 1) || layer + (volume ? 0 : slice_count) > std::max<u32>(layout.layers, 1)) {
         bad("level or layer out of range");
         return;
@@ -1968,7 +1803,6 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
     Layout::TextureLevelTiles(layout_desc, level, tile_h, tile_d);
     const u64 image_pitch = image > 0 ? static_cast<u64>(image) : pitch * rows;
     const u32 level_count = std::max<u32>(desc->levels, 1);
-    // [begin, end) of the level inside the storage for layer `which`.
     const auto level_bytes = [&](u32 which, u64& begin, u64& end) {
         begin = u64{which} * layout.layer_size + Layout::TextureLevelOffset(layout_desc, level);
         end = level + 1 < level_count
@@ -1979,7 +1813,6 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
     };
 
     if (volume) {
-        // A region of a 3D texture: unswizzle the whole level, patch the slices, swizzle it back.
         const u32 depth = Mip(desc->depth, level);
         u64 begin = 0;
         u64 end = 0;
@@ -2085,8 +1918,6 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
         const std::span<u8> tiled_span{direct_ptr != nullptr ? direct_ptr : bytes.data(),
                                        static_cast<size_t>(touch_size)};
         const u64 caller = data + slice * image_pitch;
-        // Packed host scratch (row_bytes per row, bounded by the level): the guest row stride
-        // only places the rows in guest memory.
         std::vector<u8> linear_bytes(static_cast<size_t>(row_bytes * rows));
         if (write) {
             for (u64 y = 0; y < rows; ++y) {
@@ -2182,16 +2013,14 @@ void nvnTextureInvalidateTexels(Call& c) {
     CountCall(invalidate_texels_calls, "TextureInvalidateTexels");
 }
 
-} // namespace
+}
 
-/// Forgets every texture's storage binding: serials restart with the next Recorder.
 void ClearTextureBindings() {
     std::lock_guard lock{bindings_mutex};
     bindings.clear();
 }
 
 void RegisterTextureFunctions(Registry& registry) {
-    // Builder.
     NVN_HLE(registry, nvnTextureBuilderSetDefaults);
     NVN_HLE(registry, nvnTextureBuilderSetDevice);
     NVN_HLE(registry, nvnTextureBuilderSetFlags);
@@ -2237,7 +2066,6 @@ void RegisterTextureFunctions(Registry& registry) {
     NVN_HLE(registry, nvnTextureBuilderGetSparseTileLayout);
     NVN_HLE(registry, nvnTextureBuilderGetViewOffset);
 
-    // Views.
     NVN_HLE(registry, nvnTextureViewSetDefaults);
     NVN_HLE(registry, nvnTextureViewSetLevels);
     NVN_HLE(registry, nvnTextureViewSetLayers);
@@ -2253,7 +2081,6 @@ void RegisterTextureFunctions(Registry& registry) {
     NVN_HLE(registry, nvnTextureViewGetTarget);
     NVN_HLE(registry, nvnTextureViewCompare);
 
-    // Textures.
     NVN_HLE(registry, nvnTextureInitialize);
     NVN_HLE(registry, nvnTextureFinalize);
     NVN_HLE(registry, nvnTextureSetDebugLabel);
@@ -2288,4 +2115,4 @@ void RegisterTextureFunctions(Registry& registry) {
     NVN_HLE(registry, nvnTextureInvalidateTexels);
 }
 
-} // namespace Core::NvnHle::Hle
+}

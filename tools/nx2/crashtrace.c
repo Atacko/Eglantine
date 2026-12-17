@@ -2,15 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // SPDX-License-Identifier: GPL-3.0-or-later
-//
-// LD_PRELOAD helper for debug sessions: writes a backtrace of the faulting thread when the
-// process dies on SIGABRT, SIGSEGV, SIGBUS, SIGFPE or SIGILL, then lets the signal take its
-// normal course. Needs no extra libraries and no core dump.
-//
-//   gcc -shared -fPIC -O1 -o crashtrace.so crashtrace.c
-//   CRASHTRACE_FILE=trace.txt LD_PRELOAD=./crashtrace.so ./program
-//
-// Installed before the emulator's own handlers, so faults the JIT handles never reach it.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -47,7 +38,6 @@ static void on_fatal_signal(int sig, siginfo_t* info, void* context) {
                            (long)syscall(SYS_gettid), name);
     emit(head, (size_t)n);
 
-    // One line per frame: module, module-relative address (what addr2line wants), symbol if known.
     void* frames[64];
     const int count = backtrace(frames, 64);
     for (int i = 0; i < count; ++i) {
@@ -65,7 +55,6 @@ static void on_fatal_signal(int sig, siginfo_t* info, void* context) {
     }
     emit("=== end crashtrace ===\n", 24);
 
-    // Default action: a fault re-executes and dies again, an abort is re-raised.
     signal(sig, SIG_DFL);
     if (sig == SIGABRT) {
         raise(sig);
@@ -74,7 +63,7 @@ static void on_fatal_signal(int sig, siginfo_t* info, void* context) {
 
 __attribute__((constructor)) static void install(void) {
     void* warm[1];
-    backtrace(warm, 1); // load libgcc now: the handler must not allocate
+    backtrace(warm, 1);
 
     const char* path = getenv("CRASHTRACE_FILE");
     if (path) {

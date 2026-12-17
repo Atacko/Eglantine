@@ -28,7 +28,7 @@ class QtAmiiboSettingsDialog;
 
 namespace Service::NFC {
 class NfcDevice;
-} // namespace Service::NFC
+}
 
 class QtAmiiboSettingsDialog final : public QDialog {
     Q_OBJECT
@@ -57,10 +57,8 @@ private:
     InputCommon::InputSubsystem* input_subsystem;
     std::shared_ptr<Service::NFC::NfcDevice> nfp_device;
 
-    // Parameters sent in from the backend HLE applet.
     Core::Frontend::CabinetParameters parameters;
 
-    // If false amiibo settings failed to load
     bool is_initialized{};
 };
 

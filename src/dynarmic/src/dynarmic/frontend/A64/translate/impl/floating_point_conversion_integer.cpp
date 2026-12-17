@@ -55,9 +55,6 @@ bool TranslatorVisitor::UCVTF_float_int(bool sf, Imm<2> type, Reg Rn, Vec Vd) {
 }
 
 bool TranslatorVisitor::FMOV_float_gen(bool sf, Imm<2> type, Imm<1> rmode_0, Imm<1> opc_0, size_t n, size_t d) {
-    // NOTE:
-    // opcode<2:1> == 0b11
-    // rmode<1> == 0b0
 
     if (type == 0b10 && rmode_0 != 1) {
         return UnallocatedEncoding();
@@ -196,4 +193,4 @@ bool TranslatorVisitor::FCVTMU_float(bool sf, Imm<2> type, Vec Vn, Reg Rd) {
     return FloaingPointConvertUnsignedInteger(*this, sf, type, Vn, Rd, FP::RoundingMode::TowardsMinusInfinity);
 }
 
-}  // namespace Dynarmic::A64
+}

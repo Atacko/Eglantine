@@ -69,7 +69,7 @@ bool ValidateUniqueThreadIds(const std::vector<SavedThreadRecord>& saved) {
     return true;
 }
 
-} // namespace
+}
 
 Result Save(Core::System& system, Archive& ar) {
     auto* process = system.ApplicationProcess();
@@ -202,8 +202,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         thread->GetContext() = rec.context;
         ++restored_existing;
 
-        // Under System::Pause every guest thread is already unloaded from PhysicalCore; if a
-        // thread happens to remain active on a core, push the restored context into its JIT.
         for (std::size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; ++core) {
             if (kernel.Scheduler(core).GetSchedulerCurrentThread() == thread) {
                 kernel.PhysicalCore(core).LoadContext(thread);
@@ -212,8 +210,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         }
     }
 
-    // Drop all compiled code blocks and reset exclusive monitors so guest code recompiles
-    // against restored memory and registers.
     for (std::size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; ++core) {
         if (auto* arm = process->GetArmInterface(core); arm != nullptr) {
             arm->ClearInstructionCache();
@@ -255,4 +251,4 @@ void ClearSavedThreadContexts() {
     g_validated_thread_ids.clear();
 }
 
-} // namespace Core::SaveState::CpuState
+}

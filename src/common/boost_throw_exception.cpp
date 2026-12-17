@@ -7,7 +7,6 @@
 
 namespace boost {
 
-// Boost calls these hooks from sources compiled without exception support.
 BOOST_NORETURN void throw_exception(const std::exception& error) {
     std::fprintf(stderr, "Fatal Boost error: %s\n", error.what());
     std::abort();
@@ -19,4 +18,4 @@ BOOST_NORETURN void throw_exception(const std::exception& error, const source_lo
     throw_exception(error);
 }
 
-} // namespace boost
+}

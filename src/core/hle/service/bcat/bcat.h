@@ -16,4 +16,4 @@ namespace Service::BCAT {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::BCAT
+}

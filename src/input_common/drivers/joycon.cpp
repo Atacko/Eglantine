@@ -18,7 +18,6 @@
 namespace InputCommon {
 
 Joycons::Joycons(const std::string& input_engine_) : InputEngine(input_engine_) {
-    // Avoid conflicting with SDL driver
     if (!Settings::values.enable_joycon_driver && !Settings::values.enable_procon_driver) {
         return;
     }
@@ -127,7 +126,6 @@ bool Joycons::IsDeviceNew(SDL_hid_device_info* device_info) const {
         return true;
     };
 
-    // Check if device already exist
     switch (type) {
     case Joycon::ControllerType::Left:
         if (!Settings::values.enable_joycon_driver) {
@@ -486,8 +484,6 @@ void Joycons::OnMotionUpdate(std::size_t port, Joycon::ControllerType type, int 
 }
 
 void Joycons::OnRingConUpdate(f32 ring_data) {
-    // To simplify ring detection it will always be mapped to an empty identifier for all
-    // controllers
     static constexpr PadIdentifier identifier = {
         .guid = Common::UUID{},
         .port = 0,
@@ -611,7 +607,6 @@ std::vector<Common::ParamPackage> Joycons::GetInputDevices() const {
         add_entry(controller);
     }
 
-    // List dual joycon pairs
     for (std::size_t i = 0; i < MaxSupportedControllers; i++) {
         if (!left_joycons[i] || !right_joycons[i]) {
             continue;
@@ -674,7 +669,6 @@ ButtonMapping Joycons::GetButtonMappingForDevice(const Common::ParamPackage& par
         mapping.insert_or_assign(switch_button, std::move(button_params));
     }
 
-    // Map SL and SR buttons for left joycons
     if (params.Get("pad", 0) == static_cast<int>(Joycon::ControllerType::Left)) {
         const std::size_t port = static_cast<std::size_t>(params.Get("port", 0));
         Common::ParamPackage button_params = GetParamPackage(port, Joycon::ControllerType::Left);
@@ -687,7 +681,6 @@ ButtonMapping Joycons::GetButtonMappingForDevice(const Common::ParamPackage& par
         mapping.insert_or_assign(Settings::NativeButton::SRLeft, std::move(sr_button_params));
     }
 
-    // Map SL and SR buttons for right joycons
     if (params.Get("pad", 0) == static_cast<int>(Joycon::ControllerType::Right)) {
         const std::size_t port = static_cast<std::size_t>(params.Get("port", 0));
         Common::ParamPackage button_params = GetParamPackage(port, Joycon::ControllerType::Right);
@@ -843,4 +836,4 @@ Common::Input::NfcState Joycons::TranslateDriverResult(Common::Input::DriverResu
     }
 }
 
-} // namespace InputCommon
+}

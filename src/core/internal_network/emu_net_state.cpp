@@ -97,9 +97,8 @@ void RefreshFromHost() {
         st.bars = 3;
     }
 #else
-    /* non-Windows stub */
     st.bars = st.via_wifi ? 2 : 3;
 #endif
 }
 
-} // namespace Network
+}

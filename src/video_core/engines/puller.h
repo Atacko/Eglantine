@@ -29,8 +29,8 @@ class DmaPusher;
 
 enum class EngineID {
     NV01_TIMER = 0x0004,
-    FERMI_TWOD_A = 0x902D, // 2D Engine
-    MAXWELL_B = 0xB197,    // 3D Engine
+    FERMI_TWOD_A = 0x902D,
+    MAXWELL_B = 0xB197,
     KEPLER_COMPUTE_B = 0xB1C0,
     KEPLER_INLINE_TO_MEMORY_B = 0xA140,
     MAXWELL_DMA_COPY_A = 0xB0B5,
@@ -39,7 +39,7 @@ enum class EngineID {
 namespace Control {
 struct ChannelState;
 }
-} // namespace Tegra
+}
 
 namespace VideoCore {
 class RasterizerInterface;
@@ -80,13 +80,12 @@ public:
         BitField<8, 24, u32> syncpoint_id;
     };
 
-    /// Switch 2: a semaphore acquire this channel is suspended on.
     struct PendingAcquire {
         GPUVAddr address;
         u32 value;
         u32 operation;
         std::chrono::steady_clock::time_point since;
-        std::chrono::steady_clock::time_point last_fences; ///< When it last released fences
+        std::chrono::steady_clock::time_point last_fences;
         bool reported;
         bool deferred_check{};
         u64 registration_position{};
@@ -98,7 +97,6 @@ public:
         return pending_acquire.has_value();
     }
     [[nodiscard]] bool CanResumeAcquire(DmaPusher& dma_pusher);
-    /// Clears the pending acquire once it is met; false while the channel has to keep waiting.
     bool ResumeAcquire(DmaPusher& dma_pusher);
 
     void CallMethod(DmaPusher& dma_pusher, const MethodCall& method_call);
@@ -129,8 +127,6 @@ private:
                 u32 semaphore_trigger;
                 INSERT_PADDING_WORDS_NOINIT(0xC);
 
-                // The pusher and the puller share the reference counter, the pusher only has read
-                // access
                 u32 reference_count;
                 INSERT_PADDING_WORDS_NOINIT(0x5);
 
@@ -140,7 +136,6 @@ private:
                 FenceAction fence_action;
                 INSERT_PADDING_WORDS_NOINIT(0xE2);
 
-                // Puller state
                 u32 acquire_mode;
                 u32 acquire_source;
                 u32 acquire_active;
@@ -157,13 +152,11 @@ private:
     void ProcessSemaphoreRelease(DmaPusher& dma_pusher);
     void ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher);
     void ProcessSemaphoreExecute(DmaPusher& dma_pusher, u32 argument);
-    /// CanResumeAcquire's check of the pending acquire.
     [[nodiscard]] bool PollAcquire(DmaPusher& dma_pusher);
     [[nodiscard]] bool ExecuteMethodOnEngine(DmaPusher& dma_pusher, u32 method);
 
     std::optional<PendingAcquire> pending_acquire;
 
-    /// Mapping of command subchannels to their bound engine ids
     std::array<EngineID, 8> bound_engines{};
 
     enum class GpuSemaphoreOperation {
@@ -194,4 +187,4 @@ private:
 #undef ASSERT_REG_POSITION
 };
 
-} // namespace Tegra::Engines
+}

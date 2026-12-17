@@ -5,14 +5,12 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-# TODO: Account for CPMConfig.cmake
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR})
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/CMakeModules)
 set(CPMUTIL_ROOT ${CMAKE_SOURCE_DIR})
 
 include(CPMUtil)
 
-# Parse the JSON object for a given key.
 macro(parse_key key)
     get_json_object(${key})
     set(JSON_NAME ${key})
@@ -20,9 +18,7 @@ macro(parse_key key)
 endmacro()
 
 
-# Analogous to GNU mktemp, with fallbacks
 function(mktempdir out)
-    # shell out to system mktemp if available
     cpm_find_program(MKTEMP_EXECUTABLE mktemp)
     if (MKTEMP_EXECUTABLE)
         execute_process(COMMAND mktemp -d
@@ -39,7 +35,6 @@ function(mktempdir out)
     string(RANDOM LENGTH 10 rand_str)
     set(tmp_str "tmp.${rand_str}")
 
-    # create something in /tmp if it exists
     if(EXISTS "/tmp" AND IS_DIRECTORY "/tmp")
         set(dir "/tmp/${tmp_str}")
         file(MAKE_DIRECTORY "${dir}" RESULT res)
@@ -49,7 +44,6 @@ function(mktempdir out)
         endif()
     endif()
 
-    # tmpdir does not exist, extremely legacy mode
     set(dir "${CMAKE_CURRENT_LIST_DIR}/.tmp/${tmp_str}")
     file(MAKE_DIRECTORY "${dir}" RESULT res)
     if (res EQUAL 0)
@@ -61,7 +55,6 @@ function(mktempdir out)
         "Check write permissions to the current directory")
 endfunction()
 
-# Get a package's effective URL, for an already parsed object
 function(get_package_url_object out)
     if (${url})
         set(${out} "${url}")
@@ -77,7 +70,6 @@ function(get_package_url_object out)
     return(PROPAGATE ${out})
 endfunction()
 
-# Fetch a package from an already-parsed object.
 function(fetch_package_object)
     set(optionArgs FORCE)
     cmake_parse_arguments(ARG "${optionArgs}" "" "" ${ARGN})
@@ -112,22 +104,16 @@ function(fetch_package_object)
     fetch_package(${fetch_args})
 endfunction()
 
-# Format the cpmfile. Requires one of: jq, python, perl
-# If you don't have any of those, sorry not sorry.
-# Maybe I should make a shell-based alternative.
 function(format_cpmfile)
-    # jq is the preferred formatter since it's the fastest
     cpm_find_program(JQ_EXECUTABLE jq)
     if (JQ_EXECUTABLE)
         set(command ${JQ_EXECUTABLE} --indent 4 -S .)
     else()
-        # Python is simple and works
         find_package(Python 3.5 COMPONENTS Interpreter QUIET)
         if (Python_FOUND)
             set(command ${Python_EXECUTABLE} -m json.tool
                 --indent 4 --sort-keys)
         else()
-            # json_pp (part of perl) also works well
             cpm_find_program(JSONPP_EXECUTABLE json_pp)
             if (JSONPP_EXECUTABLE)
                 set(json_opts "indent" "indent_length=4" "canonical"
@@ -153,13 +139,11 @@ function(format_cpmfile)
         INPUT_FILE ${file}
         OUTPUT_FILE ${tmp_file})
 
-    # TODO: error handling, mv, cp?
     file(COPY_FILE ${tmp_file} ${file})
 
     file(REMOVE_RECURSE ${TMP})
 endfunction()
 
-# Computes expected SHA512 hash of a package
 function(get_package_hash url out)
     mktempdir(TMP)
 
@@ -173,7 +157,6 @@ function(get_package_hash url out)
     return(PROPAGATE ${out})
 endfunction()
 
-# Download and put the content into a variable.
 function(cpm_download_var url out)
     mktempdir(TMP)
 
@@ -185,7 +168,6 @@ function(cpm_download_var url out)
     return(PROPAGATE ${out})
 endfunction()
 
-# Check if a URL request succeeds without actually saving anything
 function(cpm_url_exists url out)
     foreach(i RANGE 5)
         file(DOWNLOAD "${url}" STATUS ret LOG log TIMEOUT 10)
@@ -208,16 +190,12 @@ function(cpm_url_exists url out)
     return(PROPAGATE ${out})
 endfunction()
 
-# Get latest tag for a package.
-# Requires an already-parsed object
 function(get_latest_tag out)
-    # TODO: Ci packages
     if (NOT repo OR ci)
         set(${out} null)
         return(PROPAGATE ${out})
     endif()
 
-    # first determine if this is a tag or not
     if (git_host STREQUAL github.com)
         set(api "https://api.github.com/repos/${repo}")
         set(check_endpoint "/git/refs/tags")
@@ -226,7 +204,6 @@ function(get_latest_tag out)
         set(check_endpoint "/tags")
     endif()
 
-    # artifacts must only check releases
     if ("${artifact}" STREQUAL "")
         set(json_key name)
         set(endpoint "/tags")
@@ -243,12 +220,9 @@ function(get_latest_tag out)
         return(PROPAGATE ${out})
     endif()
 
-    # strip out prefixes e.g. boost-, openssl-, v
-    # NOTE: subrels e.g. -1 at the end may cause issues.
     string(REGEX REPLACE "[^0-9.-]" "" t_numeric_version "${version}")
     string(REGEX REPLACE "-$|^-" "" t_numeric_version "${numeric_version}")
 
-    # now api req
     cpm_download_var("${api}${endpoint}" tags)
 
     string(JSON len LENGTH ${tags})
@@ -261,7 +235,6 @@ function(get_latest_tag out)
         string(JSON tag_obj GET "${tags}" ${i})
         string(JSON tag_name GET "${tag_obj}" ${json_key})
 
-        # same as above
         string(REGEX REPLACE "[^0-9.-]" "" numeric_tag "${tag_name}")
         string(REGEX REPLACE "-$|^-" "" numeric_tag "${numeric_tag}")
 
@@ -271,7 +244,6 @@ function(get_latest_tag out)
         endif()
     endforeach()
 
-    # numeric version replacement
     if (numeric_version)
         set(${out} ${greatest_version_numeric})
     else()
@@ -281,10 +253,7 @@ function(get_latest_tag out)
     return(PROPAGATE ${out})
 endfunction()
 
-# TODO(crueter): Combine these
 
-# Update hash and version of a package
-# Outputs the updated object
 function(modify_package object version hash out)
     string(JSON new_object SET "${object}" hash "\"${hash}\"")
     string(JSON new_object SET "${new_object}" version "\"${version}\"")
@@ -293,8 +262,6 @@ function(modify_package object version hash out)
     return(PROPAGATE ${out})
 endfunction()
 
-# Update hash and numeric_version of a package
-# Outputs the updated object
 function(modify_package_numeric object version hash out)
     string(JSON new_object SET "${object}" hash "\"${hash}\"")
     string(JSON new_object SET "${new_object}" numeric_version "\"${version}\"")
@@ -370,7 +337,6 @@ function(parse_script_args out)
     set(${out} ${positional_args} PARENT_SCOPE)
 endfunction()
 
-# Convert a CMake list to a JSON array
 function(list_to_array list out)
     set(${out} "[]")
     set(idx 0)

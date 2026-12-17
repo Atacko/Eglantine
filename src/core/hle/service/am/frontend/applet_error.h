@@ -51,4 +51,4 @@ private:
     bool complete = false;
 };
 
-} // namespace Service::AM::Frontend
+}

@@ -13,4 +13,4 @@ VirtualDir FontKorean();
 VirtualDir FontChineseTraditional();
 VirtualDir FontChineseSimple();
 
-} // namespace FileSys::SystemArchive
+}

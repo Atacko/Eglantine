@@ -40,8 +40,6 @@ private:
     Result SetTerminateResult(Result terminate_result);
     Result GetDisplayVersion(Out<DisplayVersion> out_display_version);
     bool LooseDumpDisplayVersion(std::string& version);
-    // The user id is an 8-byte aligned nn::account::Uid after the u8 type: u128 keeps that layout
-    // (Common::UUID is byte aligned and would be read from offset 1).
     Result ExtendSaveData(Out<u64> out_required_size, FileSys::SaveDataType type, u128 user_id,
                           u64 normal_size, u64 journal_size);
     Result GetSaveDataSize(Out<u64> out_normal_size, Out<u64> out_journal_size,
@@ -97,4 +95,4 @@ private:
     const std::shared_ptr<Applet> m_applet;
 };
 
-} // namespace Service::AM
+}

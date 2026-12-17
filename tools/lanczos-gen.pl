@@ -16,11 +16,10 @@ sub generate_lanczos {
         my $d = sqrt($_[0] * $_[0] + $_[1] * $_[1]);
         return sinc($d) / sinc($d / $_[2]);
     }
-    my $r = 3.0; #radius (1 = 3 steps)
+    my $r = 3.0;
     my $k_size = ($r * 2.0 + 1.0) * ($r * 2.0 + 1.0);
     my $w_sum = \0.0;
     my $factor = 1.0 / ($r + 1.0);
-    #kernel size = (r * 2 + 1) ^ 2
     printf("const float w_kernel[%i] = float[] (\n    ", $k_size);
     for (my $x = -$r; $x <= $r; $x++) {
         for (my $y = -$r; $y <= $r; $y++) {

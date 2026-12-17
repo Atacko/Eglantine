@@ -35,4 +35,4 @@ constexpr Result ResultUnknown1802(ErrorModule::Capture, 1802);
 constexpr Result ResultUnknown1803(ErrorModule::Capture, 1803);
 constexpr Result ResultUnknown1804(ErrorModule::Capture, 1804);
 
-} // namespace Service::Capture
+}

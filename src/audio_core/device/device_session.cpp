@@ -143,7 +143,6 @@ u64 DeviceSession::GetPlayedSampleCount() const {
 
 std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
     if (!stream) {
-        // A sample tick restored by a save state can reach a session that has no stream yet.
         return std::nullopt;
     }
     played_sample_count = stream->GetExpectedPlayedSampleCount();
@@ -159,4 +158,4 @@ void DeviceSession::SetRingSize(u32 ring_size) {
     stream->SetRingSize(ring_size);
 }
 
-} // namespace AudioCore
+}

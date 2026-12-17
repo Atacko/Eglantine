@@ -15,14 +15,12 @@
 
 namespace Service::SSL {
 
-// https://switchbrew.org/wiki/SSL_services#CertStore
 
 CertStore::CertStore(Core::System& system) {
     constexpr u64 CertStoreDataId = 0x0100000000000800ULL;
 
     auto& fsc = system.GetFileSystemController();
 
-    // Attempt to load certificate data from storage
     const auto nca =
         fsc.GetSystemNANDContents()->GetEntry(CertStoreDataId, FileSys::ContentRecordType::Data);
     if (!nca) {
@@ -43,7 +41,6 @@ CertStore::CertStore(Core::System& system) {
         return;
     }
 
-    // Read and verify the header.
     CertStoreHeader header;
     cert_store_file->ReadObject(std::addressof(header));
 
@@ -52,7 +49,6 @@ CertStore::CertStore(Core::System& system) {
         return;
     }
 
-    // Ensure the file can contains the number of entries it says it does.
     const u64 expected_size = sizeof(header) + sizeof(CertStoreEntry) * header.num_entries;
     const u64 actual_size = cert_store_file->GetSize();
     if (actual_size < expected_size) {
@@ -61,11 +57,9 @@ CertStore::CertStore(Core::System& system) {
         return;
     }
 
-    // Read entries.
     std::vector<CertStoreEntry> entries(header.num_entries);
     cert_store_file->ReadArray(entries.data(), header.num_entries, sizeof(header));
 
-    // Insert into memory store.
     for (const auto& entry : entries) {
         m_certs.emplace(entry.certificate_id,
                         Certificate{
@@ -97,20 +91,17 @@ void CertStore::ForEachCertificate(std::span<const CaCertificateId> certificate_
 
 Result CertStore::GetCertificates(u32* out_num_entries, std::span<u8> out_data,
                                   std::span<const CaCertificateId> certificate_ids) {
-    // Ensure the buffer is large enough to hold the output.
     u32 required_size;
     R_TRY(this->GetCertificateBufSize(std::addressof(required_size), out_num_entries,
                                       certificate_ids));
     R_UNLESS(out_data.size_bytes() >= required_size, ResultUnknown);
 
-    // Make parallel arrays.
     std::vector<BuiltInCertificateInfo> cert_infos;
     std::vector<u8> der_datas;
 
     const u32 der_data_offset = (*out_num_entries + 1) * sizeof(BuiltInCertificateInfo);
     u32 cur_der_offset = der_data_offset;
 
-    // Fill output.
     this->ForEachCertificate(certificate_ids, [&](auto& entry) {
         const auto& [status, cur_der_data] = entry.second;
         BuiltInCertificateInfo cert_info{
@@ -125,7 +116,6 @@ Result CertStore::GetCertificates(u32* out_num_entries, std::span<u8> out_data,
         cur_der_offset += static_cast<u32>(cur_der_data.size());
     });
 
-    // Append terminator entry.
     cert_infos.push_back(BuiltInCertificateInfo{
         .cert_id = CaCertificateId::All,
         .status = TrustedCertStatus::Invalid,
@@ -133,7 +123,6 @@ Result CertStore::GetCertificates(u32* out_num_entries, std::span<u8> out_data,
         .der_offset = 0,
     });
 
-    // Write to output span.
     std::memcpy(out_data.data(), cert_infos.data(),
                 cert_infos.size() * sizeof(BuiltInCertificateInfo));
     std::memcpy(out_data.data() + der_data_offset, der_datas.data(), der_datas.size());
@@ -143,7 +132,6 @@ Result CertStore::GetCertificates(u32* out_num_entries, std::span<u8> out_data,
 
 Result CertStore::GetCertificateBufSize(u32* out_size, u32* out_num_entries,
                                         std::span<const CaCertificateId> certificate_ids) {
-    // Output size is at least the size of the terminator entry.
     *out_size = sizeof(BuiltInCertificateInfo);
     *out_num_entries = 0;
 
@@ -156,4 +144,4 @@ Result CertStore::GetCertificateBufSize(u32* out_size, u32* out_num_entries,
     R_SUCCEED();
 }
 
-} // namespace Service::SSL
+}

@@ -50,4 +50,4 @@ public:
     void WriteNtf(HLERequestContext& ctx);
 };
 
-} // namespace Service::NFP
+}

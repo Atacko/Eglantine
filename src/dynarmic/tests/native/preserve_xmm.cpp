@@ -30,10 +30,8 @@ TEST_CASE("X86: Preserve XMM regs", "[x86]") {
     code.UMAXP(V9.S4(), V0.S4(), V1.S4());
 
     constexpr std::array<Vector, 12> vectors = {
-        // initial input vectors [0-1]
         Vector{0x00000003'00000002, 0xF1234567'01234567},
         Vector{0x80000000'7FFFFFFF, 0x76543210'76543209},
-        // expected output vectors [2-9]
         Vector{0x80000000'00000002, 0},
         Vector{0x7FFFFFFF'00000002, 0},
         Vector{0xF1234567'00000002, 0x76543209'80000000},
@@ -42,7 +40,6 @@ TEST_CASE("X86: Preserve XMM regs", "[x86]") {
         Vector{0x80000000'00000003, 0},
         Vector{0x01234567'00000003, 0x76543210'7FFFFFFF},
         Vector{0xF1234567'00000003, 0x76543210'80000000},
-        // input vectors with elements swapped pairwise [10-11]
         Vector{0x00000002'00000003, 0x01234567'F1234567},
         Vector{0x7FFFFFFF'80000000, 0x76543209'76543210},
     };

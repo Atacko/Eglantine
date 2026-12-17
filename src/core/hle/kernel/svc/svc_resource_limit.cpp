@@ -15,23 +15,18 @@ namespace Kernel::Svc {
 Result CreateResourceLimit(Core::System& system, Handle* out_handle) {
     LOG_DEBUG(Kernel_SVC, "called");
 
-    // Create a new resource limit.
     auto& kernel = system.Kernel();
     KResourceLimit* resource_limit = KResourceLimit::Create(kernel);
     R_UNLESS(resource_limit != nullptr, ResultOutOfResource);
 
-    // Ensure we don't leak a reference to the limit.
     SCOPE_EXIT {
         resource_limit->Close(system.Kernel());
     };
 
-    // Initialize the resource limit.
     resource_limit->Initialize();
 
-    // Register the limit.
     KResourceLimit::Register(kernel, resource_limit);
 
-    // Add the limit to the handle table.
     R_RETURN(GetCurrentProcess(kernel).GetHandleTable().Add(system.Kernel(), out_handle, resource_limit));
 }
 
@@ -40,16 +35,13 @@ Result GetResourceLimitLimitValue(Core::System& system, s64* out_limit_value,
     LOG_DEBUG(Kernel_SVC, "called, resource_limit_handle={:08X}, which={}", resource_limit_handle,
               which);
 
-    // Validate the resource.
     R_UNLESS(IsValidResourceType(which), ResultInvalidEnumValue);
 
-    // Get the resource limit.
     KScopedAutoObject resource_limit = GetCurrentProcess(system.Kernel())
         .GetHandleTable()
         .GetObject<KResourceLimit>(system.Kernel(), resource_limit_handle);
     R_UNLESS(resource_limit.IsNotNull(), ResultInvalidHandle);
 
-    // Get the limit value.
     *out_limit_value = resource_limit->GetLimitValue(which);
 
     R_SUCCEED();
@@ -60,16 +52,13 @@ Result GetResourceLimitCurrentValue(Core::System& system, s64* out_current_value
     LOG_DEBUG(Kernel_SVC, "called, resource_limit_handle={:08X}, which={}", resource_limit_handle,
               which);
 
-    // Validate the resource.
     R_UNLESS(IsValidResourceType(which), ResultInvalidEnumValue);
 
-    // Get the resource limit.
     KScopedAutoObject resource_limit = GetCurrentProcess(system.Kernel())
         .GetHandleTable()
         .GetObject<KResourceLimit>(system.Kernel(), resource_limit_handle);
     R_UNLESS(resource_limit.IsNotNull(), ResultInvalidHandle);
 
-    // Get the current value.
     *out_current_value = resource_limit->GetCurrentValue(which);
 
     R_SUCCEED();
@@ -80,16 +69,13 @@ Result SetResourceLimitLimitValue(Core::System& system, Handle resource_limit_ha
     LOG_DEBUG(Kernel_SVC, "called, resource_limit_handle={:08X}, which={}, limit_value={}",
               resource_limit_handle, which, limit_value);
 
-    // Validate the resource.
     R_UNLESS(IsValidResourceType(which), ResultInvalidEnumValue);
 
-    // Get the resource limit.
     KScopedAutoObject resource_limit = GetCurrentProcess(system.Kernel())
                                            .GetHandleTable()
                                            .GetObject<KResourceLimit>(system.Kernel(), resource_limit_handle);
     R_UNLESS(resource_limit.IsNotNull(), ResultInvalidHandle);
 
-    // Set the limit value.
     R_RETURN(resource_limit->SetLimitValue(which, limit_value));
 }
 
@@ -147,4 +133,4 @@ Result SetResourceLimitLimitValue64From32(Core::System& system, Handle resource_
     R_RETURN(SetResourceLimitLimitValue(system, resource_limit_handle, which, limit_value));
 }
 
-} // namespace Kernel::Svc
+}

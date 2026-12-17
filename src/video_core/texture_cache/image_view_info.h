@@ -16,7 +16,6 @@ using Tegra::Texture::SwizzleSource;
 using Tegra::Texture::TICEntry;
 using VideoCore::Surface::PixelFormat;
 
-/// Properties used to determine a image view
 struct ImageViewInfo {
     explicit ImageViewInfo() noexcept = default;
     explicit ImageViewInfo(const TICEntry& config, s32 base_layer) noexcept;
@@ -43,8 +42,8 @@ struct ImageViewInfo {
     u8 y_source = static_cast<u8>(SwizzleSource::G);
     u8 z_source = static_cast<u8>(SwizzleSource::B);
     u8 w_source = static_cast<u8>(SwizzleSource::A);
-    Extent2D render_size{0, 0}; ///< Attachment area when its backing image is larger.
+    Extent2D render_size{0, 0};
 };
 static_assert(std::has_unique_object_representations_v<ImageViewInfo>);
 
-} // namespace VideoCommon
+}

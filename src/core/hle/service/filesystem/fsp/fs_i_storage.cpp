@@ -63,7 +63,6 @@ Result IStorage::Read(
         next_read_tick = std::chrono::steady_clock::now() + timing.Delay(requested);
     }
 
-    // Read the data from the Storage backend
     const auto returned = backend->Read(out_bytes.data(), length, offset);
     static const s64 trace_size = [] {
         const char* value = std::getenv("EDEN_FS_TRACE_READ_SIZE");
@@ -105,4 +104,4 @@ Result IStorage::GetSize(Out<u64> out_size) {
     R_SUCCEED();
 }
 
-} // namespace Service::FileSystem
+}

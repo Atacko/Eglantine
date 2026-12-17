@@ -35,7 +35,6 @@ std::filesystem::path UniqueTempPath(std::string_view stem, std::string_view ext
 }
 
 TempDir::TempDir(std::string_view stem) : path{UniqueTempPath(stem)} {
-    // A directory left behind by a crashed earlier process with the same pid is reused empty.
     std::error_code ignored;
     std::filesystem::remove_all(path, ignored);
     REQUIRE(std::filesystem::create_directories(path));
@@ -46,4 +45,4 @@ TempDir::~TempDir() {
     std::filesystem::remove_all(path, ignored);
 }
 
-} // namespace Tests
+}

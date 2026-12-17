@@ -74,4 +74,4 @@ jobject ToJBoolean(JNIEnv* env, bool value) {
     return env->NewObject(GetBooleanClass(), GetBooleanConstructor(), value);
 }
 
-} // namespace Common::Android
+}

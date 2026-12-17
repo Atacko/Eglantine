@@ -24,6 +24,4 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
 endif()
 
 if(ANDROID)
-    # Link with adrenotools when available for future Qualcomm integration
-    # target_link_libraries(gpu_logging PUBLIC adrenotools)
 endif()

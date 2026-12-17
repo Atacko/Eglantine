@@ -64,4 +64,4 @@ Result IServiceCreator::CreateOverwriteEventHolder(
     R_SUCCEED();
 }
 
-} // namespace Service::News
+}

@@ -27,15 +27,13 @@ enum class Pred : u64 {
 
 constexpr size_t NUM_USER_PREDS = 7;
 constexpr size_t NUM_PREDS = 8;
-/// Uniform predicates occupy indices 8..14 so all 3-bit Maxwell bitfields remain valid while the
-/// direct Ampere frontend represents UP0..UP6 in SSA.
 constexpr size_t NUM_SSA_PREDS = 15;
 
 [[nodiscard]] constexpr size_t PredIndex(Pred pred) noexcept {
     return static_cast<size_t>(pred);
 }
 
-} // namespace Shader::IR
+}
 
 template <>
 struct fmt::formatter<Shader::IR::Pred> {

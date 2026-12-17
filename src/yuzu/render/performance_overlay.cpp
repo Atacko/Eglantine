@@ -37,13 +37,9 @@ constexpr int RowsPerColumn = 6;
 constexpr int MaxColumns = 2;
 constexpr double VsyncMs = 1000.0 / 60.0;
 constexpr double BusyLimit = 85.0;
-/// Gap between a label and its value, in pixels (trailing spaces in labels are unreliable).
 constexpr int LabelGap = 6;
-/// Gap between two labelled values on the same line.
 constexpr int FieldGap = 12;
-/// A thread named as the limiter stays it until it drops below 82 %.
 constexpr double BusyHysteresis = 3.0;
-/// Lines kept for the limiter verdict, so the panel never changes size.
 constexpr int LimiterLineCount = 2;
 
 const QColor White{236, 238, 242};
@@ -69,7 +65,6 @@ QString Number(double value, int digits = 1) {
     return QString::number(value, 'f', digits);
 }
 
-/// sorted_ms ascending; the same definition as the eglantine-perf tools.
 double Percentile(const std::vector<double>& sorted_ms, double fraction) {
     if (sorted_ms.empty()) {
         return 0.0;
@@ -78,7 +73,6 @@ double Percentile(const std::vector<double>& sorted_ms, double fraction) {
     return sorted_ms[std::clamp<long>(index, 0, static_cast<long>(sorted_ms.size()) - 1)];
 }
 
-/// The trailing frames of `frames` that add up to at most `span_ms`.
 std::vector<double> Tail(const std::vector<double>& frames, double span_ms) {
     double sum = 0.0;
     size_t first = frames.size();
@@ -119,7 +113,7 @@ struct Span {
     bool bold = false;
 };
 
-} // namespace
+}
 
 class PerformanceOverlaySurface : public GameOverlaySurface {
 public:
@@ -153,7 +147,6 @@ PerformanceOverlay::PerformanceOverlay(Core::System& system, QWidget* parent, QW
     m_embedded = render_window != nullptr &&
                  QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
     if (m_embedded) {
-        // The widget itself stays hidden; PerformanceOverlaySurface shows the panel.
         m_renderWindow = render_window;
         m_offset = {12, 12};
     } else {
@@ -192,9 +185,6 @@ void PerformanceOverlay::setVisible(bool visible) {
         QWidget::setVisible(visible);
         return;
     }
-    // Wayland stacks the newest subsurface on top and QtWayland's raise() only places a
-    // subsurface right above its parent, so the panel's surface is created once the game is
-    // presenting (in Tick), after the game's own surface, and destroyed when hidden.
     m_surface_wanted = visible;
     if (!visible) {
         delete m_surface.data();
@@ -221,7 +211,6 @@ void PerformanceOverlay::SetActive(bool active) {
         Tick();
         return;
     }
-    // Thread and GPU sampling cost nothing while the overlay is hidden.
     m_timer.stop();
     m_sampler.reset();
 }
@@ -230,8 +219,6 @@ bool PerformanceOverlay::RenderSurfaceShown() const {
     if (!m_renderWindow || !m_renderWindow->window()->windowHandle()) {
         return false;
     }
-    // The game's surface only becomes a subsurface once the render widget is shown, which
-    // can be after frames are already being presented.
     return GameOverlaySurface::IsGameSurfaceExposed(*m_renderWindow);
 }
 
@@ -240,7 +227,6 @@ void PerformanceOverlay::PlaceSurface() {
         return;
     }
     QWidget* const top = m_renderWindow->window();
-    // The render window can move to another top-level (fullscreen, detached render window).
     if (top->windowHandle() && m_surface->parent() != top->windowHandle()) {
         m_surface->setParent(top->windowHandle());
     }
@@ -310,7 +296,6 @@ int PerformanceOverlay::SectionHeight(PerfOverlayItem item, bool reserve_missing
     case PerfOverlayItem::Temps:
         return reserve_missing || HasTemps() ? LineHeight : 0;
     case PerfOverlayItem::Threads:
-        // Room for two columns of threads plus the "+N more" line.
         return 3 + (RowsPerColumn + 1) * LineHeight;
     case PerfOverlayItem::Limiter:
         return 3 + LimiterLineCount * LineHeight;
@@ -319,7 +304,7 @@ int PerformanceOverlay::SectionHeight(PerfOverlayItem item, bool reserve_missing
 }
 
 int PerformanceOverlay::ContentHeight(bool reserve_missing) const {
-    int height = Pad + LineHeight + 2 + Pad; // panel padding and header
+    int height = Pad + LineHeight + 2 + Pad;
     for (const PerfOverlayEntry& entry : m_layout) {
         if (entry.enabled) {
             height += SectionHeight(entry.item, reserve_missing);
@@ -346,8 +331,6 @@ QPoint PerformanceOverlay::CornerOffset() const {
     if (!reference) {
         return m_offset;
     }
-    // The Wayland subsurface sits inside the render widget; a tool window is placed inside the
-    // main window, whose top margin leaves room for the menu bar.
     const int margin_x = m_embedded ? 12 : 25;
     const int margin_top = m_embedded ? 12 : 75;
     const int margin_bottom = m_embedded ? 12 : 25;
@@ -362,7 +345,6 @@ QPoint PerformanceOverlay::CornerOffset() const {
 
 void PerformanceOverlay::UpdatePosition() {
     const bool position_changed = m_options.position != m_position;
-    // A dragged panel stays where the user put it until the setting changes.
     if (m_dragged && !position_changed) {
         return;
     }
@@ -385,7 +367,6 @@ QImage PerformanceOverlay::RenderImage(const Core::PerfStatsResults& results) {
     }
     updateStats(results);
     Tick();
-    // Keep the video input size stable as sensor and hardware information arrives.
     QImage image(width(), ContentHeight(true), QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
     QPainter painter(&image);
@@ -497,7 +478,6 @@ QString PerformanceOverlay::Limiter() const {
 std::vector<PerfThreadGroup> PerformanceOverlay::ShownThreads(int& hidden) const {
     std::vector<PerfThreadGroup> rows;
     for (const auto& group : m_host.threads) {
-        // HostTiming spins by design; idle helper threads would only add noise.
         if (group.name != "HostTiming" && group.busy_max >= 1.0) {
             rows.push_back(group);
         }
@@ -624,7 +604,7 @@ void PerformanceOverlay::Paint(QPainter& p, const QSize& size) {
                     continue;
                 }
                 const bool hitch = ms > 2 * median && ms > 8;
-                const double wide = std::max(hitch ? 2.0 : 1.0, step); // hitches stay visible
+                const double wide = std::max(hitch ? 2.0 : 1.0, step);
                 const double bx = start + i * step;
                 p.fillRect(QRectF(bx, bar_y(ms), wide, area.bottom() - bar_y(ms)),
                            hitch ? Red : Yellow);
@@ -672,7 +652,6 @@ void PerformanceOverlay::Paint(QPainter& p, const QSize& size) {
             return QString::number(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 'f',
                                    1);
         };
-        // Memory turns yellow past 85 % of the total and red past 95 %.
         const auto fill_colour = [](u64 used, u64 total) {
             const double share =
                 total ? static_cast<double>(used) / static_cast<double>(total) : 0;
@@ -682,7 +661,6 @@ void PerformanceOverlay::Paint(QPainter& p, const QSize& size) {
                   {{tr("CPU "), Dim},
                    {percent(m_host.process_cpu), White},
                    {QStringLiteral("  "), Dim},
-                   // GPU* marks a whole-device figure, when this process's own is not reported.
                    {m_host.gpu_busy_device_wide ? tr("GPU* ") : tr("GPU "), Dim},
                    {percent(m_host.gpu_busy),
                     m_host.gpu_busy ? BusyColour(*m_host.gpu_busy * 0.95) : White},

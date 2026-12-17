@@ -21,7 +21,6 @@ class OpusMultiStreamDecodeObject {
 public:
     static u32 GetWorkBufferSize(u32 total_stream_count, u32 stereo_stream_count);
     static OpusMultiStreamDecodeObject& Initialize(u64 buffer, u64 buffer2);
-    /// Frees the host decoder state of every object.
     static void ReleaseAll();
 
     s32 InitializeDecoder(u32 sample_rate, u32 total_stream_count, u32 channel_count,
@@ -45,4 +44,4 @@ private:
 };
 static_assert(std::is_trivially_constructible_v<OpusMultiStreamDecodeObject>);
 
-} // namespace AudioCore::ADSP::OpusDecoder
+}

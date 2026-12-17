@@ -645,11 +645,6 @@ void LogAppliedServiceDisposition(const ServiceInventorySnapshot& snapshot) {
     }
 }
 
-/// Waits ~1 ms for a host-thread service. The fresh-boot hook runs on am's emulated service
-/// thread (core 3) with the kernel's current thread set to the application's unstarted main
-/// thread, so an emulated sleep (svcSleepThread) would park that thread for good, and service
-/// threads on core 3 can't run until the hook returns: sessions to those are accepted here
-/// directly (ServerManager::TryAcceptSessionForPort).
 void YieldForServices(Core::System& system) {
     (void)system;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -726,7 +721,6 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         return Result::LayoutMismatch;
     }
 
-    // Validate creation nodes: topological order, acyclicity, valid inputs, and port availability.
     std::unordered_map<u32, const SavedCreationNode*> node_by_id;
     node_by_id.reserve(snapshot.creation_nodes.size());
     bool has_audio_out = false;
@@ -749,7 +743,6 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         if (n.name == "IAudioOut") {
             has_audio_out = true;
         }
-        // The user session nx2:audsmx:u OpenUserSession returns creates the drain timer.
         if (n.name == "nx2:audsmx:u:session") {
             has_audsmx_session = true;
         }
@@ -763,7 +756,6 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
             n.name.starts_with("nx2:gsv")) {
             has_gsv_syncpt = true;
         }
-        // nx2:vdecsvc GetInputEvent (3): replaying it recreates the "nx2:vdec ready" timer.
         if (n.kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
             n.request.is_tipc != 0 && n.request.command_id == 3 && n.name == "nx2:vdecsvc") {
             ++vdec_events;
@@ -843,7 +835,6 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         }
     }
 
-    // Collect every handle to be recreated and verify handle slots & collision freedom.
     std::unordered_map<u32, ValidatedHandleInfo> validated_handles;
     std::unordered_set<u16> seen_indices;
     const auto table_size = handle_table.GetTableSize();
@@ -961,7 +952,6 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         }
     }
 
-    // Validate shared memory mappings against PMAP-deferred Shared blocks and current page table.
     auto& page_table = process->GetPageTable();
     for (const auto& m : snapshot.shared_mappings) {
         if (m.node_id == 0 || !node_by_id.contains(m.node_id)) {
@@ -1007,7 +997,6 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         }
     }
 
-    // Verify all other handle counts don't contain unsupported non-thread kernel objects.
     for (const auto& c : snapshot.counts) {
         if (c.class_token != kthread_token && c.class_token != kclient_session_token &&
             c.class_token != kevent_token && c.class_token != kreadable_token &&
@@ -1065,9 +1054,6 @@ Result ReplayOneCommand(Core::System& system, Kernel::KProcess* process,
         std::copy_n(req.cmd_buf.data(), nwords, cmd_words.data());
     }
 
-    // Recreate transfer memories passed as copy handles over the same guest range, register them
-    // in the process handle table and patch their handle words. They are closed after the command,
-    // as the guest closed its own handles after the original request.
     std::vector<Kernel::Handle> temp_handles;
     SCOPE_EXIT {
         for (const Kernel::Handle h : temp_handles) {
@@ -1152,7 +1138,6 @@ Result ReplayOneCommand(Core::System& system, Kernel::KProcess* process,
         return Result::LayoutMismatch;
     }
 
-    // Drop move refs created during replay for unused slots so nothing leaks.
     (void)kernel;
     (void)process;
     (void)cur_thread;
@@ -1182,7 +1167,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
     std::vector<Kernel::KAutoObject*> unconsumed_move_objects;
     SCOPE_EXIT {
         for (auto& [id, st] : states) {
-            // RegisterAt opens its own reference; always drop the creation/move reference.
             if (st.owns_move_ref && st.object != nullptr) {
                 st.object->Close(kernel);
             }
@@ -1258,7 +1242,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
         }
     };
 
-    // 1. Recreate all CreationNodes in strict topological order.
     struct CachedReplay {
         u32 node_id;
         u32 parent_node_id;
@@ -1269,11 +1252,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
         std::set<u16> taken;
     };
     std::optional<CachedReplay> last_replay;
-    // Replay order: parents before children, and a parent's children in the order of how many of
-    // its setup commands came before each (stable otherwise). The saved node order isn't
-    // chronological: hid's CreateActiveVibrationDeviceList (after 7 setup commands) came before
-    // CreateAppletResource (after none), so all of hid's npad setup ran before the applet
-    // resource existed and a fresh-boot load got no controller input.
     std::vector<const SavedCreationNode*> order;
     {
         std::unordered_map<u32, std::vector<const SavedCreationNode*>> children;
@@ -1382,11 +1360,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                 return sr;
             }
             auto& parent_st = states[n.parent_node_id];
-            // One call can return several objects, each saved as its own node (nx2:gsv 204
-            // returns two events). Replaying it per node ran the command twice; take the next
-            // node's object from the same replay instead when it directly follows with the same
-            // request and asks for an object that replay hasn't handed out yet. Only for replays
-            // that moved nothing (move objects not picked are closed below).
             const bool reuse = last_replay && last_replay->node_id + 1 == n.node_id &&
                                last_replay->parent_node_id == n.parent_node_id &&
                                last_replay->setup_count == n.parent_setup_count &&
@@ -1502,7 +1475,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
         states.emplace(n.node_id, std::move(out_state));
     }
 
-    // 2. Apply any remaining setup commands and finalize every SessionGroup + domain layout.
     std::unordered_map<u32, Kernel::KClientSession*> session_instances;
     for (const auto& n : snapshot.creation_nodes) {
         if (!n.setup_commands.empty() && states.contains(n.node_id) &&
@@ -1574,7 +1546,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                 }
                 session_instances.emplace(sh.session_instance_id, cs);
             } else {
-                // Cloned KClientSession sharing the same SessionRequestManager.
                 Kernel::KScopedResourceReservation session_reservation(
                     kernel, process, Kernel::LimitableResource::SessionCountMax);
                 if (!session_reservation.Succeeded()) {
@@ -1603,7 +1574,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
         }
     }
 
-    // 3. Register service KReadableEvent and KSharedMemory handles.
     for (const auto& o : snapshot.kernel_objects) {
         auto& st = states[o.node_id];
         if (st.object == nullptr) {
@@ -1619,16 +1589,12 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                       o.type_name, o.handle, reg_res.raw);
             return Result::LayoutMismatch;
         }
-        // A service KEvent the guest signals: keep a pending signal the service has not consumed.
         if (o.class_token == Kernel::KEvent::GetStaticTypeObj().GetClassToken() &&
             o.is_signaled != 0) {
             if (auto* ev = st.object->DynamicCast<Kernel::KEvent*>()) {
                 ev->Signal(kernel);
             }
         }
-        // A service event the game waits on: a recreated service may signal it at creation (a new
-        // IAudioDevice does), which the game, having cleared it long ago, reads as news (Hyrule:
-        // an output device change; its audio streams then stopped). Put back the saved state.
         if (o.class_token == Kernel::KReadableEvent::GetStaticTypeObj().GetClassToken()) {
             if (auto* re = st.object->DynamicCast<Kernel::KReadableEvent*>()) {
                 bool now_signaled = false;
@@ -1651,7 +1617,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
         }
     }
 
-    // 4. Recreate process-owned KEvent / KReadableEvent groups.
     for (const auto& eg : snapshot.event_groups) {
         Kernel::KScopedResourceReservation event_reservation(
             kernel, process, Kernel::LimitableResource::EventCountMax);
@@ -1686,12 +1651,6 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
         }
     }
 
-    // 5. Map HLE-owned SharedMemory blocks at their exact saved addresses and permissions.
-    // AddSharedMemory takes the process state lock, which the fresh-boot hook's caller
-    // (KProcess::Run, on am's thread) already holds. Taken again under the swapped current thread
-    // it looked contended and parked the main thread in Waiting (KRNL then crashed on it). Switch
-    // back to the real current thread and let go of the lock around each call instead; nothing
-    // else touches the process before its main thread runs.
     kernel.SetCurrentEmuThread(prev_emu_thread);
     auto& state_lock = process->GetStateLock();
     const bool hook_holds_state_lock = state_lock.IsLockedByCurrentThread();
@@ -1759,7 +1718,7 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
     return Result::Success;
 }
 
-} // namespace
+}
 
 Result Save(Core::System& system, Archive& ar) {
     auto* process = system.ApplicationProcess();
@@ -1946,8 +1905,6 @@ Result Save(Core::System& system, Archive& ar) {
                 snapshot.session_groups.push_back(std::move(group));
             }
 
-            // Look up a distinct CreationNode for cs if it came from IpcCommand/NamedPort/etc.,
-            // falling back to 0 when cs is a cloned session sharing `mgr`.
             const bool is_primary =
                 snapshot.session_groups[git->second].handles.empty();
             snapshot.session_groups[git->second].handles.push_back(SavedSessionHandle{
@@ -2054,7 +2011,6 @@ Result Save(Core::System& system, Archive& ar) {
             fmt::format("handle {:#x}: unsupported kernel object {}", handle, type_obj.GetName()));
     }
 
-    // Match all Shared memory blocks in KProcessPageTable against KSharedMemory objects.
     auto& page_table = process->GetPageTable();
     const u64 addr_start = GetInteger(page_table.GetAddressSpaceStart());
     const u64 addr_end = addr_start + page_table.GetAddressSpaceSize();
@@ -2071,7 +2027,6 @@ Result Save(Core::System& system, Archive& ar) {
         }
         addr = next;
 
-        // Compare the SVC-level state: KMemoryState::Shared also carries flag bits above Mask.
         if ((static_cast<u32>(info.GetState()) & static_cast<u32>(Kernel::KMemoryState::Mask)) !=
             static_cast<u32>(Kernel::Svc::MemoryState::Shared)) {
             continue;
@@ -2220,4 +2175,4 @@ void ClearValidated() {
     g_validated.reset();
 }
 
-} // namespace Core::SaveState::ServiceInventory
+}

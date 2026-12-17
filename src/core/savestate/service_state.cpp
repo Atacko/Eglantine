@@ -41,13 +41,12 @@ static_assert(NumSyncpoints == Tegra::Host1x::SyncpointManager::NUM_MAX_SYNCPOIN
 
 struct SavedBlob {
     u32 handle = 0;
-    u32 object_id = 0; ///< 0 for the session handler, else the domain object id
+    u32 object_id = 0;
     std::string handler_name;
     u32 kind = 0;
     std::vector<u8> data;
 };
 
-/// An nvdrv GPU channel file descriptor and the syncpoint it allocated when opened.
 struct SavedChannelSyncpoint {
     s32 fd;
     u32 syncpoint;
@@ -84,7 +83,6 @@ Result Serialize(Archive& ar, Snapshot& snapshot) {
         return Result::Corrupt;
     }
     if (ar.IsReading()) {
-        // handle + object id + kind + two length words at least.
         if (count > ar.Remaining() / 28) {
             ar.Fail("SVST blob count exceeds the remaining data");
             return Result::Corrupt;
@@ -111,7 +109,6 @@ NvSyncpoints* FindNvdrvSyncpoints(Core::System& system) {
     return module ? &module->GetContainer().GetSyncpointManager() : nullptr;
 }
 
-/// GPU channel fds open now and their current syncpoints.
 std::vector<SavedChannelSyncpoint> CaptureChannelSyncpoints(Service::Nvidia::Module& module) {
     std::vector<SavedChannelSyncpoint> out;
     module.ForEachOpenFile([&](s32 fd, Service::Nvidia::Devices::nvdevice& device) {
@@ -124,8 +121,6 @@ std::vector<SavedChannelSyncpoint> CaptureChannelSyncpoints(Service::Nvidia::Mod
     return out;
 }
 
-/// Channel fds SVCI's replayed Open commands created must be the saved ones: their fresh
-/// syncpoints are given up for the saved ids. Fills `fresh_ids` with the ids they hold now.
 bool CheckChannels(const Snapshot& snapshot, Service::Nvidia::Module& module,
                    std::unordered_set<u32>& fresh_ids) {
     const auto now = CaptureChannelSyncpoints(module);
@@ -150,7 +145,6 @@ bool CheckChannels(const Snapshot& snapshot, Service::Nvidia::Module& module,
     return true;
 }
 
-/// The HLE handler behind a client session handle (object_id 0) or one of its domain objects.
 Service::SessionRequestHandlerPtr FindHandler(Core::System& system, u32 handle, u32 object_id,
                                               bool& is_domain_out) {
     auto* process = system.ApplicationProcess();
@@ -180,8 +174,6 @@ Service::SessionRequestHandlerPtr FindHandler(Core::System& system, u32 handle, 
     return mgr->DomainHandler(object_id - 1).lock();
 }
 
-/// Decodes a blob and adds the timing events its Apply will create. Logs and returns false if it
-/// isn't understood.
 bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& out) {
     switch (blob.kind) {
     case ServiceBlobs::KindNx2Vi2: {
@@ -297,7 +289,6 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
     }
 }
 
-/// nvdrv syncpoint ids a blob's handler takes from the restored allocation table.
 std::optional<u32> ClaimedSyncpoint(const SavedBlob& blob) {
     if (blob.kind == ServiceBlobs::KindNx2Vi2) {
         ServiceBlobs::Nx2Vi2State state{};
@@ -309,8 +300,6 @@ std::optional<u32> ClaimedSyncpoint(const SavedBlob& blob) {
     return std::nullopt;
 }
 
-/// The fresh boot's reservations must be a subset of the saved ones (same ids for the same
-/// owners), or a service that replay recreated holds an id the save gave someone else.
 bool CheckFreshReservations(const Snapshot& snapshot, NvSyncpoints& nv,
                             const std::unordered_set<u32>& claimed,
                             const std::unordered_set<u32>& released) {
@@ -337,7 +326,6 @@ bool CheckFreshReservations(const Snapshot& snapshot, NvSyncpoints& nv,
     return ok;
 }
 
-/// Raising a value takes (saved - current) increments; refuse values that would have to go back.
 bool CheckSyncpointValues(Core::System& system, const Snapshot& snapshot) {
     auto& host1x = system.Host1x().GetSyncpointManager();
     bool ok = true;
@@ -394,7 +382,6 @@ Result ValidateSnapshot(Core::System& system, const Snapshot& snapshot) {
             return Result::Corrupt;
         }
     }
-    // Before SVCI's replay no GPU channel is open yet, so nothing is released here.
     if (!CheckFreshReservations(snapshot, *nv, claimed, {}) ||
         !CheckSyncpointValues(system, snapshot)) {
         return Result::LayoutMismatch;
@@ -405,7 +392,6 @@ Result ValidateSnapshot(Core::System& system, const Snapshot& snapshot) {
 }
 
 Result ApplySnapshot(Core::System& system, const Snapshot& snapshot) {
-    // Rechecked: SVCI's replayed commands ran in between.
     std::unordered_set<u32> claimed;
     for (const auto& blob : snapshot.blobs) {
         if (const auto id = ClaimedSyncpoint(blob)) {
@@ -421,7 +407,6 @@ Result ApplySnapshot(Core::System& system, const Snapshot& snapshot) {
     if (!CheckChannels(snapshot, *module, released)) {
         return Result::LayoutMismatch;
     }
-    // Channels give up their fresh ids (one may be another owner's saved id) for the saved ones.
     for (const auto& channel : snapshot.channel_syncpoints) {
         claimed.insert(channel.syncpoint);
     }
@@ -440,8 +425,6 @@ Result ApplySnapshot(Core::System& system, const Snapshot& snapshot) {
     });
     LOG_INFO(Core, "Save state: SVST re-pointed {} GPU channel syncpoints", channel_index);
 
-    // No guest actions or waiters exist yet (the game hasn't run); each guest increment also
-    // mirrors into gsv's syncpt page, which ends at the value PMEM already wrote.
     auto& host1x = system.Host1x().GetSyncpointManager();
     u64 increments = 0;
     for (u32 id = 0; id < NumSyncpoints; ++id) {
@@ -487,8 +470,6 @@ Result ApplySnapshot(Core::System& system, const Snapshot& snapshot) {
     return Result::Success;
 }
 
-/// The runtime state of every service the process holds a session to (handlers that have any),
-/// in handle-table order. `refusal` names the first handler whose state can't be saved.
 std::vector<SavedBlob> CaptureBlobs(Core::System& system, Kernel::KProcess* process,
                                     std::string& refusal) {
     std::vector<SavedBlob> blobs;
@@ -538,10 +519,6 @@ std::vector<SavedBlob> CaptureBlobs(Core::System& system, Kernel::KProcess* proc
     return blobs;
 }
 
-/// Same-boot load: sessions are not recreated (SVCI leaves them), so each service's live state is
-/// compared with the saved one. Equal: nothing to do. Different: the handler's same-boot policy
-/// decides (restore, keep on purpose, or refuse the load). Syncpoint values only go forward and
-/// are left as they are; the restored guest's waits on lower values pass at once.
 Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadContext& ctx) {
     using Policy = Service::SessionRequestHandler::SameBootPolicy;
     auto* process = system.ApplicationProcess();
@@ -560,8 +537,6 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     u32 kept = 0;
     for (const auto& saved : snapshot.blobs) {
         const auto live = std::ranges::find(now, key(saved), key);
-        // Always re-register pending syncpt slots after counter rewind, even when their saved
-        // targets match the live ones (RewindForSaveState adjusts existing actions relatively).
         if (live != now.end() && live->handler_name == saved.handler_name &&
             live->kind == saved.kind && live->data == saved.data &&
             saved.kind != ServiceBlobs::KindNx2Syncpt) {
@@ -603,9 +578,6 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
             return Result::Unsupported;
         }
     }
-    // The guest counts fences from the saved syncpoint values (in restored memory and in the
-    // nvdrv table): values left ahead would make every later wait pass at once, e.g. presents
-    // shown before the GPU drew them. Only rewinding is possible on the same boot.
     auto& host1x = system.Host1x().GetSyncpointManager();
     auto* nv = FindNvdrvSyncpoints(system);
     for (u32 id = 0; id < NumSyncpoints; ++id) {
@@ -636,9 +608,6 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     }
     LOG_INFO(Core, "Save state: SVST same-boot load moved {} syncpoints back to the saved values",
              rewound);
-    // nx2:syncpt last: its restored slot requests register syncpoint actions, which fire at once
-    // for a value already reached, so the syncpoints other restores put back (the video
-    // decoder's) must be back first.
     std::stable_partition(restores.begin(), restores.end(), [](const Change& change) {
         return change.saved->kind != ServiceBlobs::KindNx2Syncpt;
     });
@@ -657,7 +626,7 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     return Result::Success;
 }
 
-} // namespace
+}
 
 Result Save(Core::System& system, Archive& ar) {
     auto* process = system.ApplicationProcess();
@@ -740,4 +709,4 @@ void ClearValidated() {
     g_validated.reset();
 }
 
-} // namespace Core::SaveState::ServiceState
+}

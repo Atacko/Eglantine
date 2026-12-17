@@ -31,13 +31,8 @@ public:
     void RetranslateUi();
 
 signals:
-    /**
-     * Signalled by this widget when it is closing itself and destroying any state such as
-     * connections that it might have.
-     */
     void Closed();
     void SaveConfig();
-    /// Asks the main window to open Configuration > System > Profiles.
     void RequestProfileConfiguration();
 
 private slots:

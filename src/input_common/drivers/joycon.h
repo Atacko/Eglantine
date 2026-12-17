@@ -22,7 +22,7 @@ struct TagInfo;
 enum class ControllerType : u8;
 enum class IrsResolution;
 class JoyconDriver;
-} // namespace InputCommon::Joycon
+}
 
 namespace InputCommon {
 
@@ -58,7 +58,6 @@ public:
     Common::Input::DriverResult SetPollingMode(
         const PadIdentifier& identifier, const Common::Input::PollingMode polling_mode) override;
 
-    /// Used for automapping features
     std::vector<Common::ParamPackage> GetInputDevices() const override;
     ButtonMapping GetButtonMappingForDevice(const Common::ParamPackage& params) override;
     AnalogMapping GetAnalogMappingForDevice(const Common::ParamPackage& params) override;
@@ -68,22 +67,16 @@ public:
 private:
     static constexpr std::size_t MaxSupportedControllers = 8;
 
-    /// For shutting down, clear all data, join all threads, release usb devices
     void Reset();
 
-    /// Registers controllers, clears all data and starts the scan thread
     void Setup();
 
-    /// Actively searches for new devices
     void ScanThread(std::stop_token stop_token);
 
-    /// Returns true if device is valid and not registered
     bool IsDeviceNew(SDL_hid_device_info* device_info) const;
 
-    /// Tries to connect to the new device
     void RegisterNewDevice(SDL_hid_device_info* device_info);
 
-    /// Returns the next free handle
     std::shared_ptr<Joycon::JoyconDriver> GetNextFreeHandle(Joycon::ControllerType type) const;
 
     void OnBatteryUpdate(std::size_t port, Joycon::ControllerType type, Joycon::Battery value);
@@ -98,30 +91,25 @@ private:
     void OnCameraUpdate(std::size_t port, const std::vector<u8>& camera_data,
                         Joycon::IrsResolution format);
 
-    /// Returns a JoyconHandle corresponding to a PadIdentifier
     std::shared_ptr<Joycon::JoyconDriver> GetHandle(PadIdentifier identifier) const;
 
-    /// Returns a PadIdentifier corresponding to the port number and joycon type
     PadIdentifier GetIdentifier(std::size_t port, Joycon::ControllerType type) const;
 
-    /// Returns a ParamPackage corresponding to the port number and joycon type
     Common::ParamPackage GetParamPackage(std::size_t port, Joycon::ControllerType type) const;
 
     std::string JoyconName(std::size_t port) const;
 
     Common::Input::ButtonNames GetUIButtonName(const Common::ParamPackage& params) const;
 
-    /// Returns the name of the device in text format
     std::string JoyconName(Joycon::ControllerType type) const;
 
     Common::Input::NfcState TranslateDriverResult(Common::Input::DriverResult result) const;
 
     std::jthread scan_thread;
 
-    // Joycon types are split by type to ease supporting dualjoycon configurations
     std::array<std::shared_ptr<Joycon::JoyconDriver>, MaxSupportedControllers> left_joycons{};
     std::array<std::shared_ptr<Joycon::JoyconDriver>, MaxSupportedControllers> right_joycons{};
     std::array<std::shared_ptr<Joycon::JoyconDriver>, MaxSupportedControllers> pro_controller{};
 };
 
-} // namespace InputCommon
+}

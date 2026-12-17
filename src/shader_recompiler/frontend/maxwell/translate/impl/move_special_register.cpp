@@ -159,13 +159,13 @@ enum class SpecialRegister : u64 {
         return ir.BitCast<IR::U32>(ir.YDirection());
     case SpecialRegister::SR_AFFINITY:
         LOG_WARNING(Shader, "(STUBBED) SR_AFFINITY");
-        return ir.Imm32(0); // This is the default value hardware returns.
+        return ir.Imm32(0);
     default:
         LOG_CRITICAL(Shader, "(STUBBED) Special register {}", special_register);
-        return ir.Imm32(0); // This is the default value hardware returns.
+        return ir.Imm32(0);
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::S2R(u64 insn) {
     union {
@@ -177,4 +177,4 @@ void TranslatorVisitor::S2R(u64 insn) {
     X(s2r.dest_reg, Read(ir, s2r.src_reg));
 }
 
-} // namespace Shader::Maxwell
+}

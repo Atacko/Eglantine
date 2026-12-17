@@ -43,4 +43,4 @@ bool Reporter::IsReportingEnabled() const {
     return Settings::values.reporting_services.GetValue();
 }
 
-} // namespace Core
+}

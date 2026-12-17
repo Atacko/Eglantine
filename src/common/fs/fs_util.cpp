@@ -39,4 +39,4 @@ std::string PathToUTF8String(const std::filesystem::path& path) {
     return ToUTF8String(path.u8string());
 }
 
-} // namespace Common::FS
+}

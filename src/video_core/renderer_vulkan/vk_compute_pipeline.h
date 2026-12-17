@@ -68,7 +68,6 @@ public:
         return IsBuilt() && !pipeline;
     }
 
-    /// Whether no build of this pipeline is left queued on a worker thread, which holds it
     [[nodiscard]] bool IsBuildTaskDone() const noexcept {
         return build_task_done.load(std::memory_order::acquire);
     }
@@ -81,7 +80,6 @@ public:
         return shader_hash;
     }
 
-    /// Storage images written by the last configured dispatch, kept while a frame dump runs.
     [[nodiscard]] std::span<const VideoCommon::ImageViewId> WrittenImages() const noexcept {
         return written_images;
     }
@@ -94,8 +92,6 @@ public:
         bool recent_gpu_modified{};
     };
 
-    /// Sampled textures, kept during frame dumps or writer diagnostics. Diagnostic state is
-    /// captured before the dispatch's own storage-image writes are marked.
     [[nodiscard]] std::span<const SampledImage> SampledImages() const noexcept {
         return sampled_images;
     }
@@ -113,7 +109,6 @@ public:
     }
 
 private:
-    /// Builds the pipeline once, on whichever thread gets here first.
     void RunBuild();
 
     const Device& device;
@@ -131,7 +126,7 @@ private:
     VideoCommon::ComputeUniformBufferSizes uniform_buffer_sizes{};
 
     vk::ShaderModule spv_module;
-    VkDescriptorSetLayout descriptor_set_layout{}; ///< Owned by PipelineLayoutCache
+    VkDescriptorSetLayout descriptor_set_layout{};
     bool uses_push_descriptor{false};
     bool uses_descriptor_buffer{false};
     DescriptorBufferLayout descriptor_buffer_layout;
@@ -141,7 +136,7 @@ private:
     u32 last_descriptor_buffer_chunk{};
     u64 last_descriptor_buffer_generation{};
     DescriptorAllocator descriptor_allocator;
-    VkPipelineLayout pipeline_layout{}; ///< Owned by PipelineLayoutCache
+    VkPipelineLayout pipeline_layout{};
     vk::DescriptorUpdateTemplate descriptor_update_template;
     vk::Pipeline pipeline;
 
@@ -153,4 +148,4 @@ private:
     std::atomic_bool is_built{false};
 };
 
-} // namespace Vulkan
+}

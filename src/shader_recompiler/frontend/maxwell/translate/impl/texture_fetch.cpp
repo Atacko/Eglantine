@@ -208,7 +208,7 @@ void Impl(TranslatorVisitor& v, u64 insn, bool aoffi, Blod blod, bool lc,
         v.ir.SetPred(tex.sparse_pred, v.ir.LogicalNot(v.ir.GetSparseFromOp(sample)));
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::TEX(u64 insn) {
     union {
@@ -233,4 +233,4 @@ void TranslatorVisitor::TEX_b(u64 insn) {
     Impl(*this, insn, tex.aoffi != 0, tex.blod, tex.lc != 0, std::nullopt);
 }
 
-} // namespace Shader::Maxwell
+}

@@ -75,8 +75,6 @@ QPixmap RoundedPreview(const QPixmap& source, int size) {
     return out;
 }
 
-// The console distributes 256x256 JPEG icons. A picture that already is one is kept as is;
-// anything else is cropped to a square, scaled and re-encoded.
 QByteArray EncodeIconData(const QByteArray& raw) {
     QImage image;
     if (!image.loadFromData(raw) || image.isNull()) {
@@ -113,8 +111,6 @@ struct LocalizedLanguage {
     const char* name;
 };
 
-// The languages the console stores a name for; "en-us" is the Name field itself, and tags not
-// listed here are kept as stored.
 constexpr std::array<LocalizedLanguage, 15> LocalizedLanguages{{
     {"en-gb", QT_TRANSLATE_NOOP("NupEditDialog", "English (UK)")},
     {"ja", QT_TRANSLATE_NOOP("NupEditDialog", "Japanese")},
@@ -138,7 +134,6 @@ bool IsEditableLanguage(const std::string& tag) {
                                [&](const auto& language) { return tag == language.tag; });
 }
 
-// The first dropped local file that Qt can read as an image.
 QString DroppedImage(const QMimeData* mime) {
     if (mime == nullptr) {
         return {};
@@ -151,7 +146,7 @@ QString DroppedImage(const QMimeData* mime) {
     return {};
 }
 
-} // namespace
+}
 
 IconDropZone::IconDropZone(int size, QWidget* parent) : QWidget(parent) {
     setFixedSize(size, size);
@@ -360,7 +355,6 @@ NupMetadataDialog::~NupMetadataDialog() = default;
 
 FileSys::Nup::Metadata NupMetadataDialog::Metadata() const {
     FileSys::Nup::Metadata result;
-    // Only what differs from the dump is an override.
     if (const auto name = name_edit->text().trimmed().toStdString(); name != detected.title_name) {
         result.title_name = name;
     }
@@ -564,7 +558,6 @@ void NupProgressDialog::Finish() {
 }
 
 void NupProgressDialog::closeEvent(QCloseEvent* event) {
-    // Only the window code closes this dialog; a close request cancels the conversion.
     if (!finished) {
         emit CancelRequested();
         event->ignore();
@@ -670,8 +663,6 @@ NupEditDialog::NupEditDialog(const std::filesystem::path& archive, QWidget* pare
     localized_panel->setVisible(false);
     connect(localized_toggle, &QToolButton::toggled, this, [this](bool shown) {
         localized_panel->setVisible(shown);
-        // Recompute the layout first, otherwise the old height is kept and the extra space ends
-        // up between the rows.
         layout()->activate();
         resize(width(), minimumSizeHint().height());
     });
@@ -721,7 +712,6 @@ FileSys::Nup::MetadataEdit NupEditDialog::Edit() const {
     if (const auto name = name_edit->text().trimmed().toStdString(); name != current.title_name) {
         edit.title_name = name;
     }
-    // Tags the console has no field for stay as stored.
     std::vector<std::pair<std::string, std::string>> localized;
     for (const auto& entry : current.localized_titles) {
         if (!IsEditableLanguage(entry.first)) {

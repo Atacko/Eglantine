@@ -30,7 +30,7 @@ public:
 
     std::optional<std::uint32_t> MemoryReadCode(u64 vaddr) override {
         if (!IsInCodeMem(vaddr))
-            return 0x14000000;  // B .
+            return 0x14000000;
         const size_t index = (vaddr - code_mem_start_address) / 4;
         return code_mem[index];
     }
@@ -115,12 +115,12 @@ public:
         return true;
     }
 
-    void CallSVC(std::uint32_t /*swi*/) override {
-        UNREACHABLE(); //ASSERT(false && "CallSVC({})", swi);
+    void CallSVC(std::uint32_t ) override {
+        UNREACHABLE();
     }
 
-    void ExceptionRaised(u64 /*pc*/, Dynarmic::A64::Exception /*exception*/) override {
-        UNREACHABLE(); //ASSERT(false && "ExceptionRaised({:016x})", pc);
+    void ExceptionRaised(u64 , Dynarmic::A64::Exception ) override {
+        UNREACHABLE();
     }
 
     void AddTicks(std::uint64_t ticks) override {
@@ -208,12 +208,12 @@ public:
         return true;
     }
 
-    void CallSVC(std::uint32_t /*swi*/) override {
-        UNREACHABLE(); //ASSERT(false && "CallSVC({})", swi);
+    void CallSVC(std::uint32_t ) override {
+        UNREACHABLE();
     }
 
-    void ExceptionRaised(u64 /*pc*/, Dynarmic::A64::Exception) override {
-        UNREACHABLE(); //ASSERT(false && "ExceptionRaised({:016x})", pc);
+    void ExceptionRaised(u64 , Dynarmic::A64::Exception) override {
+        UNREACHABLE();
     }
 
     void AddTicks(std::uint64_t ticks) override {

@@ -30,4 +30,4 @@ void Control::Execute(Host1x& host1x, u32 data) {
     host1x.GetSyncpointManager().WaitHost(data, syncpoint_value);
 }
 
-} // namespace Tegra::Host1x
+}

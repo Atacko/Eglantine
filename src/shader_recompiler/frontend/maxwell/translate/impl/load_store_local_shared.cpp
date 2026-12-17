@@ -93,7 +93,7 @@ IR::U32 LoadLocal(TranslatorVisitor& v, const IR::U32& word_offset, const IR::U3
     const IR::U1 in_bounds{v.ir.ILessThan(offset, local_memory_size, false)};
     return IR::U32{v.ir.Select(in_bounds, v.ir.LoadLocal(word_offset), v.ir.Imm32(0))};
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::LDL(u64 insn) {
     const auto [word_offset, offset]{WordOffset(*this, insn)};
@@ -153,7 +153,6 @@ void TranslatorVisitor::LDS(u64 insn) {
 void TranslatorVisitor::STL(u64 insn) {
     const auto [word_offset, offset]{WordOffset(*this, insn)};
     if (offset.IsImmediate()) {
-        // TODO: Support storing out of bounds at runtime
         if (offset.U32() >= env.LocalMemorySize()) {
             LOG_WARNING(Shader, "Storing local memory at {:#x} with a size of {:#x}, dropping",
                         offset.U32(), env.LocalMemorySize());
@@ -217,4 +216,4 @@ void TranslatorVisitor::STS(u64 insn) {
     }
 }
 
-} // namespace Shader::Maxwell
+}

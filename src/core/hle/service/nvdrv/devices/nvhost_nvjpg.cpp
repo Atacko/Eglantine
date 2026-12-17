@@ -57,4 +57,4 @@ NvResult nvhost_nvjpg::SetNVMAPfd(IoctlSetNvmapFD& params) {
     return NvResult::Success;
 }
 
-} // namespace Service::Nvidia::Devices
+}

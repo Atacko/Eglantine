@@ -43,4 +43,4 @@ IDebugFunctions::IDebugFunctions(Core::System& system_)
 
 IDebugFunctions::~IDebugFunctions() = default;
 
-} // namespace Service::AM
+}

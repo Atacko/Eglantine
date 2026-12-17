@@ -35,7 +35,7 @@ namespace Service {
 
 namespace {
 std::atomic<u64> g_next_creation_node_id{1};
-} // namespace
+}
 
 std::shared_ptr<const CreationNode> MakeCreationNode(
     CreationKind kind, std::string name, std::shared_ptr<const CreationNode> parent,
@@ -89,13 +89,10 @@ Result SessionRequestManager::CompleteSyncRequest(Kernel::KServerSession* server
                                                   HLERequestContext& context) {
     Result result = ResultSuccess;
 
-    // If the session has been converted to a domain, handle the domain request
     if (this->HasSessionRequestHandler(context)) {
         if (IsDomain() && context.HasDomainMessageHeader()) {
             result = HandleDomainSyncRequest(server_session, context);
-            // If there is no domain header, the regular session handler is used
         } else if (this->HasSessionHandler()) {
-            // If this manager has an associated HLE handler, forward the request to it.
             result = this->SessionHandler().HandleSyncRequest(*server_session, context);
         }
     } else {
@@ -119,10 +116,8 @@ Result SessionRequestManager::HandleDomainSyncRequest(Kernel::KServerSession* se
         return ResultSuccess;
     }
 
-    // Set domain handlers in HLE context, used for domain objects (IPC interfaces) as inputs
     ASSERT(context.GetManager().get() == this);
 
-    // If there is a DomainMessageHeader, then this is CommandType "Request"
     const auto& domain_message_header = context.GetDomainMessageHeader();
     const u32 object_id{domain_message_header.object_id};
     switch (domain_message_header.command) {
@@ -133,7 +128,7 @@ Result SessionRequestManager::HandleDomainSyncRequest(Kernel::KServerSession* se
                          "needed to return a new interface!",
                          object_id);
             ASSERT(false);
-            return ResultSuccess; // Ignore error if asserts are off
+            return ResultSuccess;
         }
         if (auto strong_ptr = this->DomainHandler(object_id - 1).lock()) {
             return strong_ptr->HandleSyncRequest(*server_session, context);
@@ -181,11 +176,9 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
     command_header = rp.PopRaw<IPC::CommandHeader>();
 
     if (command_header->IsCloseCommand()) {
-        // Close does not populate the rest of the IPC header
         return;
     }
 
-    // If handle descriptor is present, add size of it
     if (command_header->enable_handle_descriptor) {
         handle_descriptor_header = rp.PopRaw<IPC::HandleDescriptorHeader>();
         if (handle_descriptor_header->send_current_pid) {
@@ -193,7 +186,6 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
             rp.Skip(2, false);
         }
         if (incoming) {
-            // Populate the object lists with the data in the IPC request.
             for (u32 handle = 0; handle < handle_descriptor_header->num_handles_to_copy; ++handle) {
                 incoming_copy_handles.push_back(rp.Pop<Handle>());
             }
@@ -201,8 +193,6 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
                 incoming_move_handles.push_back(rp.Pop<Handle>());
             }
         } else {
-            // For responses we just ignore the handles, they're empty and will be populated when
-            // translating the response.
             rp.Skip(handle_descriptor_header->num_handles_to_copy, false);
             rp.Skip(handle_descriptor_header->num_handles_to_move, false);
         }
@@ -224,7 +214,6 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
     const auto buffer_c_offset = rp.GetCurrentOffset() + command_header->data_size;
 
     if (!command_header->IsTipc()) {
-        // Padding to align to 16 bytes
         rp.AlignWithPadding();
 
         const bool expect_domain_header = is_replay ? replay_is_domain_request : GetManager()->IsDomain();
@@ -232,8 +221,6 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
             ((command_header->type == IPC::CommandType::Request ||
               command_header->type == IPC::CommandType::RequestWithContext) ||
              !incoming)) {
-            // If this is an incoming message, only CommandType "Request" has a domain header
-            // All outgoing domain messages have the domain header, if only incoming has it
             if (incoming || domain_message_header) {
                 domain_message_header = rp.PopRaw<IPC::DomainMessageHeader>();
             } else {
@@ -250,7 +237,6 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
         if (domain_message_header &&
             domain_message_header->command ==
                 IPC::DomainMessageHeader::CommandType::CloseVirtualHandle) {
-            // CloseVirtualHandle command does not have SFC* or any data
             return;
         }
 
@@ -263,8 +249,6 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
 
     rp.SetCurrentOffset(buffer_c_offset);
 
-    // For Inline buffers, the response data is written directly to buffer_c_offset
-    // and in this case we don't have any BufferDescriptorC on the request.
     if (command_header->buf_c_descriptor_flags >
         IPC::CommandHeader::BufferDescriptorCFlag::InlineDescriptor) {
         if (command_header->buf_c_descriptor_flags ==
@@ -274,8 +258,6 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
             u32 num_buf_c_descriptors =
                 static_cast<u32>(command_header->buf_c_descriptor_flags.Value()) - 2;
 
-            // This is used to detect possible underflows, in case something is broken
-            // with the two ifs above and the flags value is == 0 || == 1.
             ASSERT(num_buf_c_descriptors < 14);
 
             for (u32 i = 0; i < num_buf_c_descriptors; ++i) {
@@ -287,7 +269,7 @@ void HLERequestContext::ParseCommandBuffer(u32_le* src_cmdbuf, bool incoming) {
     rp.SetCurrentOffset(data_payload_offset);
 
     command = rp.Pop<u32_le>();
-    rp.Skip(1, false); // The command is actually an u64, but we don't use the high part.
+    rp.Skip(1, false);
 }
 
 Result HLERequestContext::PopulateFromIncomingCommandBuffer(u32_le* src_cmdbuf) {
@@ -296,7 +278,6 @@ Result HLERequestContext::PopulateFromIncomingCommandBuffer(u32_le* src_cmdbuf) 
     ParseCommandBuffer(src_cmdbuf, true);
 
     if (command_header->IsCloseCommand()) {
-        // Close does not populate the rest of the IPC header
         return ResultSuccess;
     }
 
@@ -326,14 +307,11 @@ Result HLERequestContext::WriteToOutgoingCommandBuffer() {
         if (object) {
             R_TRY(handle_table.Add(kernel, &handle, object));
 
-            // Close our reference to the object, as it is being moved to the caller.
             object->Close(kernel);
         }
         cmd_buf[current_offset++] = handle;
     }
 
-    // Write the domain objects to the command buffer, these go after the raw untranslated data.
-    // TODO(Subv): This completely ignores C buffers.
 
     if (GetManager()->IsDomain()) {
         current_offset = domain_offset - static_cast<u32>(outgoing_domain_objects.size());
@@ -347,7 +325,6 @@ Result HLERequestContext::WriteToOutgoingCommandBuffer() {
         }
     }
 
-    // Copy the translated command buffer back into the thread's command buffer area.
     memory.WriteBlock(thread->GetTlsAddress(), cmd_buf.data(), write_size * sizeof(u32));
 
     return ResultSuccess;
@@ -455,7 +432,7 @@ std::size_t HLERequestContext::WriteBuffer(const void* buffer, std::size_t size,
     if (size > buffer_size) {
         LOG_CRITICAL(Core, "size ({:016X}) is greater than buffer_size ({:016X})", size,
                      buffer_size);
-        size = buffer_size; // TODO(bunnei): This needs to be HW tested
+        size = buffer_size;
     }
 
     if (is_buffer_b) {
@@ -485,7 +462,7 @@ std::size_t HLERequestContext::WriteBufferB(const void* buffer, std::size_t size
     if (size > buffer_size) {
         LOG_CRITICAL(Core, "size ({:016X}) is greater than buffer_size ({:016X})", size,
                      buffer_size);
-        size = buffer_size; // TODO(bunnei): This needs to be HW tested
+        size = buffer_size;
     }
 
     if (is_replay) {
@@ -506,7 +483,7 @@ std::size_t HLERequestContext::WriteBufferC(const void* buffer, std::size_t size
     if (size > buffer_size) {
         LOG_CRITICAL(Core, "size ({:016X}) is greater than buffer_size ({:016X})", size,
                      buffer_size);
-        size = buffer_size; // TODO(bunnei): This needs to be HW tested
+        size = buffer_size;
     }
 
     if (is_replay) {
@@ -638,4 +615,4 @@ std::string HLERequestContext::Description() const {
     return s.str();
 }
 
-} // namespace Service
+}

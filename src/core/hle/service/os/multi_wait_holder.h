@@ -10,7 +10,7 @@
 
 namespace Kernel {
 class KSynchronizationObject;
-} // namespace Kernel
+}
 
 namespace Service {
 
@@ -44,4 +44,4 @@ private:
     uintptr_t m_user_data{};
 };
 
-} // namespace Service
+}

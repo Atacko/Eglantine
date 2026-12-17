@@ -22,7 +22,6 @@ IApplicationProxyService::IApplicationProxyService(Core::System& system_,
     : ServiceFramework{system_, "appletOE"}, m_window_system{window_system} {
     static const FunctionInfo functions[] = {
         {0, D<&IApplicationProxyService::OpenApplicationProxy>, "OpenApplicationProxy"},
-        // Switch 2 SDKs open the proxy with OpenApplicationProxy2, same arguments.
         {10, D<&IApplicationProxyService::OpenApplicationProxy>, "OpenApplicationProxy2"},
         {2000, &IApplicationProxyService::StubReplyInterface, "OpenCompatApplicationFunctions"},
     };
@@ -50,4 +49,4 @@ std::shared_ptr<Applet> IApplicationProxyService::GetAppletFromProcessId(Process
     return m_window_system.GetByAppletResourceUserId(process_id.pid);
 }
 
-} // namespace Service::AM
+}

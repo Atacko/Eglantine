@@ -42,26 +42,25 @@ std::vector<u8> Copy(std::span<const u8> bytes) {
 constexpr size_t RemapEntrySize = 20;
 constexpr u32 DefaultBigPageSize = 0x20000;
 
-// Field offsets of the ioctl structs the journal looks into (nvhost_as_gpu.h, nvmap.h).
-constexpr size_t AllocAsBigPageSize = 8;     // IoctlAllocAsEx::big_page_size
-constexpr size_t AllocSpaceOffset = 16;      // IoctlAllocSpace::offset
+constexpr size_t AllocAsBigPageSize = 8;
+constexpr size_t AllocSpaceOffset = 16;
 constexpr size_t AllocSpaceSize = 24;
-constexpr size_t FreeSpaceOffset = 0;        // IoctlFreeSpace::offset
-constexpr size_t MapBufferFlags = 0;         // IoctlMapBufferEx::flags
-constexpr size_t MapBufferBufferOffset = 16; // IoctlMapBufferEx::buffer_offset
-constexpr size_t MapBufferMappingSize = 24;  // IoctlMapBufferEx::mapping_size
-constexpr size_t MapBufferOffset = 32;       // IoctlMapBufferEx::offset
+constexpr size_t FreeSpaceOffset = 0;
+constexpr size_t MapBufferFlags = 0;
+constexpr size_t MapBufferBufferOffset = 16;
+constexpr size_t MapBufferMappingSize = 24;
+constexpr size_t MapBufferOffset = 32;
 constexpr size_t MapBufferSize = 40;
-constexpr u32 MapBufferRemapFlag = 1u << 8;  // MappingFlags::Remap
-constexpr size_t UnmapBufferOffset = 0;      // IoctlUnmapBuffer::offset
-constexpr size_t RemapHandle = 4;            // IoctlRemapEntry::handle
-constexpr size_t RemapHandleOffset = 8;      // IoctlRemapEntry::handle_offset_big_pages
-constexpr size_t RemapAsOffset = 12;         // IoctlRemapEntry::as_offset_big_pages
-constexpr size_t RemapBigPages = 16;         // IoctlRemapEntry::big_pages
-constexpr size_t NvmapHandleOut = 4;        // IocCreateParams / IocFromIdParams::handle
-constexpr size_t NvmapHandleIn = 0;         // IocAllocParams / IocFreeParams::handle
+constexpr u32 MapBufferRemapFlag = 1u << 8;
+constexpr size_t UnmapBufferOffset = 0;
+constexpr size_t RemapHandle = 4;
+constexpr size_t RemapHandleOffset = 8;
+constexpr size_t RemapAsOffset = 12;
+constexpr size_t RemapBigPages = 16;
+constexpr size_t NvmapHandleOut = 4;
+constexpr size_t NvmapHandleIn = 0;
 
-} // namespace
+}
 
 JournalDevice IoctlJournal::DeviceFor(std::string_view name) {
     if (name == "/dev/nvmap") {
@@ -101,8 +100,8 @@ IoctlJournal::Op IoctlJournal::Classify(JournalDevice device, Ioctl command, u8 
             return Op::NvmapAlloc;
         case 0x5:
             return Op::NvmapFree;
-        case 0x9: // IocParam
-        case 0xe: // IocGetId
+        case 0x9:
+        case 0xe:
             return Op::Stateless;
         default:
             return Op::Taint;
@@ -112,17 +111,17 @@ IoctlJournal::Op IoctlJournal::Classify(JournalDevice device, Ioctl command, u8 
             return Op::Taint;
         }
         if (kind == 3) {
-            return cmd == 0x8 ? Op::Stateless : Op::Taint; // GetVARegions3
+            return cmd == 0x8 ? Op::Stateless : Op::Taint;
         }
         if (kind != 1) {
             return Op::Taint;
         }
         switch (cmd) {
-        case 0x1: // BindChannel
+        case 0x1:
             return Op::Keep;
-        case 0x9: // AllocAsEx
+        case 0x9:
             return Op::AsAllocAs;
-        case 0xb: // GetSyncRoMap: maps the syncpoint shim once
+        case 0xb:
             return Op::Setting;
         case 0x2:
             return Op::AsAllocSpace;
@@ -132,7 +131,7 @@ IoctlJournal::Op IoctlJournal::Classify(JournalDevice device, Ioctl command, u8 
             return Op::AsUnmap;
         case 0x6:
             return Op::AsMap;
-        case 0x8: // GetVARegions1
+        case 0x8:
             return Op::Stateless;
         case 0x14:
             return Op::AsRemap;
@@ -141,50 +140,48 @@ IoctlJournal::Op IoctlJournal::Classify(JournalDevice device, Ioctl command, u8 
         }
     case JournalDevice::Gpu:
         if (kind == 3) {
-            return Op::Stateless; // Switch 2 unknown ioctls: zeroed replies
+            return Op::Stateless;
         }
         if (kind == 2) {
-            return Op::Stateless; // SubmitGPFIFO with inline entries, Switch 2 stubs
+            return Op::Stateless;
         }
         switch (group) {
         case 0x0:
-            return Op::Stateless; // GetWaitbase
+            return Op::Stateless;
         case 'H':
             switch (cmd) {
-            case 0x8:  // SubmitGPFIFO: engine state is saved on its own
-            case 0x1b: // SubmitGPFIFO (kickoff)
+            case 0x8:
+            case 0x1b:
                 return Op::Stateless;
-            case 0x1:  // SetNVMAPfd
-            case 0x3:  // ChannelSetTimeout
-            case 0xb:  // ZCullBind
-            case 0xc:  // SetErrorNotifier
-            case 0xd:  // SetChannelPriority
-            case 0x1d: // ChannelSetTimeslice
+            case 0x1:
+            case 0x3:
+            case 0xb:
+            case 0xc:
+            case 0xd:
+            case 0x1d:
                 return Op::Setting;
-            case 0x9:  // AllocateObjectContext: one per class
-            case 0x18: // AllocGPFIFOEx
-            case 0x1a: // AllocGPFIFOEx2
+            case 0x9:
+            case 0x18:
+            case 0x1a:
                 return Op::Keep;
             default:
-                return Op::Stateless; // Switch 2 unknown ioctls: echo stubs
+                return Op::Stateless;
             }
         case 'G':
-            return cmd == 0x14 ? Op::Setting : Op::Stateless; // SetClientData / GetClientData
+            return cmd == 0x14 ? Op::Setting : Op::Stateless;
         default:
             return Op::Stateless;
         }
     case JournalDevice::CtrlGpu:
         if (kind == 1 && group == 'G' && cmd == 0x3) {
-            // ZBCSetTable: adds to (or refcounts) the device's clear-value table; replaying the
-            // calls in order rebuilds it (Yoshi sets entries at boot).
             return Op::Keep;
         }
-        return Op::Stateless; // queries, FlushL2, Switch 2 stubs
+        return Op::Stateless;
     case JournalDevice::Ctrl:
         if (kind == 1 && group == 0x0 && cmd == 0x1b) {
-            return Op::Stateless; // NvOsGetConfigU32
+            return Op::Stateless;
         }
-        return Op::Taint; // syncpoint events and waits
+        return Op::Taint;
     case JournalDevice::Other:
         return Op::Taint;
     }
@@ -289,7 +286,7 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
         const u32 handle = ReadAt<u32>(input, NvmapHandleIn);
         const auto it = nvmap_handles.find(handle);
         if (it == nvmap_handles.end()) {
-            return; // a handle an HLE service made for itself
+            return;
         }
         auto& object = it->second;
         if (--object.references <= 0) {
@@ -304,7 +301,6 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
             Erase(object.from_ids.back());
             object.from_ids.pop_back();
         } else {
-            // Drops the Create's own reference while FromId ones remain: keep the Free.
             object.entries.push_back(Add(make(false)));
         }
         break;
@@ -333,7 +329,6 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
             Erase(it->second);
             as_spaces.erase(it);
         }
-        // Fixed mappings inside the space go with it.
         for (auto it = as_maps.lower_bound({fd, offset});
              it != as_maps.end() && it->first.first == fd && it->first.second < end;) {
             Erase(it->second.map);
@@ -342,7 +337,6 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
             }
             it = as_maps.erase(it);
         }
-        // Sparse remaps inside the space go with it too.
         if (auto it = as_remaps.lower_bound({fd, 0});
             it != as_remaps.end() && it->first.first == fd) {
             const auto bps_it = as_big_page_sizes.find(fd);
@@ -415,7 +409,6 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
         break;
     }
     case Op::AsRemap: {
-        // Keep non-overlapping page ranges by trimming/splitting earlier remaps on partial overlap.
         if (input.size() % RemapEntrySize != 0) {
             SetTaint("Remap with a partial entry");
             return;
@@ -501,7 +494,6 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
 void IoctlJournal::OnClose(DeviceFD fd, JournalDevice device) {
     std::scoped_lock lk{mutex};
     if (device == JournalDevice::Nvmap) {
-        // nvmap handles outlive the fd that made them: replay them through any nvmap fd.
         for (auto& [seq, entry] : live) {
             if (entry.fd == fd) {
                 entry.fd = -1;
@@ -514,8 +506,6 @@ void IoctlJournal::OnClose(DeviceFD fd, JournalDevice device) {
         if (e.fd == fd) {
             return true;
         }
-        // An address space's BindChannel names the channel fd in its input: once that channel
-        // is closed the bind is gone too (and the fd number may come back as another device).
         if (device == JournalDevice::Gpu && e.device == static_cast<u8>(JournalDevice::AsGpu)) {
             Ioctl command{};
             command.raw = e.command;
@@ -554,4 +544,4 @@ bool IoctlJournal::Empty() const {
     return live.empty() && taint.empty();
 }
 
-} // namespace Service::Nvidia
+}

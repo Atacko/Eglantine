@@ -1,0 +1,31 @@
+---
+title: "ADR 0004: NUP archives are byte-identical"
+sidebar_label: "0004 NUP determinism"
+---
+
+# ADR 0004: NUP archives are byte-identical
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+A packed NUP archive can be created on any host platform. Identical inputs must
+produce identical archives so they can be compared, resumed, and shared without
+platform-specific compression differences.
+
+## Decision
+
+Zstd compression always runs single-threaded and sets every frame parameter
+explicitly: compression level, zero workers, content size present, no checksum,
+and no dictionary ID. The pledged input size records the content size in the
+frame header as the format requires.
+
+The container keeps a compressed stream in memory only while it fits half of
+the 512 MiB decompression cache. Files above the 256 MiB raw threshold are
+stored raw because decompressing a larger stream to a temporary file would cost
+unexpected time and disk space.
+
+Archives are written as `<archive>.part` and renamed on completion. An existing
+archive is never overwritten. A cancelled or failed low-storage run keeps its
+partial archive and journal so rerunning with the same arguments can resume.

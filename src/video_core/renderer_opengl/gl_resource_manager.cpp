@@ -130,7 +130,6 @@ void OGLSync::Create() {
     if (handle != 0)
         return;
 
-    // Don't profile here, this one is expected to happen ingame.
     handle = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 }
 
@@ -138,15 +137,11 @@ void OGLSync::Release() {
     if (handle == 0)
         return;
 
-    // Don't profile here, this one is expected to happen ingame.
     glDeleteSync(handle);
     handle = 0;
 }
 
 bool OGLSync::IsSignaled() const noexcept {
-    // At least on Nvidia, glClientWaitSync with a timeout of 0
-    // is faster than glGetSynciv of GL_SYNC_STATUS.
-    // Timeout of 0 means this check is non-blocking.
     const auto sync_status = glClientWaitSync(handle, 0, 0);
     ASSERT(sync_status != GL_WAIT_FAILED);
     return sync_status != GL_TIMEOUT_EXPIRED;
@@ -156,10 +151,6 @@ void OGLFramebuffer::Create() {
     if (handle != 0)
         return;
 
-    // Bind to READ_FRAMEBUFFER to stop Nvidia's driver from creating an EXT_framebuffer instead of
-    // a core framebuffer. EXT framebuffer attachments have to match in size and can be shared
-    // across contexts. yuzu doesn't share framebuffers across contexts and we need attachments with
-    // mismatching size, this is why core framebuffers are preferred.
     glGenFramebuffers(1, &handle);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, handle);
 }
@@ -202,4 +193,4 @@ void OGLTransformFeedback::Release() {
     handle = 0;
 }
 
-} // namespace OpenGL
+}

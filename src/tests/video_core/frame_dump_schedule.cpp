@@ -14,7 +14,7 @@
 namespace {
 using Vulkan::FrameDumpSchedule;
 using Step = FrameDumpSchedule::Step;
-} // Anonymous namespace
+}
 
 TEST_CASE("Frame dump schedule is idle until configured or armed", "[frame_dump_schedule]") {
     FrameDumpSchedule schedule;
@@ -28,7 +28,6 @@ TEST_CASE("Frame dump schedule records sampled textures for an armed sampled cap
     FrameDumpSchedule schedule;
     REQUIRE(schedule.Arm(true, false, 7));
     REQUIRE_FALSE(Vulkan::RecordingSampledTextures());
-    // The pipelines read the flag while the captured frame is drawn, between Start and Finish.
     REQUIRE(schedule.Tick(0.0) == Step::Start);
     REQUIRE(schedule.Capturing());
     REQUIRE(schedule.Sampled());
@@ -41,7 +40,6 @@ TEST_CASE("Frame dump schedule records sampled textures for an armed sampled cap
     REQUIRE_FALSE(Vulkan::RecordingSampledTextures());
     REQUIRE(schedule.Tick(0.0) == Step::None);
 
-    // The next request decides again: this one does not read sampled textures back.
     REQUIRE(schedule.Arm(false, false, 8));
     REQUIRE(schedule.Tick(0.0) == Step::Start);
     REQUIRE(schedule.CaptureId() == 8);
@@ -64,7 +62,6 @@ TEST_CASE("Frame dump schedule records buffers independently of sampled textures
     REQUIRE(schedule.Tick(0.0) == Step::Start);
     REQUIRE(schedule.Buffers());
     REQUIRE_FALSE(schedule.Sampled());
-    // Buffers come from the buffer cache's bindings, not from the pipelines' sampled list.
     REQUIRE_FALSE(Vulkan::RecordingSampledTextures());
     REQUIRE(schedule.Tick(0.0) == Step::Finish);
     REQUIRE(schedule.Arm(true, true, 4));

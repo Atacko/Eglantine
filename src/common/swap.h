@@ -5,8 +5,6 @@
 // SPDX-FileCopyrightText: 2012 Dolphin Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Official git repository and contact information can be found at
-// https://github.com/hrydgard/ppsspp and http://www.ppsspp.org/.
 
 #pragma once
 
@@ -19,10 +17,6 @@
 namespace Common {
 
 #if defined(__Bitrig__) || defined(__OpenBSD__)
-// We'll redefine swap16, swap32, swap64 as inline functions
-// but OpenBSD is like "wow I bring my own stuff"
-// It would be nice if we could use them without C++ namespace shenanigans
-// But alas :)
 #undef swap16
 #undef swap32
 #undef swap64
@@ -49,9 +43,6 @@ namespace Common {
     return __builtin_bswap64(data);
 }
 #else
-// Generic implementation - compiler will optimise these into their respective
-// __builtin_byteswapXX() and such; if not, the compiler is stupid and we probably
-// have bigger problems to worry about :)
 [[nodiscard]] inline u16 swap16(u16 data) noexcept {
     return (data >> 8) | (data << 8);
 }
@@ -85,7 +76,7 @@ namespace Common {
     return f;
 }
 
-} // Namespace Common
+}
 
 template <typename T, typename F>
 struct SwapStructT {
@@ -142,16 +133,13 @@ public:
         return double(swap());
     }
 
-    // +v
     SwappedT operator+() const {
         return +swap();
     }
-    // -v
     SwappedT operator-() const {
         return -swap();
     }
 
-    // v / 5
     SwappedT operator/(const SwappedT& i) const {
         return swap() / i.swap();
     }
@@ -160,7 +148,6 @@ public:
         return swap() / i;
     }
 
-    // v * 5
     SwappedT operator*(const SwappedT& i) const {
         return swap() * i.swap();
     }
@@ -169,7 +156,6 @@ public:
         return swap() * i;
     }
 
-    // v + 5
     SwappedT operator+(const SwappedT& i) const {
         return swap() + i.swap();
     }
@@ -177,7 +163,6 @@ public:
     SwappedT operator+(const S& i) const {
         return swap() + T(i);
     }
-    // v - 5
     SwappedT operator-(const SwappedT& i) const {
         return swap() - i.swap();
     }
@@ -186,7 +171,6 @@ public:
         return swap() - T(i);
     }
 
-    // v += 5
     SwappedT& operator+=(const SwappedT& i) {
         value = swap(swap() + i.swap());
         return *this;
@@ -196,7 +180,6 @@ public:
         value = swap(swap() + T(i));
         return *this;
     }
-    // v -= 5
     SwappedT& operator-=(const SwappedT& i) {
         value = swap(swap() - i.swap());
         return *this;
@@ -207,31 +190,25 @@ public:
         return *this;
     }
 
-    // ++v
     SwappedT& operator++() {
         value = swap(swap() + 1);
         return *this;
     }
-    // --v
     SwappedT& operator--() {
         value = swap(swap() - 1);
         return *this;
     }
 
-    // v++
     SwappedT operator++(int) {
         SwappedT old = *this;
         value = swap(swap() + 1);
         return old;
     }
-    // v--
     SwappedT operator--(int) {
         SwappedT old = *this;
         value = swap(swap() - 1);
         return old;
     }
-    // Comparison
-    // v == i
     bool operator==(const SwappedT& i) const {
         return swap() == i.swap();
     }
@@ -240,7 +217,6 @@ public:
         return swap() == i;
     }
 
-    // v != i
     bool operator!=(const SwappedT& i) const {
         return swap() != i.swap();
     }
@@ -249,7 +225,6 @@ public:
         return swap() != i;
     }
 
-    // v > i
     bool operator>(const SwappedT& i) const {
         return swap() > i.swap();
     }
@@ -258,7 +233,6 @@ public:
         return swap() > i;
     }
 
-    // v < i
     bool operator<(const SwappedT& i) const {
         return swap() < i.swap();
     }
@@ -267,7 +241,6 @@ public:
         return swap() < i;
     }
 
-    // v >= i
     bool operator>=(const SwappedT& i) const {
         return swap() >= i.swap();
     }
@@ -276,7 +249,6 @@ public:
         return swap() >= i;
     }
 
-    // v <= i
     bool operator<=(const SwappedT& i) const {
         return swap() <= i.swap();
     }
@@ -285,12 +257,10 @@ public:
         return swap() <= i;
     }
 
-    // logical
     SwappedT operator!() const {
         return !swap();
     }
 
-    // bitmath
     SwappedT operator~() const {
         return ~swap();
     }
@@ -366,10 +336,7 @@ public:
         return *this;
     }
 
-    // Member
-    /** todo **/
 
-    // Arithmetic
     template <typename S, typename T2, typename F2>
     friend S operator+(const S& p, const SwappedT v);
 
@@ -385,18 +352,15 @@ public:
     template <typename S, typename T2, typename F2>
     friend S operator%(const S& p, const SwappedT v);
 
-    // Arithmetic + assignments
     template <typename S, typename T2, typename F2>
     friend S operator+=(const S& p, const SwappedT v);
 
     template <typename S, typename T2, typename F2>
     friend S operator-=(const S& p, const SwappedT v);
 
-    // Bitmath
     template <typename S, typename T2, typename F2>
     friend S operator&(const S& p, const SwappedT v);
 
-    // Comparison
     template <typename S, typename T2, typename F2>
     friend bool operator<(const S& p, const SwappedT v);
 
@@ -416,7 +380,6 @@ public:
     friend bool operator==(const S& p, const SwappedT v);
 };
 
-// Arithmetic
 template <typename S, typename T, typename F>
 S operator+(const S& i, const SwapStructT<T, F> v) {
     return i + v.swap();
@@ -442,7 +405,6 @@ S operator%(const S& i, const SwapStructT<T, F> v) {
     return i % v.swap();
 }
 
-// Arithmetic + assignments
 template <typename S, typename T, typename F>
 S& operator+=(S& i, const SwapStructT<T, F> v) {
     i += v.swap();
@@ -455,13 +417,11 @@ S& operator-=(S& i, const SwapStructT<T, F> v) {
     return i;
 }
 
-// Logical
 template <typename S, typename T, typename F>
 S operator&(const S& i, const SwapStructT<T, F> v) {
     return i & v.swap();
 }
 
-// Comparison
 template <typename S, typename T, typename F>
 bool operator<(const S& p, const SwapStructT<T, F> v) {
     return p < v.swap();
@@ -558,20 +518,18 @@ protected:
     }
 };
 
-struct SwapTag {}; // Use the different endianness from the system
-struct KeepTag {}; // Use the same endianness as the system
+struct SwapTag {};
+struct KeepTag {};
 
 template <typename T, typename Tag>
 struct AddEndian;
 
-// KeepTag specializations
 
 template <typename T>
 struct AddEndian<T, KeepTag> {
     using type = T;
 };
 
-// SwapTag specializations
 
 template <>
 struct AddEndian<u8, SwapTag> {
@@ -629,11 +587,9 @@ struct AddEndian<T, SwapTag> {
     using type = SwapEnumT<T>;
 };
 
-// Alias LETag/BETag as KeepTag/SwapTag depending on the system
 using LETag = std::conditional_t<std::endian::native == std::endian::little, KeepTag, SwapTag>;
 using BETag = std::conditional_t<std::endian::native == std::endian::big, KeepTag, SwapTag>;
 
-// Aliases for LE types
 using u16_le = AddEndian<u16, LETag>::type;
 using u32_le = AddEndian<u32, LETag>::type;
 using u64_le = AddEndian<u64, LETag>::type;
@@ -648,7 +604,6 @@ using enum_le = std::enable_if_t<std::is_enum_v<T>, typename AddEndian<T, LETag>
 using float_le = AddEndian<float, LETag>::type;
 using double_le = AddEndian<double, LETag>::type;
 
-// Aliases for BE types
 using u16_be = AddEndian<u16, BETag>::type;
 using u32_be = AddEndian<u32, BETag>::type;
 using u64_be = AddEndian<u64, BETag>::type;

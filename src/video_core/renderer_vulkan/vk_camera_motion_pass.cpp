@@ -83,7 +83,7 @@ constexpr VkImageSubresourceRange COLOR_RANGE{
     .layerCount = 1,
 };
 
-} // Anonymous namespace
+}
 
 CameraMotionPass::CameraMotionPass(const Device& device_, Scheduler& scheduler_,
                                    DescriptorPool& descriptor_pool,
@@ -119,7 +119,7 @@ CameraMotionPass::~CameraMotionPass() = default;
 
 void CameraMotionPass::CreateImage(VkExtent2D size) {
     if (image) {
-        scheduler.Finish(); // the old image may still be in use
+        scheduler.Finish();
     }
     image = memory_allocator.CreateImage(VkImageCreateInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -183,7 +183,6 @@ void CameraMotionPass::Record(VkImageView depth, VkExtent2D size,
         .size = {static_cast<s32>(size.width), static_cast<s32>(size.height)},
     };
     scheduler.Record([this, descriptor_data, constants, size](vk::CommandBuffer cmdbuf) {
-        // The scene's draws wrote the depth; the last evaluation read the motion vectors.
         const VkMemoryBarrier barrier{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -202,8 +201,7 @@ void CameraMotionPass::Record(VkImageView depth, VkExtent2D size,
         cmdbuf.Dispatch((size.width + GROUP_SIZE - 1) / GROUP_SIZE,
                         (size.height + GROUP_SIZE - 1) / GROUP_SIZE, 1);
     });
-    // The pass binds its own pipeline and descriptors on the command buffer.
     scheduler.InvalidateState();
 }
 
-} // namespace Vulkan
+}

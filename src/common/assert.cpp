@@ -24,7 +24,7 @@ void AssertFailSoftImpl() {
 #   else
         exit(1);
 #   endif
-#else // POSIX ^^^ _MSC_VER vvv
+#else
         DebugBreak();
 #endif
     }

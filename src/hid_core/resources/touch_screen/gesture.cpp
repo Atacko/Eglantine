@@ -13,7 +13,6 @@ Gesture::~Gesture() = default;
 Result Gesture::Activate() {
     std::scoped_lock lock{mutex};
 
-    // TODO: Result result = CreateThread();
     Result result = ResultSuccess;
     if (result.IsError()) {
         return result;
@@ -22,7 +21,6 @@ Result Gesture::Activate() {
     result = touch_resource->ActivateGesture();
 
     if (result.IsError()) {
-        // TODO: StopThread();
     }
 
     return result;
@@ -41,7 +39,6 @@ Result Gesture::Deactivate() {
         return result;
     }
 
-    // TODO: return StopThread();
     return ResultSuccess;
 }
 
@@ -50,4 +47,4 @@ Result Gesture::IsActive(bool& out_is_active) const {
     return ResultSuccess;
 }
 
-} // namespace Service::HID
+}

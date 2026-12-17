@@ -70,7 +70,6 @@ std::string Read(const FileSys::VirtualFile& f) {
     return out;
 }
 
-// Enough of an NPDM for the packer: the program ID at ACI0 + 0x10.
 std::string Npdm(u64 program_id) {
     std::string npdm(0x100, '\0');
     npdm.replace(0x80, 4, "ACI0");
@@ -104,7 +103,6 @@ struct RawFile {
     u8 codec;
 };
 
-// Reads the file records straight from the TOC, which NupContainer does not expose.
 std::vector<RawFile> RawFiles(const std::string& nup) {
     const u64 toc = Le(nup, 0x08, 8);
     const u64 packages = Le(nup, toc + 0x04, 4);
@@ -127,7 +125,6 @@ std::vector<RawFile> RawFiles(const std::string& nup) {
     return out;
 }
 
-// Every file under `dir` with its contents, keyed by its path relative to `dir`.
 std::map<std::string, std::string> SourceTree(const fs::path& dir) {
     std::map<std::string, std::string> out;
     for (const auto& entry : fs::recursive_directory_iterator(dir)) {
@@ -195,7 +192,6 @@ void SetLe(std::string& buf, size_t at, u64 value, size_t bytes) {
     }
 }
 
-// Applies `patch` to a valid archive, fixes up the TOC hash and opens the result.
 template <typename Patch>
 Loader::ResultStatus StatusAfterPatch(std::string nup, Patch&& patch) {
     const u64 toc = Le(nup, 0x08, 8);
@@ -206,7 +202,7 @@ Loader::ResultStatus StatusAfterPatch(std::string nup, Patch&& patch) {
     return NupContainer{std::make_shared<FileSys::VectorVfsFile>(data, "bad.nup")}.GetStatus();
 }
 
-} // namespace
+}
 
 TEST_CASE("NUP packs base, updates and add-ons and reads back through NupContainer", "[nup]") {
     TempDir t;
@@ -276,12 +272,10 @@ TEST_CASE("NUP packs base, updates and add-ons and reads back through NupContain
     REQUIRE(empty.extent_size == 0);
     REQUIRE(empty.codec == 0);
     REQUIRE(empty.sha256 == Sha256(""));
-    // Highly compressible, but above the raw threshold.
     const auto& big = by_name.at("big.bin").at(0);
     REQUIRE(big.codec == 0);
     REQUIRE(big.extent_size == 64 * 1024);
     REQUIRE(big.sha256 == Sha256(std::string(64 * 1024, 'b')));
-    // Incompressible, so stored raw.
     const auto& random = by_name.at("random.bin").at(0);
     REQUIRE(random.codec == 0);
     REQUIRE(random.extent_size == 3000);
@@ -311,7 +305,6 @@ TEST_CASE("NUP reads zstd members above the memory cache through a temporary fil
     const auto spill_dir = t.path / "spill";
     FileSys::RealVfsFilesystem real;
     {
-        // Members above 32 KiB do not fit the 64 KiB cache budget and are spilled to disk.
         NupContainer nup{real.OpenFile(archive.string(), FileSys::OpenMode::Read), 64 * 1024,
                          spill_dir};
         REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
@@ -336,7 +329,6 @@ TEST_CASE("NUP reads zstd members above the memory cache through a temporary fil
 #ifdef _WIN32
         REQUIRE(std::distance(fs::directory_iterator(spill_dir), fs::directory_iterator{}) > 0);
 #else
-        // Unlinked while open: nothing is left behind even if the process dies.
         REQUIRE(std::distance(fs::directory_iterator(spill_dir), fs::directory_iterator{}) == 0);
 #endif
         REQUIRE(PackedTree(nup.GetRomFSDir(0)) == SourceTree(root / "Base/RomFS"));
@@ -370,7 +362,6 @@ TEST_CASE("NUP rejects a TOC whose counts or offsets wrap", "[nup]") {
     const auto no_patch = [](std::string&, u64) {};
     REQUIRE(StatusAfterPatch(nup, no_patch) == Loader::ResultStatus::Success);
 
-    // 2^61 directories wrap dir_count * 0x18 back to the real record size.
     REQUIRE(StatusAfterPatch(nup, [](std::string& buf, u64 toc) {
                 SetLe(buf, toc + 0x08, Le(buf, toc + 0x08, 8) + (1ULL << 61), 8);
             }) == Loader::ResultStatus::ErrorNUPBadFormat);
@@ -378,7 +369,6 @@ TEST_CASE("NUP rejects a TOC whose counts or offsets wrap", "[nup]") {
     const auto first_dir = [](const std::string& buf, u64 toc) {
         return toc + 0x30 + Le(buf, toc + 0x04, 4) * 0x40;
     };
-    // first_child + child_count wraps to a small value.
     REQUIRE(StatusAfterPatch(nup, [&](std::string& buf, u64 toc) {
                 SetLe(buf, first_dir(buf, toc) + 0x08, 0xFFFFFFFF, 4);
                 SetLe(buf, first_dir(buf, toc) + 0x0C, 2, 4);
@@ -392,7 +382,6 @@ TEST_CASE("NUP rejects a directory that contains its own ancestor", "[nup]") {
     const auto archive = t.path / "Game.nup";
     REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
 
-    // Give the base RomFS directory the same children as the package root, which lists it.
     REQUIRE(StatusAfterPatch(ReadAll(archive), [](std::string& buf, u64 toc) {
                 const u64 dirs = toc + 0x30 + Le(buf, toc + 0x04, 4) * 0x40;
                 const u64 root_dir = Le(buf, toc + 0x30 + 0x08, 4);
@@ -481,7 +470,6 @@ TEST_CASE("NUP low storage resumes and deletes the packed sources", "[nup]") {
     REQUIRE_FALSE(fs::exists(root / "Base/ExeFS"));
     REQUIRE_FALSE(fs::exists(root / "updates"));
     REQUIRE_FALSE(fs::exists(root / "dlc"));
-    // The listing is not packed, so it is left behind with the folders holding it.
     REQUIRE(ReadAll(root / "Base/RomFS/.listing") == "listing");
     REQUIRE_FALSE(fs::exists(root / "Base/RomFS/shared.bin"));
 
@@ -495,7 +483,6 @@ TEST_CASE("NUP low storage resumes and deletes the packed sources", "[nup]") {
     REQUIRE(PackedTree(nup.GetRomFSDir(0)) == SourceTree(copy / "Base/RomFS"));
     REQUIRE(PackedTree(nup.GetRomFSDir(1)) == SourceTree(copy / "updates/65536/romfs"));
 
-    // The resumed archive matches one packed in a single pass.
     const auto again = t.path / "again.nup";
     REQUIRE(FileSys::Nup::PackDump(copy, again) == FileSys::Nup::PackResult::Success);
     REQUIRE(ReadAll(archive) == ReadAll(again));
@@ -519,14 +506,10 @@ TEST_CASE("NUP rejects overwrite and a dump without NPDM", "[nup]") {
     REQUIRE_FALSE(fs::exists(archive.string() + ".part"));
 }
 
-// Archives are meant to be byte-identical on every platform. A change to this hash means
-// packing a dump no longer reproduces archives made by earlier builds (for example after a zstd
-// update), so make it deliberately.
 TEST_CASE("NUP output is reproducible", "[nup]") {
     TempDir t;
     const auto root = t.path / "Game";
     MakeDump(root);
-    // Large and compressible, so it covers what used to be zstd's multithreaded path.
     Put(root / "Base/RomFS/large.bin", [] {
         std::string data(20 * 1024 * 1024, '\0');
         u32 x = 1;
@@ -543,7 +526,6 @@ TEST_CASE("NUP output is reproducible", "[nup]") {
     for (const u8 b : Sha256(ReadAll(archive))) {
         hex += fmt::format("{:02x}", b);
     }
-    // The mixed-case Base/RomFS directory supplies base version 1.0.0 on every platform.
     REQUIRE(hex == "718231e0974ca04c7be7bd6ed4334015b777c6e5f1ed51de23f899f81ee004ab");
 }
 
@@ -554,7 +536,6 @@ TEST_CASE("NUP writes metadata overrides to the base and the newest update", "[n
     const auto probed = FileSys::Nup::ProbeMetadata(root);
     REQUIRE(probed.title_name.empty());
     REQUIRE(probed.icon.empty());
-    // The version comes from the RomFS resource size table of the newest update that has one.
     REQUIRE(probed.display_version == "1.1.0");
     REQUIRE(probed.version_source == "update 65536");
 
@@ -786,7 +767,6 @@ TEST_CASE("NUP extract fails on a member whose contents do not match its SHA-256
     const auto archive = t.path / "Game.nup";
     REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
 
-    // Zero one stored extent in place: sizes and the TOC stay valid, only the bytes change.
     auto nup = ReadAll(archive);
     const auto records = RawFiles(nup);
     const auto it = std::ranges::find_if(
@@ -877,8 +857,6 @@ TEST_CASE("NUP loader exposes title and publisher through control data", "[nup]"
 TEST_CASE("NUP loader reads base metadata when the program boots from the update", "[nup]") {
     TempDir t;
     const auto root = t.path / "Game";
-    // The base package carries application metadata but no executable, so the program boots
-    // from the update while the library still reads the base metadata.
     Put(root / "base/romfs/shared.bin", "base data");
     Put(root / "updates/65536/exefs/main", "update main");
     Put(root / "updates/65536/exefs/main.npdm", Npdm(TitleId));
@@ -930,7 +908,6 @@ TEST_CASE("NUP edit applies name/icon/version to a metadata-less dump", "[nup]")
     const auto root = t.path / "Game";
     MakeDump(root);
     const auto archive = t.path / "Game.nup";
-    // No metadata overrides: base has no title, icon or publisher, like a bare dump.
     REQUIRE(FileSys::Nup::PackDump(root, archive) == FileSys::Nup::PackResult::Success);
     {
         FileSys::RealVfsFilesystem real;
@@ -997,7 +974,6 @@ TEST_CASE("NUP edits localized titles and keeps the rest", "[nup]") {
     REQUIRE(FileSys::Nup::ProbeNupMetadata(archive).localized_titles ==
             edit.localized_titles.value());
 
-    // Editing only the default name leaves the localized titles alone; an empty list clears them.
     FileSys::Nup::MetadataEdit rename;
     rename.title_name = "Renamed";
     REQUIRE(FileSys::Nup::EditNupMetadata(archive, rename, &error) ==
@@ -1031,7 +1007,6 @@ TEST_CASE("NUP exposes only the newest DLC RomFS for the running application", "
         REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
         addons = nup.GetAddonRomFS(TitleId);
         REQUIRE(nup.GetAddonRomFS(0x0400ABCD00030000ULL).empty());
-        // Listing matches the mounted selection without opening any RomFS.
         const auto packages = nup.GetAddonPackages(TitleId);
         REQUIRE(packages.size() == 2);
         REQUIRE(packages[0].title_id == TitleId + 0x1001);
@@ -1040,7 +1015,6 @@ TEST_CASE("NUP exposes only the newest DLC RomFS for the running application", "
         REQUIRE(packages[1].version == 0);
         REQUIRE(nup.GetAddonPackages(0x0400ABCD00030000ULL).empty());
     }
-    // The loader reports the same selection to frontends listing add-on content.
     {
         Loader::AppLoader_NUP loader{real.OpenFile(archive.string(), FileSys::OpenMode::Read)};
         std::vector<std::pair<u64, u32>> content;
@@ -1051,7 +1025,6 @@ TEST_CASE("NUP exposes only the newest DLC RomFS for the running application", "
         REQUIRE(content[1].first == TitleId + 0x1002);
         REQUIRE(content[1].second == 0);
     }
-    // Published RomFS files must retain their backing container after loader teardown.
     REQUIRE(addons.size() == 2);
     REQUIRE(addons[0].first == TitleId + 0x1001);
     auto first = FileSys::ExtractRomFS(addons[0].second);
@@ -1100,7 +1073,6 @@ TEST_CASE("NUP preserves edition control metadata and legacy DLC ownership", "[n
     const auto data = FileSys::ExtractRomFS(addons[0].second);
     REQUIRE(data);
     REQUIRE(Read(data->GetFile("addon.bin")) == "addon data");
-    // The edition program follows its NACP to the legacy DLC base, not its own title ID.
     std::vector<std::pair<u64, u32>> content;
     REQUIRE(loader.ReadAddOnContent(content) == Loader::ResultStatus::Success);
     REQUIRE(content.size() == 1);
@@ -1108,13 +1080,12 @@ TEST_CASE("NUP preserves edition control metadata and legacy DLC ownership", "[n
     REQUIRE(content[0].second == 0);
     REQUIRE(StatusAfterPatch(ReadAll(archive), [](std::string& bytes_, u64 toc) {
                 const u64 meta = Le(bytes_, toc + 0x30 + 0x20, 8);
-                REQUIRE(Le(bytes_, meta, 2) == 1); // The first TLV is the NPDM.
-                SetLe(bytes_, meta, 2, 2); // A short NPDM cannot be accepted as a raw NACP.
+                REQUIRE(Le(bytes_, meta, 2) == 1);
+                SetLe(bytes_, meta, 2, 2);
             }) == Loader::ResultStatus::ErrorNUPBadFormat);
 }
 
 TEST_CASE("NUP keeps every program of a multi-program application", "[nup]") {
-    // A Switch 2 Edition style title: program index 1 starts and reads program index 0.
     constexpr u64 Index0 = TitleId;
     constexpr u64 Index1 = TitleId + 1;
     TempDir t;
@@ -1142,14 +1113,12 @@ TEST_CASE("NUP keeps every program of a multi-program application", "[nup]") {
     NupContainer nup{real.OpenFile(archive.string(), FileSys::OpenMode::Read)};
     REQUIRE(nup.GetStatus() == Loader::ResultStatus::Success);
     REQUIRE(nup.GetProgramIds() == std::vector<u64>{Index0, Index1});
-    // base/ is the program that starts, even though index 0 sorts first.
     REQUIRE(nup.FindLaunchProgram() == Index1);
     REQUIRE(nup.FindLaunchProgram(0) == Index1);
     const auto base1 = nup.FindBasePackage();
     REQUIRE(base1.has_value());
     REQUIRE(nup.GetPackages()[*base1].title_id == Index1);
     REQUIRE(nup.GetPackages()[*base1].launch_program);
-    // Each program takes only its own updates.
     REQUIRE(nup.GetPackages()[*nup.FindBestUpdatePackage()].version == 65536);
     REQUIRE(nup.GetPackages()[*nup.FindBestUpdatePackage(Index0)].version == 131072);
     REQUIRE(Read(nup.GetProgramRomFSDir(Index1)->GetFile("one.bin")) == "one updated");
@@ -1171,7 +1140,6 @@ TEST_CASE("NUP keeps every program of a multi-program application", "[nup]") {
     FileSys::VirtualFile missing;
     REQUIRE(loader.ReadProgramRomFS(TitleId + 2, missing) != Loader::ResultStatus::Success);
 
-    // A relaunch with a program index starts that program instead.
     REQUIRE(nup.FindLaunchProgram(1) == Index1);
 
     const auto out = t.path / "Extracted";
@@ -1185,8 +1153,6 @@ TEST_CASE("NUP keeps every program of a multi-program application", "[nup]") {
 }
 
 TEST_CASE("NUP packs a dump with program/<index> folders", "[nup]") {
-    // A Switch 2 Edition update dump: program 0 is the Switch 1 game, program 1 the edition,
-    // and the add-on carries its own base and update.
     constexpr u64 Switch1 = 0x0100ABCD00010000ULL;
     constexpr u64 Edition = 0x0400ABCD00010001ULL;
     constexpr u64 Addon = 0x0100ABCD00011001ULL;
@@ -1229,7 +1195,6 @@ TEST_CASE("NUP packs a dump with program/<index> folders", "[nup]") {
                 "RegionLangMask.txt")) == "mask");
     REQUIRE(Read(nup.GetProgramRomFSDir(Switch1)->GetFile("data.bin")) == "switch 1 data");
 
-    // Only the newest add-on tree is packed, with its version.
     const auto addons = nup.GetAddonPackages(Switch1);
     REQUIRE(addons.size() == 1);
     REQUIRE(addons[0].title_id == Addon);
@@ -1241,7 +1206,6 @@ TEST_CASE("NUP packs a dump with program/<index> folders", "[nup]") {
 }
 
 TEST_CASE("NUP mounts the romfs beside a program folder's ExeFS", "[nup]") {
-    // Xenoblade Chronicles 3 - Switch 2 Edition dumps: the record names program/1/exefs only.
     constexpr u64 Edition = 0x0400ABCD00010001ULL;
     TempDir t;
     const auto root = t.path / "Game";
@@ -1350,7 +1314,6 @@ TEST_CASE("NUP single-program containers apply every update as in v1.0", "[nup]"
 TEST_CASE("NUP removes temporary files that earlier runs left behind", "[nup]") {
     TempDir t;
     const auto dir = t.path / "spill";
-    // A process ID above any system's limit is never running.
     Put(dir / "4294967294-0123456789abcdef-8.tmp", "dead owner");
     const auto own = fmt::format("{}-0123456789abcdef-9.tmp",
                                  FileSys::NupContainer::CurrentProcessIdForSpills());

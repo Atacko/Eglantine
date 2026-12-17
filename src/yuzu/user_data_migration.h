@@ -3,7 +3,6 @@
 
 // Copyright Citra Emulator Project / Azahar Emulator Project
 // Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
 
 #pragma once
 
@@ -12,15 +11,12 @@
 
 class QtConfig;
 
-// TODO(crueter): Quick implementation
 class UserDataMigrator {
 public:
     UserDataMigrator(QMainWindow* main_window);
 
     bool migrated{false};
 
-    /// Offers to move data paths that a previous migration left pointing at the old emulator's
-    /// folders over to Eglantine. Call after the config has been read.
     static void ReconcileLegacyPaths(QMainWindow* main_window, QtConfig& config);
     Emulator selected_emu;
 

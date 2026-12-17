@@ -91,7 +91,6 @@ public:
 
     u64 GetDeviceMemoryUsage() const;
 
-    /// GPU progress: the texture cache frees a deleted image once the GPU is past its last use.
     [[nodiscard]] u64 CurrentTick() const noexcept;
 
     [[nodiscard]] bool IsFree(u64 tick) const noexcept;
@@ -102,14 +101,12 @@ public:
 
     bool CanReportMemoryUsage() const;
 
-    /// Images that did not fit the device memory budget so far (see MemoryAllocator).
     u32 MemoryPressureEvents() const noexcept {
         return memory_allocator.MemoryPressureEvents();
     }
 
     void LogMemoryStatistics() const;
 
-    /// True when ASTC is re-compressed to BC3 and opaque images may use BC1 instead.
     bool UseOpaqueAstcFormat() const;
 
     bool CanDownloadMsaa(const VideoCommon::ImageInfo& info) const;
@@ -123,36 +120,23 @@ public:
                    Tegra::Engines::Fermi2D::Filter filter,
                    Tegra::Engines::Fermi2D::Operation operation);
 
-    /// Stands in for a DLSS evaluation: temporal upscale of input_color (render_size on the host)
-    /// into dst, with FSR 3.1 when given the depth, else with the temporal stand-in. False when dst
-    /// cannot take it.
     bool TemporalUpscale(Framebuffer* dst_framebuffer, ImageView& dst, ImageView& input_color,
                          ImageView& motion_vectors, ImageView* depth,
                          std::array<u32, 2> render_size, std::array<f32, 2> jitter,
                          std::array<f32, 2> motion_scale);
 
-    /// True when TemporalUpscale would use the depth (FSR 3.1 not forced off and not failed).
     [[nodiscard]] bool WantsTemporalUpscaleDepth() const;
 
-    /// True while TemporalUpscale would use NVIDIA DLSS (on, Streamline running, not failed).
     [[nodiscard]] bool UsesNvidiaDlss() const;
 
-    /// NVIDIA DLSS (DLAA or Super Resolution) on input_color (tonemapped, render_size on the host)
-    /// into dst, for a game that renders no jitter and no motion vectors (Ocarina of Time): the
-    /// host jittered the scene's draws, and the motion comes from the depth (standard, not
-    /// reversed) through reprojection, a column-major matrix from (pixel x, pixel y, device depth,
-    /// 1) to the previous frame's pixel. False when DLSS can't run; the caller keeps its own pass.
     bool UpscaleWithCameraMotion(Framebuffer* dst_framebuffer, ImageView& input_color,
                                  ImageView& depth, std::array<u32, 2> render_size,
                                  const std::array<f32, 16>& reprojection,
                                  std::array<f32, 2> jitter, bool reset);
 
-    /// Records a health check of a game's DLSS network output against its input (both sampled in
-    /// the GENERAL layout) and returns an earlier check's result once the GPU has finished it.
     [[nodiscard]] std::optional<VideoCore::GameDlssProbe> ProbeGameDlssOutput(ImageView& input,
                                                                               ImageView& output);
 
-    /// Discard the destination only when the copies overwrite the subresources they touch.
     void CopyImage(Image& dst, Image& src, std::span<const VideoCommon::ImageCopy> copies,
                    bool discard_destination = false);
 
@@ -185,7 +169,6 @@ public:
                                std::span<const VideoCommon::SwizzleParameters>,
                                u32 z_start, u32 z_count);
 
-    /// Decodes only `layers` of an ASTC array; the staging buffer holds those layers in order.
     void AccelerateImageUploadLayers(Image&, const StagingBufferRef&,
                                      std::span<const VideoCommon::SwizzleParameters>,
                                      std::span<const u32> layers);
@@ -195,12 +178,10 @@ public:
     void TransitionImageLayout(Image& image);
 
     bool HasBrokenTextureViewFormats() const noexcept {
-        // No known Vulkan driver has broken image views
         return false;
     }
 
     bool HasNativeBgr() const noexcept {
-        // All known Vulkan drivers can natively handle BGR textures
         return true;
     }
 
@@ -248,37 +229,28 @@ public:
     DescriptorPool& descriptor_pool;
     ComputePassDescriptorQueue& compute_pass_descriptor_queue;
 
-    /// FSR 3.1 in place of a DLSS evaluation (TemporalUpscale), created on first use.
     bool UpscaleWithFsr3(Framebuffer* dst_framebuffer, ImageView& input_color,
                          ImageView& motion_vectors, ImageView& depth,
                          std::array<u32, 2> render_size, std::array<f32, 2> jitter,
                          std::array<f32, 2> motion_scale);
     std::unique_ptr<Fsr3Upscaler> fsr3_upscaler;
     bool fsr3_unsupported{};
-    /// The game DLSS network's health check (ProbeGameDlssOutput), created on first use.
     std::unique_ptr<DlssNetworkProbe> dlss_network_probe;
     std::optional<std::chrono::steady_clock::time_point> fsr3_last_evaluation;
 
-    /// Draws an upscaler's RGBA16F output into the DLSS output and returns it to GENERAL.
     void DrawUpscaledOutput(Framebuffer* dst_framebuffer, VkImageView view, VkImage image,
                             VkSampler sampler);
 #ifdef EGLANTINE_STREAMLINE
-    /// NVIDIA's DLSS (through NVIDIA Streamline) in place of the game's,
-    /// before FSR 3.1, when the setting is on. Returns false to fall back to FSR 3.1.
     bool UpscaleWithDlss(Framebuffer* dst_framebuffer, ImageView& input_color,
                          ImageView& motion_vectors, ImageView& depth,
                          std::array<u32, 2> render_size, std::array<f32, 2> jitter,
                          std::array<f32, 2> motion_scale, bool reset);
-    /// The NVIDIA DLSS upscaler, created on first use; null when DLSS can't run.
     StreamlineDlssUpscaler* DlssUpscaler();
     std::unique_ptr<StreamlineDlssUpscaler> dlss_upscaler;
     bool dlss_unsupported{};
-    /// UpscaleWithCameraMotion's motion vectors, created on first use.
     std::unique_ptr<CameraMotionPass> camera_motion_pass;
 #endif
 
-    /// TemporalUpscale's history: its previous result (images[current]) and the image the next
-    /// result is stored to.
     struct TemporalHistory {
         std::array<vk::Image, 2> images;
         std::array<vk::ImageView, 2> views;
@@ -292,24 +264,16 @@ public:
     std::optional<AstcBcPass> astc_bc_pass;
     bool astc_fusion_enabled{};
 
-    /// ASTC decoded on the GPU and re-compressed to BC1/BC3 there (accelerate_astc=Gpu with
-    /// astc_recompression=Bc1/Bc3): decode into a temporary RGBA8 image, encode, copy.
     void TranscodeAstcToBcn(Image& image, const StagingBufferRef& map,
                             std::span<const VideoCommon::SwizzleParameters> swizzles);
 
-    /// The same transcode without the intermediate: astc_bc.comp decodes and encodes in one
-    /// dispatch, writing the BC blocks straight into a buffer (EDEN_NX2_ASTC_FUSED=0 keeps the
-    /// two-pass path, for A/B).
     void TranscodeAstcToBcnFused(Image& image, const StagingBufferRef& map,
                                  std::span<const VideoCommon::SwizzleParameters> swizzles);
 
-    /// Temporary RGBA8 decode images reused immediately across transcodes of the same shape
-    /// within the same command buffer (synchronized by COMPUTE -> COMPUTE barriers).
     struct TranscodeScratch {
         u64 tick{};
         vk::Image image;
         std::vector<vk::ImageView> views;
-        /// Per level and layer (level * layers + layer), for layer-chunked decodes.
         std::vector<vk::ImageView> layer_views;
         u32 width{};
         u32 height{};
@@ -319,7 +283,6 @@ public:
         bool initialized{};
     };
     std::vector<TranscodeScratch> transcode_scratch;
-    /// RGBA8 bytes of a decode image.
     static u64 TranscodeDecodeBytes(const TranscodeScratch& t);
 
     std::optional<BlockLinearUnswizzle3DPass> bl3d_unswizzle_pass;
@@ -448,8 +411,6 @@ public:
         return discard_msaa_depth_stencil;
     }
 
-    /// Records that a render pass has begun, so its resolve attachments will hold valid contents
-    /// once it ends.
     void MarkResolveShadowsUpToDate() const;
 
 private:
@@ -525,30 +486,22 @@ public:
         return (this->*current_image).UsageFlags();
     }
 
-    /// Where the image's memory lies, for the collector (TextureCache::RunGarbageCollector).
     [[nodiscard]] vk::Image::MemoryBlock MemoryBlock() const noexcept {
         return original_image.GetMemoryBlock();
     }
 
-    /// Returns true when the image is already initialized and mark it as initialized
     [[nodiscard]] bool ExchangeInitialization() noexcept {
         return std::exchange(initialized, true);
     }
 
     VkImageView StorageImageView(s32 level) noexcept;
 
-    /// A storage view of one layer of a host level (decoding only some layers of an array).
     VkImageView StorageImageLayerView(s32 level, u32 layer);
 
-    /// SparseLayers images: gives `layers` device memory where they have none yet. Returns the
-    /// layers that have memory afterwards (a cap per image can leave some out).
     std::vector<u32> BindLayers(std::span<const u32> layers);
 
-    /// SparseTiles images: gives the host sparse blocks under `rects` (and the mip tail, for
-    /// levels in it) device memory where they have none yet. False if that failed.
     bool BindTiles(std::span<const VideoCommon::LevelRect> rects);
 
-    /// SparseTiles images: the host sparse block, in texels, and the first level of the mip tail.
     u32 SparseTileWidth() const noexcept {
         return sparse_layers.tile_width;
     }
@@ -559,21 +512,14 @@ public:
         return static_cast<s32>(sparse_layers.tail_level);
     }
 
-    /// SparseTiles images whose blocks without memory of their own share one zeroed block.
     bool SparseTilesShareZeroBlock() const noexcept {
         return sparse_layers.zero_block != VK_NULL_HANDLE;
     }
 
-    /// SparseTiles images sharing a zeroed block, before the GPU renders into them: every block
-    /// gets memory of its own, all cleared (the caller loads the data again). False on failure.
     bool BackTilesWhole();
 
-    /// SparseTiles images sharing a zeroed block: every block with memory of its own goes back to
-    /// the zeroed block and the image is cleared, as if it had just been created. False when the
-    /// image has no zeroed block (the caller re-creates it).
     bool ResetTiles();
 
-    /// Device memory BindLayers has bound to the image's layers (an unbacked image has no other).
     u64 SparseBoundBytes() const noexcept {
         return sparse_layers.bound_bytes;
     }
@@ -608,8 +554,6 @@ private:
     Scheduler* scheduler{};
     TextureCacheRuntime* runtime{};
 
-    /// Memory bound to the layers of a SparseLayers image. Declared before the images, so it is
-    /// released after them.
     struct SparseLayerMemory {
         SparseLayerMemory() = default;
         SparseLayerMemory(const SparseLayerMemory&) = delete;
@@ -673,38 +617,31 @@ private:
         const MemoryAllocator* allocator{};
         VkMemoryRequirements requirements{};
         VkSparseImageMemoryRequirements sparse{};
-        u32 width{};       ///< Host level 0
+        u32 width{};
         u32 height{};
-        u32 levels{};      ///< Host levels
-        u32 tile_width{};  ///< Sparse block, in texels
+        u32 levels{};
+        u32 tile_width{};
         u32 tile_height{};
-        VkDeviceSize layer_bytes{}; ///< One layer's levels before the mip tail, and its own tail
-        std::vector<VmaAllocation> layer_memory; ///< Per layer, null until bound
-        /// SparseTiles: per level, then per array layer and sparse block, null until bound
+        VkDeviceSize layer_bytes{};
+        std::vector<VmaAllocation> layer_memory;
         std::vector<std::vector<VmaAllocation>> level_tiles;
-        u32 tail_level{}; ///< SparseTiles: first level of the mip tail
-        /// SparseTiles: the zeroed block every block without memory of its own is bound to, where
-        /// the driver can't sample unbound memory
+        u32 tail_level{};
         VmaAllocation zero_block{};
-        VkDeviceMemory zero_memory{}; ///< zero_block's memory and offset, for ResetTiles
+        VkDeviceMemory zero_memory{};
         VkDeviceSize zero_offset{};
-        VmaAllocation tail_memory{};             ///< The mip tail all layers share, if one
-        std::vector<VmaAllocation> layer_tails;   ///< SparseTiles with separate mip tails
+        VmaAllocation tail_memory{};
+        std::vector<VmaAllocation> layer_tails;
         VkDeviceSize bound_bytes{};
         bool warned{};
     };
     SparseLayerMemory sparse_layers;
 
-    /// Reads the image's sparse requirements; false when it can't be bound by layer.
     bool InitSparseLayers();
 
-    /// Reads the image's sparse requirements; false when it can't be bound by sparse block.
     bool InitSparseTiles();
 
-    /// Binds one zeroed block to every block of a SparseTiles image (and memory to its mip tail).
     bool BindZeroBlock();
 
-    /// Records a clear of the whole image to zero.
     void ClearTiles();
 
     vk::Image original_image;
@@ -716,12 +653,10 @@ private:
 
     void AllocateComputeUnswizzleBuffer(u32 max_slices);
 
-    // Use a pointer to field because it is relative, so that the object can be
-    // moved without breaking the reference.
     vk::Image Image::*current_image{};
 
     std::vector<vk::ImageView> storage_image_views;
-    std::vector<vk::ImageView> storage_layer_views; ///< By host level * layers + layer
+    std::vector<vk::ImageView> storage_layer_views;
     VkImageAspectFlags aspect_mask = 0;
     bool initialized = false;
 
@@ -871,7 +806,6 @@ public:
 
     [[nodiscard]] VkSampler HandleFor(const ImageView& image_view, bool is_depth);
 
-    /// The guest descriptor and the host state built from it, for the frame dump.
     [[nodiscard]] const Tegra::Texture::TSCEntry& Descriptor() const noexcept {
         return descriptor;
     }
@@ -961,4 +895,4 @@ struct TextureCacheParams {
 
 using TextureCache = VideoCommon::TextureCache<TextureCacheParams>;
 
-} // namespace Vulkan
+}

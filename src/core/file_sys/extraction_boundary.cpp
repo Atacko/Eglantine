@@ -26,7 +26,7 @@ bool Notify(const std::function<void(const Progress&)>& callback, const Progress
     return false;
 }
 
-} // namespace
+}
 
 std::optional<std::filesystem::path> TryPathFromUtf8(std::string_view text) try {
     return std::filesystem::path{Common::FS::ToU8String(text)};
@@ -45,4 +45,4 @@ bool NotifyExtractionProgress(const std::function<void(const Nup::PackProgress&)
     return Notify(callback, progress, error);
 }
 
-} // namespace FileSys
+}

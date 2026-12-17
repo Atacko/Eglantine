@@ -95,4 +95,4 @@ void LoopProcess(Core::System& system) {
     system.RunServer(std::move(server_manager));
 }
 
-} // namespace Service::HID
+}

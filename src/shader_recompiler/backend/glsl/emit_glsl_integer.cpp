@@ -35,13 +35,10 @@ void BitwiseLogicalOp(EmitContext& ctx, IR::Inst& inst, std::string_view a, std:
     SetZeroFlag(ctx, inst, result);
     SetSignFlag(ctx, inst, result);
 }
-} // Anonymous namespace
+}
 
 void EmitIAdd32(EmitContext& ctx, IR::Inst& inst, std::string_view a, std::string_view b) {
-    // Compute the overflow CC first as it requires the original operand values,
-    // which may be overwritten by the result of the addition
     if (IR::Inst * overflow{inst.GetAssociatedPseudoOperation(IR::Opcode::GetOverflowFromOp)}) {
-        // https://stackoverflow.com/questions/55468823/how-to-detect-integer-overflow-in-c
         constexpr u32 s32_max{static_cast<u32>((std::numeric_limits<s32>::max)())};
         const auto sub_a{fmt::format("{}u-{}", s32_max, a)};
         const auto positive_result{fmt::format("int({})>int({})", b, sub_a)};
@@ -99,7 +96,6 @@ void EmitIAbs32(EmitContext& ctx, IR::Inst& inst, std::string_view value) {
 }
 
 void EmitIAbs64(EmitContext& ctx, IR::Inst& inst, std::string_view value) {
-    // TODO: Uhm, are you sure? This may crash on some drivers!
     ctx.AddU32("{}=abs(int64_t({}));", inst, value);
 }
 
@@ -263,4 +259,4 @@ void EmitUGreaterThanEqual(EmitContext& ctx, IR::Inst& inst, std::string_view lh
                            std::string_view rhs) {
     ctx.AddU1("{}=uint({})>=uint({});", inst, lhs, rhs);
 }
-} // namespace Shader::Backend::GLSL
+}

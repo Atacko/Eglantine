@@ -18,19 +18,19 @@ INewsService::INewsService(Core::System& system_) : ServiceFramework{system_, "I
         {10100, D<&INewsService::PostLocalNews>, "PostLocalNews"},
         {20100, D<&INewsService::SetPassphrase>, "SetPassphrase"},
         {30100, D<&INewsService::GetSubscriptionStatus>, "GetSubscriptionStatus"},
-        {30101, D<&INewsService::GetTopicList>, "GetTopicList"}, //3.0.0+
-        {30110, D<&INewsService::GetTopicList>, "Unknown30110"}, //6.0.0+ (stub)
+        {30101, D<&INewsService::GetTopicList>, "GetTopicList"},
+        {30110, D<&INewsService::GetTopicList>, "Unknown30110"},
         {30200, D<&INewsService::IsSystemUpdateRequired>, "IsSystemUpdateRequired"},
-        {30201, D<&INewsService::IsSystemUpdateRequired>, "Unknown30201"}, //8.0.0+ (stub)
-        {30210, D<&INewsService::IsSystemUpdateRequired>, "Unknown30210"}, //10.0.0+ (stub)
+        {30201, D<&INewsService::IsSystemUpdateRequired>, "Unknown30201"},
+        {30210, D<&INewsService::IsSystemUpdateRequired>, "Unknown30210"},
         {30300, nullptr, "RequestImmediateReception"},
-        {30400, nullptr, "DecodeArchiveFile"}, //3.0.0-18.1.0 (stub)
-        {30500, nullptr, "Unknown30500"}, //8.0.0+ (stub)
-        {30900, nullptr, "Unknown30900"}, //1.0.0 (stub)
-        {30901, nullptr, "Unknown30901"}, //1.0.0 (stub)
-        {30902, nullptr, "Unknown30902"}, //1.0.0 (stub)
+        {30400, nullptr, "DecodeArchiveFile"},
+        {30500, nullptr, "Unknown30500"},
+        {30900, nullptr, "Unknown30900"},
+        {30901, nullptr, "Unknown30901"},
+        {30902, nullptr, "Unknown30902"},
         {40100, nullptr, "SetSubscriptionStatus"},
-        {40101, D<&INewsService::RequestAutoSubscription>, "RequestAutoSubscription"}, //3.0.0+
+        {40101, D<&INewsService::RequestAutoSubscription>, "RequestAutoSubscription"},
         {40200, D<&INewsService::ClearStorage>, "ClearStorage"},
         {40201, D<&INewsService::ClearSubscriptionStatusAll>, "ClearSubscriptionStatusAll"},
         {90100, D<&INewsService::GetNewsDatabaseDump>, "GetNewsDatabaseDump"},
@@ -105,4 +105,4 @@ Result INewsService::GetNewsDatabaseDump() {
     R_SUCCEED();
 }
 
-} // namespace Service::News
+}

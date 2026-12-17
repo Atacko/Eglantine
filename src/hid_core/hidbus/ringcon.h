@@ -14,7 +14,7 @@
 
 namespace Core::HID {
 class EmulatedController;
-} // namespace Core::HID
+}
 
 namespace Service::HID {
 
@@ -27,25 +27,19 @@ public:
 
     void OnRelease() override;
 
-    // Updates ringcon transfer memory
     void OnUpdate() override;
 
-    // Returns the device ID of the joycon
     u8 GetDeviceId() const override;
 
-    // Assigns a command from data
     bool SetCommand(std::span<const u8> data) override;
 
-    // Returns a reply from a command
     u64 GetReply(std::span<u8> data) const override;
 
 private:
-    // These values are obtained from a real ring controller
     static constexpr s16 idle_value = 2280;
     static constexpr s16 idle_deadzone = 120;
     static constexpr s16 range = 2500;
 
-    // Most missing command names are leftovers from other firmware versions
     enum class RingConCommands : u32 {
         GetFirmwareVersion = 0x00020000,
         ReadId = 0x00020100,
@@ -183,56 +177,39 @@ private:
     };
     static_assert(sizeof(RingConData) == 0x8, "RingConData is an invalid size");
 
-    // Returns RingConData struct with pressure sensor values
     RingConData GetSensorValue() const;
 
-    // Returns 8 byte reply with firmware version
     u64 GetFirmwareVersionReply(std::span<u8> out_data) const;
 
-    // Returns 16 byte reply with ID values
     u64 GetReadIdReply(std::span<u8> out_data) const;
 
-    // (STUBBED) Returns 8 byte reply
     u64 GetC020105Reply(std::span<u8> out_data) const;
 
-    // (STUBBED) Returns 8 byte empty reply
     u64 GetReadUnkCalReply(std::span<u8> out_data) const;
 
-    // Returns 20 byte reply with factory calibration values
     u64 GetReadFactoryCalReply(std::span<u8> out_data) const;
 
-    // Returns 20 byte reply with user calibration values
     u64 GetReadUserCalReply(std::span<u8> out_data) const;
 
-    // Returns 8 byte reply
     u64 GetReadRepCountReply(std::span<u8> out_data) const;
 
-    // Returns 8 byte reply
     u64 GetReadTotalPushCountReply(std::span<u8> out_data) const;
 
-    // Returns 8 byte reply
     u64 GetResetRepCountReply(std::span<u8> out_data) const;
 
-    // Returns 4 byte save data reply
     u64 GetSaveDataReply(std::span<u8> out_data) const;
 
-    // Returns 8 byte error reply
     u64 GetErrorReply(std::span<u8> out_data) const;
 
-    // Returns 8 bit redundancy check from provided data
     u8 GetCrcValue(const std::vector<u8>& data) const;
 
-    // Converts structs to an u8 vector equivalent
     template <typename T>
         requires std::is_trivially_copyable_v<T>
     u64 GetData(const T& reply, std::span<u8> out_data) const;
 
     RingConCommands command{RingConCommands::Error};
 
-    // These counters are used in multitasking mode while the switch is sleeping
-    // Total steps taken
     u8 total_rep_count = 0;
-    // Total times the ring was pushed
     u8 total_push_count = 0;
 
     const u8 device_id = 0x20;
@@ -254,4 +231,4 @@ private:
 
     Core::HID::EmulatedController* input;
 };
-} // namespace Service::HID
+}

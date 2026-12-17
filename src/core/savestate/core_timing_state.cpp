@@ -20,16 +20,12 @@ namespace {
 
 using Common::SaveState::Archive;
 
-// Minimum serialized bytes per EventSnapshot: u64 string length + instance_index + time +
-// fifo_order + reschedule_time.
 constexpr size_t MinSerializedEventBytes =
     sizeof(u64) + sizeof(u32) + sizeof(s64) + sizeof(u64) + sizeof(s64);
 
 Result SerializeSnapshot(Archive& ar, Core::Timing::TimingStateSnapshot& snapshot, u32 version,
                          s64& wall_time_ns) {
     if (version >= 2) {
-        // v2: the host-clock time of the save (multicore CoreTiming and the guest counter run on
-        // it), so a fresh boot can carry on from it.
         ar.Do(wall_time_ns);
     }
     ar.Do(snapshot.cpu_ticks);
@@ -67,7 +63,7 @@ Result SerializeSnapshot(Archive& ar, Core::Timing::TimingStateSnapshot& snapsho
     return ar.Ok() ? Result::Success : Result::Corrupt;
 }
 
-} // namespace
+}
 
 Result Save(Core::System& system, Archive& ar) {
     Core::Timing::TimingStateSnapshot snapshot = system.CoreTiming().CaptureState();
@@ -85,7 +81,7 @@ Result Save(Core::System& system, Archive& ar) {
 
 namespace {
 s64 g_applied_at_ns = 0;
-} // namespace
+}
 
 s64 TakeClockAppliedAtNs() {
     return std::exchange(g_applied_at_ns, 0);
@@ -100,8 +96,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         result != Result::Success) {
         return result;
     }
-    // Multicore CoreTiming runs on the host clock, which a fresh boot starts again near zero:
-    // the saved event times (and the guest counter the game saw) are that far ahead of it.
     const bool host_timed = system.CoreTiming().IsMulticore();
     const s64 now_ns = Common::g_wall_clock.GetTimeNS().count();
     if (host_timed) {
@@ -143,8 +137,6 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     if (host_timed && now_ns > wall_time_ns && wall_time_ns > 0) {
-        // The clock may be ahead from an earlier session or while the game played on. Put it
-        // back at the saved time so the restored events and the guest counter line up again.
         const std::chrono::nanoseconds behind{now_ns - wall_time_ns};
         if (Common::g_wall_clock.RewindForSaveState(behind)) {
             LOG_INFO(Core, "Save state: CoreTiming moved the host clock {} ms back to the saved time",
@@ -168,4 +160,4 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     return Result::Success;
 }
 
-} // namespace Core::SaveState::CoreTimingState
+}

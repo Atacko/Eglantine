@@ -26,7 +26,6 @@ enum class DeviceIndex : u8 {
     MaxDeviceIndex = 3,
 };
 
-// This is nn::hid::NpadButton
 enum class NpadButton : u64 {
     None = 0,
     A = 1U << 0,
@@ -210,7 +209,6 @@ enum class KeyboardKeyIndex : u32 {
     RightGui = 231,
 };
 
-// This is nn::hid::NpadIdType
 enum class NpadIdType : u32 {
     Player1 = 0x0,
     Player2 = 0x1,
@@ -234,7 +232,6 @@ enum class NpadInterfaceType : u8 {
     Embedded = 4,
 };
 
-// This is nn::hid::NpadStyleIndex
 enum class NpadStyleIndex : u8 {
     None = 0,
     Fullkey = 3,
@@ -254,7 +251,6 @@ enum class NpadStyleIndex : u8 {
     MaxNpadType = 34,
 };
 
-// This is nn::hid::NpadStyleSet
 enum class NpadStyleSet : u32 {
     None = 0,
     Fullkey = 1U << 0,
@@ -277,14 +273,12 @@ enum class NpadStyleSet : u32 {
 static_assert(sizeof(NpadStyleSet) == 4, "NpadStyleSet is an invalid size");
 DECLARE_ENUM_FLAG_OPERATORS(NpadStyleSet)
 
-// This is nn::hid::VibrationDevicePosition
 enum class VibrationDevicePosition : u32 {
     None = 0,
     Left = 1,
     Right = 2,
 };
 
-// This is nn::hid::VibrationDeviceType
 enum class VibrationDeviceType : u32 {
     Unknown = 0,
     LinearResonantActuator = 1,
@@ -292,28 +286,24 @@ enum class VibrationDeviceType : u32 {
     N64 = 3,
 };
 
-// This is nn::hid::VibrationGcErmCommand
 enum class VibrationGcErmCommand : u64 {
     Stop = 0,
     Start = 1,
     StopHard = 2,
 };
 
-// This is nn::hid::GyroscopeZeroDriftMode
 enum class GyroscopeZeroDriftMode : u32 {
     Loose = 0,
     Standard = 1,
     Tight = 2,
 };
 
-// This is nn::hid::TouchScreenModeForNx
 enum class TouchScreenModeForNx : u8 {
     UseSystemSetting,
     Finger,
     Heat2,
 };
 
-// This is nn::hid::system::NpadBatteryLevel
 enum class NpadBatteryLevel : u32 {
     Empty,
     Critical,
@@ -322,7 +312,6 @@ enum class NpadBatteryLevel : u32 {
     Full,
 };
 
-// This is nn::hid::NpadStyleTag
 struct NpadStyleTag {
     union {
         NpadStyleSet raw{};
@@ -345,7 +334,6 @@ struct NpadStyleTag {
 };
 static_assert(sizeof(NpadStyleTag) == 4, "NpadStyleTag is an invalid size");
 
-// This is nn::hid::TouchAttribute
 struct TouchAttribute {
     union {
         u32 raw{};
@@ -363,7 +351,6 @@ struct TouchFinger {
     bool pressed{};
 };
 
-// This is nn::hid::TouchScreenConfigurationForNx
 struct TouchScreenConfigurationForNx {
     TouchScreenModeForNx mode{TouchScreenModeForNx::UseSystemSetting};
     INSERT_PADDING_BYTES(0xF);
@@ -379,21 +366,18 @@ struct NpadColor {
 };
 static_assert(sizeof(NpadColor) == 4, "NpadColor is an invalid size");
 
-// This is nn::hid::NpadControllerColor
 struct NpadControllerColor {
     NpadColor body{};
     NpadColor button{};
 };
 static_assert(sizeof(NpadControllerColor) == 8, "NpadControllerColor is an invalid size");
 
-// This is nn::hid::AnalogStickState
 struct AnalogStickState {
     s32 x{};
     s32 y{};
 };
 static_assert(sizeof(AnalogStickState) == 8, "AnalogStickState is an invalid size");
 
-// This is nn::hid::server::NpadGcTriggerState
 struct NpadGcTriggerState {
     s64 sampling_number{};
     s32 left{};
@@ -401,7 +385,6 @@ struct NpadGcTriggerState {
 };
 static_assert(sizeof(NpadGcTriggerState) == 0x10, "NpadGcTriggerState is an invalid size");
 
-// This is nn::hid::system::NpadPowerInfo
 struct NpadPowerInfo {
     bool is_powered{};
     bool is_charging{};
@@ -433,7 +416,6 @@ struct SleepButtonState {
     union {
         u64 raw{};
 
-        // Buttons
         BitField<0, 1, u64> sleep;
     };
 };
@@ -443,7 +425,6 @@ struct HomeButtonState {
     union {
         u64 raw{};
 
-        // Buttons
         BitField<0, 1, u64> home;
     };
 };
@@ -453,7 +434,6 @@ struct CaptureButtonState {
     union {
         u64 raw{};
 
-        // Buttons
         BitField<0, 1, u64> capture;
     };
 };
@@ -463,7 +443,6 @@ struct NpadButtonState {
     union {
         NpadButton raw{};
 
-        // Buttons
         BitField<0, 1, u64> a;
         BitField<1, 1, u64> b;
         BitField<2, 1, u64> x;
@@ -477,19 +456,16 @@ struct NpadButtonState {
         BitField<10, 1, u64> plus;
         BitField<11, 1, u64> minus;
 
-        // D-Pad
         BitField<12, 1, u64> left;
         BitField<13, 1, u64> up;
         BitField<14, 1, u64> right;
         BitField<15, 1, u64> down;
 
-        // Left JoyStick
         BitField<16, 1, u64> stick_l_left;
         BitField<17, 1, u64> stick_l_up;
         BitField<18, 1, u64> stick_l_right;
         BitField<19, 1, u64> stick_l_down;
 
-        // Right JoyStick
         BitField<20, 1, u64> stick_r_left;
         BitField<21, 1, u64> stick_r_up;
         BitField<22, 1, u64> stick_r_right;
@@ -512,7 +488,6 @@ struct NpadButtonState {
 };
 static_assert(sizeof(NpadButtonState) == 0x8, "NpadButtonState has incorrect size.");
 
-// This is nn::hid::DebugPadButton
 struct DebugPadButton {
     union {
         u32 raw{};
@@ -534,7 +509,6 @@ struct DebugPadButton {
 };
 static_assert(sizeof(DebugPadButton) == 0x4, "DebugPadButton is an invalid size");
 
-// This is nn::hid::ConsoleSixAxisSensorHandle
 struct ConsoleSixAxisSensorHandle {
     u8 unknown_1{};
     u8 unknown_2{};
@@ -543,7 +517,6 @@ struct ConsoleSixAxisSensorHandle {
 static_assert(sizeof(ConsoleSixAxisSensorHandle) == 4,
               "ConsoleSixAxisSensorHandle is an invalid size");
 
-// This is nn::hid::SixAxisSensorHandle
 struct SixAxisSensorHandle {
     NpadStyleIndex npad_type{NpadStyleIndex::None};
     u8 npad_id{};
@@ -552,15 +525,13 @@ struct SixAxisSensorHandle {
 };
 static_assert(sizeof(SixAxisSensorHandle) == 4, "SixAxisSensorHandle is an invalid size");
 
-// These parameters seem related to how much gyro/accelerometer is used
 struct SixAxisSensorFusionParameters {
-    f32 parameter1{0.03f}; // Range 0.0 to 1.0, default 0.03
-    f32 parameter2{0.4f};  // Default 0.4
+    f32 parameter1{0.03f};
+    f32 parameter2{0.4f};
 };
 static_assert(sizeof(SixAxisSensorFusionParameters) == 8,
               "SixAxisSensorFusionParameters is an invalid size");
 
-// This is nn::hid::server::SixAxisSensorProperties
 struct SixAxisSensorProperties {
     union {
         u8 raw{};
@@ -570,7 +541,6 @@ struct SixAxisSensorProperties {
 };
 static_assert(sizeof(SixAxisSensorProperties) == 1, "SixAxisSensorProperties is an invalid size");
 
-// This is nn::hid::SixAxisSensorCalibrationParameter
 struct SixAxisSensorCalibrationParameter {
     std::array<u8, 0x744> unknown_data;
 };
@@ -579,14 +549,13 @@ static_assert(sizeof(SixAxisSensorCalibrationParameter) == 0x744,
 static_assert(std::is_trivial_v<SixAxisSensorCalibrationParameter>,
               "SixAxisSensorCalibrationParameter must be trivial.");
 
-// This is nn::hid::SixAxisSensorIcInformation
 struct SixAxisSensorIcInformation {
-    f32 angular_rate;                      // dps
-    std::array<f32, 6> unknown_gyro_data1; // dps
+    f32 angular_rate;
+    std::array<f32, 6> unknown_gyro_data1;
     std::array<f32, 9> unknown_gyro_data2;
     std::array<f32, 9> unknown_gyro_data3;
-    f32 acceleration_range;                 // g force
-    std::array<f32, 6> unknown_accel_data1; // g force
+    f32 acceleration_range;
+    std::array<f32, 6> unknown_accel_data1;
     std::array<f32, 9> unknown_accel_data2;
     std::array<f32, 9> unknown_accel_data3;
 };
@@ -595,7 +564,6 @@ static_assert(sizeof(SixAxisSensorIcInformation) == 0xC8,
 static_assert(std::is_trivial_v<SixAxisSensorIcInformation>,
               "SixAxisSensorIcInformation must be trivial.");
 
-// This is nn::hid::SixAxisSensorAttribute
 struct SixAxisSensorAttribute {
     union {
         u32 raw{};
@@ -605,7 +573,6 @@ struct SixAxisSensorAttribute {
 };
 static_assert(sizeof(SixAxisSensorAttribute) == 4, "SixAxisSensorAttribute is an invalid size");
 
-// This is nn::hid::SixAxisSensorState
 struct SixAxisSensorState {
     s64 delta_time{};
     s64 sampling_number{};
@@ -614,11 +581,10 @@ struct SixAxisSensorState {
     Common::Vec<f32, 3> rotation{};
     std::array<Common::Vec<f32, 3>, 3> orientation{};
     SixAxisSensorAttribute attribute{};
-    INSERT_PADDING_BYTES(4); // Reserved
+    INSERT_PADDING_BYTES(4);
 };
 static_assert(sizeof(SixAxisSensorState) == 0x60, "SixAxisSensorState is an invalid size");
 
-// This is nn::hid::VibrationDeviceHandle
 struct VibrationDeviceHandle {
     NpadStyleIndex npad_type{NpadStyleIndex::None};
     u8 npad_id{};
@@ -627,7 +593,6 @@ struct VibrationDeviceHandle {
 };
 static_assert(sizeof(VibrationDeviceHandle) == 4, "SixAxisSensorHandle is an invalid size");
 
-// This is nn::hid::VibrationValue
 struct VibrationValue {
     f32 low_amplitude{};
     f32 low_frequency{};
@@ -637,7 +602,6 @@ struct VibrationValue {
         if (low_amplitude != b.low_amplitude || high_amplitude != b.high_amplitude) {
             return false;
         }
-        // Changes in frequency without amplitude don't have any effect
         if (low_amplitude == 0 && high_amplitude == 0) {
             return true;
         }
@@ -656,14 +620,12 @@ constexpr VibrationValue DEFAULT_VIBRATION_VALUE{
     .high_frequency = 320.0f,
 };
 
-// This is nn::hid::VibrationDeviceInfo
 struct VibrationDeviceInfo {
     VibrationDeviceType type{};
     VibrationDevicePosition position{};
 };
 static_assert(sizeof(VibrationDeviceInfo) == 0x8, "VibrationDeviceInfo has incorrect size.");
 
-// This is nn::hid::KeyboardModifier
 struct KeyboardModifier {
     union {
         u32 raw{};
@@ -682,7 +644,6 @@ struct KeyboardModifier {
 
 static_assert(sizeof(KeyboardModifier) == 0x4, "KeyboardModifier is an invalid size");
 
-// This is nn::hid::KeyboardAttribute
 struct KeyboardAttribute {
     union {
         u32 raw{};
@@ -691,14 +652,11 @@ struct KeyboardAttribute {
 };
 static_assert(sizeof(KeyboardAttribute) == 0x4, "KeyboardAttribute is an invalid size");
 
-// This is nn::hid::KeyboardKey
 struct KeyboardKey {
-    // This should be a 256 bit flag
     std::array<u8, 32> key{};
 };
 static_assert(sizeof(KeyboardKey) == 0x20, "KeyboardKey is an invalid size");
 
-// This is nn::hid::MouseButton
 struct MouseButton {
     union {
         u32_le raw{};
@@ -711,7 +669,6 @@ struct MouseButton {
 };
 static_assert(sizeof(MouseButton) == 0x4, "MouseButton is an invalid size");
 
-// This is nn::hid::MouseAttribute
 struct MouseAttribute {
     union {
         u32 raw{};
@@ -721,14 +678,12 @@ struct MouseAttribute {
 };
 static_assert(sizeof(MouseAttribute) == 0x4, "MouseAttribute is an invalid size");
 
-// This is nn::hid::detail::MouseState
 struct MouseState {
     s64 sampling_number{};
     s32 x{};
     s32 y{};
     s32 delta_x{};
     s32 delta_y{};
-    // Axis Order in HW is switched for the wheel
     s32 delta_wheel_y{};
     s32 delta_wheel_x{};
     MouseButton button{};
@@ -741,7 +696,6 @@ struct UniquePadId {
 };
 static_assert(sizeof(UniquePadId) == 0x8, "UniquePadId is an invalid size");
 
-// This is nn::hid::system::FirmwareVersion
 struct FirmwareVersion {
     u8 major;
     u8 minor;
@@ -751,4 +705,4 @@ struct FirmwareVersion {
 };
 static_assert(sizeof(FirmwareVersion) == 0x10, "FirmwareVersion is an invalid size");
 
-} // namespace Core::HID
+}

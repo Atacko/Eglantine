@@ -13,31 +13,24 @@ Result CodeMemory::Initialize(Kernel::KernelCore& kernel, Kernel::KProcess& proc
     const u64 alias_code_start = GetInteger(page_table.GetAliasCodeRegionStart()) / Kernel::PageSize;
     const u64 alias_code_size = page_table.GetAliasCodeRegionSize() / Kernel::PageSize;
 
-    // NOTE: This will retry indefinitely until mapping the code memory succeeds.
     while (true) {
-        // Generate a new trial address.
         const u64 mapped_address =
             (alias_code_start + (generate_random() % alias_code_size)) * Kernel::PageSize;
 
-        // Try to map the address
         R_TRY_CATCH(code_memory.MapToOwner(kernel, mapped_address, size, perm)) {
             R_CATCH(Kernel::ResultInvalidMemoryRegion) {
-                // If we could not map here, retry.
                 continue;
             }
         }
         R_END_TRY_CATCH;
 
-        // Set members.
         m_code_memory = std::addressof(code_memory);
         m_size = size;
         m_address = mapped_address;
         m_perm = perm;
 
-        // Open a new reference to the code memory.
         m_code_memory->Open(kernel);
 
-        // We succeeded.
         R_SUCCEED();
     }
 }
@@ -51,4 +44,4 @@ void CodeMemory::Finalize(Kernel::KernelCore& kernel) {
     m_code_memory = nullptr;
 }
 
-} // namespace Service::JIT
+}

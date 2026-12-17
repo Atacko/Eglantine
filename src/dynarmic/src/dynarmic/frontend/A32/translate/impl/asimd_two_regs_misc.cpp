@@ -107,7 +107,7 @@ bool RoundFloatToInteger(TranslatorVisitor& v, bool D, size_t sz, size_t Vd, boo
     }
 
     if (sz != 0b10) {
-        return v.UndefinedInstruction();  // TODO: FP16
+        return v.UndefinedInstruction();
     }
 
     const size_t esize = 8 << sz;
@@ -128,7 +128,7 @@ bool ConvertFloatToInteger(TranslatorVisitor& v, bool D, size_t sz, size_t Vd, b
     }
 
     if (sz != 0b10) {
-        return v.UndefinedInstruction();  // TODO: FP16
+        return v.UndefinedInstruction();
     }
 
     const bool unsigned_ = op;
@@ -146,7 +146,7 @@ bool ConvertFloatToInteger(TranslatorVisitor& v, bool D, size_t sz, size_t Vd, b
     return true;
 }
 
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::asimd_VREV(bool D, size_t sz, size_t Vd, size_t op, bool Q, bool M, size_t Vm) {
     if (op + sz >= 3) {
@@ -460,7 +460,6 @@ bool TranslatorVisitor::asimd_VSWP(bool D, size_t Vd, bool Q, bool M, size_t Vm)
         return UndefinedInstruction();
     }
 
-    // Swapping the same register results in the same contents.
     const auto d = ToVector(Q, Vd, D);
     const auto m = ToVector(Q, Vm, M);
     if (d == m) {
@@ -665,7 +664,7 @@ bool TranslatorVisitor::asimd_VCVT_half(bool D, size_t sz, size_t Vd, bool half_
     }
 
     const size_t esize = 8U << sz;
-    const auto rounding_mode = FP::RoundingMode::ToNearest_TieEven;  // StandardFPSCRValue().RMode
+    const auto rounding_mode = FP::RoundingMode::ToNearest_TieEven;
     const auto d = ToVector(half_to_single, Vd, D);
     const auto m = ToVector(!half_to_single, Vm, M);
 
@@ -699,7 +698,6 @@ bool TranslatorVisitor::asimd_VRECPE(bool D, size_t sz, size_t Vd, bool F, bool 
     }
 
     if (!F && sz == 0b01) {
-        // TODO: Implement 16-bit VectorUnsignedRecipEstimate
         return UndefinedInstruction();
     }
 
@@ -725,7 +723,6 @@ bool TranslatorVisitor::asimd_VRSQRTE(bool D, size_t sz, size_t Vd, bool F, bool
     }
 
     if (!F && sz == 0b01) {
-        // TODO: Implement 16-bit VectorUnsignedRecipEstimate
         return UndefinedInstruction();
     }
 
@@ -763,4 +760,4 @@ bool TranslatorVisitor::asimd_VCVT_integer(bool D, size_t sz, size_t Vd, bool op
     return true;
 }
 
-}  // namespace Dynarmic::A32
+}

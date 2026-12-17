@@ -24,4 +24,4 @@ public:
     void ShowMiiEdit(const MiiEditCallback& callback) const override;
 };
 
-} // namespace Core::Frontend
+}

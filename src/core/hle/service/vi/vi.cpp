@@ -31,4 +31,4 @@ void LoopProcess(Core::System& system, std::stop_token token) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::VI
+}

@@ -15,30 +15,8 @@
 
 namespace Dynarmic::A32 {
 
-/**
- * Program Status Register
- *
- * | Bit(s)  | Description                                   |
- * |:-------:|:----------------------------------------------|
- * | N       | Negative                                      |
- * | Z       | Zero                                          |
- * | C       | Carry                                         |
- * | V       | Overflow                                      |
- * | Q       | Sticky overflow for DSP-oriented instructions |
- * | IT[1:0] | Lower two bits of the If-Then execution state |
- * | J       | Jazelle bit                                   |
- * | GE      | Greater-than or Equal                         |
- * | IT[7:2] | Upper six bits of the If-Then execution state |
- * | E       | Endian (0 is little endian, 1 is big endian)  |
- * | A       | Imprecise data abort (disables them when set) |
- * | I       | IRQ interrupts (disabled when set)            |
- * | F       | FIQ interrupts (disabled when set)            |
- * | T       | Thumb bit                                     |
- * | M       | Current processor mode                        |
- */
 class PSR final {
 public:
-    /// Valid processor modes that may be indicated.
     enum class Mode : u32 {
         User = 0b10000,
         FIQ = 0b10001,
@@ -51,7 +29,6 @@ public:
         System = 0b11111
     };
 
-    /// Instruction sets that may be signified through a PSR.
     enum class InstructionSet {
         ARM,
         Jazelle,
@@ -210,7 +187,6 @@ public:
     }
 
 private:
-    // Bits 20-23 are reserved and should be zero.
     static constexpr u32 mask = 0xFF0FFFFF;
 
     u32 value = 0;
@@ -224,4 +200,4 @@ inline bool operator!=(PSR lhs, PSR rhs) {
     return !operator==(lhs, rhs);
 }
 
-}  // namespace Dynarmic::A32
+}

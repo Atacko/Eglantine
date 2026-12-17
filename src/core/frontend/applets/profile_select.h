@@ -36,4 +36,4 @@ public:
                        const ProfileSelectParameters& parameters) const override;
 };
 
-} // namespace Core::Frontend
+}

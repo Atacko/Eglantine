@@ -36,4 +36,4 @@ public:
     void EndWait(KernelCore& kernel, KThread* waiting_thread, Result wait_result) override final;
 };
 
-} // namespace Kernel
+}

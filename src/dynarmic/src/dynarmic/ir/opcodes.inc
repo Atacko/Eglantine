@@ -4,23 +4,17 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// First we list common shared opcodes
-// Since we give priority to A64 performance, we include them first, this is so we
-// can discard all A32 opcodes instead of having a "hole" in our checks
 
 // clang-format off
 
-//     opcode name,                                         return type,    arg1 type,      arg2 type,      arg3 type,      arg4 type,      ...
 
 OPCODE(Void,                                                Void,                                                                           )
 OPCODE(Identity,                                            Opaque,         Opaque                                                          )
 OPCODE(Breakpoint,                                          Void,                                                                           )
 OPCODE(CallHostFunction,                                    Void,           U64,            Opaque,         Opaque,         Opaque          )
 
-// Hints
 OPCODE(PushRSB,                                             Void,           U64                                                             )
 
-// Pseudo-operation, handled specially at final emit
 OPCODE(GetCarryFromOp,                                      U1,             Opaque                                                          )
 OPCODE(GetOverflowFromOp,                                   U1,             Opaque                                                          )
 OPCODE(GetGEFromOp,                                         U32,            Opaque                                                          )
@@ -32,7 +26,6 @@ OPCODE(GetLowerFromOp,                                      U128,           Opaq
 OPCODE(GetCFlagFromNZCV,                                    U1,             NZCV                                                            )
 OPCODE(NZCVFromPackedFlags,                                 NZCV,           U32                                                             )
 
-// Calculations
 OPCODE(Pack2x32To1x64,                                      U64,            U32,            U32                                             )
 OPCODE(Pack2x64To1x128,                                     U128,           U64,            U64                                             )
 OPCODE(LeastSignificantWord,                                U32,            U64                                                             )
@@ -52,7 +45,6 @@ OPCODE(LogicalShiftRight32,                                 U32,            U32,
 OPCODE(LogicalShiftRight64,                                 U64,            U64,            U8                                              )
 OPCODE(ArithmeticShiftRight32,                              U32,            U32,            U8,             U1                              )
 OPCODE(ArithmeticShiftRight64,                              U64,            U64,            U8                                              )
-// windows.h defines RotateRight64 and RotateRight32
 OPCODE(BitRotateRight32,                                       U32,            U32,            U8,             U1                              )
 OPCODE(BitRotateRight64,                                       U64,            U64,            U8                                              )
 OPCODE(RotateRightExtended,                                 U32,            U32,            U1                                              )
@@ -115,7 +107,6 @@ OPCODE(MinSigned64,                                         U64,            U64,
 OPCODE(MinUnsigned32,                                       U32,            U32,            U32                                             )
 OPCODE(MinUnsigned64,                                       U64,            U64,            U64                                             )
 
-// Saturated instructions
 OPCODE(SignedSaturatedAddWithFlag32,                        U32,            U32,            U32                                             )
 OPCODE(SignedSaturatedSubWithFlag32,                        U32,            U32,            U32                                             )
 OPCODE(SignedSaturation,                                    U32,            U32,            U8                                              )
@@ -139,7 +130,6 @@ OPCODE(UnsignedSaturatedSub16,                              U16,            U16,
 OPCODE(UnsignedSaturatedSub32,                              U32,            U32,            U32                                             )
 OPCODE(UnsignedSaturatedSub64,                              U64,            U64,            U64                                             )
 
-// Vector saturated instructions
 OPCODE(VectorSignedSaturatedAdd8,                           U128,           U128,           U128                                            )
 OPCODE(VectorSignedSaturatedAdd16,                          U128,           U128,           U128                                            )
 OPCODE(VectorSignedSaturatedAdd32,                          U128,           U128,           U128                                            )
@@ -157,7 +147,6 @@ OPCODE(VectorUnsignedSaturatedSub16,                        U128,           U128
 OPCODE(VectorUnsignedSaturatedSub32,                        U128,           U128,           U128                                            )
 OPCODE(VectorUnsignedSaturatedSub64,                        U128,           U128,           U128                                            )
 
-// Packed instructions
 OPCODE(PackedAddU8,                                         U32,            U32,            U32                                             )
 OPCODE(PackedAddS8,                                         U32,            U32,            U32                                             )
 OPCODE(PackedSubU8,                                         U32,            U32,            U32                                             )
@@ -193,7 +182,6 @@ OPCODE(PackedSaturatedSubS16,                               U32,            U32,
 OPCODE(PackedAbsDiffSumU8,                                  U32,            U32,            U32                                             )
 OPCODE(PackedSelect,                                        U32,            U32,            U32,            U32                             )
 
-// CRC instructions
 OPCODE(CRC32Castagnoli8,                                    U32,            U32,            U32                                             )
 OPCODE(CRC32Castagnoli16,                                   U32,            U32,            U32                                             )
 OPCODE(CRC32Castagnoli32,                                   U32,            U32,            U32                                             )
@@ -203,21 +191,17 @@ OPCODE(CRC32ISO16,                                          U32,            U32,
 OPCODE(CRC32ISO32,                                          U32,            U32,            U32                                             )
 OPCODE(CRC32ISO64,                                          U32,            U32,            U64                                             )
 
-// AES instructions
 OPCODE(AESDecryptSingleRound,                               U128,           U128                                                            )
 OPCODE(AESEncryptSingleRound,                               U128,           U128                                                            )
 OPCODE(AESInverseMixColumns,                                U128,           U128                                                            )
 OPCODE(AESMixColumns,                                       U128,           U128                                                            )
 
-// SM4 instructions
 OPCODE(SM4AccessSubstitutionBox,                            U8,             U8                                                              )
 
-// SHA instructions
 OPCODE(SHA256Hash,                                          U128,           U128,           U128,           U128,           U1              )
 OPCODE(SHA256MessageSchedule0,                              U128,           U128,           U128                                            )
 OPCODE(SHA256MessageSchedule1,                              U128,           U128,           U128,           U128                            )
 
-// Vector instructions
 OPCODE(VectorGetElement8,                                   U8,             U128,           U8                                              )
 OPCODE(VectorGetElement16,                                  U16,            U128,           U8                                              )
 OPCODE(VectorGetElement32,                                  U32,            U128,           U8                                              )
@@ -502,7 +486,6 @@ OPCODE(VectorZeroExtend64,                                  U128,           U128
 OPCODE(VectorZeroUpper,                                     U128,           U128                                                            )
 OPCODE(ZeroVector,                                          U128,                                                                           )
 
-// Floating-point operations
 OPCODE(FPAbs16,                                             U16,            U16                                                             )
 OPCODE(FPAbs32,                                             U32,            U32                                                             )
 OPCODE(FPAbs64,                                             U64,            U64                                                             )
@@ -556,7 +539,6 @@ OPCODE(FPSqrt64,                                            U64,            U64 
 OPCODE(FPSub32,                                             U32,            U32,            U32                                             )
 OPCODE(FPSub64,                                             U64,            U64,            U64                                             )
 
-// Floating-point conversions
 OPCODE(FPHalfToDouble,                                      U64,            U16,            U8                                              )
 OPCODE(FPHalfToSingle,                                      U32,            U16,            U8                                              )
 OPCODE(FPSingleToDouble,                                    U64,            U32,            U8                                              )
@@ -594,7 +576,6 @@ OPCODE(FPFixedU64ToSingle,                                  U32,            U64,
 OPCODE(FPFixedS64ToDouble,                                  U64,            U64,            U8,             U8                              )
 OPCODE(FPFixedS64ToSingle,                                  U32,            U64,            U8,             U8                              )
 
-// Floating-point vector instructions
 OPCODE(FPVectorAbs16,                                       U128,           U128                                                            )
 OPCODE(FPVectorAbs32,                                       U128,           U128                                                            )
 OPCODE(FPVectorAbs64,                                       U128,           U128                                                            )
@@ -663,7 +644,6 @@ OPCODE(FPVectorToUnsignedFixed16,                           U128,           U128
 OPCODE(FPVectorToUnsignedFixed32,                           U128,           U128,           U8,             U8,             U1              )
 OPCODE(FPVectorToUnsignedFixed64,                           U128,           U128,           U8,             U8,             U1              )
 
-// A64 Context getters/setters
 A64OPC(SetCheckBit,                                         Void,           U1                                                              )
 A64OPC(GetCFlag,                                            U1,                                                                             )
 A64OPC(GetNZCVRaw,                                          U32,                                                                            )
@@ -701,7 +681,6 @@ A64OPC(GetTPIDR,                                            U64,                
 A64OPC(GetTPIDRRO,                                          U64,                                                                            )
 A64OPC(SetTPIDR,                                            Void,           U64                                                             )
 
-// A64 Memory access
 A64OPC(ClearExclusive,                                      Void,                                                                           )
 A64OPC(ReadMemory8,                                         U8,             U64,            U64,            AccType                         )
 A64OPC(ReadMemory16,                                        U16,            U64,            U64,            AccType                         )
@@ -724,10 +703,7 @@ A64OPC(ExclusiveWriteMemory32,                              U32,            U64,
 A64OPC(ExclusiveWriteMemory64,                              U32,            U64,            U64,            U64,            AccType         )
 A64OPC(ExclusiveWriteMemory128,                             U32,            U64,            U64,            U128,           AccType         )
 
-// Remember to update:
-// - a32_emit_x64.cpp
 
-// A32 Context getters/setters
 A32OPC(SetCheckBit,                                         Void,           U1                                                              )
 A32OPC(GetRegister,                                         U32,            A32Reg                                                          )
 A32OPC(GetExtendedRegister32,                               U32,            A32ExtReg                                                       )
@@ -761,7 +737,6 @@ A32OPC(SetFpscr,                                            Void,           U32,
 A32OPC(GetFpscrNZCV,                                        U32,                                                                            )
 A32OPC(SetFpscrNZCV,                                        Void,           NZCV                                                            )
 
-// A32 Memory access
 A32OPC(ClearExclusive,                                      Void,                                                                           )
 A32OPC(ReadMemory8,                                         U8,             U64,            U32,            AccType                         )
 A32OPC(ReadMemory16,                                        U16,            U64,            U32,            AccType                         )
@@ -780,7 +755,6 @@ A32OPC(ExclusiveWriteMemory16,                              U32,            U64,
 A32OPC(ExclusiveWriteMemory32,                              U32,            U64,            U32,            U32,            AccType         )
 A32OPC(ExclusiveWriteMemory64,                              U32,            U64,            U32,            U64,            AccType         )
 
-// Coprocessor
 A32OPC(CoprocInternalOperation,                             Void,           CoprocInfo                                                      )
 A32OPC(CoprocSendOneWord,                                   Void,           CoprocInfo,     U32                                             )
 A32OPC(CoprocSendTwoWords,                                  Void,           CoprocInfo,     U32,            U32                             )

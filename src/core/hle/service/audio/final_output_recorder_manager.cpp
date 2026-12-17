@@ -43,4 +43,4 @@ IFinalOutputRecorderManager::IFinalOutputRecorderManager(Core::System& system_)
 
 IFinalOutputRecorderManager::~IFinalOutputRecorderManager() = default;
 
-} // namespace Service::Audio
+}

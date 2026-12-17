@@ -2,9 +2,6 @@
 
 # SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Basic script to run dtrace sampling over the program (requires Flamegraph)
-# Usage is either running as: ./dtrace-tool.sh pid (then input the pid of the process)
-# Or just run directly with: ./dtrace-tool.sh <command>
 use strict;
 use warnings;
 use POSIX qw(strftime);
@@ -42,24 +39,20 @@ sub dtrace_ask_params {
 
 sub dtrace_probe_profiling {
     if ($sampling_type eq 0) {
-        # profile both kernel stacks and user stacks
         return "
 profile-".$sampling_hz." /pid == ".$sampling_pid." && arg0/ { @[stack(100)] = count(); }
 profile-".$sampling_hz." /pid == ".$sampling_pid." && arg1/ { @[ustack(100)] = count(); }
 tick-".$sampling_time."s { exit(0); }";
     } elsif ($sampling_type eq 1) {
-        # trace syscall entries
         return "
 syscall:::entry /pid == ".$sampling_pid."/ { \@traces[ustack(100)] = count(); }
 tick-".$sampling_time."s { exit(0); }";
     } elsif ($sampling_type eq 2) {
-        # profile both kernel and user stacks with thread names attached
         return "
 profile-".$sampling_hz." /pid == ".$sampling_pid." && arg0/ { @[stringof(curthread->td_name), stack(100)] = count(); }
 profile-".$sampling_hz." /pid == ".$sampling_pid." && arg1/ { @[stringof(curthread->td_name), ustack(100)] = count(); }
 tick-".$sampling_time."s { exit(0); }";
     } elsif ($sampling_type eq 3) {
-        # trace I/O requests
         return "
 io::start /pid == ".$sampling_pid."/ { @[ustack(100)] = count(); }
 tick-".$sampling_time."s { exit(0); }";
@@ -84,19 +77,17 @@ sub dtrace_generate {
     die "$!" if $?;
 
     open (my $trace_fold_handle, ">", $trace_fold) or die "$!";
-    #run ["perl", "../FlameGraph/stackcollapse.pl", $trace_file], ">", \my $fold_output;
     my $fold_output = `perl ../FlameGraph/stackcollapse.pl $trace_file`;
     print $trace_fold_handle $fold_output;
 
     open (my $trace_svg_handle, ">", $trace_svg) or die "$!";
-    #run ["perl", "../FlameGraph/flamegraph.pl", $trace_fold], ">", \my $svg_output;
     my $svg_output = `perl ../FlameGraph/flamegraph.pl $trace_fold`;
     print $trace_svg_handle $svg_output;
 
     system "sudo", "chmod", "0666", $trace_file;
 }
 
-foreach my $i (0 .. $#ARGV) {
+foreach my $i (0 .. $
     if ($ARGV[$i] eq '-h') {
         print "
 Usage: $0\n

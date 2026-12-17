@@ -71,4 +71,4 @@ template <typename ContiguousContainer>
     return HexStringToArray<32>(data);
 }
 
-} // namespace Common
+}

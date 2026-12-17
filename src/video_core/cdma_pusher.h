@@ -27,7 +27,7 @@ class Host1x;
 class Nvdec;
 class SyncptIncrManager;
 class Vic;
-} // namespace Host1x
+}
 
 enum class ChSubmissionMode : u32 {
     SetClass = 0,
@@ -121,7 +121,6 @@ protected:
     virtual void ProcessMethod(u32 method, u32 arg) = 0;
 
 private:
-    /// Invoke command class devices to execute the command based on the current state
     void ExecuteCommand(u32 state_offset, u32 data);
 
 protected:
@@ -135,4 +134,4 @@ protected:
     std::jthread thread;
 };
 
-} // namespace Tegra
+}

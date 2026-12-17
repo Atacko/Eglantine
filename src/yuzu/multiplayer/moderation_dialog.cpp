@@ -36,7 +36,6 @@ ModerationDialog::ModerationDialog(QWidget* parent)
         connect(this, &ModerationDialog::BanListReceived, this, &ModerationDialog::PopulateBanList);
     }
 
-    // Initialize the UI
     model = new QStandardItemModel(ui->ban_list_view);
     model->insertColumns(0, Column::COUNT);
     model->setHeaderData(Column::SUBJECT, Qt::Horizontal, tr("Subject"));
@@ -44,7 +43,6 @@ ModerationDialog::ModerationDialog(QWidget* parent)
 
     ui->ban_list_view->setModel(model);
 
-    // Load the ban list in background
     LoadBanList();
 
     connect(ui->refresh, &QPushButton::clicked, this, [this] { LoadBanList(); });
@@ -109,6 +107,5 @@ void ModerationDialog::OnStatusMessageReceived(const Network::StatusMessageEntry
         status_message.type != Network::IdAddressUnbanned)
         return;
 
-    // Update the ban list for ban/unban
     LoadBanList();
 }

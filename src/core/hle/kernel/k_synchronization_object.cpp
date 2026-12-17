@@ -25,38 +25,29 @@ public:
         : KThreadQueueWithoutEndWait(kernel), m_objects(o), m_nodes(n), m_count(c) {}
 
     void NotifyAvailable(KernelCore& kernel, KThread* waiting_thread, KSynchronizationObject* signaled_object, Result wait_result) override {
-        // Determine the sync index, and unlink all nodes.
         s32 sync_index = -1;
         for (auto i = 0; i < m_count; ++i) {
-            // Check if this is the signaled object.
             if (m_objects[i] == signaled_object && sync_index == -1) {
                 sync_index = i;
             }
 
-            // Unlink the current node from the current object.
             m_objects[i]->UnlinkNode(std::addressof(m_nodes[i]));
         }
 
-        // Set the waiting thread's sync index.
         waiting_thread->SetSyncedIndex(sync_index);
 
-        // Set the waiting thread as not cancellable.
         waiting_thread->ClearCancellable();
 
-        // Invoke the base end wait handler.
         KThreadQueue::EndWait(kernel, waiting_thread, wait_result);
     }
 
     void CancelWait(KernelCore& kernel, KThread* waiting_thread, Result wait_result, bool cancel_timer_task) override {
-        // Remove all nodes from our list.
         for (auto i = 0; i < m_count; ++i) {
             m_objects[i]->UnlinkNode(std::addressof(m_nodes[i]));
         }
 
-        // Set the waiting thread as not cancellable.
         waiting_thread->ClearCancellable();
 
-        // Invoke the base cancel wait handler.
         KThreadQueue::CancelWait(kernel, waiting_thread, wait_result, cancel_timer_task);
     }
 
@@ -66,7 +57,7 @@ private:
     s32 m_count;
 };
 
-} // namespace
+}
 
 void KSynchronizationObject::Finalize(KernelCore& kernel) {
     this->OnFinalizeSynchronizationObject();
@@ -76,26 +67,21 @@ void KSynchronizationObject::Finalize(KernelCore& kernel) {
 Result KSynchronizationObject::Wait(KernelCore& kernel, s32* out_index,
                                     KSynchronizationObject** objects, const s32 num_objects,
                                     s64 timeout) {
-    // Allocate space on stack for thread nodes.
     std::array<ThreadListNode, Svc::ArgumentHandleCountMax> thread_nodes;
 
-    // Prepare for wait.
     KThread* thread = GetCurrentThreadPointer(kernel);
     KHardwareTimer* timer{};
     ThreadQueueImplForKSynchronizationObjectWait wait_queue(kernel, objects, thread_nodes.data(),
                                                             num_objects);
 
     {
-        // Setup the scheduling lock and sleep.
         KScopedSchedulerLockAndSleep slp(kernel, std::addressof(timer), thread, timeout);
 
-        // Check if the thread should terminate.
         if (thread->IsTerminationRequested()) {
             slp.CancelSleep();
             R_THROW(ResultTerminationRequested);
         }
 
-        // Check if any of the objects are already signaled.
         for (auto i = 0; i < num_objects; ++i) {
             ASSERT(objects[i] != nullptr);
 
@@ -106,20 +92,17 @@ Result KSynchronizationObject::Wait(KernelCore& kernel, s32* out_index,
             }
         }
 
-        // Check if the timeout is zero.
         if (timeout == 0) {
             slp.CancelSleep();
             R_THROW(ResultTimedOut);
         }
 
-        // Check if waiting was canceled.
         if (thread->IsWaitCancelled()) {
             slp.CancelSleep();
             thread->ClearWaitCancelled();
             R_THROW(ResultCancelled);
         }
 
-        // Add the waiters.
         for (auto i = 0; i < num_objects; ++i) {
             thread_nodes[i].thread = thread;
             thread_nodes[i].next = nullptr;
@@ -127,22 +110,17 @@ Result KSynchronizationObject::Wait(KernelCore& kernel, s32* out_index,
             objects[i]->LinkNode(std::addressof(thread_nodes[i]));
         }
 
-        // Mark the thread as cancellable.
         thread->SetCancellable();
 
-        // Clear the thread's synced index.
         thread->SetSyncedIndex(-1);
 
-        // Wait for an object to be signaled.
         wait_queue.SetHardwareTimer(timer);
         thread->BeginWait(kernel, std::addressof(wait_queue));
         thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::Synchronization);
     }
 
-    // Set the output index.
     *out_index = thread->GetSyncedIndex();
 
-    // Get the wait result.
     R_RETURN(thread->GetWaitResult());
 }
 
@@ -153,12 +131,10 @@ KSynchronizationObject::~KSynchronizationObject() = default;
 void KSynchronizationObject::NotifyAvailable(KernelCore& kernel, Result result) {
     KScopedSchedulerLock sl(kernel);
 
-    // If we're not signaled, we've nothing to notify.
     if (!this->IsSignaled(kernel)) {
         return;
     }
 
-    // Iterate over each thread.
     for (auto* cur_node = m_thread_list_head; cur_node != nullptr; cur_node = cur_node->next) {
         cur_node->thread->NotifyAvailable(kernel, this, result);
     }
@@ -167,7 +143,6 @@ void KSynchronizationObject::NotifyAvailable(KernelCore& kernel, Result result) 
 std::vector<KThread*> KSynchronizationObject::GetWaitingThreadsForDebugging(KernelCore& kernel) const {
     std::vector<KThread*> threads;
 
-    // If debugging, dump the list of waiters.
     {
         KScopedSchedulerLock lock(kernel);
         for (auto* cur_node = m_thread_list_head; cur_node != nullptr; cur_node = cur_node->next) {
@@ -177,4 +152,4 @@ std::vector<KThread*> KSynchronizationObject::GetWaitingThreadsForDebugging(Kern
 
     return threads;
 }
-} // namespace Kernel
+}

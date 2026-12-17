@@ -27,4 +27,4 @@ OpusDecoder::OpusDecoder& ADSP::OpusDecoder() {
     return *opus_decoder;
 }
 
-} // namespace AudioCore::ADSP
+}

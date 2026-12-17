@@ -26,15 +26,10 @@ using Vector = std::array<std::uint64_t, 2>;
 
 class ExclusiveMonitor {
 public:
-    /// @param processor_count Maximum number of processors using this global
-    ///                        exclusive monitor. Each processor must have a
-    ///                        unique id.
     explicit ExclusiveMonitor(size_t processor_count);
 
     size_t GetProcessorCount() const;
 
-    /// Marks a region containing [address, address+size) to be exclusive to
-    /// processor processor_id.
     template<typename T, typename Function>
     T ReadAndMark(size_t processor_id, VAddr address, Function op) {
         static_assert(std::is_trivially_copyable_v<T>);
@@ -48,10 +43,6 @@ public:
         return value;
     }
 
-    /// Checks to see if processor processor_id has exclusive access to the
-    /// specified region. If it does, executes the operation then clears
-    /// the exclusive state for processors if their exclusive region(s)
-    /// contain [address, address+size).
     template<typename T, typename Function>
         requires std::is_trivially_copyable_v<T>
     bool DoExclusiveOperation(size_t processor_id, VAddr address, Function op) {
@@ -67,9 +58,7 @@ public:
         return result;
     }
 
-    /// Unmark everything.
     void Clear();
-    /// Unmark processor id
     void ClearProcessor(size_t processor_id);
 
 private:
@@ -85,10 +74,10 @@ private:
 
     static constexpr VAddr RESERVATION_GRANULE_MASK = 0xFFFF'FFFF'FFFF'FFFFull;
     static constexpr VAddr INVALID_EXCLUSIVE_ADDRESS = 0xDEAD'DEAD'DEAD'DEADull;
-    static constexpr size_t MAX_NUM_CPU_CORES = 6; // Sync with src/core/hardware_properties
+    static constexpr size_t MAX_NUM_CPU_CORES = 6;
     boost::container::static_vector<VAddr, MAX_NUM_CPU_CORES> exclusive_addresses;
     boost::container::static_vector<Vector, MAX_NUM_CPU_CORES> exclusive_values;
     SpinLock lock;
 };
 
-}  // namespace Dynarmic
+}

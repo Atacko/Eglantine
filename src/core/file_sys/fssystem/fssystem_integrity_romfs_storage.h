@@ -39,4 +39,4 @@ private:
     std::shared_ptr<ArrayVfsFile<sizeof(Hash)>> m_master_hash_storage;
 };
 
-} // namespace FileSys
+}

@@ -44,13 +44,10 @@ QString Sanitized(std::string_view name) {
 }
 
 std::vector<u8> ReadImageBytes(const QString& path) {
-    // std::filesystem::path carries the Unicode form through; a narrow string
-    // would go through the ANSI code page on Windows.
     std::ifstream in(std::filesystem::path{path.toStdU16String()}, std::ios::binary);
     return {std::istreambuf_iterator<char>(in), {}};
 }
 
-// One checkbox per stream kind, in FileSys::Music::Kind order.
 struct KindChoice {
     const char* label;
     const char* tooltip;
@@ -63,7 +60,7 @@ constexpr std::array<KindChoice, FileSys::Music::KindCount> KindRows{{
     {"Stems", "Close and far ambience, vocal and noise layers the game mixes live."},
 }};
 
-} // namespace
+}
 
 MusicExtractDialog::MusicExtractDialog(const FileSys::Music::SourceInfo& info, QWidget* parent)
     : QDialog(parent), nup_cover(info.cover) {
@@ -104,8 +101,6 @@ MusicExtractDialog::MusicExtractDialog(const FileSys::Music::SourceInfo& info, Q
         1, tr("Ogg Opus at 48 kHz; roughly a tenth of the WAV size for the same game audio."),
         Qt::ToolTipRole);
 
-    // Which kinds of stream come out; each shows how many this game holds, and kinds
-    // with nothing to write are disabled rather than hidden.
     auto* kinds_grid = new QGridLayout;
     kinds_grid->setContentsMargins(0, 0, 0, 0);
     kinds_grid->setHorizontalSpacing(12);
@@ -137,8 +132,6 @@ MusicExtractDialog::MusicExtractDialog(const FileSys::Music::SourceInfo& info, Q
     auto* structure_holder = new QWidget;
     structure_holder->setLayout(structure_box);
 
-    // Cover art embedded into every track: the NUP icon when it has one, otherwise
-    // an image of the user's choosing.
     cover_state = new QLabel;
     auto* cover_choose = new QPushButton(tr("Choose..."));
     cover_reset = new QPushButton(tr("Reset"));

@@ -19,9 +19,7 @@ public:
 public:
     static constexpr size_t BaseClassBits = 8;
     static constexpr size_t FinalClassBits = (sizeof(TokenBaseType) * CHAR_BIT) - BaseClassBits;
-    // One bit per base class.
     static constexpr size_t NumBaseClasses = BaseClassBits;
-    // Final classes are permutations of three bits.
     static constexpr size_t NumFinalClasses = [] {
         TokenBaseType index = 0;
         for (size_t i = 0; i < FinalClassBits; i++) {
@@ -112,7 +110,6 @@ public:
 
         KSystemResource,
 
-        // NOTE: True order for these has not been determined yet.
         KAlpha,
         KBeta,
 
@@ -128,4 +125,4 @@ using ClassTokenType = KClassTokenGenerator::TokenBaseType;
 template <typename T>
 static constexpr inline ClassTokenType ClassToken = KClassTokenGenerator::ClassToken<T>;
 
-} // namespace Kernel
+}

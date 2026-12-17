@@ -11,7 +11,6 @@
 
 namespace Core::Crypto {
 
-// Sits on top of a VirtualFile and provides CTR-mode AES description.
 class CTREncryptionLayer : public EncryptionLayer {
 public:
     using IVData = std::array<u8, 16>;
@@ -25,11 +24,10 @@ public:
 private:
     std::size_t base_offset;
 
-    // Must be mutable as operations modify cipher contexts.
     mutable AESCipher<Key128> cipher;
     mutable IVData iv{};
 
     void UpdateIV(std::size_t offset) const;
 };
 
-} // namespace Core::Crypto
+}

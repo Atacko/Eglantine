@@ -108,7 +108,7 @@ void I2I(TranslatorVisitor& v, u64 insn, const IR::U32& src_a) {
         v.ResetOFlag();
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::I2I_reg(u64 insn) {
     I2I(*this, insn, GetReg20(insn));
@@ -122,4 +122,4 @@ void TranslatorVisitor::I2I_imm(u64 insn) {
     I2I(*this, insn, GetImm20(insn));
 }
 
-} // namespace Shader::Maxwell
+}

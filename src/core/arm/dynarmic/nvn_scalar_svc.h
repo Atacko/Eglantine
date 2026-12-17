@@ -11,8 +11,6 @@
 
 namespace Core {
 
-// Dynarmic has already flushed the AArch64 registers and set PC past the SVC. The generated
-// CheckHalt still runs after the callback, including when the callback supplies a new PC.
 template <typename ReadCode, typename Dispatch>
 bool TryNvnScalarSvc(Dynarmic::A64::Jit& jit, u32 svc, ReadCode&& read_code, Dispatch&& dispatch) {
     const u64 pc = jit.GetPC();
@@ -40,4 +38,4 @@ bool TryNvnScalarSvc(Dynarmic::A64::Jit& jit, u32 svc, ReadCode&& read_code, Dis
     return true;
 }
 
-} // namespace Core
+}

@@ -34,21 +34,17 @@ public:
     explicit KHandleTable(KernelCore& kernel) {}
 
     Result Initialize(KernelCore& kernel, s32 size) {
-        // Check that the table size is valid.
         R_UNLESS(size <= static_cast<s32>(MaxTableSize), ResultOutOfMemory);
 
-        // Lock.
         KScopedDisableDispatch dd{kernel};
         KScopedSpinLock lk(m_lock);
 
-        // Initialize all fields.
         m_max_count = 0;
         m_table_size = static_cast<s16>((size <= 0) ? MaxTableSize : size);
         m_next_linear_id = MinLinearId;
         m_count = 0;
         m_free_head_index = -1;
 
-        // Free all entries.
         for (s32 i = 0; i < static_cast<s32>(m_table_size); ++i) {
             m_objects[i] = nullptr;
             m_entry_infos[i].next_free_index = static_cast<s16>(i - 1);
@@ -73,7 +69,6 @@ public:
 
     template <typename T = KAutoObject>
     KScopedAutoObject<T> GetObjectWithoutPseudoHandle(KernelCore& kernel, Handle handle) const {
-        // Lock and look up in table.
         KScopedDisableDispatch dd{kernel};
         KScopedSpinLock lk(m_lock);
 
@@ -90,7 +85,6 @@ public:
 
     template <typename T = KAutoObject>
     KScopedAutoObject<T> GetObject(KernelCore& kernel, Handle handle) const {
-        // Handle pseudo-handles.
         if constexpr (std::derived_from<KProcess, T>) {
             if (handle == Svc::PseudoHandle::CurrentProcess) {
                 auto* const cur_process = GetCurrentProcessPointer(kernel);
@@ -108,7 +102,6 @@ public:
     }
 
     KScopedAutoObject<KAutoObject> GetObjectForIpcWithoutPseudoHandle(KernelCore& kernel, Handle handle) const {
-        // Lock and look up in table.
         KScopedDisableDispatch dd{kernel};
         KScopedSpinLock lk(m_lock);
         return {kernel, this->GetObjectImpl(handle)};
@@ -130,40 +123,32 @@ public:
 
     template <typename T>
     bool GetMultipleObjects(KernelCore& kernel, T** out, const Handle* handles, size_t num_handles) const {
-        // Try to convert and open all the handles.
         size_t num_opened;
         {
-            // Lock the table.
             KScopedDisableDispatch dd{kernel};
             KScopedSpinLock lk(m_lock);
             for (num_opened = 0; num_opened < num_handles; num_opened++) {
-                // Get the current handle.
                 const auto cur_handle = handles[num_opened];
 
-                // Get the object for the current handle.
                 KAutoObject* cur_object = this->GetObjectImpl(cur_handle);
                 if (cur_object == nullptr) [[unlikely]] {
                     break;
                 }
 
-                // Cast the current object to the desired type.
                 T* cur_thread = cur_object->DynamicCast<T*>();
                 if (cur_thread == nullptr) [[unlikely]] {
                     break;
                 }
 
-                // Open a reference to the current object.
                 cur_thread->Open(kernel);
                 out[num_opened] = cur_thread;
             }
         }
 
-        // If we converted every object, succeed.
         if (num_opened == num_handles) [[likely]] {
             return true;
         }
 
-        // If we didn't convert entry object, close the ones we opened.
         for (size_t i = 0; i < num_opened; i++) {
             out[i]->Close(kernel);
         }
@@ -200,7 +185,6 @@ private:
     }
 
     bool IsValidHandle(Handle handle) const {
-        // Unpack the handle.
         const auto handle_pack = HandlePack(handle);
         const auto raw_value = handle_pack.raw;
         const auto index = handle_pack.index;
@@ -208,7 +192,6 @@ private:
         const auto reserved = handle_pack.reserved;
         ASSERT(reserved == 0);
 
-        // Validate our indexing information.
         if (raw_value == 0) [[unlikely]] {
             return false;
         }
@@ -219,7 +202,6 @@ private:
             return false;
         }
 
-        // Check that there's an object, and our serial id is correct.
         if (m_objects[index] == nullptr) [[unlikely]] {
             return false;
         }
@@ -231,7 +213,6 @@ private:
     }
 
     KAutoObject* GetObjectImpl(Handle handle) const {
-        // Handles must not have reserved bits set.
         const auto handle_pack = HandlePack(handle);
         if (handle_pack.reserved != 0) [[unlikely]] {
             return nullptr;
@@ -245,12 +226,10 @@ private:
     }
 
     KAutoObject* GetObjectByIndexImpl(Handle* out_handle, size_t index) const {
-        // Index must be in bounds.
         if (index >= m_table_size) [[unlikely]] {
             return nullptr;
         }
 
-        // Ensure entry has an object.
         if (KAutoObject* obj = m_objects[index]; obj != nullptr) {
             *out_handle = EncodeHandle(static_cast<u16>(index), m_entry_infos[index].GetLinearId());
             return obj;
@@ -305,4 +284,4 @@ private:
     u16 m_count{};
 };
 
-} // namespace Kernel
+}

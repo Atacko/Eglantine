@@ -10,10 +10,6 @@
 #include "core/hle/nvn/sdk_device_info.h"
 #include "tests/nvn/hle_rig.h"
 
-// A synthetic SDK image with the two-layer shape of the NVN2 nvnDeviceGetInteger (see
-// SdkDeviceInfo): an outer switch that falls back to the stack slot of an inner device-independent
-// switch. It is assembled here from the instruction forms the SDK's compiler emits; the real
-// images are not part of the repository.
 
 using Core::NvnHle::SdkDeviceInfo;
 using namespace NvnHleTest;
@@ -32,7 +28,6 @@ constexpr u32 MovN32(u32 rd, u32 imm16) {
 constexpr u32 MovReg32(u32 rd, u32 rm) {
     return 0x2A0003E0 | (rm << 16) | rd;
 }
-/// orr wd, wzr, #bitmask
 constexpr u32 OrrBitmask32(u32 rd, u32 immr, u32 imms) {
     return 0x32000000 | (immr << 16) | (imms << 10) | (31 << 5) | rd;
 }
@@ -80,17 +75,14 @@ constexpr u32 Br(u32 rn) {
 constexpr u32 Ldur32(u32 rt, u32 rn, s32 offset) {
     return 0xB8400000 | ((static_cast<u32>(offset) & 0x1FF) << 12) | (rn << 5) | rt;
 }
-/// stur wt, [xn, #offset]
 constexpr u32 Stur32(u32 rt, u32 rn, s32 offset) {
     return 0xB8000000 | ((static_cast<u32>(offset) & 0x1FF) << 12) | (rn << 5) | rt;
 }
-/// ldr wt, [xn, #offset] (unsigned offset)
 constexpr u32 Ldr32(u32 rt, u32 rn, u32 offset) {
     return 0xB9400000 | ((offset / 4) << 10) | (rn << 5) | rt;
 }
 constexpr u32 StrW8X1 = 0xB9000028;
 
-// Layout (module-relative).
 constexpr u32 InnerEntry = 0x200;
 constexpr u32 InnerCases = 0x230;
 constexpr u32 InnerExit = 0x264;
@@ -121,7 +113,6 @@ Image MakeImage() {
     Image image;
     image.Fill(0, ImageSize);
 
-    // Inner (item, &slot): items 2..10.
     image.Word(0x200, MovReg32(8, 0));
     image.Word(0x204, SubImm32(9, 8, 2));
     image.Word(0x208, MovReg32(0, 31));
@@ -134,30 +125,28 @@ Image MakeImage() {
     image.Word(0x224, Ldrb(12, 10, 9));
     image.Word(0x228, AddLsl2(11, 11, 12));
     image.Word(0x22C, Br(11));
-    image.Word(0x230, MovZ32(8, 1, 1)); // item 3: 65536
+    image.Word(0x230, MovZ32(8, 1, 1));
     image.Word(0x234, B(0x234, InnerExit));
-    image.Word(0x238, AddImm32(8, 8, 1)); // item 5: computed, not a constant
+    image.Word(0x238, AddImm32(8, 8, 1));
     image.Word(0x23C, B(0x23C, InnerExit));
-    image.Word(0x240, OrrBitmask32(8, 0, 30)); // item 6: 0x7fffffff
+    image.Word(0x240, OrrBitmask32(8, 0, 30));
     image.Word(0x244, B(0x244, InnerExit));
-    image.Word(0x248, MovN32(8, 0)); // item 7: -1
+    image.Word(0x248, MovN32(8, 0));
     image.Word(0x24C, B(0x24C, InnerExit));
-    image.Word(0x250, OrrBitmask32(8, 16, 15)); // item 8: 0xffff0000
+    image.Word(0x250, OrrBitmask32(8, 16, 15));
     image.Word(0x254, B(0x254, InnerExit));
-    image.Word(0x258, MovReg32(8, 31)); // item 9: 0
+    image.Word(0x258, MovReg32(8, 31));
     image.Word(0x25C, B(0x25C, InnerExit));
-    image.Word(0x260, MovZ32(8, 7)); // item 10: 7, falls into the exit
+    image.Word(0x260, MovZ32(8, 7));
     image.Word(InnerExit, MovZ32(0, 1));
     image.Word(InnerExit + 4, StrW8X1);
     image.Word(InnerDefault, Ret);
-    // item 2 and 4: the preloaded 14 (jump straight to the exit)
     const u8 inner_table[] = {13, 0, 13, 2, 4, 6, 8, 10, 12};
     std::memcpy(image.bytes.data() + InnerTable, inner_table, sizeof(inner_table));
 
-    // Outer (item, device).
     image.Word(0x400, SubImm64(1, 29, 4));
     image.Word(0x404, MovReg32(20, 0));
-    image.Word(0x408, Stur32(31, 29, -4)); // stur wzr, [x29, #-4]: the slot starts at zero
+    image.Word(0x408, Stur32(31, 29, -4));
     image.Word(0x40C, Bl(0x40C, InnerEntry));
     image.Word(0x410, CmpImm32(20, OuterBound));
     image.Word(0x414, Bhi(0x414, OuterDefault));
@@ -169,11 +158,11 @@ Image MakeImage() {
     image.Word(0x42C, Ldrb(11, 9, 8));
     image.Word(0x430, AddLsl2(10, 10, 11));
     image.Word(0x434, Br(10));
-    image.Word(0x438, MovZ32(0, 39)); // item 1
+    image.Word(0x438, MovZ32(0, 39));
     image.Word(0x43C, B(0x43C, OuterExit));
-    image.Word(0x440, Ldr32(0, 19, 0x3C)); // item 2: a field of the device object
+    image.Word(0x440, Ldr32(0, 19, 0x3C));
     image.Word(0x444, B(0x444, OuterExit));
-    image.Word(0x448, MovZ32(0, 20)); // item 0x20
+    image.Word(0x448, MovZ32(0, 20));
     image.Word(0x44C, B(0x44C, OuterExit));
     image.Word(OuterDefault, Ldur32(0, 29, -4));
     image.Word(OuterDefault + 4, B(OuterDefault + 4, OuterExit));
@@ -181,7 +170,7 @@ Image MakeImage() {
     for (u32 item = 0; item <= OuterBound; ++item) {
         u32 target = OuterDefault;
         if (item == 0) {
-            target = OuterExit; // the preloaded API major version
+            target = OuterExit;
         } else if (item == 1) {
             target = 0x438;
         } else if (item == 2) {
@@ -194,7 +183,7 @@ Image MakeImage() {
     return image;
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn sdk device info: reads the constants of the SDK's two switches", "[nvn][sdkinfo]") {
     const Image image = MakeImage();
@@ -202,40 +191,36 @@ TEST_CASE("nvn sdk device info: reads the constants of the SDK's two switches", 
     REQUIRE(info.has_value());
     CHECK(info->SwitchAddress() == 0x434);
 
-    CHECK(info->Get(0) == 231);  // the preloaded value, reached by a bare branch to the exit
-    CHECK(info->Get(1) == 39);   // outer constant
-    CHECK(!info->Get(2));        // a field of the device object: not a constant
-    CHECK(info->Get(3) == 65536); // outer defers to the inner table: movz with a shift
-    CHECK(info->Get(4) == 14);   // inner preloaded default
-    CHECK(!info->Get(5));        // inner case that computes its value
-    CHECK(info->Get(6) == 0x7FFFFFFF); // bitmask immediate
-    CHECK(info->Get(7) == -1);   // movn
-    CHECK(info->Get(8) == static_cast<s32>(0xFFFF0000u)); // rotated bitmask immediate
-    CHECK(info->Get(9) == 0);    // mov wd, wzr
-    CHECK(info->Get(10) == 7);   // falls into the exit block
-    CHECK(info->Get(0x20) == 20); // outer constant between deferred items
-    CHECK(info->Get(0x11) == 0); // past the inner table: the slot stays zero
+    CHECK(info->Get(0) == 231);
+    CHECK(info->Get(1) == 39);
+    CHECK(!info->Get(2));
+    CHECK(info->Get(3) == 65536);
+    CHECK(info->Get(4) == 14);
+    CHECK(!info->Get(5));
+    CHECK(info->Get(6) == 0x7FFFFFFF);
+    CHECK(info->Get(7) == -1);
+    CHECK(info->Get(8) == static_cast<s32>(0xFFFF0000u));
+    CHECK(info->Get(9) == 0);
+    CHECK(info->Get(10) == 7);
+    CHECK(info->Get(0x20) == 20);
+    CHECK(info->Get(0x11) == 0);
     CHECK(info->Get(OuterBound + 1) == 0);
     CHECK(info->Get(0x1000) == 0);
-    CHECK(info->ConstantCount() == OuterBound + 1 - 2); // every item but 2 and 5
+    CHECK(info->ConstantCount() == OuterBound + 1 - 2);
 }
 
 TEST_CASE("nvn sdk device info: refuses what is not the NVN2 shape", "[nvn][sdkinfo]") {
-    // No switch at all.
     CHECK(!SdkDeviceInfo::Read(std::vector<u8>(ImageSize)).has_value());
     CHECK(!SdkDeviceInfo::Read({}).has_value());
 
-    // The outer default no longer reads the inner call's stack slot.
     Image image = MakeImage();
     image.Word(OuterDefault, Ldur32(0, 29, -8));
     CHECK(!SdkDeviceInfo::Read(image.bytes).has_value());
 
-    // The inner function's exit does not store the value through its out pointer.
     image = MakeImage();
     image.Word(InnerExit + 4, Nop);
     CHECK(!SdkDeviceInfo::Read(image.bytes).has_value());
 
-    // A bound below the last NVN1 item is not the NVN2 table.
     image = MakeImage();
     image.Word(0x410, CmpImm32(20, 0x20));
     CHECK(!SdkDeviceInfo::Read(image.bytes).has_value());
@@ -260,8 +245,8 @@ TEST_CASE("nvn sdk device info: a standalone loader supplies its API version", "
     image.Word(cases + 8, 0x52800000 | (16 << 5));
     image.Word(cases + 12, B(cases + 12, exit));
     image.Word(fallback, B(fallback, code + 0x64));
-    image.Word(exit, 0xB9000040); // str w0, [x2]
-    image.Word(exit + 4, 0xD65F03C0); // ret
+    image.Word(exit, 0xB9000040);
+    image.Word(exit + 4, 0xD65F03C0);
     image.bytes[table + 1] = 2;
     image.bytes[table + 2] = 4;
 
@@ -284,7 +269,6 @@ TEST_CASE("nvn sdk device info: nvnDeviceGetInteger answers the SDK first", "[nv
         return rig.memory.Get<s32>(out);
     };
 
-    // Without an SDK reading the built-in table answers.
     CHECK(get(1) == 30);
     CHECK(get(0x20) == 2147483647);
 
@@ -293,23 +277,23 @@ TEST_CASE("nvn sdk device info: nvnDeviceGetInteger answers the SDK first", "[nv
     REQUIRE(info.has_value());
     rig.runtime.device.SetSdkInfo(std::make_shared<const SdkDeviceInfo>(std::move(*info)));
     CHECK(get(0) == 231);
-    CHECK(get(1) == 39);         // the SDK's minor version, not the table's 30
-    CHECK(get(0x20) == 20);      // SDK constant over the table
-    CHECK(get(2) == 14);         // not a constant in the SDK: the table
-    CHECK(get(0x1000) == 0);     // the SDK answers 0 for items it has no case for
+    CHECK(get(1) == 39);
+    CHECK(get(0x20) == 20);
+    CHECK(get(2) == 14);
+    CHECK(get(0x1000) == 0);
 }
 
 TEST_CASE("nvn sdk device info: the SDK generation follows its API minor, not its proc-name count",
           "[nvn][sdkinfo]") {
     Core::NvnHle::Hle::DeviceState device;
-    device.sdk_proc_names = 698; // a 1.0.0-sized table
-    CHECK(device.OlderSdk());    // nothing read: the table size decides
+    device.sdk_proc_names = 698;
+    CHECK(device.OlderSdk());
 
-    const Image image = MakeImage(); // API minor 39
+    const Image image = MakeImage();
     auto info = SdkDeviceInfo::Read(image.bytes);
     REQUIRE(info.has_value());
     device.SetSdkInfo(std::make_shared<const SdkDeviceInfo>(std::move(*info)));
-    CHECK(!device.OlderSdk()); // minor 39 is newer than the 3.2.0 generation whatever the table says
+    CHECK(!device.OlderSdk());
 
     device.SetSdkInfo(nullptr);
     CHECK(device.OlderSdk());

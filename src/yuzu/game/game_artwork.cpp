@@ -52,7 +52,7 @@ QByteArray EncodeIconImage(const QImage& image) {
     return out;
 }
 
-} // namespace
+}
 
 GameArtwork::GameArtwork(QWidget* dialog_parent_)
     : QObject{dialog_parent_}, dialog_parent{dialog_parent_},

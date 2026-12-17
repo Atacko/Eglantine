@@ -72,7 +72,6 @@ class ReleaseAdapter(
             binding.textReleaseName.text = release.title
             binding.badgeLatest.isVisible = release.latest
 
-            // truncates to 150 chars so it does not take up too much space.
             var bodyPreview = release.body.take(150)
             bodyPreview = bodyPreview.replace("#", "").removeSurrounding(" ")
 
@@ -144,7 +143,6 @@ class ReleaseAdapter(
 
             release.artifacts.forEach { artifact ->
                 val alreadyInstalled = try {
-                    // Prefer fast check via ViewModel list; fallback to helper if needed
                     driverViewModel.driverData.any {
                         File(it.first).name.equals(artifact.name, ignoreCase = true)
                     } || GpuDriverHelper.isDriverZipInstalledByName(artifact.name)
@@ -182,14 +180,12 @@ class ReleaseAdapter(
                     )
                     isEnabled = !alreadyInstalled
                     setOnClickListener {
-                        // Double-check just before starting (race-proof)
                         if (GpuDriverHelper.isDriverZipInstalledByName(artifact.name)) {
                             Toast.makeText(
                                 context,
                                 context.getString(R.string.driver_already_installed),
                                 Toast.LENGTH_SHORT
                             ).show()
-                            // Update UI to reflect installed state
                             this.isEnabled = false
                             this.text = context.getString(R.string.installed_label, artifact.name)
                             this.setIconResource(R.drawable.ic_check)
@@ -261,7 +257,6 @@ class ReleaseAdapter(
                                     driverViewModel.onDriverAdded(Pair(driverPath, driverData))
 
                                     progressDialog.dismiss()
-                                    // Update button to installed state
                                     this@apply.isEnabled = false
                                     this@apply.text = context.getString(R.string.installed_label, artifact.name)
                                     this@apply.setIconResource(R.drawable.ic_check)

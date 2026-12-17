@@ -18,4 +18,4 @@ public:
                         const u8* buffer, size_t size);
 };
 
-} // namespace FileSys
+}

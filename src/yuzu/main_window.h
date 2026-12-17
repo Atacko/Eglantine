@@ -90,7 +90,7 @@ class ShaderNotify;
 }
 namespace Core {
 enum class SystemResultStatus : u32;
-} // namespace Core
+}
 
 namespace Core::Frontend {
 struct CabinetParameters;
@@ -99,7 +99,7 @@ struct InlineAppearParameters;
 struct InlineTextParameters;
 struct KeyboardInitializeParameters;
 struct ProfileSelectParameters;
-} // namespace Core::Frontend
+}
 
 namespace DiscordRPC {
 class DiscordInterface;
@@ -113,7 +113,7 @@ namespace FileSys {
 class ContentProvider;
 class ManualContentProvider;
 class VfsFilesystem;
-} // namespace FileSys
+}
 
 namespace InputCommon {
 class InputSubsystem;
@@ -122,23 +122,22 @@ class InputSubsystem;
 namespace Service::AM {
 struct FrontendAppletParameters;
 enum class AppletId : u32;
-// this causes errors on debian -> enum class AppletProgramId : u64;
-} // namespace Service::AM
+}
 
 namespace Service::AM::Frontend {
 enum class SwkbdResult : u32;
 enum class SwkbdTextCheckResult : u32;
 enum class SwkbdReplyType : u32;
 enum class WebExitReason : u32;
-} // namespace Service::AM::Frontend
+}
 
 namespace Service::NFC {
 class NfcDevice;
-} // namespace Service::NFC
+}
 
 namespace Service::NFP {
 enum class CabinetMode : u8;
-} // namespace Service::NFP
+}
 
 namespace Ui {
 class MainWindow;
@@ -185,9 +184,8 @@ class Server;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
-    friend class QtMcpHost; // drives boot/pause/stop/game list for the MCP server
+    friend class QtMcpHost;
 
-    /// Max number of recently loaded items to keep track of
     static const int max_recent_files_item = 10;
 
 public:
@@ -202,20 +200,10 @@ public:
 
 signals:
 
-    /**
-     * Signal that is emitted when a new EmuThread has been created and an emulation session is
-     * about to start. At this time, the core system emulation has been initialized, and all
-     * emulation handles and memory should be valid.
-     */
     void EmulationStarting();
 
-    /**
-     * Signal that is emitted when emulation is about to stop. At this time, the EmuThread and core
-     * system emulation handles and memory are still valid, but are about become invalid.
-     */
     void EmulationStopping();
 
-    // Signal that tells widgets to update icons to use the current theme
     void UpdateThemedIcons();
 
     void UpdateInstallProgress();
@@ -274,7 +262,6 @@ public slots:
     void OnTasStateChanged();
 
 private:
-    /// Updates an action's shortcut and text to reflect an updated hotkey from the hotkey registry.
     void LinkActionShortcut(QAction* action, const QString& action_name,
                             const bool tas_allowed = false);
 
@@ -312,32 +299,10 @@ private:
 
     bool SelectAndSetCurrentUser(const Core::Frontend::ProfileSelectParameters& parameters);
 
-    /**
-     * Stores the filename in the recently loaded files list.
-     * The new filename is stored at the beginning of the recently loaded files list.
-     * After inserting the new entry, duplicates are removed meaning that if
-     * this was inserted from \a OnMenuRecentFile(), the entry will be put on top
-     * and remove from its previous position.
-     *
-     * Finally, this function calls \a UpdateRecentFiles() to update the UI.
-     *
-     * @param filename the filename to store
-     */
     void StoreRecentFile(const QString& filename);
 
-    /**
-     * Updates the recent files menu.
-     * Menu entries are rebuilt from the configuration file.
-     * If there is no entry in the menu, the menu is greyed out.
-     */
     void UpdateRecentFiles();
 
-    /**
-     * If the emulation is running,
-     * asks the user if he really want to close the emulator
-     *
-     * @return true if the user confirmed
-     */
     bool ConfirmClose();
     bool ConfirmChangeGame();
     bool ConfirmForceLockedExit();
@@ -380,7 +345,6 @@ private slots:
     void OnOpenModsPage();
     void OnOpenUserHandbook();
 
-    /// Called whenever a user selects a game in the game list widget.
     void OnGameListLoadFile(QString game_path, u64 program_id);
     void OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
                               const std::string& game_path);
@@ -474,7 +438,6 @@ private slots:
     void OnCreateHomeMenuDesktopShortcut();
     void OnCreateHomeMenuApplicationMenuShortcut();
     void OnCaptureScreenshot();
-    /// Checks for decryption keys; `prompt` asks to install them when they are missing.
     void OnCheckFirmwareDecryption(bool prompt = true);
 #ifdef __unix__
     void OnCheckGraphicsBackend();
@@ -533,21 +496,11 @@ private:
     bool ConfirmBootWithSaveState(u64 program_id, const QString& game_path,
                                   const QString& default_prompt);
     void StartSaveStateTask(bool is_save, const std::filesystem::path& path, bool was_running);
-    /**
-     * Open (or not) the right confirm dialog based on current setting and game exit lock
-     * @returns true if the player confirmed or the settings do no require it
-     */
     bool ConfirmShutdownGame();
 
     QString GetTasStateDescription() const;
     bool CreateShortcutMessagesGUI(QWidget* parent, int imsg, const QString& game_title);
 
-    /**
-     * Mimic the behavior of QMessageBox::question but link controller navigation to the dialog
-     * The only difference is that it returns a boolean.
-     *
-     * @returns true if buttons contains QMessageBox::Yes and the user clicks on the "Yes" button.
-     */
     bool question(QWidget* parent, const QString& title, const QString& text,
                   QMessageBox::StandardButtons buttons =
                       QMessageBox::StandardButtons(QMessageBox::Yes | QMessageBox::No),
@@ -566,9 +519,7 @@ private:
     QFutureWatcher<UpdateChecker::CheckResult> update_watcher;
     UpdateChecker::Channel update_check_channel{UpdateChecker::Channel::Stable};
     bool update_check_running{};
-    // Set when the user asked for the check, so the result is always reported
     bool update_check_manual{};
-    // Only inside a tester build, which follows a branch or pull request instead of releases
     std::unique_ptr<TesterBuildMonitor> tester_monitor;
 #endif
 
@@ -594,7 +545,6 @@ private:
 
     std::vector<VkDeviceInfo::Record> vk_device_records;
 
-    // Status bar elements
     QLabel* message_label = nullptr;
     QLabel* shader_building_label = nullptr;
     QLabel* res_scale_label = nullptr;
@@ -621,58 +571,39 @@ private:
     QColor theme_window_color;
     bool updating_theme = false;
 
-    // Stores what suffix to add to the FPS counter, e.g. Unlocked.
     QString m_fpsSuffix{};
 
     UserDataMigrator user_data_migrator;
     std::unique_ptr<QtConfig> config;
     QFileSystemWatcher* controls_reload_watcher = nullptr;
     bool controls_reload_queued = false;
-    // Players that use the running game's own input profile
     std::vector<std::size_t> game_input_profile_players;
 
-    // Whether emulation is currently running in yuzu.
     bool emulation_running = false;
     bool boot_in_progress = false;
     bool close_pending = false;
     bool close_confirming = false;
 
-    /// Starts the built-in MCP server if enabled by setting or command line (no-op without it).
     void MaybeStartMcpServer(bool cli_enable, std::optional<u16> cli_port, bool cli_allow_writes);
 #ifdef YUZU_ENABLE_MCP
-    /// Creates the host (once) and starts a server from the settings and command line. On failure
-    /// keeps the error for the menu and status bar. No-op if running or still stopping.
     void StartMcpServer();
-    /// Destroys the server on a helper thread while pumping GUI events, since in-flight requests
-    /// may be waiting on this thread. Blocks until it is gone.
     void StopMcpServer();
-    /// After the settings dialog: starts or stops the server, restarts it when the port or token
-    /// changed, and applies Allow Writes. Settings changed there win over the command line.
     void ApplyMcpSettings(bool old_enabled, u16 old_port, const std::string& old_token,
                           bool old_writes);
-    /// Adds Tools > MCP Server (enable, writes, routes, dashboard and copy actions). Runs once.
     void SetupMcpMenu();
-    /// Syncs the menu checkboxes and status text with the server state, without firing toggles.
     void UpdateMcpMenu();
-    /// Status-bar indicator: server state, agent in control, last tool, recording, route progress.
     void UpdateMcpStatusLabel();
-    /// Tools > MCP Server > Routes: record, run, delete the running game's routes.
     void PopulateMcpRoutesMenu();
 
     QMenu* mcp_routes_menu = nullptr;
 
     QLabel* mcp_status_label = nullptr;
-    /// Refreshes mcp_status_label every second.
     QTimer mcp_status_timer;
-    /// Kept across server restarts; must outlive mcp_server.
     std::unique_ptr<QtMcpHost> mcp_host;
     std::unique_ptr<Mcp::Server> mcp_server;
-    bool mcp_stopping = false; ///< StopMcpServer is waiting for the old server to finish
-    /// --mcp-port, which overrides the mcp_port setting.
+    bool mcp_stopping = false;
     std::optional<u16> mcp_cli_port;
-    /// --mcp-allow-writes; cleared once the user toggles Allow Writes in the menu.
     bool mcp_cli_allow_writes = false;
-    /// Why the last start failed; empty after a successful start.
     std::string mcp_last_error;
     QMenu* mcp_menu = nullptr;
     QAction* mcp_status_action = nullptr;
@@ -680,9 +611,7 @@ private:
     QAction* mcp_writes_action = nullptr;
     QAction* mcp_debug_server_action = nullptr;
 #endif
-    // The path to the game currently running
     QString current_game_path;
-    // Whether a user was set on the command line (skips UserSelector if it's forced to show up)
     bool user_flag_cmd_line = false;
 
     bool auto_paused = false;
@@ -707,7 +636,6 @@ private:
     bool savestate_is_save = false;
     std::filesystem::path savestate_active_path;
 
-    // Debugger panes
     ControllerDialog* controller_dialog = nullptr;
 
     QAction* actions_recent_files[max_recent_files_item];
@@ -716,7 +644,6 @@ private:
 
     QTranslator translator;
 
-    // Install progress dialog
     QProgressDialog* install_progress = nullptr;
     NupProgressDialog* nup_progress = nullptr;
     QFutureWatcher<FileSys::Nup::PackResult> nup_watcher;
@@ -727,10 +654,8 @@ private:
     bool nx_write_in_progress = false;
     std::string nup_source_path;
 
-    // Last game booted, used for multi-process apps
     QString last_filename_booted;
 
-    // Applets
     QtAmiiboSettingsDialog* cabinet_applet = nullptr;
     QtControllerSelectorDialog* controller_applet = nullptr;
     QtProfileSelectionDialog* profile_select_applet = nullptr;
@@ -738,13 +663,10 @@ private:
     QtSoftwareKeyboardDialog* software_keyboard = nullptr;
     QtNXWebEngineView* web_applet = nullptr;
 
-    // True if amiibo file select is visible
     bool is_amiibo_file_select_active{};
 
-    // True if load file select is visible
     bool is_load_file_select_active{};
 
-    // True if TAS recording dialog is visible
     bool is_tas_recording_dialog_active{};
 
 #ifdef __unix__

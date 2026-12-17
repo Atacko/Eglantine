@@ -10,22 +10,14 @@
 namespace AudioCore::Renderer {
 class CommandGenerator;
 
-/**
- * Holds entry information about performance metrics, filled in by the AudioRenderer during
- * Performance commands.
- */
 class EntryAspect {
 public:
     EntryAspect(CommandGenerator& command_generator, PerformanceEntryType type, s32 node_id);
 
-    /// Command generator the command will be generated into
     CommandGenerator& command_generator;
-    /// Addresses to be filled by the AudioRenderer
     PerformanceEntryAddresses performance_entry_address{};
-    /// Is this detail aspect initialized?
     bool initialized{};
-    /// Node id of this aspect
     s32 node_id;
 };
 
-} // namespace AudioCore::Renderer
+}

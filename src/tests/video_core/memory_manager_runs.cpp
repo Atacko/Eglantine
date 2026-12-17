@@ -66,7 +66,7 @@ public:
     void AccelerateInlineToMemory(GPUVAddr, size_t, std::span<const u8>) override {}
 };
 
-} // namespace
+}
 
 TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[memory_manager]") {
     REQUIRE(VideoCommon::Nx2Perf::Enabled());
@@ -99,7 +99,6 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
                 memory.GetSubmappedRangeUncached(address, size));
     };
 
-    // Known answers first, so the comparison isn't between two zeros.
     memory.Map(window, 0x1000'0000, 4 * big_page, Tegra::PTEKind::PITCH, true);
     memory.Map(window + 4 * big_page, 0x1000'0000 + 4 * big_page, 3 * small_page,
                Tegra::PTEKind::PITCH, false);
@@ -123,7 +122,6 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
         GPUVAddr address = window + random(window_size / granule) * granule;
         u64 size = (1 + random(64)) * granule;
         if (random(8) == 0) {
-            // Unaligned to the page size the operation uses (mapped by whole pages anyway).
             address = window + random(window_size / small_page) * small_page;
             size = (1 + random(256)) * small_page;
         }
@@ -135,7 +133,6 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
         case 0:
         case 1:
         case 2:
-            // Continues the last device range: merges with a neighbour mapped just before.
             memory.Map(address, next_device, size, pte_kind, big);
             next_device += size;
             break;
@@ -146,7 +143,6 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
             next_device += size;
             break;
         case 5:
-            // Remaps over the same GPU range with the device range shifted by a page.
             memory.Map(address, next_device + small_page, size, pte_kind, big);
             break;
         case 6:
@@ -192,7 +188,6 @@ TEST_CASE("MaxContinuousRange from the mapping runs matches the page walk", "[me
         check(address, size);
     }
 
-    // Mappings at the top of the address space.
     memory.Map(address_space_end - 2 * big_page, 0x3000'0000, 2 * big_page, Tegra::PTEKind::PITCH,
                true);
     for (const u64 back : {u64{1}, u64{0x10}, big_page, 2 * big_page}) {
@@ -289,7 +284,6 @@ TEST_CASE("ReadU32 with a page cache reads what Read<u32> reads", "[memory_manag
 
     constexpr GPUVAddr window = 0x4000'0000;
     constexpr u64 small_page = 0x1000;
-    // Two pages next to each other in GPU space but not in device memory, then a hole.
     memory.Map(window, 0x1000'0000, small_page, Tegra::PTEKind::PITCH, false);
     memory.Map(window + small_page, 0x3000'0000, small_page, Tegra::PTEKind::PITCH, false);
     for (u64 offset = 0; offset < 2 * small_page; offset += sizeof(u32)) {
@@ -297,7 +291,6 @@ TEST_CASE("ReadU32 with a page cache reads what Read<u32> reads", "[memory_manag
     }
 
     Tegra::MemoryManager::ReadPageCache cache{};
-    // In order, back and forth between the pages, across the boundary and into the hole.
     for (const u64 offset : {u64{0}, u64{4}, u64{0xffc}, u64{0x1000}, u64{0x10}, u64{0x1ffc},
                              u64{0xffe}, u64{0x1ffe}, u64{0x2000}, u64{0x8}}) {
         CAPTURE(offset);
@@ -326,12 +319,10 @@ TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big
         return memory.IsContinuousRange(gpu, size) && memory.GpuToCpuAddress(gpu) == dev;
     };
 
-    // Unmapped initially
     CHECK_FALSE(memory.IsMappedContinuouslyTo(base, dev_a, small_page));
     CHECK(memory.IsMappedContinuouslyTo(base, dev_a, small_page) ==
           expected(base, dev_a, small_page));
 
-    // Multi-big-page contiguous region
     memory.Map(base, dev_a, 3 * big_page, Tegra::PTEKind::PITCH, true);
     for (const auto& [gpu, dev, size] : {
              std::tuple<GPUVAddr, DAddr, size_t>{base, dev_a, big_page},
@@ -346,10 +337,8 @@ TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big
         CHECK(memory.IsMappedContinuouslyTo(gpu, dev, size) == expected(gpu, dev, size));
     }
 
-    // Small-page contiguous, non-contiguous, and mixed big+small contiguous mappings
     constexpr GPUVAddr small_base = base + 5 * big_page;
     memory.Map(small_base, dev_b, 4 * small_page, Tegra::PTEKind::PITCH, false);
-    // Disjoint next small page
     memory.Map(small_base + 4 * small_page, dev_a, small_page, Tegra::PTEKind::PITCH, false);
     CHECK(memory.IsMappedContinuouslyTo(small_base, dev_b, 4 * small_page) ==
           expected(small_base, dev_b, 4 * small_page));
@@ -358,9 +347,6 @@ TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big
     CHECK(memory.IsMappedContinuouslyTo(small_base, dev_b, 5 * small_page) ==
           expected(small_base, dev_b, 5 * small_page));
 
-    // Gap at small_base + 5*small_page, then contiguous big page at +big_page? No, small_base is
-    // big-page aligned: map small_base + 16*small_page (= +1 big_page) as big page at dev_c, and fill
-    // [small_base + 4*small_page, small_base + big_page) contiguously from dev_b + 4*small_page.
     memory.Map(small_base + 4 * small_page, dev_b + 4 * small_page, 12 * small_page,
                Tegra::PTEKind::PITCH, false);
     memory.Map(small_base + big_page, dev_c, big_page, Tegra::PTEKind::PITCH, true);
@@ -368,13 +354,11 @@ TEST_CASE("MemoryManager: IsMappedContinuouslyTo matches direct check across big
     CHECK(memory.IsMappedContinuouslyTo(small_base, dev_b, 2 * big_page) ==
           expected(small_base, dev_b, 2 * big_page));
 
-    // Sparse reserved gap inside range
     constexpr GPUVAddr sparse_base = base + 8 * big_page;
     memory.MapSparse(sparse_base, big_page, true);
     CHECK_FALSE(memory.IsMappedContinuouslyTo(sparse_base, 0, big_page));
     CHECK_FALSE(memory.IsMappedContinuouslyTo(sparse_base, 0, 0));
 
-    // Device address outside MaxwellDeviceMemoryManager::AS_BITS
     constexpr DAddr invalid_dev = DAddr{1} << Tegra::MaxwellDeviceMemoryManager::AS_BITS;
     CHECK_FALSE(memory.IsMappedContinuouslyTo(base, invalid_dev, small_page));
 }

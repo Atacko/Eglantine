@@ -71,4 +71,4 @@ struct VaryingState {
     }
 };
 
-} // namespace Shader
+}

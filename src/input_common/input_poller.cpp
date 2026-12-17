@@ -184,8 +184,6 @@ public:
             .raw_value = input_engine->GetAxis(identifier, axis_y),
             .properties = properties_y,
         };
-        // This is a workaround to keep compatibility with old yuzu versions. Vertical axis is
-        // inverted on SDL compared to Nintendo
         if (invert_axis_y) {
             status.y.raw_value = -status.y.raw_value;
         }
@@ -1197,4 +1195,4 @@ std::unique_ptr<Common::Input::OutputDevice> OutputFactory::Create(
     return std::make_unique<OutputFromIdentifier>(identifier, input_engine.get());
 }
 
-} // namespace InputCommon
+}

@@ -18,7 +18,7 @@ class QComboBox;
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 class Config;
 
@@ -29,14 +29,11 @@ public:
     explicit ConfigureInputPerGame(Core::System& system_, QtConfig* config_,
                                    QWidget* parent = nullptr);
 
-    /// Load and Save configurations to settings file.
     void ApplyConfiguration();
 
 private:
-    /// Load configuration from settings file.
     void LoadConfiguration();
 
-    /// Save configuration to settings file.
     void SaveConfiguration();
 
     std::unique_ptr<Ui::ConfigureInputPerGame> ui;
