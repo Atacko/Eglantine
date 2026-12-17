@@ -27,6 +27,11 @@ class ScanTests(unittest.TestCase):
         comments = MODULE.scan_c_like(text)
         self.assertEqual([comment.text for comment in comments], ["// yes"])
 
+    def test_cmake_ignores_multiline_strings(self):
+        text = 'file(WRITE out.h "// header\n\n#pragma once\n#include <string_view>\n")\nset(A 1) # yes\n'
+        comments = MODULE.scan_cmake(text)
+        self.assertEqual([comment.text for comment in comments], ["# yes"])
+
     def test_exemptions(self):
         self.assertTrue(MODULE.is_exempt("// SPDX-License-Identifier: GPL-3.0-or-later"))
         self.assertTrue(MODULE.is_exempt("// clang-format off"))
