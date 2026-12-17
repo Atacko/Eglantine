@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QSaveFile>
@@ -23,6 +24,10 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
+#include <softpub.h>
+#include <tlhelp32.h>
+#include <wincrypt.h>
+#include <wintrust.h>
 #else
 #include <csignal>
 #include <unistd.h>
@@ -49,6 +54,31 @@ QString ToQ(const fs::path& path) {
 
 fs::path ToPath(const QString& text) {
     return TesterBuild::PathFromUtf8(Utf8(text));
+}
+
+QString ManualWindowsTools() {
+    return TesterBuildRunner::tr(
+        "- Visual Studio Build Tools: https://visualstudio.microsoft.com/downloads/ (under "
+        "\"Tools for Visual Studio\"), with the \"Desktop development with C++\" workload and the "
+        "\"C++ Clang tools for Windows\" component\n"
+        "- Git: https://git-scm.com/download/win");
+}
+
+constexpr const char* ToolDigestFile = ".eglantine-sha256";
+
+bool ToolDigestMatches(const fs::path& dir, const std::string& sha256) {
+    QFile file{QString::fromStdWString((dir / ToolDigestFile).wstring())};
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    return file.readAll().trimmed().toStdString() == sha256;
+}
+
+bool WriteToolDigest(const fs::path& dir, const std::string& sha256) {
+    QFile file{QString::fromStdWString((dir / ToolDigestFile).wstring())};
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+           file.write(QByteArray::fromStdString(sha256)) ==
+               static_cast<qint64>(sha256.size());
 }
 
 std::string OutputUtf8(const QByteArray& output) {
@@ -419,6 +449,12 @@ bool TesterBuildRunner::EnsureTools() {
         m_tools.ninja = TesterBuild::FindProgram("ninja", path);
     }
     for (const auto& tool : m_recipe.tools) {
+        if (!tool.when_missing.empty() &&
+            !(tool.when_missing == "git" ? FindInstalledGit()
+                                         : TesterBuild::FindProgram(tool.when_missing, path))
+                 .empty()) {
+            continue;
+        }
         if (m_platform == TesterBuild::Platform::MacOS &&
             ((tool.name == "cmake" && !m_tools.cmake.empty()) ||
              (tool.name == "ninja" && !m_tools.ninja.empty()))) {
@@ -437,6 +473,9 @@ bool TesterBuildRunner::EnsureTools() {
     if (m_tools.cmake.empty() || m_tools.ninja.empty()) {
         return Fail(tr("The recipe does not provide CMake and Ninja."));
     }
+    if (!m_portable_git.empty() && FindInstalledGit().empty()) {
+        m_tools.git = m_portable_git;
+    }
     Log(tr("Platform %1 (%2): cmake %3, ninja %4")
             .arg(Q(TesterBuild::PlatformName(m_platform)),
                  Q(TesterBuild::ToolArtifactKey(m_platform)), ToQ(m_tools.cmake),
@@ -446,7 +485,8 @@ bool TesterBuildRunner::EnsureTools() {
 
 bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
     const auto dir = m_layout.tools / (tool.name + "-" + tool.version + "-" +
-                                       TesterBuild::ToolArtifactKey(m_platform));
+                                       TesterBuild::ToolArtifactKey(m_platform) + "-" +
+                                       tool.sha256.substr(0, 12));
     const auto bin = dir / TesterBuild::PathFromUtf8(tool.bin);
     const auto exe_name = m_platform == TesterBuild::Platform::Windows ? tool.name + ".exe"
                                                                          : tool.name;
@@ -455,6 +495,8 @@ bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
             m_tools.cmake = bin_dir / exe_name;
         } else if (tool.name == "ninja") {
             m_tools.ninja = bin_dir / exe_name;
+        } else if (tool.name == "git") {
+            m_portable_git = bin_dir / exe_name;
         } else if (tool.name == "glslang") {
             const auto validator = bin_dir / (m_platform == TesterBuild::Platform::Windows
                                                   ? "glslangValidator.exe"
@@ -469,7 +511,7 @@ bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
         }
     };
     std::error_code ec;
-    if (fs::is_regular_file(bin / exe_name, ec)) {
+    if (fs::is_regular_file(bin / exe_name, ec) && ToolDigestMatches(dir, tool.sha256)) {
         remember(bin);
         return true;
     }
@@ -493,7 +535,9 @@ bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
     emit StepStarted(tr("Unpacking %1 %2").arg(Q(tool.name), Q(tool.version)));
     emit Progress(0, 0);
     fs::create_directories(staging, ec);
-    if (ec || !Extract(archive, staging) || !fs::is_regular_file(staging / TesterBuild::PathFromUtf8(tool.bin) / exe_name, ec)) {
+    if (ec || !Extract(archive, staging) ||
+        !fs::is_regular_file(staging / TesterBuild::PathFromUtf8(tool.bin) / exe_name, ec) ||
+        !WriteToolDigest(staging, tool.sha256)) {
         cleanup();
         return Fail(tr("Could not unpack %1.").arg(Q(filename)));
     }
@@ -576,7 +620,9 @@ bool TesterBuildRunner::Download(const std::string& url_text, const std::string&
     if (!file.commit()) {
         return Fail(tr("Could not write %1.").arg(ToQ(archive)));
     }
-    Log(tr("Verified SHA-256 %1").arg(Q(sha256)));
+    if (!sha256.empty()) {
+        Log(tr("Verified SHA-256 %1").arg(Q(sha256)));
+    }
     return true;
 }
 
@@ -624,6 +670,9 @@ bool TesterBuildRunner::EnsureToolchain() {
             for (const auto& name : missing.packages) {
                 names << Q(name);
             }
+            if (m_platform == TesterBuild::Platform::Windows) {
+                Log(tr("What to install by hand:\n%1").arg(ManualWindowsTools()));
+            }
             return Fail(tr("Still missing after installing: %1. Install them yourself and run "
                            "the experimental build again.")
                             .arg(names.join(QStringLiteral(", "))));
@@ -641,21 +690,15 @@ bool TesterBuildRunner::Detect(Missing& missing) {
     emit Progress(0, 0);
 
     const auto path = PathEnv(m_base_env);
-    m_tools.git = TesterBuild::FindProgram("git", path);
+    m_tools.git = FindInstalledGit();
+    if (m_tools.git.empty()) {
+        m_tools.git = m_portable_git;
+    }
     m_tools.glslang = m_portable_glslang.empty()
                           ? TesterBuild::FindProgram("glslangValidator", path)
                           : m_portable_glslang;
     m_vulkan_sdk.clear();
     if (m_platform == TesterBuild::Platform::Windows) {
-        if (m_tools.git.empty()) {
-            for (const auto* variable : {"ProgramFiles", "ProgramW6432"}) {
-                const auto base = qEnvironmentVariable(variable);
-                if (m_tools.git.empty() && !base.isEmpty()) {
-                    m_tools.git = TesterBuild::FindProgram(
-                        "git", Utf8(QDir::toNativeSeparators(base + QStringLiteral("/Git/cmd"))));
-                }
-            }
-        }
         if (m_tools.glslang.empty()) {
             std::vector<QString> sdks;
             if (const auto sdk = qEnvironmentVariable("VULKAN_SDK"); !sdk.isEmpty()) {
@@ -935,10 +978,19 @@ bool TesterBuildRunner::InstallWindows(const Missing& missing) {
 
     const auto winget = TesterBuild::FindProgram("winget", PathEnv(m_base_env));
     if (winget.empty()) {
+        const bool only_msvc = std::ranges::all_of(
+            missing.provides, [](const std::string& name) { return name == "msvc"; });
+        if (only_msvc && !m_recipe.vs_bootstrapper.empty()) {
+            return InstallWithVsBootstrapper(items);
+        }
         Consent(items,
                 tr("These tools are needed to build Eglantine, and winget, which would install "
-                   "them, was not found. Install them yourself and run the experimental build again."),
+                   "them, was not found. Install them yourself, then run the experimental build "
+                   "again:\n") +
+                    ManualWindowsTools(),
                 {}, {});
+        Log(tr("Install these yourself, then run the experimental build again:\n%1")
+                .arg(ManualWindowsTools()));
         return Fail(tr("Missing tools: %1").arg(items.join(QStringLiteral(", "))));
     }
 
@@ -974,6 +1026,203 @@ bool TesterBuildRunner::InstallWindows(const Missing& missing) {
         }
     }
     return true;
+}
+
+fs::path TesterBuildRunner::FindInstalledGit() const {
+    auto git = TesterBuild::FindProgram("git", PathEnv(m_base_env));
+    if (m_platform == TesterBuild::Platform::Windows) {
+        for (const auto* variable : {"ProgramFiles", "ProgramW6432"}) {
+            const auto base = qEnvironmentVariable(variable);
+            if (git.empty() && !base.isEmpty()) {
+                git = TesterBuild::FindProgram(
+                    "git", Utf8(QDir::toNativeSeparators(base + QStringLiteral("/Git/cmd"))));
+            }
+        }
+    }
+    return git;
+}
+
+namespace {
+
+#ifdef _WIN32
+class LockedFile {
+public:
+    explicit LockedFile(const fs::path& file)
+        : handle{CreateFileW(file.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)} {}
+    ~LockedFile() {
+        Close();
+    }
+    LockedFile(const LockedFile&) = delete;
+    LockedFile& operator=(const LockedFile&) = delete;
+    HANDLE Get() const {
+        return handle;
+    }
+    bool Valid() const {
+        return handle != INVALID_HANDLE_VALUE;
+    }
+    void Close() {
+        if (Valid()) {
+            CloseHandle(handle);
+            handle = INVALID_HANDLE_VALUE;
+        }
+    }
+
+private:
+    HANDLE handle;
+};
+
+bool SignedByMicrosoft(const fs::path& file, HANDLE handle, QString& error) {
+    const auto path = file.wstring();
+    WINTRUST_FILE_INFO file_info{};
+    file_info.cbStruct = sizeof(file_info);
+    file_info.pcwszFilePath = path.c_str();
+    file_info.hFile = handle;
+    WINTRUST_DATA data{};
+    data.cbStruct = sizeof(data);
+    data.dwUIChoice = WTD_UI_NONE;
+    data.fdwRevocationChecks = WTD_REVOKE_NONE;
+    data.dwUnionChoice = WTD_CHOICE_FILE;
+    data.pFile = &file_info;
+    data.dwStateAction = WTD_STATEACTION_VERIFY;
+    GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const LONG status = WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data);
+    QString signer;
+    if (status == ERROR_SUCCESS) {
+        if (auto* provider = WTHelperProvDataFromStateData(data.hWVTStateData)) {
+            if (auto* signer_info = WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0);
+                signer_info != nullptr && signer_info->csCertChain > 0) {
+                wchar_t name[256]{};
+                CertGetNameStringW(signer_info->pasCertChain[0].pCert,
+                                   CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, name, 256);
+                signer = QString::fromWCharArray(name);
+            }
+        }
+    }
+    data.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data);
+    if (status != ERROR_SUCCESS) {
+        error = QStringLiteral("signature check failed (0x%1)")
+                    .arg(static_cast<quint32>(status), 8, 16, QLatin1Char('0'));
+        return false;
+    }
+    if (signer != QStringLiteral("Microsoft Corporation")) {
+        error = QStringLiteral("signed by \"%1\", not Microsoft").arg(signer);
+        return false;
+    }
+    return true;
+}
+
+bool VsInstallerRunning() {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    bool found = false;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more && !found;
+         more = Process32NextW(snapshot, &entry)) {
+        for (const wchar_t* name : {L"vs_buildtools.exe", L"vs_setup_bootstrapper.exe",
+                                    L"vs_installer.exe", L"vs_installershell.exe"}) {
+            if (_wcsicmp(entry.szExeFile, name) == 0) {
+                found = true;
+                break;
+            }
+        }
+    }
+    CloseHandle(snapshot);
+    return found;
+}
+#endif
+
+}
+
+bool TesterBuildRunner::InstallWithVsBootstrapper(const QStringList& items) {
+#ifdef _WIN32
+    if (VsInstallerRunning()) {
+        return Fail(tr("A Visual Studio installer is still running (perhaps started by an earlier "
+                       "build that was canceled). Wait for it to finish or close it, then run "
+                       "the build again."));
+    }
+    const auto url = Q(m_recipe.vs_bootstrapper);
+    const auto accepted = Consent(
+        items,
+        tr("These tools are needed to build Eglantine and are not installed. winget is not "
+           "available, so Microsoft's Visual Studio Build Tools installer will be downloaded from "
+           "%1 and run with the components the build needs. This can download several GB and "
+           "needs administrator approval: Windows will ask for it. Nothing is installed until you "
+           "accept.")
+            .arg(url),
+        {}, tr("Install"));
+    if (!accepted) {
+        if (IsCanceled()) {
+            return false;
+        }
+        return Fail(m_options.console && !m_options.yes
+                        ? tr("Nothing was installed. Run again with --yes to install the tools "
+                             "listed above.")
+                        : tr("The tools were not installed, so the build cannot continue."));
+    }
+
+    const auto installer = m_layout.tools / "vs_buildtools.exe";
+    std::error_code ec;
+    fs::create_directories(m_layout.tools, ec);
+    emit StepStarted(tr("Downloading the Visual Studio Build Tools installer"));
+    emit Progress(0, 0);
+    if (!Download(m_recipe.vs_bootstrapper, {}, 0, installer)) {
+        fs::remove(installer, ec);
+        Log(tr("Install these yourself, then run the experimental build again:\n%1")
+                .arg(ManualWindowsTools()));
+        return false;
+    }
+    const auto manual = [&] {
+        Log(tr("Install these yourself, then run the experimental build again:\n%1")
+                .arg(ManualWindowsTools()));
+    };
+    LockedFile locked{installer};
+    QString signature_error;
+    if (!locked.Valid()) {
+        signature_error = tr("it could not be opened");
+    }
+    if (!locked.Valid() || !SignedByMicrosoft(installer, locked.Get(), signature_error)) {
+        locked.Close();
+        fs::remove(installer, ec);
+        manual();
+        return Fail(tr("The downloaded Visual Studio installer was not used: %1.")
+                        .arg(signature_error));
+    }
+    Log(tr("The installer is signed by Microsoft."));
+
+    const auto step = TesterBuild::VsBootstrapperStep(m_recipe, installer);
+    if (step.program.empty()) {
+        locked.Close();
+        fs::remove(installer, ec);
+        manual();
+        return Fail(tr("The build recipe does not say which Visual Studio components to install."));
+    }
+    emit StepStarted(Q(step.label));
+    emit Progress(0, 0);
+    const auto code = RunStep(step, m_base_env);
+    locked.Close();
+    fs::remove(installer, ec);
+    if (IsCanceled()) {
+        Log(tr("Canceled. If Windows started the Visual Studio installer, it keeps running; "
+               "let it finish before starting another build."));
+        return false;
+    }
+    if (!code) {
+        manual();
+        return Fail(tr("Could not start the Visual Studio installer."));
+    }
+    if (*code != 0 && *code != 3010) {
+        Log(tr("The Visual Studio installer exited with code %1; checking what was installed.")
+                .arg(*code));
+    }
+    return true;
+#else
+    return Fail(tr("Missing tools: %1").arg(items.join(QStringLiteral(", "))));
+#endif
 }
 
 bool TesterBuildRunner::InstallLinux(const Missing& missing, bool& manual) {

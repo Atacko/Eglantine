@@ -89,6 +89,7 @@ const char* ToolArtifactKey(Platform platform);
 
 struct ToolDownload {
     std::string name, version, url, sha256, bin;
+    std::string when_missing;
 };
 
 struct WingetPackage {
@@ -108,6 +109,7 @@ struct Recipe {
     std::vector<std::string> configure;
     std::vector<std::string> targets;
     std::vector<WingetPackage> winget;
+    std::string vs_bootstrapper;
     std::map<PackageManager, PackageList> linux_packages;
 };
 
@@ -159,6 +161,9 @@ struct Toolchain {
 };
 
 std::vector<std::string> MissingProvides(const Toolchain& tools);
+
+bool IsVsBootstrapperUrl(std::string_view url);
+Step VsBootstrapperStep(const Recipe& recipe, const std::filesystem::path& installer);
 
 struct BuildRequest {
     Layout layout;

@@ -78,14 +78,18 @@ Run CMake from the cloned repository. CMake and the selected build tool must be 
 <Tabs groupId="os">
 <TabItem value="windows" label="Windows">
 
-With MSVC, open a Visual C++ development environment first. The repository includes `tools/windows/load-msvc-env.ps1` for PowerShell and `tools/windows/load-msvc-env.sh` for MSYS2 or Git Bash.
+Open a Visual C++ development environment first. The repository includes `tools/windows/load-msvc-env.ps1` for PowerShell and `tools/windows/load-msvc-env.sh` for MSYS2 or Git Bash.
+
+Release builds use clang-cl, Visual Studio's Clang (the **C++ Clang tools for Windows** component, see [Dependencies](./Deps)):
 
 ```powershell
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
 cmake --build build --parallel
 ```
 
-For a clang-cl build, add `-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl` to the configure command.
+`clang-cl --version` should report Clang 22 or newer. If it reports an older standalone LLVM, that install comes first in `PATH`: put Visual Studio's `VC\Tools\Llvm\x64\bin` before it, or pass that folder's `clang-cl.exe` as the full path.
+
+To build with cl.exe instead, pass `-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl` (naming it explicitly keeps CMake from picking another compiler, such as an MSYS2 GCC, that comes first in `PATH`). A build folder keeps the compiler it was first configured with; configure a new folder (or add `--fresh`) to switch.
 
 </TabItem>
 <TabItem value="linux" label="Linux">
@@ -155,7 +159,7 @@ The single-configuration build types are `Debug`, `Release`, `RelWithDebInfo`, a
 <details>
 <summary>Click to Open</summary>
 
-1. Install the Visual Studio C++ tools, CMake and the **C++ Clang tools for Windows** component. This is what CI uses: Visual Studio's STL only accepts the Clang version it ships with or newer (Visual Studio 18 needs Clang 22+), so an older standalone LLVM earlier on PATH fails with `STL1000`.
+1. Install the Visual Studio C++ tools, CMake and the **C++ Clang tools for Windows** component. This is what CI and the release builds use: Visual Studio's STL only accepts the Clang version it ships with or newer (Visual Studio 18 needs Clang 22+), so an older standalone LLVM earlier on PATH fails with `STL1000`.
 2. Open an x64 Visual C++ development environment.
 3. Configure the project with the Ninja generator and specify `clang-cl` as both the C and C++ compiler (see the Windows command-line tab).
 4. Open the cloned directory as a CMake project in Visual Studio and build.

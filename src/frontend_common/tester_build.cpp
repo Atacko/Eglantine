@@ -596,17 +596,27 @@ bool ParseTools(const json& tools, Platform platform, std::vector<ToolDownload>&
         }
         std::ranges::transform(download.sha256, download.sha256.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (tool.contains("when_missing") &&
+            (!ReadString(tool, "when_missing", download.when_missing) ||
+             !IsName(download.when_missing, false))) {
+            return false;
+        }
         out.push_back(std::move(download));
     }
     return true;
 }
 
-bool ParseWinget(const json& root, std::vector<WingetPackage>& out) {
+bool ParseWinget(const json& root, std::vector<WingetPackage>& out, std::string& bootstrapper) {
     const auto windows = root.find("windows");
     if (windows == root.end()) {
         return true;
     }
     if (!windows->is_object()) {
+        return false;
+    }
+    if (windows->contains("vs_bootstrapper") &&
+        (!ReadString(*windows, "vs_bootstrapper", bootstrapper) ||
+         !IsVsBootstrapperUrl(bootstrapper))) {
         return false;
     }
     const auto list = windows->find("winget");
@@ -701,7 +711,7 @@ std::optional<Recipe> ParseRecipe(std::string_view text, Platform platform) {
             return std::nullopt;
         }
     }
-    if (!ReadList(root, "targets", IsTarget, recipe.targets) || !ParseWinget(root, recipe.winget) ||
+    if (!ReadList(root, "targets", IsTarget, recipe.targets) || !ParseWinget(root, recipe.winget, recipe.vs_bootstrapper) ||
         !ParseLinuxPackages(root, recipe.linux_packages)) {
         return std::nullopt;
     }
@@ -717,6 +727,7 @@ Recipe LoadRecipe(const fs::path& src_dir, Platform platform, bool trust_package
     }
     if (!trust_packages) {
         recipe->winget = std::move(embedded.winget);
+        recipe->vs_bootstrapper = std::move(embedded.vs_bootstrapper);
         recipe->linux_packages = std::move(embedded.linux_packages);
     }
     return *recipe;
@@ -1010,6 +1021,27 @@ std::vector<Step> WingetSteps(const Recipe& recipe,
         steps.push_back(std::move(step));
     }
     return steps;
+}
+
+bool IsVsBootstrapperUrl(std::string_view url) {
+    return url.starts_with("https://aka.ms/vs/") && !HasControlCharacter(url) &&
+           url.find_first_of(" \"'") == std::string_view::npos;
+}
+
+Step VsBootstrapperStep(const Recipe& recipe, const fs::path& installer) {
+    const auto msvc = std::ranges::find(recipe.winget, "msvc", &WingetPackage::provides);
+    if (msvc == recipe.winget.end()) {
+        return {};
+    }
+    Step step{"vs-bootstrapper", "Installing msvc", installer, {}, {}, true, false};
+    std::istringstream words{msvc->override_args};
+    for (std::string word; words >> word;) {
+        step.args.push_back(word == "--quiet" ? "--passive" : word);
+    }
+    if (std::ranges::find(step.args, "--wait") == step.args.end()) {
+        step.args.push_back("--wait");
+    }
+    return step;
 }
 
 std::vector<std::string> MissingProvides(const Toolchain& tools) {

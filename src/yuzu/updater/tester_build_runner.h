@@ -89,6 +89,8 @@ private:
     bool DetectLinux(Missing& missing);
     bool Install(const Missing& missing, bool& manual);
     bool InstallWindows(const Missing& missing);
+    bool InstallWithVsBootstrapper(const QStringList& items);
+    std::filesystem::path FindInstalledGit() const;
     bool InstallLinux(const Missing& missing, bool& manual);
     bool Consent(const QStringList& items, const QString& text, const QString& command,
                  const QString& accept_label, const QString& decline_label = {});
@@ -154,6 +156,7 @@ private:
     bool m_old_vs{};
     std::filesystem::path m_vulkan_sdk;
     std::filesystem::path m_portable_glslang;
+    std::filesystem::path m_portable_git;
     std::filesystem::path m_installed_exe;
     int m_last_percent{-1};
 };
