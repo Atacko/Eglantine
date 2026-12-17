@@ -56,8 +56,8 @@ void Break(Core::System& system, BreakReason reason, u64 info1, u64 info2) {
     };
     switch (break_reason) {
     case BreakReason::Panic:
-        LOG_CRITICAL(Debug_Emulated, "Userspace PANIC! info1={:#016x}, info2={:#016x}", info1,
-                     info2);
+        LOG_CRITICAL(Debug_Emulated, "Userspace PANIC! info1={:#016x}, info2={:#016x} (thread {:#x})",
+                     info1, info2, GetCurrentThread(system.Kernel()).GetThreadId());
         handle_debug_buffer(info1, info2);
         break;
     case BreakReason::Assert:

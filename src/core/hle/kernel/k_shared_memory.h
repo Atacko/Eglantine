@@ -69,6 +69,14 @@ public:
         return m_device_memory->GetPointer<u8>(m_physical_address + offset);
     }
 
+    KPhysicalAddress GetPhysicalAddress() const {
+        return m_physical_address;
+    }
+
+    std::size_t GetSize() const {
+        return m_size;
+    }
+
     void Finalize(KernelCore& kernel) override;
 
     bool IsInitialized() const override {

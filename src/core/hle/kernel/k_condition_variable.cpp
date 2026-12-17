@@ -260,8 +260,26 @@ void KConditionVariable::Signal(u64 cv_key, s32 count) {
             ++num_waiters;
         }
 
+        // Save states: keep signals for restored waiters that haven't re-entered Wait yet.
+        bool restore_waiters_left = false;
+        if (const auto rw = m_restore_waiters.empty() ? m_restore_waiters.end()
+                                                      : m_restore_waiters.find(cv_key);
+            rw != m_restore_waiters.end()) {
+            s32& kept = m_restore_signals[cv_key];
+            const s32 room = rw->second - kept;
+            const s32 want = count <= 0 ? room : (std::min)(room, count - num_waiters);
+            if (want > 0) {
+                kept += want;
+                LOG_INFO(Kernel, "Save state: cv {:#x} signalled before {} restored waiter(s) "
+                                 "re-entered; kept for them",
+                         cv_key, want);
+            }
+            restore_waiters_left = rw->second > kept;
+        }
+
         // If we have no waiters, clear the has waiter flag.
-        if (it == m_tree.end() || it->GetConditionVariableKey() != cv_key) {
+        if ((it == m_tree.end() || it->GetConditionVariableKey() != cv_key) &&
+            !restore_waiters_left) {
             constexpr u32 HasNoWaiterFlag = 0;
             WriteToUser(m_system.Kernel(), cv_key, HasNoWaiterFlag);
         }
@@ -284,8 +302,57 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
             R_THROW(ResultTerminationRequested);
         }
 
-        // Update the value and process for the next owner.
-        {
+        // Update the value and process for the next owner. A save-state restore skips the mutex
+        // part (the restored memory already holds the released mutex) but sets the cv key flag
+        // again: a thread that ran first after the load may have signalled this cv while the
+        // waiter wasn't queued yet, which cleared the flag, and user code only signals a cv whose
+        // flag is set (Hyrule's audio stream thread then waited forever: quiet audio).
+        bool handed_off = false;
+        if (cur_thread->TakeCvWaitRestorePending()) {
+            if (const auto rw = m_restore_waiters.find(key); rw != m_restore_waiters.end()) {
+                if (--rw->second <= 0) {
+                    m_restore_waiters.erase(rw);
+                }
+            }
+            if (const auto rs = m_restore_signals.find(key);
+                rs != m_restore_signals.end() && rs->second > 0) {
+                // Signalled before it got here: take the mutex like SignalImpl does.
+                if (--rs->second == 0) {
+                    m_restore_signals.erase(rs);
+                }
+                slp.CancelSleep();
+                LOG_INFO(Kernel,
+                         "Save state: thread {:#x} re-entered cv {:#x} and takes the signal kept "
+                         "for it",
+                         cur_thread->GetThreadId(), key);
+                cur_thread->SetUserAddressKey(addr, value);
+                u32 prev_tag{};
+                if (!UpdateLockAtomic(m_system.Kernel(), std::addressof(prev_tag), addr, value,
+                                      Svc::HandleWaitMask)) {
+                    R_THROW(ResultInvalidCurrentMemory);
+                }
+                if (prev_tag == Svc::InvalidHandle) {
+                    R_SUCCEED();
+                }
+                KThread* owner_thread =
+                    GetCurrentProcess(m_system.Kernel())
+                        .GetHandleTable()
+                        .GetObjectWithoutPseudoHandle<KThread>(
+                            m_system.Kernel(), Handle(prev_tag & ~Svc::HandleWaitMask))
+                        .ReleasePointerUnsafe();
+                R_UNLESS(owner_thread != nullptr, ResultInvalidState);
+                owner_thread->AddWaiter(m_system.Kernel(), cur_thread);
+                owner_thread->Close(m_system.Kernel());
+                cur_thread->BeginWait(m_system.Kernel(), std::addressof(wait_queue));
+                cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::ConditionVar);
+                handed_off = true;
+            }
+            if (!handed_off) {
+                constexpr u32 HasWaiterFlag = 1;
+                WriteToUser(m_system.Kernel(), key, HasWaiterFlag);
+                std::atomic_thread_fence(std::memory_order_seq_cst);
+            }
+        } else {
             // Remove waiter thread.
             bool has_waiters{};
             KThread* next_owner_thread =
@@ -318,6 +385,7 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
             }
         }
 
+        if (!handed_off) {
         // If timeout is zero, time out.
         R_UNLESS(timeout != 0, ResultTimedOut);
 
@@ -329,10 +397,20 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
         wait_queue.SetHardwareTimer(timer);
         cur_thread->BeginWait(m_system.Kernel(), std::addressof(wait_queue));
         cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::ConditionVar);
+        }
     }
 
     // Get the wait result.
     R_RETURN(cur_thread->GetWaitResult());
+}
+
+void KConditionVariable::BeginSaveStateRestore() {
+    m_restore_waiters.clear();
+    m_restore_signals.clear();
+}
+
+void KConditionVariable::AddSaveStateRestoreWaiter(u64 cv_key) {
+    ++m_restore_waiters[cv_key];
 }
 
 } // namespace Kernel

@@ -55,6 +55,57 @@ std::optional<NvdecCommon::VideoCodec> CodecFromMime(std::string_view mime) {
 
 } // namespace
 
+bool IsVideoKeyframe(std::string_view mime, std::span<const u8> data) {
+    if (mime == "video/avc" || (mime.empty() && IsH264Stream(data))) {
+        const auto is_key_nal = [](u8 header) {
+            const u8 type = header & 0x1F;
+            return type == 5 || type == 7;
+        };
+        const bool annex_b = data.size() >= 4 && data[0] == 0 && data[1] == 0 &&
+                             (data[2] == 1 || (data[2] == 0 && data[3] == 1));
+        if (annex_b) {
+            for (size_t i = 0; i + 3 < data.size(); ++i) {
+                if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 &&
+                    is_key_nal(data[i + 3])) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        // Length-prefixed (AVCC) NAL units.
+        size_t pos = 0;
+        while (pos + 5 <= data.size()) {
+            const u32 len = (u32{data[pos]} << 24) | (u32{data[pos + 1]} << 16) |
+                            (u32{data[pos + 2]} << 8) | u32{data[pos + 3]};
+            if (len == 0 || len > data.size() - pos - 4) {
+                break;
+            }
+            if (is_key_nal(data[pos + 4])) {
+                return true;
+            }
+            pos += 4 + len;
+        }
+        return false;
+    }
+    if (mime == "video/vp9") {
+        if (data.empty()) {
+            return false;
+        }
+        const u8 b = data[0];
+        if ((b >> 6) != 2) {
+            return false; // no frame marker
+        }
+        const u32 profile = ((b >> 5) & 1) | (((b >> 4) & 1) << 1);
+        const u32 bit = profile == 3 ? 2 : 3; // profile 3 has a reserved bit first
+        const bool show_existing = ((b >> bit) & 1) != 0;
+        if (show_existing) {
+            return false;
+        }
+        return ((b >> (bit - 1)) & 1) == 0; // frame_type 0: key frame
+    }
+    return true;
+}
+
 bool IsH264Stream(std::span<const u8> data) {
     if (data.size() >= 4) {
         if (data[0] == 0 && data[1] == 0 && data[2] == 1) {

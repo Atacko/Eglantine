@@ -8,6 +8,7 @@
 #include "audio_core/out/audio_out_system.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/audio/audio_out.h"
+#include "core/savestate/service_state_blobs.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/service.h"
@@ -144,6 +145,47 @@ Result IAudioOut::GetAudioOutVolume(Out<f32> out_volume) {
     *out_volume = impl->GetVolume();
     LOG_DEBUG(Service_Audio, "called. Volume={}", *out_volume);
     R_SUCCEED();
+}
+
+bool IAudioOut::CaptureSaveState(SaveStateBlob& out) {
+    auto ar = Common::SaveState::Archive::ForWrite();
+    u32 version = Core::SaveState::ServiceBlobs::AudioOutVersion;
+    ar.Do(version);
+    impl->GetSystem().CaptureSaveState(ar);
+    if (!ar.Ok()) {
+        out.refusal = ar.Error();
+        return false;
+    }
+    out.kind = Core::SaveState::ServiceBlobs::KindAudioOut;
+    out.data = ar.TakeBuffer();
+    return true;
+}
+
+bool IAudioOut::RestoreSaveState(const SaveStateBlob& blob) {
+    if (blob.kind != Core::SaveState::ServiceBlobs::KindAudioOut) {
+        return false;
+    }
+    auto ar = Common::SaveState::Archive::ForRead(blob.data);
+    u32 version = 0;
+    ar.Do(version);
+    if (version < 2 || version > Core::SaveState::ServiceBlobs::AudioOutVersion) {
+        return false;
+    }
+    std::string error;
+    if (!impl->GetSystem().RestoreSaveState(ar, version, error)) {
+        LOG_ERROR(Service_Audio, "IAudioOut save state: {}", error);
+        return false;
+    }
+    LOG_INFO(Service_Audio, "IAudioOut save state restored (state {})",
+             static_cast<u32>(impl->GetSystem().GetState()));
+    return true;
+}
+
+bool IAudioOut::RestoreSaveStateSameBoot(const SaveStateBlob& blob) {
+    // The live session holds the buffers of the timeline that went on after the save: stop it and
+    // drop them, then restore as on a fresh boot.
+    impl->GetSystem().ResetForSaveState();
+    return RestoreSaveState(blob);
 }
 
 } // namespace Service::Audio

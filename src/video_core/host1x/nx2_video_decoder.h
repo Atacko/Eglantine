@@ -42,6 +42,10 @@ enum class Nx2PictureFormat : u32 {
 
 bool IsH264Stream(std::span<const u8> data);
 
+/// True if a compressed frame can start decoding on its own: an H.264 access unit with an IDR
+/// slice or SPS, a VP9 key frame. Codecs it can't tell apart (and VP8) count as keyframes.
+bool IsVideoKeyframe(std::string_view mime, std::span<const u8> data);
+
 /// The decoder behind the Switch 2 video decoder service (nn::codec::video): FFmpeg decodes the
 /// elementary stream the game demuxed, in software or on the host GPU (NVDEC emulation setting).
 /// Used from one thread at a time.

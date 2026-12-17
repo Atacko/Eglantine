@@ -6,6 +6,10 @@
 
 #pragma once
 
+#include <type_traits>
+
+#include "common/savestate/archive.h"
+
 #include <array>
 #include <mutex>
 #include <span>
@@ -304,6 +308,32 @@ public:
             index += append_limit;
         }
         return buffers[index].end_timestamp;
+    }
+
+    /// Save states: the ring as raw data (reads or writes, by the archive's mode).
+    void DoSaveState(Common::SaveState::Archive& ar) {
+        static_assert(std::is_trivially_copyable_v<AudioBuffer>);
+        std::scoped_lock l{lock};
+        ar.DoBytes(buffers.data(), sizeof(buffers));
+        ar.Do(released_index);
+        ar.Do(released_count);
+        ar.Do(registered_index);
+        ar.Do(registered_count);
+        ar.Do(appended_index);
+        ar.Do(appended_count);
+        ar.Do(append_limit);
+    }
+
+    /// Save states: the buffers handed to the device session and not released yet, oldest first.
+    void GetRegisteredBuffers(boost::container::static_vector<AudioBuffer, N>& out_buffers) const {
+        std::scoped_lock l{lock};
+        for (s32 i = registered_count; i > 0; --i) {
+            s32 index{registered_index - i};
+            if (index < 0) {
+                index += N;
+            }
+            out_buffers.push_back(buffers[index]);
+        }
     }
 
 private:

@@ -7,10 +7,15 @@
 #pragma once
 
 #include <span>
+#include <string>
 
 #include "audio_core/renderer/splitter/splitter_destinations_data.h"
 #include "audio_core/renderer/splitter/splitter_info.h"
 #include "common/common_types.h"
+
+namespace Common::SaveState {
+class Archive;
+}
 
 namespace AudioCore {
 struct AudioRendererParameterInternal;
@@ -83,6 +88,12 @@ public:
      * @return True if any splitter or destination is in use, otherwise false.
      */
     bool UsingSplitter() const;
+
+    /// Save states: splitters and destinations (links saved as indices). Splitter data is sent
+    /// only when it changes, so a fresh renderer would otherwise route nothing through them.
+    void CaptureForSaveState(Common::SaveState::Archive& ar) const;
+    /// Checks everything before changing anything; false (and error) on a shape mismatch.
+    bool RestoreForSaveState(Common::SaveState::Archive& ar, std::string& error);
 
     /**
      * Mark all splitters as having new connections.

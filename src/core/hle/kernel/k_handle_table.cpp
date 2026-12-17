@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+
 #include "core/hle/kernel/k_handle_table.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/kernel.h"
@@ -148,6 +150,44 @@ void KHandleTable::Register(KernelCore& kernel, Handle handle, KAutoObject* obj)
 
         obj->Open(kernel);
     }
+}
+
+Result KHandleTable::RegisterAt(KernelCore& kernel, Handle handle, KAutoObject* obj) {
+    R_UNLESS(obj != nullptr, ResultInvalidHandle);
+    R_UNLESS(!Svc::IsPseudoHandle(handle), ResultInvalidHandle);
+
+    const auto handle_pack = HandlePack(handle);
+    R_UNLESS(handle_pack.reserved == 0, ResultInvalidHandle);
+    R_UNLESS(handle_pack.linear_id != 0, ResultInvalidHandle);
+
+    const auto index = static_cast<s32>(handle_pack.index);
+    const auto linear_id = static_cast<u16>(handle_pack.linear_id);
+
+    KScopedDisableDispatch dd{kernel};
+    KScopedSpinLock lk(m_lock);
+
+    R_UNLESS(index < static_cast<s32>(m_table_size), ResultInvalidHandle);
+    R_UNLESS(m_objects[index] == nullptr, ResultInvalidState);
+    R_UNLESS(m_count < m_table_size, ResultOutOfHandles);
+
+    // Unlink `index` from the free list so AllocateEntry() never hands it out again.
+    if (m_free_head_index == index) {
+        m_free_head_index = m_entry_infos[index].GetNextFreeIndex();
+    } else {
+        s32 prev = m_free_head_index;
+        while (prev >= 0 && m_entry_infos[prev].GetNextFreeIndex() != index) {
+            prev = m_entry_infos[prev].GetNextFreeIndex();
+        }
+        R_UNLESS(prev >= 0, ResultInvalidState);
+        m_entry_infos[prev].next_free_index = m_entry_infos[index].next_free_index;
+    }
+
+    m_max_count = (std::max)(m_max_count, ++m_count);
+    m_entry_infos[index].linear_id = linear_id;
+    m_objects[index] = obj;
+    obj->Open(kernel);
+
+    R_SUCCEED();
 }
 
 } // namespace Kernel

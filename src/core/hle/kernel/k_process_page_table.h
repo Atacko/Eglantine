@@ -159,6 +159,11 @@ public:
         R_RETURN(m_page_table.MapPages(address, num_pages, state, perm));
     }
 
+    Result MapPages(KProcessAddress address, size_t num_pages, KPhysicalAddress phys_addr,
+                    KMemoryState state, KMemoryPermission perm) {
+        R_RETURN(m_page_table.MapPages(address, num_pages, phys_addr, state, perm));
+    }
+
     Result UnmapPages(KProcessAddress addr, size_t num_pages, KMemoryState state) {
         R_RETURN(m_page_table.UnmapPages(addr, num_pages, state));
     }
@@ -424,6 +429,14 @@ public:
 
     size_t GetNormalMemorySize() const {
         return m_page_table.GetNormalMemorySize();
+    }
+
+    size_t GetCurrentHeapSize() const {
+        return m_page_table.GetCurrentHeapSize();
+    }
+
+    size_t GetMaxHeapSize() const {
+        return m_page_table.GetMaxHeapSize();
     }
 
     size_t GetCodeSize() const {

@@ -50,6 +50,10 @@ namespace VideoCore {
 class RasterizerInterface;
 }
 
+namespace Tegra {
+struct SaveStateAccess;
+}
+
 namespace Tegra::Engines {
 
 /**
@@ -65,6 +69,7 @@ namespace Tegra::Engines {
 #define MAXWELL3D_REG_INDEX(field_name) (offsetof(Maxwell3D::Regs, field_name) / sizeof(u32))
 
 class Maxwell3D final : public EngineInterface {
+    friend struct ::Tegra::SaveStateAccess;
 public:
     explicit Maxwell3D(MemoryManager& memory_manager);
     ~Maxwell3D();
@@ -3181,6 +3186,10 @@ public:
 
     /// Reads a register value located at the input method address
     u32 GetRegisterValue(u32 method) const;
+
+    /// Save states (GPU idle): the shadow RAM as whoever runs the macros holds it (the split
+    /// thread's front while it owns them). False while a macro call is in progress.
+    bool SaveStateShadow(Regs& out) const;
 
     void TraceFirstMethodWrite(u32 method, u32 argument);
 

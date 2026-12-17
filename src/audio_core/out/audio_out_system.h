@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "common/savestate/archive.h"
+
 #include <atomic>
 #include <memory>
 #include <span>
@@ -225,6 +227,15 @@ public:
      * @return The number of samples.
      */
     u64 GetPlayedSampleCount() const;
+
+    /// Save states: started or stopped, volume and the buffer ring. Restore (into a session that
+    /// a replayed OpenAudioOut left stopped) starts the device session again and hands it the
+    /// buffers it held; the samples are read from the restored guest memory.
+    void CaptureSaveState(Common::SaveState::Archive& ar);
+    bool RestoreSaveState(Common::SaveState::Archive& ar, u32 version, std::string& error);
+    /// Save states, same-boot load: stops the device session and drops its queued buffers, so
+    /// RestoreSaveState can start it again with the saved ones.
+    void ResetForSaveState();
 
 private:
     /// Core system

@@ -70,6 +70,14 @@ void SyncpointManager::SetGuestMirror(GuestMirror mirror) {
     guest_mirror = std::move(mirror);
 }
 
+void SyncpointManager::SetGuestValueForSaveState(u32 syncpoint_id, u32 value) {
+    std::scoped_lock lk(guard);
+    if (guest_mirror) {
+        guest_mirror(syncpoint_id, value);
+    }
+    syncpoints_guest[syncpoint_id].store(value, std::memory_order_release);
+}
+
 void SyncpointManager::IncrementHost(u32 syncpoint_id) {
     Increment(syncpoints_host[syncpoint_id], wait_host_cv, host_action_storage[syncpoint_id]);
 }

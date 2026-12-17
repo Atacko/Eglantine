@@ -45,9 +45,14 @@ namespace VideoCore {
 class RasterizerInterface;
 }
 
+namespace Tegra {
+struct SaveStateAccess;
+}
+
 namespace Tegra::Engines {
 
 class Puller final {
+    friend struct ::Tegra::SaveStateAccess;
 public:
     struct MethodCall {
         u32 method{};

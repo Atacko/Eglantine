@@ -63,6 +63,23 @@ public:
 
     Kernel::KEvent* QueryEvent(u32 event_id) override;
 
+    std::optional<u32> GetChannelSyncpoint() const override {
+        return channel_syncpoint;
+    }
+    /// Only for a save state load: the allocation table is restored separately.
+    bool SetChannelSyncpoint(u32 id) override {
+        channel_syncpoint = id;
+        return true;
+    }
+
+    /// Save states: the channel's GPU state (engines, DMA pusher).
+    [[nodiscard]] Tegra::Control::ChannelState& GetChannelStateForSaveState() {
+        return *channel_state;
+    }
+    /// Save states: a replayed channel initializes now rather than at its first submission, so
+    /// the saved engine state can be written into it. False if no address space is bound.
+    bool InitChannelForSaveState();
+
 private:
     friend class nvhost_as_gpu;
     enum class CtxClasses : u32_le {

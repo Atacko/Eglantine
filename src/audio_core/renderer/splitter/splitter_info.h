@@ -90,6 +90,7 @@ public:
     void SetDestinations(SplitterDestinationData* destinations);
 
 private:
+    friend class SplitterContext; // save states
     /// Id of this splitter
     s32 id;
     /// Sample rate of this splitter

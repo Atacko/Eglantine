@@ -296,6 +296,9 @@ struct UserConfig {
     /// to avoid writting certain unnecessary code only needed for cycle timers.
     bool wall_clock_cntpct = false;
     std::uint64_t inline_cntpct_tsc_base = 0;
+    /// If set, the inlined counter reads the TSC base from here on every read instead of using
+    /// inline_cntpct_tsc_base (the host clock can be moved, e.g. by save states).
+    const std::uint64_t* inline_cntpct_tsc_base_ptr = nullptr;
     std::uint64_t inline_cntpct_tsc_factor = 0;
 
     /// This allows accurately emulating protection fault handlers. If true, we check

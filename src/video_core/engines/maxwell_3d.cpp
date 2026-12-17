@@ -1640,6 +1640,21 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
     return *front;
 }
 
+bool Maxwell3D::SaveStateShadow(Regs& out) const {
+    if (executing_macro != 0 || !macro_params.empty()) {
+        return false;
+    }
+    out = shadow_state;
+    if (front) {
+        if (front->executing_macro != 0 || !front->parameters.empty() || front->in_macro) {
+            return false;
+        }
+        std::memcpy(out.reg_array.data(), front->shadow.data(), sizeof(front->shadow));
+        out.shadow_ram_control = front->control;
+    }
+    return true;
+}
+
 // With the split on, engine methods run on its back only: one here on another thread means the
 // split stopped (accuracy settings changed mid-game). Hand the macros back: the front's copy
 // goes stale from now on, and a restart copies the registers again (Front).

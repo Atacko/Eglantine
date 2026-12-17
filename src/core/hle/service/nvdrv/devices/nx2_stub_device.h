@@ -19,6 +19,7 @@
 
 #include "common/logging.h"
 #include "core/hle/service/nvdrv/devices/nvdevice.h"
+#include "core/savestate/enabled.h"
 
 namespace Service::Nvidia::Devices {
 
@@ -118,6 +119,9 @@ public:
     void DestroySparse(u64 gpu_address, u64 size) {
         std::scoped_lock lk{mutex};
         sparse_regions.erase(gpu_address);
+        if (Core::SaveState::Enabled()) {
+            TrimSparsePages(gpu_address, size);
+        }
         for (auto& [owner, listener] : listeners) {
             if (listener.sparse) {
                 listener.sparse(gpu_address, size, false);
@@ -127,6 +131,12 @@ public:
 
     void BackSparse(u64 gpu_address, u64 cpu_address, u64 size) {
         std::scoped_lock lk{mutex};
+        if (Core::SaveState::Enabled()) {
+            TrimSparsePages(gpu_address, size);
+            if (cpu_address != 0 && size != 0) {
+                sparse_pages[gpu_address] = {cpu_address, size, true};
+            }
+        }
         for (auto& [owner, listener] : listeners) {
             if (listener.back) {
                 listener.back(gpu_address, cpu_address, size);
@@ -140,6 +150,12 @@ public:
     // region's device pages change, in GPU-thread order.
     void MapSparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
         std::scoped_lock lk{mutex};
+        if (Core::SaveState::Enabled()) {
+            TrimSparsePages(gpu_address, size);
+            if (cpu_address != 0 && size != 0) {
+                sparse_pages[gpu_address] = {cpu_address, size, false};
+            }
+        }
         for (auto& [owner, listener] : listeners) {
             if (listener.tile) {
                 listener.tile(gpu_address, cpu_address, size);
@@ -159,6 +175,16 @@ public:
                 sparse_listener(gpu_address, size, true);
             }
         }
+        // What blocks and tiles of the sparse regions show now (a late address space, or one a
+        // save-state load replays, sees the same device pages as the others). Only recorded with
+        // save states on (empty otherwise).
+        for (const auto& [gpu_address, page] : sparse_pages) {
+            if (page.back && back_listener) {
+                back_listener(gpu_address, page.cpu_address, page.size);
+            } else if (!page.back && tile_listener) {
+                tile_listener(gpu_address, page.cpu_address, page.size);
+            }
+        }
         listeners.insert_or_assign(owner, Listeners{std::move(listener), std::move(unmap_listener),
                                                     std::move(release_listener),
                                                     std::move(sparse_listener),
@@ -169,6 +195,77 @@ public:
     void RemoveListener(const void* owner) {
         std::scoped_lock lk{mutex};
         listeners.erase(owner);
+    }
+
+    /// Save states: the GPU mappings in the order they were made (already trimmed by later maps
+    /// and unmaps), and whether sparse regions exist (their lazily backed memory is host-only).
+    struct SavedMapping {
+        u64 gpu_address;
+        u64 cpu_address;
+        u64 size;
+    };
+    std::vector<SavedMapping> SnapshotMappings() {
+        std::scoped_lock lk{mutex};
+        std::vector<SavedMapping> out;
+        out.reserve(mappings.size());
+        for (const auto& m : mappings) {
+            out.push_back({m.gpu_address, m.cpu_address, m.size});
+        }
+        return out;
+    }
+    bool HasSparseRegions() {
+        std::scoped_lock lk{mutex};
+        return !sparse_regions.empty();
+    }
+    /// Save states: sparse regions and what their blocks (back) and tiles show.
+    struct SavedSparseRegion {
+        u64 gpu_address;
+        u64 size;
+    };
+    struct SavedSparsePage {
+        u64 gpu_address;
+        u64 cpu_address;
+        u64 size;
+        u8 back;
+        u8 reserved[7];
+    };
+    void SnapshotSparse(std::vector<SavedSparseRegion>& regions,
+                        std::vector<SavedSparsePage>& pages) {
+        std::scoped_lock lk{mutex};
+        regions.clear();
+        pages.clear();
+        for (const auto& [gpu_address, size] : sparse_regions) {
+            regions.push_back({gpu_address, size});
+        }
+        for (const auto& [gpu_address, page] : sparse_pages) {
+            pages.push_back({gpu_address, page.cpu_address, page.size, page.back ? u8{1} : u8{0}, {}});
+        }
+    }
+    /// Save states, fresh boot: puts the saved mappings back before any address space listens;
+    /// the address spaces then map them as they register (AddListener). False if not empty.
+    bool RestoreMappings(const std::vector<SavedMapping>& saved,
+                         const std::vector<SavedSparseRegion>& saved_regions = {},
+                         const std::vector<SavedSparsePage>& saved_pages = {}) {
+        std::scoped_lock lk{mutex};
+        if (!mappings.empty() || !sparse_regions.empty() || !sparse_pages.empty() ||
+            !listeners.empty()) {
+            return false;
+        }
+        for (const auto& m : saved) {
+            mappings.push_back({m.gpu_address, m.cpu_address, m.size});
+        }
+        for (const auto& r : saved_regions) {
+            sparse_regions[r.gpu_address] = r.size;
+        }
+        for (const auto& p : saved_pages) {
+            sparse_pages[p.gpu_address] = {p.cpu_address, p.size, p.back != 0};
+        }
+        return true;
+    }
+    bool IsPristine() {
+        std::scoped_lock lk{mutex};
+        return mappings.empty() && sparse_regions.empty() && sparse_pages.empty() &&
+               listeners.empty();
     }
 
     // A new emulation session starts: forget the previous game's mappings and device ranges (its
@@ -182,6 +279,7 @@ public:
         std::scoped_lock lk{mutex};
         mappings.clear();
         sparse_regions.clear();
+        sparse_pages.clear();
     }
 
     // Device (SMMU) range of a mapping outside the heap, shared by every address space of one
@@ -300,6 +398,40 @@ private:
     std::mutex mutex;
     std::vector<Mapping> mappings;
     std::map<u64, u64> sparse_regions; ///< GPU address -> size
+    struct SparsePage {
+        u64 cpu_address;
+        u64 size;
+        bool back; ///< A block nx2:gpu backed (BackSparse), else a tile the game mapped
+    };
+    std::map<u64, SparsePage> sparse_pages; ///< GPU address -> what that part of a region shows
+
+    // Drops [gpu_address, +size) from sparse_pages, keeping the parts outside it.
+    void TrimSparsePages(u64 gpu_address, u64 size) {
+        if (size == 0 || sparse_pages.empty()) {
+            return;
+        }
+        const u64 end = gpu_address + size;
+        auto it = sparse_pages.lower_bound(gpu_address);
+        if (it != sparse_pages.begin()) {
+            const auto prev = std::prev(it);
+            if (prev->first + prev->second.size > gpu_address) {
+                it = prev;
+            }
+        }
+        while (it != sparse_pages.end() && it->first < end) {
+            const u64 start = it->first;
+            const SparsePage page = it->second;
+            const u64 page_end = start + page.size;
+            it = sparse_pages.erase(it);
+            if (start < gpu_address) {
+                sparse_pages[start] = {page.cpu_address, gpu_address - start, page.back};
+            }
+            if (page_end > end) {
+                sparse_pages[end] = {page.cpu_address + (end - start), page_end - end, page.back};
+                break;
+            }
+        }
+    }
     std::map<const void*, Listeners> listeners;
 };
 

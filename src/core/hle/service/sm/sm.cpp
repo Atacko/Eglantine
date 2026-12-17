@@ -124,6 +124,21 @@ Result ServiceManager::GetServicePort(Kernel::KClientPort** out_client_port,
     return ResultSuccess;
 }
 
+std::optional<std::string> ServiceManager::FindServiceName(
+    const Kernel::KClientPort* port) const {
+    if (port == nullptr) {
+        return std::nullopt;
+    }
+
+    std::scoped_lock lk{lock};
+    for (const auto& [name, service_port] : service_ports) {
+        if (service_port == port) {
+            return name;
+        }
+    }
+    return std::nullopt;
+}
+
 /**
  * SM::Initialize service function
  *  Inputs:
@@ -198,6 +213,9 @@ Kernel::KClientSession* CreateStubSession(Core::System& system, HLERequestContex
 
     auto manager =
         std::make_shared<SessionRequestManager>(kernel, ctx.GetManager()->GetServerManager());
+    if (Core::SaveState::Enabled()) {
+        manager->SetRootCreationNode(MakeCreationNode(CreationKind::SmStubService, name));
+    }
     if (name == "stpl:u") {
         manager->SetSessionHandler(std::make_shared<INx2StreamPlayService>(system));
     } else {

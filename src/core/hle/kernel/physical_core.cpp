@@ -22,6 +22,7 @@
 #include "core/hle/kernel/svc.h"
 #include "core/hle/nvn/bridge.h"
 #include "core/hle/nvn/hle_running.h"
+#include "core/savestate/enabled.h"
 
 namespace Kernel {
 
@@ -59,12 +60,16 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
         return true;
     };
 
-    const auto ExitContext = [&]() {
+    const auto ExitContext = [&](Core::HaltReason hr) {
         // Save the JIT context back to the thread so the debugger can
         // read the current register state. Debug halt paths (step,
         // breakpoint, watchpoint) return from RunThread without going
         // through the scheduler's Unload/SaveContext.
-        if (system.DebuggerEnabled()) {
+        // With save states on, also after an interrupt (pause, preemption): the save-state
+        // thread dump then sees where a running thread really is, not where it last entered the
+        // kernel.
+        if (system.DebuggerEnabled() ||
+            (Core::SaveState::Enabled() && True(hr & Core::HaltReason::BreakLoop))) {
             interface->GetContext(thread->GetContext());
         }
 
@@ -111,7 +116,7 @@ void PhysicalCore::RunThread(KernelCore& kernel, Kernel::KThread* thread) {
                 hr = interface->RunThread(thread);
             }
 
-            ExitContext();
+            ExitContext(hr);
         }
 
         // Determine why we stopped.

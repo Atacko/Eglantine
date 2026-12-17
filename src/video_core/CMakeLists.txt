@@ -200,6 +200,8 @@ add_library(video_core STATIC
     query_cache.h
     rasterizer_interface.h
     renderer_base.cpp
+    savestate_channel.cpp
+    savestate_channel.h
     renderer_base.h
 
     # Null

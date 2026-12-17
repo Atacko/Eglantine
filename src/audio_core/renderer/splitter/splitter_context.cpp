@@ -4,10 +4,16 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <array>
+#include <vector>
+
+#include <fmt/format.h>
+
 #include "audio_core/common/audio_renderer_parameter.h"
 #include "audio_core/common/workbuffer_allocator.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/splitter/splitter_context.h"
+#include "common/savestate/archive.h"
 #include "common/alignment.h"
 
 namespace AudioCore::Renderer {
@@ -300,6 +306,102 @@ u64 SplitterContext::CalcWorkBufferSize(const BehaviorInfo& behavior,
         size += Common::AlignUp(params.splitter_destinations * sizeof(u32), 0x10);
     }
     return size;
+}
+
+namespace {
+struct SavedSplitter {
+    u32 sample_rate;
+    u32 destination_count;
+    u32 channel_count;
+    s32 first_destination; ///< Index into the destination array, -1 for none
+    u8 has_new_connection;
+    u8 reserved[7];
+};
+struct SavedDestination {
+    s32 destination_id;
+    s32 next; ///< Index, -1 for none
+    std::array<f32, MaxMixBuffers> mix_volumes;
+    std::array<f32, MaxMixBuffers> prev_mix_volumes;
+    std::array<SplitterDestinationData::BiquadFilterParameter2, MaxBiquadFilters> biquad_filters;
+    u8 in_use;
+    u8 need_update;
+    u8 reserved[6];
+};
+} // namespace
+
+void SplitterContext::CaptureForSaveState(Common::SaveState::Archive& ar) const {
+    const auto index_of = [this](const SplitterDestinationData* d) -> s32 {
+        return d == nullptr ? -1 : static_cast<s32>(d - splitter_destinations);
+    };
+    std::vector<SavedSplitter> infos;
+    for (s32 i = 0; i < info_count; ++i) {
+        const auto& info = splitter_infos[i];
+        infos.push_back({info.sample_rate, info.destination_count, info.channel_count,
+                         index_of(info.destinations), u8(info.has_new_connection), {}});
+    }
+    std::vector<SavedDestination> destinations;
+    for (s32 i = 0; i < destinations_count; ++i) {
+        const auto& d = splitter_destinations[i];
+        destinations.push_back({d.destination_id, index_of(d.next), d.mix_volumes,
+                                d.prev_mix_volumes, d.biquad_filters, u8(d.in_use),
+                                u8(d.need_update), {}});
+    }
+    ar.Do(infos);
+    ar.Do(destinations);
+}
+
+bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, std::string& error) {
+    std::vector<SavedSplitter> infos;
+    std::vector<SavedDestination> destinations;
+    ar.Do(infos);
+    ar.Do(destinations);
+    if (!ar.Ok()) {
+        error = "splitter data is damaged";
+        return false;
+    }
+    if (infos.size() != static_cast<size_t>(info_count) ||
+        destinations.size() != static_cast<size_t>(destinations_count)) {
+        error = fmt::format("{} splitters and {} destinations saved, this renderer has {} and {}",
+                            infos.size(), destinations.size(), info_count, destinations_count);
+        return false;
+    }
+    const auto valid = [this](s32 index) { return index >= -1 && index < destinations_count; };
+    for (const auto& info : infos) {
+        if (!valid(info.first_destination)) {
+            error = "a splitter links to a destination out of range";
+            return false;
+        }
+    }
+    for (const auto& d : destinations) {
+        if (!valid(d.next)) {
+            error = "a splitter destination links out of range";
+            return false;
+        }
+    }
+    const auto at = [this](s32 index) {
+        return index < 0 ? nullptr : &splitter_destinations[index];
+    };
+    for (s32 i = 0; i < info_count; ++i) {
+        auto& info = splitter_infos[i];
+        const auto& saved = infos[i];
+        info.sample_rate = saved.sample_rate;
+        info.destination_count = saved.destination_count;
+        info.channel_count = saved.channel_count;
+        info.destinations = at(saved.first_destination);
+        info.has_new_connection = saved.has_new_connection != 0;
+    }
+    for (s32 i = 0; i < destinations_count; ++i) {
+        auto& d = splitter_destinations[i];
+        const auto& saved = destinations[i];
+        d.destination_id = saved.destination_id;
+        d.next = at(saved.next);
+        d.mix_volumes = saved.mix_volumes;
+        d.prev_mix_volumes = saved.prev_mix_volumes;
+        d.biquad_filters = saved.biquad_filters;
+        d.in_use = saved.in_use != 0;
+        d.need_update = saved.need_update != 0;
+    }
+    return true;
 }
 
 } // namespace AudioCore::Renderer

@@ -63,6 +63,16 @@ public:
     /// @returns Whether the clock directly uses the host's hardware clock.
     bool IsNative() const;
 
+    /// Save states: moves this clock (and every time derived from it: CoreTiming, the guest
+    /// counter) forward by `by`, so a state loaded into a fresh boot keeps the saved time instead
+    /// of going back to boot time. False where the clock can't be offset (it then stays as is).
+    bool AdvanceForSaveState(std::chrono::nanoseconds by);
+
+    /// Save states: moves this clock back by `by`, so the time the emulator spent paused writing a
+    /// save state doesn't reach the guest. Only call while the guest is paused and nothing has
+    /// scheduled against the time read meanwhile. False where the clock can't be offset.
+    bool RewindForSaveState(std::chrono::nanoseconds by);
+
     // @returns Nanoseconds to native ticks
     u64 NsToTicks(std::chrono::nanoseconds ns) const;
 
@@ -118,7 +128,7 @@ public:
     u64 rdtsc_ns_factor;
     std::atomic<u64> cntpct_rdtsc_factor;
     u64 gputick_rdtsc_factor;
-    u64 base_rdtsc{};
+    std::atomic<u64> base_rdtsc{};
     bool invariant;
 #elif defined(HAS_NCE)
     using FactorType = unsigned __int128;

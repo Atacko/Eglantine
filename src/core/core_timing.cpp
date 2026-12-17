@@ -8,11 +8,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <map>
 #include <mutex>
 #include <string>
 #include <tuple>
+#include <utility>
 #include "common/cpu_features.h"
-#include "common/cpu_features.h"
+#include "common/logging.h"
 
 #ifdef _WIN32
 #include "common/windows/timer_resolution.h"
@@ -41,8 +43,51 @@ constexpr u32 CpuClockTargetMhz(Settings::CpuClock clock) {
     }
 }
 
+namespace {
+
+struct EventRegistry {
+    std::mutex mutex;
+    std::map<std::string, std::vector<std::weak_ptr<EventType>>, std::less<>> by_name;
+};
+
+EventRegistry& GetEventRegistry() {
+    static EventRegistry registry;
+    return registry;
+}
+
+void PruneExpired(std::vector<std::weak_ptr<EventType>>& entries) {
+    std::erase_if(entries, [](const std::weak_ptr<EventType>& weak) { return weak.expired(); });
+}
+
+u32 FindEventRegistrationIndex(const EventType* target) {
+    auto& registry = GetEventRegistry();
+    std::scoped_lock lk{registry.mutex};
+    const auto it = registry.by_name.find(target->name);
+    if (it == registry.by_name.end()) {
+        return 0;
+    }
+    PruneExpired(it->second);
+    for (std::size_t i = 0; i < it->second.size(); ++i) {
+        if (it->second[i].lock().get() == target) {
+            return static_cast<u32>(i);
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
 std::shared_ptr<EventType> CreateEvent(std::string name, TimedCallback&& callback) {
-    return std::make_shared<EventType>(std::move(callback), std::move(name));
+    auto event_type = std::make_shared<EventType>(std::move(callback), std::move(name));
+    auto& registry = GetEventRegistry();
+    std::scoped_lock lk{registry.mutex};
+    auto& entries = registry.by_name[event_type->name];
+    PruneExpired(entries);
+    if (!entries.empty()) {
+        LOG_DEBUG(Core, "CoreTiming: duplicate live event name '{}'", event_type->name);
+    }
+    entries.push_back(event_type);
+    return event_type;
 }
 
 struct CoreTiming::Event {
@@ -318,6 +363,93 @@ std::optional<s64> CoreTiming::Advance() {
     } else {
         return std::nullopt;
     }
+}
+
+std::shared_ptr<EventType> CoreTiming::FindEventType(std::string_view name,
+                                                     std::size_t instance_index) {
+    auto& registry = GetEventRegistry();
+    std::scoped_lock lk{registry.mutex};
+    const auto it = registry.by_name.find(name);
+    if (it == registry.by_name.end()) {
+        return nullptr;
+    }
+    PruneExpired(it->second);
+    if (instance_index >= it->second.size()) {
+        return nullptr;
+    }
+    return it->second[instance_index].lock();
+}
+
+TimingStateSnapshot CoreTiming::CaptureState() const {
+    TimingStateSnapshot snapshot{};
+    std::vector<std::shared_ptr<EventType>> event_types;
+    {
+        std::scoped_lock lock{advance_lock, basic_lock};
+        snapshot.cpu_ticks = cpu_ticks;
+        snapshot.downcount = downcount;
+        snapshot.global_timer = global_timer;
+        snapshot.event_fifo_id = event_fifo_id;
+        snapshot.pause_end_time = pause_end_time.load(std::memory_order_relaxed);
+        snapshot.events.reserve(event_queue.size());
+        event_types.reserve(event_queue.size());
+        for (const Event& evt : event_queue) {
+            auto event_type = evt.type.lock();
+            if (!event_type) {
+                continue;
+            }
+            snapshot.events.push_back(EventSnapshot{
+                .name = event_type->name,
+                .instance_index = 0,
+                .time = evt.time,
+                .fifo_order = evt.fifo_order,
+                .reschedule_time = evt.reschedule_time,
+            });
+            event_types.push_back(std::move(event_type));
+        }
+    }
+
+    for (std::size_t i = 0; i < snapshot.events.size(); ++i) {
+        snapshot.events[i].instance_index = FindEventRegistrationIndex(event_types[i].get());
+    }
+
+    std::sort(snapshot.events.begin(), snapshot.events.end(),
+              [](const EventSnapshot& lhs, const EventSnapshot& rhs) {
+                  return std::tie(lhs.time, lhs.fifo_order) < std::tie(rhs.time, rhs.fifo_order);
+              });
+    return snapshot;
+}
+
+bool CoreTiming::RestoreState(const TimingStateSnapshot& snapshot,
+                              std::string* out_missing_event) {
+    std::vector<std::shared_ptr<EventType>> resolved_types;
+    resolved_types.reserve(snapshot.events.size());
+    for (const auto& evt : snapshot.events) {
+        auto event_type = FindEventType(evt.name, evt.instance_index);
+        if (!event_type) {
+            if (out_missing_event != nullptr) {
+                *out_missing_event = evt.name;
+            }
+            return false;
+        }
+        resolved_types.push_back(std::move(event_type));
+    }
+
+    std::scoped_lock lock{advance_lock, basic_lock};
+    event_queue.clear();
+    cpu_ticks = snapshot.cpu_ticks;
+    downcount = snapshot.downcount;
+    global_timer = snapshot.global_timer;
+    event_fifo_id = snapshot.event_fifo_id;
+    pause_end_time.store(snapshot.pause_end_time, std::memory_order_relaxed);
+
+    for (std::size_t i = 0; i < snapshot.events.size(); ++i) {
+        const auto& evt = snapshot.events[i];
+        auto h = event_queue.emplace(
+            Event{evt.time, evt.fifo_order, resolved_types[i], evt.reschedule_time});
+        (*h).handle = h;
+    }
+    event.Set();
+    return true;
 }
 
 void CoreTiming::Reset() {

@@ -13,6 +13,8 @@
 #include <functional>
 #include <list>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include "common/container/unordered_map.h"
@@ -20,6 +22,7 @@
 #include "common/common_types.h"
 #include "core/hle/service/kernel_helpers.h"
 #include "core/hle/service/nvdrv/core/container.h"
+#include "core/hle/service/nvdrv/ioctl_journal.h"
 #include "core/hle/service/nvdrv/nvdata.h"
 #include "core/hle/service/service.h"
 
@@ -97,6 +100,28 @@ public:
         return container;
     }
 
+    /// Save states: the journal of state-building ioctls (ioctl_journal.h).
+    IoctlJournal& GetIoctlJournal() {
+        return journal;
+    }
+
+    /// Save states: the journal's kind of the device open at `fd` (nullopt: not open).
+    [[nodiscard]] std::optional<JournalDevice> GetJournalDevice(DeviceFD fd) const;
+
+    /// Save states: replays saved journal entries through the device handlers, in order. Outputs
+    /// that name objects (nvmap handles, GPU offsets) must come out as saved. False (with
+    /// `error`) on the first entry that fails; state is then partly rebuilt.
+    [[nodiscard]] bool ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries,
+                                          std::string& error);
+
+    /// Save states: visits every open file descriptor and its device.
+    template <typename Func>
+    void ForEachOpenFile(Func&& func) {
+        for (auto& [fd, device] : open_files) {
+            func(fd, *device);
+        }
+    }
+
 private:
     friend class EventInterface;
 
@@ -104,6 +129,14 @@ private:
     /// Builds a logged stub for nvgpu device nodes only Switch 2 drivers use.
     std::function<std::shared_ptr<Devices::nvdevice>(DeviceFD, const std::string&)> nx2_stub_builder;
     NvCore::Container container;
+
+    IoctlJournal journal;
+    /// Device kind per open fd, for the journal. Open/Close/Ioctl run on several service
+    /// threads, so every access holds journal_devices_mutex.
+    ::Common::unordered_map<DeviceFD, JournalDevice> journal_devices;
+    mutable std::mutex journal_devices_mutex;
+
+    JournalDevice JournalKind(DeviceFD fd) const;
 
     /// Id to use for the next open file descriptor.
     DeviceFD next_fd = 1;

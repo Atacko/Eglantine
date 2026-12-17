@@ -74,6 +74,11 @@ public:
 
     void IncrementHost(u32 syncpoint_id);
 
+    /// Save states (same-boot load): puts a guest-only syncpoint back to an earlier value. Only
+    /// for a syncpoint one service owns and has stopped using; actions still registered wait
+    /// for values above the old one and stay registered.
+    void SetGuestValueForSaveState(u32 syncpoint_id, u32 value);
+
     void WaitGuest(u32 syncpoint_id, u32 expected_value);
 
     void WaitHost(u32 syncpoint_id, u32 expected_value);

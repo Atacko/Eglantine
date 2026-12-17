@@ -333,11 +333,28 @@ s64 WallClock::GetUptime() const {
                    std::chrono::steady_clock::now().time_since_epoch())
             .count();
     }
-    return static_cast<s64>(Common::X64::OrderedRDTSC() - base_rdtsc);
+    return static_cast<s64>(Common::X64::OrderedRDTSC() - base_rdtsc.load(std::memory_order_relaxed));
 }
 
 bool WallClock::IsNative() const {
     return invariant;
+}
+
+bool WallClock::AdvanceForSaveState(std::chrono::nanoseconds by) {
+    if (!invariant || by.count() <= 0) {
+        return by.count() == 0;
+    }
+    // Later readings are the TSC minus the base: a lower base reads as later.
+    base_rdtsc.fetch_sub(NsToTicks(by), std::memory_order_relaxed);
+    return true;
+}
+
+bool WallClock::RewindForSaveState(std::chrono::nanoseconds by) {
+    if (!invariant || by.count() <= 0) {
+        return by.count() == 0;
+    }
+    base_rdtsc.fetch_add(NsToTicks(by), std::memory_order_relaxed);
+    return true;
 }
 
 u64 WallClock::NsToTicks(std::chrono::nanoseconds ns) const {
@@ -427,6 +444,14 @@ bool WallClock::IsNative() const {
     return true;
 }
 
+bool WallClock::AdvanceForSaveState(std::chrono::nanoseconds by) {
+    return by.count() == 0;
+}
+
+bool WallClock::RewindForSaveState(std::chrono::nanoseconds by) {
+    return by.count() == 0;
+}
+
 u64 WallClock::NsToTicks(std::chrono::nanoseconds ns) const {
     return MultiplyHigh(ns.count(), cntfrq_ns_factor);
 }
@@ -463,6 +488,14 @@ s64 WallClock::GetUptime() const {
 
 bool WallClock::IsNative() const {
     return false;
+}
+
+bool WallClock::AdvanceForSaveState(std::chrono::nanoseconds by) {
+    return by.count() == 0;
+}
+
+bool WallClock::RewindForSaveState(std::chrono::nanoseconds by) {
+    return by.count() == 0;
 }
 
 u64 WallClock::NsToTicks(std::chrono::nanoseconds ns) const {

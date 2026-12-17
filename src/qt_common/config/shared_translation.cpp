@@ -89,6 +89,10 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Synchronizes CPU core speed with the game's maximum rendering speed to boost FPS "
               "without affecting game speed (animations, physics, etc.).\n"
               "Can help reduce stuttering at lower framerates."));
+    INSERT(Settings, save_states, tr("Enable save states (experimental)"),
+           tr("Lets you save and load the whole emulated console at any moment.\n"
+              "Takes effect when a game starts: restart the game after changing it.\n"
+              "Uses some extra memory and CPU time while a game runs, even when you never save."));
 
     // Cpu
     INSERT(Settings, cpu_accuracy, tr("Accuracy:"),

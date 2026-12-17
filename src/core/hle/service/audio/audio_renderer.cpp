@@ -9,6 +9,7 @@
 
 #include "core/hle/service/audio/audio_renderer.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/savestate/service_state_blobs.h"
 
 namespace Service::Audio {
 using namespace AudioCore::Renderer;
@@ -95,6 +96,75 @@ Result IAudioRenderer::RequestUpdateAuto(
     }
 
     R_RETURN(result);
+}
+
+bool IAudioRenderer::CaptureSaveState(SaveStateBlob& out) {
+    Core::SaveState::ServiceBlobs::AudioRendererState state{};
+    auto& renderer = impl->GetSystem();
+    state.active = renderer.IsActive() ? 1 : 0;
+    state.rendering_time_limit = renderer.GetRenderingTimeLimit();
+    state.voice_drop = renderer.GetVoiceDropParameter();
+    AudioCore::Renderer::System::VoiceSaveState voices;
+    renderer.CaptureVoicesForSaveState(voices);
+    state.pool_base = voices.pool_base;
+    state.pool_count = voices.pool_count;
+    state.voice_count = voices.voice_count;
+    state.info_size = voices.info_size;
+    state.state_size = voices.state_size;
+    state.infos = std::move(voices.infos);
+    state.cpu_states = std::move(voices.cpu_states);
+    state.dsp_states = std::move(voices.dsp_states);
+    state.routing = renderer.CaptureRoutingForSaveState();
+    auto ar = Common::SaveState::Archive::ForWrite();
+    if (!state.Serialize(ar)) {
+        out.refusal = ar.Error();
+        return false;
+    }
+    out.kind = Core::SaveState::ServiceBlobs::KindAudioRenderer;
+    out.data = ar.TakeBuffer();
+    return true;
+}
+
+bool IAudioRenderer::RestoreSaveState(const SaveStateBlob& blob) {
+    if (blob.kind != Core::SaveState::ServiceBlobs::KindAudioRenderer) {
+        return false;
+    }
+    Core::SaveState::ServiceBlobs::AudioRendererState state{};
+    auto ar = Common::SaveState::Archive::ForRead(blob.data);
+    if (!state.Serialize(ar)) {
+        return false;
+    }
+    auto& renderer = impl->GetSystem();
+    if (state.version >= 2) {
+        AudioCore::Renderer::System::VoiceSaveState voices{
+            state.pool_base, state.pool_count, state.voice_count, state.info_size,
+            state.state_size, std::move(state.infos), std::move(state.cpu_states),
+            std::move(state.dsp_states)};
+        std::string error;
+        if (!renderer.RestoreVoicesForSaveState(voices, error)) {
+            LOG_ERROR(Service_Audio, "Save state: IAudioRenderer voices not restored: {}", error);
+            return false;
+        }
+        LOG_INFO(Service_Audio, "Save state: IAudioRenderer {} voices restored", state.voice_count);
+    }
+    if (state.version >= 3) {
+        std::string error;
+        if (!renderer.RestoreRoutingForSaveState(state.routing, error)) {
+            LOG_ERROR(Service_Audio, "Save state: IAudioRenderer routing not restored: {}", error);
+            return false;
+        }
+    }
+    renderer.SetRenderingTimeLimit(state.rendering_time_limit);
+    renderer.SetVoiceDropParameter(state.voice_drop);
+    renderer.SetAdoptAttachedPools(true);
+    if (state.active != 0 && !renderer.IsActive()) {
+        impl->Start();
+    }
+    LOG_INFO(Service_Audio, "Save state: IAudioRenderer restored: {}, time limit {}, voice drop {}; "
+                            "attached pools are adopted at the next update",
+             state.active != 0 ? "running" : "stopped", state.rendering_time_limit,
+             state.voice_drop);
+    return true;
 }
 
 Result IAudioRenderer::Start() {

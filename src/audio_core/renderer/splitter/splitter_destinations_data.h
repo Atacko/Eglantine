@@ -189,6 +189,7 @@ public:
     std::span<const BiquadFilterParameter2> GetBiquadFilters() const;
 
 private:
+    friend class SplitterContext; // save states
     /// Id of this destination
     const s32 id;
     /// Mix id this destination represents

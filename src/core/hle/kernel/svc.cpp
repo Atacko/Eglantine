@@ -20,6 +20,7 @@
 #include "core/hle/kernel/svc.h"
 #include "core/hle/kernel/k_readable_event.h"
 #include "core/hle/service/kernel_helpers.h"
+#include "core/savestate/enabled.h"
 #include "video_core/nx2_spikes.h"
 
 namespace Kernel::Svc {
@@ -2511,7 +2512,13 @@ void Call(Core::System& system, u32 imm) {
     auto& process = GetCurrentProcess(kernel);
     std::array<uint64_t, 8> args;
     kernel.CurrentPhysicalCore().SaveSvcArguments(process, args);
-    GetCurrentThread(kernel).SetEnteredKernel();
+    auto& current_thread = GetCurrentThread(kernel);
+    current_thread.SetEnteredKernel();
+    // Save states re-execute a blocked thread's SVC from these arguments.
+    const bool save_states = Core::SaveState::Enabled();
+    if (save_states) {
+        current_thread.SetSvcEntrySnapshot(imm, args);
+    }
     // Inputs for a trace observer (the call overwrites args with its outputs); only copied when
     // one listens, so an unset hook costs one relaxed load per SVC.
     const auto svc_hook = Core::Trace::g_svc_hook.load(std::memory_order_relaxed);
@@ -2636,6 +2643,16 @@ void Call(Core::System& system, u32 imm) {
         });
     }
     //kernel.ExitSVCProfile();
+    if (save_states) {
+        auto& returning_thread = GetCurrentThread(kernel);
+        returning_thread.ClearSvcEntrySnapshot();
+        // A save-state load may have replaced this thread's context while it slept in this call.
+        std::array<uint64_t, 8> override_args;
+        if (returning_thread.TakeSvcReturnOverride(override_args)) {
+            kernel.CurrentPhysicalCore().LoadSvcArguments(process, override_args);
+            return;
+        }
+    }
     kernel.CurrentPhysicalCore().LoadSvcArguments(process, args);
 }
 

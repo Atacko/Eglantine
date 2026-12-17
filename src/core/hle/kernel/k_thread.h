@@ -131,6 +131,14 @@ KProcess& GetCurrentProcess(KernelCore& kernel);
 s32 GetCurrentCoreId(KernelCore& kernel);
 Core::Memory::Memory& GetCurrentMemory(KernelCore& kernel);
 
+// Save-state load: create a thread with a saved id and TLS address (KThread::Initialize). Outside
+// the class so that it can be a defaulted argument of KThread's own members.
+struct KThreadRestoreOptions {
+    u64 thread_id{};
+    KProcessAddress tls_address{};
+    bool use_restore{};
+};
+
 class KThread final : public KAutoObjectWithSlabHeapAndContainer<KThread, KWorkerTask>,
                       public Common::IntrusiveListBaseNode<KThread>,
                       public KTimerTask {
@@ -194,6 +202,10 @@ public:
     void Exit(KernelCore& kernel);
     Result Terminate(KernelCore& kernel);
     ThreadState RequestTerminate(KernelCore& kernel);
+    /// Save-state load: terminates a non-current paused thread synchronously from outside its fiber.
+    void TerminateForSaveState(KernelCore& kernel);
+    /// Save-state load: marks a newly restored KThread as Terminated without scheduling it.
+    void MarkRestoredTerminated(KernelCore& kernel, s32 priority, s32 base_priority);
 
     u32 GetSuspendFlags() const {
         return m_suspend_allowed_flags & m_suspend_request_flags;
@@ -441,6 +453,13 @@ public:
     static Result InitializeUserThread(Core::System& system, KThread* thread, KThreadFunction func,
                                        uintptr_t arg, KProcessAddress user_stack_top, s32 prio,
                                        s32 virt_core, KProcess* owner);
+
+    /// Save-state load: initializes a user thread with exact saved thread ID and TLS address.
+    static Result InitializeRestoredUserThread(Core::System& system, KThread* thread,
+                                               uintptr_t arg, KProcessAddress user_stack_top,
+                                               s32 prio, s32 virt_core, KProcess* owner,
+                                               u64 thread_id, KProcessAddress tls_address,
+                                               bool is_terminated);
 
     static Result InitializeServiceThread(Core::System& system, KThread* thread,
                                           std::function<void()>&& thread_func, s32 prio,
@@ -690,6 +709,55 @@ public:
         return m_native_execution_parameters;
     }
 
+    struct SvcEntrySnapshot {
+        u32 svc_number{};
+        std::array<u64, 8> args{};
+        bool valid{};
+    };
+
+    void SetSvcEntrySnapshot(u32 svc_number, std::span<const u64, 8> args) {
+        m_svc_entry_snapshot.svc_number = svc_number;
+        for (std::size_t i = 0; i < m_svc_entry_snapshot.args.size(); ++i) {
+            m_svc_entry_snapshot.args[i] = args[i];
+        }
+        m_svc_entry_snapshot.valid = true;
+    }
+
+    void ClearSvcEntrySnapshot() {
+        m_svc_entry_snapshot.valid = false;
+    }
+
+    const SvcEntrySnapshot& GetSvcEntrySnapshot() const {
+        return m_svc_entry_snapshot;
+    }
+
+    /// Save-state load: a thread whose fiber is still inside Svc::Call would write the old
+    /// call's results over x0-x7 when it returns. This makes that return load these instead.
+    void SetSvcReturnOverride(const std::array<u64, 8>& regs) {
+        m_svc_return_override = regs;
+        m_has_svc_return_override = true;
+    }
+
+    /// Save-state load: the thread re-issues WaitProcessWideKeyAtomic after its memory went
+    /// back to a point where that call had already released the user mutex, so the re-issued
+    /// call must only start waiting (see KConditionVariable::Wait).
+    void SetCvWaitRestorePending(bool pending) {
+        m_cv_wait_restore_pending = pending;
+    }
+
+    bool TakeCvWaitRestorePending() {
+        return std::exchange(m_cv_wait_restore_pending, false);
+    }
+
+    bool TakeSvcReturnOverride(std::array<u64, 8>& out) {
+        if (!m_has_svc_return_override) {
+            return false;
+        }
+        out = m_svc_return_override;
+        m_has_svc_return_override = false;
+        return true;
+    }
+
 private:
     KThread* RemoveWaiterByKey(KernelCore& kernel, bool* out_has_waiters, KProcessAddress key, bool is_kernel_address_key);
 
@@ -744,13 +812,17 @@ private:
 
     void IncreaseBasePriority(KernelCore& kernel, s32 priority);
 
+    using RestoreOptions = KThreadRestoreOptions;
+
     Result Initialize(KernelCore& kernel, KThreadFunction func, uintptr_t arg, KProcessAddress user_stack_top, s32 prio,
-                      s32 virt_core, KProcess* owner, ThreadType type);
+                      s32 virt_core, KProcess* owner, ThreadType type,
+                      RestoreOptions restore = {});
 
     static Result InitializeThread(KernelCore& kernel, KThread* thread, KThreadFunction func, uintptr_t arg,
                                    KProcessAddress user_stack_top, s32 prio, s32 core,
                                    KProcess* owner, ThreadType type,
-                                   std::function<void()>&& init_func);
+                                   std::function<void()>&& init_func,
+                                   RestoreOptions restore = {});
 
     // For core KThread implementation
     Svc::ThreadContext m_thread_context{};
@@ -948,6 +1020,10 @@ private:
     uintptr_t m_argument{};
     KProcessAddress m_stack_top{};
     NativeExecutionParameters m_native_execution_parameters{};
+    SvcEntrySnapshot m_svc_entry_snapshot{};
+    std::array<u64, 8> m_svc_return_override{};
+    bool m_has_svc_return_override{};
+    bool m_cv_wait_restore_pending{};
 
 public:
     using ConditionVariableThreadTreeType = ConditionVariableThreadTree;

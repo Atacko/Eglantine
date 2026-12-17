@@ -126,6 +126,7 @@ public:
 
     Result Add(KernelCore& kernel, Handle* out_handle, KAutoObject* obj);
     void Register(KernelCore& kernel, Handle handle, KAutoObject* obj);
+    Result RegisterAt(KernelCore& kernel, Handle handle, KAutoObject* obj);
 
     template <typename T>
     bool GetMultipleObjects(KernelCore& kernel, T** out, const Handle* handles, size_t num_handles) const {

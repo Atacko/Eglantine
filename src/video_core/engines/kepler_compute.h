@@ -44,6 +44,10 @@ namespace VideoCore {
 class RasterizerInterface;
 }
 
+namespace Tegra {
+struct SaveStateAccess;
+}
+
 namespace Tegra::Engines {
 
 /// Draws left to trace after an upscale fallback (debug aid).
@@ -67,6 +71,7 @@ extern std::atomic<u64> g_nx2_scene_target_size;
     (offsetof(Tegra::Engines::KeplerCompute::LaunchParams, field_name) / sizeof(u32))
 
 class KeplerCompute final : public EngineInterface {
+    friend struct ::Tegra::SaveStateAccess;
 public:
     explicit KeplerCompute(MemoryManager& memory_manager);
     ~KeplerCompute();
@@ -300,6 +305,13 @@ public:
     void FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit& split, u32 method,
                               const u32* base_start, u32 amount, u32 methods_pending,
                               const GPUVAddr* segment);
+
+private:
+public:
+    /// Save states (GPU idle): the native register file, bind pointer and upload flag as whoever
+    /// runs the compute macros holds them. False while a macro call is in progress.
+    bool SaveStateNative(std::array<u32, 0x1000>& registers, u32& bind_pointer,
+                         bool& compute_uploaded) const;
 
 private:
     struct FrontState;

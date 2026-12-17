@@ -9,10 +9,13 @@
 
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "common/polyfill_thread.h"
@@ -28,6 +31,7 @@ class System;
 
 namespace Kernel {
 class KEvent;
+class KProcess;
 class KServerPort;
 class KServerSession;
 } // namespace Kernel
@@ -65,6 +69,11 @@ public:
     Result LoopProcess();
     void StartAdditionalHostThreads(const char* name, size_t num_threads);
 
+    [[nodiscard]] std::shared_ptr<SessionRequestManager> FindSessionManager(
+        const Kernel::KServerSession* server_session) const;
+    [[nodiscard]] bool HasPort(const Kernel::KServerPort* server_port) const;
+    bool TryAcceptSessionForPort(const Kernel::KServerPort* server_port);
+
     static void RunServer(std::unique_ptr<ServerManager>&& server);
 
 private:
@@ -94,7 +103,7 @@ private:
     DeferralCancelHandler m_deferral_cancel_handler{};
 
     // Deferred wait list
-    std::mutex m_deferred_list_mutex{};
+    mutable std::mutex m_deferred_list_mutex{};
     MultiWait m_deferred_list{};
 
     // Guest state tracking
@@ -113,7 +122,13 @@ private:
     // Host state tracking
     Common::Event m_stopped{};
     std::vector<std::jthread> m_threads{};
+    /// The process of the thread that made this server. Workers started later belong to it, not
+    /// to whichever process the requesting thread has (a save-state load replays requests from
+    /// an application thread; its workers must not join the application's thread list).
+    Kernel::KProcess* m_host_process{};
+    bool m_host_process_known{};
     std::stop_source m_stop_source{};
+    std::atomic<bool> m_loop_started{false};
 };
 
 } // namespace Service

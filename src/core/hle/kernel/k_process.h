@@ -58,6 +58,7 @@ public:
     };
 
     using ThreadList = Common::IntrusiveListMemberTraits<&KThread::m_process_list_node>::ListType;
+    using SharedMemoryInfoList = Common::IntrusiveListBaseTraits<KSharedMemoryInfo>::ListType;
 
     static constexpr size_t AslrAlignment = 2_MiB;
 
@@ -69,7 +70,6 @@ public:
     static constexpr u64 ProcessIdMax = (std::numeric_limits<u64>::max)();
 
 private:
-    using SharedMemoryInfoList = Common::IntrusiveListBaseTraits<KSharedMemoryInfo>::ListType;
     using TLPTree = Common::IntrusiveRedBlackTreeBaseTraits<KThreadLocalPage>::TreeType<KThreadLocalPage>;
     using TLPIterator = TLPTree::iterator;
 
@@ -395,8 +395,12 @@ public:
 
     Result AddSharedMemory(KernelCore& kernel, KSharedMemory* shmem, KProcessAddress address, size_t size);
     void RemoveSharedMemory(KernelCore& kernel, KSharedMemory* shmem, KProcessAddress address, size_t size);
+    const SharedMemoryInfoList& GetSharedMemoryList() const {
+        return m_shared_memory_list;
+    }
 
     Result CreateThreadLocalRegion(KernelCore& kernel, KProcessAddress* out);
+    Result CreateThreadLocalRegionAt(KernelCore& kernel, KProcessAddress addr);
     Result DeleteThreadLocalRegion(KernelCore& kernel, KProcessAddress addr);
 
     KProcessAddress GetProcessLocalRegionAddress() const {
@@ -520,6 +524,11 @@ public:
 
     void SignalConditionVariable(uintptr_t cv_key, int32_t count) {
         return m_cond_var.Signal(cv_key, count);
+    }
+
+    /// Save states (KRNL load).
+    KConditionVariable& GetConditionVariableForSaveState() {
+        return m_cond_var;
     }
 
     Result WaitConditionVariable(KProcessAddress address, uintptr_t cv_key, u32 tag, s64 ns) {

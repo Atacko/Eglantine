@@ -225,6 +225,11 @@ public:
      */
     u64 GetExpectedPlayedSampleCount();
 
+    /// Save states: total samples the device has played (the base the buffer timestamps count from).
+    u64 GetPlayedSampleCountForSaveState();
+    /// Save states: continue counting from a saved total, so restored buffers keep their timestamps.
+    void SetPlayedSampleCountForSaveState(u64 count);
+
     /**
      * Waits for free space in the sample ring buffer
      */
@@ -274,6 +279,7 @@ private:
     std::atomic<bool> output_muted{};
     /// EDEN_NX2_AUDIO_LEVEL meter state.
     s32 level_peak{};
+    std::atomic<s32> level_guest_peak{};
     u64 level_frames{};
     /// Number of buffers waiting to be played
     std::atomic<u32> queued_buffers{};

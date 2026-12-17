@@ -27,6 +27,8 @@
 #include "core/arm/debug.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
+#include "core/savestate/enabled.h"
+#include "core/savestate/savestate.h"
 #include "core/debugger/debugger.h"
 #include "core/debugger/nx2_debug_tools.h"
 #include "core/device_memory.h"
@@ -404,6 +406,9 @@ struct System::Impl {
         Common::g_wall_clock.SetGuestCNTFRQ(cntfrq);
         LOG_INFO(Core, "Guest counter frequency: {} Hz", cntfrq);
 
+        // Before the kernel and the services start: their save-state bookkeeping runs only if on.
+        Core::SaveState::LatchEnabled();
+
         InitializeKernel(system);
 
         if (params.applet_type == Service::AM::AppletType::Application) {
@@ -627,6 +632,7 @@ struct System::Impl {
     ExecuteProgramCallback execute_program_callback;
     ExitCallback exit_callback;
     ApplicationChangedCallback application_changed_callback;
+    FreshProcessHook fresh_process_hook;
 
     std::optional<Service::Services> services;
     std::optional<Core::Debugger> debugger;
@@ -740,6 +746,14 @@ std::unique_lock<std::mutex> System::StallApplication() {
 
 void System::UnstallApplication() {
     impl->UnstallApplication();
+}
+
+SaveState::Result System::WriteSaveState(const std::filesystem::path& path) {
+    return SaveState::SaveToFile(*this, path);
+}
+
+SaveState::Result System::ReadSaveState(const std::filesystem::path& path) {
+    return SaveState::LoadFromFile(*this, path);
 }
 
 void System::SetNVDECActive(bool is_nvdec_active) {
@@ -1167,6 +1181,22 @@ void System::NotifyApplicationChanged(u64 program_id) {
     if (impl->application_changed_callback) {
         impl->application_changed_callback(program_id);
     }
+}
+
+void System::RegisterFreshProcessHook(FreshProcessHook&& callback) {
+    impl->fresh_process_hook = std::move(callback);
+}
+
+bool System::HasFreshProcessHook() const {
+    return static_cast<bool>(impl->fresh_process_hook);
+}
+
+System::FreshProcessHookResult System::RunFreshProcessHook() {
+    if (!impl->fresh_process_hook) {
+        return FreshProcessHookResult::NotApplied;
+    }
+    auto hook = std::exchange(impl->fresh_process_hook, {});
+    return hook(*this);
 }
 
 void System::ApplySettings() {

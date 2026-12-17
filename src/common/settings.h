@@ -266,6 +266,12 @@ struct Values {
     SwitchableSetting<bool> sync_core_speed{linkage, false, "sync_core_speed", Category::Core,
                                             Specialization::Default};
 
+    // Save states (experimental). Read when a game boots (the bookkeeping they need records from
+    // the first instruction), so a change applies at the next game start. Off: no save-state hook
+    // runs and Save/Load refuse.
+    SwitchableSetting<bool> save_states{linkage, false, "save_states", Category::Core,
+                                        Specialization::Default, true, false};
+
     // Cpu
     SwitchableSetting<CpuBackend, true> cpu_backend{linkage,
 #ifdef HAS_NCE

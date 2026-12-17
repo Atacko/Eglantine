@@ -17,6 +17,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <filesystem>
 #include <vector>
 
 #include "common/common_types.h"
@@ -47,6 +48,10 @@ namespace Loader {
 class AppLoader;
 enum class ResultStatus : u16;
 } // namespace Loader
+
+namespace Core::SaveState {
+enum class Result : u32;
+} // namespace Core::SaveState
 
 namespace Core::Memory {
 struct CheatEntry;
@@ -203,6 +208,11 @@ public:
 
     std::unique_lock<std::mutex> StallApplication();
     void UnstallApplication();
+
+    /// Experimental save state of the paused system (core/savestate/savestate.h). P1 covers the
+    /// application's guest memory only.
+    [[nodiscard]] SaveState::Result WriteSaveState(const std::filesystem::path& path);
+    [[nodiscard]] SaveState::Result ReadSaveState(const std::filesystem::path& path);
 
     void SetNVDECActive(bool is_nvdec_active);
     [[nodiscard]] bool GetNVDECActive();
@@ -456,6 +466,18 @@ public:
     using ApplicationChangedCallback = std::function<void(u64 program_id)>;
     void RegisterApplicationChangedCallback(ApplicationChangedCallback&& callback);
     void NotifyApplicationChanged(u64 program_id);
+
+    /// Hook invoked right before the application process's main thread starts (fresh-boot save
+    /// state load). Returns true if the hook restored thread/process state and replaced the
+    /// initial main_thread->Run() startup.
+    /// NotApplied: nothing changed, start the main thread normally. Applied: state restored, the
+    /// restored threads replace the main thread. Failed: state was partly written; the process
+    /// must not run.
+    enum class FreshProcessHookResult { NotApplied, Applied, Failed };
+    using FreshProcessHook = std::function<FreshProcessHookResult(System&)>;
+    void RegisterFreshProcessHook(FreshProcessHook&& callback);
+    [[nodiscard]] bool HasFreshProcessHook() const;
+    [[nodiscard]] FreshProcessHookResult RunFreshProcessHook();
 
     /// Applies any changes to settings to this core instance.
     void ApplySettings();

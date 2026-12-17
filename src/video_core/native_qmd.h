@@ -13,6 +13,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 #include "video_core/nx2_perf.h"
 
@@ -152,6 +153,44 @@ public:
             if (qmd[16] & (1U << 5)) return "second dependent QMD unsupported";
         }
         return error;
+    }
+
+    // Save states: the dependency table is shared by every channel, and a QMD scheduled before a
+    // save may still wait on a decrement another channel sends after it. A fresh boot that loses
+    // the table defers that decrement, the QMD never runs, and the queues waiting on its releases
+    // hang. The whole table goes into the state (it is at most 4096 entries).
+    struct SavedState {
+        Address address;
+        Descriptor descriptor;
+        std::int32_t dependencies;
+        std::int32_t deferred;
+        std::uint8_t loaded;
+        std::uint8_t scheduled;
+        std::uint8_t completed;
+        std::uint8_t reserved[5];
+    };
+    static std::vector<SavedState> SnapshotStates() {
+        std::vector<SavedState> out;
+        out.reserve(states.size());
+        for (const auto& [address, state] : states) {
+            out.push_back({address, state.descriptor, state.dependencies, state.deferred,
+                           std::uint8_t(state.loaded), std::uint8_t(state.scheduled),
+                           std::uint8_t(state.completed), {}});
+        }
+        return out;
+    }
+    static void RestoreStates(const std::vector<SavedState>& saved) {
+        state_cache.fill({});
+        states.clear();
+        for (const auto& s : saved) {
+            states[s.address] = {s.descriptor, s.dependencies, s.deferred, s.loaded != 0,
+                                 s.scheduled != 0, s.completed != 0};
+        }
+    }
+    static std::size_t PendingStates(const std::vector<SavedState>& saved) {
+        return std::size_t(std::count_if(saved.begin(), saved.end(), [](const SavedState& s) {
+            return (s.scheduled && !s.completed) || s.deferred != 0;
+        }));
     }
 private:
     // Release slots (address low, flags | address high, payload). NVN2 patches a third one at

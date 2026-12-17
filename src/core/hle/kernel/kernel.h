@@ -32,8 +32,10 @@ struct EventType;
 } // namespace Core::Timing
 
 namespace Service {
+struct CreationNode;
 class ServerManager;
-}
+class SessionRequestManager;
+} // namespace Service
 
 namespace Service::SM {
 class ServiceManager;
@@ -197,6 +199,22 @@ public:
 
     // Runs the given server manager until shutdown.
     void RunServer(std::unique_ptr<Service::ServerManager>&& server_manager);
+    void RegisterServerManager(Service::ServerManager* server_manager);
+    void UnregisterServerManager(Service::ServerManager* server_manager);
+    [[nodiscard]] Service::ServerManager* FindServerManagerForPort(
+        const KServerPort* server_port) const;
+
+    /// Looks up the HLE SessionRequestManager owning `server_session`, if any.
+    [[nodiscard]] std::shared_ptr<Service::SessionRequestManager> FindSessionRequestManager(
+        const KServerSession* server_session) const;
+
+    /// Tracks HLE IPC creation records for kernel objects (e.g. KReadableEvent, KSharedMemory).
+    void SetObjectCreationNode(const KAutoObject* object,
+                               std::shared_ptr<const Service::CreationNode> node,
+                               bool overwrite = false);
+    [[nodiscard]] std::shared_ptr<const Service::CreationNode> FindObjectCreationNode(
+        const KAutoObject* object) const;
+    void EraseObjectCreationNode(const KAutoObject* object);
 
     /// Gets the current host_thread/guest_thread pointer.
     KThread* GetCurrentEmuThread() const;
@@ -218,6 +236,9 @@ public:
     std::jthread RunOnHostCoreProcess(std::string&& process_name, std::function<void()> func);
 
     std::jthread RunOnHostCoreThread(std::string&& thread_name, std::function<void()> func);
+    /// Same, owned by `process` instead of the calling thread's process (nullptr: no owner).
+    std::jthread RunOnHostCoreThread(std::string&& thread_name, std::function<void()> func,
+                                     KProcess* process);
 
     /// Gets global data for KObjectName.
     KObjectNameGlobalData& ObjectNameGlobalData();
@@ -318,6 +339,9 @@ private:
 
     /// Creates a new thread ID, incrementing the internal thread ID counter.
     u64 CreateNewThreadID();
+
+    /// Advances the thread ID counter past `thread_id` so recreated IDs are never reused.
+    void AdvanceThreadIDPast(u64 thread_id);
 
     /// Provides a reference to the global handle table.
     KHandleTable& GlobalHandleTable();

@@ -39,6 +39,15 @@ void SinkStream::AppendBuffer(SinkBuffer& buffer, std::span<s16> samples) {
         yuzu_volume = 0.6f + 20.0f * std::log10(yuzu_volume);
     auto const volume = GetSystemVolume() * GetDeviceVolume() * yuzu_volume;
     output_muted.store(yuzu_volume == 0.0f, std::memory_order_relaxed);
+    if (static const bool meter = std::getenv("EDEN_NX2_AUDIO_LEVEL") != nullptr; meter) {
+        s32 peak = 0;
+        for (const s16 v : samples) {
+            peak = std::max<s32>(peak, std::abs(static_cast<s32>(v)));
+        }
+        s32 prev = level_guest_peak.load(std::memory_order_relaxed);
+        while (peak > prev && !level_guest_peak.compare_exchange_weak(prev, peak)) {
+        }
+    }
 
     if (system_channels > device_channels) {
         static constexpr std::array<f32, 4> tcoeff{1.0f, 0.596f, 0.354f, 0.707f};
@@ -298,7 +307,11 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
         }
         level_frames += num_frames;
         if (level_frames >= TargetSampleRate * 2) {
-            LOG_INFO(Audio, "Audio output peak over {} frames: {} of 32767", level_frames, level_peak);
+            LOG_INFO(Audio,
+                     "Audio output peak over {} frames: {} of 32767 (guest {}, system volume {}, "
+                     "device volume {}, played {})",
+                     level_frames, level_peak, level_guest_peak.exchange(0), GetSystemVolume(),
+                     GetDeviceVolume(), max_played_sample_count);
             level_frames = 0;
             level_peak = 0;
         }
@@ -310,6 +323,18 @@ void SinkStream::ProcessAudioOutAndRender(std::span<s16> output_buffer, std::siz
         min_played_sample_count = max_played_sample_count;
         max_played_sample_count += guest_frames_elapsed;
     }
+}
+
+u64 SinkStream::GetPlayedSampleCountForSaveState() {
+    std::scoped_lock lk{sample_count_lock};
+    return max_played_sample_count;
+}
+
+void SinkStream::SetPlayedSampleCountForSaveState(u64 count) {
+    std::scoped_lock lk{sample_count_lock};
+    last_sample_count_update_time = system.CoreTiming().GetGlobalTimeNs();
+    min_played_sample_count = count;
+    max_played_sample_count = count;
 }
 
 u64 SinkStream::GetExpectedPlayedSampleCount() {

@@ -49,6 +49,10 @@ public:
     explicit InfoUpdater(std::span<const u8> input, std::span<u8> output,
                          Kernel::KProcess* process_handle, BehaviorInfo& behaviour);
 
+    /// Save states: a renderer recreated by a load has no pools mapped while the game's pool
+    /// infos already say Attached (it never asks again). Map those as if it had asked.
+    bool adopt_attached_pools{};
+
     /**
      * Update the voice channel resources.
      *

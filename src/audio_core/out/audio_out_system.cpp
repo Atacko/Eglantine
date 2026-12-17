@@ -6,6 +6,7 @@
 
 #include <mutex>
 
+#include "audio_core/audio_core.h"
 #include "audio_core/audio_event.h"
 #include "audio_core/audio_manager.h"
 #include "audio_core/out/audio_out_system.h"
@@ -113,6 +114,82 @@ Result System::Start() {
     session->SetRingSize(static_cast<u32>(buffers_to_flush.size()));
 
     return ResultSuccess;
+}
+
+void System::CaptureSaveState(Common::SaveState::Archive& ar) {
+    u8 started = state == State::Started ? 1 : 0;
+    ar.Do(started);
+    ar.Do(volume);
+    buffers.DoSaveState(ar);
+    // The buffers' timestamps count samples from the device's start: the restored device has to
+    // continue from the same total, or nothing it plays releases them.
+    u64 played = started != 0 ? session->GetStreamPlayedSampleCountForSaveState() : 0;
+    ar.Do(played);
+    // v3: the output device volume lives in the sink (set through an IAudioDevice the game may
+    // have closed since), so it travels with the audio out.
+    f32 device_volume = system.AudioCore().GetOutputSink().GetDeviceVolume();
+    ar.Do(device_volume);
+    LOG_INFO(Service_Audio,
+             "Save state: audio out {} saved: started {}, volume {}, device volume {}, played {}, "
+             "{} buffers",
+             name, started, volume, device_volume, played, buffers.GetTotalBufferCount());
+}
+
+void System::ResetForSaveState() {
+    if (state == State::Started) {
+        session->Stop();
+        session->ClearBuffers();
+        state = State::Stopped;
+    }
+}
+
+bool System::RestoreSaveState(Common::SaveState::Archive& ar, u32 version, std::string& error) {
+    if (state != State::Stopped) {
+        error = "the audio out session is already started";
+        return false;
+    }
+    u8 started = 0;
+    f32 saved_volume = 1.0f;
+    ar.Do(started);
+    ar.Do(saved_volume);
+    buffers.DoSaveState(ar);
+    u64 played = 0;
+    ar.Do(played);
+    f32 device_volume = -1.0f;
+    if (version >= 3) {
+        ar.Do(device_volume);
+    }
+    if (!ar.Ok()) {
+        error = ar.Error();
+        return false;
+    }
+    if (device_volume >= 0.0f) {
+        system.AudioCore().GetOutputSink().SetDeviceVolume(device_volume);
+        LOG_INFO(Service_Audio, "Save state: output device volume {} restored", device_volume);
+    }
+    volume = saved_volume;
+    if (started != 0) {
+        session->Initialize(name, sample_format, channel_count, session_id, handle,
+                            applet_resource_user_id, Sink::StreamType::Out);
+        session->SetVolume(volume);
+        session->Start();
+        session->SetPlayedSampleCountForSaveState(played);
+        state = State::Started;
+        boost::container::static_vector<AudioBuffer, BufferCount> registered{};
+        buffers.GetRegisteredBuffers(registered);
+        session->AppendBuffers(FixStaticVectorADL(registered));
+        session->SetRingSize(static_cast<u32>(registered.size()));
+        for (const auto& b : registered) {
+            LOG_INFO(Service_Audio,
+                     "Save state: audio out buffer tag {:#x} samples {:#x} size {:#x} timestamps "
+                     "{}..{}",
+                     b.tag, b.samples, b.size, b.start_timestamp, b.end_timestamp);
+        }
+    }
+    LOG_INFO(Service_Audio,
+             "Save state: audio out {} restored: started {}, volume {}, played {}, {} buffers",
+             name, started, volume, played, buffers.GetTotalBufferCount());
+    return true;
 }
 
 Result System::Stop() {

@@ -535,6 +535,17 @@ NvResult nvhost_gpu::SubmitGPFIFOImpl(IoctlSubmitGpfifo& params, Tegra::CommandL
     return NvResult::Success;
 }
 
+bool nvhost_gpu::InitChannelForSaveState() {
+    std::scoped_lock lock(channel_mutex);
+    if (!channel_state->initialized) {
+        if (!channel_state->memory_manager) {
+            return false;
+        }
+        system.GPU().InitChannel(*channel_state, channel_state->program_id);
+    }
+    return true;
+}
+
 Core::Memory::Memory& nvhost_gpu::GetSessionMemory(DeviceFD fd) {
     if (const auto it = sessions.find(fd); it != sessions.end())
         if (auto* const session = core.GetSession(it->second);

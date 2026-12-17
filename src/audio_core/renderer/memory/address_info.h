@@ -98,6 +98,22 @@ public:
      * @param mark_in_use - Whether this region should be marked as being in use.
      * @return A valid memory address if valid, otherwise 0.
      */
+    /// Save states: after a byte copy from another renderer, points memory_pool at the pool with
+    /// the same index in this renderer's pool array. False (pool dropped) if it was out of range.
+    bool RelocatePoolForSaveState(uintptr_t old_base, MemoryPoolInfo* new_base, u32 count) {
+        if (memory_pool == nullptr) {
+            return true;
+        }
+        const uintptr_t old_ptr = reinterpret_cast<uintptr_t>(memory_pool);
+        if (old_ptr < old_base || (old_ptr - old_base) % sizeof(MemoryPoolInfo) != 0 ||
+            (old_ptr - old_base) / sizeof(MemoryPoolInfo) >= count) {
+            memory_pool = nullptr;
+            return false;
+        }
+        memory_pool = new_base + (old_ptr - old_base) / sizeof(MemoryPoolInfo);
+        return true;
+    }
+
     CpuAddr GetReference(bool mark_in_use) {
         if (!HasMappedMemoryPool()) {
             return dsp_address;

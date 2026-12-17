@@ -228,6 +228,16 @@ public:
 
     VoiceInfo();
 
+    /// Save states: see AddressInfo::RelocatePoolForSaveState.
+    bool RelocatePoolsForSaveState(uintptr_t old_base, MemoryPoolInfo* new_base, u32 count) {
+        bool ok = data_address.RelocatePoolForSaveState(old_base, new_base, count);
+        for (auto& wave_buffer : wavebuffers) {
+            ok &= wave_buffer.buffer_address.RelocatePoolForSaveState(old_base, new_base, count);
+            ok &= wave_buffer.context_address.RelocatePoolForSaveState(old_base, new_base, count);
+        }
+        return ok;
+    }
+
     /**
      * Initialize this voice.
      */

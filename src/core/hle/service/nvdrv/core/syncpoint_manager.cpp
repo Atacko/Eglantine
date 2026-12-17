@@ -118,6 +118,32 @@ u32 SyncpointManager::UpdateMin(u32 id) {
     return syncpoint.counter_min;
 }
 
+std::array<SyncpointManager::SavedSyncpoint, SyncpointManager::NumSyncpoints>
+SyncpointManager::CaptureTable() {
+    std::lock_guard lock(reservation_lock);
+    std::array<SavedSyncpoint, NumSyncpoints> table{};
+    for (std::size_t i = 0; i < NumSyncpoints; ++i) {
+        table[i] = SavedSyncpoint{
+            .counter_min = syncpoints[i].counter_min.load(),
+            .counter_max = syncpoints[i].counter_max.load(),
+            .interface_managed = static_cast<u8>(syncpoints[i].interface_managed ? 1 : 0),
+            .reserved = static_cast<u8>(syncpoints[i].reserved ? 1 : 0),
+            .pad = {},
+        };
+    }
+    return table;
+}
+
+void SyncpointManager::RestoreTable(const std::array<SavedSyncpoint, NumSyncpoints>& table) {
+    std::lock_guard lock(reservation_lock);
+    for (std::size_t i = 0; i < NumSyncpoints; ++i) {
+        syncpoints[i].counter_min = table[i].counter_min;
+        syncpoints[i].counter_max = table[i].counter_max;
+        syncpoints[i].interface_managed = table[i].interface_managed != 0;
+        syncpoints[i].reserved = table[i].reserved != 0;
+    }
+}
+
 NvFence SyncpointManager::GetSyncpointFence(u32 id) {
     auto& syncpoint = syncpoints.at(id);
 

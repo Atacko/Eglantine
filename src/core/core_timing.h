@@ -13,7 +13,9 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 #include <boost/heap/fibonacci_heap.hpp>
 
@@ -39,6 +41,25 @@ struct EventType {
     /// A monotonic sequence number, incremented when this event is
     /// changed externally.
     size_t sequence_number;
+};
+
+/// Snapshot of one pending CoreTiming event for save states.
+struct EventSnapshot {
+    std::string name;
+    u32 instance_index = 0;
+    s64 time = 0;
+    u64 fifo_order = 0;
+    s64 reschedule_time = 0;
+};
+
+/// Snapshot of CoreTiming clock state and pending event queue for save states.
+struct TimingStateSnapshot {
+    u64 cpu_ticks = 0;
+    s64 downcount = 0;
+    s64 global_timer = 0;
+    u64 event_fifo_id = 0;
+    s64 pause_end_time = 0;
+    std::vector<EventSnapshot> events;
 };
 
 enum class UnscheduleEventType {
@@ -77,6 +98,10 @@ public:
     void ClearPendingEvents();
 
     /// Sets if emulation is multicore or single core, must be set before Initialize
+    [[nodiscard]] bool IsMulticore() const {
+        return is_multicore;
+    }
+
     void SetMulticore(bool is_multicore_) {
         is_multicore = is_multicore_;
     }
@@ -147,6 +172,20 @@ public:
     /// Checks for events manually and returns time in nanoseconds for next event, threadsafe.
     std::optional<s64> Advance();
 
+    /// Captures the clock state and all live pending events without modifying the queue.
+    [[nodiscard]] TimingStateSnapshot CaptureState() const;
+
+    /// Clears the pending queue and restores clock state and events from `snapshot`.
+    /// Returns false without modifying CoreTiming if any event name is not currently registered,
+    /// optionally storing the missing name in `out_missing_event`.
+    [[nodiscard]] bool RestoreState(const TimingStateSnapshot& snapshot,
+                                    std::string* out_missing_event = nullptr);
+
+    /// Looks up a live EventType registered via CreateEvent by name (and occurrence index if
+    /// multiple live types share the same name).
+    [[nodiscard]] static std::shared_ptr<EventType> FindEventType(std::string_view name,
+                                                                  std::size_t instance_index = 0);
+
 #ifdef _WIN32
     void SetTimerResolutionNs(std::chrono::nanoseconds ns);
 #endif
@@ -171,7 +210,7 @@ public:
     std::function<void()> on_thread_init{};
     std::jthread timer_thread;
     mutable std::mutex basic_lock;
-    std::mutex advance_lock;
+    mutable std::mutex advance_lock;
     std::atomic<bool> paused{};
     std::atomic<bool> paused_set{};
     std::atomic<bool> wait_set{};

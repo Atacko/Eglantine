@@ -148,6 +148,16 @@ private:
     static_assert(sizeof(IoctlGetVaRegions) == 16 + sizeof(VaRegion) * 2,
                   "IoctlGetVaRegions is incorrect size");
 
+public:
+    /// Save states: the next AllocateSpace or MapBufferEx without a fixed offset takes this
+    /// offset (the one it got when it was recorded) instead of the allocator's choice.
+    void ForceNextOffsetForSaveState(std::optional<u64> offset) {
+        savestate_offset = offset;
+    }
+
+private:
+    std::optional<u64> savestate_offset;
+
     NvResult AllocAsEx(IoctlAllocAsEx& params);
     NvResult AllocateSpace(IoctlAllocSpace& params);
     NvResult Remap(std::span<IoctlRemapEntry> params);

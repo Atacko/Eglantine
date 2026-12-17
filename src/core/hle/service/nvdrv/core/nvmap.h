@@ -157,6 +157,15 @@ public:
 
     void UnmapAllHandles(NvCore::SessionId session_id);
 
+    /// Save states: the id the next CreateHandle gives out, and setting it so a replayed create
+    /// gets its saved id back.
+    [[nodiscard]] u32 GetNextHandleIdForSaveState() const {
+        return next_handle_id.load(std::memory_order_relaxed);
+    }
+    void SetNextHandleIdForSaveState(u32 id) {
+        next_handle_id.store(id, std::memory_order_relaxed);
+    }
+
 private:
     std::list<std::shared_ptr<Handle>> unmap_queue{};
     std::mutex unmap_queue_lock{}; //!< Protects access to `unmap_queue`

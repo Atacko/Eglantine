@@ -11,6 +11,10 @@
 #include "common/string_util.h"
 #include "core/hle/service/audio/audio_device.h"
 #include "core/hle/service/cmif_serialization.h"
+#include "core/hle/kernel/k_event.h"
+#include "core/hle/kernel/k_readable_event.h"
+#include "core/hle/kernel/k_scheduler.h"
+#include "core/savestate/service_state_blobs.h"
 
 namespace Service::Audio {
 using namespace AudioCore::Renderer;
@@ -54,6 +58,47 @@ IAudioDevice::IAudioDevice(Core::System& system_, u64 applet_resource_user_id, u
 IAudioDevice::~IAudioDevice() {
     service_context.CloseEvent(notification_event);
     service_context.CloseEvent(event);
+}
+
+bool IAudioDevice::CaptureSaveState(SaveStateBlob& out) {
+    Core::SaveState::ServiceBlobs::AudioDeviceState state{};
+    {
+        // IsSignaled asserts that the caller holds the scheduler lock.
+        Kernel::KScopedSchedulerLock lk{system.Kernel()};
+        state.event_signaled = event->GetReadableEvent().IsSignaled(system.Kernel()) ? 1 : 0;
+        state.notification_signaled =
+            notification_event->GetReadableEvent().IsSignaled(system.Kernel()) ? 1 : 0;
+    }
+    state.device_volume = impl->GetDeviceVolume("AudioTvOutput");
+    auto ar = Common::SaveState::Archive::ForWrite();
+    if (!state.Serialize(ar)) {
+        out.refusal = ar.Error();
+        return false;
+    }
+    out.kind = Core::SaveState::ServiceBlobs::KindAudioDevice;
+    out.data = ar.TakeBuffer();
+    return true;
+}
+
+bool IAudioDevice::RestoreSaveState(const SaveStateBlob& blob) {
+    if (blob.kind != Core::SaveState::ServiceBlobs::KindAudioDevice) {
+        return false;
+    }
+    Core::SaveState::ServiceBlobs::AudioDeviceState state{};
+    auto ar = Common::SaveState::Archive::ForRead(blob.data);
+    if (!state.Serialize(ar)) {
+        return false;
+    }
+    // The events' signal state is put back by SVCI through the game's handles; this blob only
+    // logs what the service itself saw (diagnostic).
+    LOG_INFO(Service_Audio, "Save state: IAudioDevice saved its events as device {}, notification {}",
+             state.event_signaled, state.notification_signaled);
+    if (state.version >= 2) {
+        impl->SetDeviceVolumes(state.device_volume);
+        LOG_INFO(Service_Audio, "Save state: IAudioDevice output volume {} restored",
+                 state.device_volume);
+    }
+    return true;
 }
 
 Result IAudioDevice::ListAudioDeviceName(

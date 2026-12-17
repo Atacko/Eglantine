@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -76,6 +77,16 @@ public:
 
     virtual Kernel::KEvent* QueryEvent(u32 event_id) {
         return nullptr;
+    }
+
+    /// Save states: the syncpoint a GPU channel device allocated when it was opened (none for
+    /// other devices). A fresh-boot load re-points it at the saved id.
+    virtual std::optional<u32> GetChannelSyncpoint() const {
+        return std::nullopt;
+    }
+    virtual bool SetChannelSyncpoint(u32 id) {
+        (void)id;
+        return false;
     }
 
 protected:

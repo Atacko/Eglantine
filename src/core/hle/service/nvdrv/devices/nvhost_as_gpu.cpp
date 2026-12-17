@@ -436,6 +436,9 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
 
     if ((params.flags & MappingFlags::Fixed) != MappingFlags::None) {
         allocator.AllocateFixed(static_cast<u32>(params.offset >> page_size_bits), params.pages);
+    } else if (const auto forced = std::exchange(savestate_offset, std::nullopt)) {
+        allocator.AllocateFixed(static_cast<u32>(*forced >> page_size_bits), params.pages);
+        params.offset = *forced;
     } else {
         params.offset = static_cast<u64>(allocator.Allocate(params.pages)) << page_size_bits;
         if (!params.offset) {
@@ -629,7 +632,13 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
         u32 page_size{big_page ? vm.big_page_size : VM::YUZU_PAGESIZE};
         u32 page_size_bits{big_page ? vm.big_page_size_bits : VM::PAGE_SIZE_BITS};
 
-        params.offset = u64(allocator.Allocate(u32(Common::AlignUp(size, page_size) >> page_size_bits))) << page_size_bits;
+        const u32 pages = u32(Common::AlignUp(size, page_size) >> page_size_bits);
+        if (const auto forced = std::exchange(savestate_offset, std::nullopt)) {
+            allocator.AllocateFixed(u32(*forced >> page_size_bits), pages);
+            params.offset = *forced;
+        } else {
+            params.offset = u64(allocator.Allocate(pages)) << page_size_bits;
+        }
         if (!params.offset) {
             ASSERT_MSG(false, "Failed to allocate free space in the GPU AS!");
             return NvResult::InsufficientMemory;
@@ -677,6 +686,11 @@ NvResult nvhost_as_gpu::UnmapBuffer(IoctlUnmapBuffer& params) {
 NvResult nvhost_as_gpu::BindChannel(IoctlBindChannel& params) {
     LOG_DEBUG(Service_NVDRV, "called, fd={:X}", params.fd);
 
+    // The journal knows each fd's device kind only with save states on (it records them).
+    if (Core::SaveState::Enabled() && module.GetJournalDevice(params.fd) != JournalDevice::Gpu) {
+        LOG_ERROR(Service_NVDRV, "BindChannel: fd {} is not an open GPU channel", params.fd);
+        return NvResult::BadParameter;
+    }
     auto gpu_channel_device = module.GetDevice<nvhost_gpu>(params.fd);
     gpu_channel_device->channel_state->memory_manager = gmmu;
     return NvResult::Success;

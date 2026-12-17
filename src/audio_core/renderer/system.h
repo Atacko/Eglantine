@@ -6,6 +6,8 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
+#include <vector>
 
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/command/command_processing_time_estimator.h"
@@ -174,6 +176,33 @@ public:
      */
     bool IsActive() const;
 
+    /// Save states: the voices' server-side state (infos and both state copies) as bytes, with
+    /// the pool array address their pool pointers refer to.
+    struct VoiceSaveState {
+        u64 pool_base{};
+        u32 pool_count{};
+        u32 voice_count{};
+        u32 info_size{};
+        u32 state_size{};
+        std::vector<u8> infos;
+        std::vector<u8> cpu_states;
+        std::vector<u8> dsp_states;
+    };
+    void CaptureVoicesForSaveState(VoiceSaveState& out);
+    bool RestoreVoicesForSaveState(const VoiceSaveState& in, std::string& error);
+
+    /// Save states: splitters and in-use mixes. Both are sent dirty-only, so a fresh renderer
+    /// would route no voice to the final mix. Splitters go back at once; the mixes are replayed
+    /// through MixInfo::Update at the next update, after its effects, so the graph, sort order
+    /// and effect order are rebuilt the normal way.
+    std::vector<u8> CaptureRoutingForSaveState();
+    bool RestoreRoutingForSaveState(std::span<const u8> data, std::string& error);
+
+    /// Save states: see InfoUpdater::adopt_attached_pools.
+    void SetAdoptAttachedPools(bool adopt) {
+        adopt_attached_pools = adopt;
+    }
+
     /**
      * Prepare and generate a list of commands for the AudioRenderer based on current state,
      * signalling the buffer event when all processed.
@@ -323,6 +352,10 @@ private:
     u64 render_start_tick{};
     /// Parameter to control the threshold for dropping voices if the audio graph gets too large
     f32 drop_voice_param{1.0f};
+    bool adopt_attached_pools{};
+    void ReplaySavedMixes();
+    /// Save states: mixes to replay at the next update (see RestoreRoutingForSaveState).
+    std::vector<MixInfo::InParameter> pending_mixes;
 };
 
 } // namespace Renderer

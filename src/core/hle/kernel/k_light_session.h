@@ -84,6 +84,9 @@ public:
     const KLightServerSession& GetServerSession() const {
         return m_server;
     }
+    const KClientPort* GetParent() const {
+        return m_port;
+    }
 };
 
 } // namespace Kernel

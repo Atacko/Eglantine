@@ -114,6 +114,10 @@ public:
      */
     u64 GetPlayedSampleCount() const;
 
+    /// Save states: the stream's played total (0 without a stream) and restoring it.
+    u64 GetStreamPlayedSampleCountForSaveState() const;
+    void SetPlayedSampleCountForSaveState(u64 count);
+
     /*
      * CoreTiming callback to increment played_sample_count over time.
      */

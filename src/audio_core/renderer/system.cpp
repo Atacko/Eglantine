@@ -8,6 +8,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <chrono>
+#include <cstring>
+#include <type_traits>
 #include <span>
 
 #include "audio_core/adsp/apps/audio_renderer/audio_renderer.h"
@@ -41,6 +43,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_transfer_memory.h"
 #include "core/memory.h"
+#include "common/savestate/archive.h"
 
 namespace AudioCore::Renderer {
 
@@ -454,6 +457,136 @@ void System::Stop() {
     }
 }
 
+std::vector<u8> System::CaptureRoutingForSaveState() {
+    std::scoped_lock l{lock};
+    std::vector<MixInfo::InParameter> mixes;
+    for (s32 i = 0; i < mix_context.GetCount(); ++i) {
+        const auto& mix = *mix_context.GetInfo(i);
+        if (!mix.in_use) {
+            continue;
+        }
+        MixInfo::InParameter p{};
+        p.volume = mix.volume;
+        p.sample_rate = mix.sample_rate;
+        p.buffer_count = static_cast<u32>(mix.buffer_count);
+        p.in_use = true;
+        p.is_dirty = true;
+        p.mix_id = mix.mix_id;
+        p.effect_count = static_cast<u32>(mix.effect_count);
+        p.node_id = mix.node_id;
+        p.mix_volumes = mix.mix_volumes;
+        p.dest_mix_id = mix.dst_mix_id;
+        p.dest_splitter_id = mix.dst_splitter_id;
+        mixes.push_back(p);
+    }
+    // Mixes first: a load checks them before the splitters are applied.
+    auto ar = Common::SaveState::Archive::ForWrite();
+    ar.Do(mixes);
+    splitter_context.CaptureForSaveState(ar);
+    return ar.TakeBuffer();
+}
+
+bool System::RestoreRoutingForSaveState(std::span<const u8> data, std::string& error) {
+    std::scoped_lock l{lock};
+    auto ar = Common::SaveState::Archive::ForRead(data);
+    std::vector<MixInfo::InParameter> mixes;
+    ar.Do(mixes);
+    if (!ar.Ok()) {
+        error = "mix data is damaged";
+        return false;
+    }
+    for (const auto& p : mixes) {
+        if (p.mix_id < 0 || p.mix_id >= mix_context.GetCount()) {
+            error = fmt::format("saved mix id {} is out of range ({} mixes)", p.mix_id,
+                                mix_context.GetCount());
+            return false;
+        }
+    }
+    // Splitters check everything before applying anything.
+    if (!splitter_context.RestoreForSaveState(ar, error)) {
+        return false;
+    }
+    if (ar.Remaining() != 0) {
+        error = "routing data has trailing bytes";
+        return false;
+    }
+    pending_mixes = std::move(mixes);
+    return true;
+}
+
+void System::ReplaySavedMixes() {
+    for (const auto& p : pending_mixes) {
+        auto* mix = mix_context.GetInfo(p.mix_id);
+        mix->in_use = true;
+        mix->Update(mix_context.GetEdgeMatrix(), p, effect_context, splitter_context, behavior);
+    }
+    if (behavior.IsSplitterSupported() && splitter_context.UsingSplitter()) {
+        if (!mix_context.TSortInfo(splitter_context)) {
+            LOG_ERROR(Service_Audio, "Save state: audio renderer mix graph didn't sort");
+        }
+    } else {
+        mix_context.SortInfo();
+    }
+    LOG_INFO(Service_Audio, "Save state: audio renderer {} mixes replayed", pending_mixes.size());
+    pending_mixes.clear();
+}
+
+void System::CaptureVoicesForSaveState(VoiceSaveState& out) {
+    static_assert(std::is_trivially_copyable_v<VoiceInfo>);
+    static_assert(std::is_trivially_copyable_v<VoiceState>);
+    std::scoped_lock l{lock};
+    const u32 count = voice_context.GetCount();
+    out.pool_base = reinterpret_cast<u64>(memory_pool_workbuffer.data());
+    out.pool_count = memory_pool_count;
+    out.voice_count = count;
+    out.info_size = sizeof(VoiceInfo);
+    out.state_size = sizeof(VoiceState);
+    out.infos.resize(size_t{count} * sizeof(VoiceInfo));
+    out.cpu_states.resize(size_t{count} * sizeof(VoiceState));
+    out.dsp_states.resize(size_t{count} * sizeof(VoiceState));
+    for (u32 i = 0; i < count; ++i) {
+        std::memcpy(out.infos.data() + size_t{i} * sizeof(VoiceInfo), &voice_context.GetInfo(i),
+                    sizeof(VoiceInfo));
+        std::memcpy(out.cpu_states.data() + size_t{i} * sizeof(VoiceState),
+                    &voice_context.GetState(i), sizeof(VoiceState));
+        std::memcpy(out.dsp_states.data() + size_t{i} * sizeof(VoiceState),
+                    &voice_context.GetDspSharedState(i), sizeof(VoiceState));
+    }
+}
+
+bool System::RestoreVoicesForSaveState(const VoiceSaveState& in, std::string& error) {
+    std::scoped_lock l{lock};
+    const u32 count = voice_context.GetCount();
+    if (in.voice_count != count || in.pool_count != memory_pool_count ||
+        in.info_size != sizeof(VoiceInfo) || in.state_size != sizeof(VoiceState) ||
+        in.infos.size() != size_t{count} * sizeof(VoiceInfo) ||
+        in.cpu_states.size() != size_t{count} * sizeof(VoiceState) ||
+        in.dsp_states.size() != size_t{count} * sizeof(VoiceState)) {
+        error = fmt::format("voice layout differs (saved {} voices/{} pools, info {} state {} "
+                            "bytes; now {}/{}, {} {})",
+                            in.voice_count, in.pool_count, in.info_size, in.state_size, count,
+                            memory_pool_count, sizeof(VoiceInfo), sizeof(VoiceState));
+        return false;
+    }
+    u32 dropped = 0;
+    for (u32 i = 0; i < count; ++i) {
+        auto& info = voice_context.GetInfo(i);
+        std::memcpy(&info, in.infos.data() + size_t{i} * sizeof(VoiceInfo), sizeof(VoiceInfo));
+        if (!info.RelocatePoolsForSaveState(static_cast<uintptr_t>(in.pool_base),
+                                            memory_pool_workbuffer.data(), memory_pool_count)) {
+            ++dropped;
+        }
+        std::memcpy(&voice_context.GetState(i), in.cpu_states.data() + size_t{i} * sizeof(VoiceState),
+                    sizeof(VoiceState));
+        std::memcpy(&voice_context.GetDspSharedState(i),
+                    in.dsp_states.data() + size_t{i} * sizeof(VoiceState), sizeof(VoiceState));
+    }
+    if (dropped != 0) {
+        LOG_WARNING(Service_Audio, "Save state: {} voices referred to pools out of range", dropped);
+    }
+    return true;
+}
+
 Result System::Update(std::span<const u8> input, std::span<u8> performance, std::span<u8> output) {
     std::scoped_lock l{lock};
 
@@ -461,6 +594,7 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
     std::memset(output.data(), 0, output.size());
 
     InfoUpdater info_updater(input, output, process_handle, behavior);
+    info_updater.adopt_attached_pools = adopt_attached_pools;
 
     auto result{info_updater.UpdateBehaviorInfo(behavior)};
     if (result.IsError()) {
@@ -499,6 +633,10 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
             LOG_ERROR(Service_Audio, "Failed to update SplitterInfo!");
             return result;
         }
+    }
+
+    if (!pending_mixes.empty()) {
+        ReplaySavedMixes();
     }
 
     result =
