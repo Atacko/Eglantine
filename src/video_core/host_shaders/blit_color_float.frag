@@ -9,7 +9,6 @@ layout(location = 0) in vec2 texcoord;
 layout(location = 0) out vec4 color;
 
 #ifdef VULKAN
-// VkCompareOp, with ALWAYS as the default for ordinary image blits.
 layout(constant_id = 0) const uint alpha_compare = 7;
 layout(constant_id = 1) const uint alpha_reference_bits = 0;
 

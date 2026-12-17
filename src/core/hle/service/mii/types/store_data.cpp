@@ -174,7 +174,6 @@ void StoreData::BuildWithCoreData(const CoreData& in_core_data) {
 }
 
 Result StoreData::Restore() {
-    // TODO: Implement this
     return ResultNotUpdated;
 }
 
@@ -676,4 +675,4 @@ bool StoreData::operator==(const StoreData& data) {
     return is_identical;
 }
 
-} // namespace Service::Mii
+}

@@ -39,4 +39,4 @@ Xbyak::Address ConstantPool::GetConstant(BlockOfCode& code, const Xbyak::Address
     return frame[code.rip + it->second];
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

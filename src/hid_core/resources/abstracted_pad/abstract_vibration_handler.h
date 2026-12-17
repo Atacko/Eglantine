@@ -29,7 +29,6 @@ class NpadVibrationDevice;
 class NpadN64VibrationDevice;
 class NpadVibration;
 
-/// Keeps track of battery levels and updates npad battery shared memory values
 class NpadAbstractVibrationHandler final {
 public:
     explicit NpadAbstractVibrationHandler(Kernel::KernelCore& kernel_);
@@ -64,4 +63,4 @@ private:
     s32 ref_counter{};
     Kernel::KernelCore& kernel;
 };
-} // namespace Service::HID
+}

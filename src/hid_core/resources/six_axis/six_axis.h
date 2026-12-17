@@ -13,7 +13,7 @@
 
 namespace Core::HID {
 class EmulatedController;
-} // namespace Core::HID
+}
 
 namespace Service::HID {
 class NPad;
@@ -23,13 +23,10 @@ public:
     explicit SixAxis(Core::HID::HIDCore& hid_core_, std::shared_ptr<NPad> npad_);
     ~SixAxis() override;
 
-    // Called when the controller is initialized
     void OnInit() override;
 
-    // When the controller is released
     void OnRelease() override;
 
-    // When the controller is requesting an update for the shared memory
     void OnUpdate(const Core::Timing::CoreTiming& core_timing) override;
 
     Result SetGyroscopeZeroDriftMode(const Core::HID::SixAxisSensorHandle& sixaxis_handle,
@@ -63,9 +60,6 @@ public:
 private:
     static constexpr std::size_t NPAD_COUNT = 10;
 
-    // The IC information isn't read from the controller. Report the ranges of the Joy-Con and Pro
-    // Controller sensors (2000 dps, 8 g): games set up sensor fusion from them, and Nintendo Switch
-    // Sports aborts in nerd::GyroPointingStateDetector when they are 0.
     static constexpr Core::HID::SixAxisSensorIcInformation DefaultIcInformation() {
         Core::HID::SixAxisSensorIcInformation info{};
         info.angular_rate = 2000.0f;
@@ -86,7 +80,6 @@ private:
     struct NpadControllerData {
         Core::HID::EmulatedController* device = nullptr;
 
-        // Motion parameters
         bool sixaxis_at_rest{true};
         bool sixaxis_sensor_enabled{true};
         SixaxisParameters sixaxis_fullkey{};
@@ -97,7 +90,6 @@ private:
         SixaxisParameters sixaxis_right{};
         SixaxisParameters sixaxis_unknown{};
 
-        // Current pad state
         Core::HID::SixAxisSensorState sixaxis_fullkey_state{};
         Core::HID::SixAxisSensorState sixaxis_handheld_state{};
         Core::HID::SixAxisSensorState sixaxis_dual_left_state{};
@@ -121,4 +113,4 @@ private:
     std::shared_ptr<NPad> npad;
     std::array<NpadControllerData, NPAD_COUNT> controller_data{};
 };
-} // namespace Service::HID
+}

@@ -24,9 +24,8 @@ using Key = std::tuple<std::array<u64, StageCount>, u32, bool, bool, bool>;
 
 struct State {
     std::mutex mutex;
-    // Census: `current` is filled by the replay, `last` is the one of the last present.
     u32 census_presents_left{};
-    bool census_partial{}; ///< `current` started mid-frame: dropped at the next present
+    bool census_partial{};
     std::map<Key, Row> current;
     u64 current_draws{};
     u64 current_skipped{};
@@ -35,13 +34,11 @@ struct State {
     u64 current_skipped_dispatches{};
     Census last;
     u64 presents{};
-    // Skip set.
     std::vector<u64> skip;
     SkipMode skip_mode{SkipMode::Skip};
-    // Dump.
     DumpState dump;
     std::string dump_directory;
-    std::string dump_path; ///< fixed by the first claimed section
+    std::string dump_path;
     u32 dump_claimed{};
     u64 dump_generation{};
 };
@@ -51,7 +48,6 @@ State& S() {
     return state;
 }
 
-/// The armed dump has sections left to claim.
 bool DumpWanted(const State& s) {
     return s.dump.armed && s.dump_claimed < s.dump.count && s.dump.error.empty();
 }
@@ -93,7 +89,7 @@ void ClearCurrentLocked(State& s) {
     s.current_skipped_dispatches = 0;
 }
 
-} // namespace
+}
 
 bool OnDraw(const DrawInfo& info) {
     State& s = S();
@@ -123,7 +119,6 @@ bool OnDraw(const DrawInfo& info) {
 bool OnDispatch(const DispatchInfo& info) {
     State& s = S();
     std::scoped_lock lock{s.mutex};
-    // Only mode selects draws; a dispatch is skipped in either mode when its hash is listed.
     const bool skip =
         info.hash != 0 && std::find(s.skip.begin(), s.skip.end(), info.hash) != s.skip.end();
     if (s.census_presents_left != 0) {
@@ -199,11 +194,9 @@ std::optional<DumpTicket> DumpRequested(const DispatchInfo& info) {
 
 void WriteDump(const DumpTicket& ticket, std::string_view text) {
     State& s = S();
-    // The file is written under the lock so that a reset or re-arm cannot race a stale ticket
-    // into the new dump's file (dumps are rare, one-shot diagnostics).
     std::scoped_lock lock{s.mutex};
     if (ticket.generation != s.dump_generation) {
-        return; // re-armed meanwhile
+        return;
     }
     const size_t written =
         ticket.index == 0
@@ -330,4 +323,4 @@ DumpState GetDump() {
     return s.dump;
 }
 
-} // namespace VideoCommon::NvnDrawProbe
+}

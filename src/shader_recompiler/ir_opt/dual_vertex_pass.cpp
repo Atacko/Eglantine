@@ -26,4 +26,4 @@ void VertexBTransformPass(IR::Program& program) {
     }
 }
 
-} // namespace Shader::Optimization
+}

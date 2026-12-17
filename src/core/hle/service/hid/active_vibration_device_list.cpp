@@ -53,4 +53,4 @@ Result IActiveVibrationDeviceList::ActivateVibrationDevice(
     R_SUCCEED();
 }
 
-} // namespace Service::HID
+}

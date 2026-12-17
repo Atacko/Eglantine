@@ -51,7 +51,6 @@ fs::path ToPath(const QString& text) {
     return TesterBuild::PathFromUtf8(Utf8(text));
 }
 
-// Process output is in the console's code page on Windows.
 std::string OutputUtf8(const QByteArray& output) {
     return QString::fromLocal8Bit(output).toStdString();
 }
@@ -85,14 +84,13 @@ bool SameFile(const fs::path& a, const fs::path& b) {
     return fs::equivalent(a, b, ec) && !ec;
 }
 
-} // namespace
+}
 
 TesterBuildRunner::TesterBuildRunner(const Options& options, QObject* parent)
     : QObject(parent), m_options(options), m_platform(TesterBuild::CurrentPlatform()),
       m_download_platform(
           UpdateChecker::DownloadPlatform(UISettings::values.update_variant.GetValue())),
       m_base_env(QProcessEnvironment::systemEnvironment()) {
-    // A missing login must fail the clone, not wait for a prompt nobody can see.
     m_base_env.insert(QStringLiteral("GIT_TERMINAL_PROMPT"), QStringLiteral("0"));
 }
 
@@ -214,7 +212,6 @@ bool TesterBuildRunner::CheckStep(const TesterBuild::Step& step, const std::opti
 
 void TesterBuildRunner::KillTree(qint64 pid) {
 #ifdef _WIN32
-    // cmake's ninja and the compilers survive killing the direct child.
     QProcess killer;
     killer.setProgram(QStringLiteral("taskkill"));
     killer.setArguments({QStringLiteral("/T"), QStringLiteral("/F"), QStringLiteral("/PID"),
@@ -262,7 +259,6 @@ std::optional<int> TesterBuildRunner::RunStep(const TesterBuild::Step& step,
     }
     process.setProgram(program);
 #ifdef _WIN32
-    // A command line meant for cmd.exe has its own quotes, which Qt would escape.
     if (QFileInfo{program}.fileName().compare(QStringLiteral("cmd.exe"), Qt::CaseInsensitive) ==
         0) {
         process.setNativeArguments(args.join(QLatin1Char(' ')));
@@ -271,7 +267,6 @@ std::optional<int> TesterBuildRunner::RunStep(const TesterBuild::Step& step,
     }
 #else
     process.setArguments(args);
-    // Its own process group, so that canceling reaches everything it started.
     process.setChildProcessModifier([] { ::setsid(); });
     if (step.elevated && m_options.console) {
         process.setInputChannelMode(QProcess::ForwardedInputChannel);
@@ -399,7 +394,6 @@ bool TesterBuildRunner::Prepare() {
     }
     emit SourceResolved(Q(m_source.DisplayName()));
 
-    // Where "Release" in the settings leads back to, unless this is itself a tester build.
     const auto image = qEnvironmentVariable("APPIMAGE");
     const auto self = ToPath(image.isEmpty() ? QCoreApplication::applicationFilePath() : image);
     if (!TesterBuild::IsTesterInstall(self, root)) {
@@ -420,8 +414,6 @@ bool TesterBuildRunner::Prepare() {
 
 bool TesterBuildRunner::EnsureTools() {
     const auto path = PathEnv(m_base_env);
-    // macOS ships neither CMake nor Ninja. Prefer the user's tools when present, and only download
-    // the recipe's Darwin builds when they are not.
     if (m_platform == TesterBuild::Platform::MacOS) {
         m_tools.cmake = TesterBuild::FindProgram("cmake", path);
         m_tools.ninja = TesterBuild::FindProgram("ninja", path);
@@ -453,8 +445,6 @@ bool TesterBuildRunner::EnsureTools() {
 }
 
 bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
-    // The platform is part of the folder so a tool downloaded for another platform (an ELF from
-    // the old macOS fallback, for example) is never reused.
     const auto dir = m_layout.tools / (tool.name + "-" + tool.version + "-" +
                                        TesterBuild::ToolArtifactKey(m_platform));
     const auto bin = dir / TesterBuild::PathFromUtf8(tool.bin);
@@ -466,8 +456,6 @@ bool TesterBuildRunner::EnsureTool(const TesterBuild::ToolDownload& tool) {
         } else if (tool.name == "ninja") {
             m_tools.ninja = bin_dir / exe_name;
         } else if (tool.name == "glslang") {
-            // The build looks for glslangValidator, which the glslang releases no longer ship
-            // under that name.
             const auto validator = bin_dir / (m_platform == TesterBuild::Platform::Windows
                                                   ? "glslangValidator.exe"
                                                   : "glslangValidator");
@@ -659,7 +647,6 @@ bool TesterBuildRunner::Detect(Missing& missing) {
                           : m_portable_glslang;
     m_vulkan_sdk.clear();
     if (m_platform == TesterBuild::Platform::Windows) {
-        // This process's PATH is not refreshed by an install it just ran.
         if (m_tools.git.empty()) {
             for (const auto* variable : {"ProgramFiles", "ProgramW6432"}) {
                 const auto base = qEnvironmentVariable(variable);
@@ -708,7 +695,6 @@ void TesterBuildRunner::DetectWindows() {
     if (!fs::exists(TesterBuild::VsWherePath())) {
         return;
     }
-    // The prebuilt static Qt only links with a toolset at least as new as the one that built it.
     std::string min_version;
     for (const auto& package : m_recipe.winget) {
         if (package.provides == "msvc") {
@@ -748,8 +734,6 @@ void TesterBuildRunner::DetectWindows() {
         m_tools.compiler = true;
         m_vs_install = install;
         m_cl = std::move(cl);
-        // Release builds use Visual Studio's clang-cl; without its Clang component, fall back to
-        // cl.exe (Build Tools installed before the recipe asked for the component).
         std::error_code ec;
         if (const auto clang_cl = TesterBuild::VsClangClPath(install); fs::exists(clang_cl, ec)) {
             m_clang_cl = clang_cl;
@@ -769,8 +753,6 @@ bool TesterBuildRunner::OfferClangComponent() {
     }
     m_clang_offered = true;
 
-    // The installer puts the component next to the installation and caches its download on the
-    // system drive.
     std::error_code ec;
     std::uintmax_t free_bytes = std::numeric_limits<std::uintmax_t>::max();
     const auto system_drive =
@@ -814,7 +796,6 @@ bool TesterBuildRunner::OfferClangComponent() {
     if (IsCanceled()) {
         return false;
     }
-    // 3010: installed, and Windows wants a restart, which building does not need.
     if (code && *code != 0 && *code != 3010) {
         Log(tr("The Visual Studio Installer exited with code %1.").arg(*code));
     }
@@ -853,7 +834,6 @@ std::optional<int> TesterBuildRunner::RunElevatedWindows(const QString& program,
                                      : tr("Could not start: Windows error %1").arg(error));
         return std::nullopt;
     }
-    // An elevated process cannot be stopped from here; canceling only stops waiting for it.
     while (WaitForSingleObject(info.hProcess, 250) == WAIT_TIMEOUT) {
         if (IsCanceled()) {
             CloseHandle(info.hProcess);
@@ -920,8 +900,6 @@ bool TesterBuildRunner::Install(const Missing& missing, bool& manual) {
         return InstallWindows(missing);
     }
     if (m_platform == TesterBuild::Platform::MacOS) {
-        // macOS has no package manager this build can drive; the Xcode command line tools and
-        // Homebrew are the user's choice.
         manual = true;
         QStringList items;
         for (const auto& name : missing.provides) {
@@ -991,7 +969,6 @@ bool TesterBuildRunner::InstallWindows(const Missing& missing) {
         if (!code) {
             return Fail(tr("Could not start winget."));
         }
-        // Whether it worked is decided by looking for the tools again.
         if (*code != 0) {
             Log(tr("winget exited with code %1; checking what was installed.").arg(*code));
         }
@@ -1074,7 +1051,6 @@ TesterBuild::BuildRequest TesterBuildRunner::MakeRequest() const {
     request.clone_url = std::string{Common::g_build_auto_update_website} + "/" + request.repo + ".git";
     request.recipe = m_recipe;
     request.tools = m_tools;
-    // A build compiled here is never a PGO build.
     request.platform = UpdateChecker::DownloadPlatform(Settings::UpdateVariant::Standard);
     request.commit = m_commit;
     request.system_qt = m_system_qt;
@@ -1096,7 +1072,6 @@ QProcessEnvironment TesterBuildRunner::BuildEnvironment() const {
 
 bool TesterBuildRunner::Fetch(std::string& sha) {
     std::error_code ec;
-    // A clone that was interrupted leaves a folder that is not a repository.
     if (fs::exists(m_layout.src, ec) && !fs::exists(m_layout.src / ".git", ec)) {
         fs::remove_all(m_layout.src, ec);
     }
@@ -1139,8 +1114,6 @@ void TesterBuildRunner::ChooseQt() {
     if (m_platform != TesterBuild::Platform::Linux) {
         return;
     }
-    // qtpaths6 and qmake6 answer the same queries; distributions ship one or both, not always
-    // on PATH.
     const auto search = PathEnv(m_base_env) + ":/usr/lib/qt6/bin:/usr/lib64/qt6/bin:" +
                         "/usr/lib/x86_64-linux-gnu/qt6/bin:/usr/lib/aarch64-linux-gnu/qt6/bin";
     QByteArray version;
@@ -1174,7 +1147,6 @@ void TesterBuildRunner::ChooseQt() {
         Log(tr("Building with the system Qt %1, so the build follows the desktop theme.")
                 .arg(QString::fromUtf8(version).trimmed()));
     }
-    // A cache made with the bundled Qt keeps pointing at it.
     if (const auto bundled = TesterBuild::ConfiguredWithBundledQt(m_layout);
         bundled && *bundled && !m_system_qt.empty()) {
         m_fresh_configure = true;
@@ -1183,8 +1155,6 @@ void TesterBuildRunner::ChooseQt() {
 
 bool TesterBuildRunner::Build() {
     ChooseQt();
-    // Build each commit with the compiler its own CI uses: commits from before the switch to
-    // clang-cl have code that only cl.exe accepts.
     m_compiler = m_cl;
     if (!m_clang_cl.empty()) {
         if (TesterBuild::SourceBuildsWithClangCl(m_layout)) {
@@ -1193,7 +1163,6 @@ bool TesterBuildRunner::Build() {
             Log(tr("This commit's release builds use cl.exe, so it is built with cl.exe."));
         }
     }
-    // CMake keeps the compiler of an existing cache, so switching needs a fresh configure.
     if (TesterBuild::CompilerChanged(TesterBuild::ConfiguredCxxCompiler(m_layout), m_compiler)) {
         Log(tr("The build folder was configured with another compiler; configuring it again."));
         m_fresh_configure = true;
@@ -1211,8 +1180,6 @@ bool TesterBuildRunner::Build() {
 
 void TesterBuildRunner::LinkUserFolder(const fs::path& install) {
 #ifdef _WIN32
-    // A portable release keeps settings and saves in a user folder beside it; sharing that folder
-    // makes the tester build see the same ones.
     if (m_state.release_exe.empty()) {
         return;
     }
@@ -1259,8 +1226,6 @@ bool TesterBuildRunner::Finish(const std::string& sha) {
 }
 
 namespace {
-// Whether a process runs `exe`. Windows needs no answer: there a running exe's folder cannot be
-// moved, which Reinstall finds out by itself.
 bool IsExeRunning([[maybe_unused]] const fs::path& exe) {
 #ifdef _WIN32
     return false;
@@ -1283,7 +1248,7 @@ bool IsExeRunning([[maybe_unused]] const fs::path& exe) {
     return false;
 #endif
 }
-} // namespace
+}
 
 bool TesterBuildRunner::Reinstall(const std::string& sha) {
     const auto destination = m_layout.InstallDir(sha);
@@ -1297,7 +1262,6 @@ bool TesterBuildRunner::Reinstall(const std::string& sha) {
     if (IsExeRunning(TesterBuild::InstalledExe(destination))) {
         return keep();
     }
-    // Moved aside rather than deleted, so a failed install can put it back.
     const auto old = fs::path{destination}.concat(".old");
     std::error_code ec;
     fs::remove_all(old, ec);
@@ -1437,7 +1401,6 @@ std::optional<TesterBuildRunner::Result> TesterBuildRunner::TryInstallCiBuild() 
         if (IsCanceled()) {
             return Canceled;
         }
-        // The compile path reports its own failures.
         const auto failure = std::exchange(m_message, QString{});
         Log(reason + QStringLiteral(" ") + failure + QStringLiteral(" ") +
             tr("Building from source."));
@@ -1467,7 +1430,6 @@ TesterBuildRunner::Result TesterBuildRunner::Execute() {
     if (!Prepare()) {
         return stopped();
     }
-    // CI builds exist only for the newest commit.
     if (!m_options.force && m_commit.empty()) {
         if (const auto installed = TryInstallCiBuild()) {
             return *installed;

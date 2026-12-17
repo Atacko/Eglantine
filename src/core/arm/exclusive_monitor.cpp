@@ -16,9 +16,8 @@ std::unique_ptr<Core::ExclusiveMonitor> MakeExclusiveMonitor(Memory::Memory& mem
 #if defined(ARCHITECTURE_x86_64) || defined(ARCHITECTURE_arm64)
     return std::make_unique<Core::DynarmicExclusiveMonitor>(memory, num_cores);
 #else
-    // TODO(merry): Passthrough exclusive monitor
     return nullptr;
 #endif
 }
 
-} // namespace Core
+}

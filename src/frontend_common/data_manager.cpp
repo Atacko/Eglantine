@@ -23,8 +23,6 @@ const fs::path GetDataDir(DataDir dir, const std::string &user_id)
     case DataDir::UserNand:
         return nand_dir / "user" / "Contents" / "registered";
     case DataDir::SysNand:
-        // NB: do NOT delete save
-        // that contains profile data and other stuff
         return nand_dir / "system" / "Contents" / "registered";
     case DataDir::Mods:
         return Common::FS::GetEdenPath(Common::FS::EdenPath::LoadDir);
@@ -103,4 +101,4 @@ u64 DataDirSize(DataDir dir)
     return size;
 }
 
-} // namespace FrontendCommon::DataManager
+}

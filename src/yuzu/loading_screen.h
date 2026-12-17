@@ -41,24 +41,16 @@ public:
 
     ~LoadingScreen();
 
-    /// Call before showing the loading screen to load the widgets with the icon, title, logo and
-    /// banner for the currently loaded application.
     void Prepare(Loader::AppLoader& loader);
 
-    /// After the loading screen is hidden, the owner of this class can call this to clean up any
-    /// used resources such as the logo and banner.
     void Clear();
 
-    /// Slot used to update the status of the progress bar
     void OnLoadProgress(VideoCore::LoadCallbackStage stage, std::size_t value, std::size_t total);
 
-    /// Hides the LoadingScreen with a fade out effect
     void OnLoadComplete();
 
 signals:
     void LoadProgress(VideoCore::LoadCallbackStage stage, std::size_t value, std::size_t total);
-    /// Signals that this widget is completely hidden now and should be replaced with the other
-    /// widget
     void Hidden();
 
 protected:
@@ -93,9 +85,6 @@ private:
 
     VideoCore::LoadCallbackStage previous_stage;
 
-    // Build stage timing. The rate is an exponential moving average over samples at least
-    // RateSampleInterval apart, which keeps the estimate from jumping between cheap cached
-    // pipelines and expensive new ones.
     Clock::time_point build_start;
     Clock::time_point last_sample_time;
     Clock::time_point last_text_update;

@@ -45,7 +45,7 @@ std::string Read(const fs::path& file) {
     return {std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{}};
 }
 
-} // namespace
+}
 
 TEST_CASE("Staged and previous files sit beside the target", "[updater]") {
     const fs::path target = "/opt/eglantine/eglantine-linux-x86_64.AppImage";
@@ -162,7 +162,7 @@ std::set<std::string> Files(const fs::path& root) {
     return files;
 }
 
-} // namespace
+}
 
 TEST_CASE("Install replaces files, adds new ones and keeps the old ones as a backup", "[updater]") {
     TempDir dir;
@@ -430,8 +430,6 @@ TEST_CASE("A failed install leaves the install folder exactly as it was", "[upda
     Put(install, "a.dll", "old a");
     Put(install, "m.dll", "old m");
     Put(install, "user/data.bin", "mine");
-    // A file where the new version needs a folder, so placing sub/x fails after a.dll and m.dll
-    // were already swapped.
     Put(install, "sub", "a file in the way");
     Put(install, "install-manifest.txt", "a.dll\nm.dll\ngone.dll\n");
     Put(install, "gone.dll", "obsolete");
@@ -444,7 +442,6 @@ TEST_CASE("A failed install leaves the install folder exactly as it was", "[upda
     std::error_code ec;
     CHECK_FALSE(UpdateInstaller::Install(install / ".update-staging", install, ec));
     CHECK(ec);
-    // Install writes the manifest it is about to place into the staging folder.
     CHECK(fs::remove(install / ".update-staging/install-manifest.txt"));
     CHECK(Files(install) == before);
     CHECK(Read(install / "a.dll") == "old a");

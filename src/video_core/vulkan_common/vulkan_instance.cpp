@@ -82,8 +82,6 @@ namespace {
     if (window_type != Core::Frontend::WindowSystemType::Headless) {
         extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
     }
-    // Probe optional extensions against the same snapshot the caller verifies against, so the
-    // check here and the verification in CreateInstance can never disagree (see TOCTOU note below).
 #ifdef __APPLE__
     if (AreExtensionsSupported(dld, properties, std::array{VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME}))
         extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
@@ -91,8 +89,6 @@ namespace {
     if (enable_validation && AreExtensionsSupported(dld, properties, std::array{VK_EXT_DEBUG_UTILS_EXTENSION_NAME}))
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 #ifdef EGLANTINE_STREAMLINE
-    // What NVIDIA's DLSS asks for through Streamline, where available. Static: the returned
-    // pointers must outlive this call.
     static std::vector<std::string> streamline;
     streamline = Streamline::InstanceExtensions();
     for (const std::string& name : streamline) {
@@ -135,7 +131,7 @@ void RemoveUnavailableLayers(const vk::InstanceDispatch& dld, std::vector<const 
         return false;
     });
 }
-} // Anonymous namespace
+}
 
 VkResult TryCreateInstance(const Common::DynamicLibrary& library, vk::InstanceDispatch& dld,
                            u32 required_version, vk::Instance& output,
@@ -152,11 +148,6 @@ VkResult TryCreateInstance(const Common::DynamicLibrary& library, vk::InstanceDi
         LOG_ERROR(Render_Vulkan, "Failed to load Vulkan function pointers");
         return VK_ERROR_INITIALIZATION_FAILED;
     }
-    // Enumerate instance extensions exactly once. RequiredExtensions() used to enumerate a second
-    // time internally; if the driver returned a different set between the two calls (a real TOCTOU
-    // seen on some AMD iGPU drivers), an extension added to the list could be missing from the
-    // verification snapshot, throwing EXTENSION_NOT_PRESENT on an otherwise valid launch. Sharing
-    // one snapshot for both the optional-extension probe and the final check removes that window.
     auto const properties = vk::EnumerateInstanceExtensionProperties(dld);
     if (!properties) {
         LOG_ERROR(Render_Vulkan, "Failed to query instance extension properties");
@@ -192,4 +183,4 @@ VkResult TryCreateInstance(const Common::DynamicLibrary& library, vk::InstanceDi
     return VK_SUCCESS;
 }
 
-} // namespace Vulkan
+}

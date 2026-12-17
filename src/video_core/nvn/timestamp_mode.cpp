@@ -25,7 +25,7 @@ std::mutex guest_clock_mutex;
 std::function<u64()> guest_clock;
 std::atomic<int> mode_override{-1};
 
-} // namespace
+}
 
 std::optional<TimestampMode> ParseTimestampMode(std::string_view text) {
     std::string lower;
@@ -93,7 +93,6 @@ s64 GpuClockMap::Map(s64 gpu_ns, s64 now_ns) {
         bucket_start = now_ns;
         current_min = candidate;
     } else if (now_ns - bucket_start >= 2 * WindowNs) {
-        // Nothing was read for two windows: both buckets are stale.
         has_previous = false;
         bucket_start = now_ns;
         current_min = candidate;
@@ -158,7 +157,6 @@ u64 LegacyReportTicks() {
             return tick_source();
         }
     }
-    // No emulated system: the steady clock as 614.4 MHz ticks, divided like the guest GPU clock.
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     return NanosecondsToGpuTicks(static_cast<u64>(
                std::chrono::duration_cast<std::chrono::nanoseconds>(now).count())) /
@@ -179,7 +177,6 @@ bool TimestampTraceEnabled() {
 }
 
 void TraceSamplesReport(u64 address, u64 value) {
-    // Value classes of the summary: 0, <64, <1024, <16384, ==16384 (a full 128x128 target), more.
     static constexpr std::array<const char*, 6> NAMES{"0", "1-63", "64-1023", "1024-16383",
                                                       "16384", ">16384"};
     static std::mutex mutex;
@@ -223,4 +220,4 @@ void TraceSamplesReport(u64 address, u64 value) {
     }
 }
 
-} // namespace VideoCommon::Nvn
+}

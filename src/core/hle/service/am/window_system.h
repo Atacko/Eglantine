@@ -74,27 +74,21 @@ private:
     void SendButtonAppletMessageLocked(AppletMessage message);
 
 private:
-    // System reference.
     Core::System& m_system;
 
-    // Event observer.
     EventObserver* m_event_observer{};
 
-    // Lock.
     std::mutex m_lock{};
 
-    // Home menu state.
     bool m_home_menu_foreground_locked{};
     Applet* m_foreground_requested_applet{};
 
-    // Foreground roots.
     Applet* m_home_menu{};
     Applet* m_application{};
     Applet* m_overlay_display{};
 
-    // Applet map by aruid.
     std::map<u64, std::shared_ptr<Applet>> m_applets{};
     std::optional<u64> m_pending_application_notification{};
 };
 
-} // namespace Service::AM
+}

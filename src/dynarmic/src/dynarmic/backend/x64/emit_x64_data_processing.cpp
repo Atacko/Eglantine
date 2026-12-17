@@ -28,7 +28,7 @@ void EmitX64::EmitPack2x32To1x64(EmitContext& ctx, IR::Inst* inst) {
     const Xbyak::Reg64 hi = ctx.reg_alloc.UseScratchGpr(code, args[1]);
 
     code.shl(hi, 32);
-    code.mov(lo.cvt32(), lo.cvt32());  // Zero extend to 64-bits
+    code.mov(lo.cvt32(), lo.cvt32());
     code.or_(lo, hi);
 
     ctx.reg_alloc.DefineValue(code, inst, lo);
@@ -56,7 +56,6 @@ void EmitX64::EmitPack2x64To1x128(EmitContext& ctx, IR::Inst* inst) {
 void EmitX64::EmitLeastSignificantWord(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 
-    // TODO: DefineValue directly on Argument
     const Xbyak::Reg64 res = ctx.reg_alloc.UseScratchGpr(code, args[0]);
     code.mov(res.cvt32(), res.cvt32());
     ctx.reg_alloc.DefineValue(code, inst, res);
@@ -81,7 +80,6 @@ void EmitX64::EmitMostSignificantWord(EmitContext& ctx, IR::Inst* inst) {
 void EmitX64::EmitLeastSignificantHalf(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 
-    // TODO: DefineValue directly on Argument
     const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code);
     const Xbyak::Reg64 source = ctx.reg_alloc.UseGpr(code, args[0]);
     code.movzx(result.cvt32(), source.cvt16());
@@ -91,7 +89,6 @@ void EmitX64::EmitLeastSignificantHalf(EmitContext& ctx, IR::Inst* inst) {
 void EmitX64::EmitLeastSignificantByte(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
 
-    // TODO: DefineValue directly on Argument
     const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code);
     const Xbyak::Reg64 source = ctx.reg_alloc.UseGpr(code, args[0]);
     code.movzx(result.cvt32(), source.cvt8());
@@ -101,7 +98,6 @@ void EmitX64::EmitLeastSignificantByte(EmitContext& ctx, IR::Inst* inst) {
 void EmitX64::EmitMostSignificantBit(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const Xbyak::Reg32 result = ctx.reg_alloc.UseScratchGpr(code, args[0]).cvt32();
-    // TODO: Flag optimization
     code.shr(result, 31);
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
@@ -109,7 +105,6 @@ void EmitX64::EmitMostSignificantBit(EmitContext& ctx, IR::Inst* inst) {
 void EmitX64::EmitIsZero32(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const Xbyak::Reg32 result = ctx.reg_alloc.UseScratchGpr(code, args[0]).cvt32();
-    // TODO: Flag optimization
     code.test(result, result);
     code.sete(result.cvt8());
     code.movzx(result, result.cvt8());
@@ -119,7 +114,6 @@ void EmitX64::EmitIsZero32(EmitContext& ctx, IR::Inst* inst) {
 void EmitX64::EmitIsZero64(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, args[0]);
-    // TODO: Flag optimization
     code.test(result, result);
     code.sete(result.cvt8());
     code.movzx(result, result.cvt8());
@@ -130,7 +124,6 @@ void EmitX64::EmitTestBit(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, args[0]);
     ASSERT(args[1].IsImmediate());
-    // TODO: Flag optimization
     code.bt(result, args[1].GetImmediateU8());
     code.setc(result.cvt8());
     ctx.reg_alloc.DefineValue(code, inst, result);
@@ -301,8 +294,6 @@ void EmitX64::EmitLogicalShiftLeft32(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Reg32 result = ctx.reg_alloc.UseScratchGpr(code, operand_arg).cvt32();
             const Xbyak::Reg32 zero = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-            // The 32-bit x64 SHL instruction masks the shift count by 0x1F before performing the shift.
-            // ARM differs from the behaviour: It does not mask the count, so shifts above 31 result in zeros.
 
             code.shl(result, code.cl);
             code.xor_(zero, zero);
@@ -318,7 +309,6 @@ void EmitX64::EmitLogicalShiftLeft32(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Reg32 carry = ctx.reg_alloc.UseScratchGpr(code, carry_arg).cvt32();
 
             if (shift == 0) {
-                // There is nothing more to do.
             } else if (shift < 32) {
                 code.bt(carry.cvt32(), 0);
                 code.shl(result, shift);
@@ -388,8 +378,6 @@ void EmitX64::EmitLogicalShiftLeft64(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, operand_arg);
         const Xbyak::Reg64 zero = ctx.reg_alloc.ScratchGpr(code);
 
-        // The x64 SHL instruction masks the shift count by 0x1F before performing the shift.
-        // ARM differs from the behaviour: It does not mask the count, so shifts above 63 result in zeros.
 
         code.shl(result, code.cl);
         code.xor_(zero.cvt32(), zero.cvt32());
@@ -437,8 +425,6 @@ void EmitX64::EmitLogicalShiftRight32(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Reg32 result = ctx.reg_alloc.UseScratchGpr(code, operand_arg).cvt32();
             const Xbyak::Reg32 zero = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-            // The 32-bit x64 SHR instruction masks the shift count by 0x1F before performing the shift.
-            // ARM differs from the behaviour: It does not mask the count, so shifts above 31 result in zeros.
 
             code.shr(result, code.cl);
             code.xor_(zero, zero);
@@ -454,7 +440,6 @@ void EmitX64::EmitLogicalShiftRight32(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Reg32 carry = ctx.reg_alloc.UseScratchGpr(code, carry_arg).cvt32();
 
             if (shift == 0) {
-                // There is nothing more to do.
             } else if (shift < 32) {
                 code.shr(result, shift);
                 code.setc(carry.cvt8());
@@ -522,8 +507,6 @@ void EmitX64::EmitLogicalShiftRight64(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, operand_arg);
         const Xbyak::Reg64 zero = ctx.reg_alloc.ScratchGpr(code);
 
-        // The x64 SHR instruction masks the shift count by 0x1F before performing the shift.
-        // ARM differs from the behaviour: It does not mask the count, so shifts above 63 result in zeros.
 
         code.shr(result, code.cl);
         code.xor_(zero.cvt32(), zero.cvt32());
@@ -556,10 +539,7 @@ void EmitX64::EmitArithmeticShiftRight32(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Reg32 result = ctx.reg_alloc.ScratchGpr(code).cvt32();
             const Xbyak::Reg32 const31 = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-            // The 32-bit x64 SAR instruction masks the shift count by 0x1F before performing the shift.
-            // ARM differs from the behaviour: It does not mask the count.
 
-            // We note that all shift values above 31 have the same behaviour as 31 does, so we saturate `shift` to 31.
             code.mov(const31, 31);
             code.cmp(shift.cvt8(), 31);
             code.cmovnb(shift, const31);
@@ -571,10 +551,7 @@ void EmitX64::EmitArithmeticShiftRight32(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Reg32 result = ctx.reg_alloc.UseScratchGpr(code, operand_arg).cvt32();
             const Xbyak::Reg32 const31 = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-            // The 32-bit x64 SAR instruction masks the shift count by 0x1F before performing the shift.
-            // ARM differs from the behaviour: It does not mask the count.
 
-            // We note that all shift values above 31 have the same behaviour as 31 does, so we saturate `shift` to 31.
             code.mov(const31, 31);
             code.cmp(code.cl, u32(31));
             code.cmova(code.ecx, const31);
@@ -589,7 +566,6 @@ void EmitX64::EmitArithmeticShiftRight32(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Reg8 carry = ctx.reg_alloc.UseScratchGpr(code, carry_arg).cvt8();
 
             if (shift == 0) {
-                // There is nothing more to do.
             } else if (shift <= 31) {
                 code.sar(result, shift);
                 code.setc(carry);
@@ -650,10 +626,7 @@ void EmitX64::EmitArithmeticShiftRight64(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, operand_arg);
         const Xbyak::Reg64 const63 = ctx.reg_alloc.ScratchGpr(code);
 
-        // The 64-bit x64 SAR instruction masks the shift count by 0x3F before performing the shift.
-        // ARM differs from the behaviour: It does not mask the count.
 
-        // We note that all shift values above 63 have the same behaviour as 63 does, so we saturate `shift` to 63.
         code.mov(const63, 63);
         code.cmp(code.cl, u32(63));
         code.cmovnb(code.ecx, const63);
@@ -691,7 +664,6 @@ void EmitX64::EmitBitRotateRight32(EmitContext& ctx, IR::Inst* inst) {
             ctx.reg_alloc.Use(code, shift_arg, HostLoc::RCX);
             const Xbyak::Reg32 result = ctx.reg_alloc.UseScratchGpr(code, operand_arg).cvt32();
 
-            // x64 ROR instruction does (shift & 0x1F) for us.
             code.ror(result, code.cl);
 
             ctx.reg_alloc.DefineValue(code, inst, result);
@@ -703,7 +675,6 @@ void EmitX64::EmitBitRotateRight32(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Reg8 carry = ctx.reg_alloc.UseScratchGpr(code, carry_arg).cvt8();
 
             if (shift == 0) {
-                // There is nothing more to do.
             } else if ((shift & 0x1F) == 0) {
                 code.bt(result, u8(31));
                 code.setc(carry);
@@ -760,7 +731,6 @@ void EmitX64::EmitBitRotateRight64(EmitContext& ctx, IR::Inst* inst) {
         ctx.reg_alloc.Use(code, shift_arg, HostLoc::RCX);
         const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, operand_arg);
 
-        // x64 ROR instruction does (shift & 0x3F) for us.
         code.ror(result, code.cl);
 
         ctx.reg_alloc.DefineValue(code, inst, result);
@@ -908,7 +878,6 @@ static Xbyak::Reg8 DoCarry(BlockOfCode& code, RegAlloc& reg_alloc, Argument& car
     }
 }
 
-// AL contains flags (after LAHF + SETO sequence)
 static Xbyak::Reg64 DoNZCV(BlockOfCode& code, RegAlloc& reg_alloc, IR::Inst* nzcv_out) {
     if (nzcv_out) {
         const Xbyak::Reg64 nzcv = reg_alloc.ScratchGpr(code, HostLoc::RAX);
@@ -926,7 +895,6 @@ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, size_t 
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     auto& carry_in = args[2];
 
-    // Consider using LEA.
     if (!carry_inst && !overflow_inst && !nzcv_inst && carry_in.IsImmediate() && !carry_in.GetImmediateU1()) {
         if (args[1].IsImmediate() && args[1].FitsInImmediateS32()) {
             Xbyak::Reg const result = ctx.reg_alloc.UseScratchGpr(code, args[0]).changeBit(bitsize);
@@ -950,7 +918,6 @@ static void EmitAdd(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, size_t 
         const u64 op_arg = args[1].GetImmediateU64();
         if (carry_in.IsImmediate()) {
             if (carry_in.GetImmediateU1()) {
-                // In range for a valid LEA materialisation
                 auto const in_range = s32(op_arg) >= -0x7ffffffe && s32(op_arg) <= 0x7ffffffe;
                 if (in_range && (carry_inst || nzcv_inst || overflow_inst)) {
                     code.stc();
@@ -1014,7 +981,6 @@ static void EmitSub(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bit
     auto& carry_in = args[2];
     const bool is_cmp = inst->UseCount() == size_t(!!carry_inst + !!overflow_inst + !!nzcv_inst) && carry_in.IsImmediate() && carry_in.GetImmediateU1();
 
-    // Consider using LEA.
     if (!carry_inst && !overflow_inst && !nzcv_inst && carry_in.IsImmediate() && carry_in.GetImmediateU1() && args[1].IsImmediate() && args[1].FitsInImmediateS32() && args[1].GetImmediateS32() != 0xffff'ffff'8000'0000) {
         const Xbyak::Reg op1 = ctx.reg_alloc.UseGpr(code, args[0]).changeBit(bitsize);
         const Xbyak::Reg result = ctx.reg_alloc.ScratchGpr(code).changeBit(bitsize);
@@ -1030,7 +996,6 @@ static void EmitSub(BlockOfCode& code, EmitContext& ctx, IR::Inst* inst, int bit
     const Xbyak::Reg8 carry = DoCarry(code, ctx.reg_alloc, carry_in, carry_inst);
     const Xbyak::Reg8 overflow = overflow_inst ? ctx.reg_alloc.ScratchGpr(code).cvt8() : Xbyak::Reg8{-1};
 
-    // Note that x64 CF is inverse of what the ARM carry flag is here.
 
     bool invert_output_carry = true;
 
@@ -1208,7 +1173,7 @@ void EmitX64::EmitSignedDiv32(EmitContext& ctx, IR::Inst* inst) {
     code.test(divisor, divisor);
     code.jz(end, code.T_NEAR);
     code.mov(eax, dividend);
-    code.cmp(divisor, u32(-1)); // is sign extended
+    code.cmp(divisor, u32(-1));
     code.jne(ok, code.T_NEAR);
     code.cmp(eax, u32(1ULL << 31));
     code.je(end, code.T_NEAR);
@@ -1228,13 +1193,13 @@ void EmitX64::EmitSignedDiv64(EmitContext& ctx, IR::Inst* inst) {
     Xbyak::Label end, ok;
     code.xor_(eax, eax);
     code.test(divisor, divisor);
-    code.jz(end, code.T_NEAR); // rax = 0, if divisor == 0
+    code.jz(end, code.T_NEAR);
     code.mov(rdx, u64(-1));
-    code.cmp(divisor, rdx); // is sign extended
+    code.cmp(divisor, rdx);
     code.jne(ok, code.T_NEAR);
     code.mov(rax, u64(1ULL << 63));
     code.cmp(dividend, rax);
-    code.je(end, code.T_NEAR); // rax = 0x8000_0000 if dividend is same
+    code.je(end, code.T_NEAR);
     code.L(ok);
     code.mov(rax, dividend);
     code.cqo();
@@ -1501,19 +1466,17 @@ void EmitX64::EmitZeroExtendHalfToWord(EmitContext& ctx, IR::Inst* inst) {
 }
 
 void EmitX64::EmitZeroExtendByteToLong(EmitContext& ctx, IR::Inst* inst) {
-    // x64 zeros upper 32 bits on a 32-bit move
     EmitZeroExtendByteToWord(ctx, inst);
 }
 
 void EmitX64::EmitZeroExtendHalfToLong(EmitContext& ctx, IR::Inst* inst) {
-    // x64 zeros upper 32 bits on a 32-bit move
     EmitZeroExtendHalfToWord(ctx, inst);
 }
 
 void EmitX64::EmitZeroExtendWordToLong(EmitContext& ctx, IR::Inst* inst) {
     auto args = ctx.reg_alloc.GetArgumentInfo(inst);
     const Xbyak::Reg64 result = ctx.reg_alloc.UseScratchGpr(code, args[0]);
-    code.mov(result.cvt32(), result.cvt32());  // x64 zeros upper 32 bits on a 32-bit move
+    code.mov(result.cvt32(), result.cvt32());
     ctx.reg_alloc.DefineValue(code, inst, result);
 }
 
@@ -1566,7 +1529,6 @@ void EmitX64::EmitCountLeadingZeros32(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Reg32 result = ctx.reg_alloc.ScratchGpr(code).cvt32();
         const Xbyak::Reg32 temp = ctx.reg_alloc.ScratchGpr(code).cvt32();
 
-        // The result of a bsr of zero is undefined, but zf is set after it.
         code.bsr(result, source);
         code.mov(temp, 32);
         code.xor_(result, 31);
@@ -1590,7 +1552,6 @@ void EmitX64::EmitCountLeadingZeros64(EmitContext& ctx, IR::Inst* inst) {
         const Xbyak::Reg64 result = ctx.reg_alloc.ScratchGpr(code).cvt64();
         const Xbyak::Reg64 temp = ctx.reg_alloc.ScratchGpr(code).cvt64();
 
-        // The result of a bsr of zero is undefined, but zf is set after it.
         code.bsr(result, source);
         code.mov(temp.cvt32(), 64);
         code.xor_(result.cvt32(), 63);
@@ -1696,4 +1657,4 @@ void EmitX64::EmitMinUnsigned64(EmitContext& ctx, IR::Inst* inst) {
     ctx.reg_alloc.DefineValue(code, inst, y);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

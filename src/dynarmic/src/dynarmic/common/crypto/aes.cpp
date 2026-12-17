@@ -16,9 +16,8 @@ namespace Dynarmic::Common::Crypto::AES {
 
 using SubstitutionTable = std::array<u8, 256>;
 
-// See section 5.1.1 Figure 7 in FIPS 197
 constexpr SubstitutionTable substitution_box{
-    {// 0   1     2     3     4     5     6     7     8     9     A     B     C     D     E     F
+    {
      0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5, 0x30, 0x01, 0x67, 0x2B, 0xFE, 0xD7, 0xAB, 0x76,
      0xCA, 0x82, 0xC9, 0x7D, 0xFA, 0x59, 0x47, 0xF0, 0xAD, 0xD4, 0xA2, 0xAF, 0x9C, 0xA4, 0x72, 0xC0,
      0xB7, 0xFD, 0x93, 0x26, 0x36, 0x3F, 0xF7, 0xCC, 0x34, 0xA5, 0xE5, 0xF1, 0x71, 0xD8, 0x31, 0x15,
@@ -36,9 +35,8 @@ constexpr SubstitutionTable substitution_box{
      0xE1, 0xF8, 0x98, 0x11, 0x69, 0xD9, 0x8E, 0x94, 0x9B, 0x1E, 0x87, 0xE9, 0xCE, 0x55, 0x28, 0xDF,
      0x8C, 0xA1, 0x89, 0x0D, 0xBF, 0xE6, 0x42, 0x68, 0x41, 0x99, 0x2D, 0x0F, 0xB0, 0x54, 0xBB, 0x16}};
 
-// See section 5.3.2 Figure 14 in FIPS 197
 constexpr SubstitutionTable inverse_substitution_box{
-    {// 0   1     2     3     4     5     6     7     8     9     A     B     C     D     E     F
+    {
      0x52, 0x09, 0x6A, 0xD5, 0x30, 0x36, 0xA5, 0x38, 0xBF, 0x40, 0xA3, 0x9E, 0x81, 0xF3, 0xD7, 0xFB,
      0x7C, 0xE3, 0x39, 0x82, 0x9B, 0x2F, 0xFF, 0x87, 0x34, 0x8E, 0x43, 0x44, 0xC4, 0xDE, 0xE9, 0xCB,
      0x54, 0x7B, 0x94, 0x32, 0xA6, 0xC2, 0x23, 0x3D, 0xEE, 0x4C, 0x95, 0x0B, 0x42, 0xFA, 0xC3, 0x4E,
@@ -56,12 +54,10 @@ constexpr SubstitutionTable inverse_substitution_box{
      0xA0, 0xE0, 0x3B, 0x4D, 0xAE, 0x2A, 0xF5, 0xB0, 0xC8, 0xEB, 0xBB, 0x3C, 0x83, 0x53, 0x99, 0x61,
      0x17, 0x2B, 0x04, 0x7E, 0xBA, 0x77, 0xD6, 0x26, 0xE1, 0x69, 0x14, 0x63, 0x55, 0x21, 0x0C, 0x7D}};
 
-// See section 4.2.1 in FIPS 197.
 static constexpr u8 xtime(u8 x) {
     return static_cast<u8>((x << 1) ^ (((x >> 7) & 1) * 0x1B));
 }
 
-// Galois Field multiplication.
 static constexpr u8 Multiply(u8 x, u8 y) {
     return static_cast<u8>(((y & 1) * x)
                            ^ ((y >> 1 & 1) * xtime(x))
@@ -71,20 +67,17 @@ static constexpr u8 Multiply(u8 x, u8 y) {
 }
 
 static void ShiftRows(State& out_state, const State& state) {
-    // Move zeroth row over
     out_state[0] = state[0];
     out_state[4] = state[4];
     out_state[8] = state[8];
     out_state[12] = state[12];
 
-    // Rotate first row 1 column left.
     u8 temp = state[1];
     out_state[1] = state[5];
     out_state[5] = state[9];
     out_state[9] = state[13];
     out_state[13] = temp;
 
-    // Rotate second row 2 columns left
     temp = state[2];
     out_state[2] = state[10];
     out_state[10] = temp;
@@ -93,7 +86,6 @@ static void ShiftRows(State& out_state, const State& state) {
     out_state[6] = state[14];
     out_state[14] = temp;
 
-    // Rotate third row 3 columns left
     temp = state[3];
     out_state[3] = state[15];
     out_state[15] = state[11];
@@ -102,20 +94,17 @@ static void ShiftRows(State& out_state, const State& state) {
 }
 
 static void InverseShiftRows(State& out_state, const State& state) {
-    // Move zeroth row over
     out_state[0] = state[0];
     out_state[4] = state[4];
     out_state[8] = state[8];
     out_state[12] = state[12];
 
-    // Rotate first row 1 column right.
     u8 temp = state[13];
     out_state[13] = state[9];
     out_state[9] = state[5];
     out_state[5] = state[1];
     out_state[1] = temp;
 
-    // Rotate second row 2 columns right
     temp = state[2];
     out_state[2] = state[10];
     out_state[10] = temp;
@@ -124,7 +113,6 @@ static void InverseShiftRows(State& out_state, const State& state) {
     out_state[6] = state[14];
     out_state[14] = temp;
 
-    // Rotate third row 3 columns right
     temp = state[3];
     out_state[3] = state[7];
     out_state[7] = state[11];
@@ -180,4 +168,4 @@ void InverseMixColumns(State& out_state, const State& state) {
     }
 }
 
-}  // namespace Dynarmic::Common::Crypto::AES
+}

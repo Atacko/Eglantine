@@ -149,4 +149,4 @@ IR::U1 FloatingPointCompare(IR::IREmitter& ir, const IR::F16F32F64& operand_1,
         throw NotImplementedException("Invalid FP compare op {}", compare_op);
     }
 }
-} // namespace Shader::Maxwell
+}

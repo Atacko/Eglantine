@@ -27,7 +27,7 @@ class QStandardItem;
 namespace FileSys {
 class ManualContentProvider;
 class VfsFilesystem;
-} // namespace FileSys
+}
 
 class GameListModel : public QStandardItemModel {
     Q_OBJECT

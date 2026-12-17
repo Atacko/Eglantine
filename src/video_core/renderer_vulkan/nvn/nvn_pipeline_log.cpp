@@ -1,23 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Shader logging mode (video_core/shader_log.h) of the NVN HLE pipeline cache.
-//
-// What lands in the log, per stage hash (once per session) and per pipeline (once per key):
-//   * the program exactly as the game handed it over: the BNSH code area (graphics: it starts
-//     with the 0x80-byte SPH, then the instructions, then the program constants) and the whole
-//     control section, byte for byte, from the request that first used the stage;
-//   * the pipeline: stage hashes, outcome (translated this session / rebuilt from the disk cache /
-//     rejected with the cache's reason), translate + create milliseconds, the NVN state it was
-//     translated and created with;
-//   * our side of each stage next to it: the IR the SPIR-V was emitted from and the SPIR-V
-//     (taken from the first pipeline that used the stage);
-//   * the runtime inputs, described by the replay at the first use (InputsProvider).
-//
-// The hooks run on the replay thread when a lookup returns, once per pipeline object (an atomic
-// flag in PipelineBase; a rejected key or a fallback in a per-cache set), so a repeated draw
-// costs nothing; the compile threads only keep the artifacts (`PipelineLogInfo`, `failure_logs`)
-// while the log is on.
 
 #include <algorithm>
 #include <array>
@@ -35,8 +18,6 @@ namespace Vulkan::Nvn {
 
 namespace {
 
-/// Salt that keeps the key of a rejected pipeline apart from a pipeline of the same base key that
-/// is created later (a retry after a transient failure).
 constexpr u64 REJECTED_SALT = 0xFA11ED5EADBEEF01ull;
 
 std::string_view LogStageName(u32 nvn_stage) {
@@ -244,8 +225,6 @@ std::string ComputeStateJson(const ComputeKey& key, const PipelineBase* pipeline
     return out + "}";
 }
 
-/// First pipeline key of a texture-type variant: variant 0 is the base key itself (async skips
-/// are counted on it), later variants mix in the hash of what the shaders asked about textures.
 u64 VariantKey(u64 base, const PipelineBase& pipeline, u32 variant) {
     if (variant == 0) {
         return base;
@@ -255,7 +234,7 @@ u64 VariantKey(u64 base, const PipelineBase& pipeline, u32 variant) {
                                       base);
 }
 
-} // Anonymous namespace
+}
 
 std::string& LastIssueSlot() {
     thread_local std::string slot;
@@ -306,8 +285,6 @@ void PipelineCache::Impl::LogCompileDone(PipelineBase& pipeline, TranslateOutput
 
 namespace {
 
-/// Submits the program record of `stage` when the hash is new to the session and appends its
-/// `<hash>.spv` / `<hash>.ir.txt` to `files`. The bytes are the guest's, untouched.
 void LogStageProgram(PipelineCache::Impl& impl, u32 stage, const StageProgram& program,
                      const PipelineLogInfo* log, const std::string& ir,
                      std::vector<ShaderLog::File>& files) {
@@ -360,7 +337,7 @@ void LogInputsFile(const InputsProvider* provider, const PipelineBase* pipeline,
     }
 }
 
-} // Anonymous namespace
+}
 
 void PipelineCache::Impl::LogGraphicsUse(const GraphicsRequest& request, GraphicsPipeline* result,
                                          u64 key_hash, bool not_ready) {
@@ -370,7 +347,6 @@ void PipelineCache::Impl::LogGraphicsUse(const GraphicsRequest& request, Graphic
         return;
     }
     if (result == nullptr && !not_ready) {
-        // No pipeline object carries `logged`: a rejected key is remembered here instead.
         std::scoped_lock lock{failure_mutex};
         if (!logged_rejected_graphics.insert(key_hash).second) {
             return;
@@ -437,7 +413,6 @@ void PipelineCache::Impl::LogGraphicsUse(const GraphicsRequest& request, Graphic
     LogInputsFile(request.inputs, result, pipeline_key, pipeline.files);
     ShaderLog::SubmitPipeline(std::move(pipeline));
     if (result != nullptr && result->log) {
-        // Logged: the IR text and the SPIR-V records are not needed again.
         result->log->ir = {};
         result->log->records = {};
     }
@@ -461,7 +436,6 @@ void PipelineCache::Impl::LogComputeUse(const ComputeRequest& request, ComputePi
         key.shared_memory_size = *request.environment.compute_shared_memory_size;
     }
     if (result == nullptr && !not_ready) {
-        // No pipeline object carries `logged`: a rejected key is remembered here instead.
         std::scoped_lock lock{failure_mutex};
         if (!logged_rejected_compute.insert(key).second) {
             return;
@@ -536,7 +510,6 @@ void PipelineCache::Impl::LogComputeFallback(const ComputeRequest& request,
         return;
     }
     {
-        // The replaced dispatch repeats every frame: once per program and reason per cache.
         std::scoped_lock lock{failure_mutex};
         if (std::ranges::any_of(logged_fallbacks, [&](const auto& entry) {
                 return entry.first == request.program.hash && entry.second == reason;
@@ -575,4 +548,4 @@ void PipelineCache::Impl::LogComputeFallback(const ComputeRequest& request,
     ShaderLog::SubmitPipeline(std::move(pipeline));
 }
 
-} // namespace Vulkan::Nvn
+}

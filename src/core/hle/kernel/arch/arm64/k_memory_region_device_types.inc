@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// All architectures must define NumArchitectureDeviceRegions.
 constexpr inline const auto NumArchitectureDeviceRegions = 3;
 
 constexpr inline const auto KMemoryRegionType_Uart =

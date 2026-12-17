@@ -35,7 +35,7 @@ enum class QueryType {
     Count,
 };
 constexpr std::size_t NumQueryTypes = static_cast<size_t>(QueryType::Count);
-} // namespace VideoCore
+}
 
 namespace VideoCommon {
 
@@ -49,18 +49,15 @@ public:
     explicit CounterStreamBase(QueryCache& cache_, VideoCore::QueryType type_)
         : cache{cache_}, type{type_} {}
 
-    /// Resets the stream to zero. It doesn't disable the query after resetting.
     void Reset() {
         if (current) {
             current->EndQuery();
 
-            // Immediately start a new query to avoid disabling its state.
             current = cache.Counter(nullptr, type);
         }
         last = nullptr;
     }
 
-    /// Returns the current counter slicing as needed.
     std::shared_ptr<HostCounter> Current() {
         if (!current) {
             return nullptr;
@@ -71,12 +68,10 @@ public:
         return last;
     }
 
-    /// Returns true when the counter stream is enabled.
     bool IsEnabled() const {
         return current != nullptr;
     }
 
-    /// Enables the stream.
     void Enable() {
         if (current) {
             return;
@@ -84,7 +79,6 @@ public:
         current = cache.Counter(last, type);
     }
 
-    // Disables the stream.
     void Disable() {
         if (current) {
             current->EndQuery();
@@ -106,8 +100,6 @@ public:
     explicit QueryCacheLegacy(VideoCore::RasterizerInterface& rasterizer_,
                               Tegra::MaxwellDeviceMemoryManager& device_memory_)
         : rasterizer{rasterizer_},
-          // Use reinterpret_cast instead of static_cast as workaround for
-          // UBSan bug (https://github.com/llvm/llvm-project/issues/59060)
           device_memory{device_memory_},
           streams{{
               {CounterStream{reinterpret_cast<QueryCache&>(*this),
@@ -117,7 +109,7 @@ public:
               {CounterStream{reinterpret_cast<QueryCache&>(*this),
                              VideoCore::QueryType::TfbPrimitivesWritten}},
           }} {
-        (void)slot_async_jobs.insert(); // Null value
+        (void)slot_async_jobs.insert();
     }
 
     void InvalidateRegion(VAddr addr, std::size_t size) {
@@ -130,12 +122,6 @@ public:
         FlushAndRemoveRegion(addr, size);
     }
 
-    /**
-     * Records a query in GPU mapped memory, potentially marked with a timestamp.
-     * @param gpu_addr  GPU address to flush to when the mapped memory is read.
-     * @param type      Query type, e.g. SamplesPassed.
-     * @param timestamp Timestamp, when empty the flushed query is assumed to be short.
-     */
     void Query(GPUVAddr gpu_addr, VideoCore::QueryType type, std::optional<u64> timestamp) {
         std::unique_lock lock{mutex};
         const std::optional<VAddr> cpu_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
@@ -160,7 +146,6 @@ public:
         AsyncFlushQuery(query, timestamp, lock);
     }
 
-    /// Enables all available GPU counters
     void EnableCounters() {
         std::unique_lock lock{mutex};
         for (auto& stream : streams) {
@@ -168,13 +153,11 @@ public:
         }
     }
 
-    /// Resets a counter to zero. It doesn't disable the query after resetting.
     void ResetCounter(VideoCore::QueryType type) {
         std::unique_lock lock{mutex};
         Stream(type).Reset();
     }
 
-    /// Disable all active streams. Expected to be called at the end of a command buffer.
     void DisableStreams() {
         std::unique_lock lock{mutex};
         for (auto& stream : streams) {
@@ -182,19 +165,16 @@ public:
         }
     }
 
-    /// Returns a new host counter.
     std::shared_ptr<HostCounter> Counter(std::shared_ptr<HostCounter> dependency,
                                          VideoCore::QueryType type) {
         return std::make_shared<HostCounter>(static_cast<QueryCache&>(*this), std::move(dependency),
                                              type);
     }
 
-    /// Returns the counter stream of the specified type.
     CounterStream& Stream(VideoCore::QueryType type) {
         return streams[static_cast<std::size_t>(type)];
     }
 
-    /// Returns the counter stream of the specified type.
     const CounterStream& Stream(VideoCore::QueryType type) const {
         return streams[static_cast<std::size_t>(type)];
     }
@@ -245,7 +225,6 @@ private:
         std::optional<u64> timestamp{};
     };
 
-    /// Flushes a memory range to guest memory and removes it from the cache.
     void FlushAndRemoveRegion(VAddr addr, std::size_t size, bool async = false) {
         const u64 addr_begin = addr;
         const u64 addr_end = addr_begin + size;
@@ -281,14 +260,12 @@ private:
         }
     }
 
-    /// Registers the passed parameters as cached and returns a pointer to the stored cached query.
     CachedQuery* Register(VideoCore::QueryType type, VAddr cpu_addr, u8* host_ptr, bool timestamp) {
         const u64 page = static_cast<u64>(cpu_addr) >> YUZU_PAGEBITS;
         return &cached_queries[page].emplace_back(static_cast<QueryCache&>(*this), type, cpu_addr,
                                                   host_ptr);
     }
 
-    /// Tries to a get a cached query. Returns nullptr on failure.
     CachedQuery* TryGet(VAddr addr) {
         const u64 page = static_cast<u64>(addr) >> YUZU_PAGEBITS;
         const auto it = cached_queries.find(page);
@@ -356,14 +333,13 @@ private:
 
     std::shared_ptr<std::vector<AsyncJobId>> uncommitted_flushes{};
     std::list<std::shared_ptr<std::vector<AsyncJobId>>> committed_flushes;
-}; // namespace VideoCommon
+};
 
 template <class QueryCache, class HostCounter>
 class HostCounterBase {
 public:
     explicit HostCounterBase(std::shared_ptr<HostCounter> dependency_)
         : dependency{std::move(dependency_)}, depth{dependency ? (dependency->Depth() + 1) : 0} {
-        // Avoid nesting too many dependencies to avoid a stack overflow when these are deleted.
         constexpr u64 depth_threshold = 96;
         if (depth > depth_threshold) {
             depth = 0;
@@ -373,7 +349,6 @@ public:
     }
     virtual ~HostCounterBase() = default;
 
-    /// Returns the current value of the query.
     u64 Query(bool async = false) {
         if (result) {
             return *result;
@@ -389,7 +364,6 @@ public:
         return *result;
     }
 
-    /// Returns true when flushing this query will potentially wait.
     bool WaitPending() const noexcept {
         return result.has_value();
     }
@@ -399,14 +373,13 @@ public:
     }
 
 protected:
-    /// Returns the value of query from the backend API blocking as needed.
     virtual u64 BlockingQuery(bool async = false) const = 0;
 
 private:
-    std::shared_ptr<HostCounter> dependency; ///< Counter to add to this value.
-    std::optional<u64> result;               ///< Filled with the already returned value.
-    u64 depth;                               ///< Number of nested dependencies.
-    u64 base_result = 0;                     ///< Equivalent to nested dependencies value.
+    std::shared_ptr<HostCounter> dependency;
+    std::optional<u64> result;
+    u64 depth;
+    u64 base_result = 0;
 };
 
 template <class HostCounter>
@@ -422,10 +395,7 @@ public:
     CachedQueryBase& operator=(CachedQueryBase&&) noexcept = default;
     CachedQueryBase& operator=(const CachedQueryBase&) = delete;
 
-    /// Flushes the query to guest memory.
     virtual u64 Flush(bool async = false) {
-        // When counter is nullptr it means that it's just been reset. We are supposed to write a
-        // zero in these cases.
         const u64 value = counter ? counter->Query(async) : 0;
         if (async) {
             return value;
@@ -438,13 +408,10 @@ public:
         return value;
     }
 
-    /// Binds a counter to this query.
     std::optional<u64> BindCounter(std::shared_ptr<HostCounter> counter_,
                                    std::optional<u64> timestamp_) {
         std::optional<u64> result{};
         if (counter) {
-            // If there's an old counter set it means the query is being rewritten by the game.
-            // To avoid losing the data forever, flush here.
             result = std::make_optional(Flush());
         }
         counter = std::move(counter_);
@@ -473,21 +440,20 @@ public:
     }
 
 protected:
-    /// Returns true when querying the counter may potentially block.
     bool WaitPending() const noexcept {
         return counter && counter->WaitPending();
     }
 
 private:
-    static constexpr std::size_t SMALL_QUERY_SIZE = 8;   // Query size without timestamp.
-    static constexpr std::size_t LARGE_QUERY_SIZE = 16;  // Query size with timestamp.
-    static constexpr std::intptr_t TIMESTAMP_OFFSET = 8; // Timestamp offset in a large query.
+    static constexpr std::size_t SMALL_QUERY_SIZE = 8;
+    static constexpr std::size_t LARGE_QUERY_SIZE = 16;
+    static constexpr std::intptr_t TIMESTAMP_OFFSET = 8;
 
-    VAddr cpu_addr;                       ///< Guest CPU address.
-    u8* host_ptr;                         ///< Writable host pointer.
-    std::shared_ptr<HostCounter> counter; ///< Host counter to query, owns the dependency tree.
-    std::optional<u64> timestamp;         ///< Timestamp to flush to guest memory.
+    VAddr cpu_addr;
+    u8* host_ptr;
+    std::shared_ptr<HostCounter> counter;
+    std::optional<u64> timestamp;
     AsyncJobId assigned_async_job;
 };
 
-} // namespace VideoCommon
+}

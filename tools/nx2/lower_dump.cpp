@@ -1,19 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Runs the Ampere -> Maxwell lowering over raw native shader dumps and lists the rejected ones.
-//
-// build (header-only, run from the repository root):
-//   g++ -std=c++20 -O1 -w -I src -o lower_dump tools/nx2/lower_dump.cpp
-// usage:
-//   ./lower_dump <dump>.bin [<dump>.bin ...]
-//   ./lower_dump /path/to/shaderdumps/*.bin
-//
-// Dumps come from EDEN_NX2_SHADER_DUMP=<dir> (<key>-gfx|cs-<address>.bin, 16 bytes per
-// instruction, no header). One tab-separated line per rejected program:
-//   REJECT <file> <reason> <byte offset> <opcode> <four instruction words>
-// Only the lowering is checked: a program can still fail later in the recompiler or on a texture
-// descriptor buffer conflict. Disassemble a dump with tools/nx2/nvd_cubin.py.
 #include <array>
 #include <cstdio>
 #include <filesystem>

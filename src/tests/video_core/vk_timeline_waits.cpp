@@ -35,7 +35,6 @@ TEST_CASE("A failed Vulkan timeline wait releases callers sharing the tick", "[v
     auto follower = std::async(std::launch::async, [&] {
         unsigned checks{};
         const auto pending = [&](uint64_t) {
-            // The refresh takes longer than the poll budget. The fourth check is in the CV.
             if (++checks == 4) {
                 follower_joined.set_value();
             }

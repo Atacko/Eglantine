@@ -220,4 +220,4 @@ static_assert(std::is_trivially_copyable_v<SaveDataCreationInfo2>,
               "Data type must be trivially copyable.");
 static_assert(sizeof(SaveDataCreationInfo2) == 0xA0, "SaveDataCreationInfo has invalid size.");
 
-} // namespace FileSys
+}

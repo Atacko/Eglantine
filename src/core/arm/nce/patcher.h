@@ -15,7 +15,7 @@
 #include "core/hle/kernel/code_set.h"
 #include "core/hle/kernel/k_typed_address.h"
 #include <utility>
-using ModuleID = std::array<u8, 32>;  // NSO build ID
+using ModuleID = std::array<u8, 32>;
 struct PatchCacheKey {
     ModuleID module_id;
     uintptr_t offset;
@@ -25,7 +25,6 @@ struct PatchCacheKey {
 template <>
 struct std::hash<PatchCacheKey> {
     size_t operator()(const PatchCacheKey& key) const {
-        // Simple XOR hash of first few bytes
         size_t hash_ = 0;
         for (size_t i = 0; i < key.module_id.size(); ++i) {
             hash_ ^= static_cast<size_t>(key.module_id[i]) << ((i % sizeof(size_t)) * 8);
@@ -38,9 +37,9 @@ namespace Core::NCE {
 
 enum class PatchMode : u32 {
     None,
-    PreText,  ///< Patch section is inserted before .text
-    PostData, ///< Patch section is inserted after .data
-    Split,    ///< Patch sections are inserted before .text and after .data
+    PreText,
+    PostData,
+    Split,
 };
 
 
@@ -79,7 +78,6 @@ private:
         uintptr_t module_offset;
     };
 
-    // Core implementations with explicit code generator
     void WriteLoadContext(oaknut::VectorCodeGenerator& code);
     void WriteSaveContext(oaknut::VectorCodeGenerator& code);
     void LockContext(oaknut::VectorCodeGenerator& code);
@@ -90,7 +88,6 @@ private:
     void WriteCntfrqHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg, oaknut::VectorCodeGenerator& code);
     void WriteCntpctHandler(ModuleDestLabel module_dest, oaknut::XReg dest_reg, oaknut::VectorCodeGenerator& code);
 
-    // Convenience wrappers using default code generator
     void WriteLoadContext() { WriteLoadContext(c); }
     void WriteSaveContext() { WriteSaveContext(c); }
     void LockContext() { LockContext(c); }
@@ -132,14 +129,12 @@ private:
     }
 
 private:
-    // List of patch instructions we have generated.
     std::vector<u32> m_patch_instructions{};
     std::vector<u32> m_patch_instructions_pre{};
 
-    // Relocation type for relative branch from module to patch.
     struct Relocation {
-        ptrdiff_t patch_offset;  ///< Offset in bytes from the start of the patch section.
-        uintptr_t module_offset; ///< Offset in bytes from the start of the text section.
+        ptrdiff_t patch_offset;
+        uintptr_t module_offset;
     };
 
     struct ModulePatch {
@@ -167,4 +162,4 @@ private:
     ModulePatch* curr_patch;
 };
 
-} // namespace Core::NCE
+}

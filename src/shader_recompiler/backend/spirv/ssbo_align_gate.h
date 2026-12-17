@@ -10,8 +10,6 @@
 
 namespace Shader::Backend::SPIRV {
 
-/// A/B gate for splitting misaligned 64/128-bit storage accesses. On by default, set
-/// EGLANTINE_SSBO_ALIGN_FIX=0 to get the old vector views. Clear the shader cache when switching.
 inline bool SsboAlignFixEnabled() {
     static const bool enabled = [] {
         const char* value = std::getenv("EGLANTINE_SSBO_ALIGN_FIX");
@@ -20,4 +18,4 @@ inline bool SsboAlignFixEnabled() {
     return enabled;
 }
 
-} // namespace Shader::Backend::SPIRV
+}

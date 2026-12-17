@@ -13,4 +13,4 @@ struct SpinLock {
     int storage = 0;
 };
 
-}  // namespace Dynarmic
+}

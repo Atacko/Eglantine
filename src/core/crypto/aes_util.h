@@ -55,4 +55,4 @@ private:
     std::unique_ptr<CipherContext> ctx;
 };
 
-} // namespace Core::Crypto
+}

@@ -32,7 +32,7 @@ u32 TableCapacity(HandleSource source, const ComputeHandleTables* compute) {
     case HandleSource::ComputeImage:
         return compute != nullptr ? compute->image_count : 0;
     default:
-        return ~0U; // uniform buffer words: bounded by the bound buffer, checked at replay
+        return ~0U;
     }
 }
 
@@ -40,7 +40,6 @@ HandleRef MakeRef(const HandleClassification& classified, u32 bank, u32 offset) 
     return {classified.source, classified.slot, bank, offset};
 }
 
-// Shared by texture, texture buffer and image descriptors.
 HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift_left,
                             u32 secondary_index, u32 secondary_offset, u32 secondary_shift_left,
                             u32 count, u32 size_shift, HandleWant want,
@@ -144,8 +143,6 @@ void ApplyHandles(DescriptorBinding& binding, HandleResult&& handles) {
     }
 }
 
-// A handle the shader reads from a table in memory: a program over uniform and storage words
-// evaluated for each draw (Shader::Info::handle_programs), not a word of a handle bank.
 void ApplyHandleProgram(DescriptorBinding& binding, const Shader::Info& info, u32 program) {
     if (program >= info.handle_programs.size()) {
         binding.supported = false;
@@ -156,7 +153,7 @@ void ApplyHandleProgram(DescriptorBinding& binding, const Shader::Info& info, u3
     binding.handle_program = info.handle_programs[program];
 }
 
-} // namespace
+}
 
 DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
                                        const LayoutOptions& options) {
@@ -174,8 +171,6 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
         layout.stores_raw_global_memory |= info.stores_raw_global_memory;
         raw_stores_not_through |= info.stores_raw_global_memory && !RawStoresWrittenThrough(info);
 
-        // 1. Constant buffers: the binding advances by `count` per descriptor; with descriptor
-        // aliasing the whole block advances by the descriptor count instead (EmitSPIRV).
         u32 running = binding;
         for (const Shader::ConstantBufferDescriptor& desc : info.constant_buffer_descriptors) {
             DescriptorRole role = DescriptorRole::UniformBuffer;
@@ -203,10 +198,6 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
                       ? binding + static_cast<u32>(info.constant_buffer_descriptors.size())
                       : running;
 
-        // 2. Storage buffers. Graphics reads its table from the per-stage driver bank table. A
-        // compute shader's recompiler descriptors fall in the uniform or the storage entry table of
-        // its control-derived driver bank (uniform buffers are reached through global memory too).
-        // A descriptor whose address pair lives in a game-bound uniform buffer is read from there.
         u32 storage_index = 0;
         for (const Shader::StorageBufferDescriptor& desc : info.storage_buffers_descriptors) {
             auto entry = Make(binding, DescriptorKind::StorageBuffer, DescriptorRole::StorageBuffer,
@@ -263,7 +254,6 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
             binding += desc.count;
         }
 
-        // 3. Texture buffers.
         for (const Shader::TextureBufferDescriptor& desc : info.texture_buffer_descriptors) {
             auto entry = Make(binding, DescriptorKind::UniformTexelBuffer,
                               DescriptorRole::TexelBuffer, stage, desc.count);
@@ -282,7 +272,6 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
             ++binding;
         }
 
-        // 4. Image buffers.
         for (const Shader::ImageBufferDescriptor& desc : info.image_buffer_descriptors) {
             auto entry = Make(binding, DescriptorKind::StorageTexelBuffer,
                               DescriptorRole::TexelBuffer, stage, desc.count);
@@ -302,10 +291,8 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
             ++binding;
         }
 
-        // 5. Textures.
         for (const Shader::TextureDescriptor& desc : info.texture_descriptors) {
             if (desc.bindless) {
-                // In the table's set, not numbered with the draw's descriptors (as EmitSPIRV).
                 layout.uses_bindless_table = true;
                 layout.bindless_types_mask |= 1u << static_cast<u32>(desc.type);
                 continue;
@@ -319,8 +306,6 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
             if (desc.handle_program != ~0U) {
                 ApplyHandleProgram(entry, info, desc.handle_program);
             } else if (desc.element_stride != 0) {
-                // A set-bit indexed table (EDEN_NX2_SET_BIT_ARRAYS): its elements are
-                // element_stride bytes apart, not consecutive handle slots.
                 ApplyHandles(entry, HandleResult{.issue = fmt::format(
                                                      "set-bit handle table (element stride {})",
                                                      desc.element_stride)});
@@ -336,7 +321,6 @@ DescriptorLayout BuildDescriptorLayout(std::span<const StageInfo> stages,
             ++binding;
         }
 
-        // 6. Images.
         for (const Shader::ImageDescriptor& desc : info.image_descriptors) {
             auto entry = Make(binding, DescriptorKind::StorageImage, DescriptorRole::Image, stage,
                               desc.count);
@@ -393,7 +377,7 @@ std::string Describe(const HandleRef& ref) {
                        ref.byte_offset);
 }
 
-} // namespace
+}
 
 std::string DescribeLayout(const DescriptorLayout& layout) {
     std::string text;
@@ -424,4 +408,4 @@ std::string DescribeLayout(const DescriptorLayout& layout) {
     return text;
 }
 
-} // namespace VideoCommon::Nvn
+}

@@ -22,7 +22,6 @@ set(exit 0)
 get_cpmfile_content(object)
 
 foreach(key ${args})
-    # Check if a key exists
     string(JSON member ERROR_VARIABLE err GET "${object}" ${key})
 
     if (NOT err)

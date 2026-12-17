@@ -16,7 +16,6 @@ import threading
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# -I leaves the script's directory off sys.path.
 sys.path.insert(0, HERE)
 
 import debug_mcp  # noqa: E402

@@ -51,7 +51,6 @@ Result NPadResource::RegisterAppletResourceUserId(u64 aruid) {
             data_index = i;
             break;
         }
-        // TODO: Don't Handle pending delete here
         if (registration_list.flag[i] == RegistrationStatus::None ||
             registration_list.flag[i] == RegistrationStatus::PendingDelete) {
             data_index = i;
@@ -518,11 +517,9 @@ Result NPadResource::AcquireNpadStyleSetUpdateEventHandle(Kernel::KernelCore& ke
 
     auto& controller_state = state[aruid_index].controller_state[NpadIdTypeToIndex(npad_id)];
     if (!controller_state.is_styleset_update_event_initialized) {
-        // Auto clear = true
         controller_state.style_set_update_event =
             service_context.CreateEvent("NpadResource:StylesetUpdateEvent");
 
-        // Assume creating the event succeeds otherwise crash the system here
         controller_state.is_styleset_update_event_initialized = true;
     }
 
@@ -626,7 +623,6 @@ Result NPadResource::SetNpadCaptureButtonAssignment(u64 aruid,
         return ResultNpadNotConnected;
     }
 
-    // Must be a power of two
     const auto raw_styleset = static_cast<u32>(npad_style_set);
     if (raw_styleset == 0 && (raw_styleset & (raw_styleset - 1)) != 0) {
         return ResultMultipleStyleSetSelected;
@@ -698,4 +694,4 @@ Result NPadResource::SetNpadSystemExtStateEnabled(u64 aruid, bool is_enabled) {
     return ResultSuccess;
 }
 
-} // namespace Service::HID
+}

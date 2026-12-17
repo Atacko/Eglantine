@@ -19,14 +19,13 @@
 
 namespace {
 
-// Settings that only matter while frame generation is on.
 std::array<u32, 6> DependentSettings() {
     return {Settings::values.frame_gen_type.Id(),         Settings::values.frame_gen_multiplier.Id(),
             Settings::values.frame_gen_target_rate.Id(),  Settings::values.frame_gen_flow_scale_auto.Id(),
             Settings::values.frame_gen_flow_scale.Id(),   Settings::values.frame_gen_queue_target.Id()};
 }
 
-} // namespace
+}
 
 ConfigureFrameGeneration::ConfigureFrameGeneration(
     const Core::System& system_, std::shared_ptr<std::vector<ConfigurationShared::Tab*>> group_,
@@ -75,7 +74,6 @@ ConfigureFrameGeneration::ConfigureFrameGeneration(
         box_layout->addWidget(widget);
     }
 
-    // Hide rather than disable, a disabled widget would read as using the global value
     if (const auto it = widgets.find(Settings::values.frame_gen.Id());
         it != widgets.end() && it->second->checkbox != nullptr) {
         QCheckBox* enabled = it->second->checkbox;

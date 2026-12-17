@@ -94,4 +94,4 @@ constexpr Result ResultUnsupportedOperateRangeForCompressedStorage{ErrorModule::
 constexpr Result ResultPermissionDenied{ErrorModule::FS, 6400};
 constexpr Result ResultBufferAllocationFailed{ErrorModule::FS, 6705};
 
-} // namespace FileSys
+}

@@ -40,4 +40,4 @@ private:
     std::shared_ptr<AlbumManager> manager;
 };
 
-} // namespace Service::Capture
+}

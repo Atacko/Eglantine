@@ -31,4 +31,4 @@ struct RealTimeClock {
     [[nodiscard]] static time_point Now() noexcept;
 };
 
-} // namespace Common
+}

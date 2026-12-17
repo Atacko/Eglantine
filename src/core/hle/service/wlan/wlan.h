@@ -9,4 +9,4 @@ class System;
 
 namespace Service::WLAN {
 void LoopProcess(Core::System& system);
-} // namespace Service::WLAN
+}

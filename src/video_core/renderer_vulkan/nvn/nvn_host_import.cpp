@@ -133,8 +133,6 @@ VkResult HostImporter::Import(void* ptr, VkDeviceSize size, VkBufferUsageFlags u
         error = "vkCreateBuffer failed";
         return result;
     }
-    // Wrapped right away so every early exit below destroys it. The allocator is only the owner
-    // recorded for destruction: with a null allocation vmaDestroyBuffer just calls vkDestroyBuffer.
     vk::Buffer buffer{raw_buffer, logical, allocator, VK_NULL_HANDLE, {}, false, {}, dld};
 
     const VkMemoryRequirements requirements =
@@ -165,7 +163,6 @@ VkResult HostImporter::Import(void* ptr, VkDeviceSize size, VkBufferUsageFlags u
         return VK_ERROR_INITIALIZATION_FAILED;
     }
 
-    // Buffers with SHADER_DEVICE_ADDRESS usage need their memory allocated with the flag.
     const VkMemoryAllocateFlagsInfo address_flags{
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
         .pNext = nullptr,
@@ -241,7 +238,6 @@ VkResult HostImporter::ImportChunk(u8* ptr, VkDeviceSize size, VkBufferUsageFlag
         error = "vkGetMemoryHostPointerPropertiesEXT failed";
         return result;
     }
-    // Buffer memory requirements do not depend on the size for type bits: probe with a small one.
     const VkExternalMemoryBufferCreateInfo external_info{
         .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
         .pNext = nullptr,
@@ -281,7 +277,6 @@ VkResult HostImporter::ImportChunk(u8* ptr, VkDeviceSize size, VkBufferUsageFlag
         error = "no host-coherent memory type for the imported chunk";
         return VK_ERROR_FEATURE_NOT_PRESENT;
     }
-    // Buffers with SHADER_DEVICE_ADDRESS usage need their memory allocated with the flag.
     const VkMemoryAllocateFlagsInfo address_flags{
         .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
         .pNext = nullptr,
@@ -397,7 +392,6 @@ bool HostImporter::ProbeSharedMapping(VkBufferUsageFlags usage, std::string& err
     static_cast<volatile u8*>(ptr)[0] = 0;
     ImportedBuffer probe_buf;
     const VkResult result = Import(ptr, size, usage, probe_buf, error);
-    // Destroy the imported VkBuffer and VkDeviceMemory before unmapping the backing VMA.
     probe_buf = {};
     munmap(ptr, static_cast<size_t>(size));
     close(fd);
@@ -410,4 +404,4 @@ bool HostImporter::ProbeSharedMapping(VkBufferUsageFlags usage, std::string& err
 #endif
 }
 
-} // namespace Vulkan::Nvn
+}

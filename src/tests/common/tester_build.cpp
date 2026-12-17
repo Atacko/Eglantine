@@ -68,7 +68,6 @@ std::string RecipeJson(const std::string& version = "1", const std::string& extr
   )" + extra + "}";
 }
 
-// A recipe with one value replaced, for the validation cases.
 std::string Replace(std::string text, const std::string& from, const std::string& to) {
     const auto at = text.find(from);
     REQUIRE(at != std::string::npos);
@@ -89,7 +88,7 @@ BuildRequest MakeRequest(const fs::path& root) {
     return request;
 }
 
-} // namespace
+}
 
 TEST_CASE("ParseSource accepts every form", "[tester]") {
     const Source branch{Source::Kind::Branch, "feature/x-1.2_y", 0};
@@ -200,7 +199,6 @@ TEST_CASE("SetSource drops the install of a different source", "[tester]") {
     CHECK(state.built_at == 0);
     CHECK(state.release_exe == "/usr/bin/eglantine");
 
-    // A CI branch build that took over now stands in for the build of its branch.
     CHECK(DecideLaunch(state, false, false, HasInstall(state), std::nullopt, std::string{Sha1}) ==
           LaunchAction::RunRelease);
 }
@@ -291,7 +289,7 @@ TEST_CASE("ParseRecipe resolves the platform", "[tester]") {
 
     const auto linux_recipe = ParseRecipe(RecipeJson(), Platform::Linux);
     REQUIRE(linux_recipe.has_value());
-    REQUIRE(linux_recipe->tools.size() == 1); // ninja has no Linux entry
+    REQUIRE(linux_recipe->tools.size() == 1);
     CHECK(linux_recipe->tools[0].url == "https://example.com/cmake.tgz");
     CHECK(linux_recipe->configure == Strings{"-DCMAKE_BUILD_TYPE=Release", "-DLIN=1"});
     REQUIRE(linux_recipe->linux_packages.contains(PackageManager::Apt));
@@ -354,7 +352,6 @@ TEST_CASE("ParseRecipe checks the version and ignores unknown keys", "[tester]")
 
 TEST_CASE("ParseRecipe rejects unsafe entries", "[tester]") {
     const auto base = RecipeJson();
-    // Entries that only one platform uses are checked for that platform.
     const auto rejected = [&](const std::string& from, const std::string& to,
                               std::vector<Platform> platforms = {Platform::Windows,
                                                                  Platform::Linux}) {
@@ -482,7 +479,7 @@ TEST_CASE("FindProgram searches a PATH list", "[tester]") {
     CHECK(FindProgram("cmake", list).empty());
     CHECK(FindProgram("git", "").empty());
     CHECK(FindProgram("", list).empty());
-    CHECK(FindProgram("empty", list).empty()); // a directory is not a program
+    CHECK(FindProgram("empty", list).empty());
 }
 
 TEST_CASE("vswhere output and the vcvars step", "[tester]") {
@@ -560,7 +557,6 @@ TEST_CASE("Installed package queries", "[tester]") {
 
 TEST_CASE("ParseMissing for each package manager", "[tester]") {
     const Strings packages{"build-essential", "libssl-dev", "git", "cmake"};
-    // git is unknown to dpkg and prints nothing on stdout; cmake was removed but not purged.
     CHECK(ParseMissing(PackageManager::Apt,
                        "build-essential\tii \nlibssl-dev:amd64\tii \ncmake\trc \n", packages) ==
           Strings{"git", "cmake"});
@@ -774,7 +770,7 @@ void MakeBuildOutput(const Layout& layout, const std::string& marker) {
     Write(layout.build / "bin" / "sub" / "data.txt", marker);
 }
 
-} // namespace
+}
 
 TEST_CASE("Promote copies build/bin and tracks current and previous", "[tester]") {
     TempDir dir;
@@ -876,7 +872,6 @@ TEST_CASE("PromoteStaged installs a folder the caller filled", "[tester]") {
     CHECK(PathFromUtf8(state.current_install) == layout.InstallDir(Sha2));
     CHECK(PathFromUtf8(state.previous_install) == layout.InstallDir(Sha1));
 
-    // The current install is never replaced, and the staged folder is cleaned up.
     const auto before = state;
     const auto again = staged(Sha2, "again");
     CHECK_FALSE(PromoteStaged(layout, again, Sha2, state, ec));
@@ -886,7 +881,6 @@ TEST_CASE("PromoteStaged installs a folder the caller filled", "[tester]") {
     CHECK(state.current_install == before.current_install);
     CHECK(state.built_sha == before.built_sha);
 
-    // A stale install of the same commit is replaced.
     Write(layout.InstallDir(Sha3) / "stale.txt", "stale");
     const auto third = staged(Sha3, "three");
     REQUIRE(PromoteStaged(layout, third, Sha3, state, ec));
@@ -925,7 +919,7 @@ TEST_CASE("PruneInstalls keeps current and previous only", "[tester]") {
     CHECK_FALSE(fs::exists(layout.installs / "cccccccccc"));
     CHECK_FALSE(fs::exists(layout.installs / "dddddddddd.tmp"));
 
-    PruneInstalls(MakeLayout(dir.path / "nowhere"), state); // no folder is not an error
+    PruneInstalls(MakeLayout(dir.path / "nowhere"), state);
     PruneInstalls(layout, State{});
     CHECK_FALSE(fs::exists(layout.installs / "aaaaaaaaaa"));
 }
@@ -961,7 +955,7 @@ TEST_CASE("DiskUsage and RemoveAll", "[tester]") {
         CHECK_FALSE(fs::exists(*folder));
     }
     CHECK(fs::exists(layout.root / "keep.txt"));
-    CHECK(RemoveAll(layout, ec)); // already gone
+    CHECK(RemoveAll(layout, ec));
 
     CHECK_FALSE(RemoveAll(Layout{}, ec));
     CHECK(ec);
@@ -985,7 +979,6 @@ TEST_CASE("DecideLaunch follows the policy", "[tester]") {
     CHECK(decide(false, false, false, same) == LaunchAction::OfferFirstBuild);
     CHECK(decide(false, false, false, std::nullopt) == LaunchAction::OfferFirstBuild);
 
-    // The release, a tester install itself and --release never hand off.
     CHECK(decide(true, false, true, newer) == LaunchAction::RunRelease);
     CHECK(decide(false, true, true, newer) == LaunchAction::RunRelease);
     CHECK(decide(false, true, false, std::nullopt) == LaunchAction::RunRelease);
@@ -1003,28 +996,23 @@ TEST_CASE("DecideLaunch counts this exe as the build of its own commit", "[teste
         return DecideLaunch(state, self_is_tester, false, install_exists, remote, self);
     };
 
-    // No install: this exe is the build.
     CHECK(decide(false, false, std::nullopt) == LaunchAction::RunRelease);
     CHECK(decide(false, false, RemoteInfo{Sha1}) == LaunchAction::RunRelease);
     CHECK(decide(false, false, RemoteInfo{Sha2}) == LaunchAction::OfferUpdate);
     CHECK(decide(false, false, RemoteInfo{}) == LaunchAction::RunRelease);
-    // Without a tester build launched last, only this exe's own update is offered.
     CHECK(DecideLaunch(state, false, false, false, RemoteInfo{Sha2}, std::nullopt) ==
           LaunchAction::RunRelease);
     state.start_tester = true;
-    // Not a build of the followed source (or no valid commit): the first build is offered.
     CHECK(DecideLaunch(state, false, false, false, RemoteInfo{Sha2}, std::nullopt) ==
           LaunchAction::OfferFirstBuild);
     CHECK(DecideLaunch(state, false, false, false, RemoteInfo{Sha2}, std::string{}) ==
           LaunchAction::OfferFirstBuild);
 
-    // With an install the existing rules apply, whatever this exe is.
     state.built_sha = Sha2;
     CHECK(decide(false, true, RemoteInfo{Sha2}) == LaunchAction::StartTester);
     CHECK(decide(false, true, RemoteInfo{Sha1}) == LaunchAction::OfferUpdate);
     CHECK(decide(false, true, std::nullopt) == LaunchAction::StartTester);
 
-    // A tester install and no source never hand off.
     CHECK(decide(true, false, RemoteInfo{Sha2}) == LaunchAction::RunRelease);
     state.source.reset();
     CHECK(decide(false, false, RemoteInfo{Sha2}) == LaunchAction::RunRelease);
@@ -1046,7 +1034,6 @@ TEST_CASE("DecideLaunch on a closed pull request", "[tester]") {
     remote.pr_merged = false;
     remote.sha = Sha2;
     CHECK(DecideLaunch(state, false, false, true, remote) == LaunchAction::OfferUpdate);
-    // A branch's open/merged flags mean nothing.
     state.source = Source{Source::Kind::Branch, "dev", 0};
     remote.pr_open = false;
     remote.sha = Sha1;
@@ -1128,7 +1115,6 @@ TEST_CASE("Install info, switching and removing installs", "[tester]") {
     std::error_code ec;
     REQUIRE(WriteInstallInfo(first, branch, Sha1, 100, true, ec));
     REQUIRE(WriteInstallInfo(second, pr, Sha2, 200, false, ec));
-    // Made before installs were described: known only as the current install.
     const auto legacy = make(Sha3);
 
     State state;
@@ -1156,7 +1142,6 @@ TEST_CASE("Install info, switching and removing installs", "[tester]") {
     CHECK(state.built_sha == Sha1);
     CHECK(state.source == branch);
 
-    // Removing the current install falls back to the previous one.
     REQUIRE(RemoveInstall(state, installs[2], ec));
     CHECK_FALSE(fs::exists(first));
     CHECK(state.current_install == PathToUtf8(legacy));
@@ -1166,7 +1151,6 @@ TEST_CASE("Install info, switching and removing installs", "[tester]") {
     CHECK(state.current_install == PathToUtf8(legacy));
     CHECK(ListInstalls(layout, state).size() == 1);
 
-    // Without any install left the release starts again.
     state.start_tester = true;
     REQUIRE(RemoveInstall(state, installs[0], ec));
     CHECK(state.current_install.empty());
@@ -1195,7 +1179,6 @@ TEST_CASE("HasVersionManager reads the exe", "[tester]") {
     const auto exe = dir.path / "eglantine";
     Write(exe, std::string(3 << 20, 'x'));
     CHECK_FALSE(HasVersionManager(exe));
-    // Across the 1 MiB read boundary.
     std::string content((1 << 20) - 5, 'x');
     content += "VersionManagerDialog";
     content += std::string(100, 'y');
@@ -1215,7 +1198,6 @@ TEST_CASE("UsableSystemQt and the configure flags it adds", "[tester]") {
         add_module(module);
     }
     const auto libs_text = PathToUtf8(libs) + "\n";
-    // DBus is missing.
     CHECK(UsableSystemQt("6.12.0\n", libs_text).empty());
     add_module("DBus");
     CHECK(UsableSystemQt("6.12.0\n", libs_text) == libs / "cmake");
@@ -1255,14 +1237,11 @@ TEST_CASE("ConfiguredCxxCompiler and CompilerChanged", "[tester]") {
     const auto configured = ConfiguredCxxCompiler(layout);
     CHECK(configured == fs::path{"C:/Program Files/VS/VC/Tools/Llvm/x64/bin/clang-cl.exe"});
 
-    // Same compiler: separators and case do not matter.
     CHECK_FALSE(CompilerChanged(configured,
                                 fs::path{"c:\\program files\\VS\\VC\\Tools\\Llvm\\x64\\bin\\CLANG-CL.exe"}));
-    // Switching to cl.exe, or to another clang-cl, needs a fresh configure.
     CHECK(CompilerChanged(configured, fs::path{"C:/Program Files/VS/VC/Tools/MSVC/14.52/bin/"
                                                "Hostx64/x64/cl.exe"}));
     CHECK(CompilerChanged(configured, fs::path{"C:/Program Files/LLVM/bin/clang-cl.exe"}));
-    // Nothing configured yet, or no compiler chosen: nothing to redo.
     CHECK_FALSE(CompilerChanged({}, configured));
     CHECK_FALSE(CompilerChanged(configured, {}));
 }
@@ -1284,7 +1263,6 @@ TEST_CASE("VsAddComponentStep", "[tester]") {
     CHECK_FALSE(step.capture);
     CHECK(step.program.filename() == "setup.exe");
     CHECK(step.program.parent_path() == VsWherePath().parent_path());
-    // A modify that adds the one component and removes nothing.
     CHECK(step.args == std::vector<std::string>{"modify", "--installPath", "C:/Program Files/VS",
                                                 "--add", std::string{VsClangComponent},
                                                 "--passive", "--norestart"});
@@ -1316,7 +1294,6 @@ TEST_CASE("Root setting and moving the experimental builds folder", "[tester]") 
     state.current_install = PathToUtf8(from.InstallDir(Sha1));
     state.previous_install = "/elsewhere/installs/x";
 
-    // Refused, untouched, when the destination already has an entry of the same name.
     Write(to.src / "taken", "");
     CHECK_FALSE(MoveRoot(from, to, state, ec));
     CHECK(fs::exists(InstalledExe(from.InstallDir(Sha1))));

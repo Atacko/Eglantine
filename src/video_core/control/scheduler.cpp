@@ -21,8 +21,6 @@
 namespace Tegra::Control {
 
 void Scheduler::BindChannel(GPU& gpu, s32 bind_id) {
-    // With the GPU thread split the rasterizer's channel switches with the methods around it, on
-    // the back thread (deferred outside the lock: the back takes it to bind).
     if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
         split.Defer(
             [this, gpu_ptr = &gpu, bind_id] {
@@ -45,8 +43,6 @@ void Scheduler::Push(GPU& gpu, s32 channel, CommandList&& entries) {
         channel_state = it->second;
     }
     BindChannel(gpu, channel_state->bind_id);
-    // Process commands outside the lock to reduce contention.
-    // Multiple channels can prepare their commands in parallel.
     channel_state->payload->dma_pusher.Push(std::move(entries));
     channel_state->payload->dma_pusher.DispatchCalls();
     if (channel_state->payload->dma_pusher.HasPendingAcquire() &&
@@ -62,14 +58,10 @@ void Scheduler::Push(GPU& gpu, s32 channel, CommandList&& entries) {
 
 bool Scheduler::ResumePending(GPU& gpu) {
     bool any_moved = false;
-    // Running one channel can release the semaphore another waits for: retry until none moves.
     for (bool progress = true; progress;) {
         progress = false;
         for (const auto& state : pending_channels) {
             auto& dma_pusher = state->payload->dma_pusher;
-            // Powered off (shutting down), DispatchCalls returns at once and the acquire stays
-            // pending: resuming it again counted as progress forever and the GPU thread never
-            // reached its stop request (closing the game hung).
             if (!dma_pusher.system.IsPoweredOn()) {
                 return any_moved;
             }
@@ -127,4 +119,4 @@ bool Scheduler::CloseChannel(s32 channel) {
     return drained;
 }
 
-} // namespace Tegra::Control
+}

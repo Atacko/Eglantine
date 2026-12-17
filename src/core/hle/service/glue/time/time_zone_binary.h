@@ -49,4 +49,4 @@ private:
     Core::System& system;
 };
 
-} // namespace Service::Glue::Time
+}

@@ -34,7 +34,6 @@ class RasterizerOpenGL;
 class StateTracker;
 class WindowAdaptPass;
 
-/// Structure used for storing information about the display target for the Switch screen
 struct FramebufferTextureInfo {
     GLuint display_texture{};
     u32 width;
@@ -51,7 +50,6 @@ public:
                         Device& device, const PresentFilters& filters);
     ~BlitScreen();
 
-    /// Draws the emulated screens to the emulator window.
     void DrawScreen(std::span<const Tegra::FramebufferConfig> framebuffers,
                     const Layout::FramebufferLayout& layout, bool invert_y);
 
@@ -71,4 +69,4 @@ private:
     std::list<Layer> layers;
 };
 
-} // namespace OpenGL
+}

@@ -50,4 +50,4 @@ private:
     ADSP::OpusDecoder::OpusDecoder& opus_decoder;
     ADSP::OpusDecoder::SharedMemory& shared_memory;
 };
-} // namespace AudioCore::OpusDecoder
+}

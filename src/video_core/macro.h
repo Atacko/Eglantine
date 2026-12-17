@@ -42,7 +42,7 @@ enum class Operation : u32 {
     ExtractShiftLeftImmediate = 3,
     ExtractShiftLeftRegister = 4,
     Read = 5,
-    Unused = 6, // This operation doesn't seem to be a valid encoding.
+    Unused = 6,
     Branch = 7,
 };
 
@@ -51,7 +51,6 @@ enum class ALUOperation : u32 {
     AddWithCarry = 1,
     Subtract = 2,
     SubtractWithBorrow = 3,
-    // Operations 4-7 don't seem to be valid encodings.
     Xor = 8,
     Or = 9,
     And = 10,
@@ -80,18 +79,15 @@ union Opcode {
     BitField<0, 3, Operation> operation;
     BitField<4, 3, ResultOperation> result_operation;
     BitField<4, 1, BranchCondition> branch_condition;
-    // If set on a branch, then the branch doesn't have a delay slot.
     BitField<5, 1, u32> branch_annul;
     BitField<7, 1, u32> is_exit;
     BitField<8, 3, u32> dst;
     BitField<11, 3, u32> src_a;
     BitField<14, 3, u32> src_b;
-    // The signed immediate overlaps the second source operand and the alu operation.
     BitField<14, 18, s32> immediate;
 
     BitField<17, 5, ALUOperation> alu_operation;
 
-    // Bitfield instructions data
     BitField<17, 5, u32> bf_src_bit;
     BitField<22, 5, u32> bf_size;
     BitField<27, 5, u32> bf_dst_bit;
@@ -111,20 +107,16 @@ union MethodAddress {
     BitField<12, 6, u32> increment;
 };
 
-} // namespace Macro
+}
 
 struct HLEMacro {
 };
-/// @note: these macros have two versions, a normal and extended version, with the extended version
-/// also assigning the base vertex/instance.
 struct HLE_DrawArraysIndirect final {
     HLE_DrawArraysIndirect(bool extended_) noexcept : extended{extended_} {}
     void Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method);
     void Fallback(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters);
     bool extended;
 };
-/// @note: these macros have two versions, a normal and extended version, with the extended version
-/// also assigning the base vertex/instance.
 struct HLE_DrawIndexedIndirect final {
     explicit HLE_DrawIndexedIndirect(bool extended_) noexcept : extended{extended_} {}
     void Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method);
@@ -178,33 +170,23 @@ struct MacroInterpreterImpl final {
     Macro::Opcode GetOpcode() const;
     u32 GetRegister(u32 register_id) const;
     void SetRegister(u32 register_id, u32 value);
-    /// Sets the method address to use for the next Send instruction.
     [[nodiscard]] inline void SetMethodAddress(u32 address) noexcept {
         method_address.raw = address;
     }
     void Send(Core::System& system, Engines::Maxwell3D& maxwell3d, u32 value);
     u32 Read(Engines::Maxwell3D& maxwell3d, u32 method) const;
     u32 FetchParameter();
-    /// General purpose macro registers.
     std::array<u32, Macro::NUM_MACRO_REGISTERS> registers = {};
-    /// Input parameters of the current macro.
     std::vector<u32> parameters;
     std::span<const u32> code;
-    /// Program counter to execute at after the delay slot is executed.
     std::optional<u32> delayed_pc;
-    /// Method address to use for the next Send instruction.
     Macro::MethodAddress method_address = {};
-    /// Current program counter
     u32 pc{};
-    /// Index of the next parameter that will be fetched by the 'parm' instruction.
     u32 next_parameter_index = 0;
     bool carry_flag = false;
 };
 struct DynamicCachedMacro {
     virtual ~DynamicCachedMacro() = default;
-    /// Executes the macro code with the specified input parameters.
-    /// @param parameters The parameters of the macro
-    /// @param method     The method to execute
     virtual void Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, u32 method) = 0;
 };
 
@@ -224,13 +206,11 @@ using AnyCachedMacro = std::variant<
     HLE_TransformFeedbackSetup,
     HLE_DrawIndirectByteCount,
     MacroInterpreterImpl,
-    // Used for JIT x86 macro
     std::unique_ptr<DynamicCachedMacro>
 >;
 
 struct MacroEngine {
     MacroEngine(bool is_interpreted_) noexcept : is_interpreted{is_interpreted_} {}
-    /// Stores the uploaded macro code to compile it when the macro is called.
     inline void AddCode(u32 method, u32 data) noexcept {
         if (native_turing) {
             if (native_write_offset < native_code.size()) native_code[native_write_offset++] = data;
@@ -239,15 +219,11 @@ struct MacroEngine {
         }
         uploaded_macro_code[method].push_back(data);
     }
-    /// Clears the code associated with a method: for Turing macros, sets where the
-    /// next upload writes (word offset = instruction index * 3, clamped to the RAM
-    /// size); otherwise drops the Switch 1 per-method code and cache entry.
     inline void ClearCode(u32 method) noexcept {
         if (native_turing) { native_write_offset = u64{method} * 3 < native_code.size() ? method * 3 : static_cast<u32>(native_code.size()); return; }
         macro_cache.erase(method);
         uploaded_macro_code.erase(method);
     }
-    /// Compiles the macro if it's not in the cache, and executes the compiled macro.
     void Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u32 method, std::span<const u32> parameters);
     AnyCachedMacro Compile(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> code);
     struct CacheInfo {
@@ -263,10 +239,8 @@ struct MacroEngine {
     std::array<u32, 0x8000> native_code{};
     TuringMacroInterpreter native_interpreter;
     std::vector<u32> native_fifo;
-    // Calls replayed instead of interpreted (macro_memo.h), and what the current call wrote.
     u64 native_code_generation{};
     BasicMacroMemo<::Common::unordered_map<u64, u32, MacroMemoHash>> native_memo;
-    /// The macro code compiled to x86-64 (EDEN_NX2_MME_JIT=0 turns it off), created on first use.
     std::shared_ptr<TuringMacroJit> native_jit;
     MacroMemoPairs native_writes;
     u64 native_calls{};
@@ -280,4 +254,4 @@ struct NativeMacroContext {
     std::array<u32, 0x80> compute_positions{};
 };
 
-} // namespace Tegra
+}

@@ -20,12 +20,11 @@ class System;
 namespace Service::AM::Frontend {
 
 enum class ProfileSelectAppletVersion : u32 {
-    Version1 = 0x1,     // 1.0.0+
-    Version2 = 0x10000, // 2.0.0+
-    Version3 = 0x20000, // 6.0.0+
+    Version1 = 0x1,
+    Version2 = 0x10000,
+    Version3 = 0x20000,
 };
 
-// This is nn::account::UiMode
 enum class UiMode {
     UserSelector,
     UserCreator,
@@ -43,7 +42,6 @@ enum class UiMode {
     UserQualificationPromoter,
 };
 
-// This is nn::account::UserSelectionPurpose
 enum class UserSelectionPurpose {
     General,
     GameCardRegistration,
@@ -57,14 +55,12 @@ enum class UserSelectionPurpose {
     SaveDataTransfer,
 };
 
-// This is nn::account::NintendoAccountStartupDialogType
 enum class NintendoAccountStartupDialogType {
     LoginAndCreate,
     Login,
     Create,
 };
 
-// This is nn::account::UserSelectionSettingsForSystemService
 struct UserSelectionSettingsForSystemService {
     UserSelectionPurpose purpose;
     bool enable_user_creation;
@@ -95,7 +91,6 @@ struct UiSettingsV1 {
 };
 static_assert(sizeof(UiSettingsV1) == 0x98, "UiSettings has incorrect size.");
 
-// This is nn::account::UiSettings
 struct UiSettings {
     UiMode mode;
     INSERT_PADDING_BYTES(0x4);
@@ -107,7 +102,6 @@ struct UiSettings {
 };
 static_assert(sizeof(UiSettings) == 0xA0, "UiSettings has incorrect size.");
 
-// This is nn::account::UiReturnArg
 struct UiReturnArg {
     u64 result;
     Common::UUID uuid_selected;
@@ -142,4 +136,4 @@ private:
     std::vector<u8> final_data;
 };
 
-} // namespace Service::AM::Frontend
+}

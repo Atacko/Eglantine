@@ -15,7 +15,6 @@
 
 namespace Common {
 
-/// Gets the size of a specified type T in bits.
 template <typename T>
     requires std::is_integral_v<T>
 [[nodiscard]] constexpr std::size_t BitSize() {
@@ -54,4 +53,4 @@ template <size_t bit_index, typename T>
     return ((value >> bit_index) & T(1)) == T(1);
 }
 
-} // namespace Common
+}

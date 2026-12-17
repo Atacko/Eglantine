@@ -16,11 +16,6 @@
 
 namespace VideoCommon {
 
-/// The texture handle a shader reads from a storage buffer, computed from the current constant
-/// buffer and storage buffer words (Shader::Info::handle_programs). cbuf_address(index) is the
-/// bound constant buffer's address, 0 when none is bound. storage_alignment is the host storage
-/// buffer offset alignment: storage offsets in the program are relative to the buffer address
-/// aligned down to it (StorageOffset), which is also where the buffer cache binds the buffer.
 template <typename Memory, typename CbufAddress>
 u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_memory,
                           CbufAddress&& cbuf_address, u64 storage_alignment) {
@@ -42,8 +37,6 @@ u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_mem
                    }
                    GPUVAddr base{gpu_memory.template Read<u64>(cbuf + descriptor.cbuf_offset)};
                    if (base != 0 && descriptor.indirect_offset != ~0U) {
-                       // The table entry is read at its exact address. Only the buffer address
-                       // it holds is aligned down, as the shader does.
                        base = gpu_memory.template Read<u64>(base + descriptor.indirect_offset);
                    }
                    base &= storage_mask;
@@ -52,7 +45,6 @@ u32 EvaluateTextureHandle(const Shader::Info& info, u32 program, Memory& gpu_mem
         .value_or(0U);
 }
 
-// Cached arithmetic is reused only after all of its input words have been read again.
 class TextureHandleCache {
 public:
     static bool Enabled() {
@@ -140,4 +132,4 @@ private:
     bool valid{};
 };
 
-} // namespace VideoCommon
+}

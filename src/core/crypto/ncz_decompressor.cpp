@@ -31,9 +31,6 @@ constexpr u64 HeaderSize = 0x4000;
 constexpr std::size_t SectionWire = 0x40;
 constexpr std::size_t BlockFixed = 0x18;
 constexpr std::size_t Chunk = 0x100000;
-// Upper bound on NCZ section entries (64 bytes each, so the table is at most 4 MiB). A base NCA
-// has a handful of sections, but nsz stores an update's patch (BKTR) data one entry per
-// subsection, which is thousands of them.
 constexpr u64 MaxSectionCount = 0x10000;
 constexpr std::array<u8, 8> SectionsMagic{'N', 'C', 'Z', 'S', 'E', 'C', 'T', 'N'};
 constexpr std::array<u8, 8> BlockMagic{'N', 'C', 'Z', 'B', 'L', 'O', 'C', 'K'};
@@ -62,14 +59,12 @@ u64 Le(const u8* p, std::size_t n) {
     return v;
 }
 
-// Mirrors nsz AESCTR.seek(): upper 8 bytes = stored counter, lower 8 = absolute NCA offset / 16.
 void SetIv(Key128& iv, const Key128& base, u64 off) {
     iv = base;
     u64 blk = off >> 4;
     for (std::size_t i = 0; i < 8; ++i) { iv[15 - i] = static_cast<u8>(blk & 0xFF); blk >>= 8; }
 }
 
-// Parse header + section table + optional block header. Returns payload_start.
 std::optional<std::pair<std::vector<Section>, std::optional<BlockHeader>>> ParseHeader(
     const FileSys::VirtualFile& f, u64& payload_start) {
     const u64 fsize = f->GetSize();
@@ -153,14 +148,12 @@ std::optional<std::pair<std::vector<Section>, std::optional<BlockHeader>>> Parse
     return std::make_pair(std::move(sections), std::move(bh));
 }
 
-// Sequential reader over independently-compressed blocks, one block cached (like nsz_rs).
 class BlockReader {
 public:
     BlockReader(FileSys::VirtualFile f, BlockHeader bh)
         : source{std::move(f)}, block_size{bh.block_size}, blocks{std::move(bh.blocks)},
           decompressed_size{bh.decompressed_size} {}
 
-    // Fills `out` from `position`; returns bytes written.
     std::size_t ReadAt(u64 position, std::span<u8> out) {
         std::size_t done = 0;
         while (done < out.size() && position < decompressed_size) {
@@ -184,7 +177,7 @@ private:
         u64 want = block_size;
         if (id + 1 == blocks.size()) {
             const u64 rem = decompressed_size % block_size;
-            if (rem > 0) want = rem; // avoid the 0-size bug from the original nsz
+            if (rem > 0) want = rem;
         }
         if (want > cache_capacity) {
             if (want > static_cast<u64>((std::numeric_limits<std::ptrdiff_t>::max)())) {
@@ -199,7 +192,6 @@ private:
             cache = std::move(buffer);
             cache_capacity = want;
         }
-        // A failed decode may overwrite the buffer. The previous block must be loaded again.
         cache_id = ~0ULL;
         const auto [offset, csize] = blocks[id];
         const std::span<u8> output{cache.get(), static_cast<std::size_t>(want)};
@@ -301,8 +293,6 @@ private:
     u64 nca_size{};
 };
 
-// Solid NCZ: one zstd stream over the whole body. Decoded incrementally into memory, up to the
-// requested offset, so sequential install reads are O(n) instead of O(n^2).
 class SolidNczFile final : public FileSys::VfsFile {
 public:
     SolidNczFile(std::string name_, FileSys::VirtualFile source_,
@@ -424,7 +414,6 @@ private:
     mutable ZSTD_inBuffer in{nullptr, 0, 0};
 };
 
-// Shared opener: block path always; solid only when allow_solid is true.
 FileSys::VirtualFile OpenNcz(const FileSys::VirtualFile& f, std::string_view name,
                              bool allow_solid) {
     if (!f) return nullptr;
@@ -456,7 +445,7 @@ FileSys::VirtualFile OpenNcz(const FileSys::VirtualFile& f, std::string_view nam
     return nullptr;
 }
 
-} // Anonymous namespace
+}
 
 bool IsBlockCompressedNCZ(const FileSys::VirtualFile& f) {
     if (!f) return false;
@@ -466,12 +455,12 @@ bool IsBlockCompressedNCZ(const FileSys::VirtualFile& f) {
 }
 
 FileSys::VirtualFile DecompressNCZ(const FileSys::VirtualFile& f, std::string_view name) {
-    return OpenNcz(f, name, /*allow_solid=*/false);
+    return OpenNcz(f, name, false);
 }
 
 FileSys::VirtualFile DecompressNCZForInstall(const FileSys::VirtualFile& f,
                                              std::string_view name) {
-    return OpenNcz(f, name, /*allow_solid=*/true);
+    return OpenNcz(f, name, true);
 }
 
-} // namespace Core::Crypto
+}

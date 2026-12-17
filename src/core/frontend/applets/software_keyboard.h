@@ -117,4 +117,4 @@ private:
     mutable SubmitInlineCallback submit_inline_callback;
 };
 
-} // namespace Core::Frontend
+}

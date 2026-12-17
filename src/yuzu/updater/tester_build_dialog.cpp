@@ -31,11 +31,9 @@ constexpr int MaxLogLines = 5000;
 constexpr int FailureTailLines = 10;
 constexpr int LogHeight = 260;
 constexpr int CallerPollMilliseconds = 200;
-// Long enough to answer a "close while a game runs?" question.
 constexpr int CallerPolls = 60'000 / CallerPollMilliseconds;
 constexpr std::string_view MainRepository = "Eglantine-Community/Eglantine";
 
-// Remembered between builds, beside the builds themselves.
 std::unique_ptr<QSettings> BuilderSettings() {
     const auto root = TesterLauncher::Root();
     if (root.empty()) {
@@ -48,7 +46,6 @@ std::unique_ptr<QSettings> BuilderSettings() {
 
 constexpr auto AutoLaunchKey = "auto_launch";
 
-// The stage shown in the step row for a TesterBuildRunner::Stage.
 int StageIndex(int stage) {
     switch (stage) {
     case TesterBuildRunner::Downloading:
@@ -79,7 +76,7 @@ QPlainTextEdit* MonospaceBox(QWidget* parent) {
     box->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     return box;
 }
-} // namespace
+}
 
 TesterBuildDialog::TesterBuildDialog(TesterBuildRunner& runner, qint64 caller_pid, QWidget* parent)
     : QDialog(parent), m_runner(runner),
@@ -87,13 +84,11 @@ TesterBuildDialog::TesterBuildDialog(TesterBuildRunner& runner, qint64 caller_pi
                               : nullptr) {
     setWindowTitle(tr("Experimental build"));
 
-    // Header: what is being built, and from which commit once that is known.
     m_title = new QLabel(tr("Experimental build"));
     QFont title_font = m_title->font();
     title_font.setPointSizeF(title_font.pointSizeF() * 1.35);
     title_font.setBold(true);
     m_title->setFont(title_font);
-    // The layout sizes the window to its content, so the width is held here.
     m_title->setMinimumWidth(520);
     m_subtitle = new QLabel;
     m_subtitle->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -104,7 +99,6 @@ TesterBuildDialog::TesterBuildDialog(TesterBuildRunner& runner, qint64 caller_pi
         m_subtitle->hide();
     }
 
-    // Prepare > Get source > Build > Install
     auto* stage_row = new QHBoxLayout;
     stage_row->setSpacing(8);
     const std::array<QString, 4> stage_names{tr("Prepare"), tr("Get source"), tr("Build"),
@@ -120,7 +114,6 @@ TesterBuildDialog::TesterBuildDialog(TesterBuildRunner& runner, qint64 caller_pi
     }
     stage_row->addStretch();
 
-    // Progress: the bar with the time left beside it, the current step under it.
     m_progress_area = new QWidget;
     m_progress = new QProgressBar;
     m_progress->setRange(0, 0);
@@ -391,7 +384,6 @@ void TesterBuildDialog::SetLogVisible(bool visible) {
     if (visible) {
         resize(width(), height() + LogHeight);
     } else {
-        // Shrink back once the layout has dropped the log.
         QTimer::singleShot(0, this, [this] { resize(width(), minimumSizeHint().height()); });
     }
 }
@@ -431,7 +423,6 @@ void TesterBuildDialog::OnConsent(const QStringList& items, const QString& text,
     m_progress->setRange(0, 1);
     m_progress->setValue(0);
     if (accept_label.isEmpty()) {
-        // Nothing to wait for: the runner stops and says why.
         m_runner.Respond(false);
     }
 }
@@ -450,7 +441,6 @@ void TesterBuildDialog::OnFinished(int result, const QString& message) {
                        (result == TesterBuildRunner::Success ||
                         result == TesterBuildRunner::UpToDate);
 
-    // Only the outcome is left to show.
     m_progress_area->hide();
     m_auto_launch->hide();
     m_consent->hide();
@@ -489,7 +479,6 @@ void TesterBuildDialog::OnFinished(int result, const QString& message) {
 
 void TesterBuildDialog::TryAgain() {
     QStringList args = QCoreApplication::arguments().mid(1);
-    // The caller's pid is only handed on while that process still runs.
     if (const auto at = args.indexOf(QStringLiteral("--caller"));
         at >= 0 && (!m_caller || !m_caller->Running())) {
         args.remove(at, std::min<qsizetype>(2, args.size() - at));
@@ -502,7 +491,6 @@ void TesterBuildDialog::TryAgain() {
 }
 
 void TesterBuildDialog::StartBuiltEmulator() {
-    // The running Eglantine closes first, so the new one reads the settings it saves on close.
     if (!m_caller || !m_caller->Running()) {
         LaunchBuiltEmulator();
         return;
@@ -518,7 +506,6 @@ void TesterBuildDialog::StartBuiltEmulator() {
 void TesterBuildDialog::LaunchBuiltEmulator() {
     const QString exe = m_runner.InstalledExePath();
     {
-        // The release starts this build from now on, until the release is launched on purpose.
         auto state = TesterBuild::LoadState(TesterLauncher::StateFile());
         state.start_tester = true;
         std::error_code ec;
@@ -526,7 +513,6 @@ void TesterBuildDialog::LaunchBuiltEmulator() {
     }
     QProcess process;
     process.setProgram(exe);
-    // A portable user folder is found from the working directory on Linux.
 #ifdef _WIN32
     process.setWorkingDirectory(QFileInfo{exe}.absolutePath());
 #else
@@ -553,7 +539,6 @@ void TesterBuildDialog::LaunchBuiltEmulator() {
     }
     process.setProcessEnvironment(environment);
 #endif
-    // The build outlives the builder; its log file has what it would print.
     process.setStandardInputFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());

@@ -39,7 +39,6 @@ A32Unicorn<TestEnvironment>::~A32Unicorn() {
 
 template<class TestEnvironment>
 void A32Unicorn<TestEnvironment>::Run() {
-    // Thumb execution mode requires the LSB to be set to 1.
     constexpr u64 pc_mask = std::is_same_v<TestEnvironment, ArmTestEnv> ? 0 : 1;
     while (testenv.ticks_left > 0) {
         const u32 pc = GetPC() | pc_mask;
@@ -254,17 +253,16 @@ void A32Unicorn<TestEnvironment>::DumpMemoryInformation() {
 }
 
 template<class TestEnvironment>
-void A32Unicorn<TestEnvironment>::InterruptHook(uc_engine* /*uc*/, u32 int_number, void* user_data) {
+void A32Unicorn<TestEnvironment>::InterruptHook(uc_engine* , u32 int_number, void* user_data) {
     auto* this_ = static_cast<A32Unicorn*>(user_data);
 
     u32 esr = 0;
-    // CHECKED(uc_reg_read(uc, UC_ARM_REG_ESR, &esr));
 
     auto ec = esr >> 26;
     auto iss = esr & 0xFFFFFF;
 
     switch (ec) {
-    case 0x15:  // SVC
+    case 0x15:
         this_->testenv.CallSVC(iss);
         break;
     default:
@@ -274,11 +272,10 @@ void A32Unicorn<TestEnvironment>::InterruptHook(uc_engine* /*uc*/, u32 int_numbe
 }
 
 template<class TestEnvironment>
-bool A32Unicorn<TestEnvironment>::UnmappedMemoryHook(uc_engine* uc, uc_mem_type /*type*/, u32 start_address, int size, u64 /*value*/, void* user_data) {
+bool A32Unicorn<TestEnvironment>::UnmappedMemoryHook(uc_engine* uc, uc_mem_type , u32 start_address, int size, u64 , void* user_data) {
     auto* this_ = static_cast<A32Unicorn*>(user_data);
 
     const auto generate_page = [&](u32 base_address) {
-        // printf("generate_page(%x)\n", base_address);
 
         const u32 permissions = [&]() -> u32 {
             if (base_address < this_->testenv.code_mem.size() * sizeof(typename TestEnvironment::InstructionType)) {
@@ -294,7 +291,7 @@ bool A32Unicorn<TestEnvironment>::UnmappedMemoryHook(uc_engine* uc, uc_mem_type 
 
         uc_err err = uc_mem_map_ptr(uc, base_address, page->data.size(), permissions, page->data.data());
         if (err == UC_ERR_MAP)
-            return;  // page already exists
+            return;
         CHECKED(err);
 
         this_->pages.emplace_back(std::move(page));
@@ -302,8 +299,8 @@ bool A32Unicorn<TestEnvironment>::UnmappedMemoryHook(uc_engine* uc, uc_mem_type 
 
     const auto is_in_range = [](u32 addr, u32 start, u32 end) {
         if (start <= end)
-            return addr >= start && addr <= end;  // fffff[tttttt]fffff
-        return addr >= start || addr <= end;      // ttttt]ffffff[ttttt
+            return addr >= start && addr <= end;
+        return addr >= start || addr <= end;
     };
 
     const u32 start_address_page = start_address & ~u32(0xFFF);
@@ -319,7 +316,7 @@ bool A32Unicorn<TestEnvironment>::UnmappedMemoryHook(uc_engine* uc, uc_mem_type 
 }
 
 template<class TestEnvironment>
-bool A32Unicorn<TestEnvironment>::MemoryWriteHook(uc_engine* /*uc*/, uc_mem_type /*type*/, u32 start_address, int size, u64 value, void* user_data) {
+bool A32Unicorn<TestEnvironment>::MemoryWriteHook(uc_engine* , uc_mem_type , u32 start_address, int size, u64 value, void* user_data) {
     auto* this_ = static_cast<A32Unicorn*>(user_data);
     this_->testenv.MemoryWrite(start_address, value, size);
     return true;

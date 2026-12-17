@@ -42,7 +42,6 @@ FileSys::VirtualFile OpenFixture(std::string_view name) {
                                 FileSys::OpenMode::Read);
 }
 
-/// The fixture generator's xorshift64 byte stream (see nx_fixtures/README.md).
 std::vector<u8> Xorshift(u64 x, std::size_t count) {
     std::vector<u8> out(count);
     for (auto& byte : out) {
@@ -100,7 +99,7 @@ constexpr std::string_view InvalidFixtures[] = {
     "slot_generation_conflict.nx",
 };
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NX: archives are identified by either header slot", "[core][nx]") {
     CHECK(Loader::IdentifyFile(OpenFixture("lichii_synthetic.nx")) == Loader::FileType::NX);
@@ -120,7 +119,6 @@ TEST_CASE("NX: catalog-only queries", "[core][nx]") {
     CHECK(Loader::AppLoader_NX::ReadPlatform(file, ApplicationId) == 2);
     CHECK(Loader::IsSwitch2Program(file));
     CHECK(Loader::IsSwitch2Program(file, ApplicationId));
-    // Header and Catalog only: Manifest damage is found when the loader mounts the archive.
     for (const auto name :
          {"damaged_both_slots.nx", "truncated_header_area.nx", "invalid_offsets.nx"}) {
         INFO(name);
@@ -161,7 +159,6 @@ TEST_CASE("NX: reads span blocks, codecs and the reader's read limit", "[core][n
     ScopedSystemTestContext environment;
     Core::System system;
     system.SetContentProvider(std::make_unique<FileSys::ContentProviderUnion>());
-    // Through the VFS (no host path) and through the pinned host file.
     const auto real = OpenFixture("lichii_synthetic.nx");
     for (const auto& file :
          {real,
@@ -268,7 +265,6 @@ TEST_CASE("NX: a standalone update shows its version and can be disabled", "[cor
         REQUIRE(loader.ReadDisplayVersion(version) == Loader::ResultStatus::Success);
         return version;
     };
-    // Added from a bare update folder: no display version, no base dependency.
     CHECK(display_version() == "v131072");
     Settings::values.disabled_addons[ApplicationId] = {"Update@131072"};
     const auto without = display_version();
@@ -303,7 +299,6 @@ TEST_CASE("NX: tree loads the snapshot executable and registers its add-on", "[c
     REQUIRE(loader.Load(process, system).first == Loader::ResultStatus::Success);
     CHECK(system.GetApplicationProcessBuildID().front() == 0x42);
 
-    // As the AoC service lists add-ons and the FS service opens their data.
     constexpr u64 AddOnId = ApplicationId + 0x1001;
     const auto& content = system.GetContentProvider();
     const auto entries =
@@ -426,7 +421,6 @@ TEST_CASE("NX: inspecting another archive of the same game isolates bundled cont
         Loader::AppLoader_NX::ContentForGame(system.GetContentProviderUnion(), &with_dlc);
     REQUIRE(from_dlc.HasEntry(ApplicationId + 0x1001, FileSys::ContentRecordType::Data));
 
-    // A properties view can be opened while another archive is active.
     const auto from_base = Loader::AppLoader_NX::ContentForGame(from_update, &base);
     CHECK_FALSE(from_base.HasEntry(update_id, FileSys::ContentRecordType::Program));
     const auto from_base_with_external = Loader::AppLoader_NX::ContentForGame(from_dlc, &base);

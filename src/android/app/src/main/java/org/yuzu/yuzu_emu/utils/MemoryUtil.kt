@@ -17,7 +17,6 @@ object MemoryUtil {
     private val Float.hundredths: String
         get() = String.format(Locale.ROOT, "%.2f", this)
 
-    // Required total system memory
     const val REQUIRED_MEMORY = 8
 
     const val Kb: Float = 1024F
@@ -105,7 +104,5 @@ object MemoryUtil {
             else -> totalMemory < Kb && totalMemory < minimum
         }
 
-    // Devices are unlikely to have 0.5GB increments of memory so we'll just round up to account for
-    // the potential error created by memInfo.totalMem
     fun getDeviceRAM(): String = bytesToSizeUnit(totalMemory, true)
 }

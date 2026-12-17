@@ -44,7 +44,7 @@ void FMNMX(TranslatorVisitor& v, u64 insn, const IR::F32& src_b) {
 
     v.F(fmnmx.dest_reg, IR::F32{v.ir.Select(pred, min, max)});
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::FMNMX_reg(u64 insn) {
     FMNMX(*this, insn, GetFloatReg20(insn));
@@ -58,4 +58,4 @@ void TranslatorVisitor::FMNMX_imm(u64 insn) {
     FMNMX(*this, insn, GetFloatImm20(insn));
 }
 
-} // namespace Shader::Maxwell
+}

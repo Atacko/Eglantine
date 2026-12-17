@@ -40,4 +40,4 @@ IScreenShotControlService::IScreenShotControlService(Core::System& system_)
 
 IScreenShotControlService::~IScreenShotControlService() = default;
 
-} // namespace Service::Capture
+}

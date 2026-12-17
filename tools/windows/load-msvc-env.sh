@@ -15,7 +15,6 @@ VCVARS_BASH="$SCRIPT_DIR/vcvarsall.sh"
 
 if [ ! -f "$VCVARS_BASH" ]; then
     echo "load-msvc-env.sh: vcvarsall.sh not found in $SCRIPT_DIR"
-    #exit 1
 fi
 chmod +x "$VCVARS_BASH"
 

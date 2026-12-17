@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2015 Graham Sellers, Richard Wright Jr. and Nicholas Haemel
 // SPDX-License-Identifier: MIT
 
-// Code obtained from OpenGL SuperBible, Seventh Edition by Graham Sellers, Richard Wright Jr. and
-// Nicholas Haemel. Modified to suit needs.
 
 #version 460 core
 
@@ -15,7 +13,7 @@
 #define BINDING_INPUT_BUFFER 0
 #define BINDING_OUTPUT_IMAGE 1
 
-#else // ^^^ Vulkan ^^^ // vvv OpenGL vvv
+#else
 
 #extension GL_NV_gpu_shader5 : enable
 #ifdef GL_NV_gpu_shader5
@@ -82,37 +80,23 @@ void main(void) {
     for (uint i = 0; i < LOCAL_RESULTS; i++) {
         inputs[i] = input_data[buffer_offset + id * LOCAL_RESULTS + i];
     }
-    // The number of steps is the log base 2 of the
-    // work group size, which should be a power of 2
     const uint steps = uint(log2(work_size)) + uint(log2(LOCAL_RESULTS));
     uint step = 0;
 
-    // Each invocation is responsible for the content of
-    // two elements of the output array
     for (uint i = 0; i < LOCAL_RESULTS; i++) {
         shared_data[id * LOCAL_RESULTS + i] = inputs[i];
     }
-    // Synchronize to make sure that everyone has initialized
-    // their elements of shared_data[] with data loaded from
-    // the input arrays
     barrier();
     memoryBarrierShared();
-    // For each step...
     for (step = 0; step < steps; step++) {
-        // Calculate the read and write index in the
-        // shared array
         mask = (1 << step) - 1;
         rd_id = ((id >> step) << (step + 1)) + mask;
         wr_id = rd_id + 1 + (id & mask);
-        // Accumulate the read data into our element
 
         shared_data[wr_id] = AddUint64(shared_data[rd_id], shared_data[wr_id]);
-        // Synchronize again to make sure that everyone
-        // has caught up with us
         barrier();
         memoryBarrierShared();
     }
-    // Add the accumulation
     for (uint i = 0; i < LOCAL_RESULTS; i++) {
         shared_data[id * LOCAL_RESULTS + i] =
             AddUint64(shared_data[id * LOCAL_RESULTS + i], base_value[i]);
@@ -120,7 +104,6 @@ void main(void) {
     barrier();
     memoryBarrierShared();
 
-    // Finally write our data back to the output buffer
     for (uint i = 0; i < LOCAL_RESULTS; i++) {
         output_data[buffer_offset + id * LOCAL_RESULTS + i] = shared_data[id * LOCAL_RESULTS + i];
     }
@@ -131,7 +114,6 @@ void main(void) {
         }
         uvec2 reset_value = shared_data[max_accumulation_base - 1];
         uvec2 final_value = shared_data[accumulation_limit];
-        // Two complements
         reset_value = AddUint64(uvec2(1, 0), ~reset_value);
         accumulated_data = AddUint64(final_value, reset_value);
     }

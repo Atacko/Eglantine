@@ -9,19 +9,15 @@
 #include "common/windows/timer_resolution.h"
 
 extern "C" {
-// http://undocumented.ntinternals.net/index.html?page=UserMode%2FUndocumented%20Functions%2FTime%2FNtQueryTimerResolution.html
 NTSYSAPI LONG NTAPI NtQueryTimerResolution(PULONG MinimumResolution, PULONG MaximumResolution,
                                            PULONG CurrentResolution);
 
-// http://undocumented.ntinternals.net/index.html?page=UserMode%2FUndocumented%20Functions%2FTime%2FNtSetTimerResolution.html
 NTSYSAPI LONG NTAPI NtSetTimerResolution(ULONG DesiredResolution, BOOLEAN SetResolution,
                                          PULONG CurrentResolution);
 
-// http://undocumented.ntinternals.net/index.html?page=UserMode%2FUndocumented%20Functions%2FNT%20Objects%2FThread%2FNtDelayExecution.html
 NTSYSAPI LONG NTAPI NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER DelayInterval);
 }
 
-// Defines for compatibility with older Windows 10 SDKs.
 
 #ifndef PROCESS_POWER_THROTTLING_EXECUTION_SPEED
 #define PROCESS_POWER_THROTTLING_EXECUTION_SPEED 0x1
@@ -64,7 +60,6 @@ TimerResolution GetTimerResolution() {
 }
 
 void SetHighQoS() {
-    // https://learn.microsoft.com/en-us/windows/win32/procthread/quality-of-service
     static auto pf = (decltype(&SetProcessInformation))(void*)GetProcAddress(GetModuleHandle(TEXT("Kernel32.dll")), "SetProcessInformation");
     if (pf) {
         PROCESS_POWER_THROTTLING_STATE PowerThrottling{
@@ -72,11 +67,11 @@ void SetHighQoS() {
             .ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
             .StateMask = 0,
         };
-        pf(GetCurrentProcess(), ProcessPowerThrottling, &PowerThrottling, sizeof(PROCESS_POWER_THROTTLING_STATE)); // Windows 7+
+        pf(GetCurrentProcess(), ProcessPowerThrottling, &PowerThrottling, sizeof(PROCESS_POWER_THROTTLING_STATE));
     }
 }
 
-} // Anonymous namespace
+}
 
 nanoseconds GetMinimumTimerResolution() {
     return GetTimerResolution().minimum;
@@ -91,7 +86,6 @@ nanoseconds GetCurrentTimerResolution() {
 }
 
 nanoseconds SetCurrentTimerResolution(nanoseconds timer_resolution) {
-    // Set the timer resolution, and return the current timer resolution.
     const auto DesiredTimerResolution = ToHundredNS(timer_resolution);
     ULONG CurrentTimerResolution;
     NtSetTimerResolution(DesiredTimerResolution, TRUE, &CurrentTimerResolution);
@@ -110,4 +104,4 @@ void SleepForOneTick() {
     NtDelayExecution(FALSE, &DelayInterval);
 }
 
-} // namespace Common::Windows
+}

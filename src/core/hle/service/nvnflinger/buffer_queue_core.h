@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-FileCopyrightText: Copyright 2014 The Android Open Source Project
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Parts of this implementation were based on:
-// https://cs.android.com/android/platform/superproject/+/android-5.1.1_r38:frameworks/native/include/gui/BufferQueueCore.h
 
 #pragma once
 
@@ -78,13 +76,13 @@ private:
     s32 override_max_buffer_count{};
     std::condition_variable dequeue_condition;
     std::atomic<bool> dequeue_possible{};
-    const bool use_async_buffer{}; // This is always disabled on HOS
+    const bool use_async_buffer{};
     bool dequeue_buffer_cannot_block{};
     PixelFormat default_buffer_format{PixelFormat::Rgba8888};
     u32 default_width{1};
     u32 default_height{1};
     s32 default_max_buffer_count{2};
-    const s32 max_acquired_buffer_count{}; // This is always zero on HOS
+    const s32 max_acquired_buffer_count{};
     bool buffer_has_been_queued{};
     u64 frame_counter{};
 
@@ -97,4 +95,4 @@ private:
     mutable std::condition_variable_any is_allocating_condition;
 };
 
-} // namespace Service::android
+}

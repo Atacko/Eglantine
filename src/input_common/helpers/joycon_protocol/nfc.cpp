@@ -135,7 +135,6 @@ Common::Input::DriverResult NfcProtocol::GetTagInfo(Joycon::TagInfo& tag_info) {
 
         memcpy(tag_info.uuid.data(), tag_data.uuid.data(), tag_data.uuid_size);
 
-        // Investigate why mifare type is not correct
         if (tag_info.tag_type == 144) {
             tag_info.tag_type = 1U << 6;
         }
@@ -349,7 +348,6 @@ Common::Input::DriverResult NfcProtocol::GetAmiiboData(std::vector<u8>& ntag_dat
         return result;
     }
 
-    // Read Tag data
     while (tries++ < timeout_limit) {
         result = SendNextPackageRequest(output, package_index);
         const auto nfc_status = static_cast<NFCStatus>(output.mcu_data[6]);
@@ -407,7 +405,6 @@ Common::Input::DriverResult NfcProtocol::WriteAmiiboData(const TagUUID& tag_uuid
         return result;
     }
 
-    // Read Tag data but ignore the actual sent data
     while (tries++ < timeout_limit) {
         result = SendNextPackageRequest(output, package_index);
         const auto nfc_status = static_cast<NFCStatus>(output.mcu_data[6]);
@@ -433,7 +430,6 @@ Common::Input::DriverResult NfcProtocol::WriteAmiiboData(const TagUUID& tag_uuid
         }
     }
 
-    // Send Data. Nfc buffer size is 31, Send the data in smaller packages
     while (current_position < buffer.size() && tries++ < timeout_limit) {
         const std::size_t next_position =
             (std::min)(current_position + sizeof(NFCRequestState::raw_data), buffer.size());
@@ -451,7 +447,6 @@ Common::Input::DriverResult NfcProtocol::WriteAmiiboData(const TagUUID& tag_uuid
             return Common::Input::DriverResult::ErrorReadingData;
         }
 
-        // Increase position when data is confirmed by the joycon
         if (output.mcu_report == MCUReport::NFCState &&
             (output.mcu_data[1] << 8) + output.mcu_data[0] == 0x0500 &&
             output.mcu_data[3] == block_id) {
@@ -479,7 +474,6 @@ Common::Input::DriverResult NfcProtocol::GetMifareData(
 
     LOG_INFO(Input, "Reading Mifare data");
 
-    // Send data request. Nfc buffer size is 31, Send the data in smaller packages
     while (current_position < buffer.size() && tries++ < timeout_limit) {
         const std::size_t next_position =
             (std::min)(current_position + sizeof(NFCRequestState::raw_data), buffer.size());
@@ -495,7 +489,6 @@ Common::Input::DriverResult NfcProtocol::GetMifareData(
             return Common::Input::DriverResult::ErrorReadingData;
         }
 
-        // Increase position when data is confirmed by the joycon
         if (output.mcu_report == MCUReport::NFCState &&
             (output.mcu_data[1] << 8) + output.mcu_data[0] == 0x0500 &&
             output.mcu_data[3] == block_id) {
@@ -508,7 +501,6 @@ Common::Input::DriverResult NfcProtocol::GetMifareData(
         return result;
     }
 
-    // Wait for reply and save the output data
     while (tries++ < timeout_limit) {
         result = SendNextPackageRequest(output, package_index);
         const auto nfc_status = static_cast<NFCStatus>(output.mcu_data[6]);
@@ -559,7 +551,6 @@ Common::Input::DriverResult NfcProtocol::WriteMifareData(
 
     LOG_INFO(Input, "Writing Mifare data");
 
-    // Send data request. Nfc buffer size is 31, Send the data in smaller packages
     while (current_position < buffer.size() && tries++ < timeout_limit) {
         const std::size_t next_position =
             (std::min)(current_position + sizeof(NFCRequestState::raw_data), buffer.size());
@@ -575,7 +566,6 @@ Common::Input::DriverResult NfcProtocol::WriteMifareData(
             return Common::Input::DriverResult::ErrorReadingData;
         }
 
-        // Increase position when data is confirmed by the joycon
         if (output.mcu_report == MCUReport::NFCState &&
             (output.mcu_data[1] << 8) + output.mcu_data[0] == 0x0500 &&
             output.mcu_data[3] == block_id) {
@@ -588,7 +578,6 @@ Common::Input::DriverResult NfcProtocol::WriteMifareData(
         return result;
     }
 
-    // Wait for reply and ignore the output data
     while (tries++ < timeout_limit) {
         result = SendNextPackageRequest(output, package_index);
         const auto nfc_status = static_cast<NFCStatus>(output.mcu_data[6]);
@@ -978,7 +967,6 @@ TagUUID NfcProtocol::GetTagUUID(std::span<const u8> data) const {
         return {};
     }
 
-    // crc byte 3 is omitted in this operation
     return {
         data[0], data[1], data[2], data[4], data[5], data[6], data[7],
     };
@@ -992,4 +980,4 @@ bool NfcProtocol::IsPolling() const {
     return is_polling;
 }
 
-} // namespace InputCommon::Joycon
+}

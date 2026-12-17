@@ -22,4 +22,4 @@ namespace Shader::Ampere {
     std::span<const Instruction> code, const LoweringOptions& options, bool uses_async_copy,
     const std::vector<u8>* branch_targets, const HostTranslateInfo& host_info);
 
-} // namespace Shader::Ampere
+}

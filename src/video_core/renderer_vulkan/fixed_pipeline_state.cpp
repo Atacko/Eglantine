@@ -28,39 +28,39 @@ constexpr size_t POINT = 0;
 constexpr size_t LINE = 1;
 constexpr size_t POLYGON = 2;
 constexpr std::array POLYGON_OFFSET_ENABLE_LUT = {
-    POINT,   // Points
-    LINE,    // Lines
-    LINE,    // LineLoop
-    LINE,    // LineStrip
-    POLYGON, // Triangles
-    POLYGON, // TriangleStrip
-    POLYGON, // TriangleFan
-    POLYGON, // Quads
-    POLYGON, // QuadStrip
-    POLYGON, // Polygon
-    LINE,    // LinesAdjacency
-    LINE,    // LineStripAdjacency
-    POLYGON, // TrianglesAdjacency
-    POLYGON, // TriangleStripAdjacency
-    POLYGON, // Patches
+    POINT,
+    LINE,
+    LINE,
+    LINE,
+    POLYGON,
+    POLYGON,
+    POLYGON,
+    POLYGON,
+    POLYGON,
+    POLYGON,
+    LINE,
+    LINE,
+    POLYGON,
+    POLYGON,
+    POLYGON,
 };
 
 constexpr std::array TOPOLOGY_CLASS_REPRESENTATIVE_LUT = {
-    Maxwell::PrimitiveTopology::Points,              // Points
-    Maxwell::PrimitiveTopology::Lines,               // Lines
-    Maxwell::PrimitiveTopology::LineLoop,            // LineLoop
-    Maxwell::PrimitiveTopology::LineStrip,           // LineStrip
-    Maxwell::PrimitiveTopology::Triangles,           // Triangles
-    Maxwell::PrimitiveTopology::Triangles,           // TriangleStrip
-    Maxwell::PrimitiveTopology::Triangles,           // TriangleFan
-    Maxwell::PrimitiveTopology::Triangles,           // Quads
-    Maxwell::PrimitiveTopology::Triangles,           // QuadStrip
-    Maxwell::PrimitiveTopology::Triangles,           // Polygon
-    Maxwell::PrimitiveTopology::LinesAdjacency,      // LinesAdjacency
-    Maxwell::PrimitiveTopology::LinesAdjacency,      // LineStripAdjacency
-    Maxwell::PrimitiveTopology::TrianglesAdjacency,  // TrianglesAdjacency
-    Maxwell::PrimitiveTopology::TrianglesAdjacency,  // TriangleStripAdjacency
-    Maxwell::PrimitiveTopology::Patches,             // Patches
+    Maxwell::PrimitiveTopology::Points,
+    Maxwell::PrimitiveTopology::Lines,
+    Maxwell::PrimitiveTopology::LineLoop,
+    Maxwell::PrimitiveTopology::LineStrip,
+    Maxwell::PrimitiveTopology::Triangles,
+    Maxwell::PrimitiveTopology::Triangles,
+    Maxwell::PrimitiveTopology::Triangles,
+    Maxwell::PrimitiveTopology::Triangles,
+    Maxwell::PrimitiveTopology::Triangles,
+    Maxwell::PrimitiveTopology::Triangles,
+    Maxwell::PrimitiveTopology::LinesAdjacency,
+    Maxwell::PrimitiveTopology::LinesAdjacency,
+    Maxwell::PrimitiveTopology::TrianglesAdjacency,
+    Maxwell::PrimitiveTopology::TrianglesAdjacency,
+    Maxwell::PrimitiveTopology::Patches,
 };
 
 bool IsDualSourceBlendFactor(Maxwell::Blend::Factor factor) {
@@ -105,7 +105,7 @@ void RefreshXfbState(VideoCommon::TransformFeedbackState& state, const Maxwell& 
                            });
     state.varyings = regs.stream_out_layout;
 }
-} // Anonymous namespace
+}
 
 bool DrawsPolygonOutline(const Maxwell& regs, Maxwell::PrimitiveTopology topology) {
     using Topology = Maxwell::PrimitiveTopology;
@@ -171,12 +171,10 @@ void FixedPipelineState::SetupDirtyRegisters(Tegra::Engines::Maxwell3D& maxwell3
     TRACK(line_stipple_params);
     TRACK(point_size);
     TRACK(vertex_attrib_format);
-    // Dual-source blending is part of the key even with dynamic blending.
     TRACK(blend);
     TRACK(blend_per_target_enabled);
     TRACK(blend_per_target);
     TRACK(iterated_blend);
-    // Aliases affect the pipeline's color formats even with dynamic write masks.
     TRACK(rt);
     TRACK(rt_control);
     TRACK(color_mask_common);
@@ -284,7 +282,6 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
     tessellation_spacing.Assign(static_cast<u32>(regs.tessellation.params.spacing.Value()));
     tessellation_clockwise.Assign(regs.tessellation.params.output_primitives.Value() ==
                                   Maxwell::Tessellation::OutputPrimitives::Triangles_CW);
-    // The field holds 1..32 points; an unset (0) or oversized register would wrap or truncate.
     patch_control_points_minus_one.Assign(std::clamp<u32>(regs.patch_vertices, 1, 32) - 1);
     default_tessellation_levels = {};
     if (topology_ == Maxwell::PrimitiveTopology::Patches &&
@@ -328,7 +325,6 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
         sample_locations = std::bit_cast<std::array<u32, 4>>(regs.multisample_sample_locations);
     }
     const auto& guest_sample_mask = regs.sample_mask_pos;
-    // Vulkan provides one mask for all four positions of the guest's pixel grid.
     if (guest_sample_mask.x0_y0 == guest_sample_mask.x1_y0 &&
         guest_sample_mask.x0_y0 == guest_sample_mask.x0_y1 &&
         guest_sample_mask.x0_y0 == guest_sample_mask.x1_y1) {
@@ -359,7 +355,6 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
         }
     }
 
-    // Quad conversion puts the guest's provoking vertex first in both host triangles.
     const bool converted_quad = topology_ == Maxwell::PrimitiveTopology::Quads ||
                                 topology_ == Maxwell::PrimitiveTopology::QuadStrip;
     provoking_vertex_last.Assign(use_last_provoking_vertex && !converted_quad);
@@ -380,10 +375,6 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
         const auto format = (unused & (1U << i)) ? Tegra::RenderTargetFormat::NONE : regs.rt[i].format;
         color_formats[i] = static_cast<u8>(format);
     }
-    // The reference is part of the pipeline only while the test compares with it: title 1
-    // animates the register with the test off (text fading in and out), which made a new
-    // pipeline, translated on the GPU thread, for every value (~84% of its runtime pipelines).
-    // Fast mode groups nearby alpha references to avoid building a pipeline for each step of a fade.
     if (regs.alpha_test_enabled == 0) {
         alpha_test_ref = 0;
     } else {
@@ -401,16 +392,15 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
 
     if (maxwell3d.dirty.flags[Dirty::VertexInput]) {
         if (features.has_dynamic_vertex_input) {
-            // Dirty flag will be reset by the command buffer update
             static constexpr std::array LUT{
-                0u, // Invalid
-                1u, // SignedNorm
-                1u, // UnsignedNorm
-                2u, // SignedInt
-                3u, // UnsignedInt
-                1u, // UnsignedScaled
-                1u, // SignedScaled
-                1u, // Float
+                0u,
+                1u,
+                1u,
+                2u,
+                3u,
+                1u,
+                1u,
+                1u,
             };
             const auto& attrs = regs.vertex_attrib_format;
             attribute_types = 0;
@@ -481,7 +471,6 @@ void FixedPipelineState::Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFe
     }
     if (!dynamic_vertex_input && features.has_static_vertex_repack) {
         const u32 repack_mask = VertexRepackMask(regs);
-        // Refresh from guest values even when only the stride changed: offsets must not accumulate.
         for (size_t index = 0; index < attributes.size(); ++index) {
             const auto& input = regs.vertex_attrib_format[index];
             attributes[index].offset.Assign(RepackedVertexOffset(repack_mask, input.buffer, input.offset));
@@ -502,7 +491,6 @@ void FixedPipelineState::BlendingAttachment::Refresh(const Maxwell& regs, size_t
     mask_b.Assign(mask.B);
     mask_a.Assign(mask.A);
 
-    // TODO: C++20 Use templated lambda to deduplicate code
     if (!regs.blend.enable[index]) {
         return;
     }
@@ -518,8 +506,6 @@ void FixedPipelineState::BlendingAttachment::Refresh(const Maxwell& regs, size_t
     };
 
     if (!regs.blend_per_target_enabled) {
-        // Temporary workaround for games that use iterated blending
-        // even when dynamic blending is off so overrides work with EDS = 0 as well
         if (regs.iterated_blend.enable && Settings::values.use_squashed_iterated_blend) {
             equation_rgb.Assign(PackBlendEquation(Maxwell::Blend::Equation::Add_GL));
             equation_a.Assign(PackBlendEquation(Maxwell::Blend::Equation::Add_GL));
@@ -540,7 +526,6 @@ void FixedPipelineState::BlendingAttachment::Refresh(const Maxwell& regs, size_t
 void FixedPipelineState::DynamicState::Refresh(const Maxwell& regs) {
     u32 packed_front_face = PackFrontFace(regs.gl_front_face);
     if (regs.window_origin.flip_y != 0) {
-        // Flip front face
         packed_front_face = 1 - packed_front_face;
     }
 
@@ -618,15 +603,11 @@ bool FixedPipelineState::operator==(const FixedPipelineState& rhs) const noexcep
 }
 
 u32 FixedPipelineState::PackComparisonOp(Maxwell::ComparisonOp op) noexcept {
-    // OpenGL enums go from 0x200 to 0x207 and the others from 1 to 8
-    // If we subtract 0x200 to OpenGL enums and 1 to the others we get a 0-7 range.
-    // Perfect for a hash.
     const u32 value = static_cast<u32>(op);
     return value - (value >= 0x200 ? 0x200 : 1);
 }
 
 Maxwell::ComparisonOp FixedPipelineState::UnpackComparisonOp(u32 packed) noexcept {
-    // Read PackComparisonOp for the logic behind this.
     return static_cast<Maxwell::ComparisonOp>(packed + 1);
 }
 
@@ -670,8 +651,6 @@ Maxwell::StencilOp::Op FixedPipelineState::UnpackStencilOp(u32 packed) noexcept 
 }
 
 u32 FixedPipelineState::PackCullFace(Maxwell::CullFace cull) noexcept {
-    // FrontAndBack is 0x408, by subtracting 0x406 in it we get 2.
-    // Individual cull faces are in 0x404 and 0x405, subtracting 0x404 we get 0 and 1.
     const u32 value = static_cast<u32>(cull);
     return value - (value == 0x408 ? 0x406 : 0x404);
 }
@@ -825,4 +804,4 @@ Maxwell::Blend::Factor FixedPipelineState::UnpackBlendFactor(u32 packed) noexcep
     return LUT[packed];
 }
 
-} // namespace Vulkan
+}

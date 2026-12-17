@@ -177,7 +177,7 @@ void PromoteHalfPair(IR::IREmitter& ir, IR::F16F32F64& lhs, IR::F16F32F64& rhs) 
     return ir.BitCast<IR::F32>(IR::U32{ir.Select(is_zero, ir.Imm32(0U), signed_bits)});
 }
 
-} // Anonymous namespace
+}
 
 TranslatorVisitor::HalfOperand TranslatorVisitor::HalfSource(const Instruction& insn, u32 which) {
     if (which == 0U) {
@@ -242,7 +242,7 @@ void TranslatorVisitor::F2F(const Instruction& insn) {
 }
 
 void TranslatorVisitor::F2F_64(const Instruction& insn) {
-    if (insn.Bits(75, 2) == 3U) { // F2F.F64.F32 is exact
+    if (insn.Bits(75, 2) == 3U) {
         const IR::F32 narrow{ir.FPAbsNeg(F(insn.Bits(32, 8)), insn.Bits(62, 1) != 0U,
                                          insn.Bits(63, 1) != 0U)};
         D(insn.Bits(16, 8), IR::F64{ir.FPConvert(64, narrow)});
@@ -514,7 +514,6 @@ void TranslatorVisitor::HMNMX2(const Instruction& insn) {
 void TranslatorVisitor::FSWZADD(const Instruction& insn) {
     const u32 dest = insn.Bits(16, 8);
     const u32 swizzle = insn.words[1];
-    // Maxwell's lane codes 1 and 2 are swapped compared to Ampere (nvdisasm PP/PN/NP/ZP).
     const u32 ir_swizzle = ((swizzle & 0x55U) << 1) | ((swizzle & 0xaaU) >> 1);
     const IR::FpControl control{
         .no_contraction = false,
@@ -745,4 +744,4 @@ void TranslatorVisitor::I2FP(const Instruction& insn) {
                                                insn.Bits(78, 2)));
 }
 
-} // namespace Shader::Ampere
+}

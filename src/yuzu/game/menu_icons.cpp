@@ -16,7 +16,6 @@
 namespace MenuIcons {
 namespace {
 
-/// Every glyph is drawn on a 20x20 grid and scaled to the menu's icon size.
 constexpr int Grid = 20;
 constexpr int IconSize = 16;
 constexpr qreal StrokeWidth = 1.7;
@@ -31,7 +30,6 @@ QPolygonF Star() {
     return polygon;
 }
 
-/// A four-point star with concave sides, used for the shader glyphs.
 QPainterPath Sparkle(qreal cx, qreal cy, qreal radius) {
     const qreal waist = radius * 0.16;
     QPainterPath path;
@@ -71,7 +69,6 @@ void DrawGlyph(QPainter& p, Glyph glyph, const QColor& color) {
         p.drawPolygon(QPolygonF{QPointF(6, 3.5), QPointF(6, 16.5), QPointF(16.5, 10)});
         break;
     case Glyph::Configure:
-        // Three sliders.
         filled();
         for (int i = 0; i < 3; ++i) {
             const qreal y = 4.5 + i * 5.5;
@@ -97,12 +94,10 @@ void DrawGlyph(QPainter& p, Glyph glyph, const QColor& color) {
         outline();
         p.drawRoundedRect(QRectF(3.2, 3.2, 13.6, 13.6), 1.8, 1.8);
         filled();
-        // Shutter at the top, label at the bottom.
         p.drawRect(QRectF(6.8, 3.4, 6.4, 4.2));
         p.drawRoundedRect(QRectF(6.0, 10.4, 8.0, 6.2), 0.8, 0.8);
         break;
     case Glyph::ModData: {
-        // A brush, tilted so the handle points to the top right.
         filled();
         p.save();
         p.translate(10.5, 9.5);
@@ -247,7 +242,7 @@ QPixmap Render(Glyph glyph, const QColor& color, qreal dpr) {
     return pixmap;
 }
 
-} // namespace
+}
 
 QIcon Make(Glyph glyph) {
     const QPalette palette = QApplication::palette();
@@ -267,4 +262,4 @@ QIcon Make(Glyph glyph) {
     return icon;
 }
 
-} // namespace MenuIcons
+}

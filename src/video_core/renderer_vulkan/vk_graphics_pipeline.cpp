@@ -71,7 +71,6 @@ using VideoCore::Surface::PixelFormatFromRenderTargetFormat;
 
 constexpr size_t NUM_STAGES = Maxwell::MaxShaderStage;
 
-// The stage of a program: task and mesh programs sit in the vertex and tessellation slots.
 VkShaderStageFlagBits StageFlag(const Shader::Info& info, VkShaderStageFlagBits slot_stage) {
     if (info.is_task) {
         return VK_SHADER_STAGE_TASK_BIT_EXT;
@@ -96,7 +95,6 @@ DescriptorLayoutBuilder MakeBuilder(const Device& device, std::span<const Shader
             VK_SHADER_STAGE_GEOMETRY_BIT,
             VK_SHADER_STAGE_FRAGMENT_BIT,
         };
-        // Mesh emulation: the mesh program's resources are read by its compute shader.
         const bool emulated{infos[index].is_mesh || infos[index].is_task};
         const VkShaderStageFlags stage{
             mesh_emulation && emulated
@@ -136,7 +134,6 @@ bool SupportsPrimitiveRestart(VkPrimitiveTopology topology) {
         VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY,
         VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY,
         VK_PRIMITIVE_TOPOLOGY_PATCH_LIST,
-        // VK_PRIMITIVE_TOPOLOGY_QUAD_LIST_EXT,
     };
     return std::ranges::find(unsupported_topologies, topology) == unsupported_topologies.end();
 }
@@ -144,7 +141,6 @@ bool SupportsPrimitiveRestart(VkPrimitiveTopology topology) {
 bool IsLine(VkPrimitiveTopology topology) {
     static constexpr std::array line_topologies{
         VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_STRIP,
-        // VK_PRIMITIVE_TOPOLOGY_LINE_LOOP_EXT,
     };
     return std::ranges::find(line_topologies, topology) != line_topologies.end();
 }
@@ -300,9 +296,6 @@ struct DefaultSpec {
 
 enum class LibraryBuild { Whole, Linked, Parts };
 
-// With VK_EXT_graphics_pipeline_library, every 10 s: pipelines linked from compiled parts,
-// pipelines compiled whole (and how many of those got no parts because no other pipeline shares
-// their shaders yet), and background part compiles (QueueLibraryParts), with their times.
 void ReportLibraryBuild(LibraryBuild kind, std::chrono::steady_clock::duration time,
                         bool parts_skipped = false) {
     static std::mutex mutex;
@@ -341,9 +334,8 @@ ConfigureFuncPtr ConfigureFunc(const std::array<VkShaderModule, NUM_STAGES>& mod
     return FindSpec<SimpleVertexSpec, SimpleVertexFragmentSpec, SimpleStorageSpec, SimpleImageSpec,
                     DefaultSpec>(modules, infos);
 }
-} // Anonymous namespace
+}
 
-// TODO(crueter): This is the worst-formatted code I have EVER seen
 GraphicsPipeline::GraphicsPipeline(
     Scheduler& scheduler_, BufferCache& buffer_cache_, TextureCache& texture_cache_,
     vk::PipelineCache& pipeline_cache_, VideoCore::ShaderNotify* shader_notify,
@@ -383,8 +375,6 @@ GraphicsPipeline::GraphicsPipeline(
         stage_infos[stage] = *info;
         for (auto& desc : stage_infos[stage].texture_descriptors) {
             if (desc.bindless) {
-                // Sampled through the table's set: no elements in set 0. The descriptor stays
-                // so the rescaling words keep the program's texture indices.
                 bindless_table = bindless_table_;
                 desc.count = 0;
             }
@@ -415,8 +405,6 @@ GraphicsPipeline::GraphicsPipeline(
         return info.stores[Shader::IR::Attribute::ViewportIndex] ||
                info.stores[Shader::IR::Attribute::ViewportMask];
     });
-    // The guest leaves render target components the fragment shader doesn't output untouched,
-    // while Vulkan writes undefined values to them (AMD writes garbage), so they are masked out.
     for (size_t rt = 0; rt < Maxwell::NumRenderTargets; ++rt) {
         color_output_mask |= u32{stage_infos[NUM_STAGES - 1].frag_color_components[rt]}
                              << (rt * 4);
@@ -434,16 +422,11 @@ GraphicsPipeline::GraphicsPipeline(
         ASSERT_MSG(bindless_table, "Program samples through the bindless table, which is off");
         builder.UseBindlessTable(bindless_table->Layout());
     }
-    // Mesh emulation binds one descriptor set to both the compute dispatch and the draw.
     uses_push_descriptor = !mesh_emulation && builder.CanUsePushDescriptor();
-    // The table is a descriptor set: no descriptor buffer beside it.
     uses_descriptor_buffer = !mesh_emulation && !bindless_table &&
                              builder.CanUseDescriptorBuffer() && descriptor_buffer_ring.IsValid();
-    // After every stage's descriptors: the output buffer, then with a task program its payload,
-    // offset and map buffers.
     const u32 emulation_buffers{mesh_emulation ? (mesh_emulation->has_task ? 4U : 1U) : 0U};
     num_descriptor_entries += emulation_buffers;
-    // Mesh emulation's layouts hold its own buffers: not shared.
     const auto make_layouts = [&](bool use_descriptor_buffer) {
         return layout_cache && !mesh_emulation
                    ? layout_cache->Get(builder, uses_push_descriptor, use_descriptor_buffer)
@@ -472,7 +455,6 @@ GraphicsPipeline::GraphicsPipeline(
     const VkDescriptorSetLayout set_layout{descriptor_set_layout};
     if (!uses_descriptor_buffer) {
         if (!uses_push_descriptor && mesh_emulation) {
-            // The set also holds the emulation's buffers.
             std::array<Shader::Info, NUM_STAGES + 1> bank_infos{};
             std::ranges::copy(stage_infos, bank_infos.begin());
             bank_infos.back().storage_buffers_descriptors.push_back({
@@ -484,8 +466,6 @@ GraphicsPipeline::GraphicsPipeline(
             descriptor_allocator =
                 descriptor_pool.Allocator(device, scheduler, set_layout, bank_infos);
             if (mesh_emulation->has_task) {
-                // The distribution pass: payload, offsets, map and arguments, plus its push
-                // constants (Shader::Backend::SPIRV::MeshEmulationDistributionConstants).
                 std::array<VkDescriptorSetLayoutBinding, 4> bindings{};
                 for (u32 binding = 0; binding < bindings.size(); ++binding) {
                     bindings[binding] = {
@@ -569,7 +549,6 @@ GraphicsPipeline::GraphicsPipeline(
                             key.Hash());
                 return;
             }
-            // Optional statistics must leave a usable pipeline available if the query fails.
             if (pipeline_statistics) {
                 try {
                     pipeline_statistics->Collect(device, *pipeline);
@@ -578,7 +557,6 @@ GraphicsPipeline::GraphicsPipeline(
                               exception.what());
                 }
             }
-            // Shared modules belong to the shader set. The driver owns the compiled code.
             for (vk::ShaderModule& module : spv_modules) {
                 module.reset();
             }
@@ -589,7 +567,6 @@ GraphicsPipeline::GraphicsPipeline(
             QueueLibraryParts(render_pass_cache);
         }
     }};
-    // Before the build: it frees the modules this looks at.
     configure_func = ConfigureFunc(modules, stage_infos);
     build_task = std::move(func);
     if (shader_notify) {
@@ -634,8 +611,6 @@ bool GraphicsPipeline::Nx2MayWriteMemory() const noexcept {
 }
 
 void GraphicsPipeline::RunBuild() {
-    // A draw or dispatch that needs the pipeline builds it on the scheduler thread instead of
-    // waiting for the worker queue, which can hold hundreds of builds, to reach it.
     if (build_claimed.exchange(true)) {
         return;
     }
@@ -648,7 +623,7 @@ bool ReuseTransitionKeys() {
     static constexpr bool enabled = true;
     return enabled;
 }
-} // namespace
+}
 
 GraphicsPipeline* GraphicsPipeline::Next(const GraphicsPipelineCacheKey& current_key) noexcept {
     static constexpr bool hash_transitions = true;
@@ -717,7 +692,6 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         Profile::Scope scope{Profile::Zone::SyncDescriptors};
         texture_cache.SynchronizeDescriptors(false);
     }
-    // Before this draw's views are resolved: resolving the table's can delete images.
     if (bindless_table) {
         bindless_table->Sync(texture_cache);
     }
@@ -727,12 +701,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const auto& regs{maxwell3d->regs};
     const bool uses_depth_feedback = depth_feedback != VideoCommon::DepthFeedback::None;
     if (uses_depth_feedback) {
-        // Resolve the depth attachment and its scale before looking up its sampled views.
         texture_cache.UpdateRenderTargets(false);
     }
     const auto& scissor = regs.scissor_test[0];
-    // This is the unscaled upper-left case of UpdateScissorsState. Other raster state
-    // and shaders with writes outside the attachment use full feedback snapshots.
     if (regs.rt_control.count != 0 &&
         regs.rt[regs.rt_control.Map(0)].width >= VideoCommon::MinFeedbackRegionWidth &&
         regs.viewport_scale_offset_enabled &&
@@ -801,7 +772,6 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             return true;
         }
         const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
-        // A stage's handles mostly sit in one constant buffer page: translate it once.
         Tegra::MemoryManager::ReadPageCache handle_page{};
         const bool cache_handles{
             VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::HandlePageCache)};
@@ -822,7 +792,6 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
             if (desc.handle_program != ~0U) {
-                // Read by the shader from a storage buffer: computed for this draw.
                 const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
                     return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
                                                                   : GPUVAddr{};
@@ -1121,7 +1090,6 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     }
     if (has_render_area_push_constants) [[unlikely]] {
         render_area.uses_render_area = true;
-        // Switch 2 titles may never program the surface clip; use colour target 0 then.
         const u32 clip_width = regs.surface_clip.width, clip_height = regs.surface_clip.height;
         const bool clip_set = clip_width != 0 && clip_height != 0;
         render_area.words = {static_cast<float>(clip_set ? clip_width : u32{regs.rt[0].width}),
@@ -1133,7 +1101,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         }
         guest_descriptor_queue.AddBuffer(mesh_output_buffer, mesh_output_offset, mesh_output_size);
         if (mesh_emulation->has_task) {
-            for (size_t index = 0; index < 3; ++index) { // payload, offsets, arguments
+            for (size_t index = 0; index < 3; ++index) {
                 const MeshEmulationBuffer& task_buffer{mesh_task_buffers[index]};
                 if (!task_buffer.buffer) {
                     return false;
@@ -1173,9 +1141,6 @@ const Framebuffer* GraphicsPipeline::DrawFramebuffer() const {
     return texture_cache.GetFramebuffer(color_slots);
 }
 
-/// Writes the descriptors the stages queued and the push constants, then records the draw's state
-/// and bindings. Returns false, and the draw is skipped, when the queued descriptor count does not
-/// match the pipeline or no descriptor memory can be reserved.
 bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                      const RenderAreaPushConstant& render_area,
                                      bool is_indexed) {
@@ -1220,22 +1185,14 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     }
 
     const Framebuffer* const framebuffer = DrawFramebuffer();
-    // The set the emulation's dispatch commits and its draw binds. Per draw: the dispatches of
-    // a render pass's emulated draws can all run before the pass (RecordBeforeRenderPass).
     std::shared_ptr<VkDescriptorSet> mesh_set_slot;
     if (mesh_emulation) {
         mesh_set_slot = std::make_shared<VkDescriptorSet>(VkDescriptorSet{VK_NULL_HANDLE});
-        // The mesh program runs as a compute dispatch outside the render pass and writes the
-        // triangles the draw then reads; both use the descriptor set committed here. When the
-        // draw's render pass is already active, the dispatch runs before that pass instead of
-        // ending it (unless the pass wrote storage the dispatch could read).
         const bool before_pass{scheduler.CanRecordBeforeRenderPass(framebuffer->Handle())};
         if (!before_pass) {
             scheduler.RequestOutsideRenderPassOperationContext();
         }
         if (!IsBuilt()) {
-            // The dispatches need the compute pipelines; the draw's own build wait comes after
-            // them (and after the whole pass's hoisted work).
             const auto wait_built = [this](vk::CommandBuffer) {
                 RunBuild();
                 std::unique_lock lock{build_mutex};
@@ -1252,8 +1209,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             }
         }
         if (before_pass) {
-            // Before the pass: the same programs, one command per stage, without barriers of
-            // their own (the scheduler puts one between stages for all the pass's draws).
             const bool has_task{mesh_emulation->has_task};
             const auto program_state = [this, rescaling_data = rescaling.Data(),
                                         is_rescaling = texture_cache.IsRescaling(),
@@ -1282,7 +1237,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                 cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, set,
                                           nullptr);
             };
-            // The first stage commits the draw's set; the later ones skip when it did not.
             const auto commit_set = [this, descriptor_data, groups = mesh_groups,
                                      set_slot = mesh_set_slot, has_task]() -> VkDescriptorSet {
                 if (!pipeline || !mesh_compute_pipeline || groups == 0 ||
@@ -1308,7 +1262,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                         cmdbuf.Dispatch(groups, 1, 1);
                     });
             } else {
-                // 1. One task workgroup per draw group writes its payload.
                 scheduler.RecordBeforeRenderPass(
                     Scheduler::PrePassStage::Task,
                     [this, commit_set, program_state, groups = mesh_groups](vk::CommandBuffer cmdbuf) {
@@ -1320,7 +1273,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                         program_state(cmdbuf, set);
                         cmdbuf.Dispatch(groups, 1, 1);
                     });
-                // 2. Distribution: the mesh dispatch and draw arguments.
                 scheduler.RecordBeforeRenderPass(
                     Scheduler::PrePassStage::Distribution,
                     [this, groups = mesh_groups, capacity = mesh_capacity,
@@ -1368,7 +1320,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                              sizeof(constants), &constants);
                         cmdbuf.Dispatch(1, 1, 1);
                     });
-                // 3. The mesh workgroups the tasks asked for.
                 scheduler.RecordBeforeRenderPass(
                     Scheduler::PrePassStage::Mesh,
                     [this, program_state, task_buffers = mesh_task_buffers,
@@ -1396,7 +1347,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                 device.GetLogical().UpdateDescriptorSet(descriptor_set, descriptor_update_template,
                                                         descriptor_data);
                 *set_slot = descriptor_set;
-                // The task and mesh programs read the draw's push constants and descriptors.
                 const auto bind_program_state = [&] {
                     constexpr VkShaderStageFlags push_stages{VK_SHADER_STAGE_ALL_GRAPHICS |
                                                              VK_SHADER_STAGE_COMPUTE_BIT};
@@ -1431,9 +1381,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                     };
                     cmdbuf.PipelineBarrier(src_stages, dst_stages, 0, barrier);
                 };
-                // The scheduler orders earlier compute writes only before the next render pass
-                // (COMPUTE -> ALL_GRAPHICS); these dispatches run before it, and the programs read
-                // what the game's compute passes wrote (foliage instance lists, for one).
                 memory_barrier(VK_ACCESS_MEMORY_WRITE_BIT,
                                VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                                vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
@@ -1447,16 +1394,12 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                    VK_PIPELINE_STAGE_VERTEX_SHADER_BIT);
                     return;
                 }
-                // 1. One task workgroup per draw group writes its payload (mesh workgroup count at
-                //    word 1).
                 cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *task_compute_pipeline);
                 bind_program_state();
                 cmdbuf.Dispatch(groups, 1, 1);
                 memory_barrier(VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-                // 2. Distribution: each task's first mesh workgroup, the draw's place in the output
-                //    arena, and the mesh dispatch and draw arguments.
                 const VkDescriptorSet distribution_set{distribution_allocator.Commit()};
                 std::array<VkDescriptorBufferInfo, 4> buffer_infos{};
                 std::array<VkWriteDescriptorSet, 4> writes{};
@@ -1494,14 +1437,12 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                 cmdbuf.PushConstants(*distribution_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
                                      sizeof(constants), &constants);
                 cmdbuf.Dispatch(1, 1, 1);
-                // The host reads the arena counter once the submission finishes.
                 memory_barrier(VK_ACCESS_SHADER_WRITE_BIT,
                                VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
                                    VK_ACCESS_HOST_READ_BIT,
                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
                                    VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_HOST_BIT);
-                // 3. The mesh workgroups, as many as the tasks asked for (up to the arena's end).
                 cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_COMPUTE, *mesh_compute_pipeline);
                 bind_program_state();
                 cmdbuf.DispatchIndirect(task_buffers[2].buffer, task_buffers[2].offset);
@@ -1515,14 +1456,11 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     if (writes_storage) {
         scheduler.NoteRenderPassStores();
     }
-    // Depth writes, or a stencil test (its operations can write): what the feedback loop
-    // barrier (TextureCacheRuntime::BarrierFeedbackLoop) has to make visible.
     if (maxwell3d->regs.zeta_enable != 0 &&
         (maxwell3d->regs.depth_write_enabled != 0 || maxwell3d->regs.stencil_enable != 0)) {
         scheduler.NoteDepthStencilWrite();
     }
     if (!IsBuilt()) {
-        // Wait for the pipeline to be built
         const auto& regs{maxwell3d->regs};
         const auto& draw_state{maxwell3d->draw_manager.draw_state};
         const GPUVAddr rt0_addr{regs.rt[0].Address()};
@@ -1557,7 +1495,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         descriptor_set_layout && uses_descriptor_buffer &&
         scheduler.UpdateDescriptorBufferChunk(descriptor_buffer_chunk)};
 
-    // Log graphics pipeline binding
     if (bind_pipeline && GPU::Logging::IsActive() &&
         Settings::values.gpu_log_vulkan_calls.GetValue()) {
         const std::string pipeline_info = fmt::format("hash={:#016x}", key.Hash());
@@ -1593,7 +1530,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             }
         }
     }
-    // The mesh emulation binds its descriptor sets on every draw (dispatch and draw).
     if (descriptor_set_layout && !uses_descriptor_buffer &&
         (update_descriptors || mesh_emulation)) {
         scheduler.InvalidateDescriptorBuffer();
@@ -1693,14 +1629,11 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                                  Shader::Backend::SPIRV::RECTANGLE_TEXTURES_OFFSET,
                                  sizeof(rectangles), rectangles.data());
         }
-        // Set 0 first, then the table (set 1): binding set 1 before a push to set 0 left the
-        // validation layer applying the push to the previous pipeline's set 0 layout.
         [&] {
             if (!descriptor_set_layout) {
                 return;
             }
             if (mesh_emulation) {
-                // The set the emulation's dispatch committed (see above).
                 if (mesh_set_slot && *mesh_set_slot) {
                     cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout, 0,
                                               *mesh_set_slot, nullptr);
@@ -1737,8 +1670,6 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     return true;
 }
 
-/// Creates the Vulkan pipeline for `render_pass`. A mesh pipeline without VK_EXT_mesh_shader is
-/// built from the mesh emulation's vertex shader as a point, line or triangle list.
 GraphicsPipeline::~GraphicsPipeline() {
     if (library_parts_task) {
         std::scoped_lock lock{library_parts_task->mutex};
@@ -1748,11 +1679,8 @@ GraphicsPipeline::~GraphicsPipeline() {
 
 void GraphicsPipeline::QueueLibraryParts(RenderPassCache& render_pass_cache) {
     library_parts_task = std::make_shared<LibraryPartsTask>();
-    // The pipeline may be gone before the task runs: only `task` and `builds` are read before
-    // the cancellation check (the build workers outlive the part workers).
     library_part_workers->QueueWork([this, task = library_parts_task, builds = build_workers,
                                      &render_pass_cache] {
-        // After the builds draws wait for: compiling parts beside them slowed them down.
         for (int attempt = 0; attempt < 200 && builds && builds->PendingWork() != 0; ++attempt) {
             std::this_thread::sleep_for(std::chrono::milliseconds{5});
         }
@@ -1760,7 +1688,6 @@ void GraphicsPipeline::QueueLibraryParts(RenderPassCache& render_pass_cache) {
         if (task->cancelled) {
             return;
         }
-        // The build cleared its module handles; the shared set still holds the modules.
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             modules[stage] = *shader_set->modules[stage];
         }
@@ -1789,11 +1716,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
         return;
     }
     if (mesh_emulation) {
-        // The mesh program (stage 0, or mesh_stage after a task program in stage 0) is built as
-        // a compute shader, and so is the task program; the draw uses the vertex shader that
-        // reads the mesh program's output.
-        // Votes, ballots and shuffles span the guest's 32-thread warp, which a driver may split
-        // in compute shaders too (RDNA runs them wave64).
         const VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT compute_subgroup_size_ci{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO_EXT,
             .pNext = nullptr,
@@ -1916,8 +1838,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
         }
     } else {
         if (has_tess_stages) {
-            // The Vulkan spec requires patch list IA topology be used with tessellation
-            // shader stages. Forcing it fixes a crash on some drivers
             LOG_WARNING(Render_Vulkan,
                         "Patch topology not used with tessellation, using patch list");
             input_assembly_topology = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
@@ -1929,7 +1849,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
         .flags = 0,
         .topology = input_assembly_topology,
         .primitiveRestartEnable =
-        // MoltenVK/Metal always has primitive restart enabled and cannot disable it
         device.IsMoltenVK() ? VK_TRUE :
         (dynamic.primitive_restart_enable != 0 &&
                 ((input_assembly_topology != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST &&
@@ -1995,7 +1914,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
         .depthBiasClamp = 0.0f,
         .depthBiasSlopeFactor = 0.0f,
         .lineWidth = 1.0f,
-        // TODO(alekpop): Transfer from regs
     };
     const bool smooth_lines_supported =
         device.IsExtLineRasterizationSupported() && device.SupportsSmoothLines();
@@ -2113,8 +2031,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
         if (key.state.use_coverage_modulation_table) {
             const u32 count = raster_samples / color_samples;
             for (u32 i = 0; i < count; ++i) {
-                // Maxwell indexes its 16 entries by the covered fraction. Vulkan uses the
-                // number of covered samples directly.
                 const u32 entry = (i + 1) * 16 / count - 1;
                 const u32 word = key.state.coverage_modulation_table[entry / 4];
                 modulation_table[i] = float((word >> ((entry % 4) * 8)) & 0xff) / 128.0f;
@@ -2226,17 +2142,13 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
         };
         dynamic_states.insert(dynamic_states.end(), extended.begin(), extended.end());
 
-        // Buffer binding sets strides with vkCmdBindVertexBuffers2 even when vertex input
-        // is dynamic. Both states must be enabled; the last setter supplies the stride.
         dynamic_states.push_back(VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE_EXT);
     }
 
-    // VK_DYNAMIC_STATE_VERTEX_INPUT_EXT
     if (key.state.dynamic_vertex_input) {
         dynamic_states.push_back(VK_DYNAMIC_STATE_VERTEX_INPUT_EXT);
     }
 
-    // EDS2 - Core (3 states)
     if (key.state.extended_dynamic_state_2) {
         static constexpr std::array extended2{
             VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE_EXT,
@@ -2246,12 +2158,10 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
         dynamic_states.insert(dynamic_states.end(), extended2.begin(), extended2.end());
     }
 
-    // EDS2 - LogicOp (granular)
     if (key.state.extended_dynamic_state_2_logic_op) {
         dynamic_states.push_back(VK_DYNAMIC_STATE_LOGIC_OP_EXT);
     }
 
-    // EDS3 - Blending (composite: 3 states)
     if (key.state.extended_dynamic_state_3_blend) {
         static constexpr std::array extended3{
             VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
@@ -2261,12 +2171,10 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
         dynamic_states.insert(dynamic_states.end(), extended3.begin(), extended3.end());
     }
 
-    // VK_EXT_color_write_enable fallback for fully on/off render targets when EDS3 blending is not available.
     if (!key.state.extended_dynamic_state_3_blend && key.state.color_write_enable_dynamic) {
         dynamic_states.push_back(VK_DYNAMIC_STATE_COLOR_WRITE_ENABLE_EXT);
     }
 
-    // EDS3 - Enables (composite: per-feature)
     if (key.state.extended_dynamic_state_3_enables) {
         if (device.SupportsDynamicState3DepthClampEnable()) {
             dynamic_states.push_back(VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT);
@@ -2293,7 +2201,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
 
     const bool is_mesh{IsMeshPipeline()};
     if (is_mesh) {
-        // Mesh pipelines have no vertex input or input assembly.
         dynamic_states.erase(std::remove_if(dynamic_states.begin(), dynamic_states.end(),
                                             [](VkDynamicState state) {
                                                 return state == VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT ||
@@ -2323,17 +2230,14 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
             continue;
         }
         if (mesh_emulation && mesh_emulation->has_task && stage == mesh_emulation->mesh_stage) {
-            continue; // the mesh program runs as a compute shader
+            continue;
         }
         const Shader::Info& info{stage_infos[stage]};
-        // Mesh emulation: stage 0 is the vertex shader reading the compute pass's output.
         const bool emulated_vertex{mesh_emulation && stage == 0};
         const VkShaderStageFlagBits stage_flag{
             emulated_vertex
                 ? VK_SHADER_STAGE_VERTEX_BIT
                 : StageFlag(info, MaxwellToVK::ShaderStage(Shader::StageFromIndex(stage)))};
-        // Votes, ballots and shuffles span the guest's 32-thread warp. A driver free to pick a
-        // narrower subgroup (Intel runs mesh shaders SIMD16) splits the warp and breaks them.
         const bool force_warp_size = !emulated_vertex && info.UsesWarpOps() &&
                                      device.IsExtSubgroupSizeControlSupported() &&
                                      device.IsGuestWarpSizeSupported(stage_flag);
@@ -2347,7 +2251,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
             .pSpecializationInfo = nullptr,
         };
     }
-    // Mesh emulation draws a plain point, line or triangle list without vertex attributes.
     const VkPipelineVertexInputStateCreateInfo emulation_vertex_input{
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
         .pNext = nullptr,
@@ -2401,10 +2304,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
         .basePipelineHandle = nullptr,
         .basePipelineIndex = 0,
     };
-    // Pipelines sharing a shader set link when every library part is compiled already (a few
-    // ms). Otherwise they compile whole, which the driver's cache serves like with the library
-    // off: compiling missing parts first took up to a second for passes a frame waits for.
-    // Parts for later pipelines come from QueueLibraryParts.
     if (library_cache && shader_set && !mesh_emulation) {
         try {
             if (parts_only) {
@@ -2425,8 +2324,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
     linked_from_parts = linked;
     const bool can_fill_parts = !linked && fill_library_parts && library_cache && shader_set &&
                                 library_part_workers && !mesh_emulation;
-    // Parts are keyed by the shader set, so a set no other pipeline uses would compile four
-    // parts nothing links from, beside the whole pipeline: about twice the driver work.
     const bool shared_set =
         can_fill_parts && shader_set->pipelines.load(std::memory_order_relaxed) > 1;
     compiled_whole_for_library = can_fill_parts && shared_set;
@@ -2440,7 +2337,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
                            can_fill_parts && !shared_set);
     }
 
-    // Log graphics pipeline creation
     if (GPU::Logging::IsActive()) {
         const std::string pipeline_info = fmt::format(
             "GraphicsPipeline created: stages={}, attachments={}",
@@ -2452,7 +2348,6 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass, bool parts_only) {
 }
 
 std::string GraphicsPipeline::StageDebugJson() const {
-    // Names of StageCache's ReadKind (stage_cache.cpp), in its order.
     static constexpr std::array<const char*, 8> kinds{
         "cbuf",           "storage_pointer", "indirect_storage_pointer", "texture_type",
         "texture_format", "texture_integer", "viewport_transform",       "replacement",
@@ -2492,4 +2387,4 @@ void GraphicsPipeline::Validate() {
     ASSERT(num_images == num_image_elements);
 }
 
-} // namespace Vulkan
+}

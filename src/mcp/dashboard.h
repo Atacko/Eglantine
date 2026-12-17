@@ -6,12 +6,9 @@
 
 #pragma once
 
-// Read-only web dashboard served at GET / by the MCP server: watch what an agent is doing
-// (screen, status, live timeline). It has no controls on purpose.
 
 namespace Mcp {
 
-/// The whole dashboard page. It polls /status.json and /screen.png and reads /stream/timeline.
 inline constexpr const char* kDashboardHtml = R"HTML(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Eglantine MCP</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -141,4 +138,4 @@ screen();
 </script></body></html>
 )HTML";
 
-} // namespace Mcp
+}

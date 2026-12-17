@@ -29,7 +29,6 @@ Common::Input::DriverResult JoyconCommonProtocol::GetDeviceType(ControllerType& 
     const auto result = ReadSPI(SpiAddress::DEVICE_TYPE, controller_type);
 
     if (result == Common::Input::DriverResult::Success) {
-        // Fallback to 3rd party pro controllers
         if (controller_type == ControllerType::None) {
             controller_type = ControllerType::Pro;
         }
@@ -190,7 +189,6 @@ Common::Input::DriverResult JoyconCommonProtocol::ReadRawSPI(SpiAddress addr,
         return Common::Input::DriverResult::WrongReply;
     }
 
-    // Remove header from output
     memcpy(output.data(), response.command_data.data() + HeaderSize, packet_data.size);
     return Common::Input::DriverResult::Success;
 }
@@ -293,7 +291,6 @@ Common::Input::DriverResult JoyconCommonProtocol::WaitSetMCUMode(ReportMode repo
     return Common::Input::DriverResult::Success;
 }
 
-// crc-8-ccitt / polynomial 0x07 look up table
 constexpr std::array<u8, 256> mcu_crc8_table = {
     0x00, 0x07, 0x0E, 0x09, 0x1C, 0x1B, 0x12, 0x15, 0x38, 0x3F, 0x36, 0x31, 0x24, 0x23, 0x2A, 0x2D,
     0x70, 0x77, 0x7E, 0x79, 0x6C, 0x6B, 0x62, 0x65, 0x48, 0x4F, 0x46, 0x41, 0x54, 0x53, 0x5A, 0x5D,
@@ -321,4 +318,4 @@ u8 JoyconCommonProtocol::CalculateMCU_CRC8(u8* buffer, u8 size) const {
     return crc8;
 }
 
-} // namespace InputCommon::Joycon
+}

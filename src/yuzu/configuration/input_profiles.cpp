@@ -29,7 +29,7 @@ std::filesystem::path GetNameWithoutExtension(std::filesystem::path filename) {
     return filename.replace_extension();
 }
 
-} // namespace
+}
 
 InputProfiles::InputProfiles() {
     const auto input_profile_loc = FS::GetEdenPath(FS::EdenPath::ConfigDir) / "input";

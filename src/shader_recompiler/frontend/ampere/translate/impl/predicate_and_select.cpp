@@ -48,7 +48,6 @@ namespace {
 
 [[nodiscard]] IR::U1 EvalPredLUT3(IR::IREmitter& ir, const IR::U1& a, const IR::U1& b,
                                   const IR::U1& c, u32 lut) {
-    // Bit index is (a << 2) | (b << 1) | c
     if (((lut ^ (lut >> 1)) & 0x55U) == 0U) {
         const u32 t4 = ((lut >> 0) & 1U) | (((lut >> 2) & 1U) << 1) | (((lut >> 4) & 1U) << 2) |
                        (((lut >> 6) & 1U) << 3);
@@ -81,7 +80,7 @@ namespace {
     return IR::U1{ir.Select(a, hi_res, lo_res)};
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::ISETP(const Instruction& insn) {
     const u32 opcode = insn.Bits(0, 12);
@@ -100,7 +99,6 @@ void TranslatorVisitor::ISETP(const Instruction& insn) {
 
     IR::U1 comparison;
     if (!is_uniform && insn.Bits(72, 1)) {
-        // 64-bit extended integer compare: low-word result comes in bits 68..71.
         const IR::U1 low_pred = P(insn.Bits(68, 4));
         const IR::U1 eq_hi = ir.IEqual(a, b);
         switch (cmp_op) {
@@ -240,4 +238,4 @@ void TranslatorVisitor::CSMTEST(const Instruction& insn) {
     SetP(insn.Bits(84, 3), always_false);
 }
 
-} // namespace Shader::Ampere
+}

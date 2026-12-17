@@ -79,15 +79,15 @@ bool HasOpcode(const Shader::IR::Program& program, Shader::IR::Opcode op) {
     return false;
 }
 
-} // namespace
+}
 
 TEST_CASE("Ampere indexed constant loads retain narrow sizes", "[video_core][ampere]") {
     constexpr u32 Sched = 0x000fe200;
-    const Instruction load{{0x02147b82, 0, 0, 0}}; // LDC R20, c[0x0][R2]
+    const Instruction load{{0x02147b82, 0, 0, 0}};
     const Instruction ptr0{{0xff047624, 0x20U << 6, 0x078e00ff, Sched}};
     const Instruction ptr1{{0xff057624, 0x24U << 6, 0x078e00ff, Sched}};
-    const Instruction idx_from_tid{{0x00027919, 0, 33U << 8, Sched}}; // S2R R2, SR_TID_X
-    const Instruction stg20{{0x04007386, 20U, 0x0010a900U, Sched}};   // STG [R4], R20
+    const Instruction idx_from_tid{{0x00027919, 0, 33U << 8, Sched}};
+    const Instruction stg20{{0x04007386, 20U, 0x0010a900U, Sched}};
     const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
 
     REQUIRE(static_cast<bool>(AnalyzeProgram(std::array{load, exit})));
@@ -127,7 +127,6 @@ TEST_CASE("Ampere uniform constant loads retain narrow sizes", "[video_core][amp
     const Instruction stg8{{0x02007386, 8U, 0x0010a900U, Sched}};
     const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
 
-    // Star Fox: ULDC.U16 UR4, c[6][0x20].
     Instruction load{{0x00047ab9, 0x01800800, 0x00000400, 0x000fe200}};
     constexpr std::array<Shader::IR::Opcode, 6> expected_ops{
         Shader::IR::Opcode::GetCbufU8,  Shader::IR::Opcode::GetCbufS8,

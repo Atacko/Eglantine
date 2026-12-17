@@ -4,7 +4,6 @@
 # SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Built-in MCP (Model Context Protocol) server. See tools/mcp/README.md.
 
 add_library(mcp STATIC
     activity.h

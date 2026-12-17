@@ -11,7 +11,6 @@
 
 namespace Vulkan {
 
-/// A viewport coordinate of a rescaled render target; a downscale rounds to whole pixels.
 [[nodiscard]] inline float ScaleViewportValue(float value, float scale) {
     float new_value = value * scale;
     if (scale < 1.0f) {
@@ -22,7 +21,6 @@ namespace Vulkan {
     return new_value;
 }
 
-/// A scissor coordinate of a rescaled render target. A non-zero value never becomes zero.
 [[nodiscard]] constexpr s32 ScaleScissorValue(s32 value, u32 up_scale, u32 down_shift) {
     if (value == 0) {
         return 0;
@@ -37,7 +35,6 @@ namespace Vulkan {
                      : std::max<s32>(converted_value + accumulated, 1);
 }
 
-/// The 3D engine's surface clip, in the guest's pixels.
 struct SurfaceClip {
     u32 x{};
     u32 y{};
@@ -45,10 +42,6 @@ struct SurfaceClip {
     u32 height{};
 };
 
-/// The viewport of a draw with the viewport transform disabled. Its positions are pixels of the
-/// surface clip (PositionPass maps them to NDC by the guest's render area), so the viewport is the
-/// surface clip, at the render target's scale like every other viewport: unscaled, a rescaled
-/// target got only the guest-sized corner of the draw (DK at 2X lit only the top-left quarter).
 [[nodiscard]] inline VkViewport UntransformedViewport(SurfaceClip clip, bool lower_left,
                                                       float scale) {
     const float x = ScaleViewportValue(static_cast<float>(clip.x), scale);
@@ -71,8 +64,6 @@ struct SurfaceClip {
     };
 }
 
-/// The scissor of a draw with the viewport transform disabled: the surface clip, scaled like the
-/// render target (see UntransformedViewport).
 [[nodiscard]] constexpr VkRect2D UntransformedScissor(SurfaceClip clip, bool lower_left,
                                                       u32 up_scale, u32 down_shift) {
     s32 x = static_cast<s32>(clip.x);
@@ -90,4 +81,4 @@ struct SurfaceClip {
     };
 }
 
-} // namespace Vulkan
+}

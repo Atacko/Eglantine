@@ -27,7 +27,7 @@ std::array<bool, SPACE> Contents(const Common::RangeSet<u64>& set) {
     return contents;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("RangeSet::Subtract leaves neighbours of the range alone", "[range_sets]") {
     Common::RangeSet<u64> set;
@@ -78,7 +78,6 @@ TEST_CASE("RangeSet stays sorted and joined, and its lookups match a per-address
     Common::RangeSet<u64> set;
     std::array<bool, SPACE> model{};
     for (int step = 0; step < 20000; ++step) {
-        // Mostly small ranges, so that the set holds many.
         const u64 base = rng() % SPACE;
         const u64 limit = rng() % 8 == 0 ? SPACE - base : (std::min<u64>)(16, SPACE - base);
         const u64 size = rng() % (limit + 1);
@@ -96,7 +95,6 @@ TEST_CASE("RangeSet stays sorted and joined, and its lookups match a per-address
         bool first = true;
         set.ForEach([&](u64 begin, u64 end) {
             REQUIRE(begin < end);
-            // Touching ranges would have joined.
             REQUIRE((first || previous_end < begin));
             previous_end = end;
             first = false;
@@ -135,7 +133,7 @@ TEST_CASE("RangeSet joins touching ranges and splits on a cut", "[range_sets]") 
     set.Add(10, 10);
     set.Add(30, 10);
     REQUIRE(count(set) == 2);
-    set.Add(20, 10); // Touches both.
+    set.Add(20, 10);
     REQUIRE(count(set) == 1);
     set.Subtract(20, 5);
     REQUIRE(count(set) == 2);

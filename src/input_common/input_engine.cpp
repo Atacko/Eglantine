@@ -522,4 +522,4 @@ void InputEngine::DeleteCallback(int key) {
     callback_list.erase(it);
 }
 
-} // namespace InputCommon
+}

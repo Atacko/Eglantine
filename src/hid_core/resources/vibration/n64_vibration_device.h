@@ -16,7 +16,6 @@ namespace Service::HID {
 class NpadVibration;
 struct IAbstractedPad;
 
-/// Handles Npad request from HID interfaces
 class NpadN64VibrationDevice final : public NpadVibrationBase {
 public:
     explicit NpadN64VibrationDevice();
@@ -30,4 +29,4 @@ public:
     Result SendValueInBool(bool is_vibrating);
     Result SendVibrationNotificationPattern(u32 pattern);
 };
-} // namespace Service::HID
+}

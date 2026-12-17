@@ -12,4 +12,4 @@ constexpr char SignToChar(T value) {
     return value >= 0 ? '+' : '-';
 }
 
-}  // namespace Dynarmic::Common
+}

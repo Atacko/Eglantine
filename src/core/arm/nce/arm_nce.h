@@ -56,7 +56,6 @@ protected:
     void RewindBreakpointInstruction() override {}
 
 private:
-    // Assembly definitions.
     static HaltReason ReturnToRunCodeByTrampoline(void* tpidr, GuestContext* ctx,
                                                   u64 trampoline_addr);
     static HaltReason ReturnToRunCodeByExceptionLevelChange(int tid, void* tpidr);
@@ -72,7 +71,6 @@ private:
     static void UnlockThreadParameters(void* tpidr);
 
 private:
-    // C++ implementation functions for assembly definitions.
     static void* RestoreGuestContext(void* raw_context);
     static void SaveGuestContext(GuestContext* ctx, void* raw_context);
     static bool HandleFailedGuestFault(GuestContext* ctx, void* info, void* raw_context);
@@ -86,16 +84,13 @@ private:
 public:
     Core::System& m_system;
 
-    // Members set on initialization.
     std::size_t m_core_index{};
     pid_t m_thread_id{-1};
 
-    // Core context.
     GuestContext m_guest_ctx{};
     Kernel::KThread* m_running_thread{};
 
-    // Stack for signal processing.
     std::unique_ptr<u8[]> m_stack{};
 };
 
-} // namespace Core
+}

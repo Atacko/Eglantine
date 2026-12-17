@@ -30,7 +30,6 @@ bool TouchDriver::IsRunning() const {
 }
 
 void TouchDriver::ProcessTouchScreenAutoTune() const {
-    // TODO
 }
 
 Result TouchDriver::WaitForDummyInput() {
@@ -70,7 +69,6 @@ Result TouchDriver::WaitForInput() {
             continue;
         }
 
-        // Only update position if touch is not on a special frame
         finger.position = current_touch.position;
     }
 
@@ -111,4 +109,4 @@ Core::HID::TouchScreenModeForNx TouchDriver::GetTouchMode() const {
     return touch_mode;
 }
 
-} // namespace Service::HID
+}

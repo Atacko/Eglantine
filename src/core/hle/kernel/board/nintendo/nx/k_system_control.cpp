@@ -32,7 +32,7 @@ constexpr const std::size_t RequiredNonSecureSystemMemorySizeViFatal = 0x200 * 4
 constexpr const std::size_t RequiredNonSecureSystemMemorySizeNvservices = 0x704 * 4_KiB;
 constexpr const std::size_t RequiredNonSecureSystemMemorySizeMisc = 0x80 * 4_KiB;
 
-} // namespace impl
+}
 
 constexpr const std::size_t RequiredNonSecureSystemMemorySize =
     impl::RequiredNonSecureSystemMemorySizeVi + impl::RequiredNonSecureSystemMemorySizeNvservices +
@@ -78,17 +78,16 @@ Smc::MemoryArrangement GetMemoryArrangeForInit() {
     }
     return Smc::MemoryArrangement_4GB;
 }
-} // namespace
+}
 
 size_t KSystemControl::Init::GetRealMemorySize() {
     return GetIntendedMemorySize();
 }
 
-// Initialization.
 size_t KSystemControl::Init::GetIntendedMemorySize() {
     switch (GetMemorySizeForInit()) {
     case Smc::MemorySize_4GB:
-    default: // All invalid modes should go to 4GB.
+    default:
         return 4_GiB;
     case Smc::MemorySize_6GB:
         return 6_GiB;
@@ -116,7 +115,6 @@ bool KSystemControl::Init::ShouldIncreaseThreadResourceLimit() {
 }
 
 std::size_t KSystemControl::Init::GetApplicationPoolSize() {
-    // Get the base pool size.
     const size_t base_pool_size = []() -> size_t {
         switch (GetMemoryArrangeForInit()) {
         case Smc::MemoryArrangement_4GB:
@@ -131,7 +129,6 @@ std::size_t KSystemControl::Init::GetApplicationPoolSize() {
         case Smc::MemoryArrangement_6GBForAppletDev:
             return 3285_MiB;
         case Smc::MemoryArrangement_8GB:
-            // Real kernel sets this to 4916_MiB. We are not debugging applets.
             return 6547_MiB;
         case Smc::MemoryArrangement_10GB:
             return 8178_MiB;
@@ -140,12 +137,10 @@ std::size_t KSystemControl::Init::GetApplicationPoolSize() {
         }
     }();
 
-    // Return (possibly) adjusted size.
     return base_pool_size;
 }
 
 size_t KSystemControl::Init::GetAppletPoolSize() {
-    // Get the base pool size.
     const size_t base_pool_size = []() -> size_t {
         switch (GetMemoryArrangeForInit()) {
         case Smc::MemoryArrangement_4GB:
@@ -169,13 +164,11 @@ size_t KSystemControl::Init::GetAppletPoolSize() {
         }
     }();
 
-    // Return (possibly) adjusted size.
     constexpr size_t ExtraSystemMemoryForAtmosphere = 33_MiB;
     return base_pool_size - ExtraSystemMemoryForAtmosphere - KTraceBufferSize;
 }
 
 size_t KSystemControl::Init::GetMinimumNonSecureSystemPoolSize() {
-    // Verify that our minimum is at least as large as Nintendo's.
     constexpr size_t MinimumSizeWithFatal = RequiredNonSecureSystemMemorySizeWithFatal;
     static_assert(MinimumSizeWithFatal >= 0x2C04000);
 
@@ -188,12 +181,10 @@ size_t KSystemControl::Init::GetMinimumNonSecureSystemPoolSize() {
 namespace {
 template <typename F>
 u64 GenerateUniformRange(u64 min, u64 max, F f) {
-    // Handle the case where the difference is too large to represent.
     if (max == (std::numeric_limits<u64>::max)() && min == (std::numeric_limits<u64>::min)()) {
         return f();
     }
 
-    // Iterate until we get a value in range.
     const u64 range_size = ((max + 1) - min);
     const u64 effective_max = ((std::numeric_limits<u64>::max)() / range_size) * range_size;
     while (true) {
@@ -203,7 +194,7 @@ u64 GenerateUniformRange(u64 min, u64 max, F f) {
     }
 }
 
-} // Anonymous namespace
+}
 
 u64 KSystemControl::GenerateRandomRange(u64 min, u64 max) {
     return GenerateUniformRange(min, max, Common::Random::GetMT19937());
@@ -213,22 +204,18 @@ size_t KSystemControl::CalculateRequiredSecureMemorySize(size_t size, u32 pool) 
     if (pool == static_cast<u32>(KMemoryManager::Pool::Applet)) {
         return 0;
     } else {
-        // return KSystemControlBase::CalculateRequiredSecureMemorySize(size, pool);
         return size;
     }
 }
 
 Result KSystemControl::AllocateSecureMemory(KernelCore& kernel, KVirtualAddress* out, size_t size,
                                             u32 pool) {
-    // Applet secure memory is handled separately.
     UNIMPLEMENTED_IF(pool == static_cast<u32>(KMemoryManager::Pool::Applet));
 
-    // Ensure the size is aligned.
     const size_t alignment =
         (pool == static_cast<u32>(KMemoryManager::Pool::System) ? PageSize : SecureAlignment);
     R_UNLESS(Common::IsAligned(size, alignment), ResultInvalidSize);
 
-    // Allocate the memory.
     const size_t num_pages = size / PageSize;
     const KPhysicalAddress paddr = kernel.MemoryManager().AllocateAndOpenContinuous(
         num_pages, alignment / PageSize,
@@ -236,33 +223,27 @@ Result KSystemControl::AllocateSecureMemory(KernelCore& kernel, KVirtualAddress*
                                      KMemoryManager::Direction::FromFront));
     R_UNLESS(paddr != 0, ResultOutOfMemory);
 
-    // Ensure we don't leak references to the memory on error.
     ON_RESULT_FAILURE {
         kernel.MemoryManager().Close(paddr, num_pages);
     };
 
-    // We succeeded.
     *out = KPageTable::GetHeapVirtualAddress(kernel, paddr);
     R_SUCCEED();
 }
 
 void KSystemControl::FreeSecureMemory(KernelCore& kernel, KVirtualAddress address, size_t size,
                                       u32 pool) {
-    // Applet secure memory is handled separately.
     UNIMPLEMENTED_IF(pool == static_cast<u32>(KMemoryManager::Pool::Applet));
 
-    // Ensure the size is aligned.
     const size_t alignment =
         (pool == static_cast<u32>(KMemoryManager::Pool::System) ? PageSize : SecureAlignment);
     ASSERT(Common::IsAligned(GetInteger(address), alignment));
     ASSERT(Common::IsAligned(size, alignment));
 
-    // Close the secure region's pages.
     kernel.MemoryManager().Close(KPageTable::GetHeapPhysicalAddress(kernel, address),
                                  size / PageSize);
 }
 
-// Insecure Memory.
 KResourceLimit* KSystemControl::GetInsecureMemoryResourceLimit(KernelCore& kernel) {
     return kernel.GetSystemResourceLimit();
 }
@@ -271,4 +252,4 @@ u32 KSystemControl::GetInsecureMemoryPool() {
     return static_cast<u32>(KMemoryManager::Pool::SystemNonSecure);
 }
 
-} // namespace Kernel::Board::Nintendo::Nx
+}

@@ -53,7 +53,6 @@ class GamesViewModel : ViewModel() {
     var lastScrollPosition: Int = 0
 
     init {
-        // Ensure keys are loaded so that ROM metadata can be decrypted.
         NativeLibrary.reloadKeys()
 
         getGameDirsAndExternalContent()
@@ -102,7 +101,6 @@ class GamesViewModel : ViewModel() {
             withContext(Dispatchers.IO) {
                 try {
                     if (firstStartup) {
-                        // Retrieve list of cached games
                         val storedGames =
                             PreferenceManager.getDefaultSharedPreferences(YuzuApplication.appContext)
                                 .getStringSet(GameHelper.KEY_GAMES, emptySet())
@@ -113,7 +111,6 @@ class GamesViewModel : ViewModel() {
                                 try {
                                     game = Json.decodeFromString(it)
                                 } catch (e: Exception) {
-                                    // We don't care about any errors related to parsing the game cache
                                     return@forEach
                                 }
 

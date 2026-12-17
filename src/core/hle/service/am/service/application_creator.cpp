@@ -25,11 +25,9 @@ namespace {
 Result CreateGuestApplication(SharedPointer<IApplicationAccessor>* out_application_accessor, Core::System& system, WindowSystem& window_system, u64 program_id) {
     FileSys::VirtualFile nca_raw{};
 
-    // Get the program NCA from storage.
     auto& storage = system.GetContentProviderUnion();
     nca_raw = storage.GetEntryRaw(program_id, FileSys::ContentRecordType::Program);
 
-    // Ensure we retrieved a program NCA.
     R_UNLESS(nca_raw != nullptr, ResultUnknown);
 
     std::vector<u8> control;
@@ -50,7 +48,7 @@ Result CreateGuestApplication(SharedPointer<IApplicationAccessor>* out_applicati
     R_SUCCEED();
 }
 
-} // namespace
+}
 
 IApplicationCreator::IApplicationCreator(Core::System& system_, WindowSystem& window_system)
     : ServiceFramework{system_, "IApplicationCreator"}, m_window_system{window_system} {
@@ -104,4 +102,4 @@ Result IApplicationCreator::CreateSystemApplication(
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

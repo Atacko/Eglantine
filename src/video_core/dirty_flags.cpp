@@ -71,10 +71,9 @@ void SetupDirtyRenderTargets(Maxwell3D::DirtyState::Tables& tables) {
 void SetupDirtyShaders(Maxwell3D::DirtyState::Tables& tables) {
     FillBlock(tables[0], OFF(pipelines), NUM(pipelines[0]) * Maxwell3D::Regs::MaxShaderProgram,
               Shaders);
-    // Task and mesh programs are translated with the mesh registers.
     FillBlock(tables[1], Maxwell3D::Regs::MeshControl, 4, Shaders);
 }
-} // Anonymous namespace
+}
 
 void SetupDirtyFlags(Maxwell3D::DirtyState::Tables& tables) {
     SetupDirtyVertexBuffers(tables);
@@ -84,4 +83,4 @@ void SetupDirtyFlags(Maxwell3D::DirtyState::Tables& tables) {
     SetupDirtyShaders(tables);
 }
 
-} // namespace VideoCommon::Dirty
+}

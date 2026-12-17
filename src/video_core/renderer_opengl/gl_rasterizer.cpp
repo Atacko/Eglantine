@@ -60,14 +60,12 @@ std::optional<VideoCore::QueryType> MaxwellToVideoCoreQuery(VideoCommon::QueryTy
     case VideoCommon::QueryType::ZPassPixelCount64:
         return VideoCore::QueryType::SamplesPassed;
     case VideoCommon::QueryType::StreamingPrimitivesSucceeded:
-        // case VideoCommon::QueryType::StreamingByteCount:
-        // TODO: StreamingByteCount = StreamingPrimitivesSucceeded * num_verts * vert_stride
         return VideoCore::QueryType::TfbPrimitivesWritten;
     default:
         return std::nullopt;
     }
 }
-} // Anonymous namespace
+}
 
 RasterizerOpenGL::RasterizerOpenGL(Core::Frontend::EmuWindow& emu_window_, Tegra::GPU& gpu_,
                                    Tegra::MaxwellDeviceMemoryManager& device_memory_,
@@ -94,12 +92,6 @@ void RasterizerOpenGL::SyncVertexFormats() {
     }
     flags[Dirty::VertexFormats] = false;
 
-    // Use the vertex array as-is, assumes that the data is formatted correctly for OpenGL. Enables
-    // the first 16 vertex attributes always, as we don't know which ones are actually used until
-    // shader time. Note, Tegra technically supports 32, but we're capping this to 16 for now to
-    // avoid OpenGL errors.
-    // TODO(Subv): Analyze the shader to identify which attributes are actually used and don't
-    // assume every shader uses them all.
     for (std::size_t index = 0; index < NUM_SUPPORTED_VERTEX_ATTRIBUTES; ++index) {
         if (!flags[Dirty::VertexFormat0 + index]) {
             continue;
@@ -109,7 +101,6 @@ void RasterizerOpenGL::SyncVertexFormats() {
         const auto& attrib = maxwell3d->regs.vertex_attrib_format[index];
         const auto gl_index = static_cast<GLuint>(index);
 
-        // Disable constant attributes.
         if (attrib.constant) {
             glDisableVertexAttribArray(gl_index);
             continue;
@@ -171,7 +162,6 @@ void RasterizerOpenGL::Clear(u32 layer_count) {
         glColorMaski(index, regs.clear_surface.R != 0, regs.clear_surface.G != 0,
                      regs.clear_surface.B != 0, regs.clear_surface.A != 0);
 
-        // TODO(Rodrigo): Determine if clamping is used on clears
         SyncFragmentColorClampState();
         SyncFramebufferSRGB();
     }
@@ -192,7 +182,6 @@ void RasterizerOpenGL::Clear(u32 layer_count) {
     }
 
     if (!use_color && !use_depth && !use_stencil) {
-        // No color surface nor depth/stencil surface are enabled
         return;
     }
 
@@ -411,7 +400,6 @@ void RasterizerOpenGL::DispatchCompute() {
     const auto& qmd{kepler_compute->launch_description};
     auto indirect_address = kepler_compute->GetIndirectComputeAddress();
     if (indirect_address) {
-        // DispatchIndirect
         static constexpr auto sync_info = VideoCommon::ObtainBufferSynchronize::FullSynchronize;
         const auto post_op = VideoCommon::ObtainBufferOperation::DiscardWrite;
         const auto [buffer, offset] =
@@ -520,8 +508,6 @@ VideoCore::RasterizerDownloadArea RasterizerOpenGL::GetFlushArea(DAddr addr, u64
         texture_area = texture_cache.GetFlushArea(addr, size);
     }
     if (texture_area) {
-        // The core disarmed the read's pages before asking: the buffer cache arms only pages it
-        // doesn't count as armed, so it must forget these.
         std::scoped_lock lock{buffer_cache.mutex};
         buffer_cache.ForgetReadTraps(addr, size);
         return *texture_area;
@@ -658,14 +644,11 @@ void RasterizerOpenGL::TiledCacheBarrier() {
 }
 
 void RasterizerOpenGL::FlushCommands() {
-    // Only flush when we have commands queued to OpenGL.
     if (num_queued_commands == 0) {
         return;
     }
     num_queued_commands = 0;
 
-    // Make sure memory stored from the previous GL command stream is visible
-    // This is only needed on assembly shaders where we write to GPU memory with raw pointers
     if (has_written_global_memory) {
         has_written_global_memory = false;
         glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
@@ -674,7 +657,6 @@ void RasterizerOpenGL::FlushCommands() {
 }
 
 void RasterizerOpenGL::TickFrame() {
-    // Ticking a frame means that buffers will be swapped, calling glFlush implicitly.
     num_queued_commands = 0;
 
     fence_manager.TickFrame();
@@ -691,10 +673,8 @@ void RasterizerOpenGL::TickFrame() {
 bool RasterizerOpenGL::AccelerateConditionalRendering() {
     gpu_memory->FlushCaching();
     if (Settings::IsGPULevelHigh()) {
-        // Reimplement Host conditional rendering.
         return false;
     }
-    // Medium / Low Hack: stub any checks on queries written into the buffer cache.
     const GPUVAddr condition_address{maxwell3d->regs.render_enable.Address()};
     Maxwell::ReportSemaphore::Compare cmp;
     if (gpu_memory->IsMemoryDirty(condition_address, sizeof(cmp),
@@ -1093,7 +1073,6 @@ void RasterizerOpenGL::SyncColorMask() {
         return;
     }
 
-    // Path without color_mask_common set
     for (std::size_t i = 0; i < Maxwell::NumRenderTargets; ++i) {
         if (!force && !flags[Dirty::ColorMask0 + i]) {
             continue;
@@ -1138,7 +1117,6 @@ void RasterizerOpenGL::SyncBlendState() {
                      regs.blend_color.a);
     }
 
-    // TODO(Rodrigo): Revisit blending, there are several registers we are not reading
 
     if (!flags[Dirty::BlendStates]) {
         return;
@@ -1150,7 +1128,6 @@ void RasterizerOpenGL::SyncBlendState() {
             glDisable(GL_BLEND);
             return;
         }
-        // Temporary workaround for games that use iterated blending
         if (regs.iterated_blend.enable && Settings::values.use_squashed_iterated_blend) {
             glEnable(GL_BLEND);
             glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_ZERO);
@@ -1309,7 +1286,6 @@ void RasterizerOpenGL::SyncPolygonOffset() {
 
     if (regs.polygon_offset_fill_enable || regs.polygon_offset_line_enable ||
         regs.polygon_offset_point_enable) {
-        // Hardware divides polygon offset units by two
         glPolygonOffsetClamp(regs.slope_scale_depth_bias, regs.depth_bias / 2.0f,
                              regs.depth_bias_clamp);
     }
@@ -1351,10 +1327,6 @@ void RasterizerOpenGL::BeginTransformFeedback(GraphicsPipeline* program, GLenum 
     UNIMPLEMENTED_IF(regs.IsShaderConfigEnabled(Maxwell::ShaderType::TessellationInit) ||
                      regs.IsShaderConfigEnabled(Maxwell::ShaderType::Tessellation));
 
-    // We may have to call BeginTransformFeedbackNV here since they seem to call different
-    // implementations on Nvidia's driver (the pointer is different) but we are using
-    // ARB_transform_feedback3 features with NV_transform_feedback interactions and the ARB
-    // extension doesn't define BeginTransformFeedback (without NV) interactions. It just works.
     glBeginTransformFeedback(primitive_mode);
 }
 
@@ -1463,4 +1435,4 @@ bool AccelerateDMA::BufferToImage(const Tegra::DMA::ImageCopy& copy_info,
     return DmaBufferImageCopy<true>(copy_info, buffer_operand, image_operand);
 }
 
-} // namespace OpenGL
+}

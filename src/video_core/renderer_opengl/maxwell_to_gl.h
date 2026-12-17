@@ -595,8 +595,7 @@ inline GLenum ReductionFilter(Tegra::Texture::SamplerReduction filter) {
 }
 
 inline GLenum ViewportSwizzle(Maxwell::ViewportSwizzle swizzle) {
-    // Enumeration order matches register order. We can convert it arithmetically.
     return GL_VIEWPORT_SWIZZLE_POSITIVE_X_NV + static_cast<GLenum>(swizzle);
 }
 
-} // namespace OpenGL::MaxwellToGL
+}

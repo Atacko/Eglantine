@@ -84,7 +84,6 @@ QPushButton* Widget::CreateRestoreGlobalButton(bool using_global, QWidget* paren
     restore_button->setObjectName(QStringLiteral("RestoreButton%1").arg(restore_button_count));
     restore_button->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
 
-    // Workaround for dark theme causing min-width to be much larger than 0
     restore_button->setStyleSheet(
         QStringLiteral("QAbstractButton#%1 { min-width: 0px }").arg(restore_button->objectName()));
 
@@ -547,8 +546,6 @@ void Widget::SetupComponent(const QString& label, std::function<void()>& load_fu
     layout->setContentsMargins(0, 0, 0, 0);
 
     if (other_setting == nullptr) {
-        // A paired setting without the Paired specialization gets a widget of its own, and
-        // several settings can share it, so they must not each save their own checkbox to it
         auto* const paired_setting = setting.PairedSetting();
         if (paired_setting != nullptr &&
             paired_setting->Specialization() == Settings::Specialization::Paired) {
@@ -815,8 +812,6 @@ void Widget::SetUnavailable(const QString& reason, const QString& label_suffix) 
     }
     unavailable = make_unavailable;
 
-    // The controls are the layout's direct widgets; the restore-global button of a custom
-    // configuration is not greyed, it is how a custom value is dropped.
     constexpr const char* was_enabled_property = "vtxHleWasEnabled";
     QLayout* const row = layout();
     for (int index = 0; row != nullptr && index < row->count(); ++index) {
@@ -833,11 +828,9 @@ void Widget::SetUnavailable(const QString& reason, const QString& label_suffix) 
         }
     }
 
-    // The text that names the setting: the label, or the checkbox of a bool.
     const auto retitle = [&](const QString& title, const auto& apply) {
         if (unavailable) {
             available_title = title;
-            // "GPU Mode:" reads "GPU Mode (Emulated GPU only):"
             QString suffixed = title;
             if (suffixed.endsWith(QLatin1Char(':'))) {
                 suffixed.chop(1);
@@ -925,4 +918,4 @@ VtxHleGrey& Builder::VtxHle() const {
     return *vtx_hle;
 }
 
-} // namespace ConfigurationShared
+}

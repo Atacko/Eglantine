@@ -10,11 +10,6 @@ import java.io.File
 import java.io.InputStream
 
 class GpuDriverMetadata {
-    /**
-     * Tries to get driver metadata information from a meta.json [File]
-     *
-     * @param metadataFile meta.json file provided with a GPU driver
-     */
     constructor(metadataFile: File) {
         if (metadataFile.length() > MAX_META_SIZE_BYTES) {
             return
@@ -30,19 +25,10 @@ class GpuDriverMetadata {
             minApi = json.getInt("minApi")
             libraryName = json.getString("libraryName")
         } catch (e: JSONException) {
-            // JSON is malformed, ignore and treat as unsupported metadata.
         } catch (e: IOException) {
-            // File is inaccessible, ignore and treat as unsupported metadata.
         }
     }
 
-    /**
-     * Tries to get driver metadata information from an input stream that's intended to be
-     * from a zip file
-     *
-     * @param metadataStream ZipEntry input stream
-     * @param size Size of the file in bytes
-     */
     constructor(metadataStream: InputStream, size: Long) {
         if (size > MAX_META_SIZE_BYTES) {
             return
@@ -58,15 +44,10 @@ class GpuDriverMetadata {
             minApi = json.getInt("minApi")
             libraryName = json.getString("libraryName")
         } catch (e: JSONException) {
-            // JSON is malformed, ignore and treat as unsupported metadata.
         } catch (e: IOException) {
-            // File is inaccessible, ignore and treat as unsupported metadata.
         }
     }
 
-    /**
-     * Creates an empty metadata instance
-     */
     constructor()
 
     override fun equals(other: Any?): Boolean {

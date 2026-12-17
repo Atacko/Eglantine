@@ -93,4 +93,4 @@ private:
     Common::IntrusiveListBaseTraits<Service::PSC::Time::OperationEvent>::ListType m_list_nodes{};
 };
 
-} // namespace Service::Glue::Time
+}

@@ -34,4 +34,4 @@ struct DirectoryHandle {
     void* handle;
 };
 
-} // namespace FileSys
+}

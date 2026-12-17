@@ -126,4 +126,4 @@ void CDmaPusher::ExecuteCommand(u32 method, u32 arg) {
     }
 }
 
-} // namespace Tegra
+}

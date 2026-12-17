@@ -43,7 +43,6 @@ class DriverAdapter(private val driverViewModel: DriverViewModel) :
                     }
                 }
 
-                // Delay marquee by 3s
                 title.marquee()
                 version.marquee()
                 description.marquee()

@@ -130,13 +130,10 @@ FPT FPRoundBase(FPUnpacked op, FPCR fpcr, RoundingMode rounding, FPSR& fpsr) {
 
     if (round_up) {
         if ((mantissa & FPInfo<FPT>::mantissa_mask) == FPInfo<FPT>::mantissa_mask) {
-            // Overflow on rounding up is going to happen
             if (mantissa == FPInfo<FPT>::mantissa_mask) {
-                // Rounding up from denormal to normal
                 mantissa++;
                 biased_exp++;
             } else {
-                // Rounding up to next exponent
                 mantissa = (mantissa + 1) / 2;
                 biased_exp++;
             }
@@ -152,7 +149,7 @@ FPT FPRoundBase(FPUnpacked op, FPCR fpcr, RoundingMode rounding, FPSR& fpsr) {
     FPT result = 0;
 #ifdef _MSC_VER
 #    pragma warning(push)
-#    pragma warning(disable : 4127)  // C4127: conditional expression is constant
+#    pragma warning(disable : 4127)
 #endif
     if (!isFP16 || !fpcr.AHP()) {
 #ifdef _MSC_VER
@@ -196,4 +193,4 @@ template u16 FPRoundBase<u16>(FPUnpacked op, FPCR fpcr, RoundingMode rounding, F
 template u32 FPRoundBase<u32>(FPUnpacked op, FPCR fpcr, RoundingMode rounding, FPSR& fpsr);
 template u64 FPRoundBase<u64>(FPUnpacked op, FPCR fpcr, RoundingMode rounding, FPSR& fpsr);
 
-}  // namespace Dynarmic::FP
+}

@@ -15,7 +15,7 @@
 #include <windows.h>
 #include "common/dynamic_library.h"
 
-#else // ^^^ Windows ^^^ vvv POSIX vvv
+#else
 
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -39,20 +39,17 @@
 #include <orbis/libkernel.h>
 #endif
 
-// FreeBSD
 #ifndef MAP_NORESERVE
 #define MAP_NORESERVE 0
 #endif
-// Solaris 11 and illumos
 #ifndef MAP_ALIGNED_SUPER
 #define MAP_ALIGNED_SUPER 0
 #endif
-// macOS
 #ifndef MAP_ANONYMOUS
 #define MAP_ANONYMOUS MAP_ANON
 #endif
 
-#endif // ^^^ POSIX ^^^
+#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -91,7 +88,6 @@ namespace Common {
 
 #ifdef _WIN32
 
-// Manually imported for MinGW compatibility
 #ifndef MEM_RESERVE_PLACEHOLDER
 #define MEM_RESERVE_PLACEHOLDER 0x00040000
 #endif
@@ -134,7 +130,6 @@ static void GetFuncAddress(Common::DynamicLibrary& dll, const char* name, T& pfn
     }
 }
 
-/// Calls fn(offset, length) for the part of [offset, offset + length) in each backing view.
 template <typename F>
 static void ForEachBackingView(size_t offset, size_t length, F&& fn) {
     const size_t end = offset + length;
@@ -171,28 +166,23 @@ public:
             return false;
         }
 
-        // Allocate backing file map
         backing_handle = pfn_CreateFileMapping2(INVALID_HANDLE_VALUE, nullptr, FILE_MAP_WRITE | FILE_MAP_READ, PAGE_READWRITE, SEC_COMMIT, backing_size, nullptr, nullptr, 0);
         if (!backing_handle) {
             LOG_CRITICAL(HW_Memory, "Failed to allocate {} MiB of backing memory", backing_size >> 20);
             return false;
         }
-        // Allocate a virtual memory for the backing file map as placeholder
         backing_base = static_cast<u8*>(pfn_VirtualAlloc2(process, nullptr, backing_size, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0));
         if (!backing_base) {
             Release();
             LOG_CRITICAL(HW_Memory, "Failed to reserve {} MiB of virtual memory", backing_size >> 20);
             return false;
         }
-        // Map the backing as views of BackingViewSize back to back (one contiguous range): see
-        // HostMemory::BackingViewSize.
         if (!MapBackingViews()) {
             LOG_CRITICAL(HW_Memory, "Failed to map {} MiB of virtual memory, error {}",
                          backing_size >> 20, GetLastError());
             Release();
             return false;
         }
-        // Allocate virtual address placeholder
         virtual_base = static_cast<u8*>(pfn_VirtualAlloc2(process, nullptr, virtual_size, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0));
         if (!virtual_base) {
             Release();
@@ -228,7 +218,6 @@ public:
     void Unmap(size_t virtual_offset, size_t length) {
         std::scoped_lock lock{placeholder_mutex};
 
-        // Unmap until there are no more placeholders
         while (UnmapOnePlaceholder(virtual_offset, length)) {
         }
     }
@@ -260,19 +249,16 @@ public:
     }
 
     void EnableDirectMappedAddress() {
-        // TODO
         UNREACHABLE();
     }
 
-    const size_t backing_size; ///< Size of the backing memory in bytes
-    const size_t virtual_size; ///< Size of the virtual address placeholder in bytes
+    const size_t backing_size;
+    const size_t virtual_size;
 
     u8* backing_base{};
     u8* virtual_base{};
 
 private:
-    /// Maps the backing placeholder as views of BackingViewSize. If Windows cannot split the
-    /// placeholder, the backing is one view as before.
     bool MapBackingViews() {
         backing_view_size = BackingViewSize;
         for (size_t offset = 0; offset + BackingViewSize < backing_size; offset += BackingViewSize) {
@@ -299,7 +285,6 @@ private:
         return true;
     }
 
-    /// Release all resources in the object
     void Release() {
         if (!placeholders.empty()) {
             for (const auto& placeholder : placeholders) {
@@ -323,7 +308,6 @@ private:
                 }
             }
             backing_mapped_end = 0;
-            // One placeholder again (fails harmlessly when it was never split).
             if (backing_size > BackingViewSize) {
                 VirtualFreeEx(process, address, backing_size,
                               MEM_RELEASE | MEM_COALESCE_PLACEHOLDERS);
@@ -337,8 +321,6 @@ private:
         }
     }
 
-    /// Unmap one placeholder in the given range (partial unmaps are supported)
-    /// Return true when there are no more placeholders to unmap
     bool UnmapOnePlaceholder(size_t virtual_offset, size_t length) {
         const auto it = placeholders.find({virtual_offset, virtual_offset + length});
         const auto begin = placeholders.begin();
@@ -364,11 +346,7 @@ private:
                                   MEM_PRESERVE_PLACEHOLDER)) {
             LOG_CRITICAL(HW_Memory, "Failed to unmap placeholder");
         }
-        // If we have to remap memory regions due to partial unmaps, we are in a data race as
-        // Windows doesn't support remapping memory without unmapping first. Avoid adding any extra
-        // logic within the panic region described below.
 
-        // Panic region, we are in a data race right now
         if (split_left || split_right) {
             Split(unmap_begin, unmap_end - unmap_begin);
         }
@@ -379,26 +357,21 @@ private:
             MapView(unmap_end, host_offset + unmap_end - placeholder_begin,
                     placeholder_end - unmap_end);
         }
-        // End panic region
 
         size_t coalesce_begin = unmap_begin;
         if (!split_left) {
-            // Try to coalesce pages to the left
             coalesce_begin = it == begin ? 0 : std::prev(it)->upper();
             if (coalesce_begin != placeholder_begin) {
                 Coalesce(coalesce_begin, unmap_end - coalesce_begin);
             }
         }
         if (!split_right) {
-            // Try to coalesce pages to the right
             const auto next = std::next(it);
             const size_t next_begin = next == end ? virtual_size : next->lower();
             if (placeholder_end != next_begin) {
-                // We can coalesce to the right
                 Coalesce(coalesce_begin, next_begin - coalesce_begin);
             }
         }
-        // Remove and reinsert placeholder trackers
         UntrackPlaceholder(it);
         if (split_left) {
             TrackPlaceholder(placeholder_begin, host_offset, unmap_begin - placeholder_begin);
@@ -441,8 +414,6 @@ private:
         placeholders.erase(it);
     }
 
-    /// Return true when a given memory region is a "nieche" and the placeholders don't have to be
-    /// split.
     bool IsNiechePlaceholder(size_t virtual_offset, size_t length) const {
         const auto it = placeholders.upper_bound({virtual_offset, virtual_offset + length});
         if (it != placeholders.end() && it->lower() == virtual_offset + length) {
@@ -452,10 +423,10 @@ private:
         return false;
     }
 
-    HANDLE process{};        ///< Current process handle
-    HANDLE backing_handle{}; ///< File based backing memory
-    size_t backing_view_size{};  ///< BackingViewSize, or backing_size if it is one view
-    size_t backing_mapped_end{}; ///< The backing views are mapped over [0, backing_mapped_end)
+    HANDLE process{};
+    HANDLE backing_handle{};
+    size_t backing_view_size{};
+    size_t backing_mapped_end{};
 
     DynamicLibrary kernelbase_dll;
     PFN_CreateFileMapping2 pfn_CreateFileMapping2{};
@@ -463,15 +434,13 @@ private:
     PFN_MapViewOfFile3 pfn_MapViewOfFile3{};
     PFN_UnmapViewOfFile2 pfn_UnmapViewOfFile2{};
 
-    std::mutex placeholder_mutex;                                 ///< Mutex for placeholders
-    boost::icl::separate_interval_set<size_t> placeholders;       ///< Mapped placeholders
-    ::Common::unordered_map<size_t, size_t> placeholder_host_pointers; ///< Placeholder backing offset
+    std::mutex placeholder_mutex;
+    boost::icl::separate_interval_set<size_t> placeholders;
+    ::Common::unordered_map<size_t, size_t> placeholder_host_pointers;
 };
 
 #elif defined(__OPENORBIS__) || defined(__managarm__)
-// None of the luxuries of POSIX, all of the suffering
-// For managarm: see https://github.com/managarm/managarm/issues/1370
-#else // ^^^ Windows ^^^ vvv POSIX vvv
+#else
 
 #ifndef MAP_NOCORE
 #define MAP_NOCORE 0
@@ -483,32 +452,23 @@ static void* ChooseVirtualBase(size_t virtual_size) {
     constexpr uintptr_t Map39BitSize = (1ULL << 39);
     constexpr uintptr_t Map36BitSize = (1ULL << 36);
 
-    // This is not a cryptographic application, we just want something random.
     std::mt19937_64 rng;
 
-    // We want to ensure we are allocating at an address aligned to the L2 block size.
-    // For Qualcomm devices, we must also allocate memory above 36 bits.
     const size_t lower = Map36BitSize / HugePageSize;
     const size_t upper = (Map39BitSize - virtual_size) / HugePageSize;
     const size_t range = upper - lower;
 
-    // Try up to 64 times to allocate memory at random addresses in the range.
     for (int i = 0; i < 64; i++) {
-        // Calculate a possible location.
         uintptr_t hint_address = ((rng() % range) + lower) * HugePageSize;
 
-        // Try to map.
-        // Note: we may be able to take advantage of MAP_FIXED_NOREPLACE here.
         void* map_pointer =
             mmap(reinterpret_cast<void*>(hint_address), virtual_size, PROT_READ | PROT_WRITE,
                  MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_NOCORE, -1, 0);
 
-        // If we successfully mapped, we're done.
         if (reinterpret_cast<uintptr_t>(map_pointer) == hint_address) {
             return map_pointer;
         }
 
-        // Unmap if necessary, and try again.
         if (map_pointer != MAP_FAILED) {
             munmap(map_pointer, virtual_size);
         }
@@ -531,9 +491,6 @@ static void* ChooseVirtualBase(size_t virtual_size) {
 #endif
 
 #if defined(__sun__) || defined(__HAIKU__) || defined(__NetBSD__) || defined(__DragonFly__)
-/// Most Unices don't have a portable shm_open (AIX, OpenBSD, NetBSD, Solaris 11, OpenIndiana)
-/// Portable implementation of shm_open(SHM_ANON, ...) - roughly equivalent but without
-/// OS support - may fail sporadically, beware!
 static int shm_open_anon(int flags, mode_t mode) {
     char name[16] = "/shm-";
     char *const limit = name + sizeof(name) - 1;
@@ -561,7 +518,6 @@ static int shm_open_anon(int flags, mode_t mode) {
     return -1;
 }
 #elif defined(__OpenBSD__)
-/// Except OpenBSD which explicitly uses shm_mkstemp instead (as a more secure alternative)
 static int shm_open_anon(int flags, mode_t mode) {
     char name[16] = "/shm-XXXXXXXXXX";
     int fd;
@@ -598,7 +554,6 @@ public:
             LOG_WARNING(HW_Memory, "Page size {:#x} is incompatible with 4K paging, disabling fastmem", page_size);
             return false;
         }
-        // Backing memory initialization
 #if defined(__sun__) || defined(__HAIKU__) || defined(__NetBSD__) || defined(__DragonFly__)
         fd = shm_open_anon(O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
 #elif defined(__OpenBSD__)
@@ -606,7 +561,6 @@ public:
 #elif defined(__FreeBSD__)
         fd = shm_open(SHM_ANON, O_RDWR, 0600);
 #elif defined(__APPLE__) || defined(__managarm__)
-        // macOS doesn't have memfd_create, use anonymous temporary file
         char template_path[] = "/tmp/eden_mem_XXXXXX";
         fd = mkstemp(template_path);
         if (fd >= 0) {
@@ -621,7 +575,6 @@ public:
             use_anon = true;
         }
         if (!use_anon) {
-            // Defined to extend the file with zeros
             int ret = ftruncate(fd, backing_size);
             if (ret != 0) {
                 LOG_WARNING(Common_Memory, "ftruncate: {} (likely out-of-emory)", strerror(errno));
@@ -643,7 +596,6 @@ public:
             return false;
         }
 
-        // Virtual memory initialization
         virtual_base = virtual_map_base = static_cast<u8*>(ChooseVirtualBase(virtual_size));
         if (virtual_base == MAP_FAILED) {
             LOG_CRITICAL(HW_Memory, "mmap failed: {}", strerror(errno));
@@ -669,13 +621,10 @@ public:
     }
 
     void Map(size_t virtual_offset, size_t host_offset, size_t length, MemoryPermission perms) {
-        // Intersect the range with our address space.
         AdjustMap(&virtual_offset, &length);
 
-        // We are removing a placeholder.
         free_manager.AllocateBlock(virtual_base + virtual_offset, length);
 
-        // Deduce mapping protection flags.
         int prot_flags = PROT_NONE;
         if (True(perms & MemoryPermission::Read))
             prot_flags |= PROT_READ;
@@ -691,13 +640,9 @@ public:
     }
 
     void Unmap(size_t virtual_offset, size_t length) {
-        // The method name is wrong. We're still talking about the virtual range.
-        // We don't want to unmap, we want to reserve this memory.
 
-        // Intersect the range with our address space.
         AdjustMap(&virtual_offset, &length);
 
-        // Merge with any adjacent placeholder mappings.
         auto [merged_pointer, merged_size] =
             free_manager.FreeBlock(virtual_base + virtual_offset, length);
 
@@ -706,7 +651,6 @@ public:
     }
 
     void Protect(size_t virtual_offset, size_t length, bool read, bool write, bool execute) {
-        // Intersect the range with our address space.
         AdjustMap(&virtual_offset, &length);
 
         int flags = PROT_NONE;
@@ -729,15 +673,14 @@ public:
         virtual_base = nullptr;
     }
 
-    const size_t backing_size; ///< Size of the backing memory in bytes
-    const size_t virtual_size; ///< Size of the virtual address placeholder in bytes
+    const size_t backing_size;
+    const size_t virtual_size;
 
     u8* backing_base{reinterpret_cast<u8*>(MAP_FAILED)};
     u8* virtual_base{reinterpret_cast<u8*>(MAP_FAILED)};
     u8* virtual_map_base{reinterpret_cast<u8*>(MAP_FAILED)};
 
 private:
-    /// Release all resources in the object
     void Release() {
         if (virtual_map_base != MAP_FAILED) {
             int ret = munmap(virtual_map_base, virtual_size);
@@ -760,8 +703,6 @@ private:
             return;
         }
 
-        // If we are direct mapped, we want to make sure we are operating on a region
-        // that is in range of our virtual mapping.
         size_t intended_start = *virtual_offset;
         size_t intended_end = intended_start + *length;
         size_t address_space_start = reinterpret_cast<size_t>(virtual_map_base);
@@ -776,11 +717,11 @@ private:
         }
     }
 
-    int fd{-1}; // memfd file descriptor, -1 is the error value of memfd_create
+    int fd{-1};
     FreeRegionManager free_manager{};
 };
 
-#endif // ^^^ POSIX ^^^
+#endif
 
 HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
     : backing_size(backing_size_)
@@ -793,13 +734,11 @@ HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
     backing_base = static_cast<u8*>(mmap(nullptr, backing_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
     virtual_base = nullptr;
 #else
-    // Try to allocate a fastmem arena.
     impl = std::make_unique<HostMemory::Impl>(AlignUp(backing_size, PageAlignment), AlignUp(virtual_size, PageAlignment) + HugePageSize);
     if (impl->Init()) {
         backing_base = impl->backing_base;
         virtual_base = impl->virtual_base;
         if (virtual_base) {
-            // Ensure the virtual base is aligned to the L2 block size.
             virtual_base = reinterpret_cast<u8*>(Common::AlignUp(uintptr_t(virtual_base), HugePageSize));
             virtual_base_offset = virtual_base - impl->virtual_base;
         }
@@ -871,7 +810,6 @@ void HostMemory::Protect(size_t virtual_offset, size_t length, MemoryPermission 
 }
 
 namespace {
-// -1: follow the setting; otherwise the overriding Settings::ColdHintMode.
 std::atomic<int> g_cold_hint_override{[] {
     const char* const value = std::getenv("EDEN_NX2_COLD_HINT");
     if (value == nullptr || value[0] == '\0') {
@@ -919,16 +857,12 @@ bool ReadMemoryIsLow() {
         }
         return text;
     };
-    // Some task stalled on memory for over 5% of the last 10 s: the kernel is reclaiming. Our
-    // own cgroup first (a memory limit there, as in a container or systemd scope, shows in it
-    // and not system-wide), then the whole system.
     const auto stalled = [&](const std::string& path) {
         const std::string pressure = read_file(path.c_str());
         const size_t at = pressure.find("some avg10=");
         return at != std::string::npos && std::strtod(pressure.c_str() + at + 11, nullptr) > 5.0;
     };
     static const std::string cgroup_pressure = [&] {
-        // cgroup v2: "0::/path".
         const std::string self = read_file("/proc/self/cgroup");
         const size_t at = self.find("0::");
         if (at == std::string::npos) {
@@ -959,7 +893,7 @@ bool ReadMemoryIsLow() {
     return false;
 #endif
 }
-} // Anonymous namespace
+}
 
 Settings::ColdHintMode ColdHintModeInEffect() {
     const int override_value = g_cold_hint_override.load(std::memory_order_relaxed);
@@ -999,15 +933,12 @@ ColdHintAction HostMemory::HintCold(size_t physical_offset, size_t length,
     }
     const bool page_out = mode == Settings::ColdHintMode::Always || MemoryIsLow();
 #if defined(_WIN32)
-    // Windows has no cheap mark: leave the memory alone until it is short.
     if (!page_out) {
         return ColdHintAction::None;
     }
 #elif !defined(__linux__) || !defined(MADV_COLD) || !defined(MADV_PAGEOUT)
     return ColdHintAction::None;
 #endif
-    // Paging out reclaims synchronously (compressing into zram, writing swap, unmapping), which
-    // also slows the threads touching nearby memory: work in pieces and pause between them.
     static constexpr size_t Piece = size_t{8} << 20;
     static constexpr auto Budget = std::chrono::milliseconds{2};
     const auto hint = [page_out](u8* address, size_t bytes) {
@@ -1015,7 +946,6 @@ ColdHintAction HostMemory::HintCold(size_t physical_offset, size_t length,
         for (size_t done = 0; done < bytes;) {
             const size_t size = std::min(Piece, bytes - done);
 #ifdef _WIN32
-            // Unlocking pages that are not locked takes them out of the working set.
             VirtualUnlock(address + done, size);
 #elif defined(__linux__) && defined(MADV_COLD) && defined(MADV_PAGEOUT)
             madvise(address + done, size, page_out ? MADV_PAGEOUT : MADV_COLD);
@@ -1028,7 +958,6 @@ ColdHintAction HostMemory::HintCold(size_t physical_offset, size_t length,
         }
     };
 #ifdef _WIN32
-    // VirtualUnlock works within one view of the backing.
     ForEachBackingView(physical_offset, length, [&](size_t offset, size_t part) {
         hint(backing_base + offset, part);
     });
@@ -1051,11 +980,7 @@ void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 f
         MarkDirty(physical_offset, length);
         return;
     }
-    // Fresh backing memory is zero and the host gives it no RAM until it's touched: clear only
-    // the granules that may hold data (title 1's heap made the host commit every page of it).
-    // A granule cleared in full is zero again.
 #ifdef __linux__
-    // Handing a whole granule back to the kernel frees its RAM; a memset would commit it.
     static const bool punch = [] {
         const char* value = std::getenv("EDEN_PUNCH_HOLE");
         return value == nullptr || value[0] != '0';
@@ -1123,4 +1048,4 @@ void HostMemory::EnableDirectMappedAddress() {
 #endif
 }
 
-} // namespace Common
+}

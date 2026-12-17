@@ -71,7 +71,6 @@ UpdateDialog::UpdateDialog(const Common::Net::Release& release, UpdateChecker::C
     auto* skip = ui->buttonBox->addButton(tr("Skip This Version"), QDialogButtonBox::ActionRole);
     connect(skip, &QPushButton::clicked, this, [this] { done(SkipVersion); });
 
-    // TODO(crueter): Find a way to set default
 #ifdef ENABLE_UPDATE_CHECKER
     const auto platform =
         UpdateChecker::DownloadPlatform(UISettings::values.update_variant.GetValue());
@@ -141,7 +140,6 @@ void UpdateDialog::Restart(QWidget* window, const QString& target) {
         environment.remove(QString::fromLatin1(key));
     }
 
-    // Wait for this process to exit, so the new one reads the settings this one writes on close.
     QProcess process;
     process.setProgram(QStringLiteral("/bin/sh"));
     process.setArguments(
@@ -184,7 +182,6 @@ bool UpdateDialog::LaunchInstaller(QWidget* window, const QString& staging) {
         return false;
     }
 
-    // The helper runs from a copy, because the installed one is replaced along with everything else.
     const QString helper =
         QCoreApplication::applicationDirPath() + QStringLiteral("/eglantine-updater.exe");
     const QString copy = QDir::temp().filePath(
@@ -237,7 +234,6 @@ void UpdateDialog::Download() {
     }
 #endif
 
-    // The application folder is read-only inside an AppImage and is the app bundle on macOS.
     auto default_dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     if (default_dir.isEmpty()) {
         default_dir = QDir::homePath();
@@ -258,7 +254,6 @@ void UpdateDialog::Download() {
     }
 #endif
 
-    // Download is complete. User may choose to open the folder it is in.
     auto button = QtCommon::Frontend::Question(
         tr("Download Complete"),
         tr("Successfully downloaded %1. Would you like to open the folder it is in?")

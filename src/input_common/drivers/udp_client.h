@@ -22,7 +22,7 @@ struct PadData;
 struct PortInfo;
 struct TouchPad;
 struct Version;
-} // namespace Response
+}
 
 enum class PadTouch {
     Click,
@@ -38,7 +38,6 @@ struct UDPPadStatus {
 struct DeviceStatus {
     std::mutex update_mutex;
 
-    // calibration data for scaling the device's touch area to 3ds
     struct CalibrationData {
         u16 min_x{};
         u16 min_y{};
@@ -48,10 +47,6 @@ struct DeviceStatus {
     std::optional<CalibrationData> touch_calibration;
 };
 
-/**
- * A button device factory representing a keyboard. It receives keyboard events and forward them
- * to all button devices it created.
- */
 class UDPClient final : public InputEngine {
 public:
     explicit UDPClient(std::string input_engine_);
@@ -59,7 +54,6 @@ public:
 
     void ReloadSockets();
 
-    /// Used for automapping features
     std::vector<Common::ParamPackage> GetInputDevices() const override;
     ButtonMapping GetButtonMappingForDevice(const Common::ParamPackage& params) override;
     AnalogMapping GetAnalogMappingForDevice(const Common::ParamPackage& params) override;
@@ -138,13 +132,10 @@ private:
         std::thread thread;
     };
 
-    // For shutting down, clear all data, join all threads, release usb
     void Reset();
 
-    // Translates configuration to client number
     std::size_t GetClientNumber(std::string_view host, u16 port) const;
 
-    // Translates UDP battery level to input engine battery level
     Common::Input::BatteryLevel GetBatteryLevel(Response::Battery battery) const;
 
     void OnVersion(Response::Version);
@@ -156,14 +147,12 @@ private:
 
     Common::Input::ButtonNames GetUIButtonName(const Common::ParamPackage& params) const;
 
-    // Allocate clients for 8 udp servers
     static constexpr std::size_t MAX_UDP_CLIENTS = 8;
     static constexpr std::size_t PADS_PER_CLIENT = 4;
     std::array<PadData, MAX_UDP_CLIENTS * PADS_PER_CLIENT> pads{};
     std::array<ClientConnection, MAX_UDP_CLIENTS> clients{};
 };
 
-/// An async job allowing configuration of the touchpad calibration.
 class CalibrationConfigurationJob {
 public:
     enum class Status {
@@ -173,12 +162,6 @@ public:
         Completed,
         Failed,
     };
-    /**
-     * Constructs and starts the job with the specified parameter.
-     *
-     * @param status_callback Callback for job status updates
-     * @param data_callback Called when calibration data is ready
-     */
     explicit CalibrationConfigurationJob(const std::string& host, u16 port,
                                          std::function<void(Status)> status_callback,
                                          std::function<void(u16, u16, u16, u16)> data_callback);
@@ -194,4 +177,4 @@ void TestCommunication(const std::string& host, u16 port,
                        const std::function<void()>& success_callback,
                        const std::function<void()>& failure_callback);
 
-} // namespace InputCommon::CemuhookUDP
+}

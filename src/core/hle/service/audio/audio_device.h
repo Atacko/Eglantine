@@ -67,4 +67,4 @@ private:
     Kernel::KEvent* notification_event;
 };
 
-} // namespace Service::Audio
+}

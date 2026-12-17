@@ -14,27 +14,12 @@ import org.yuzu.yuzu_emu.features.input.model.NativeButton
 import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.features.settings.model.IntSetting
 
-/**
- * Custom [BitmapDrawable] that is capable
- * of storing it's own ID.
- *
- * @param res                             [Resources] instance.
- * @param defaultStateBitmap              [Bitmap] of the default state.
- * @param pressedOneDirectionStateBitmap  [Bitmap] of the pressed state in one direction.
- * @param pressedTwoDirectionsStateBitmap [Bitmap] of the pressed state in two direction.
- */
 class InputOverlayDrawableDpad(
     res: Resources,
     defaultStateBitmap: Bitmap,
     pressedOneDirectionStateBitmap: Bitmap,
     pressedTwoDirectionsStateBitmap: Bitmap
 ) {
-    /**
-     * Gets one of the InputOverlayDrawableDpad's button IDs.
-     *
-     * @return the requested InputOverlayDrawableDpad's button ID.
-     */
-    // The ID identifying what type of button this Drawable represents.
     val up = NativeButton.DUp
     val down = NativeButton.DDown
     val left = NativeButton.DLeft
@@ -138,13 +123,11 @@ class InputOverlayDrawableDpad(
         val px = controlPositionX + width / 2
         val py = controlPositionY + height / 2
 
-        // Pressed up
         if (upButtonState && !leftButtonState && !rightButtonState) {
             pressedOneDirectionStateBitmap.draw(canvas)
             return
         }
 
-        // Pressed down
         if (downButtonState && !leftButtonState && !rightButtonState) {
             canvas.save()
             canvas.rotate(180f, px.toFloat(), py.toFloat())
@@ -153,7 +136,6 @@ class InputOverlayDrawableDpad(
             return
         }
 
-        // Pressed left
         if (leftButtonState && !upButtonState && !downButtonState) {
             canvas.save()
             canvas.rotate(270f, px.toFloat(), py.toFloat())
@@ -162,7 +144,6 @@ class InputOverlayDrawableDpad(
             return
         }
 
-        // Pressed right
         if (rightButtonState && !upButtonState && !downButtonState) {
             canvas.save()
             canvas.rotate(90f, px.toFloat(), py.toFloat())
@@ -171,13 +152,11 @@ class InputOverlayDrawableDpad(
             return
         }
 
-        // Pressed up left
         if (upButtonState && leftButtonState && !rightButtonState) {
             pressedTwoDirectionsStateBitmap.draw(canvas)
             return
         }
 
-        // Pressed up right
         if (upButtonState && !leftButtonState && rightButtonState) {
             canvas.save()
             canvas.rotate(90f, px.toFloat(), py.toFloat())
@@ -186,7 +165,6 @@ class InputOverlayDrawableDpad(
             return
         }
 
-        // Pressed down right
         if (downButtonState && !leftButtonState && rightButtonState) {
             canvas.save()
             canvas.rotate(180f, px.toFloat(), py.toFloat())
@@ -195,7 +173,6 @@ class InputOverlayDrawableDpad(
             return
         }
 
-        // Pressed down left
         if (downButtonState && leftButtonState && !rightButtonState) {
             canvas.save()
             canvas.rotate(270f, px.toFloat(), py.toFloat())
@@ -204,7 +181,6 @@ class InputOverlayDrawableDpad(
             return
         }
 
-        // Not pressed
         defaultStateBitmap.draw(canvas)
     }
 

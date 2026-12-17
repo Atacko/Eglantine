@@ -102,7 +102,6 @@ IR::U64 AtomOffset(TranslatorVisitor& v, u64 insn) {
     }()};
     const u64 addr_offset{[&]() -> u64 {
         if (mem.addr_reg == IR::Reg::RZ) {
-            // When RZ is used, the address is an absolute address
             return u64(mem.rz_addr_offset.Value());
         } else {
             return u64(mem.addr_offset.Value());
@@ -111,12 +110,7 @@ IR::U64 AtomOffset(TranslatorVisitor& v, u64 insn) {
     return v.ir.IAdd(address, v.ir.Imm64(addr_offset));
 }
 
-// INC, DEC for U32/S32/U64 does nothing
-// ADD, INC, DEC for S64 does nothing
-// Only ADD does something for F32
-// Only ADD, MIN and MAX does something for F16x2
 bool AtomOpNotApplicable(AtomSize size, AtomOp op) {
-    // TODO: SAFEADD
     switch (size) {
     case AtomSize::U32:
     case AtomSize::S32:
@@ -190,7 +184,7 @@ void GlobalAtomic(TranslatorVisitor& v, IR::Reg dest_reg, IR::Reg operand_reg,
     if (write_dest)
         StoreResult(v, dest_reg, result, size);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::ATOM(u64 insn) {
     union {
@@ -205,7 +199,6 @@ void TranslatorVisitor::ATOM(u64 insn) {
 }
 
 void TranslatorVisitor::ATOM_cas(u64 insn) {
-    // ATOM.CAS Rd, [Ra + imm], Rb: if the word equals Rb, store Rb+1; Rd gets the old word.
     union {
         u64 raw;
         BitField<0, 8, IR::Reg> dest_reg;
@@ -216,7 +209,6 @@ void TranslatorVisitor::ATOM_cas(u64 insn) {
         throw NotImplementedException("ATOM.CAS size {}", atom.size.Value());
     }
     const IR::U64 offset{AtomOffset(*this, insn)};
-    // The register after R254 is RZ; IR::Reg arithmetic refuses to step onto it.
     const IR::Reg value_reg{atom.compare_reg == IR::Reg::R254 ? IR::Reg::RZ
                                                                : atom.compare_reg + 1};
     X(atom.dest_reg,
@@ -234,4 +226,4 @@ void TranslatorVisitor::RED(u64 insn) {
     GlobalAtomic(*this, IR::Reg::RZ, red.operand_reg, offset, red.size, red.op, true);
 }
 
-} // namespace Shader::Maxwell
+}

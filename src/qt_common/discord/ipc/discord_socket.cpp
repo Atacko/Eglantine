@@ -133,8 +133,6 @@ std::vector<std::string> GetSocketPaths() {
     add_dir("/tmp");
 
 #ifdef __linux__
-    // Flatpak and Snap packages publish their socket in a per-package runtime
-    // directory instead of the runtime directory itself.
     if (const char* runtime = std::getenv("XDG_RUNTIME_DIR"); runtime != nullptr) {
         for (const char* package : {"app/com.discordapp.Discord",
                                     "app/com.discordapp.DiscordCanary",
@@ -183,7 +181,6 @@ bool Socket::Open(const std::string& path) {
     ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enable, sizeof(enable));
 #endif
 
-    // Connect without risking an indefinite block on a wedged socket
     const int flags = ::fcntl(fd, F_GETFL, 0);
     if (flags >= 0) {
         ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
@@ -285,4 +282,4 @@ bool Socket::WaitReadable(std::chrono::milliseconds timeout) {
 
 #endif
 
-} // namespace DiscordRPC::Ipc
+}

@@ -25,9 +25,6 @@ struct Pixel {
     u16 a;
 };
 
-// One underscore represents separate pixels.
-// Double underscore represents separate planes.
-// _N represents chroma subsampling, not a separate pixel.
 enum class VideoPixelFormat : u32 {
     A8 = 0,
     L8 = 1,
@@ -135,7 +132,6 @@ enum SurfaceIndex : u32 {
     CombinedMotion = 7,
 };
 
-// Note: these will inevitably collide with Win32 defines if you use their UPPER_SNAKE_CASE naming
 enum class DxvhadAlphaFillMode : u32 {
     Opaque = 0,
     Background = 1,
@@ -175,7 +171,6 @@ enum class DxvhadDeinterlaceModePrivate : u64 {
 enum class BlkKind {
     Pitch = 0,
     Generic_16Bx2 = 1,
-    // These are unsupported in the vic
     BlNaive = 2,
     BlKeplerXbarRaw = 3,
     Vp2Tiled = 15,
@@ -264,23 +259,23 @@ struct OutputSurfaceConfig {
         BitField<7, 2, u32> out_chroma_loc_horiz;
         BitField<9, 2, u32> out_chroma_loc_vert;
         BitField<11, 4, BlkKind> out_block_kind;
-        BitField<15, 4, u32> out_block_height; // in gobs, log2
+        BitField<15, 4, u32> out_block_height;
         BitField<19, 3, u32> reserved0;
         BitField<22, 10, u32> reserved1;
     };
     union {
-        BitField<0, 14, u32> out_surface_width;   // - 1
-        BitField<14, 14, u32> out_surface_height; // - 1
+        BitField<0, 14, u32> out_surface_width;
+        BitField<14, 14, u32> out_surface_height;
         BitField<28, 4, u32> reserved2;
     };
     union {
-        BitField<0, 14, u32> out_luma_width;   // - 1
-        BitField<14, 14, u32> out_luma_height; // - 1
+        BitField<0, 14, u32> out_luma_width;
+        BitField<14, 14, u32> out_luma_height;
         BitField<28, 4, u32> reserved3;
     };
     union {
-        BitField<0, 14, u32> out_chroma_width;   // - 1
-        BitField<14, 14, u32> out_chroma_height; // - 1
+        BitField<0, 14, u32> out_chroma_width;
+        BitField<14, 14, u32> out_chroma_height;
         BitField<28, 4, u32> reserved4;
     };
 };
@@ -288,28 +283,28 @@ static_assert(sizeof(OutputSurfaceConfig) == 0x10, "OutputSurfaceConfig has the 
 
 struct MatrixStruct {
     union {
-        BitField<0, 20, s64> matrix_coeff00;  // (0,0) of 4x3 conversion matrix
-        BitField<20, 20, s64> matrix_coeff10; // (1,0) of 4x3 conversion matrix
-        BitField<40, 20, s64> matrix_coeff20; // (2,0) of 4x3 conversion matrix
+        BitField<0, 20, s64> matrix_coeff00;
+        BitField<20, 20, s64> matrix_coeff10;
+        BitField<40, 20, s64> matrix_coeff20;
         BitField<60, 4, u64> matrix_r_shift;
     };
     union {
-        BitField<0, 20, s64> matrix_coeff01;  // (0,1) of 4x3 conversion matrix
-        BitField<20, 20, s64> matrix_coeff11; // (1,1) of 4x3 conversion matrix
-        BitField<40, 20, s64> matrix_coeff21; // (2,1) of 4x3 conversion matrix
+        BitField<0, 20, s64> matrix_coeff01;
+        BitField<20, 20, s64> matrix_coeff11;
+        BitField<40, 20, s64> matrix_coeff21;
         BitField<60, 3, u64> reserved0;
         BitField<63, 1, u64> matrix_enable;
     };
     union {
-        BitField<0, 20, s64> matrix_coeff02;  // (0,2) of 4x3 conversion matrix
-        BitField<20, 20, s64> matrix_coeff12; // (1,2) of 4x3 conversion matrix
-        BitField<40, 20, s64> matrix_coeff22; // (2,2) of 4x3 conversion matrix
+        BitField<0, 20, s64> matrix_coeff02;
+        BitField<20, 20, s64> matrix_coeff12;
+        BitField<40, 20, s64> matrix_coeff22;
         BitField<60, 4, u64> reserved1;
     };
     union {
-        BitField<0, 20, s64> matrix_coeff03;  // (0,3) of 4x3 conversion matrix
-        BitField<20, 20, s64> matrix_coeff13; // (1,3) of 4x3 conversion matrix
-        BitField<40, 20, s64> matrix_coeff23; // (2,3) of 4x3 conversion matrix
+        BitField<0, 20, s64> matrix_coeff03;
+        BitField<20, 20, s64> matrix_coeff13;
+        BitField<40, 20, s64> matrix_coeff23;
         BitField<60, 4, u64> reserved2;
     };
 };
@@ -353,18 +348,17 @@ struct SlotConfig {
         BitField<5, 1, u64> motion_map_capture;
         BitField<6, 1, u64> is_even;
         BitField<7, 1, u64> chroma_even;
-        // fetch control struct
         BitField<8, 1, u64> current_field_enable;
         BitField<9, 1, u64> prev_field_enable;
         BitField<10, 1, u64> next_field_enable;
-        BitField<11, 1, u64> next_nr_field_enable; // noise reduction
+        BitField<11, 1, u64> next_nr_field_enable;
         BitField<12, 1, u64> current_motion_field_enable;
         BitField<13, 1, u64> prev_motion_field_enable;
         BitField<14, 1, u64> prev_prev_motion_field_enable;
         BitField<15, 1, u64> combined_motion_field_enable;
 
         BitField<16, 4, DxvhadFrameFormat> frame_format;
-        BitField<20, 2, u64> filter_length_y; // 0: 1-tap, 1: 2-tap, 2: 5-tap, 3: 10-tap
+        BitField<20, 2, u64> filter_length_y;
         BitField<22, 2, u64> filter_length_x;
         BitField<24, 12, u64> panoramic;
         BitField<36, 22, u64> reserved1;
@@ -439,18 +433,18 @@ struct SlotSurfaceConfig {
         BitField<22, 10, u32> reserved0;
     };
     union {
-        BitField<0, 14, u32> slot_surface_width;   //  - 1
-        BitField<14, 14, u32> slot_surface_height; //  - 1
+        BitField<0, 14, u32> slot_surface_width;
+        BitField<14, 14, u32> slot_surface_height;
         BitField<28, 4, u32> reserved1;
     };
     union {
-        BitField<0, 14, u32> slot_luma_width;   // padded, - 1
-        BitField<14, 14, u32> slot_luma_height; // padded, - 1
+        BitField<0, 14, u32> slot_luma_width;
+        BitField<14, 14, u32> slot_luma_height;
         BitField<28, 4, u32> reserved2;
     };
     union {
-        BitField<0, 14, u32> slot_chroma_width;   // padded, - 1
-        BitField<14, 14, u32> slot_chroma_height; // padded, - 1
+        BitField<0, 14, u32> slot_chroma_width;
+        BitField<14, 14, u32> slot_chroma_height;
         BitField<28, 4, u32> reserved3;
     };
 };
@@ -458,13 +452,13 @@ static_assert(sizeof(SlotSurfaceConfig) == 0x10, "SlotSurfaceConfig has the wron
 
 struct LumaKeyStruct {
     union {
-        BitField<0, 20, u64> luma_coeff0;  // (0) of 4x1 conversion matrix, S12.8 format
-        BitField<20, 20, u64> luma_coeff1; // (1) of 4x1 conversion matrix, S12.8 format
-        BitField<40, 20, u64> luma_coeff2; // (2) of 4x1 conversion matrix, S12.8 format
+        BitField<0, 20, u64> luma_coeff0;
+        BitField<20, 20, u64> luma_coeff1;
+        BitField<40, 20, u64> luma_coeff2;
         BitField<60, 4, u64> luma_r_shift;
     };
     union {
-        BitField<0, 20, u64> luma_coeff3; // (3) of 4x1 conversion matrix, S12.8 format
+        BitField<0, 20, u64> luma_coeff3;
         BitField<20, 10, u64> luma_key_lower;
         BitField<30, 10, u64> luma_key_upper;
         BitField<40, 1, u64> luma_key_enabled;
@@ -607,7 +601,6 @@ public:
     explicit Vic(Host1x& host1x, s32 id, u32 syncpt) noexcept;
     ~Vic() noexcept;
 
-    /// Write to the device state.
     void ProcessMethod(u32 method, u32 arg) noexcept override;
 
 private:
@@ -633,4 +626,4 @@ private:
     u32 syncpoint;
 };
 
-} // namespace Tegra::Host1x
+}

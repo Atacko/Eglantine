@@ -13,13 +13,12 @@ constexpr std::string_view SWIZZLE{"xyzw"};
 void CompositeInsert(EmitContext& ctx, std::string_view result, std::string_view composite,
                      std::string_view object, u32 index) {
     if (result == composite) {
-        // The result is aliased with the composite
         ctx.Add("{}.{}={};", composite, SWIZZLE[index], object);
     } else {
         ctx.Add("{}={};{}.{}={};", result, composite, result, SWIZZLE[index], object);
     }
 }
-} // Anonymous namespace
+}
 
 void EmitCompositeConstructU32x2(EmitContext& ctx, IR::Inst& inst, std::string_view e1,
                                  std::string_view e2) {
@@ -215,4 +214,4 @@ void EmitCompositeInsertF64x4(EmitContext& ctx, std::string_view composite, std:
                               u32 index) {
     ctx.Add("{}.{}={};", composite, SWIZZLE[index], object);
 }
-} // namespace Shader::Backend::GLSL
+}

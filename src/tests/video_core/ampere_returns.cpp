@@ -52,7 +52,6 @@ TEST_CASE("Ampere callees still reject writes to the link", "[video_core][ampere
 }
 
 TEST_CASE("Ampere callees can compare into predicates with an R0 link", "[video_core][ampere]") {
-    // ISETP's zero destination field is not a write to R0.
     const std::array<Instruction, 5> code{{
         {{0x00007802, 0x20, 0x00000f00, 0}},
         {{0x00007944, 0x10, 0x03c00000, 0}},
@@ -64,7 +63,6 @@ TEST_CASE("Ampere callees can compare into predicates with an R0 link", "[video_
 }
 
 TEST_CASE("Ampere callees reject a wide multiply over the link", "[video_core][ampere]") {
-    // IMAD.WIDE.U32 R54:R55 writes the R55 link.
     const std::array<Instruction, 5> code{{
         {{0x00377802, 0x20, 0x00000f00, 0}},
         {{0x00007944, 0x10, 0x03c00000, 0}},
@@ -77,4 +75,4 @@ TEST_CASE("Ampere callees reject a wide multiply over the link", "[video_core][a
     REQUIRE(analysis.error == "native callee overwrites link register");
     REQUIRE(analysis.error_offset == 0x30);
 }
-} // namespace
+}

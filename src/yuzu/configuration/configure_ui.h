@@ -23,7 +23,6 @@ class QDropEvent;
 class QMouseEvent;
 class QPaintEvent;
 
-/// The overlay item list draws its own insertion line and only accepts drops between rows.
 class PerfOverlayItemList : public QListWidget {
 public:
     using QListWidget::QListWidget;

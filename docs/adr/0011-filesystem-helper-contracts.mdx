@@ -1,0 +1,48 @@
+---
+title: "ADR 0011: Filesystem helper contracts"
+sidebar_label: "0011 Filesystem helpers"
+---
+
+# ADR 0011: Filesystem helper contracts
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+`Common::FS` wraps host filesystem operations for the emulator and the Qt
+frontend. Some helpers deliberately differ from the obvious standard-library
+call or return sentinel values on failure. Removing the comments that described
+those contracts would leave surprising behaviour undocumented.
+
+## Decision
+
+`CreateDir` and `CreateDirs` always treat the final path component as a
+directory, even when it has a file extension. Use `CreateParentDir` or
+`CreateParentDirs` to create the parent of a file path.
+
+`NewFile` fails if a filesystem object already exists at the path.
+`RemoveFile` and `RemoveDir` treat an already absent path as success.
+`RenameFile` and `RenameDir` do not replace an existing destination.
+`RemoveDir` requires an empty directory; `RemoveDirRecursively` removes the
+contents and the directory itself, while `RemoveDirContentsRecursively` keeps
+the directory.
+
+Directory iteration halts immediately when the callback returns false or an
+error occurs. Recursive iteration also visits subdirectories.
+
+On failure, `GetCurrentDir` returns an empty path, `SetCurrentDir` and the
+removal/rename helpers return false, `GetEntryType` returns
+`file_type::not_found`, and the size/free-space queries return zero.
+
+`ConcatPath` joins a base and an offset even when the offset begins with a
+directory separator, unlike `std::filesystem::operator/` which would replace the
+base. `ConcatPathSafe` returns the base when the joined path would escape it.
+`IsPathSandboxed` checks containment. `SanitizePath` normalizes separators,
+removes duplicate and non-root trailing separators, and resolves `.` and `..`
+without traversing above the path root, preserving Windows drive and UNC roots.
+
+`ReadStringFromFile`, `WriteStringToFile`, and `AppendStringToFile` return an
+empty string or zero when the path is not a regular file or the operation fails.
+`IOFile` reads and writes advance the file position by the number of bytes
+transferred; `Commit` is explicitly expensive because it forces data to disk.

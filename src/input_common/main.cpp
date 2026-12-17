@@ -36,7 +36,6 @@
 
 namespace InputCommon {
 
-/// Dummy engine to get periodic updates
 class UpdateEngine final : public InputEngine {
 public:
     explicit UpdateEngine(std::string input_engine_) : InputEngine(std::move(input_engine_)) {
@@ -512,4 +511,4 @@ std::string GenerateAnalogParamFromKeys(int key_up, int key_down, int key_left, 
     };
     return circle_pad_param.Serialize();
 }
-} // namespace InputCommon
+}

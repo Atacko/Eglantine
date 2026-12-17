@@ -22,11 +22,6 @@
 
 namespace Dynarmic::A64 {
 
-/**
- * Convenience class to construct a basic block of the intermediate representation.
- * `block` is the resulting block.
- * The user of this class updates `current_location` as appropriate.
- */
 class IREmitter : public IR::IREmitter {
 public:
     explicit IREmitter(IR::Block& block) : IR::IREmitter(block) {}
@@ -287,4 +282,4 @@ private:
     }
 };
 
-}  // namespace Dynarmic::A64
+}

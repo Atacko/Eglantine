@@ -15,25 +15,20 @@
 
 namespace Kernel::Svc {
 
-/// Close a handle
 Result CloseHandle(Core::System& system, Handle handle) {
     LOG_TRACE(Kernel_SVC, "Closing handle {:#08x}", handle);
 
-    // Remove the handle.
     R_UNLESS(GetCurrentProcess(system.Kernel()).GetHandleTable().Remove(system.Kernel(), handle),
              ResultInvalidHandle);
 
     R_SUCCEED();
 }
 
-/// Clears the signaled state of an event or process.
 Result ResetSignal(Core::System& system, Handle handle) {
     LOG_TRACE(Kernel_SVC, "called handle {:#08x}", handle);
 
-    // Get the current handle table.
     const auto& handle_table = GetCurrentProcess(system.Kernel()).GetHandleTable();
 
-    // Try to reset as readable event.
     {
         KScopedAutoObject readable_event = handle_table.GetObject<KReadableEvent>(system.Kernel(), handle);
         if (readable_event.IsNotNull()) {
@@ -41,7 +36,6 @@ Result ResetSignal(Core::System& system, Handle handle) {
         }
     }
 
-    // Try to reset as process.
     {
         KScopedAutoObject process = handle_table.GetObject<KProcess>(system.Kernel(), handle);
         if (process.IsNotNull()) {
@@ -52,37 +46,29 @@ Result ResetSignal(Core::System& system, Handle handle) {
     R_THROW(ResultInvalidHandle);
 }
 
-/// Wait for the given handles to synchronize, timeout after the specified nanoseconds
 Result WaitSynchronization(Core::System& system, int32_t* out_index, u64 user_handles,
                            int32_t num_handles, int64_t timeout_ns) {
     LOG_TRACE(Kernel_SVC, "called user_handles={:#x}, num_handles={}, timeout_ns={}", user_handles,
               num_handles, timeout_ns);
 
-    // Ensure number of handles is valid.
     R_UNLESS(0 <= num_handles && num_handles <= Svc::ArgumentHandleCountMax, ResultOutOfRange);
 
-    // Get the synchronization context.
     auto& handle_table = GetCurrentProcess(system.Kernel()).GetHandleTable();
     auto objs = GetCurrentThread(system.Kernel()).GetSynchronizationObjectBuffer();
     auto handles = GetCurrentThread(system.Kernel()).GetHandleBuffer();
 
-    // Copy user handles.
     if (num_handles > 0) {
-        // Get the handles.
         R_UNLESS(GetCurrentMemory(system.Kernel()).ReadBlock(user_handles, handles.data(), sizeof(Handle) * num_handles), ResultInvalidPointer);
 
-        // Convert the handles to objects.
         R_UNLESS(handle_table.GetMultipleObjects<KSynchronizationObject>(system.Kernel(), objs.data(), handles.data(), num_handles), ResultInvalidHandle);
     }
 
-    // Ensure handles are closed when we're done.
     SCOPE_EXIT {
         for (auto i = 0; i < num_handles; ++i) {
             objs[i]->Close(system.Kernel());
         }
     };
 
-    // Convert the timeout from nanoseconds to ticks.
     s64 timeout;
     if (timeout_ns > 0) {
         u64 ticks = system.Kernel().HardwareTimer().GetTick();
@@ -94,39 +80,31 @@ Result WaitSynchronization(Core::System& system, int32_t* out_index, u64 user_ha
         timeout = timeout_ns;
     }
 
-    // Wait on the objects.
     Result res = KSynchronizationObject::Wait(system.Kernel(), out_index, objs.data(), num_handles, timeout);
 
     R_SUCCEED_IF(res == ResultSessionClosed);
     R_RETURN(res);
 }
 
-/// Resumes a thread waiting on WaitSynchronization
 Result CancelSynchronization(Core::System& system, Handle handle) {
     LOG_TRACE(Kernel_SVC, "called handle={:#x}", handle);
 
-    // Get the thread from its handle.
     KScopedAutoObject thread = GetCurrentProcess(system.Kernel()).GetHandleTable().GetObject<KThread>(system.Kernel(), handle);
     R_UNLESS(thread.IsNotNull(), ResultInvalidHandle);
 
-    // Cancel the thread's wait.
     thread->WaitCancel(system.Kernel());
     R_SUCCEED();
 }
 
 void SynchronizePreemptionState(Core::System& system) {
-    // Lock the scheduler.
     KScopedSchedulerLock sl{system.Kernel()};
 
-    // If the current thread is pinned, unpin it.
     KProcess* cur_process = GetCurrentProcessPointer(system.Kernel());
     const auto core_id = GetCurrentCoreId(system.Kernel());
 
     if (cur_process->GetPinnedThread(core_id) == GetCurrentThreadPointer(system.Kernel())) {
-        // Clear the current thread's interrupt flag.
         GetCurrentThread(system.Kernel()).ClearInterruptFlag(system.Kernel());
 
-        // Unpin the current thread.
         cur_process->UnpinCurrentThread(system.Kernel());
     }
 }
@@ -173,4 +151,4 @@ void SynchronizePreemptionState64From32(Core::System& system) {
     SynchronizePreemptionState(system);
 }
 
-} // namespace Kernel::Svc
+}

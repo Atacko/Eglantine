@@ -210,7 +210,6 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    //DumpProgram
 
     if (argc >= 3) {
         if (::strcmp(argv[2], "-n") == 0 || ::strcmp(argv[2], "--new") == 0) {

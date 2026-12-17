@@ -14,4 +14,4 @@ namespace Service::JIT {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::JIT
+}

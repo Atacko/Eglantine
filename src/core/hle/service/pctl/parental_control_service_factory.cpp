@@ -41,4 +41,4 @@ Result IParentalControlServiceFactory::CreateServiceWithoutInitialize(
     R_SUCCEED();
 }
 
-} // namespace Service::PCTL
+}

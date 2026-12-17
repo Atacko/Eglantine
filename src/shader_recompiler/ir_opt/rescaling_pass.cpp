@@ -163,7 +163,6 @@ void PatchImageQueryDimensions(IR::Block& block, IR::Inst& inst) {
     case TextureType::ColorCube:
     case TextureType::ColorArrayCube:
     case TextureType::Buffer:
-        // Nothing to patch here
         break;
     }
 }
@@ -193,7 +192,6 @@ void ScaleIntegerComposite(IR::IREmitter& ir, IR::Inst& inst, const IR::U1& is_s
     case TextureType::ColorCube:
     case TextureType::ColorArrayCube:
     case TextureType::Buffer:
-        // Nothing to patch here
         break;
     }
 }
@@ -219,7 +217,6 @@ void ScaleIntegerOffsetComposite(IR::IREmitter& ir, IR::Inst& inst, const IR::U1
     case TextureType::ColorCube:
     case TextureType::ColorArrayCube:
     case TextureType::Buffer:
-        // Nothing to patch here
         break;
     }
 }
@@ -248,7 +245,6 @@ void SubScaleCoord(IR::IREmitter& ir, IR::Inst& inst, const IR::U1& is_scaled) {
     case TextureType::ColorCube:
     case TextureType::ColorArrayCube:
     case TextureType::Buffer:
-        // Nothing to patch here
         break;
     }
 }
@@ -261,7 +257,6 @@ void SubScaleImageFetch(IR::Block& block, IR::Inst& inst) {
     }
     const IR::U1 is_scaled{ir.IsTextureScaled(ir.Imm32(info.descriptor_index))};
     SubScaleCoord(ir, inst, is_scaled);
-    // Scale ImageFetch offset
     ScaleIntegerOffsetComposite(ir, inst, is_scaled, 2);
 }
 
@@ -283,7 +278,6 @@ void PatchImageFetch(IR::Block& block, IR::Inst& inst) {
     }
     const IR::U1 is_scaled{ir.IsTextureScaled(ir.Imm32(info.descriptor_index))};
     ScaleIntegerComposite(ir, inst, is_scaled, 1);
-    // Scale ImageFetch offset
     ScaleIntegerOffsetComposite(ir, inst, is_scaled, 2);
 }
 
@@ -348,7 +342,7 @@ void Visit(const IR::Program& program, IR::Block& block, IR::Inst& inst) {
         break;
     }
 }
-} // Anonymous namespace
+}
 
 void RescalingPass(IR::Program& program) {
     const bool is_fragment_shader{program.stage == Stage::Fragment};
@@ -366,4 +360,4 @@ void RescalingPass(IR::Program& program) {
     }
 }
 
-} // namespace Shader::Optimization
+}

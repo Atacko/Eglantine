@@ -14,7 +14,6 @@
 namespace Vulkan::Nvn {
 namespace {
 
-/// The push constant block of nvn_mesh_indirect.comp.
 struct PushConstants {
     u32 first_word;
     u32 stride_words;
@@ -26,7 +25,7 @@ static_assert(sizeof(PushConstants) == 20);
 
 constexpr u32 WORKGROUP_SIZE = 64;
 
-} // Anonymous namespace
+}
 
 bool MeshIndirectGpu::Supported(const Device& device) {
     return device.IsKhrPushDescriptorSupported() && device.MaxPushDescriptors() >= 3;
@@ -104,8 +103,6 @@ MeshIndirectGpu::MeshIndirectGpu(const Device& device_) : device{device_} {
             .basePipelineHandle = {},
             .basePipelineIndex = 0,
         },
-        // Created on the replay thread while other threads create theirs: the shared static
-        // pipeline cache is externally synchronized, this one small pipeline skips it.
         VK_NULL_HANDLE);
 }
 
@@ -115,8 +112,6 @@ void MeshIndirectGpu::Convert(vk::CommandBuffer cmd, VkBuffer source, u64 source
                               u32 stride, u32 draws, u32 dimensions, u32 max_groups,
                               VkBuffer destination, u64 destination_offset, VkBuffer parameters,
                               u64 parameters_offset) const {
-    // The source descriptor starts at the aligned offset below the first record; the shader
-    // indexes the remainder in words.
     const u64 alignment = (std::max<u64>)(device.GetStorageBufferAlignment(), 4);
     const u64 source_base = source_offset / alignment * alignment;
     const u64 source_range =
@@ -159,4 +154,4 @@ void MeshIndirectGpu::Convert(vk::CommandBuffer cmd, VkBuffer source, u64 source
     cmd.Dispatch((draws + WORKGROUP_SIZE - 1) / WORKGROUP_SIZE, 1, 1);
 }
 
-} // namespace Vulkan::Nvn
+}

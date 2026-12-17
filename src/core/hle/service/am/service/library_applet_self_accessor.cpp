@@ -27,7 +27,6 @@ namespace {
 
 AppletIdentityInfo GetCallerIdentity(Applet& applet) {
     if (const auto caller_applet = applet.caller_applet.lock(); caller_applet) {
-        // TODO: is this actually the application ID?
         return {
             .applet_id = caller_applet->applet_id,
             .application_id = caller_applet->program_id,
@@ -40,7 +39,7 @@ AppletIdentityInfo GetCallerIdentity(Applet& applet) {
     }
 }
 
-} // namespace
+}
 
 ILibraryAppletSelfAccessor::ILibraryAppletSelfAccessor(Core::System& system_,
                                                        std::shared_ptr<Applet> applet)
@@ -148,7 +147,6 @@ Result ILibraryAppletSelfAccessor::GetMainAppletIdentityInfo(
 }
 
 Result ILibraryAppletSelfAccessor::CanUseApplicationCore(Out<bool> out_can_use_application_core) {
-    // TODO: This appears to read the NPDM from state and check the core mask of the applet.
     LOG_WARNING(Service_AM, "(STUBBED) called");
     *out_can_use_application_core = false;
     R_SUCCEED();
@@ -158,7 +156,6 @@ Result ILibraryAppletSelfAccessor::GetMainAppletApplicationControlProperty(
     OutLargeData<std::array<u8, 0x4000>, BufferAttr_HipcMapAlias> out_nacp) {
     LOG_WARNING(Service_AM, "(STUBBED) called");
 
-    // TODO: this should be the main applet, not the caller applet
     const auto application = GetCallerIdentity(*m_applet);
     std::vector<u8> nacp;
     const auto result =
@@ -241,15 +238,10 @@ Result ILibraryAppletSelfAccessor::UnpopInData(SharedPointer<IStorage> storage) 
 
 Result ILibraryAppletSelfAccessor::GetMainAppletApplicationDesiredLanguage(
     Out<u64> out_desired_language) {
-    // FIXME: this is copied from IApplicationFunctions::GetDesiredLanguage
-    // FIXME: all of this stuff belongs to ns
     auto identity = GetCallerIdentity(*m_applet);
 
-    // TODO(bunnei): This should be configurable
     LOG_DEBUG(Service_AM, "called");
 
-    // Get supported languages from NACP, if possible
-    // Default to 0 (all languages supported)
     u32 supported_languages = 0;
 
     const auto res = FileSys::PatchManager::GetMetadataFromBaseOrUpdate(system, identity.application_id);
@@ -258,18 +250,15 @@ Result ILibraryAppletSelfAccessor::GetMainAppletApplicationDesiredLanguage(
         supported_languages = res.first->GetSupportedLanguages();
     }
 
-    // Call IApplicationManagerInterface implementation.
     auto& service_manager = system.ServiceManager();
     auto ns_am2 = service_manager.GetService<NS::IServiceGetterInterface>("ns:am2");
 
     std::shared_ptr<NS::IApplicationManagerInterface> app_man;
     R_TRY(ns_am2->GetApplicationManagerInterface(&app_man));
 
-    // Get desired application language
     NS::ApplicationLanguage desired_language{};
     R_TRY(app_man->GetApplicationDesiredLanguage(&desired_language, supported_languages));
 
-    // Convert to settings language code.
     u64 language_code{};
     R_TRY(app_man->ConvertApplicationLanguageToLanguageCode(&language_code, desired_language));
 
@@ -282,7 +271,6 @@ Result ILibraryAppletSelfAccessor::GetMainAppletApplicationDesiredLanguage(
 Result ILibraryAppletSelfAccessor::GetCurrentApplicationId(Out<u64> out_application_id) {
     LOG_WARNING(Service_AM, "(STUBBED) called");
 
-    // TODO: this should be the main applet, not the caller applet
     const auto main_applet = GetCallerIdentity(*m_applet);
     *out_application_id = main_applet.application_id;
 
@@ -329,4 +317,4 @@ Result ILibraryAppletSelfAccessor::GetLibraryAppletInfoEx(
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

@@ -115,4 +115,4 @@ private:
     std::unique_ptr<IDecryptor> m_decryptor;
 };
 
-} // namespace FileSys
+}

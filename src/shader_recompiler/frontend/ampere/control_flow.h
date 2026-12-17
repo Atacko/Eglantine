@@ -21,8 +21,6 @@
 
 namespace Shader::Ampere {
 
-/// Non-zero base offset for raw native Ampere CFG locations so Virtual() at instruction 0 never
-/// wraps below 0 (`Virtual()` subtracts 4 from the raw byte offset).
 constexpr u32 AmpereLocationBase = 16;
 
 [[nodiscard]] constexpr Maxwell::Location LocationOf(u32 index) noexcept {
@@ -37,26 +35,16 @@ constexpr u32 AmpereLocationBase = 16;
     return Maxwell::Location::Raw(location.Offset() + static_cast<u32>(sizeof(Instruction)));
 }
 
-/// True if `opcode` reads a uniform guard predicate (`@UP0..@UP6`) in bits 12..15.
-/// `R2UR` (`0x3c2`) intentionally returns false: it reads a thread predicate and runs warp-wide.
 [[nodiscard]] bool UsesUniformGuardPredicate(u32 opcode) noexcept;
 
-/// Builds the IR guard condition for a native Ampere instruction's 4-bit predicate field.
 [[nodiscard]] IR::Condition GuardCondition(u32 opcode, u32 pred_bits) noexcept;
 
-/// True for opcodes natively translated by the direct Ampere -> IR frontend (Tier 1).
 [[nodiscard]] bool IsDirectTier1Opcode(u32 opcode) noexcept;
 
-/// True for opcodes natively translated by the direct Ampere -> IR frontend (Tier 2).
 [[nodiscard]] bool IsDirectTier2Opcode(u32 opcode) noexcept;
 
-/// True if a predicated native Ampere instruction is pure and side-effect-free,
-/// allowing inline SSA Select if-conversion instead of splitting basic blocks.
 [[nodiscard]] bool CanIfConvertPredicated(const Instruction& insn) noexcept;
 
-/// Scans backward within the current basic block for a constant 4x8-bit per-tap offset immediate
-/// feeding a `TLD4` (`0xb63`) PTP gather instruction. Returns std::nullopt when no constant is
-/// found or sets `error` on clobber / nonconstant / out-of-range offsets.
 [[nodiscard]] std::optional<u32> FindGatherPtpOffsetImmediate(
     std::span<const Instruction> code, u32 index, u32 reg, u32 guard_pred,
     const std::vector<u8>* branch_targets, std::string_view& error) noexcept;
@@ -76,11 +64,9 @@ struct ProgramAnalysis {
     }
 };
 
-/// Validates and analyzes a native Ampere shader program without lowering it to Maxwell.
 [[nodiscard]] ProgramAnalysis AnalyzeProgram(std::span<const Instruction> code,
                                              const LoweringOptions& options = {});
 
-/// Rebuilds the branch target map for a captured program read from the pipeline cache.
 [[nodiscard]] std::vector<u8> CollectBranchTargets(std::span<const Instruction> code);
 
 namespace Flow {
@@ -147,7 +133,6 @@ private:
     boost::container::small_vector<Function, 1> functions;
     bool exits_to_dispatcher{};
     Block* dispatch_block{};
-    // Call targets discovered during CFG traversal, used to validate RET return links.
     struct CallSiteInfo {
         u32 target_index{};
         u32 link_reg{};
@@ -155,5 +140,5 @@ private:
     std::vector<CallSiteInfo> call_sites;
 };
 
-} // namespace Flow
-} // namespace Shader::Ampere
+}
+}

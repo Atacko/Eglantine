@@ -9,7 +9,6 @@
 
 namespace Vulkan::Nvn::Discovery {
 
-/// A process-exclusive, background-thread writer for the observed v1 archive.
 class RotatingWriter {
 public:
     enum class Result { Written, Duplicate, Full, TooLarge, IoError };
@@ -30,7 +29,6 @@ private:
     std::unique_ptr<Impl> impl;
 };
 
-/// Bounded pending overflow records. Drain is called only on the background writer thread.
 class RetryQueue {
 public:
     [[nodiscard]] bool Push(std::vector<u8> value);
@@ -44,4 +42,4 @@ private:
 };
 
 
-} // namespace Vulkan::Nvn::Discovery
+}

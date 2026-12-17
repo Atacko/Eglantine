@@ -117,4 +117,4 @@ Set::PlatformConfig HidFirmwareSettings::GetPlatformConfig() {
     return platform_config;
 }
 
-} // namespace Service::HID
+}

@@ -22,4 +22,4 @@ private:
     Result GetPmModule(Out<SharedPointer<IPmModule>> out_module);
 };
 
-} // namespace Service::PSC
+}

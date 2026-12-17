@@ -9,9 +9,6 @@ import androidx.annotation.Keep
 import org.yuzu.yuzu_emu.NativeLibrary
 import org.yuzu.yuzu_emu.utils.Log
 
-/**
-    Should run WebBrowser as a new intent.
-*/
 
 @Keep
 object WebBrowser {

@@ -31,7 +31,6 @@ inline std::optional<ImageAllocationKey> ReusableImageAllocationKey(const ImageI
     return ImageAllocationKey{info.format, info.size};
 }
 
-// Holds completed allocations only. Rejected resources remain owned by the caller.
 template <typename Resource>
 class ImageAllocationPool {
 public:
@@ -139,4 +138,4 @@ private:
     bool under_pressure{};
 };
 
-} // namespace VideoCommon
+}

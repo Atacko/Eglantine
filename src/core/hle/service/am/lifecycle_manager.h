@@ -87,10 +87,6 @@ public:
     }
 
     void RequestResumeNotification() {
-        // NOTE: this appears to be a bug in am.
-        // If an applet makes a concurrent request to receive resume notifications
-        // while it is being suspended, the first resume notification will be lost.
-        // This is not the case with other notification types.
         if (m_resume_notification_enabled) {
             m_has_resume = true;
         }
@@ -200,4 +196,4 @@ private:
     FocusState m_acknowledged_focus_state{};
 };
 
-} // namespace Service::AM
+}

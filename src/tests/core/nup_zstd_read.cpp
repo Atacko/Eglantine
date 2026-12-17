@@ -43,7 +43,6 @@ void Put(std::vector<u8>& bytes, std::size_t offset, u64 value, std::size_t widt
     }
 }
 
-// Compressible bytes: literals from a skewed distribution and copies of recent data.
 std::vector<u8> Content(std::size_t size, u64 seed) {
     std::vector<u8> out(size);
     std::mt19937_64 rng{seed};
@@ -82,7 +81,6 @@ Member ZstdMember(const std::vector<u8>& content) {
     return {Zstd(content), content.size(), 1};
 }
 
-// A single-package container whose root directory holds the members as files 0..n-1.
 std::vector<u8> BuildNup(const std::vector<Member>& members) {
     constexpr std::size_t TocOffset = 0x80;
     const std::size_t files_at = 0x30 + 0x40 + 0x18;
@@ -152,7 +150,6 @@ FileSys::VirtualFile Backing(std::vector<u8> bytes) {
 
 [[maybe_unused]] std::size_t DirectoryBytes(const fs::path& dir) {
     std::size_t total = 0;
-    // Windows directory entries can report a stale size for a file that is still open.
     for (const auto& entry : fs::directory_iterator(dir)) {
         std::ifstream stream{entry.path(), std::ios::binary | std::ios::ate};
         total += static_cast<std::size_t>(stream.tellg());
@@ -160,7 +157,7 @@ FileSys::VirtualFile Backing(std::vector<u8> bytes) {
     return total;
 }
 
-} // namespace
+}
 
 TEST_CASE("NUP serves a sound sibling in place of a .zs member with no zstd header",
           "[nup][nup-read]") {
@@ -202,18 +199,14 @@ TEST_CASE("NUP serves a sound sibling in place of a .zs member with no zstd head
         return file->ReadAllBytes();
     };
 
-    // Same last name token, then the longest common prefix.
     REQUIRE(read("Rock_WaterTemple_Gate_M_01_Nrm.bntx.zs") == stand_in);
     REQUIRE(read("Rock_WaterTemple_Gate_P_01_Nrm.bntx.zs") == stand_in);
     REQUIRE(read("Rock_WaterTemple_Wall_A_01_Nrm.bntx.zs") == other_prefix);
     REQUIRE(read("Rock_WaterTemple_Gate_M_01_Alb.bntx.zs") == other_kind);
-    // Without a sibling of its kind a damaged member is served as stored.
     REQUIRE(read("Lonely_Mask.bntx.zs") == lonely);
-    // A member that cannot be decoded is not known to be damaged, so it is not replaced.
     REQUIRE(read("Broken_A_01_Nrm.bntx.zs").empty());
     REQUIRE(read("Model.bfres") == zeros);
 
-    // Extraction reads the package tree, which keeps the stored bytes.
     const auto package = nup.GetPackageDir(0);
     REQUIRE(package != nullptr);
     REQUIRE(package->GetFile("Rock_WaterTemple_Gate_M_01_Nrm.bntx.zs")->ReadAllBytes() == damaged);

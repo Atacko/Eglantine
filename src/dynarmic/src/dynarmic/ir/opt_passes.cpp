@@ -140,11 +140,11 @@ static void FlagsPass(IR::Block& block) {
         }
         case IR::Opcode::A32SetCpsrNZCV: {
             if (c_flag.has_value_request) {
-                ir.SetInsertionPointBefore(inst.base());  // base is one ahead
+                ir.SetInsertionPointBefore(inst.base());
                 IR::U1 c = ir.GetCFlagFromNZCV(IR::NZCV{inst->GetArg(0)});
                 c_flag.value_request->ReplaceUsesWith(c);
                 c_flag.has_value_request = false;
-                break;  // This case will be executed again because of the above
+                break;
             }
 
             do_set_valueless(nzcv, inst);
@@ -315,7 +315,6 @@ static void RegisterPass(IR::Block& block) {
         }
     };
 
-    // Location and version don't matter here.
     A32::IREmitter ir{block, A32::LocationDescriptor{block.Location()}, {}};
 
     for (auto inst = block.instructions.begin(); inst != block.instructions.end(); ++inst) {
@@ -485,8 +484,6 @@ static void A64CallbackConfigPass(IR::Block& block, const A64::UserConfig& conf)
     }
 }
 
-// Tiny helper to avoid the need to store based off the opcode
-// bit size all over the place within folding functions.
 static void ReplaceUsesWith(IR::Inst& inst, bool is_32_bit, u64 value) {
     if (is_32_bit) {
         inst.ReplaceUsesWith(IR::Value{u32(value)});
@@ -535,8 +532,6 @@ static void A64GetSetElimination(IR::Block& block) {
         } else if (!info.register_value.IsEmpty()
             && tracking_type == TrackingType::W
             && info.tracking_type == TrackingType::X) {
-            // A sequence like
-            // SetX r1 -> GetW r1, is just reading off the lowest 32-bits of the register
             if (info.register_value.IsImmediate()) {
                 ReplaceUsesWith(*get_inst, true, u32(info.register_value.GetImmediateAsU64()));
             } else {
@@ -665,7 +660,6 @@ static bool FoldCommutative(IR::Inst& inst, bool is_32_bit, ImmFn imm_fn) {
             inst.SetArg(0, rhs_inst->GetArg(0));
             inst.SetArg(1, Value(is_32_bit, combined));
         } else {
-            // Normalize
             inst.SetArg(0, rhs);
             inst.SetArg(1, lhs);
         }
@@ -689,7 +683,6 @@ static void FoldAdd(IR::Inst& inst, bool is_32_bit) {
     const auto carry = inst.GetArg(2);
 
     if (lhs.IsImmediate() && !rhs.IsImmediate()) {
-        // Normalize
         inst.SetArg(0, rhs);
         inst.SetArg(1, lhs);
         FoldAdd(inst, is_32_bit);
@@ -725,14 +718,6 @@ static void FoldAdd(IR::Inst& inst, bool is_32_bit) {
     }
 }
 
-/// Folds AND operations based on the following:
-///
-/// 1. imm_x & imm_y -> result
-/// 2. x & 0 -> 0
-/// 3. 0 & y -> 0
-/// 4. x & y -> y (where x has all bits set to 1)
-/// 5. x & y -> x (where y has all bits set to 1)
-///
 static void FoldAND(IR::Inst& inst, bool is_32_bit) {
     if (FoldCommutative(inst, is_32_bit, [](u64 a, u64 b) { return a & b; })) {
         const auto rhs = inst.GetArg(1);
@@ -744,10 +729,6 @@ static void FoldAND(IR::Inst& inst, bool is_32_bit) {
     }
 }
 
-/// Folds byte reversal opcodes based on the following:
-///
-/// 1. imm -> swap(imm)
-///
 static void FoldByteReverse(IR::Inst& inst, Op op) {
     const auto operand = inst.GetArg(0);
 
@@ -767,10 +748,6 @@ static void FoldByteReverse(IR::Inst& inst, Op op) {
     }
 }
 
-/// Folds leading zero population count
-///
-/// 1. imm -> countl_zero(imm)
-///
 static void FoldCountLeadingZeros(IR::Inst& inst, bool is_32_bit) {
     const auto operand = inst.GetArg(0);
     if (operand.IsImmediate()) {
@@ -784,14 +761,6 @@ static void FoldCountLeadingZeros(IR::Inst& inst, bool is_32_bit) {
     }
 }
 
-/// Folds division operations based on the following:
-///
-/// 1. x / 0 -> 0 (NOTE: This is an ARM-specific behavior defined in the architecture reference manual)
-/// 2a. 0x8000_0000 / 0xFFFF_FFFF -> 0x8000_0000 (NOTE: More ARM errata)
-/// 2b. 0x8000_0000_0000_0000 / 0xFFFF_FFFF_FFFF_FFFF -> 0x8000_0000_0000_0000
-/// 3. imm_x / imm_y -> result
-/// 4. x / 1 -> x
-///
 static void FoldDivide(IR::Inst& inst, bool is_32_bit, bool is_signed) {
     const auto rhs = inst.GetArg(1);
     const auto lhs = inst.GetArg(0);
@@ -818,12 +787,6 @@ static void FoldDivide(IR::Inst& inst, bool is_32_bit, bool is_signed) {
     }
 }
 
-// Folds EOR operations based on the following:
-//
-// 1. imm_x ^ imm_y -> result
-// 2. x ^ 0 -> x
-// 3. 0 ^ y -> y
-//
 static void FoldEOR(IR::Inst& inst, bool is_32_bit) {
     if (FoldCommutative(inst, is_32_bit, [](u64 a, u64 b) { return a ^ b; })) {
         const auto rhs = inst.GetArg(1);
@@ -883,14 +846,6 @@ static void FoldMostSignificantWord(IR::Inst& inst) {
     inst.ReplaceUsesWith(IR::Value{static_cast<u32>(operand.GetImmediateAsU64() >> 32)});
 }
 
-// Folds multiplication operations based on the following:
-//
-// 1. imm_x * imm_y -> result
-// 2. x * 0 -> 0
-// 3. 0 * y -> 0
-// 4. x * 1 -> x
-// 5. 1 * y -> y
-//
 static void FoldMultiply(IR::Inst& inst, bool is_32_bit) {
     if (FoldCommutative(inst, is_32_bit, [](u64 a, u64 b) { return a * b; })) {
         const auto rhs = inst.GetArg(1);
@@ -902,7 +857,6 @@ static void FoldMultiply(IR::Inst& inst, bool is_32_bit) {
     }
 }
 
-// Folds NOT operations if the contained value is an immediate.
 static void FoldNOT(IR::Inst& inst, bool is_32_bit) {
     const auto operand = inst.GetArg(0);
 
@@ -914,12 +868,6 @@ static void FoldNOT(IR::Inst& inst, bool is_32_bit) {
     ReplaceUsesWith(inst, is_32_bit, result);
 }
 
-// Folds OR operations based on the following:
-//
-// 1. imm_x | imm_y -> result
-// 2. x | 0 -> x
-// 3. 0 | y -> y
-//
 static void FoldOR(IR::Inst& inst, bool is_32_bit) {
     if (FoldCommutative(inst, is_32_bit, [](u64 a, u64 b) { return a | b; })) {
         const auto rhs = inst.GetArg(1);
@@ -932,8 +880,6 @@ static void FoldOR(IR::Inst& inst, bool is_32_bit) {
 static bool FoldShifts(IR::Inst& inst) {
     IR::Inst* carry_inst = inst.GetAssociatedPseudoOperation(Op::GetCarryFromOp);
 
-    // The 32-bit variants can contain 3 arguments, while the
-    // 64-bit variants only contain 2.
     if (inst.NumArgs() == 3 && !carry_inst) {
         inst.SetArg(2, IR::Value(false));
     }
@@ -1011,9 +957,6 @@ static void FoldZeroExtendXToLong(IR::Inst& inst) {
 static void ConstantPropagation(IR::Block& block) {
     for (auto& inst : block.instructions) {
         auto const opcode = inst.GetOpcode();
-        // skip NZCV so we dont end up discarding side effects :)
-        // TODO(lizzie): hey stupid maybe fix the A64 codegen for folded constants AND
-        // redirect the mfer properly?!??! just saying :)
         if (IR::MayGetNZCVFromOp(opcode) && inst.GetAssociatedPseudoOperation(IR::Opcode::GetNZCVFromOp))
             continue;
         switch (opcode) {
@@ -1192,8 +1135,6 @@ static void ConstantPropagation(IR::Block& block) {
 }
 
 static void DeadCodeElimination(IR::Block& block) {
-    // We iterate over the instructions in reverse order.
-    // This is because removing an instruction reduces the number of uses for earlier instructions.
     for (auto it = block.instructions.rbegin(); it != block.instructions.rend(); ++it)
         if (!it->HasUses() && !MayHaveSideEffects(it->GetOpcode()))
             it->Invalidate();
@@ -1272,7 +1213,6 @@ static void PolyfillSHA256MessageSchedule1(IR::IREmitter& ir, IR::Inst& inst) {
         const IR::U128 tmp3 = ir.VectorLogicalShiftRight(32, lower_half, 10);
         const IR::U128 tmp4 = ir.VectorEor(tmp1, ir.VectorEor(tmp2, tmp3));
 
-        // Shuffle the top two 32-bit elements downwards [3, 2, 1, 0] -> [1, 0, 3, 2]
         const IR::U128 shuffled_d = ir.VectorRotateWholeVectorRight(x, 64);
         const IR::U128 shuffled_T0 = ir.VectorRotateWholeVectorRight(T0, 64);
 
@@ -1339,7 +1279,6 @@ static void PolyfillSHA256Hash(IR::IREmitter& ir, IR::Inst& inst) {
         const IR::U32 new_low_x = ir.Add(t, ir.Add(SHAhashSIGMA0(ir, low_x), majority));
         const IR::U32 new_low_y = ir.Add(t, high_x);
 
-        // Shuffle all words left by 1 element: [3, 2, 1, 0] -> [2, 1, 0, 3]
         const IR::U128 shuffled_x = ir.VectorRotateWholeVectorRight(x, 96);
         const IR::U128 shuffled_y = ir.VectorRotateWholeVectorRight(y, 96);
 
@@ -1479,4 +1418,4 @@ void Optimize(IR::Block& block, const A64::UserConfig& conf, const Optimization:
     }
 }
 
-}  // namespace Dynarmic::Optimization
+}

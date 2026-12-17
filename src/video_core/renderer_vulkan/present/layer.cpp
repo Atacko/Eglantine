@@ -11,7 +11,6 @@
 #include <variant>
 #include "video_core/present.h"
 #include "video_core/renderer_vulkan/present/anti_alias_pass.h"
-/* X11 defines */
 #undef Success
 #undef BadValue
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -65,7 +64,7 @@ VkFormat GetFormat(const Tegra::FramebufferConfig& framebuffer) {
     }
 }
 
-} // Anonymous namespace
+}
 
 Layer::Layer(const Device& device, MemoryAllocator& memory_allocator_, Scheduler& scheduler_, Tegra::MaxwellDeviceMemoryManager& device_memory_, size_t image_count_, VkExtent2D output_size, VkDescriptorSetLayout layout, const PresentFilters& filters_)
     : memory_allocator(memory_allocator_)
@@ -113,7 +112,6 @@ void Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
     SetPostProcessPass(device, is_applet);
 #endif
 
-    // Finish any pending renderpass
     scheduler.RequestOutsideRenderPassOperationContext();
     scheduler.Wait(resource_ticks[image_index]);
     SCOPE_EXIT {
@@ -129,12 +127,9 @@ void Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
         texture_info ? texture_info->image_view : *raw_image_views[image_index];
 
     if (auto* fxaa = std::get_if<FXAA>(&anti_alias)) {
-        // Handheld titles draw into the top-left of their docked-size present images (Mario Kart
-        // World: 1920x1080 of 3840x2160); anti-aliasing the rest was three quarters of the pass.
         const auto shown = Tegra::NormalizeCrop(framebuffer, texture_width, texture_height);
         if (shown.left == 0.0f && shown.top == 0.0f) {
             const auto edge = [](f32 fraction, u32 size) {
-                // One texel more: the window pass filters across the crop's edge.
                 return (std::min)(size, static_cast<u32>(std::ceil(fraction * f32(size))) + 1);
             };
             const VkExtent2D extent{Settings::values.resolution_info.ScaleUp(raw_width),
@@ -323,7 +318,6 @@ void Layer::SetMatrixData(const Device& device, PresentPushConstants& data, cons
 }
 
 void Layer::SetVertexData(const Device& device, PresentPushConstants& data, const Layout::FramebufferLayout& layout, const Common::Rectangle<f32>& crop) const {
-    // Map the coordinates to the screen.
     const auto& screen = layout.screen;
     const auto x = f32(screen.left);
     const auto y = f32(screen.top);
@@ -367,7 +361,6 @@ void Layer::UpdateRawImage(const Tegra::FramebufferConfig& framebuffer, size_t i
     const DAddr framebuffer_addr = framebuffer.address + framebuffer.offset;
     const u8* const host_ptr = device_memory.GetPointer<u8>(framebuffer_addr);
 
-    // TODO(Rodrigo): Read this from HLE
     constexpr u32 block_height_log2 = 4;
     const u32 bytes_per_pixel = GetBytesPerPixel(framebuffer);
     const u64 linear_size{GetSizeInBytes(framebuffer)};
@@ -377,7 +370,7 @@ void Layer::UpdateRawImage(const Tegra::FramebufferConfig& framebuffer, size_t i
         Tegra::Texture::UnswizzleTexture(
             mapped_span.subspan(image_offset, linear_size), std::span(host_ptr, tiled_size),
             bytes_per_pixel, framebuffer.width, framebuffer.height, 1, block_height_log2, 0, 1, framebuffer.native_tiling);
-        buffer.Flush();  // Ensure host writes are visible before the GPU copy.
+        buffer.Flush();
     }
 
     const VkBufferImageCopy copy{
@@ -439,4 +432,4 @@ void Layer::UpdateRawImage(const Tegra::FramebufferConfig& framebuffer, size_t i
     });
 }
 
-} // namespace Vulkan
+}

@@ -131,6 +131,35 @@ Qt's device probe handles Vulkan enumeration failures with result codes. If one 
 
 Web-service JSON adapters handle malformed room replies, profiles, and JWT claims locally. A room registration updates local room state only after the full reply has decoded. HTTP client exceptions map to the existing web-service error result. The MCP game-state store uses the parser's status mode and treats malformed JSON as an empty store.
 
+## Comments and decision records
+
+Code comments are banned by [ADR 0001](./adr/0001-code-comments-are-banned).
+SPDX/license headers and formatter or linter directives are exempt. Rationale
+and tradeoffs belong in an [ADR](./adr/README); shortcuts or missing
+implementations belong in an issue.
+
+The comment ratchet lives in `tools/comment-lint-baseline.json` and is checked by
+`tools/comment-lint.py`:
+
+```sh
+python3 -I tools/comment-lint.py --check
+python3 -I tools/comment-lint.py --update
+```
+
+Use `--update` after deleting comments so the baseline shrinks. New files must
+contain no comments, and a file may not exceed its recorded count. The
+`/delete-comment` skill documents the audit workflow.
+
+The tracked pre-commit hook is not installed automatically by Git. Enable it
+once per clone:
+
+```sh
+git config core.hooksPath hooks
+```
+
+CI runs the same check on pull requests and pushes using
+`.github/workflows/comment-lint.yml`.
+
 ## Formatting and spelling
 
 The Qt frontend formatting helper formats C++ files under `src/qt_common` and `src/yuzu` using `src/.clang-format`. Run it from the repository root:

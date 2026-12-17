@@ -14,14 +14,6 @@
 
 namespace Service::Audio {
 
-// Switch 2 "aud:u", nn::audio::IUserClientSession (nn::audio::CreateUserClientSessionByHipc).
-// The SDK reaches the Switch 1 audio interfaces through it: command 2 returns an object used like
-// IAudioRendererManager (vtable slot 1 = GetWorkBufferSize with a Switch 1 parameter block), so
-// it is backed by Eden's audren:u implementation. Command 1 is nn::audio::OpenAudioOut's
-// manager, called like IAudioOutManager (slot 1 = OpenAudioOut), backed by audout:u. Both return
-// the registered services' own managers: audio out buffers are released only for the manager linked
-// to the AudioCore event thread, and renderer session ids are per manager. The nx2: name keeps
-// unknown commands auto-stubbed and logged.
 class IUserClientSession final : public ServiceFramework<IUserClientSession> {
 public:
     explicit IUserClientSession(Core::System& system_,
@@ -63,4 +55,4 @@ private:
     std::shared_ptr<IAudioRendererManager> audio_renderer_manager;
 };
 
-} // namespace Service::Audio
+}

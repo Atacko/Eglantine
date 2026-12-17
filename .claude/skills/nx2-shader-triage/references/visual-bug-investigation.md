@@ -5,11 +5,8 @@ or stage where the image goes bad, with runs the agent drives itself.
 
 ## Tooling
 
-- Shader lab (browser) + diagnostics: `tools/nx2/shader_lab.py`, `src/video_core/nx2_diag.h`,
-  from `fix/missing-mkw-effects` (commits a659d78bb1..ec65ee9c6e). Cherry-pick onto a scratch
-  branch; the two conflicts (kepler_compute.cpp, vk_rasterizer.cpp) are additive, keep both, with
-  the diag zero-block `}` and ablation check before the DLSS-chain code.
-- `tools/nx2/lab_ctl.py` (scratch/oot-shader-lab): CLI over the same diag folder. Subcommands:
+- Shader lab (browser) + diagnostics: `tools/nx2/shader_lab.py`, `src/video_core/nx2_diag.h`.
+- `tools/nx2/lab_ctl.py`: CLI over the same diag folder. Subcommands:
   `launch`, `press`, `capture`, `stats`, `drawlist`, `state`, `ablate`, `bisect`, `stop`.
 - `eden-cli` reads `<EDEN_NX2_DIAG_DIR>/keys.txt` live (`<code> <ms>` lines; SDL scancodes,
   A=4 B=22 +=16, arrows 79-82). `EDEN_NX2_HIDE_WINDOW=1` hides the window, `EDEN_NX2_KEY_SCRIPT`
@@ -18,9 +15,9 @@ or stage where the image goes bad, with runs the agent drives itself.
 ## Procedure
 
 1. **Config.** `eden-cli` reads `sdl2-config.ini`, whose graphics settings differ from the Qt
-   app's (async shaders, accuracy, docked). Copy `qt-config.ini` to scratch and merge the SDL
-   file's `player_0_button_*`/`lstick`/`rstick` lines into it. The Qt bindings are usually a
-   gamepad, so key presses do nothing. Pass it with `launch --config`.
+   app's (async shaders, accuracy, docked). Copy the Eglantine `qt-config.ini` to scratch and
+   merge the SDL file's `player_0_button_*`/`lstick`/`rstick` lines into it. The Qt bindings are
+   usually a gamepad, so key presses do nothing. Pass it with `launch --config`.
 2. **Launch and reach the scene.** `lab_ctl -d $D launch --hidden --config ... --game <nup>
    [--tensor] [--env NAME=VALUE] --max-seconds 300`. Title appears after ~90 s; `press a`
    (hold >= 200 ms) through title, load screen and save. Gameplay programs differ from title ones;
@@ -28,7 +25,7 @@ or stage where the image goes bad, with runs the agent drives itself.
 3. **Measure.** `capture --settle N --out x.png` prints mean r/g/b (whole and central half). A
    tint is a channel ratio (`b < 0.3*g`). Look at the PNG with vision too.
 4. **A/B ladder before any bisect.** Compare the same scene across: stand-in (TENSOR unset),
-   TENSOR=1, TENSOR=stub, and the user's reference screenshot. Each removes a suspect class.
+   TENSOR=1, TENSOR=stub, and a known-good reference screenshot. Each removes a suspect class.
 5. **Dump images, don't only ablate.** `--env EDEN_NX2_FRAME_CAPTURE=<dir>
    --env EDEN_NX2_DUMP=<present>:<addr>:<size>,...` writes raw guest bytes at that present.
    Addresses come from `drawlist` (`rt` column) and the `Upscale fallback ... ->` log lines.

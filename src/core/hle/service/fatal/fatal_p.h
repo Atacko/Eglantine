@@ -16,4 +16,4 @@ public:
     ~Fatal_P() override;
 };
 
-} // namespace Service::Fatal
+}

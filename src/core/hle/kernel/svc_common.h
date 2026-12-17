@@ -33,4 +33,4 @@ constexpr bool IsPseudoHandle(Handle handle) {
     return handle == PseudoHandle::CurrentProcess || handle == PseudoHandle::CurrentThread;
 }
 
-} // namespace Kernel::Svc
+}

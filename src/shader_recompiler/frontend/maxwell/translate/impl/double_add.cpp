@@ -37,7 +37,7 @@ void DADD(TranslatorVisitor& v, u64 insn, const IR::F64& src_b) {
 
     v.D(dadd.dest_reg, v.ir.FPAdd(op_a, op_b, control));
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::DADD_reg(u64 insn) {
     DADD(*this, insn, GetDoubleReg20(insn));
@@ -51,4 +51,4 @@ void TranslatorVisitor::DADD_imm(u64 insn) {
     DADD(*this, insn, GetDoubleImm20(insn));
 }
 
-} // namespace Shader::Maxwell
+}

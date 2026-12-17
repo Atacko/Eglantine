@@ -24,7 +24,7 @@ void AppendNal(Bytes& packet, Bytes& expected, size_t length) {
     expected.insert(expected.end(), payload.begin(), payload.end());
 }
 
-} // namespace
+}
 
 TEST_CASE("H264 length-prefixed streams convert short NALs", "[video_core][h264]") {
     Tegra::Host1x::H264PacketConverter converter;
@@ -49,7 +49,6 @@ TEST_CASE("H264 Annex-B streams keep ambiguous three-byte start codes", "[video_
     converter.Convert(packet);
     REQUIRE(packet == first);
 
-    // Also describes one 321-byte length-prefixed NAL, including a plausible NAL header.
     Bytes ambiguous(325, 0x41);
     ambiguous[0] = 0;
     ambiguous[1] = 0;

@@ -6,6 +6,44 @@ These are **not** stylistic guidelines, they're, for the most part, suggestions 
 
 Keep your code simple, efficient, and readable.
 
+## Comments
+
+Do not add code comments. Explain the code through names, types, and structure.
+Only SPDX/license headers and formatter or linter directives are allowed. See
+[ADR 0001](../adr/0001-code-comments-are-banned) for the lint and ratchet rules.
+
+Important decisions go into an [ADR](../adr/README); add the record to the ADR
+index. Known shortcuts and missing implementations go into issues, not comments
+or TODOs.
+
+Delete existing comments in focused batches:
+
+1. Read the comments in the selected files and classify each one.
+2. Delete tautology and stale comments.
+3. Move decision records to `docs/adr/`.
+4. Delete excuse comments and file or update a focused issue for the hack.
+
+After deleting comments, tighten the ratchet and verify it:
+
+```sh
+python3 -I tools/comment-lint.py --update
+python3 -I tools/comment-lint.py --check
+```
+
+The baseline in `tools/comment-lint-baseline.json` may only shrink. New files
+start at zero comments, and a file may not exceed its recorded count.
+
+Enable the tracked pre-commit hook once per clone:
+
+```sh
+git config core.hooksPath hooks
+```
+
+CI runs the same check on pull requests and pushes through
+`.github/workflows/comment-lint.yml` even when the local hook is not enabled.
+The `.claude/skills/delete-comment/SKILL.md` skill documents the full audit
+workflow for agents.
+
 ## C++ guidelines
 
 Everyone has their own way of viewing good/bad C++ practices, my general outline:

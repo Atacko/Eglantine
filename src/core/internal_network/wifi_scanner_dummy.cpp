@@ -6,6 +6,6 @@
 
 namespace Network {
 std::vector<Network::ScanData> ScanWifiNetworks(std::chrono::milliseconds deadline) {
-    return {}; // disabled, pretend no results
+    return {};
 }
-} // namespace Network
+}

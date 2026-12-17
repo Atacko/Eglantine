@@ -329,7 +329,7 @@ class SetupFragment : Fragment() {
             val currentPage = pages[index]
 
             val warningMessages =
-                mutableListOf<Triple<Int, Int, Int>>() // title, description, helpLink
+                mutableListOf<Triple<Int, Int, Int>>()
 
             currentPage.pageButtons?.forEach { button ->
                 if (button.hasWarning || button.isUnskippable) {

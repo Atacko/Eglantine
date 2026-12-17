@@ -119,4 +119,4 @@ std::string GetFilename(const std::string& filepath) {
     return Common::Android::GetJString(env, j_return);
 }
 
-} // namespace Common::FS::Android
+}

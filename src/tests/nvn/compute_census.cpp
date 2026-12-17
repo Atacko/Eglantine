@@ -1,13 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Hidden census of the NVN2 compute shaders of a game, from the shader store the coverage
-// supervisor writes (C:\eg\results\nvn\work\store.bin). Verifies the control-section fields the
-// compute path relies on and lists, per shader, what translation produced:
-//   tests "[compute-census]"     writes C:\eg\results\nvn\compute-census.tsv
-// The reference profile has no cooperative-matrix support, so the tensor (HMMA) shaders are
-// listed as rejected; EDEN_NX2_TENSOR=stub lowers them to a passthrough instead.
-// EDEN_NVN_CENSUS_SKIP=<index,index,...> skips shaders that abort the process (rerun to resume).
 
 #include <algorithm>
 #include <cstdio>
@@ -36,7 +29,7 @@ using namespace VideoCommon::Nvn;
 
 const fs::path ResultsRoot = "C:/eg/results/nvn";
 const fs::path WorkDir = ResultsRoot / "work";
-constexpr u32 StoreMagic = 0x3153564e; // "NVS1"
+constexpr u32 StoreMagic = 0x3153564e;
 
 struct StoredShader {
     std::string key, source, kind;
@@ -75,7 +68,7 @@ std::string Clean(std::string text) {
     return text.substr(0, 160);
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN compute shader census", "[.compute-census]") {
     std::ifstream index_file(WorkDir / "store.idx", std::ios::binary | std::ios::ate);

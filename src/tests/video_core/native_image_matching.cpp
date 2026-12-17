@@ -28,7 +28,7 @@ ImageInfo Surface() {
     info.maybe_unaligned_layer_stride = CalculateLayerSize(info);
     return info;
 }
-} // namespace
+}
 
 TEST_CASE("Native single-layer padding does not split an otherwise exact image identity",
           "[video_core][native_image_matching]") {
@@ -98,8 +98,6 @@ TEST_CASE("Arrays volumes and mip chains still require their layer layout",
 
 TEST_CASE("A single-mip target is level 0 of a single-layer mip chain at the same address",
           "[video_core][native_image_matching]") {
-    // Mario Kart World's bloom: a 640x360 RGBA16F render target, then the same memory sampled as
-    // a 5-level texture whose layer stride includes the smaller levels.
     ImageInfo target;
     target.type = ImageType::e2D;
     target.format = PixelFormat::R16G16B16A16_FLOAT;
@@ -278,12 +276,12 @@ TEST_CASE("Attachment sub-extents preserve tiled storage and sampled texture dim
         FindSubresource(smaller, image, Address + 4, RelaxedOptions::RenderTarget, false, false));
 
     auto incompatible = smaller;
-    incompatible.size.width = 96; // A different tiled row pitch, despite fitting in the host image.
+    incompatible.size.width = 96;
     CHECK_FALSE(CanShareAttachmentStorage(backing, incompatible));
     CHECK_FALSE(
         FindSubresource(incompatible, image, Address, RelaxedOptions::RenderTarget, false, false));
     incompatible = smaller;
-    incompatible.size.height = 96; // A different aligned storage height.
+    incompatible.size.height = 96;
     CHECK_FALSE(CanShareAttachmentStorage(backing, incompatible));
     incompatible = smaller;
     incompatible.size.width = 113;

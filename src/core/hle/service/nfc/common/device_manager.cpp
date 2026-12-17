@@ -790,7 +790,6 @@ Result DeviceManager::IsNfcEnabled() const {
 }
 
 Result DeviceManager::IsNfcParameterSet() const {
-    // TODO: This calls checks against a bool on offset 0x450
     const bool is_set = true;
     if (!is_set) {
         return ResultUnknown76;
@@ -805,4 +804,4 @@ Result DeviceManager::IsNfcInitialized() const {
     return ResultSuccess;
 }
 
-} // namespace Service::NFC
+}

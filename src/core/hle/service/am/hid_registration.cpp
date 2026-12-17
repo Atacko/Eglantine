@@ -49,4 +49,4 @@ void HidRegistration::EnableAppletToGetInput(bool enable_pad, bool enable_touch)
     resource_manager->SetAruidValidForVibration(aruid, enable_pad);
 }
 
-} // namespace Service::AM
+}

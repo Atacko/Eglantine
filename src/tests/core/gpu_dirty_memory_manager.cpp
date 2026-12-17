@@ -20,16 +20,14 @@ std::vector<std::pair<PAddr, size_t>> GatherAll(Core::GPUDirtyMemoryManager& man
     manager.Gather(callback);
     return runs;
 }
-} // namespace
+}
 
 TEST_CASE("GPUDirtyMemoryManager gathers nothing until a write and every write after one",
           "[core][gpu_dirty_memory]") {
     Core::GPUDirtyMemoryManager manager;
-    // Nothing collected: the fast path reports nothing, and repeatedly.
     CHECK(GatherAll(manager).empty());
     CHECK(GatherAll(manager).empty());
 
-    // One write: reported once, in 64-byte granules.
     manager.Collect(0x10000, 4);
     auto runs = GatherAll(manager);
     REQUIRE(runs.size() == 1);
@@ -37,8 +35,6 @@ TEST_CASE("GPUDirtyMemoryManager gathers nothing until a write and every write a
     CHECK(runs[0].second == 64);
     CHECK(GatherAll(manager).empty());
 
-    // Writes to different pages: the earlier page moves to the back buffer under the lock and the
-    // newest stays current; a gather must still return both.
     manager.Collect(0x20000, 128);
     manager.Collect(0x40040, 8);
     runs = GatherAll(manager);

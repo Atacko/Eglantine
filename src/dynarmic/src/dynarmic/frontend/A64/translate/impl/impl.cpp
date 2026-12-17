@@ -142,7 +142,6 @@ void TranslatorVisitor::V(size_t bitsize, Vec vec, IR::U128 value) {
         ir.SetS(vec, value);
         return;
     case 64:
-        // TODO: Remove VectorZeroUpper when possible.
         ir.SetD(vec, ir.VectorZeroUpper(value));
         return;
     case 128:
@@ -156,7 +155,6 @@ IR::UAnyU128 TranslatorVisitor::V_scalar(size_t bitsize, Vec vec) {
     if (bitsize == 128) {
         return V(128, vec);
     }
-    // TODO: Optimize
     return ir.VectorGetElement(bitsize, ir.GetQ(vec), 0);
 }
 
@@ -165,7 +163,6 @@ void TranslatorVisitor::V_scalar(size_t bitsize, Vec vec, IR::UAnyU128 value) {
         V(128, vec, value);
         return;
     }
-    // TODO: Optimize
     ir.SetQ(vec, ir.ZeroExtendToQuad(value));
 }
 
@@ -323,19 +320,19 @@ IR::U32U64 TranslatorVisitor::ExtendReg(size_t bitsize, Reg reg, Imm<3> option, 
     bool signed_extend;
 
     switch (option.ZeroExtend()) {
-    case 0b000: {  // UXTB
+    case 0b000: {
         val = ir.LeastSignificantByte(val);
         len = 8;
         signed_extend = false;
         break;
     }
-    case 0b001: {  // UXTH
+    case 0b001: {
         val = ir.LeastSignificantHalf(val);
         len = 16;
         signed_extend = false;
         break;
     }
-    case 0b010: {  // UXTW
+    case 0b010: {
         if (bitsize != 32) {
             val = ir.LeastSignificantWord(val);
         }
@@ -343,24 +340,24 @@ IR::U32U64 TranslatorVisitor::ExtendReg(size_t bitsize, Reg reg, Imm<3> option, 
         signed_extend = false;
         break;
     }
-    case 0b011: {  // UXTX
+    case 0b011: {
         len = 64;
         signed_extend = false;
         break;
     }
-    case 0b100: {  // SXTB
+    case 0b100: {
         val = ir.LeastSignificantByte(val);
         len = 8;
         signed_extend = true;
         break;
     }
-    case 0b101: {  // SXTH
+    case 0b101: {
         val = ir.LeastSignificantHalf(val);
         len = 16;
         signed_extend = true;
         break;
     }
-    case 0b110: {  // SXTW
+    case 0b110: {
         if (bitsize != 32) {
             val = ir.LeastSignificantWord(val);
         }
@@ -368,7 +365,7 @@ IR::U32U64 TranslatorVisitor::ExtendReg(size_t bitsize, Reg reg, Imm<3> option, 
         signed_extend = true;
         break;
     }
-    case 0b111: {  // SXTX
+    case 0b111: {
         len = 64;
         signed_extend = true;
         break;
@@ -390,4 +387,4 @@ IR::U32U64 TranslatorVisitor::ExtendReg(size_t bitsize, Reg reg, Imm<3> option, 
     return ir.LogicalShiftLeft(extended, ir.Imm8(shift));
 }
 
-}  // namespace Dynarmic::A64
+}

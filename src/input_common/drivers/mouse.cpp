@@ -55,7 +55,6 @@ Mouse::Mouse(std::string input_engine_) : InputEngine(std::move(input_engine_)) 
     PreSetController(touch_identifier);
     PreSetController(motion_identifier);
 
-    // Initialize all mouse axis
     PreSetAxis(identifier, mouse_axis_x);
     PreSetAxis(identifier, mouse_axis_y);
     PreSetAxis(identifier, wheel_axis_x);
@@ -65,7 +64,6 @@ Mouse::Mouse(std::string input_engine_) : InputEngine(std::move(input_engine_)) 
     PreSetAxis(touch_identifier, mouse_axis_x);
     PreSetAxis(touch_identifier, mouse_axis_y);
 
-    // Initialize variables
     mouse_origin = {};
     last_mouse_position = {};
     wheel_position = {};
@@ -77,8 +75,6 @@ void Mouse::UpdateStickInput(Common::SteadyClock::time_point timestamp) {
     if (IsMousePanningEnabled()) {
         const float length = last_mouse_change.Length();
 
-        // Prevent input from exceeding the max range (1.0f) too much,
-        // but allow some room to make it easier to sustain
         if (length > maximum_stick_range) {
             last_mouse_change /= length;
             last_mouse_change *= maximum_stick_range;
@@ -87,7 +83,6 @@ void Mouse::UpdateStickInput(Common::SteadyClock::time_point timestamp) {
         SetAxis(identifier, mouse_axis_x, last_mouse_change[0]);
         SetAxis(identifier, mouse_axis_y, -last_mouse_change[1]);
 
-        // Decay input over time
         const float clamped_length = (std::min)(1.0f, length);
         const float decay_strength = Settings::values.mouse_panning_decay_strength.GetValue();
         const float decay = 1 - clamped_length * clamped_length * decay_strength * 0.01f;
@@ -104,7 +99,6 @@ void Mouse::UpdateMotionInput(Common::SteadyClock::time_point timestamp) {
     const float rotation_velocity = std::sqrt(last_motion_change[0] * last_motion_change[0] +
                                               last_motion_change[1] * last_motion_change[1]);
 
-    // Clamp rotation speed
     if (rotation_velocity > maximum_rotation_speed / sensitivity) {
         const float multiplier = maximum_rotation_speed / rotation_velocity / sensitivity;
         last_motion_change[0] = last_motion_change[0] * multiplier;
@@ -138,7 +132,6 @@ void Mouse::Move(int x, int y, int center_x, int center_y) {
         last_motion_change += {-mouse_change[1] * x_sensitivity, -mouse_change[0] * y_sensitivity, 0};
         last_mouse_change[0] += mouse_change[0] * x_sensitivity;
         last_mouse_change[1] += mouse_change[1] * y_sensitivity;
-        // Bind the mouse change to [0 <= deadzone_cw <= 1.0]
         const float length = last_mouse_change.Length();
         if (length < deadzone_cw && length != 0.0f) {
             last_mouse_change /= length;
@@ -180,7 +173,6 @@ void Mouse::TouchMove(f32 touch_x, f32 touch_y) {
 void Mouse::PressButton(int x, int y, MouseButton button) {
     SetButton(identifier, static_cast<int>(button), true);
 
-    // Set initial analog parameters
     mouse_origin = {x, y};
     last_mouse_position = {x, y};
     button_pressed = true;
@@ -226,7 +218,6 @@ void Mouse::ReleaseAllButtons() {
 }
 
 bool Mouse::IsMousePanningEnabled() {
-    // Disable mouse panning when a real mouse is connected
     return Settings::values.mouse_panning && !Settings::values.mouse_enabled;
 }
 
@@ -241,7 +232,6 @@ std::vector<Common::ParamPackage> Mouse::GetInputDevices() const {
 
 AnalogMapping Mouse::GetAnalogMappingForDevice(
     [[maybe_unused]] const Common::ParamPackage& params) {
-    // Only overwrite different buttons from default
     AnalogMapping mapping = {};
     Common::ParamPackage right_analog_params;
     right_analog_params.Set("engine", GetEngineName());
@@ -294,4 +284,4 @@ Common::Input::ButtonNames Mouse::GetUIName(const Common::ParamPackage& params) 
     return Common::Input::ButtonNames::Invalid;
 }
 
-} // namespace InputCommon
+}

@@ -9,39 +9,17 @@
 #include "common/common_types.h"
 
 namespace AudioCore::Renderer {
-/**
- * Manages output sinks.
- */
 class SinkContext {
 public:
-    /**
-     * Initialize the sink context.
-     *
-     * @param sink_infos - Workbuffer for the sinks.
-     * @param sink_count - Number of sinks in the buffer.
-     */
     void Initialize(std::span<SinkInfoBase> sink_infos, u32 sink_count);
 
-    /**
-     * Get a given index's info.
-     *
-     * @param index - Sink index to get.
-     * @return The sink info base for the given index.
-     */
     SinkInfoBase* GetInfo(u32 index);
 
-    /**
-     * Get the current number of sinks.
-     *
-     * @return The number of sinks.
-     */
     u32 GetCount() const;
 
 private:
-    /// Buffer of sink infos
     std::span<SinkInfoBase> sink_infos{};
-    /// Number of sinks in the buffer
     u32 sink_count{};
 };
 
-} // namespace AudioCore::Renderer
+}

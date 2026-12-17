@@ -89,7 +89,6 @@ void IREmitter::SetVector(ExtReg reg, const IR::U128& value) {
 }
 
 void IREmitter::ALUWritePC(const IR::U32& value) {
-    // This behaviour is ARM version-dependent.
     if (ArchVersion() >= 7 && !current_location.TFlag()) {
         BXWritePC(value);
     } else {
@@ -99,7 +98,6 @@ void IREmitter::ALUWritePC(const IR::U32& value) {
 
 void IREmitter::BranchWritePC(const IR::U32& value) {
     if (!current_location.TFlag()) {
-        // Note that for ArchVersion() < 6, this is UNPREDICTABLE when value<1:0> != 0b00
         const auto new_pc = And(value, Imm32(0xFFFFFFFC));
         Inst(Opcode::A32SetRegister, IR::Value(A32::Reg::PC), new_pc);
     } else {
@@ -113,7 +111,6 @@ void IREmitter::BXWritePC(const IR::U32& value) {
 }
 
 void IREmitter::LoadWritePC(const IR::U32& value) {
-    // This behaviour is ARM version-dependent.
     if (ArchVersion() >= 5) {
         BXWritePC(value);
     } else {
@@ -277,7 +274,6 @@ std::pair<IR::U32, IR::U32> IREmitter::ExclusiveReadMemory64(const IR::U32& vadd
     const auto lo = LeastSignificantWord(value);
     const auto hi = MostSignificantWord(value).result;
     if (current_location.EFlag()) {
-        // DO NOT SWAP hi AND lo IN BIG ENDIAN MODE, THIS IS CORRECT BEHAVIOUR
         return std::make_pair(ByteReverseWord(lo), ByteReverseWord(hi));
     }
     return std::make_pair(lo, hi);
@@ -438,4 +434,4 @@ IR::U64 IREmitter::ImmCurrentLocationDescriptor() {
     return Imm64(IR::LocationDescriptor{current_location}.Value());
 }
 
-}  // namespace Dynarmic::A32
+}

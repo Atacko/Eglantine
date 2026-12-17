@@ -16,34 +16,20 @@
 
 namespace VideoCommon::ShaderWarm {
 
-/// Precache file records: compute entries in the disk pipeline cache format, with no recorded
-/// reads (the emulator guesses them, see GuessMissing).
 
-/// Precache files use the Vulkan pipeline cache version: the emulator loads one only when it
-/// matches, so the two must move together (vk_pipeline_cache.cpp checks it).
 constexpr u32 WarmCacheVersion = 46;
 
-/// What the builder finds in the game files, recorded in the precache's count file. A file built by
-/// an older builder is rebuilt at boot (RefreshWarmFiles). 2: Mario Kart World's .esetb effects.
-/// 3: .ptcl particle effects (Fire Emblem). 4: lowered code with register remaps. 5: native Ampere.
-/// 6: accepts the immediate UPRMT form.
 constexpr u32 WarmBuilderVersion = 6;
 
 using ComputeKey = std::array<u8, 24>;
 
-/// A compute program lowered and laid out like GenericEnvironment::LowerNativeCode.
 struct LoweredCode {
     std::vector<u8> code;
-    /// Constant buffer the program's bound textures read, ~0U when it names none.
     u32 texture_buffer{~0U};
 };
 
-/// Captures and validates one extracted compute program as the runtime does for a dispatch and
-/// packs it with PackNativeAmpereCode (a zero shader header). Matrix multiply programs and
-/// programs that read their GPU address are left for runtime. Returns the reason if skipped.
 std::optional<std::string> LowerProgram(std::span<const u8> program, LoweredCode& out);
 
-/// The pipeline cache key hash of laid out code (NativeShaderHash).
 u64 StageHash(std::span<const u8> code);
 
 struct ComputeControl {
@@ -52,12 +38,9 @@ struct ComputeControl {
     u32 local_memory{};
 };
 
-/// Workgroup (control bytes 88, 92, 96), shared memory (byte 100 rounded up to 256) and local
-/// memory (byte 104). Empty when the control is too short.
 std::optional<ComputeControl> ReadComputeControl(std::span<const u8> control);
 
-/// One compute entry (env count, env, code, compute trailer, key); `key` gets the 24-byte key.
 std::vector<u8> ComputeEntry(const LoweredCode& lowered, const ComputeControl& control,
                              ComputeKey& key);
 
-} // namespace VideoCommon::ShaderWarm
+}

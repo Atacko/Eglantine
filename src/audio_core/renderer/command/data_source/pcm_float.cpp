@@ -93,4 +93,4 @@ bool PcmFloatDataSourceVersion2Command::Verify(
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

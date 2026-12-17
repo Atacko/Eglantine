@@ -21,7 +21,7 @@ enum class Patch : u64;
 class Inst;
 class Value;
 struct Program;
-} // namespace Shader::IR
+}
 
 namespace Shader::Backend::SPIRV {
 
@@ -30,7 +30,6 @@ using Sirit::Id;
 class EmitContext;
 struct CooperativeHmmaTypes;
 
-// Microinstruction emitters
 Id EmitPhi(EmitContext& ctx, IR::Inst* inst);
 void EmitVoid(EmitContext& ctx);
 Id EmitIdentity(EmitContext& ctx, const IR::Value& value);
@@ -653,4 +652,4 @@ Id EmitDPdyCoarse(EmitContext& ctx, Id op_a);
 
 void PatchCooperativeHmma(std::vector<u32>& code, const CooperativeHmmaTypes& types);
 
-} // namespace Shader::Backend::SPIRV
+}

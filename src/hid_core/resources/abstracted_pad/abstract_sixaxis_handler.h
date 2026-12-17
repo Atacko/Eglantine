@@ -22,7 +22,6 @@ class NpadAbstractedPadHolder;
 class NpadAbstractPropertiesHandler;
 struct NpadSixAxisSensorLifo;
 
-/// Handles Npad request from HID interfaces
 class NpadAbstractSixAxisHandler final {
 public:
     explicit NpadAbstractSixAxisHandler(Kernel::KernelCore& kernel_);
@@ -67,4 +66,4 @@ private:
     Kernel::KernelCore& kernel;
 };
 
-} // namespace Service::HID
+}

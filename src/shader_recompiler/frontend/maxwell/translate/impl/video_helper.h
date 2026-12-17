@@ -19,4 +19,4 @@ enum class VideoWidth : u64 {
 
 [[nodiscard]] VideoWidth GetVideoSourceWidth(VideoWidth width, bool is_immediate);
 
-} // namespace Shader::Maxwell
+}

@@ -50,7 +50,6 @@ struct ImportChunk {
     }
 };
 
-// Allocations finish before the first submission; late misses always copy.
 class ImportWarmup {
 public:
     bool Closed() const {
@@ -82,7 +81,6 @@ private:
     std::atomic<bool> sealed{};
 };
 
-// Equal ticks share one kernel wait. Different ticks must progress independently.
 class TimelineWaits {
 public:
     template <typename IsFree, typename Refresh, typename Wait>
@@ -125,7 +123,6 @@ public:
         }
         slot = free_slot;
         if (slot == nullptr) {
-            // A busy table must never serialize an earlier tick behind a later one.
             lock.unlock();
             const VkResult result = wait(tick);
             return result == VK_SUCCESS ? refresh() : result;
@@ -161,4 +158,4 @@ private:
     std::condition_variable cv;
 };
 
-} // namespace Vulkan::Nx2Sync
+}

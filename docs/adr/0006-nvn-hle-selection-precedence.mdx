@@ -1,0 +1,29 @@
+---
+title: "ADR 0006: NVN HLE selection precedence"
+sidebar_label: "0006 NVN HLE selection"
+---
+
+# ADR 0006: NVN HLE selection precedence
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+The graphics path can choose between NVN high-level emulation and the emulated
+GPU. The choice depends on environment override, user setting, and whether the
+running program is a Switch 2 title.
+
+## Decision
+
+`EDEN_NX2_NVN_HLE` takes precedence over the `graphics_path` setting. Any value
+other than `0` enables NVN HLE for any program; `0` disables it.
+
+Without the environment override, `graphics_path = HLE` selects NVN HLE only for
+Switch 2 programs. Switch 1 programs use the emulated GPU unless the environment
+variable forces HLE, because the HLE path exists only for the Switch 2 NVN SDK.
+
+`ResolveNvnHle` is valid after `SetCurrentProgramIsSwitch2` has been called for
+a program and until that program ends. Core calls it before creating the GPU.
+`ChooseNvnHle` is the pure form used by tests, taking the environment value as
+an optional string.

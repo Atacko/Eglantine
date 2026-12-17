@@ -83,4 +83,4 @@ struct QueryCacheParams {
 
 using QueryCache = VideoCommon::QueryCacheBase<QueryCacheParams>;
 
-} // namespace Vulkan
+}

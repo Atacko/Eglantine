@@ -49,4 +49,4 @@ private:
     OGLProgram lmem_warmup_program;
 };
 
-} // namespace OpenGL
+}

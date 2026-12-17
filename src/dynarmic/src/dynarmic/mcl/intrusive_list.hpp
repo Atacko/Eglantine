@@ -62,7 +62,6 @@ public:
     using reference = value_type&;
     using const_reference = const value_type&;
 
-    // If value_type is const, we want "const intrusive_list_node<value_type>", not "intrusive_list_node<const value_type>"
     using node_type = std::conditional_t<std::is_const<value_type>::value,
                                          const intrusive_list_node<std::remove_const_t<value_type>>,
                                          intrusive_list_node<value_type>>;
@@ -147,24 +146,11 @@ public:
     using reverse_iterator = std::reverse_iterator<iterator>;
     using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 
-    /**
-     * Inserts a node at the given location indicated by an iterator.
-     *
-     * @param location The location to insert the node.
-     * @param new_node The node to add.
-     */
     iterator insert(iterator location, pointer new_node)
     {
         return insert_before(location, new_node);
     }
 
-    /**
-     * Inserts a node at the given location, moving the previous
-     * node occupant ahead of the one inserted.
-     *
-     * @param location The location to insert the new node.
-     * @param new_node The node to insert into the list.
-     */
     iterator insert_before(iterator location, pointer new_node)
     {
         auto existing_node = location.AsNodePointer();
@@ -177,12 +163,6 @@ public:
         return iterator(new_node);
     }
 
-    /**
-     * Inserts a new node into the list ahead of the position indicated.
-     *
-     * @param position Location to insert the node in front of.
-     * @param new_node The node to be inserted into the list.
-     */
     iterator insert_after(iterator position, pointer new_node)
     {
         if (empty())
@@ -191,48 +171,28 @@ public:
         return insert(++position, new_node);
     }
 
-    /**
-     * Add an entry to the start of the list.
-     * @param node Node to add to the list.
-     */
     void push_front(pointer node)
     {
         insert(begin(), node);
     }
 
-    /**
-     * Add an entry to the end of the list
-     * @param node Node to add to the list.
-     */
     void push_back(pointer node)
     {
         insert(end(), node);
     }
 
-    /**
-     * Erases the node at the front of the list.
-     * @note Must not be called on an empty list.
-     */
     void pop_front()
     {
         DEBUG_ASSERT(!empty());
         erase(begin());
     }
 
-    /**
-     * Erases the node at the back of the list.
-     * @note Must not be called on an empty list.
-     */
     void pop_back()
     {
         DEBUG_ASSERT(!empty());
         erase(--end());
     }
 
-    /**
-     * Removes a node from this list
-     * @param it An iterator that points to the node to remove from list.
-     */
     pointer remove(iterator& it)
     {
         DEBUG_ASSERT(it != end());
@@ -249,93 +209,56 @@ public:
         return node;
     }
 
-    /**
-     * Removes a node from this list
-     * @param it A constant iterator that points to the node to remove from list.
-     */
     pointer remove(const iterator& it)
     {
         iterator copy = it;
         return remove(copy);
     }
 
-    /**
-     * Removes a node from this list.
-     * @param node A pointer to the node to remove.
-     */
     pointer remove(pointer node)
     {
         return remove(iterator(node));
     }
 
-    /**
-     * Removes a node from this list.
-     * @param node A reference to the node to remove.
-     */
     pointer remove(reference node)
     {
         return remove(iterator(node));
     }
 
-    /**
-     * Is this list empty?
-     * @returns true if there are no nodes in this list.
-     */
     bool empty() const
     {
         return root->next == root.get();
     }
 
-    /**
-     * Gets the total number of elements within this list.
-     * @return the number of elements in this list.
-     */
     size_type size() const
     {
         return static_cast<size_type>(std::distance(begin(), end()));
     }
 
-    /**
-     * Retrieves a reference to the node at the front of the list.
-     * @note Must not be called on an empty list.
-     */
     reference front()
     {
         DEBUG_ASSERT(!empty());
         return *begin();
     }
 
-    /**
-     * Retrieves a constant reference to the node at the front of the list.
-     * @note Must not be called on an empty list.
-     */
     const_reference front() const
     {
         DEBUG_ASSERT(!empty());
         return *begin();
     }
 
-    /**
-     * Retrieves a reference to the node at the back of the list.
-     * @note Must not be called on an empty list.
-     */
     reference back()
     {
         DEBUG_ASSERT(!empty());
         return *--end();
     }
 
-    /**
-     * Retrieves a constant reference to the node at the back of the list.
-     * @note Must not be called on an empty list.
-     */
     const_reference back() const
     {
         DEBUG_ASSERT(!empty());
         return *--end();
     }
 
-    // Iterator interface
     iterator begin() { return iterator(root->next); }
     const_iterator begin() const { return const_iterator(root->next); }
     const_iterator cbegin() const { return begin(); }
@@ -352,38 +275,22 @@ public:
     const_reverse_iterator rend() const { return const_reverse_iterator(begin()); }
     const_reverse_iterator crend() const { return rend(); }
 
-    /**
-     * Erases a node from the list, indicated by an iterator.
-     * @param it The iterator that points to the node to erase.
-     */
     iterator erase(iterator it)
     {
         remove(it);
         return it;
     }
 
-    /**
-     * Erases a node from this list.
-     * @param node A pointer to the node to erase from this list.
-     */
     iterator erase(pointer node)
     {
         return erase(iterator(node));
     }
 
-    /**
-     * Erases a node from this list.
-     * @param node A reference to the node to erase from this list.
-     */
     iterator erase(reference node)
     {
         return erase(iterator(node));
     }
 
-    /**
-     * Exchanges contents of this list with another list instance.
-     * @param other The other list to swap with.
-     */
     void swap(intrusive_list& other) noexcept
     {
         root.swap(other.root);
@@ -393,16 +300,10 @@ private:
     std::shared_ptr<intrusive_list_node<T>> root = std::make_shared<intrusive_list_sentinel<T>>();
 };
 
-/**
- * Exchanges contents of an intrusive list with another intrusive list.
- * @tparam T The type of data being kept track of by the lists.
- * @param lhs The first list.
- * @param rhs The second list.
- */
 template<typename T>
 void swap(intrusive_list<T>& lhs, intrusive_list<T>& rhs) noexcept
 {
     lhs.swap(rhs);
 }
 
-}  // namespace mcl
+}

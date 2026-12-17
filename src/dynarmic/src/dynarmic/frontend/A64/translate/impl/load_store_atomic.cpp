@@ -4,12 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// ARMv8.1 LSE atomics (LDADD/LDCLR/LDEOR/LDSET/LD{S,U}{MAX,MIN}/SWP, CAS, CASP) and
-// ARMv8.3 RCpc LDAPR.
-//
-// Each read-modify-write is built from an exclusive load and an exclusive store. If the
-// store fails (another core touched the monitor in between) no register is changed and the
-// same instruction is executed again, so the operation stays atomic with multiple cores.
 
 #include "dynarmic/frontend/A64/translate/impl/impl.h"
 
@@ -23,7 +17,6 @@ static IR::U64 AtomicAddress(TranslatorVisitor& v, Reg Rn) {
     return Rn == Reg::SP ? IR::U64{v.SP(64)} : IR::U64{v.X(64, Rn)};
 }
 
-// All-ones when value == 0, otherwise zero.
 static IR::U64 AtomicMaskIfZero(TranslatorVisitor& v, IR::U64 value) {
     const IR::U64 nonzero = v.ir.LogicalShiftRight(v.ir.Or(value, v.ir.Sub(v.ir.Imm64(0), value)), v.ir.Imm8(63));
     return v.ir.Sub(nonzero, v.ir.Imm64(1));
@@ -60,7 +53,6 @@ static IR::U64 AtomicZeroExtendReg(TranslatorVisitor& v, Reg r, size_t bytes) {
     return bytes == 8 ? value : v.ir.ZeroExtendToLong(AtomicTruncate(v, value, bytes));
 }
 
-// Writes `value` to `r` only when the exclusive store succeeded (ok_mask all-ones).
 static void AtomicCommitReg(TranslatorVisitor& v, Reg r, IR::U64 ok_mask, IR::U64 value) {
     if (r == Reg::ZR) {
         return;
@@ -68,7 +60,6 @@ static void AtomicCommitReg(TranslatorVisitor& v, Reg r, IR::U64 ok_mask, IR::U6
     v.X(64, r, AtomicSelect(v, ok_mask, value, v.X(64, r)));
 }
 
-// Ends the block: continue with the next instruction on success, retry this one on failure.
 static bool AtomicFinish(TranslatorVisitor& v, IR::U32 status) {
     v.ir.SetCheckBit(v.ir.IsZero(status));
     v.ir.SetTerm(IR::Term::CheckBit{IR::Term::LinkBlock{v.ir.current_location->AdvancePC(4)},
@@ -94,31 +85,31 @@ bool TranslatorVisitor::AtomicMemOp(Imm<2> size, bool A, bool R, Reg Rs, Imm<4> 
 
     IR::U64 result;
     switch (opv) {
-    case 0b0000:  // LDADD
+    case 0b0000:
         result = ir.Add(old, s);
         break;
-    case 0b0001:  // LDCLR
+    case 0b0001:
         result = ir.AndNot(old, s);
         break;
-    case 0b0010:  // LDEOR
+    case 0b0010:
         result = ir.Eor(old, s);
         break;
-    case 0b0011:  // LDSET
+    case 0b0011:
         result = ir.Or(old, s);
         break;
-    case 0b0100:  // LDSMAX
+    case 0b0100:
         result = ir.MaxSigned(AtomicSignExtend(*this, old, bytes), AtomicSignExtend(*this, s, bytes));
         break;
-    case 0b0101:  // LDSMIN
+    case 0b0101:
         result = ir.MinSigned(AtomicSignExtend(*this, old, bytes), AtomicSignExtend(*this, s, bytes));
         break;
-    case 0b0110:  // LDUMAX
+    case 0b0110:
         result = ir.MaxUnsigned(old, s);
         break;
-    case 0b0111:  // LDUMIN
+    case 0b0111:
         result = ir.MinUnsigned(old, s);
         break;
-    default:  // SWP
+    default:
         result = s;
         break;
     }
@@ -164,7 +155,6 @@ bool TranslatorVisitor::CompareAndSwapPair(bool sz, bool L, Reg Rs, bool o0, Reg
     const IR::AccType acctype = AtomicAccType(L, o0);
 
     if (!sz) {
-        // Two 32-bit words, accessed as one 64-bit exclusive.
         const IR::U64 old = ExclusiveMem(address, 8, acctype);
         const IR::U64 expected = ir.Pack2x32To1x64(X(32, Rs), X(32, Rs2));
         const IR::U64 desired = ir.Pack2x32To1x64(X(32, Rt), X(32, Rt2));
@@ -190,4 +180,4 @@ bool TranslatorVisitor::CompareAndSwapPair(bool sz, bool L, Reg Rs, bool o0, Reg
     return AtomicFinish(*this, status);
 }
 
-}  // namespace Dynarmic::A64
+}

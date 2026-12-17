@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-FileCopyrightText: Copyright 2012 The Android Open Source Project
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Parts of this implementation were based on:
-// https://cs.android.com/android/platform/superproject/+/android-5.1.1_r38:frameworks/native/libs/gui/BufferItemConsumer.cpp
 
 #include "common/assert.h"
 #include "common/logging.h"
@@ -59,4 +57,4 @@ Status BufferItemConsumer::ReleaseBuffer(const BufferItem& item, const Fence& re
     return Status::NoError;
 }
 
-} // namespace Service::android
+}

@@ -25,8 +25,6 @@ RyujinxDialog::~RyujinxDialog() {
 void RyujinxDialog::fromEden() {
     accept();
 
-    // Workaround: Ryujinx deletes and re-creates its directory structure???
-    // So we just copy Eden's data to Ryujinx and then link the other way
     namespace fs = std::filesystem;
     try {
         fs::remove_all(m_ryu);
@@ -38,7 +36,6 @@ void RyujinxDialog::fromEden() {
             tr("OS returned error: %1").arg(QString::fromStdString(e.what())));
     }
 
-    // ?ploo
     QtCommon::FS::LinkRyujinx(m_ryu, m_eden);
 }
 

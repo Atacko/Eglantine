@@ -163,42 +163,35 @@ void NpadAbstractButtonHandler::UpdateButtonLifo(NpadSharedMemoryEntry& shared_m
 void NpadAbstractButtonHandler::UpdateNpadFullkeyLifo(Core::HID::NpadStyleTag style_tag,
                                                       int style_index, u64 aruid,
                                                       NpadSharedMemoryEntry& shared_memory) {
-    // TODO
 }
 
 void NpadAbstractButtonHandler::UpdateHandheldLifo(Core::HID::NpadStyleTag style_tag,
                                                    int style_index, u64 aruid,
                                                    NpadSharedMemoryEntry& shared_memory) {
-    // TODO
 }
 
 void NpadAbstractButtonHandler::UpdateJoyconDualLifo(Core::HID::NpadStyleTag style_tag,
                                                      int style_index, u64 aruid,
                                                      NpadSharedMemoryEntry& shared_memory) {
-    // TODO
 }
 
 void NpadAbstractButtonHandler::UpdateJoyconLeftLifo(Core::HID::NpadStyleTag style_tag,
                                                      int style_index, u64 aruid,
                                                      NpadSharedMemoryEntry& shared_memory) {
-    // TODO
 }
 
 void NpadAbstractButtonHandler::UpdateJoyconRightLifo(Core::HID::NpadStyleTag style_tag,
                                                       int style_index, u64 aruid,
                                                       NpadSharedMemoryEntry& shared_memory) {
-    // TODO
 }
 
 void NpadAbstractButtonHandler::UpdateSystemExtLifo(Core::HID::NpadStyleTag style_tag,
                                                     int style_index, u64 aruid,
                                                     NpadSharedMemoryEntry& shared_memory) {
-    // TODO
 }
 
 void NpadAbstractButtonHandler::UpdatePalmaLifo(Core::HID::NpadStyleTag style_tag, int style_index,
                                                 u64 aruid, NpadSharedMemoryEntry& shared_memory) {
-    // TODO
 }
 
-} // namespace Service::HID
+}

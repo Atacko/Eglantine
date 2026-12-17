@@ -15,11 +15,8 @@ for i in $SUBMODULES; do
 	ref=$(echo "$i" | cut -d" " -f3 | tr -d '()')
 
 	case "$ref" in
-	# ref == commit, use commit versioning
 	"$short_commit") version="$commit" ;;
-	# ref is a branch, use commit versioning
 	heads/*) version="$commit" ;;
-	# ref is (probably) a tag, use tag versioning
 	*) version="$ref" ;;
 	esac
 

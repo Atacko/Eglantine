@@ -63,7 +63,7 @@ static_assert(std::has_unique_object_representations_v<GraphicsPipelineCacheKey>
 static_assert(std::is_trivially_copyable_v<GraphicsPipelineCacheKey>);
 static_assert(std::is_trivially_constructible_v<GraphicsPipelineCacheKey>);
 
-} // namespace Vulkan
+}
 
 namespace std {
 template <>
@@ -72,7 +72,7 @@ struct hash<Vulkan::GraphicsPipelineCacheKey> {
         return k.Hash();
     }
 };
-} // namespace std
+}
 
 namespace Vulkan {
 
@@ -83,29 +83,19 @@ class RescalingPushConstant;
 class RenderAreaPushConstant;
 class Scheduler;
 
-/// Mesh emulation on a device without VK_EXT_mesh_shader: the mesh program (stage 0) is built as
-/// a compute shader that writes its output to a storage buffer, and this vertex shader draws it
-/// (see Shader::Backend::SPIRV::EmitMeshEmulationVertex).
 class GraphicsPipelineLibraryCache;
 
-/// Shader modules shared by the graphics pipelines whose stages are the same SPIR-V, so they can
-/// share VK_EXT_graphics_pipeline_library parts: GraphicsPipelineLibraryCache keys the shader
-/// parts by this object's address and keeps it alive with them.
 struct GraphicsShaderSet {
     std::array<vk::ShaderModule, Tegra::Engines::Maxwell3D::Regs::MaxShaderStage> modules;
-    /// Pipelines built from this set (PipelineCache::FindOrMakeShaderSet). Parts are only
-    /// compiled once a second pipeline shares the set: with one, nothing would link from them.
     mutable std::atomic<u32> pipelines{0};
 };
 
 struct MeshEmulationSetup {
     std::vector<u32> vertex_spirv;
     u32 output_binding{};
-    u32 block_words{};          ///< output words per mesh workgroup
-    u32 max_primitives{};       ///< primitives per mesh workgroup
-    u32 primitive_vertices{3};  ///< vertices per primitive: 1 points, 2 lines, 3 triangles
-    // With a task program (stage 0, the mesh program at mesh_stage): its payload buffer and the
-    // distribution pass's offsets and arguments (Shader::RuntimeInfo), and that pass's shader.
+    u32 block_words{};
+    u32 max_primitives{};
+    u32 primitive_vertices{3};
     bool has_task{};
     u32 mesh_stage{};
     u32 payload_stride{};
@@ -113,10 +103,9 @@ struct MeshEmulationSetup {
     u32 offsets_binding{};
     u32 args_binding{};
     std::vector<u32> distribution_spirv;
-    // Output layout, for the readback diagnostics.
     u32 max_vertices{};
     u32 vertex_lines{};
-    std::array<u32, 4> position_lines{~0U, ~0U, ~0U, ~0U}; ///< line of PositionX..W
+    std::array<u32, 4> position_lines{~0U, ~0U, ~0U, ~0U};
 };
 
 class GraphicsPipeline {
@@ -155,7 +144,6 @@ public:
         VideoCommon::SamplerId sampler;
     };
 
-    /// The sampled textures of the last configured draw, kept while a sampled frame dump runs.
     std::span<const SampledImage> SampledImages() const noexcept {
         return sampled_images;
     }
@@ -172,12 +160,10 @@ public:
         return selects_viewport;
     }
 
-    /// Color components of a render target the fragment shader writes, as VkColorComponentFlags
     VkColorComponentFlags ColorOutputMask(size_t render_target) const noexcept {
         return (color_output_mask >> (render_target * 4)) & 0xF;
     }
 
-    /// Color components the fragment shader writes, 4 bits per render target
     u32 ColorOutputMask() const noexcept {
         return color_output_mask;
     }
@@ -186,36 +172,28 @@ public:
         return key.state.extended_dynamic_state != 0;
     }
 
-    /// Switch 2 task/mesh pipeline: drawn with vkCmdDrawMeshTasksEXT.
     [[nodiscard]] bool IsMeshPipeline() const noexcept {
         return stage_infos[0].is_task || stage_infos[0].is_mesh;
     }
-    /// Whether any stage may write guest memory or images: storage buffer, global memory or
-    /// image stores and atomics (Nx2Perf MacroReadWriterSet; conservative).
     [[nodiscard]] bool Nx2MayWriteMemory() const noexcept;
 
-    /// Mesh pipeline drawn through the compute emulation (MeshEmulationSetup).
     [[nodiscard]] bool IsEmulatedMesh() const noexcept {
         return mesh_emulation.has_value();
     }
 
-    /// Output bytes the emulation needs for one mesh workgroup.
     [[nodiscard]] u64 MeshEmulationBlockBytes() const noexcept {
         return mesh_emulation ? u64{mesh_emulation->block_words} * 4 : 0;
     }
 
-    /// Vertices of the emulation's point, line or triangle list for one mesh workgroup.
     [[nodiscard]] u32 MeshEmulationVerticesPerGroup() const noexcept {
         return mesh_emulation ? mesh_emulation->max_primitives * mesh_emulation->primitive_vertices
                               : 0;
     }
 
-    /// The emulation's setup (output layout), or null.
     [[nodiscard]] const MeshEmulationSetup* MeshEmulation() const noexcept {
         return mesh_emulation ? &*mesh_emulation : nullptr;
     }
 
-    /// The emulation's output buffer and workgroup count for the next Configure.
     void SetMeshEmulationOutput(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size,
                                 u32 groups) noexcept {
         mesh_output_buffer = buffer;
@@ -229,8 +207,6 @@ public:
         VkDeviceSize offset{};
         VkDeviceSize size{};
     };
-    /// With a task program: the task payload, offset and argument buffers, the arena counter,
-    /// and the words of the output arena (the draw's group count is the task's).
     void SetMeshEmulationTaskBuffers(const MeshEmulationBuffer& payload,
                                      const MeshEmulationBuffer& offsets,
                                      const MeshEmulationBuffer& args,
@@ -261,7 +237,6 @@ public:
 
     [[nodiscard]] GraphicsPipeline* Next(const GraphicsPipelineCacheKey& current_key) noexcept;
 
-    /// The frame the pipeline cache last handed this pipeline out (evicts long unused ones).
     void MarkUsed(u64 frame) noexcept {
         last_use_frame = frame;
     }
@@ -274,7 +249,6 @@ public:
         return key;
     }
 
-    /// Forgets the transitions, which may point to pipelines the cache evicted.
     void ClearTransitions() noexcept {
         transition_keys.clear();
         transitions.clear();
@@ -288,27 +262,21 @@ public:
         return IsBuilt() && !pipeline;
     }
 
-    /// The host pipeline, null until built (frame dump "pipeline" entries).
     [[nodiscard]] VkPipeline Handle() const noexcept {
         return is_built.load(std::memory_order::acquire) ? *pipeline : VK_NULL_HANDLE;
     }
 
-    /// Whether the pipeline was linked from graphics pipeline library parts, not compiled whole.
     [[nodiscard]] bool LinkedFromParts() const noexcept {
         return is_built.load(std::memory_order::acquire) && linked_from_parts;
     }
 
-    /// What a stage was built from, for frame dump "pipeline" entries.
     struct StageDebug {
-        /// One environment read its translation made (StageCache::Translation::Read).
         struct Read {
             u8 kind;
             u32 a, b, c;
             u64 value;
         };
         u64 spirv_hash{};
-        /// 0: no stage cache translation, 1: translated for this pipeline, 2: reused from the
-        /// stage cache.
         u8 source{};
         std::vector<Read> reads;
     };
@@ -321,7 +289,6 @@ public:
         depth_feedback = feedback;
     }
 
-    /// The stages as a JSON field (`,"stages":[...]`) for the frame dump.
     [[nodiscard]] std::string StageDebugJson() const;
 
     template <typename Spec>
@@ -337,7 +304,6 @@ public:
     }
 
 private:
-    /// Builds the pipeline once, on whichever thread gets here first.
     void RunBuild();
 
     template <typename Spec>
@@ -346,12 +312,8 @@ private:
     bool ConfigureDraw(const RescalingPushConstant& rescaling,
                        const RenderAreaPushConstant& render_are, bool is_indexed);
 
-    /// With `parts_only`, compiles the library parts of this pipeline's create info and keeps
-    /// nothing else (QueueLibraryParts).
     void MakePipeline(VkRenderPass render_pass, bool parts_only = false);
 
-    /// After a pipeline new this session was compiled whole: its library parts on the part
-    /// workers, for the next pipeline with the same shaders to link.
     void QueueLibraryParts(RenderPassCache& render_pass_cache);
 
     void Validate();
@@ -376,23 +338,16 @@ private:
     u64 last_use_frame{};
 
     std::array<vk::ShaderModule, NUM_STAGES> spv_modules;
-    /// The stages' modules: spv_modules', or shader_set's when pipelines share them.
     std::array<VkShaderModule, NUM_STAGES> modules{};
     std::shared_ptr<const GraphicsShaderSet> shader_set;
     GraphicsPipelineLibraryCache* library_cache{};
-    /// The emulated bindless table, when a stage samples through it (set Shader::BINDLESS_SET).
     EmulatedBindlessTable* bindless_table{};
     Common::ThreadWorker* library_part_workers{};
-    /// The pipeline cache's build workers (null for builds on the calling thread).
     Common::ThreadWorker* build_workers{};
     bool fill_library_parts{};
-    /// Set by MakePipeline when it compiled whole a pipeline that could link from parts.
     bool compiled_whole_for_library{};
-    /// Set by MakePipeline when the pipeline was linked from library parts.
     bool linked_from_parts{};
     std::array<StageDebug, NUM_STAGES> stage_debug{};
-    /// A queued QueueLibraryParts task checks `cancelled` under `mutex`: the destructor sets it,
-    /// waiting for a task that runs.
     struct LibraryPartsTask {
         std::mutex mutex;
         bool cancelled{};
@@ -407,7 +362,7 @@ private:
     u8 sampled_binding_misses{};
     std::array<u32, 5> enabled_uniform_buffer_masks{};
     VideoCommon::UniformBufferSizes uniform_buffer_sizes{};
-    u64 nx2_skip_contents{}; ///< ... and its uniform bytes' hash
+    u64 nx2_skip_contents{};
     bool nx2_skip_seen{};
     u32 num_descriptor_entries{};
     size_t num_image_elements{};
@@ -420,7 +375,6 @@ private:
     bool writes_storage{};
     bool has_render_area_push_constants{};
 
-    /// Owns the three handles below, shared with pipelines of the same layout (PipelineLayoutCache).
     std::shared_ptr<const PipelineLayouts> layouts;
     VkDescriptorSetLayout descriptor_set_layout{};
     DescriptorAllocator descriptor_allocator;
@@ -451,7 +405,6 @@ private:
     bool uses_push_descriptor{false};
     bool uses_descriptor_buffer{false};
 
-    // Mesh emulation (MeshEmulationSetup).
     std::optional<MeshEmulationSetup> mesh_emulation;
     vk::ShaderModule mesh_vertex_module;
     vk::Pipeline mesh_compute_pipeline;
@@ -459,8 +412,6 @@ private:
     VkDeviceSize mesh_output_offset{};
     VkDeviceSize mesh_output_size{};
     u32 mesh_groups{};
-    // With a task program: its compute pipeline, the distribution pass between it and the mesh
-    // dispatch, and the per-draw buffers (payload, offsets, arguments, arena counter).
     vk::Pipeline task_compute_pipeline;
     vk::ShaderModule distribution_module;
     vk::DescriptorSetLayout distribution_set_layout;
@@ -472,4 +423,4 @@ private:
 
 };
 
-} // namespace Vulkan
+}

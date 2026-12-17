@@ -42,7 +42,6 @@ enum : u8 {
 
     Shaders,
 
-    // Special entries
     DepthBiasGlobal,
 
     LastCommonEntry,
@@ -129,4 +128,4 @@ void FillBlock(Tegra::Engines::Maxwell3D::DirtyState::Tables& tables, std::size_
 
 void SetupDirtyFlags(Tegra::Engines::Maxwell3D::DirtyState::Tables& tables);
 
-} // namespace VideoCommon::Dirty
+}

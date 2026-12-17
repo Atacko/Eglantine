@@ -30,4 +30,4 @@ Result IBtmUser::GetCore(OutInterface<IBtmUserCore> out_interface) {
     R_SUCCEED();
 }
 
-} // namespace Service::BTM
+}

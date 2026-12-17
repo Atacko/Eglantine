@@ -9,11 +9,9 @@
 namespace FileSys {
 
 size_t SparseStorage::Read(u8* buffer, size_t size, size_t offset) const {
-    // Validate preconditions.
     ASSERT(this->IsInitialized());
     ASSERT(buffer != nullptr);
 
-    // Allow zero size.
     if (size == 0) {
         return size;
     }
@@ -39,4 +37,4 @@ size_t SparseStorage::Read(u8* buffer, size_t size, size_t offset) const {
     return size;
 }
 
-} // namespace FileSys
+}

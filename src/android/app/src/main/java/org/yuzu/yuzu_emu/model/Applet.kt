@@ -15,7 +15,6 @@ data class Applet(
     val cabinetMode: CabinetMode = CabinetMode.None
 )
 
-// Combination of Common::AM::Applets::AppletId enum and the entry id
 enum class AppletInfo(val appletId: Int, val entryId: Long = 0) {
     None(0x00),
     Application(0x01),
@@ -41,7 +40,6 @@ enum class AppletInfo(val appletId: Int, val entryId: Long = 0) {
     MyPage(0x1A)
 }
 
-// Matches enum in Service::NFP::CabinetMode with extra metadata
 enum class CabinetMode(
     val id: Int,
     @StringRes val titleId: Int = 0,

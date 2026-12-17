@@ -14,4 +14,4 @@ namespace Service::Capture {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::Capture
+}

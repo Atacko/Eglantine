@@ -17,8 +17,6 @@
 
 namespace Common {
 
-// glibc, mlibc, musl, and newlib all define their own variants of strerror_r
-// We don't need to use the preprocessor, we can just select depending on return type
 template<typename T> std::string HandleStrerrorR(T r, char *err_str);
 template<> std::string HandleStrerrorR(char* r, char *) { return std::string{r}; }
 template<> std::string HandleStrerrorR(const char* r, char *) { return std::string{r}; }
@@ -44,7 +42,7 @@ std::string NativeErrorToString(int e) {
 #else
     char err_str[255];
     return HandleStrerrorR(strerror_r(e, err_str, sizeof(err_str)), err_str);
-#endif // _WIN32
+#endif
 }
 
 std::string GetLastErrorMsg() {
@@ -55,4 +53,4 @@ std::string GetLastErrorMsg() {
 #endif
 }
 
-} // namespace Common
+}

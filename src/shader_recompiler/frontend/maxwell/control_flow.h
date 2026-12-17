@@ -67,7 +67,6 @@ struct IndirectBranch {
 };
 
 struct Block : boost::intrusive::set_base_hook<
-                   // Normal link is ~2.5% faster compared to safe link
                    boost::intrusive::link_mode<boost::intrusive::normal_link>> {
     [[nodiscard]] bool Contains(Location pc) const noexcept;
 
@@ -135,8 +134,6 @@ public:
 private:
     void AnalyzeLabel(FunctionId function_id, Label& label);
 
-    /// Inspect already visited blocks.
-    /// Return true when the block has already been visited
     bool InspectVisitedBlocks(FunctionId function_id, const Label& label);
 
     AnalysisState AnalyzeInst(Block* block, FunctionId function_id, Location pc);
@@ -144,7 +141,6 @@ private:
     void AnalyzeCondInst(Block* block, FunctionId function_id, Location pc, EndClass insn_end_class,
                          IR::Condition cond);
 
-    /// Return true when the branch instruction is confirmed to be a branch
     bool AnalyzeBranch(Block* block, FunctionId function_id, Location pc, Instruction inst,
                        Opcode opcode);
 
@@ -154,7 +150,6 @@ private:
                              FunctionId function_id);
     AnalysisState AnalyzeEXIT(Block* block, FunctionId function_id, Location pc, Instruction inst);
 
-    /// Return the branch target block id
     Block* AddLabel(Block* block, Stack stack, Location pc, FunctionId function_id);
 
     Environment& env;
@@ -165,4 +160,4 @@ private:
     Block* dispatch_block{};
 };
 
-} // namespace Shader::Maxwell::Flow
+}

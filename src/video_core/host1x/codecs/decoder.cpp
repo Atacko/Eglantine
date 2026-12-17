@@ -47,7 +47,6 @@ void Decoder::Decode() {
         std::tie(offsets.luma, std::ignore) = GetProgressiveOffsets();
     }
 
-    // Send assembled bitstream to decoder.
     if (!decode_api.SendPacket(*packet_data, offsets, GetFrameDimensions())) {
         return;
     }
@@ -75,4 +74,4 @@ void Decoder::Decode() {
     }
 }
 
-} // namespace Tegra
+}

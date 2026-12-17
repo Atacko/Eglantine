@@ -32,4 +32,4 @@ Result ISystemRootService::GetDisplayService(
                                           Permission::System, policy));
 }
 
-} // namespace Service::VI
+}

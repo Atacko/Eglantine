@@ -17,4 +17,4 @@ namespace Service::News {
 [[nodiscard]] std::optional<std::string> FetchNewsReleases();
 void StartNewsRefresh(void (*refresh)());
 
-} // namespace Service::News
+}

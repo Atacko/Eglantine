@@ -35,4 +35,4 @@ private:
     ListType m_object_list;
 };
 
-} // namespace Kernel
+}

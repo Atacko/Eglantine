@@ -260,7 +260,7 @@ void ExecuteA32Instruction(u32 instruction) {
 
     const u32 initial_pc = regs[15];
     env.MemoryWrite(initial_pc + 0, instruction, sizeof(u32));
-    env.MemoryWrite(initial_pc + 4, 0xEAFFFFFE, sizeof(u32));  // B +0
+    env.MemoryWrite(initial_pc + 4, 0xEAFFFFFE, sizeof(u32));
 
     cpu.Run();
     fmt::print("{}", fmt::join(cpu.Disassemble(), "\n"));

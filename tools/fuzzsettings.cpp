@@ -23,7 +23,6 @@ int main(int argc, char *argv[]) {
             } else {
                 char *p = std::strchr(line, '=');
                 if (std::strstr(line, "\\default") == nullptr) {
-                    // not default
                     *p = '\0';
                     std::string new_line{line};
                     std::string value{p + 1};
@@ -43,12 +42,10 @@ int main(int argc, char *argv[]) {
                         for (size_t i = 0; i < rst.size(); ++i)
                             rst[i] = cset[std::rand() % cset.size()];
 
-                        //new_line += "=\"" + rst + "\"";
                         new_line += "=" + value;
                     }
                     std::printf("%s", new_line.c_str());
                 } else {
-                    // yes default
                     *p = '\0';
                     std::string new_line{line};
                     std::string value{p + 1};

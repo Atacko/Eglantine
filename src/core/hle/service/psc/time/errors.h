@@ -24,4 +24,4 @@ constexpr Result ResultTimeZoneNotFound{ErrorModule::TimeService, 989};
 constexpr Result ResultNotImplemented{ErrorModule::TimeService, 990};
 constexpr Result ResultAlarmNotRegistered{ErrorModule::TimeService, 1502};
 
-} // namespace Service::PSC::Time
+}

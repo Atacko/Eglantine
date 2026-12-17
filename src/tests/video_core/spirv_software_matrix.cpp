@@ -113,7 +113,7 @@ bool HasCapability(const std::vector<u32>& code, u32 capability) {
                                [=](const auto& words) { return words[0] == capability; });
 }
 
-} // namespace
+}
 
 TEST_CASE("Software HMMA shares one helper per depth without tensor extensions",
           "[video_core][tensor][ampere]") {
@@ -121,12 +121,10 @@ TEST_CASE("Software HMMA shares one helper per depth without tensor extensions",
         TensorProgram single{1, depth};
         const auto first = single.Emit(depth == 8 ? "software-k8" : "software-k16");
         REQUIRE_FALSE(HasCapability(first, 5357));
-        REQUIRE(Instructions(first, 57).size() == 1); // OpFunctionCall
+        REQUIRE(Instructions(first, 57).size() == 1);
         TensorProgram repeated{64, depth};
         const auto many = repeated.Emit(depth == 8 ? "software-k8-many" : "software-k16-many");
         REQUIRE(Instructions(many, 57).size() == 64);
-        // Three fragment-vector constructions, the call and two result extracts
-        // take at most 40 words per site; the matrix body itself is never duplicated.
         REQUIRE(many.size() < first.size() + 64 * 40);
     }
 }
@@ -136,25 +134,24 @@ TEST_CASE("Software HMMA rounds once per uniform K8 group", "[video_core][tensor
         TensorProgram fixture{1, depth};
         const auto code = fixture.Emit();
         std::map<u32, u32> constants;
-        for (const auto& words : Instructions(code, 43)) { // OpConstant
+        for (const auto& words : Instructions(code, 43)) {
             constants.emplace(words[1], words[2]);
         }
-        // One K=8 group is emitted once; K=16 runs it twice from a uniform counter.
-        const auto loops = Instructions(code, 246); // OpLoopMerge
+        const auto loops = Instructions(code, 246);
         if (depth == 8) {
             REQUIRE(loops.empty());
         } else {
             REQUIRE(loops.size() == 1);
-            const auto limits = Instructions(code, 176); // OpULessThan
+            const auto limits = Instructions(code, 176);
             REQUIRE(limits.size() == 1);
             REQUIRE(constants.at(limits.front()[3]) == 2);
-            const auto loads = Instructions(code, 61); // OpLoad
+            const auto loads = Instructions(code, 61);
             const auto counter_load = std::ranges::find_if(
                 loads, [&](const auto& words) { return words[1] == limits.front()[2]; });
             REQUIRE(counter_load != loads.end());
             const u32 counter = (*counter_load)[2];
             u32 counter_stores = 0;
-            for (const auto& store : Instructions(code, 62)) { // OpStore
+            for (const auto& store : Instructions(code, 62)) {
                 if (store[0] != counter) {
                     continue;
                 }
@@ -163,18 +160,18 @@ TEST_CASE("Software HMMA rounds once per uniform K8 group", "[video_core][tensor
                     REQUIRE(constants.at(store[1]) == 0);
                 }
             }
-            REQUIRE(counter_stores == 2); // Zero, then the increment: no lane input.
+            REQUIRE(counter_stores == 2);
         }
         u32 rounding_operations = 0;
         u32 fma_operations = 0;
-        for (const auto& words : Instructions(code, 12)) { // OpExtInst
-            rounding_operations += words[3] == 2;          // GLSL.std.450 RoundEven
-            fma_operations += words[3] == 50;              // GLSL.std.450 Fma
+        for (const auto& words : Instructions(code, 12)) {
+            rounding_operations += words[3] == 2;
+            fma_operations += words[3] == 50;
         }
-        REQUIRE(rounding_operations == 4); // One per accumulator, after each K=8 group.
+        REQUIRE(rounding_operations == 4);
         REQUIRE(fma_operations == 32);
-        REQUIRE(Instructions(code, 345).size() == 16); // OpGroupNonUniformShuffle
-        REQUIRE(Instructions(code, 247).empty());      // No per-pair rounding branch.
+        REQUIRE(Instructions(code, 345).size() == 16);
+        REQUIRE(Instructions(code, 247).empty());
     }
 }
 
@@ -185,7 +182,7 @@ TEST_CASE("Software matrix helpers also emit for 64-lane host subgroups",
         fixture.profile.max_subgroup_size = 64;
         const auto code = fixture.Emit(depth == 8 ? "software-k8-wave64" : "software-k16-wave64");
         REQUIRE_FALSE(HasCapability(code, 5357));
-        REQUIRE(Instructions(code, 345).size() == 16); // OpGroupNonUniformShuffle
+        REQUIRE(Instructions(code, 345).size() == 16);
     }
 }
 
@@ -203,7 +200,7 @@ constexpr u32 CAPABILITY_VULKAN_MEMORY_MODEL_DEVICE_SCOPE = 5346;
 
 std::map<u32, u32> Constants(const std::vector<u32>& code) {
     std::map<u32, u32> constants;
-    for (const auto& words : Instructions(code, 43)) { // OpConstant
+    for (const auto& words : Instructions(code, 43)) {
         constants.emplace(words[1], words[2]);
     }
     return constants;
@@ -216,29 +213,28 @@ void RequireHmmaMatrixTypes(const std::vector<u32>& code) {
     std::array<u32, 3> columns_by_use{};
     for (const auto& words : types) {
         REQUIRE(words.size() == 6);
-        REQUIRE(constants.at(words[2]) == 3); // Subgroup scope
+        REQUIRE(constants.at(words[2]) == 3);
         REQUIRE(constants.at(words[3]) == 16);
         columns_by_use.at(constants.at(words[5])) = constants.at(words[4]);
     }
-    REQUIRE(columns_by_use == std::array<u32, 3>{16, 8, 8}); // A, B, accumulator
+    REQUIRE(columns_by_use == std::array<u32, 3>{16, 8, 8});
 }
 
-// SPV_KHR_cooperative_matrix requires the Vulkan memory model, which spirv-val does not check.
 void RequireVulkanMemoryModel(const std::vector<u32>& code) {
     REQUIRE(HasCapability(code, CAPABILITY_VULKAN_MEMORY_MODEL));
     REQUIRE(HasCapability(code, CAPABILITY_VULKAN_MEMORY_MODEL_DEVICE_SCOPE));
-    const auto models = Instructions(code, 14); // OpMemoryModel
+    const auto models = Instructions(code, 14);
     REQUIRE(models.size() == 1);
-    REQUIRE(models[0][1] == 3); // Vulkan
+    REQUIRE(models[0][1] == 3);
     bool extension = false;
-    for (const auto& words : Instructions(code, 10)) { // OpExtension
+    for (const auto& words : Instructions(code, 10)) {
         extension |= std::string{reinterpret_cast<const char*>(words.data())} ==
                      "SPV_KHR_vulkan_memory_model";
     }
     REQUIRE(extension == (code[1] < 0x00010500));
 }
 
-} // namespace
+}
 
 TEST_CASE("Cooperative HMMA replaces the K16 software helper", "[video_core][tensor][ampere]") {
     TensorProgram fixture{3, 16};
@@ -250,10 +246,10 @@ TEST_CASE("Cooperative HMMA replaces the K16 software helper", "[video_core][ten
     REQUIRE(fixture.program.info.uses_cooperative_matrix);
     RequireHmmaMatrixTypes(code);
     REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_MUL_ADD).size() == 3);
-    REQUIRE(Instructions(code, 246).empty()); // OpLoopMerge
-    REQUIRE(Instructions(code, 57).empty());  // OpFunctionCall
-    REQUIRE(Instructions(code, 345).empty()); // OpGroupNonUniformShuffle
-    for (const auto& words : Instructions(code, 169)) { // OpSelect
+    REQUIRE(Instructions(code, 246).empty());
+    REQUIRE(Instructions(code, 57).empty());
+    REQUIRE(Instructions(code, 345).empty());
+    for (const auto& words : Instructions(code, 169)) {
         for (const auto& type : Instructions(code, OP_TYPE_COOPERATIVE_MATRIX)) {
             REQUIRE(words[0] != type[0]);
         }
@@ -318,7 +314,7 @@ TEST_CASE("Cooperative HMMA falls back to the software helper", "[video_core][te
         const auto code = fixture.Emit();
         REQUIRE_FALSE(HasCapability(code, CAPABILITY_COOPERATIVE_MATRIX));
         REQUIRE(Instructions(code, OP_TYPE_COOPERATIVE_MATRIX).empty());
-        REQUIRE(Instructions(code, 57).size() == 1); // OpFunctionCall
+        REQUIRE(Instructions(code, 57).size() == 1);
         REQUIRE_FALSE(fixture.program.info.uses_cooperative_matrix);
     };
     SECTION("unsupported by the device") {
@@ -359,9 +355,9 @@ TEST_CASE("Cooperative HMMA self-test shader runs one lowering on one warp",
         RequireVulkanMemoryModel(code);
         RequireHmmaMatrixTypes(code);
         REQUIRE(Instructions(code, OP_COOPERATIVE_MATRIX_MUL_ADD).size() == 1);
-        const auto modes = Instructions(code, 16); // OpExecutionMode
+        const auto modes = Instructions(code, 16);
         REQUIRE(modes.size() == 1);
-        REQUIRE(modes[0][1] == 17); // LocalSize
+        REQUIRE(modes[0][1] == 17);
         REQUIRE(modes[0][2] == 32);
         if (const char* directory = std::getenv("EDEN_TENSOR_TEST_OUTPUT")) {
             std::filesystem::create_directories(directory);
@@ -405,7 +401,6 @@ TEST_CASE("Compact HMMA lowering emits one helper call per matrix multiply",
         void Dump(u64, u64) override {}
     };
 
-    // Store R44 so DCE keeps the HMMA computation intact.
     constexpr Ampere::Instruction LoadPtrLo{{0xff027624, 0x20U << 6, 0x078e00ff, 0x000fe200}};
     constexpr Ampere::Instruction LoadPtrHi{{0xff037624, 0x24U << 6, 0x078e00ff, 0x000fe200}};
     constexpr Ampere::Instruction Hmma{{0x102c723c, 0x30, 0x8ff, 0x04aff000}};
@@ -459,7 +454,6 @@ TEST_CASE("Compact HMMA lowering emits one helper call per matrix multiply",
     CHECK(count_opcode(compact, IR::Opcode::TensorMulAdd) == 1);
     CHECK(total_insts(compact) < total_insts(expanded));
 
-    // A guarded HMMA keeps the expansion: the helper shuffles across the whole warp.
     auto guarded = code;
     guarded[2].words[0] = (guarded[2].words[0] & ~0xf000U) | (1U << 12);
     IrPools guarded_pools;

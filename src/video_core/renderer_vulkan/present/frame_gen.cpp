@@ -190,7 +190,7 @@ void CopyPresentedFrame(vk::CommandBuffer cmdbuf, VkImage source, LsfgImage& des
     destination.SetLayout(VK_IMAGE_LAYOUT_GENERAL);
 }
 
-} // Anonymous namespace
+}
 
 FrameGen::FrameGen(MemoryAllocator& memory_allocator_, Scheduler& scheduler_)
     : memory_allocator{memory_allocator_}, scheduler{scheduler_} {}
@@ -386,4 +386,4 @@ void FrameGen::DumpDebugImages(u64 count) {
     dump("delta2_out2", chain->DeltaOutput2(LSFG_DELTA_INSTANCES - 1));
 }
 
-} // namespace Vulkan
+}

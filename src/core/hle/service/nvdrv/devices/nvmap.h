@@ -17,7 +17,7 @@
 
 namespace Service::Nvidia::NvCore {
 class Container;
-} // namespace Service::Nvidia::NvCore
+}
 
 namespace Service::Nvidia::Devices {
 
@@ -49,23 +49,18 @@ public:
     };
 
     struct IocCreateParams {
-        // Input
         u32_le size{};
-        // Output
         u32_le handle{};
     };
     static_assert(sizeof(IocCreateParams) == 8, "IocCreateParams has wrong size");
 
     struct IocFromIdParams {
-        // Input
         u32_le id{};
-        // Output
         u32_le handle{};
     };
     static_assert(sizeof(IocFromIdParams) == 8, "IocFromIdParams has wrong size");
 
     struct IocAllocParams {
-        // Input
         u32_le handle{};
         u32_le heap_mask{};
         NvCore::NvMap::Handle::Flags flags{};
@@ -86,18 +81,14 @@ public:
     static_assert(sizeof(IocFreeParams) == 24, "IocFreeParams has wrong size");
 
     struct IocParamParams {
-        // Input
         u32_le handle{};
         HandleParameterType param{};
-        // Output
         u32_le result{};
     };
     static_assert(sizeof(IocParamParams) == 12, "IocParamParams has wrong size");
 
     struct IocGetIdParams {
-        // Output
         u32_le id{};
-        // Input
         u32_le handle{};
     };
     static_assert(sizeof(IocGetIdParams) == 8, "IocGetIdParams has wrong size");
@@ -110,10 +101,8 @@ public:
     NvResult IocFree(IocFreeParams& params, DeviceFD fd);
 
 private:
-    /// Id to use for the next handle that is created.
     u32 next_handle = 0;
 
-    /// Id to use for the next object that is created.
     u32 next_id = 0;
 
     NvCore::Container& container;
@@ -121,4 +110,4 @@ private:
     ::Common::unordered_map<DeviceFD, NvCore::SessionId> sessions;
 };
 
-} // namespace Service::Nvidia::Devices
+}

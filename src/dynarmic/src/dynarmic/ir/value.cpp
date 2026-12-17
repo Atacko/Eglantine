@@ -88,7 +88,6 @@ Value Value::EmptyNZCVImmediateMarker() {
     return result;
 }
 
-/// @brief ?
 bool Value::IsIdentity() const noexcept {
     if (type == Type::Opaque)
         return inner.inst->GetOpcode() == Opcode::Identity;
@@ -242,4 +241,4 @@ u64 Value::GetImmediateAsU64() const {
     }
 }
 
-}  // namespace Dynarmic::IR
+}

@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Tests of the NVN Vulkan draw path that run without game shaders: render target passes, clears
-// (scissored, channel-masked, depth, partial stencil) and inline uniform updates. GPU tests SKIP
-// when the machine has no Vulkan device.
 
 #include <algorithm>
 #include <array>
@@ -122,9 +119,7 @@ std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
     }
 }
 
-// --- record encoding -------------------------------------------------------------------------
 
-/// A record: header, `prefix`, then `extra` bytes (padded to 8).
 template <typename T>
 void Push(std::vector<u64>& list, VC::Op op, const T& prefix, std::span<const u8> extra = {},
           u16 flags = 0) {
@@ -173,7 +168,7 @@ constexpr u32 TEX_SIZE = 64;
 
 VC::TextureDesc MakeTexture(u64 serial, s32 format, u64 pool_offset) {
     VC::TextureDesc desc{};
-    desc.target = 1; // 2D
+    desc.target = 1;
     desc.format = format;
     desc.width = TEX_SIZE;
     desc.height = TEX_SIZE;
@@ -218,7 +213,6 @@ void CopyToBuffer(std::vector<u64>& list, u64 texture, u64 buffer) {
     Push(list, VC::Op::CopyTextureToBuffer, copy);
 }
 
-/// A context with a 1 MiB GPU-only texture pool and a 1 MiB CPU readback pool.
 struct Rig {
     explicit Rig(HeadlessVulkan& vulkan, const Vulkan::Nvn::ContextOptions& options = {})
         : context(*vulkan.device, vulkan.submit_mutex, nullptr, options) {
@@ -245,7 +239,6 @@ struct Rig {
     u64 seq{};
 };
 
-/// Returns the texel (x, y) of an RGBA8 readback at buffer offset `base`.
 std::array<u8, 4> Texel(const u8* readback, u32 base, u32 x, u32 y) {
     const u8* p = readback + base + (y * TEX_SIZE + x) * 4;
     return {p[0], p[1], p[2], p[3]};
@@ -255,7 +248,7 @@ bool Near(u8 value, int expected) {
     return std::abs(int(value) - expected) <= 1;
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN draw: a render target pass clears with a scissor", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -267,7 +260,6 @@ TEST_CASE("NVN draw: a render target pass clears with a scissor", "[nvn]") {
     std::vector<u64> list;
     SetTargets(list, {Target(10)});
     ClearColor(list, {0.2f, 0.4f, 0.6f, 0.8f});
-    // Scissor (16, 8) 16x32: the second clear only touches it.
     Push(list, VC::Op::SetScissors, VC::SetScissorsPayload{0, 1},
          Bytes(VC::ScissorRect{16, 8, 16, 32}));
     ClearColor(list, {1.0f, 0.0f, 0.0f, 1.0f});
@@ -303,7 +295,7 @@ TEST_CASE("NVN draw: a color clear honours the channel write mask", "[nvn]") {
     std::vector<u64> list;
     SetTargets(list, {Target(10)});
     ClearColor(list, {0.2f, 0.4f, 0.6f, 0.8f});
-    ClearColor(list, {1.0f, 1.0f, 1.0f, 1.0f}, 0x9); // R and A only
+    ClearColor(list, {1.0f, 1.0f, 1.0f, 1.0f}, 0x9);
     CopyToBuffer(list, 10, BUFFER_POOL_VA);
     rig.Run(std::move(list), {10});
 
@@ -343,10 +335,6 @@ TEST_CASE("NVN draw: switching render targets keeps both images' contents", "[nv
     CHECK(rig.context.Stats().ops_failed == 0);
 }
 
-// EDEN_NX2_TRY_BARRIER_MERGE: barrier requests with no command between them (the flush of inline
-// updates, the transitions and the flush of a pass begin, the clear path's barrier before its own
-// pass) record one barrier, and the inline updates that copy nothing record none. Passes, masked
-// clears, inline updates and copies must leave the bytes they leave without the switch.
 TEST_CASE("NVN draw: merged barriers leave the same pictures and buffers", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -360,12 +348,10 @@ TEST_CASE("NVN draw: merged barriers leave the same pictures and buffers", "[nvn
         "barrier merge: barrier commands recorded for waiting requests (each stands for one or "
         "more requests)";
     const std::array<u8, 16> update{9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6};
-    // Clear of the two 16 KiB texture readbacks at the start of the readback pool.
     constexpr u64 UPDATE_AT = BUFFER_POOL_VA + 192 * 1024;
     constexpr u64 COPY_TO = BUFFER_POOL_VA + 192 * 1024 + 4096;
     std::vector<u8> first_result;
     u64 off_requests = 0;
-    // 0 off, 1 everything, 4 adjacent requests only.
     for (const u32 merge : {0u, 1u, 4u}) {
         INFO("merge mode " << merge);
         Rig rig{*vulkan, Vulkan::Nvn::ContextOptions{.barrier_merge = merge}};
@@ -374,9 +360,7 @@ TEST_CASE("NVN draw: merged barriers leave the same pictures and buffers", "[nvn
         std::vector<u64> list;
         SetTargets(list, {Target(10)});
         ClearColor(list, {1.0f, 0.0f, 0.0f, 1.0f});
-        // A masked clear draws through a pass of its own (HostBarrierBeforePass).
         ClearColor(list, {0.0f, 1.0f, 0.0f, 1.0f}, 0x2);
-        // Inline updates: one that copies, one at address 0 that names no buffer.
         Push(list, VC::Op::UpdateUniformBuffer, VC::UpdateUniformBufferPayload{UPDATE_AT, 16},
              update);
         Push(list, VC::Op::UpdateUniformBuffer, VC::UpdateUniformBufferPayload{0, 16}, update);
@@ -390,8 +374,6 @@ TEST_CASE("NVN draw: merged barriers leave the same pictures and buffers", "[nvn
         rig.Run(std::move(list), {10, 11});
         REQUIRE(rig.context.Stats().ops_failed == 0);
 
-        // The first target is red with the green channel the masked clear wrote; the second is blue
-        // with its red channel written by the masked clear.
         const auto a = Texel(rig.readback, 0, 5, 5);
         const auto b = Texel(rig.readback, 64 * 1024, 5, 5);
         CHECK((Near(a[0], 255) && Near(a[1], 255) && Near(a[2], 0)));
@@ -412,8 +394,6 @@ TEST_CASE("NVN draw: merged barriers leave the same pictures and buffers", "[nvn
             CHECK(stat(EMITTED) == 0);
         } else {
             CHECK(std::memcmp(first_result.data(), rig.readback, first_result.size()) == 0);
-            // Never more requests than before (the inline update that copied nothing asked for
-            // none); every folded request shared the command of an earlier one.
             CHECK(requests <= off_requests);
             CHECK(stat(FOLDED) != ~u64{0});
             CHECK(stat(EMITTED) <= requests);
@@ -427,8 +407,8 @@ TEST_CASE("NVN draw: depth and partial stencil clears", "[nvn]") {
         SKIP("no Vulkan device");
     }
     Rig rig{*vulkan};
-    rig.context.CreateTexture(MakeTexture(20, 0x34, 0));            // DEPTH32F
-    rig.context.CreateTexture(MakeTexture(21, 0x31, 128 * 1024));   // STENCIL8
+    rig.context.CreateTexture(MakeTexture(20, 0x34, 0));
+    rig.context.CreateTexture(MakeTexture(21, 0x31, 128 * 1024));
     std::vector<u64> list;
     SetTargets(list, {}, Target(20));
     Push(list, VC::Op::ClearDepthStencil, VC::ClearDepthStencilPayload{0.5f, 1, 0, 0});
@@ -475,8 +455,6 @@ TEST_CASE("NVN draw: inline uniform updates reach memory before later copies", "
     CHECK(rig.context.Stats().ops_failed == 0);
 }
 
-// Several updates of the same bytes in one flush: the guest bytes take the last one, and no two
-// copies to the same bytes go without a barrier between them (sync validation WRITE_AFTER_WRITE).
 TEST_CASE("NVN draw: inline uniform updates of the same bytes keep the last one", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -495,8 +473,6 @@ TEST_CASE("NVN draw: inline uniform updates of the same bytes keep the last one"
     const std::vector<u8> part = filled(16, 200);
     constexpr u64 AT = BUFFER_POOL_VA + 4096;
     std::vector<u64> list;
-    // `first` is rewritten whole by `second`: no copy. `part` overlaps `second` partly: it is
-    // copied behind a barrier.
     Push(list, VC::Op::UpdateUniformBuffer, VC::UpdateUniformBufferPayload{AT, 64}, first);
     Push(list, VC::Op::UpdateUniformBuffer, VC::UpdateUniformBufferPayload{AT, 64}, second);
     Push(list, VC::Op::UpdateUniformBuffer, VC::UpdateUniformBufferPayload{AT + 8, 16}, part);
@@ -524,13 +500,11 @@ constexpr u32 SLICES = 4;
 
 VC::TextureDesc Make3DTexture(u64 serial, u64 pool_offset) {
     VC::TextureDesc desc = MakeTexture(serial, 0x25, pool_offset);
-    desc.target = 2; // 3D
+    desc.target = 2;
     desc.depth = SLICES;
     return desc;
 }
 
-/// A render target of `count` slices of a 3D texture from `slice` (a view with set_layers: without
-/// one the attachment is every slice from the base layer).
 VC::RenderTargetRef SliceTarget(u64 serial, u32 slice, u32 count = 1) {
     VC::RenderTargetRef ref{};
     ref.texture = {.serial = serial, .level = 0, .layer = slice};
@@ -548,7 +522,7 @@ void CopySliceToBuffer(std::vector<u64>& list, u64 texture, u32 slice, u64 buffe
     Push(list, VC::Op::CopyTextureToBuffer, copy);
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN draw: slices of a 3D texture are render targets", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
@@ -562,7 +536,6 @@ TEST_CASE("NVN draw: slices of a 3D texture are render targets", "[nvn]") {
     ClearColor(list, {1.0f, 0.0f, 0.0f, 1.0f});
     SetTargets(list, {SliceTarget(30, 2)});
     ClearColor(list, {0.0f, 1.0f, 0.0f, 1.0f});
-    // A view of a single slice (set_layers, count 1) is an ordinary 2D attachment of that slice.
     SetTargets(list, {SliceTarget(30, 3, 1)});
     ClearColor(list, {0.0f, 0.0f, 1.0f, 1.0f});
     for (u32 slice = 1; slice <= 3; ++slice) {
@@ -620,7 +593,7 @@ TEST_CASE("NVN draw: a masked clear on a 3D texture slice only touches that slic
     SetTargets(list, {SliceTarget(32, 0, SLICES)});
     ClearColor(list, {0.2f, 0.4f, 0.6f, 0.8f});
     SetTargets(list, {SliceTarget(32, 2)});
-    ClearColor(list, {1.0f, 1.0f, 1.0f, 1.0f}, 0x9); // R and A only, slice 2 only
+    ClearColor(list, {1.0f, 1.0f, 1.0f, 1.0f}, 0x9);
     for (u32 slice = 0; slice < SLICES; ++slice) {
         CopySliceToBuffer(list, 32, slice, BUFFER_POOL_VA + slice * 64 * 1024);
     }
@@ -651,21 +624,18 @@ TEST_CASE("NVN draw: viewport and winding rules of the window origin", "[nvn]") 
         CHECK(v.height == (lower_left ? 810.0f : -810.0f));
     }
 
-    // Both origins place the rectangle on rows 100..400.
     const ViewportRect sub{10.0f, 100.0f, 200.0f, 300.0f};
     const ViewportRect upper = ToVulkanViewport(sub, false);
-    CHECK(upper.y == 400.0f); // rows 100..400, clip +y on row 100
+    CHECK(upper.y == 400.0f);
     CHECK(upper.height == -300.0f);
     const ViewportRect lower = ToVulkanViewport(sub, true);
     CHECK(lower.y == 100.0f);
     CHECK(lower.height == 300.0f);
 
-    // The experiment knob restores the positive-height viewport.
     const ViewportRect inverted = ToVulkanViewport(sub, false, true);
     CHECK(inverted.y == 100.0f);
     CHECK(inverted.height == 300.0f);
 
-    // The NVN winding is the Vulkan one.
     CHECK(VulkanFrontFaceCcw(true));
     CHECK_FALSE(VulkanFrontFaceCcw(false));
     CHECK_FALSE(VulkanFrontFaceCcw(true, true));
@@ -680,11 +650,10 @@ TEST_CASE("NVN draw: block views of compressed textures alias one level in block
     constexpr s32 RGBA32_UINT = 0x2F;
     CHECK(IsBlockView(BC4, RGBA16_UINT));
     CHECK(IsBlockView(BC7, RGBA32_UINT));
-    CHECK_FALSE(IsBlockView(BC4, RGBA8));         // 4 bytes, not a BC4 block
-    CHECK_FALSE(IsBlockView(RGBA8, RGBA16_UINT)); // not compressed
+    CHECK_FALSE(IsBlockView(BC4, RGBA8));
+    CHECK_FALSE(IsBlockView(RGBA8, RGBA16_UINT));
     CHECK_FALSE(IsBlockView(BC4, BC4));
 
-    // OoT encodes 1040x1040-ish BC4 textures level by level (viewports 260, 130, 65, 32 ...).
     const TextureLayoutDesc base{.target = static_cast<s32>(TexTarget::Dim2DArray),
                                  .format = BC4,
                                  .width = 1040,
@@ -703,7 +672,6 @@ TEST_CASE("NVN draw: block views of compressed textures alias one level in block
             CHECK(alias->desc.levels == 1);
             CHECK(alias->desc.format == RGBA16_UINT);
             CHECK(alias->offset == layer * base_layout.layer_size + TextureLevelOffset(base, level));
-            // The same GOB columns and block height as the level: the same bytes per block.
             u32 base_h = 0, base_d = 0, alias_h = 0, alias_d = 0;
             TextureLevelTiles(base, level, base_h, base_d);
             TextureLevelTiles(alias->desc, 0, alias_h, alias_d);
@@ -715,12 +683,9 @@ TEST_CASE("NVN draw: block views of compressed textures alias one level in block
         }
     }
     CHECK_FALSE(BlockViewAliasOf(base, RGBA8, 0, 0).has_value());
-    CHECK_FALSE(BlockViewAliasOf(base, RGBA16_UINT, 9, 0).has_value()); // no such level
-    CHECK_FALSE(BlockViewAliasOf(base, RGBA16_UINT, 0, 3).has_value()); // no such layer
+    CHECK_FALSE(BlockViewAliasOf(base, RGBA16_UINT, 9, 0).has_value());
+    CHECK_FALSE(BlockViewAliasOf(base, RGBA16_UINT, 0, 3).has_value());
 
-    // OoT's BC4 volumes (64x64x64, one level, encoded slice by slice) and a mip chain of one: a 3D
-    // level's alias is 3D with all its slices (block-linear slices interleave in blocks of
-    // 2^tile_d), laid out like the level.
     for (const u32 levels : {1u, 4u}) {
         const TextureLayoutDesc volume{.target = static_cast<s32>(TexTarget::Dim3D),
                                        .format = BC4,
@@ -729,7 +694,7 @@ TEST_CASE("NVN draw: block views of compressed textures alias one level in block
                                        .depth = 64,
                                        .levels = levels};
         const TextureLayout volume_layout = ComputeTextureLayout(volume);
-        REQUIRE(volume_layout.tile_d > 0); // slices interleave: no slice is a 2D image of its own
+        REQUIRE(volume_layout.tile_d > 0);
         for (u32 level = 0; level < levels; ++level) {
             INFO("levels " << levels << " level " << level);
             const auto alias = BlockViewAliasOf(volume, RGBA16_UINT, level, 0);
@@ -750,7 +715,7 @@ TEST_CASE("NVN draw: block views of compressed textures alias one level in block
                                                 : volume_layout.layer_size;
             CHECK(ComputeTextureLayout(alias->desc).size == next - TextureLevelOffset(volume, level));
         }
-        CHECK_FALSE(BlockViewAliasOf(volume, RGBA16_UINT, 0, 1).has_value()); // slices are layer 0
+        CHECK_FALSE(BlockViewAliasOf(volume, RGBA16_UINT, 0, 1).has_value());
     }
     TextureLayoutDesc line = base;
     line.target = static_cast<s32>(TexTarget::Dim1D);
@@ -776,14 +741,13 @@ VC::RenderTargetRef BlockTarget(u64 serial, u32 level, s32 view_format) {
     return ref;
 }
 
-/// The four 16-bit words of BC4 block `index` of a tight block readback.
 std::array<u16, 4> Block(const u8* readback, u64 base, u32 index) {
     std::array<u16, 4> words{};
     std::memcpy(words.data(), readback + base + u64{index} * 8, sizeof(words));
     return words;
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN draw: rendering through a block view writes the compressed texture's blocks",
           "[nvn]") {
@@ -798,25 +762,22 @@ TEST_CASE("NVN draw: rendering through a block view writes the compressed textur
     constexpr s32 RGBA16_UINT = 0x2C;
     Rig rig{*vulkan};
     VC::TextureDesc bc4 = MakeTexture(20, BC4, 0);
-    bc4.levels = 2; // 64x64 and 32x32 texels: 16x16 and 8x8 blocks
+    bc4.levels = 2;
     rig.context.CreateTexture(bc4);
 
     constexpr std::array<u32, 4> A{0x1111, 0x2222, 0x3333, 0x4444};
     constexpr std::array<u32, 4> B{0xA1B2, 0xC3D4, 0xE5F6, 0x0718};
     constexpr std::array<u32, 4> C{0x0F0E, 0x0D0C, 0x0B0A, 0x0908};
     std::vector<u64> list;
-    // Level 0 as 16x16 RGBA16_UINT texels (one per block): A, then B in blocks (4..7, 2..5).
     SetTargets(list, {BlockTarget(20, 0, RGBA16_UINT)});
     ClearColorUint(list, A);
     Push(list, VC::Op::SetScissors, VC::SetScissorsPayload{0, 1},
          Bytes(VC::ScissorRect{4, 2, 4, 4}));
     ClearColorUint(list, B);
-    // Level 1 as 8x8 texels: C.
     Push(list, VC::Op::SetScissors, VC::SetScissorsPayload{0, 1},
          Bytes(VC::ScissorRect{0, 0, 8, 8}));
     SetTargets(list, {BlockTarget(20, 1, RGBA16_UINT)});
     ClearColorUint(list, C);
-    // The BC4 texture itself, block rows tight: level 0 at 0, level 1 at 64 KiB.
     for (const u32 level : {0u, 1u}) {
         VC::CopyBufferTexturePayload copy{};
         copy.buffer = BUFFER_POOL_VA + level * 64 * 1024;
@@ -860,9 +821,8 @@ TEST_CASE("NVN draw: rendering through a block view of a 3D texture writes its s
     constexpr s32 RGBA16_UINT = 0x2C;
     constexpr u32 DEPTH = 64;
     Rig rig{*vulkan};
-    // OoT's BC4 volume: 64x64x64 texels, 16x16 blocks per slice, encoded slice by slice.
     VC::TextureDesc bc4 = MakeTexture(21, BC4, 0);
-    bc4.target = 2; // 3D
+    bc4.target = 2;
     bc4.depth = DEPTH;
     rig.context.CreateTexture(bc4);
     const auto block_target = [&](u32 slice, u32 count) {
@@ -880,8 +840,6 @@ TEST_CASE("NVN draw: rendering through a block view of a 3D texture writes its s
     constexpr std::array<u32, 4> E{0xFFFF, 0x0000, 0xFFFF, 0x0001};
     constexpr std::array<u32, 4> F{0x1234, 0x5678, 0x9ABC, 0xDEF0};
     std::vector<u64> list;
-    // Every slice (a range target), then single slices as the game sets them, in both GOB-depth
-    // blocks; slice 63 with a scissored rectangle; then a range of two slices.
     SetTargets(list, {block_target(0, DEPTH)});
     ClearColorUint(list, Z);
     SetTargets(list, {block_target(0, 1)});
@@ -899,7 +857,6 @@ TEST_CASE("NVN draw: rendering through a block view of a 3D texture writes its s
          Bytes(VC::ScissorRect{0, 0, 16, 16}));
     SetTargets(list, {block_target(40, 2)});
     ClearColorUint(list, F);
-    // The BC4 slices themselves, block rows tight, 4 KiB apart.
     constexpr std::array<u32, 8> SLICES_READ{0, 1, 2, 33, 40, 41, 42, 63};
     for (u32 i = 0; i < SLICES_READ.size(); ++i) {
         VC::CopyBufferTexturePayload copy{};

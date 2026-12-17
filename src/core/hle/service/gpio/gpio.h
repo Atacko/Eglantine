@@ -12,4 +12,4 @@ class System;
 
 namespace Service::GPIO {
 void LoopProcess(Core::System& system);
-} // namespace Service::GPIO
+}

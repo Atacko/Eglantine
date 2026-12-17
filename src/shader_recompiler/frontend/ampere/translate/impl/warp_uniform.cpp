@@ -45,7 +45,6 @@ void TranslatorVisitor::R2UR(const Instruction& insn) {
     const IR::U32 broadcast =
         ir.ShuffleIndex(R(insn.Bits(24, 8)), first_lane, ir.Imm32(31U), ir.Imm32(0U));
     if (guard == 7U) {
-        // Keep unconditional provenance intact for pointer/handle tracking passes.
         UR(dest, broadcast);
     } else {
         UR(dest, IR::U32{ir.Select(ir.VoteAny(pred), broadcast, UR(dest))});
@@ -92,4 +91,4 @@ void TranslatorVisitor::REDUX(const Instruction& insn) {
     UR(dest, acc);
 }
 
-} // namespace Shader::Ampere
+}

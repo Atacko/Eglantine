@@ -30,4 +30,4 @@ void TranslatorVisitor::AL2P(u64 inst) {
     X(al2p.result_register, result);
 }
 
-} // namespace Shader::Maxwell
+}

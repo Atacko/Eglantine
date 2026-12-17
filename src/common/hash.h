@@ -25,4 +25,4 @@ struct IdentityHash {
     }
 };
 
-} // namespace Common
+}

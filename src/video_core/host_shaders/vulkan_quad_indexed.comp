@@ -15,8 +15,8 @@ layout (std430, set = 0, binding = 1) writeonly buffer OutputBuffer {
 
 layout (push_constant) uniform PushConstants {
     uint first_index;
-    int index_shift; // 0: uint8, 1: uint16, 2: uint32
-    int is_strip; // 0: quads 1: quadstrip
+    int index_shift;
+    int is_strip;
     int provoke_last;
 };
 

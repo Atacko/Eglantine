@@ -32,7 +32,6 @@ constexpr Device::DeviceMemoryPressure CalculateDeviceMemoryPressure(
     };
     for (const size_t heap : counted_heaps) {
         if (heap != main_heap) {
-            // Keep the budget and usage offsets equal for heaps other than the main one.
             const u64 other = AllocatedUsage(heap_usage[heap], renderer_budgets[heap]);
             pressure.budget += other;
             pressure.occupied += other;
@@ -41,4 +40,4 @@ constexpr Device::DeviceMemoryPressure CalculateDeviceMemoryPressure(
     return pressure;
 }
 
-} // namespace Vulkan
+}

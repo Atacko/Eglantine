@@ -63,4 +63,4 @@ void EmitSelectF64([[maybe_unused]] EmitContext& ctx, [[maybe_unused]] ScalarS32
     throw NotImplementedException("GLASM instruction");
 }
 
-} // namespace Shader::Backend::GLASM
+}

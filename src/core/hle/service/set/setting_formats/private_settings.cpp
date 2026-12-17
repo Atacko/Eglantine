@@ -12,4 +12,4 @@ PrivateSettings DefaultPrivateSettings() {
     return {};
 }
 
-} // namespace Service::Set
+}

@@ -6,6 +6,7 @@ New entries go under `## [Unreleased]`; `tools/ci/bump-version.sh` turns them in
 
 ## [Unreleased]
 
+- Switch 2 built-in font descriptors now return each font's offset and size in the fields the SDK reads, so titles load the standard, extension and language fonts correctly; missing controller and system icons such as Kirby Air Riders' GameShare prompt draw again.
 - Closing the window no longer hangs when the emulation thread misses a stop: the frontend asks
   the CPU timing and GPU loops to stop cooperatively, waits on the worker's own event instead of
   `QThread::terminate()`, and exits after a bounded wait if the worker is stuck (#1005)

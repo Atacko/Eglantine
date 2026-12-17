@@ -183,7 +183,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
 
         isActivityRecreated = savedInstanceState != null
 
-        // Set these options now so that the SurfaceView the game renders into is the right size.
         enableFullscreenImmersive()
 
         window.decorView.setBackgroundColor(getColor(android.R.color.black))
@@ -223,7 +222,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             if (keyCode == KeyEvent.KEYCODE_ENTER) {
-                // Special case, we do not support multiline input, dismiss the keyboard.
                 val overlayView: View =
                     this.findViewById(R.id.surface_input_overlay)
                 val im =
@@ -232,10 +230,8 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             } else {
                 val textChar = event.unicodeChar
                 if (textChar == 0) {
-                    // No text, button input.
                     NativeLibrary.submitInlineKeyboardInput(keyCode)
                 } else {
-                    // Text submitted.
                     NativeLibrary.submitInlineKeyboardText(textChar.toChar().toString())
                 }
             }
@@ -440,7 +436,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             return super.dispatchGenericMotionEvent(event)
         }
 
-        // Don't attempt to do anything if we are disconnecting a device.
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
             return true
         }
@@ -515,7 +510,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             accel[2] = -event.values[2] / SensorManager.GRAVITY_EARTH
         }
         if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
-            // Investigate why sensor value is off by 6x
             if (flipMotionOrientation) {
                 gyro[0] = -event.values[1] / 6.0f
                 gyro[1] = event.values[0] / 6.0f
@@ -526,7 +520,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             gyro[2] = event.values[2] / 6.0f
         }
 
-        // Only update state on accelerometer data
         if (event.sensor.type != Sensor.TYPE_ACCELEROMETER) {
             return
         }
@@ -582,7 +575,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             1 -> Rational(4, 3)
             2 -> Rational(21, 9)
             3 -> Rational(16, 10)
-            else -> null // Best fit
+            else -> null
         }
         return this.apply { aspectRatio?.let { setAspectRatio(it) } }
     }
@@ -728,7 +721,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
                 unregisterReceiver(pictureInPictureReceiver)
             } catch (ignored: Exception) {
             }
-            // Always resume audio, since there is no UI button
             if (BooleanSetting.AUDIO_MUTED.getBoolean()) {
                 BooleanSetting.AUDIO_MUTED.setBoolean(false)
             }
@@ -743,7 +735,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     touchDownTime = System.currentTimeMillis()
-                    // show overlay immediately on touch and cancel timer when only auto-hide is enabled
                     if (!emulationViewModel.drawerOpen.value &&
                         BooleanSetting.ENABLE_INPUT_OVERLAY_AUTO_HIDE.getBoolean() &&
                         !BooleanSetting.HIDE_OVERLAY_ON_CONTROLLER_INPUT.getBoolean()) {
@@ -758,7 +749,6 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
                         if (touchDuration <= maxTapDuration) {
                             fragment.handleScreenTap(false)
                         } else {
-                            // just start the auto-hide timer without toggling visibility
                             fragment.handleScreenTap(true)
                         }
                     }

@@ -53,4 +53,4 @@ void PrintVerboseDebuggingOutputLine(RegisterData& reg_data, HostLoc hostloc, si
     fmt::print("\n");
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

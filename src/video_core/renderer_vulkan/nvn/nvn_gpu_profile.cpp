@@ -26,7 +26,6 @@ constexpr size_t TOP_PROGRAMS = 40;
 
 constexpr size_t KIND_COUNT = static_cast<size_t>(Kind::Count);
 
-/// The formats DK renders to and copies; everything else prints as `f<number>`.
 std::string FormatName(s32 format) {
     switch (format) {
     case 0:
@@ -121,13 +120,11 @@ std::string DescribeTag(const Tag& tag) {
     return text;
 }
 
-/// Intervals that contain the measured kinds (a command buffer, a pass's draws, a record of mode
-/// `ops`), so they are not summed with them.
 bool Overlaps(Kind kind) {
     return kind == Kind::Segment || kind == Kind::Draw || kind == Kind::Op;
 }
 
-} // namespace
+}
 
 const char* KindName(Kind kind) noexcept {
     switch (kind) {
@@ -175,9 +172,6 @@ u32 PackShape(u32 colors, bool depth, u32 layers, u32 samples) noexcept {
     return (colors & 0xF) | (depth ? 0x10u : 0u) | ((layers & 0xFFFF) << 8) | (log2_samples << 24);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Flight / Scope (replay thread)
-// ---------------------------------------------------------------------------------------------
 
 Flight::Flight(Profiler& owner_, vk::QueryPool pool_, bool present) noexcept
     : owner{owner_}, pool{std::move(pool_)}, is_present{present}, per_draw{owner_.PerDraw()},
@@ -185,8 +179,6 @@ Flight::Flight(Profiler& owner_, vk::QueryPool pool_, bool present) noexcept
 
 Flight::~Flight() {
     if (pool) {
-        // The flight never completed (a failed submission): the GPU may still own the queries, so
-        // the pool is parked until the profiler dies instead of being destroyed or reused.
         owner.Retire(std::move(pool));
     }
 }
@@ -205,13 +197,6 @@ u32 Flight::StampSegment(vk::CommandBuffer cmd, bool inside_render_pass) noexcep
     }
     const u32 index = used++;
     if (!inside_render_pass) {
-        // A BOTTOM_OF_PIPE timestamp alone does not wait for compute shaders on NVIDIA (RTX 5090,
-        // driver 621.01: 8 dependent dispatches of 8.1 ms stamped 0.99 ms; a 1-group 1 ms
-        // dispatch stamped 1 us; sync2 ALL_COMMANDS and an execution-only barrier behave the same).
-        // The work lands on whatever really waits next (the following barrier, op or command
-        // buffer end). A memory barrier makes the timestamp execute after the earlier work and its
-        // writes completed: the interval is then the work's time. Only recorded when the
-        // profiler is on; the barrier serializes what it separates (documented in DESIGN.md).
         constexpr VkMemoryBarrier DRAIN{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -285,9 +270,6 @@ void Scope::End() noexcept {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Profiler
-// ---------------------------------------------------------------------------------------------
 
 std::unique_ptr<Profiler> Profiler::Create(const Device& device, u32 mode, bool quiet,
                                            CostSplit::Recorder* costsplit) {
@@ -403,15 +385,9 @@ void Profiler::AddIdle(Window& w, double ns, bool frame_start) {
 }
 
 void Profiler::LogSegments(const Flight& flight) const {
-    // Per command buffer: when the CPU submitted it, its GPU span (GPU clock, us), the measured
-    // intervals inside it (passes, dispatches, copies, clears, presents, uploads) and, in mode
-    // `ops`, the records that took the most of it. The GPU clock has its own epoch: the reader
-    // aligns it with the smallest begin - submit.
     double work_ns = 0.0;
     u32 work_n = 0;
     std::array<double, 256> op_ns{};
-    // Mode `ops`: the first record's start and the last record's end, so the command buffer's
-    // head (before the first record) and tail (the end-of-segment work after the last one) show.
     u64 ops_first = 0;
     u64 ops_last = 0;
     bool have_ops = false;
@@ -485,15 +461,12 @@ void Profiler::Complete(Flight& flight) {
     line.seq = flight.seq;
     line.present = flight.is_present;
     bool have_line = false;
-    // EDEN_NX2_NVN_COSTSPLIT: the GPU time of a submission recorded in a slot past its warm-up.
     const bool split =
         costsplit != nullptr && flight.costsplit_slot >= 0 && flight.costsplit_measured;
     double split_class_ns = 0.0;
     u64 split_passes = 0;
     if (flight.used > 0) {
         results.assign(size_t{flight.used} * 2, 0);
-        // Value + availability per query. NOT_READY only says some are unavailable (work that
-        // never ran); those intervals are skipped below.
         const VkResult result = logical.GetQueryResults(
             *flight.pool, 0, flight.used, results.size() * sizeof(u64), results.data(),
             2 * sizeof(u64), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
@@ -535,10 +508,7 @@ void Profiler::Complete(Flight& flight) {
                         have_line = true;
                     }
                     line.last_end = end[0] & mask;
-                    // The queue is in order: the gap to the previous command buffer is time the
-                    // GPU had nothing to run (or waited on a semaphore).
                     const u64 first = begin[0] & mask;
-                    // Masked: the counter may wrap; a "gap" past half its range is overlap.
                     const u64 delta = (first - last_segment_end) & mask;
                     if (have_segment_end && delta != 0 && delta <= (mask >> 1)) {
                         const double gap = static_cast<double>(delta) * period_ns;
@@ -566,8 +536,6 @@ void Profiler::Complete(Flight& flight) {
         ++total.presents;
     }
     if (split) {
-        // Earlier slots are logged once a submission past this slot's warm-up completed: the
-        // queues' late submissions of the slot before have completed by then.
         const u64 slot = static_cast<u64>(flight.costsplit_slot);
         costsplit->AddGpu(slot, flight.is_present, line.busy_ns, split_class_ns, split_passes);
         costsplit->ReportFinished(slot);
@@ -576,7 +544,6 @@ void Profiler::Complete(Flight& flight) {
         frame_flights.push_back(line);
     }
     if (flight.is_present && !frame_flights.empty()) {
-        // One frame: the command buffers since the previous present, this one's included.
         double busy_ns = frame_busy_carry_ns;
         for (const FlightLine& f : frame_flights) {
             busy_ns += f.busy_ns;
@@ -597,7 +564,6 @@ void Profiler::Complete(Flight& flight) {
         frame_busy_carry_ns = 0.0;
         have_frame_first = false;
     } else if (frame_flights.size() > 256) {
-        // Only the detailed lines are dropped: the frame's totals carry over to its present.
         if (!have_frame_first) {
             frame_first_begin = frame_flights.front().first_begin;
             have_frame_first = true;
@@ -676,7 +642,6 @@ void Profiler::Report(const Window& w, const char* label, double seconds,
     if (w.flights == 0) {
         return;
     }
-    // Everything per present; a window without presents (loading) reports per window.
     const double frames = static_cast<double>((std::max<u64>)(w.presents, 1));
     const auto per_frame = [&](double ns) { return ns / frames / 1e6; };
     const double segment_ns = w.kind_ns[static_cast<size_t>(Kind::Segment)];
@@ -743,7 +708,7 @@ void Profiler::Report(const Window& w, const char* label, double seconds,
     if (busy_per_second != nullptr && !busy_per_second->empty()) {
         std::string line;
         for (const double ns : *busy_per_second) {
-            line += fmt::format(" {:.0f}", ns / 1e7); // percent of one second
+            line += fmt::format(" {:.0f}", ns / 1e7);
         }
         LOG_INFO(Render_Vulkan, "[nvn] gpuprof {}: gpu busy % per second:{}", label, line);
     }
@@ -759,9 +724,6 @@ void Profiler::Report(const Window& w, const char* label, double seconds,
                      : 0.0);
     }
 
-    // Top tags; drawn intervals and records (mode `ops`) listed apart: they overlap the passes and
-    // the other intervals that contain them or that they contain.
-    // (`Kind::Segment` stands for the measured kinds: segments themselves are never listed.)
     for (const Kind apart : {Kind::Segment, Kind::Draw, Kind::Op}) {
         std::vector<std::pair<const Tag*, const Agg*>> rows;
         for (const auto& [tag, agg] : w.tags) {
@@ -793,7 +755,6 @@ void Profiler::Report(const Window& w, const char* label, double seconds,
         }
     }
 
-    // The same by program, summing every shape / count of one kind and program pair.
     {
         struct Program {
             double ns{};
@@ -830,4 +791,4 @@ void Profiler::Report(const Window& w, const char* label, double seconds,
     }
 }
 
-} // namespace Vulkan::Nvn::GpuProf
+}

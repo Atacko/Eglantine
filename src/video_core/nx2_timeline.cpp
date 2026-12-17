@@ -23,7 +23,6 @@ u64 ThreadCpuNow() {
     const auto ticks = [](const FILETIME& time) {
         return (u64{time.dwHighDateTime} << 32) | time.dwLowDateTime;
     };
-    // 100 ns units.
     return (ticks(kernel) + ticks(user)) * 100;
 #else
     timespec ts{};
@@ -32,4 +31,4 @@ u64 ThreadCpuNow() {
 #endif
 }
 
-} // namespace VideoCommon::Nx2Timeline
+}

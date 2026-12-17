@@ -9,17 +9,14 @@ KMemoryBlockManager::KMemoryBlockManager() = default;
 
 Result KMemoryBlockManager::Initialize(KProcessAddress st, KProcessAddress nd,
                                        KMemoryBlockSlabManager* slab_manager) {
-    // Allocate a block to encapsulate the address space, insert it into the tree.
     KMemoryBlock* start_block = slab_manager->Allocate();
     R_UNLESS(start_block != nullptr, ResultOutOfResource);
 
-    // Set our start and end.
     m_start_address = st;
     m_end_address = nd;
     ASSERT(Common::IsAligned(GetInteger(m_start_address), PageSize));
     ASSERT(Common::IsAligned(GetInteger(m_end_address), PageSize));
 
-    // Initialize and insert the block.
     start_block->Initialize(m_start_address, (m_end_address - m_start_address) / PageSize,
                             KMemoryState::Free, KMemoryPermission::None, KMemoryAttribute::None);
     m_memory_block_tree.insert(*start_block);
@@ -29,7 +26,6 @@ Result KMemoryBlockManager::Initialize(KProcessAddress st, KProcessAddress nd,
 
 void KMemoryBlockManager::Finalize(KMemoryBlockSlabManager* slab_manager,
                                    BlockCallback&& block_callback) {
-    // Erase every block until we have none left.
     auto it = m_memory_block_tree.begin();
     while (it != m_memory_block_tree.end()) {
         KMemoryBlock* block = std::addressof(*it);
@@ -81,13 +77,11 @@ KProcessAddress KMemoryBlockManager::FindFreeArea(KProcessAddress region_start,
 
 void KMemoryBlockManager::CoalesceForUpdate(KMemoryBlockManagerUpdateAllocator* allocator,
                                             KProcessAddress address, size_t num_pages) {
-    // Find the iterator now that we've updated.
     iterator it = this->FindIterator(address);
     if (address != m_start_address) {
         it--;
     }
 
-    // Coalesce blocks that we can.
     while (true) {
         iterator prev = it++;
         if (it == m_memory_block_tree.end()) {
@@ -113,7 +107,6 @@ void KMemoryBlockManager::Update(KMemoryBlockManagerUpdateAllocator* allocator,
                                  KMemoryPermission perm, KMemoryAttribute attr,
                                  KMemoryBlockDisableMergeAttribute set_disable_attr,
                                  KMemoryBlockDisableMergeAttribute clear_disable_attr) {
-    // Ensure for auditing that we never end up with an invalid tree.
     KScopedMemoryBlockManagerAuditor auditor(this);
     ASSERT(Common::IsAligned(GetInteger(address), PageSize));
     ASSERT((attr & (KMemoryAttribute::IpcLocked | KMemoryAttribute::DeviceShared)) ==
@@ -127,7 +120,6 @@ void KMemoryBlockManager::Update(KMemoryBlockManagerUpdateAllocator* allocator,
         const size_t remaining_size = remaining_pages * PageSize;
         KMemoryInfo cur_info = it->GetMemoryInfo();
         if (it->HasProperties(state, perm, attr)) {
-            // If we already have the right properties, just advance.
             if (cur_address + remaining_size < cur_info.GetEndAddress()) {
                 remaining_pages = 0;
                 cur_address += remaining_size;
@@ -137,7 +129,6 @@ void KMemoryBlockManager::Update(KMemoryBlockManagerUpdateAllocator* allocator,
                 cur_address = cur_info.GetEndAddress();
             }
         } else {
-            // If we need to, create a new block before and insert it.
             if (cur_info.GetAddress() != cur_address) {
                 KMemoryBlock* new_block = allocator->Allocate();
 
@@ -149,7 +140,6 @@ void KMemoryBlockManager::Update(KMemoryBlockManagerUpdateAllocator* allocator,
                 cur_address = cur_info.GetAddress();
             }
 
-            // If we need to, create a new block after and insert it.
             if (cur_info.GetSize() > remaining_size) {
                 KMemoryBlock* new_block = allocator->Allocate();
 
@@ -159,7 +149,6 @@ void KMemoryBlockManager::Update(KMemoryBlockManagerUpdateAllocator* allocator,
                 cur_info = it->GetMemoryInfo();
             }
 
-            // Update block state.
             it->Update(state, perm, attr, it->GetAddress() == address,
                        static_cast<u8>(set_disable_attr), static_cast<u8>(clear_disable_attr));
             cur_address += cur_info.GetSize();
@@ -178,7 +167,6 @@ void KMemoryBlockManager::UpdateIfMatch(KMemoryBlockManagerUpdateAllocator* allo
                                         KMemoryPermission perm, KMemoryAttribute attr,
                                         KMemoryBlockDisableMergeAttribute set_disable_attr,
                                         KMemoryBlockDisableMergeAttribute clear_disable_attr) {
-    // Ensure for auditing that we never end up with an invalid tree.
     KScopedMemoryBlockManagerAuditor auditor(this);
     ASSERT(Common::IsAligned(GetInteger(address), PageSize));
     ASSERT((attr & (KMemoryAttribute::IpcLocked | KMemoryAttribute::DeviceShared)) ==
@@ -193,7 +181,6 @@ void KMemoryBlockManager::UpdateIfMatch(KMemoryBlockManagerUpdateAllocator* allo
         KMemoryInfo cur_info = it->GetMemoryInfo();
         if (it->HasProperties(test_state, test_perm, test_attr) &&
             !it->HasProperties(state, perm, attr)) {
-            // If we need to, create a new block before and insert it.
             if (cur_info.GetAddress() != cur_address) {
                 KMemoryBlock* new_block = allocator->Allocate();
 
@@ -205,7 +192,6 @@ void KMemoryBlockManager::UpdateIfMatch(KMemoryBlockManagerUpdateAllocator* allo
                 cur_address = cur_info.GetAddress();
             }
 
-            // If we need to, create a new block after and insert it.
             if (cur_info.GetSize() > remaining_size) {
                 KMemoryBlock* new_block = allocator->Allocate();
 
@@ -215,13 +201,11 @@ void KMemoryBlockManager::UpdateIfMatch(KMemoryBlockManagerUpdateAllocator* allo
                 cur_info = it->GetMemoryInfo();
             }
 
-            // Update block state.
             it->Update(state, perm, attr, false, static_cast<u8>(set_disable_attr),
                        static_cast<u8>(clear_disable_attr));
             cur_address += cur_info.GetSize();
             remaining_pages -= cur_info.GetNumPages();
         } else {
-            // If we already have the right properties, just advance.
             if (cur_address + remaining_size < cur_info.GetEndAddress()) {
                 remaining_pages = 0;
                 cur_address += remaining_size;
@@ -240,7 +224,6 @@ void KMemoryBlockManager::UpdateIfMatch(KMemoryBlockManagerUpdateAllocator* allo
 void KMemoryBlockManager::UpdateLock(KMemoryBlockManagerUpdateAllocator* allocator,
                                      KProcessAddress address, size_t num_pages,
                                      MemoryBlockLockFunction lock_func, KMemoryPermission perm) {
-    // Ensure for auditing that we never end up with an invalid tree.
     KScopedMemoryBlockManagerAuditor auditor(this);
     ASSERT(Common::IsAligned(GetInteger(address), PageSize));
 
@@ -254,7 +237,6 @@ void KMemoryBlockManager::UpdateLock(KMemoryBlockManagerUpdateAllocator* allocat
         const size_t remaining_size = remaining_pages * PageSize;
         KMemoryInfo cur_info = it->GetMemoryInfo();
 
-        // If we need to, create a new block before and insert it.
         if (cur_info.m_address != cur_address) {
             KMemoryBlock* new_block = allocator->Allocate();
 
@@ -267,7 +249,6 @@ void KMemoryBlockManager::UpdateLock(KMemoryBlockManagerUpdateAllocator* allocat
         }
 
         if (cur_info.GetSize() > remaining_size) {
-            // If we need to, create a new block after and insert it.
             KMemoryBlock* new_block = allocator->Allocate();
 
             it->Split(new_block, cur_address + remaining_size);
@@ -276,7 +257,6 @@ void KMemoryBlockManager::UpdateLock(KMemoryBlockManagerUpdateAllocator* allocat
             cur_info = it->GetMemoryInfo();
         }
 
-        // Call the locked update function.
         (std::addressof(*it)->*lock_func)(perm, cur_info.GetAddress() == address,
                                           cur_info.GetEndAddress() == end_address);
         cur_address += cur_info.GetSize();
@@ -290,7 +270,6 @@ void KMemoryBlockManager::UpdateLock(KMemoryBlockManagerUpdateAllocator* allocat
 void KMemoryBlockManager::UpdateAttribute(KMemoryBlockManagerUpdateAllocator* allocator,
                                           KProcessAddress address, size_t num_pages,
                                           KMemoryAttribute mask, KMemoryAttribute attr) {
-    // Ensure for auditing that we never end up with an invalid tree.
     KScopedMemoryBlockManagerAuditor auditor(this);
     ASSERT(Common::IsAligned(GetInteger(address), PageSize));
 
@@ -303,7 +282,6 @@ void KMemoryBlockManager::UpdateAttribute(KMemoryBlockManagerUpdateAllocator* al
         KMemoryInfo cur_info = it->GetMemoryInfo();
 
         if ((it->GetAttribute() & mask) != attr) {
-            // If we need to, create a new block before and insert it.
             if (cur_info.GetAddress() != GetInteger(cur_address)) {
                 KMemoryBlock* new_block = allocator->Allocate();
 
@@ -315,7 +293,6 @@ void KMemoryBlockManager::UpdateAttribute(KMemoryBlockManagerUpdateAllocator* al
                 cur_address = cur_info.GetAddress();
             }
 
-            // If we need to, create a new block after and insert it.
             if (cur_info.GetSize() > remaining_size) {
                 KMemoryBlock* new_block = allocator->Allocate();
 
@@ -325,12 +302,10 @@ void KMemoryBlockManager::UpdateAttribute(KMemoryBlockManagerUpdateAllocator* al
                 cur_info = it->GetMemoryInfo();
             }
 
-            // Update block state.
             it->UpdateAttribute(mask, attr);
             cur_address += cur_info.GetSize();
             remaining_pages -= cur_info.GetNumPages();
         } else {
-            // If we already have the right attributes, just advance.
             if (cur_address + remaining_size < cur_info.GetEndAddress()) {
                 remaining_pages = 0;
                 cur_address += remaining_size;
@@ -346,51 +321,41 @@ void KMemoryBlockManager::UpdateAttribute(KMemoryBlockManagerUpdateAllocator* al
     this->CoalesceForUpdate(allocator, address, num_pages);
 }
 
-// Debug.
 bool KMemoryBlockManager::CheckState() const {
-    // Loop over every block, ensuring that we are sorted and coalesced.
     auto it = m_memory_block_tree.cbegin();
     auto prev = it++;
     while (it != m_memory_block_tree.cend()) {
         const KMemoryInfo prev_info = prev->GetMemoryInfo();
         const KMemoryInfo cur_info = it->GetMemoryInfo();
 
-        // Sequential blocks which can be merged should be merged.
         if (prev->CanMergeWith(*it)) {
             return false;
         }
 
-        // Sequential blocks should be sequential.
         if (prev_info.GetEndAddress() != cur_info.GetAddress()) {
             return false;
         }
 
-        // If the block is ipc locked, it must have a count.
         if ((cur_info.m_attribute & KMemoryAttribute::IpcLocked) != KMemoryAttribute::None &&
             cur_info.m_ipc_lock_count == 0) {
             return false;
         }
 
-        // If the block is device shared, it must have a count.
         if ((cur_info.m_attribute & KMemoryAttribute::DeviceShared) != KMemoryAttribute::None &&
             cur_info.m_device_use_count == 0) {
             return false;
         }
 
-        // Advance the iterator.
         prev = it++;
     }
 
-    // Our loop will miss checking the last block, potentially, so check it.
     if (prev != m_memory_block_tree.cend()) {
         const KMemoryInfo prev_info = prev->GetMemoryInfo();
-        // If the block is ipc locked, it must have a count.
         if ((prev_info.m_attribute & KMemoryAttribute::IpcLocked) != KMemoryAttribute::None &&
             prev_info.m_ipc_lock_count == 0) {
             return false;
         }
 
-        // If the block is device shared, it must have a count.
         if ((prev_info.m_attribute & KMemoryAttribute::DeviceShared) != KMemoryAttribute::None &&
             prev_info.m_device_use_count == 0) {
             return false;
@@ -400,4 +365,4 @@ bool KMemoryBlockManager::CheckState() const {
     return true;
 }
 
-} // namespace Kernel
+}

@@ -27,7 +27,7 @@ constexpr bool IsValidProcessMemoryPermission(Svc::MemoryPermission perm) {
     }
 }
 
-} // namespace
+}
 
 Result SetProcessMemoryPermission(Core::System& system, Handle process_handle, u64 address,
                                   u64 size, Svc::MemoryPermission perm) {
@@ -35,7 +35,6 @@ Result SetProcessMemoryPermission(Core::System& system, Handle process_handle, u
               "called, process_handle={:#x}, addr={:#x}, size={:#x}, permissions={:#08x}",
               process_handle, address, size, perm);
 
-    // Validate the address/size.
     R_UNLESS(Common::IsAligned(address, PageSize), ResultInvalidAddress);
     R_UNLESS(Common::IsAligned(size, PageSize), ResultInvalidSize);
     R_UNLESS(size > 0, ResultInvalidSize);
@@ -43,19 +42,15 @@ Result SetProcessMemoryPermission(Core::System& system, Handle process_handle, u
     R_UNLESS(address == static_cast<uint64_t>(address), ResultInvalidCurrentMemory);
     R_UNLESS(size == static_cast<uint64_t>(size), ResultInvalidCurrentMemory);
 
-    // Validate the memory permission.
     R_UNLESS(IsValidProcessMemoryPermission(perm), ResultInvalidNewMemoryPermission);
 
-    // Get the process from its handle.
     KScopedAutoObject process =
         GetCurrentProcess(system.Kernel()).GetHandleTable().GetObject<KProcess>(system.Kernel(), process_handle);
     R_UNLESS(process.IsNotNull(), ResultInvalidHandle);
 
-    // Validate that the address is in range.
     auto& page_table = process->GetPageTable();
     R_UNLESS(page_table.Contains(address, size), ResultInvalidCurrentMemory);
 
-    // Set the memory permission.
     R_RETURN(page_table.SetProcessMemoryPermission(address, size, perm));
 }
 
@@ -65,7 +60,6 @@ Result MapProcessMemory(Core::System& system, u64 dst_address, Handle process_ha
               "called, dst_address={:#x}, process_handle={:#x}, src_address={:#x}, size={:#x}",
               dst_address, process_handle, src_address, size);
 
-    // Validate the address/size.
     R_UNLESS(Common::IsAligned(dst_address, PageSize), ResultInvalidAddress);
     R_UNLESS(Common::IsAligned(src_address, PageSize), ResultInvalidAddress);
     R_UNLESS(Common::IsAligned(size, PageSize), ResultInvalidSize);
@@ -73,29 +67,24 @@ Result MapProcessMemory(Core::System& system, u64 dst_address, Handle process_ha
     R_UNLESS((dst_address < dst_address + size), ResultInvalidCurrentMemory);
     R_UNLESS((src_address < src_address + size), ResultInvalidCurrentMemory);
 
-    // Get the processes.
     KProcess* dst_process = GetCurrentProcessPointer(system.Kernel());
     KScopedAutoObject src_process =
         dst_process->GetHandleTable().GetObjectWithoutPseudoHandle<KProcess>(system.Kernel(), process_handle);
     R_UNLESS(src_process.IsNotNull(), ResultInvalidHandle);
 
-    // Get the page tables.
     auto& dst_pt = dst_process->GetPageTable();
     auto& src_pt = src_process->GetPageTable();
 
-    // Validate that the mapping is in range.
     R_UNLESS(src_pt.Contains(src_address, size), ResultInvalidCurrentMemory);
     R_UNLESS(dst_pt.CanContain(dst_address, size, KMemoryState::SharedCode),
              ResultInvalidMemoryRegion);
 
-    // Create a new page group.
     KPageGroup pg{system.Kernel(), dst_pt.GetBlockInfoManager()};
     R_TRY(src_pt.MakeAndOpenPageGroup(
         std::addressof(pg), src_address, size / PageSize, KMemoryState::FlagCanMapProcess,
         KMemoryState::FlagCanMapProcess, KMemoryPermission::None, KMemoryPermission::None,
         KMemoryAttribute::All, KMemoryAttribute::None));
 
-    // Map the group.
     R_RETURN(dst_pt.MapPageGroup(dst_address, pg, KMemoryState::SharedCode,
                                  KMemoryPermission::UserReadWrite));
 }
@@ -106,7 +95,6 @@ Result UnmapProcessMemory(Core::System& system, u64 dst_address, Handle process_
               "called, dst_address={:#x}, process_handle={:#x}, src_address={:#x}, size={:#x}",
               dst_address, process_handle, src_address, size);
 
-    // Validate the address/size.
     R_UNLESS(Common::IsAligned(dst_address, PageSize), ResultInvalidAddress);
     R_UNLESS(Common::IsAligned(src_address, PageSize), ResultInvalidAddress);
     R_UNLESS(Common::IsAligned(size, PageSize), ResultInvalidSize);
@@ -114,22 +102,18 @@ Result UnmapProcessMemory(Core::System& system, u64 dst_address, Handle process_
     R_UNLESS((dst_address < dst_address + size), ResultInvalidCurrentMemory);
     R_UNLESS((src_address < src_address + size), ResultInvalidCurrentMemory);
 
-    // Get the processes.
     KProcess* dst_process = GetCurrentProcessPointer(system.Kernel());
     KScopedAutoObject src_process =
         dst_process->GetHandleTable().GetObjectWithoutPseudoHandle<KProcess>(system.Kernel(), process_handle);
     R_UNLESS(src_process.IsNotNull(), ResultInvalidHandle);
 
-    // Get the page tables.
     auto& dst_pt = dst_process->GetPageTable();
     auto& src_pt = src_process->GetPageTable();
 
-    // Validate that the mapping is in range.
     R_UNLESS(src_pt.Contains(src_address, size), ResultInvalidCurrentMemory);
     R_UNLESS(dst_pt.CanContain(dst_address, size, KMemoryState::SharedCode),
              ResultInvalidMemoryRegion);
 
-    // Unmap the memory.
     R_RETURN(dst_pt.UnmapProcessMemory(dst_address, size, src_pt, src_address));
 }
 
@@ -305,4 +289,4 @@ Result UnmapProcessCodeMemory64From32(Core::System& system, Handle process_handl
     R_RETURN(UnmapProcessCodeMemory(system, process_handle, dst_address, src_address, size));
 }
 
-} // namespace Kernel::Svc
+}

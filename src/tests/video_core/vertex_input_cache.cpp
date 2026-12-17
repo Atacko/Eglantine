@@ -10,7 +10,6 @@
 
 #include "video_core/vertex_input_cache.h"
 
-// Ported from jpkto/Lichii e7581fa9f6 (src/tests/video_core/draw_reuse.cpp).
 
 TEST_CASE("Vertex input states are found by every register they are built from",
           "[video_core][vertex_input_cache]") {
@@ -41,7 +40,6 @@ TEST_CASE("Vertex input states are found by every register they are built from",
     CHECK(differs([](auto& k) { k.num_bindings = 16; }));
 
     SECTION("a replaced entry stays alive for the commands that recorded it") {
-        // Colliding keys: same slot, different registers.
         VideoCommon::VertexInputKey other = key;
         for (u32 value = 1;; ++value) {
             other.attributes[1] = value;

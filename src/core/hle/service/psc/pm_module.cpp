@@ -24,4 +24,4 @@ IPmModule::IPmModule(Core::System& system_) : ServiceFramework{system_, "IPmModu
 
 IPmModule::~IPmModule() = default;
 
-} // namespace Service::PSC
+}

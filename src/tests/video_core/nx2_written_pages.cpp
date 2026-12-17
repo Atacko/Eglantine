@@ -53,7 +53,7 @@ struct WrittenPages {
     std::vector<u64> expected = std::vector<u64>(Tegra::g_nx2_gpu_written_pages.size());
 };
 
-} // namespace
+}
 
 TEST_CASE("GPU-written page marking preserves boundaries and wrapping arithmetic",
           "[video_core][nx2_written_pages]") {

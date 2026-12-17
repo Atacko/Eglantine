@@ -17,14 +17,13 @@ namespace VideoCommon::Nvn {
 
 namespace {
 
-constexpr u32 COPY_FLAG_RESOLVE = 0x40000000; // nxnative DM_COPY_RESOLVE
+constexpr u32 COPY_FLAG_RESOLVE = 0x40000000;
 
 std::vector<u8>& Scratch() {
     thread_local std::vector<u8> scratch;
     return scratch;
 }
 
-// Return the storage only when no recorder list still owns it.
 struct RecyclableList final : List {
     explicit RecyclableList(const std::shared_ptr<RecordedWordPool>& pool_) : pool{pool_} {}
 
@@ -37,7 +36,7 @@ struct RecyclableList final : List {
     std::weak_ptr<RecordedWordPool> pool;
 };
 
-} // namespace
+}
 
 std::vector<u64> RecordedWordPool::TryTake(size_t required, size_t limit) {
     if (required > MAX_WORDS || limit < MIN_WORDS) {
@@ -85,7 +84,6 @@ void RecordedWordPool::TryPut(std::vector<u64>& words) noexcept {
     idle_words += capacity;
 }
 
-// ---- Command memory and records ------------------------------------------------------------------
 
 CommandBufferObject* Recorder::Impl::Recording(u64 cmd_va, const char* function) {
     CommandBufferObject* cb = Lookup(command_buffers, ObjectKind::CommandBuffer, cmd_va, function);
@@ -108,8 +106,6 @@ CommandBufferObject* Recorder::Impl::Recording(u64 cmd_va, const char* function)
 void Recorder::Impl::NewSegment(CommandBufferObject& cb, u64 start, u64 end_va) {
     const u64 aligned = Align8(start);
     if (cb.recording == 1 && cb.cur) {
-        // The recording continues elsewhere: close the piece in the old segment. The real driver
-        // writes a 16-byte jump there, which GetCommandMemoryUsed counts.
         cb.pieces.emplace_back(cb.piece_start, cb.cur);
         cb.used += 16;
     }
@@ -129,8 +125,6 @@ u64* Recorder::Impl::AllocRecord(CommandBufferObject& cb, Op op, u16 flags, u32 
                                  u32 keep) {
     const u32 size = static_cast<u32>(8 + Align8(payload_bytes));
     if (!cb.cur || cb.cur + size + keep > cb.end) {
-        // Out of command memory: the game's callback is never invoked, recording continues in a
-        // synthetic segment.
         ++stats.callbacks_skipped;
         NewSyntheticSegment(cb, size + keep);
     }
@@ -145,7 +139,6 @@ u64* Recorder::Impl::AllocRecord(CommandBufferObject& cb, Op op, u16 flags, u32 
     const size_t added_words = size / sizeof(u64);
     const size_t end = index + added_words;
     if (end > cb.words.capacity() && recorded_word_pool) {
-        // Borrow only at actual growth, within the vector's geometric growth window.
         const size_t limit = index + (std::max)(index, added_words);
         auto words = recorded_word_pool->TryTake(end, limit);
         if (words.capacity() != 0) {
@@ -234,7 +227,6 @@ bool Recorder::Impl::ResolveTarget(CommandBufferObject& cb, u64 texture_va, u64 
         }                                                                                         \
     } while (false)
 
-// ---- Lifetime and memory ------------------------------------------------------------------------------
 
 bool Recorder::CommandBufferInitialize(u64 cmd_va) {
     return impl->Create(impl->command_buffers, ObjectKind::CommandBuffer, cmd_va) != nullptr;
@@ -288,24 +280,18 @@ void Recorder::AddCommandMemory(u64 cmd_va, u64 memory_pool_va, s64 offset, u64 
             ? impl->Lookup(impl->memory_pools, ObjectKind::MemoryPool, memory_pool_va, __func__)
             : nullptr;
     if (!pool || size < 64) {
-        // An empty pool or a tiny block: the game cannot write commands there. Keep recording in
-        // a synthetic segment (GetCommandMemoryUsed keeps counting).
         impl->NewSyntheticSegment(*cb, size);
         return;
     }
-    // The SDK (OoT's sdk+0x64c0d0, nvnCommandBufferAddCommandMemory) takes the block as given:
-    // cursor = pool address + offset, end = cursor + size, with no check against the pool size.
-    // Ocarina of Time's command-memory ring hands out 0x200-byte blocks whose end passes its
-    // 1 MiB pool near the wrap (offset 0xffe30, size 0x200) and records only what still fits.
     const u64 start = pool->address + static_cast<u64>(offset);
     impl->NewSegment(*cb, start, start + size);
-    cb->used = 0; // counted from the memory the game added last, across recordings
+    cb->used = 0;
 }
 
 void Recorder::AddControlMemory(u64 cmd_va, u64 size) {
     if (CommandBufferObject* cb =
             impl->Lookup(impl->command_buffers, ObjectKind::CommandBuffer, cmd_va, __func__)) {
-        cb->control_size = size; // no control commands are recorded: the whole block stays free
+        cb->control_size = size;
     }
 }
 
@@ -354,8 +340,8 @@ void Recorder::BeginRecording(u64 cmd_va) {
     if (cb->recording != 0) {
         NVN_WARN_LIMITED(impl->stats.bad_argument, "[nvn] BeginRecording re-entered");
     }
-    impl->AbandonRecording(*cb); // drops the references of a recording that never ended
-    cb->recording = 2; // the first record is the handle: there is no BEGIN record
+    impl->AbandonRecording(*cb);
+    cb->recording = 2;
     const u32 slot = static_cast<u32>(cb->serial);
     if (impl->binding_queues && slot < BindingQueue::Slots) {
         const u64 address = impl->binding_queues + slot * sizeof(BindingQueue);
@@ -371,7 +357,7 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     if (!cb) {
         return 0;
     }
-    impl->AllocRecord(*cb, Op::End, 0, 0, 0); // nothing follows: the End may take the last bytes
+    impl->AllocRecord(*cb, Op::End, 0, 0, 0);
     cb->pieces.emplace_back(cb->piece_start, cb->cur);
 
     std::shared_ptr<List> list;
@@ -384,7 +370,6 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     list->refs = std::move(cb->refs);
     list->actions = std::move(cb->actions);
     std::sort(list->refs.begin(), list->refs.end());
-    // AddRef took one reference per entry; the list keeps exactly one per distinct serial.
     std::vector<u64> extra;
     for (size_t i = 1; i < list->refs.size(); ++i) {
         if (list->refs[i] == list->refs[i - 1]) {
@@ -396,7 +381,6 @@ u64 Recorder::EndRecording(u64 cmd_va) {
     list->index = std::move(cb->index);
     cb->index = {};
     if (list->index.has_calls) {
-        // Only calls to synthetic lists need to be retained. Payloads are complete now.
         for (size_t offset : list->index.expand) {
             const auto* header = reinterpret_cast<const RecordHeader*>(&list->words[offset]);
             if (RecordOp(header) == Op::CallList) {
@@ -487,9 +471,6 @@ void Recorder::RecordScalar(ScalarCommand command, u64 cmd_va,
 
 namespace {
 
-// Adjacent single bindings in the same stage have the same effect as an array bind.
-// Compact only host records. The virtual cursor still advances by the full command and
-// segment transitions, deferred guest reads and all intervening records stay separate.
 template <typename Payload, typename Element>
 bool AppendBinding(Recorder::Impl& impl, CommandBufferObject& cb, Op op, u32 stage, u32 index,
                    const Element& value) {
@@ -594,7 +575,7 @@ bool HasRoom(const CommandBufferObject& cb, size_t payload_bytes) {
            cb.words.capacity() - cb.words.size() >= bytes / sizeof(u64);
 }
 
-} // namespace
+}
 
 void Recorder::Impl::FinishBindings(CommandBufferObject& cb) {
     if (cb.bindings_va) {
@@ -625,8 +606,6 @@ bool Recorder::Impl::DrainBindings(CommandBufferObject& cb, bool fast) {
         return true;
     }
 
-    // A direct callback may neither allocate nor cross a segment boundary. Leave the
-    // entire queue for the ordinary HLE handler if the worst-case expansion cannot fit.
     constexpr size_t largest = sizeof(RecordHeader) +
         (std::max)({sizeof(BindHandlesPayload) + sizeof(u64),
                     sizeof(BindBuffersPayload) + sizeof(BufferRange),
@@ -706,7 +685,6 @@ bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::arr
         tag.kind != static_cast<u32>(ObjectKind::CommandBuffer)) {
         return false;
     }
-    // Keep the slab generation live. All failure paths precede the first write to it.
     return impl->command_buffers.TryWithLive(tag.serial, [&](CommandBufferObject& cb) {
         if (!cb.recording || (cb.bindings_va && !impl->DrainBindings(cb, true))) {
             return false;
@@ -721,7 +699,6 @@ bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::arr
             if (!HasRoom(cb, sizeof(SetViewportsPayload) + sizeof(ViewportRect))) {
                 return false;
             }
-            // Only exact conversions are independent of the guest's FP controls.
             std::array<s32, 4> values{};
             for (size_t i = 0; i < values.size(); ++i) {
                 values[i] = static_cast<s32>(args[i]);
@@ -768,8 +745,6 @@ bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::arr
             u64 serial = 0;
             u32 mask = stages;
             if (args[0]) {
-                // First use goes through BindProgram to create and retain the program. A
-                // repeated bind cannot outlive that reference or grow the reference list.
                 GuestTag program_tag{};
                 if (!impl->memory.TryReadNormalPage(args[0], &program_tag, sizeof(program_tag)) ||
                     program_tag.magic != GUEST_TAG_MAGIC ||
@@ -792,8 +767,6 @@ bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::arr
             return true;
         }
         case ScalarCommand::BindState: {
-            // The binding supplies the state kind. Copy the same packed bytes as BindState,
-            // falling back before recording if the read or the append would need guest work.
             const u64 kind = args[1];
             if (kind >= std::size(STATE_OBJECT_SIZES)) {
                 return false;
@@ -822,7 +795,6 @@ bool Recorder::TryRecordScalar(ScalarCommand command, u64 cmd_va, const std::arr
     });
 }
 
-// ---- Transfer and synchronization -----------------------------------------------------------------
 
 void Recorder::ClearTexture(u64 cmd_va, u64 texture_va, u64 view_va, u64 region_va, u64 value_va,
                             u32 mask, bool is_integer) {
@@ -1008,8 +980,6 @@ void Recorder::WaitSync(u64 cmd_va, u64 sync_va) {
         DROP();
     }
     if (sync->fence_seq.load() == SYNC_SIGNALED_WITHOUT_FENCE) {
-        // Signalled without a fence (the acquire sync): the wait is already satisfied, and the
-        // replay knows no fence for it to wait on.
         return;
     }
     impl->Emit<WaitSyncPayload>(*cb, Op::WaitSync)->sync_serial = sync->serial;
@@ -1039,9 +1009,6 @@ void Recorder::SignalEvent(u64 cmd_va, u64 event_va, u32 mode, u32 location, u32
     impl->AddRef(*cb, event->serial);
 }
 
-/// A record: the replay stalls the queue's stream at it until the event's word satisfies the wait
-/// (a signal another queue submits later can be the one), so the order of waits and signals within
-/// a queue is the record order. The event is named by its memory address, like the replay's model.
 void Recorder::WaitEvent(u64 cmd_va, u64 event_va, u32 mode, u32 value) {
     RECORDING(cb)
     const EventObject* event = impl->Lookup(impl->events, ObjectKind::Event, event_va, __func__);
@@ -1054,8 +1021,6 @@ void Recorder::WaitEvent(u64 cmd_va, u64 event_va, u32 mode, u32 value) {
         WaitEventPayload{event->address, mode, value};
 }
 
-/// Like ReportCounter, the sink writes the value on the GPU timeline (a second write at completion
-/// could put an older value back over a newer one).
 void Recorder::ReportValue(u64 cmd_va, u32 value, u64 address) {
     RECORDING(cb)
     if (TimestampTraceEnabled()) {
@@ -1070,9 +1035,6 @@ void Recorder::ReportValue(u64 cmd_va, u32 value, u64 address) {
     *reinterpret_cast<ReportValuePayload*>(header + 1) = ReportValuePayload{address, value, 0};
 }
 
-/// The sink writes the report ({counter, timestamp}, 16 bytes) on the GPU timeline, so a render
-/// condition or shader that reads it sees it ordered after the work before it; the recorder has
-/// nothing to apply at completion.
 void Recorder::ReportCounter(u64 cmd_va, u32 counter_type, u64 address) {
     RECORDING(cb)
     if (TimestampTraceEnabled()) {
@@ -1106,7 +1068,6 @@ void Recorder::Barrier(u64 cmd_va, u32 bits) {
     impl->Emit<BarrierPayload>(*cb, Op::Barrier)->bits = bits;
 }
 
-// ---- Render state --------------------------------------------------------------------------------------
 
 void Recorder::SetRenderTargets(u64 cmd_va, s32 count, u64 textures_va, u64 views_va, u64 depth_va,
                                 u64 depth_view_va) {
@@ -1126,8 +1087,6 @@ void Recorder::SetRenderTargets(u64 cmd_va, s32 count, u64 textures_va, u64 view
     }
     std::array<RenderTargetRef, 9> targets{};
     for (s32 i = 0; i < count; ++i) {
-        // A target that does not resolve (stale or untagged) becomes an empty slot; the lookup
-        // already counted it.
         impl->ResolveTarget(*cb, color_vas[i], view_vas[i], targets[i], __func__);
     }
     const u32 has_depth = depth_va != 0 ? 1 : 0;
@@ -1168,8 +1127,6 @@ void Recorder::ClearDepthStencil(u64 cmd_va, f32 depth, u32 depth_mask, s32 sten
 
 namespace {
 
-/// Emits a {first, count} prefix record followed by `element_size * count` bytes read from
-/// `values_va`. Nothing is recorded when the arguments are out of range or the read fails.
 template <typename Prefix>
 void EmitArray(Recorder::Impl& impl, CommandBufferObject& cb, Op op, s32 first, s32 count,
                u64 values_va, size_t element_size, s32 limit) {
@@ -1193,7 +1150,7 @@ void EmitArray(Recorder::Impl& impl, CommandBufferObject& cb, Op op, s32 first, 
     }
 }
 
-} // namespace
+}
 
 void Recorder::SetViewports(u64 cmd_va, s32 first, s32 count, u64 values_va) {
     RECORDING(cb)
@@ -1219,14 +1176,6 @@ void Recorder::SetViewportSwizzles(u64 cmd_va, s32 first, s32 count, u64 values_
                                           values_va, 4, 16);
 }
 
-/// nvnCommandBufferBindProgram (3.2.0 sdk+0x5fe0e0, 1.0.0 sdk+0x5daa80):
-/// - `stages` 0: nothing happens (even for a NULL program).
-/// - NULL program: the stages of `stages` are unbound (recorded with program serial 0).
-/// - A program whose compute stage is in `stages`: compute is bound; the mask's other stages
-///   that the program lacks are unbound (the replay finds no code for them on this program).
-/// - Otherwise (graphics): the driver copies the program's whole precompiled pushbuffer, so every
-///   graphics stage the program has is bound even when `stages` leaves it out; the mask's stages
-///   the program lacks are unbound as above.
 void Recorder::BindProgram(u64 cmd_va, u64 program_va, u32 stages) {
     RECORDING(cb)
     if (stages == 0) {
@@ -1243,7 +1192,7 @@ void Recorder::BindProgram(u64 cmd_va, u64 program_va, u32 stages) {
     if (!program) {
         DROP();
     }
-    const u32 program_stages = program->desc.stage_mask; // set once by ProgramSetShaders
+    const u32 program_stages = program->desc.stage_mask;
     const u32 widened = ProgramStages(stages, program_stages);
     if (widened != stages) {
         static Common::BootCounter logged;
@@ -1285,8 +1234,6 @@ void Recorder::BindVertexAttribState(u64 cmd_va, s32 count, u64 states_va) {
                                         16);
 }
 
-/// The driver (3.2.0 sdk+0x619d80, 1.0.0 sdk+0x5f84c0) programs each stream's stride as
-/// `stride & 0xfff`: the record carries the stride the GPU sees.
 void Recorder::BindVertexStreamState(u64 cmd_va, s32 count, u64 states_va) {
     RECORDING(cb)
     constexpr s32 max_streams = 16;
@@ -1344,8 +1291,6 @@ void BindBuffers(Recorder::Impl& impl, CommandBufferObject& cb, Op op, u32 stage
         return;
     }
     if (op == Op::BindUniformBuffers) {
-        // BindUniformBuffers (3.2.0 sdk+0x5feda0, 1.0.0 sdk+0x5db930) programs each size in
-        // 256-byte units, rounded up (0 stays 0), like nvnCommandBufferBindUniformBuffer.
         for (s32 i = 0; i < count; ++i) {
             ranges[i].size = (ranges[i].size + 0xFF) & ~u64{0xFF};
         }
@@ -1360,7 +1305,7 @@ void BindBuffers(Recorder::Impl& impl, CommandBufferObject& cb, Op op, u32 stage
                 sizeof(BufferRange) * count);
 }
 
-} // namespace
+}
 
 void Recorder::BindUniformBuffers(u64 cmd_va, u32 stage, s32 first, s32 count, u64 ranges_va,
                                   bool deferred) {
@@ -1593,8 +1538,6 @@ void Recorder::EvaluateDlss(u64 cmd_va, const DlssEvaluateArgs& args) {
         !output.texture.serial) {
         DROP();
     }
-    // The other images only help DLSS: one the game named that is not a texture (the lookup logged
-    // it and cleared the reference) is an image the evaluation runs without.
     RenderTargetRef motion_vectors;
     RenderTargetRef depth;
     RenderTargetRef bias;
@@ -1632,7 +1575,6 @@ void Recorder::EvaluateDlss(u64 cmd_va, const DlssEvaluateArgs& args) {
     payload->network = args.network;
 }
 
-// ---- Draws and dispatches -------------------------------------------------------------------------------
 
 void Recorder::DrawArrays(u64 cmd_va, u32 mode, s32 first, u32 count, u32 instance_count,
                           u32 base_instance) {
@@ -1755,4 +1697,4 @@ void Recorder::DrawMeshTasksIndirect(u64 cmd_va, u32 dims, u64 indirect, u64 cou
     payload->stride = stride;
 }
 
-} // namespace VideoCommon::Nvn
+}

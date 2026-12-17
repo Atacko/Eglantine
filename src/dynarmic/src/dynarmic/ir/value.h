@@ -19,12 +19,12 @@
 namespace Dynarmic::A32 {
 enum class ExtReg;
 enum class Reg;
-}  // namespace Dynarmic::A32
+}
 
 namespace Dynarmic::A64 {
 enum class Reg;
 enum class Vec;
-}  // namespace Dynarmic::A64
+}
 
 namespace Dynarmic::IR {
 
@@ -32,8 +32,6 @@ class Inst;
 enum class AccType;
 enum class Cond;
 
-/// @brief A representation of a value in the IR.
-/// A value may either be an immediate or the result of a microinstruction.
 class Value {
 public:
     using CoprocessorInfo = std::array<u8, 8>;
@@ -75,46 +73,22 @@ public:
     Cond GetCond() const;
     AccType GetAccType() const;
 
-    /// @brief Retrieves the immediate of a Value instance as a signed 64-bit value.
-    /// @pre The value contains either a U1, U8, U16, U32, or U64 value.
-    ///      Breaking this precondition will cause an assertion to be invoked.
     s64 GetImmediateAsS64() const;
 
-    /// @brief Retrieves the immediate of a Value instance as an unsigned 64-bit value.
-    /// @pre The value contains either a U1, U8, U16, U32, or U64 value.
-    ///      Breaking this precondition will cause an assertion to be invoked.
     u64 GetImmediateAsU64() const;
 
-    /// @brief Determines whether or not the contained value matches the provided signed one.
-    /// Note that this function will always return false if the contained
-    /// value is not a a constant value. In other words, if IsImmediate()
-    /// would return false on an instance, then so will this function.
-    /// @param value The value to check against the contained value.
     inline bool IsSignedImmediate(s64 value) const noexcept {
         return IsImmediate() && GetImmediateAsS64() == value;
     }
 
-    /// @brief Determines whether or not the contained value matches the provided unsigned one.
-    ///
-    /// Note that this function will always return false if the contained
-    /// value is not a a constant value. In other words, if IsImmediate()
-    /// would return false on an instance, then so will this function.
-    /// @param value The value to check against the contained value.
     inline bool IsUnsignedImmediate(u64 value) const noexcept {
         return IsImmediate() && GetImmediateAsU64() == value;
     }
 
-    /// @brief Determines whether or not the contained constant value has all bits set.
-    /// @pre The value contains either a U1, U8, U16, U32, or U64 value.
-    ///      Breaking this precondition will cause an assertion to be invoked.
     inline bool HasAllBitsSet() const noexcept {
         return IsSignedImmediate(-1);
     }
 
-    /// @brief Whether or not the current value contains a representation of zero.
-    /// Note that this function will always return false if the contained
-    /// value is not a a constant value. In other words, if IsImmediate()
-    /// would return false on an instance, then so will this function.
     inline bool IsZero() const noexcept {
         return IsUnsignedImmediate(0);
     }
@@ -122,7 +96,7 @@ public:
 private:
     Type type;
     union {
-        Inst* inst;  // type == Type::Opaque
+        Inst* inst;
         A32::Reg imm_a32regref;
         A32::ExtReg imm_a32extregref;
         A64::Reg imm_a64regref;
@@ -145,7 +119,7 @@ public:
     TypedValue() = default;
 
     template<Type other_type, typename = std::enable_if_t<(other_type & type_) != Type::Void>>
-    /* implicit */ TypedValue(const TypedValue<other_type>& value)
+     TypedValue(const TypedValue<other_type>& value)
             : Value(value) {
         ASSERT((value.GetType() & type_) != Type::Void);
     }
@@ -172,4 +146,4 @@ using UAnyU128 = TypedValue<Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type:
 using NZCV = TypedValue<Type::NZCVFlags>;
 using Table = TypedValue<Type::Table>;
 
-}  // namespace Dynarmic::IR
+}

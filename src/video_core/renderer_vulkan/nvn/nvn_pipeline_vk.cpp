@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
-// Vulkan objects of the NVN pipeline cache: render passes, descriptor/pipeline layouts and the
-// assembly of graphics and compute VkPipelines from translated stages.
 
 #include <array>
 #include <span>
@@ -44,8 +42,6 @@ std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet) {
             .dependencyFlags = 0,
         },
         {
-            // Self-dependency, as the legacy pass: lets the replay put a by-region barrier in
-            // the pass (texture/attachment feedback).
             .srcSubpass = 0,
             .dstSubpass = 0,
             .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
@@ -58,19 +54,10 @@ std::span<const VkSubpassDependency> RenderPassDependencies(bool sync_diet) {
             .dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT,
         },
     }};
-    // The two external dependencies are full syncs (every stage and access of everything before
-    // or after the pass). The replay already puts an explicit barrier of the same scope between a
-    // pass and the next op (EndPass marks the writes, the op's FlushPending / PrepareImages emits
-    // it), so with the diet the pass has none and Vulkan's implicit ones apply: TOP_OF_PIPE ->
-    // ALL_COMMANDS at the start (waits for nothing) and ALL_COMMANDS -> BOTTOM_OF_PIPE at the end
-    // (blocks nothing). See DESIGN.md "Pass boundary syncs".
     return sync_diet ? std::span<const VkSubpassDependency>{DEPENDENCIES}.subspan(2)
                      : std::span<const VkSubpassDependency>{DEPENDENCIES};
 }
 
-// ================================================================================================
-// render passes
-// ================================================================================================
 
 VkRenderPass PipelineCache::Impl::GetRenderPass(const RenderPassKey& key,
                                                 bool read_only_depth, u16 clear_mask) {
@@ -180,9 +167,6 @@ VkRenderPass PipelineCache::Impl::GetRenderPass(const RenderPassKey& key,
     }
     return handle;
 }
-// ================================================================================================
-// Vulkan objects
-// ================================================================================================
 
 bool PipelineCache::Impl::CanUsePush(u32 descriptor_count) const {
     if (!device.IsKhrPushDescriptorSupported() || descriptor_count > device.MaxPushDescriptors()) {
@@ -219,7 +203,6 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
         !bindings.empty() && !push_descriptors && device.IsDescriptorBindingPartiallyBoundSupported();
     u32 push_constant_size = 0;
     if (descriptors.UsesPushConstants()) {
-        // As DescriptorLayoutBuilder::CreatePipelineLayout: compute has no down_factor word.
         const u32 skip = is_compute ? static_cast<u32>(sizeof(RescalingLayout::down_factor)) : 0u;
         push_constant_size = static_cast<u32>(sizeof(RescalingLayout)) - skip +
                              static_cast<u32>(sizeof(RenderAreaLayout));
@@ -275,7 +258,6 @@ std::shared_ptr<const SharedPipelineLayout> PipelineCache::Impl::CreateLayoutObj
         });
     }
     if (descriptors.uses_bindless_table) {
-        // The table is set BINDLESS_SET: set 0 must exist even when the draw has no descriptors.
         if (bindings.empty()) {
             out->set_layout = device.GetLogical().CreateDescriptorSetLayout({
                 .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -423,7 +405,6 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         }
         const bool mesh = stages[STAGE_MESH] != nullptr;
         if (mesh && !device.IsExtMeshShaderSupported()) {
-            // Never hand the driver task/mesh stages it cannot create (logged once, counted).
             NoteIssue("pipeline: task/mesh programs need VK_EXT_mesh_shader with task and mesh "
                       "shaders; their draws are skipped");
             return nullptr;
@@ -459,7 +440,6 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                 record.stage == STAGE_TESS_CONTROL || record.stage == STAGE_TESS_EVAL;
             VkShaderModule module = VK_NULL_HANDLE;
             if (gpl_set) {
-                // The set's modules: their handles are part of the library keys.
                 module = *gpl_set->modules[record.stage]->module;
             } else {
                 const VkResult status = BuildShader(device, record.spirv, modules.emplace_back());
@@ -537,8 +517,6 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                 .state = &state,
                 .targets = &targets,
                 .render_pass = pipeline->render_pass,
-                // The shader parts are compiled with the set's layout (an identically defined
-                // one: the pipeline's own layout is compatible with it).
                 .layout = gpl_set ? *gpl_set->layout->layout : *layout->layout,
                 .stages = stage_infos,
                 .viewport_count = viewport_count,
@@ -555,12 +533,9 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         for (const std::string& issue : issues) {
             NoteIssue(issue);
         }
-        // The layout cache interns complete layouts. Keep the shader set alive with
-        // the libraries, but key them by the actual layout and the modules of each part.
         const std::shared_ptr<const void> library_owner{gpl_set,
                                                         gpl_set ? gpl_set->layout.get() : nullptr};
         if (gpl_set && mode == Assembly::WarmParts) {
-            // Preload already has the executable. Only the reusable parts are missing.
             if (library_cache->WarmParts(description.ci, *vk_cache, library_owner)) {
                 ++stat_gpl_warmed;
             }
@@ -569,8 +544,6 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
         if (gpl_set) {
             try {
                 bool cached = false;
-                // The loader already runs several pipelines in parallel. Leave the
-                // latency-sensitive part workers available to live requests.
                 auto* workers_for_parts = mode == Assembly::Live ? part_workers.get() : nullptr;
                 pipeline->pipeline = library_cache->Link(description.ci, *vk_cache, library_owner,
                                                          false, workers_for_parts, &cached);
@@ -578,7 +551,6 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                     ++stat_gpl_cached_links;
                 }
             } catch (const vk::Exception& e) {
-                // A part or the link failed: compiled whole below.
                 NoteIssue(fmt::format("pipeline: library link failed, compiling whole: {}",
                                       FirstLine(e.what())));
                 pipeline->pipeline = vk::Pipeline{};
@@ -588,8 +560,6 @@ std::shared_ptr<GraphicsPipeline> PipelineCache::Impl::AssembleGraphics(
                 pipeline->linked_library_cache = library_cache;
                 ++stat_gpl_fast_links;
             } else {
-                // Something the parts cannot express (no fragment program, static rasterizer
-                // discard): compiled whole, nothing to optimize later.
                 ++stat_gpl_whole;
                 description.ci.layout = *layout->layout;
             }
@@ -639,8 +609,6 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(
                                   record.program_hash, vk::Exception(status).what()));
             return nullptr;
         }
-        // As vk_compute_pipeline.cpp: only programs that need whole warps ask for 32 threads per
-        // subgroup (forcing it elsewhere makes Intel compile SIMD32).
         const VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT subgroup_size_ci{
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO_EXT,
             .pNext = nullptr,
@@ -694,4 +662,4 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(
     return nullptr;
 }
 
-} // namespace Vulkan::Nvn
+}

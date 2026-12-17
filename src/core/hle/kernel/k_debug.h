@@ -20,4 +20,4 @@ public:
     static void PostDestroy(KernelCore& kernel, uintptr_t arg) {}
 };
 
-} // namespace Kernel
+}

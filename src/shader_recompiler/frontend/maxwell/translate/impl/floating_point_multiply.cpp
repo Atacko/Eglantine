@@ -69,8 +69,6 @@ void FMUL(TranslatorVisitor& v, u64 insn, const IR::F32& src_b, FmzMode fmz_mode
     };
     IR::F32 value{v.ir.FPMul(op_a, op_b, fp_control)};
     if (fmz_mode == FmzMode::FMZ && !sat) {
-        // Do not implement FMZ if SAT is enabled, as it does the logic for us.
-        // On D3D9 mode, anything * 0 is zero, even NAN and infinity
         const IR::F32 zero{v.ir.Imm32(0.0f)};
         const IR::U1 zero_a{v.ir.FPEqual(op_a, zero)};
         const IR::U1 zero_b{v.ir.FPEqual(op_b, zero)};
@@ -97,7 +95,7 @@ void FMUL(TranslatorVisitor& v, u64 insn, const IR::F32& src_b) {
     FMUL(v, insn, src_b, fmul.fmz, fmul.fp_rounding, fmul.scale, fmul.sat != 0, fmul.cc != 0,
          fmul.neg_b != 0);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::FMUL_reg(u64 insn) {
     return FMUL(*this, insn, GetFloatReg20(insn));
@@ -123,4 +121,4 @@ void TranslatorVisitor::FMUL32I(u64 insn) {
          fmul32i.sat != 0, fmul32i.cc != 0, false);
 }
 
-} // namespace Shader::Maxwell
+}

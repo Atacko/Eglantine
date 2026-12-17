@@ -219,4 +219,4 @@ public:
     }
 };
 
-} // namespace Core::Memory
+}

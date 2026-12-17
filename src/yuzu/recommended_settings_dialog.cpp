@@ -40,7 +40,6 @@ struct SettingText {
 std::vector<SettingText> DescribeSettings(const Settings::GamePreset& preset) {
     const auto labels = ConfigurationShared::InitializeTranslations(nullptr);
     const auto enums = ConfigurationShared::ComboboxEnumeration(nullptr);
-    // The graphics configuration populates VSync choices separately from the shared translations.
     enums->emplace(Settings::EnumMetadata<Settings::VSyncMode>::Index(),
                    ConfigurationShared::ComboboxTranslations{
                        {static_cast<u32>(Settings::VSyncMode::Immediate),
@@ -88,7 +87,7 @@ std::vector<SettingText> DescribeSettings(const Settings::GamePreset& preset) {
     return result;
 }
 
-} // namespace
+}
 
 RecommendedSettingsList::RecommendedSettingsList(const Settings::GamePreset& preset_,
                                                  QWidget* parent)
@@ -110,7 +109,6 @@ void RecommendedSettingsList::Refresh() {
     }
     rows.clear();
 
-    // Setting | Current | -> | Recommended
     const auto add_header = [&](int column, const QString& text) {
         auto* header = new QLabel(text, this);
         QFont font = header->font();
@@ -127,7 +125,6 @@ void RecommendedSettingsList::Refresh() {
     grid->addWidget(rule, 1, 0, 1, 4);
 
     const auto descriptions = DescribeSettings(preset);
-    // List the settings that would change first.
     std::vector<size_t> order(descriptions.size());
     std::iota(order.begin(), order.end(), size_t{0});
     std::ranges::stable_partition(order,
@@ -223,7 +220,6 @@ RecommendedSettingsDialog::RecommendedSettingsDialog(const Settings::GamePreset&
     scroll->setWidget(table);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    // Show every row without scrolling unless the list outgrows the screen.
     const QSize table_size = table->sizeHint();
     const int frame = scroll->frameWidth() * 2;
     scroll->setMinimumWidth(table_size.width() + frame +
@@ -255,7 +251,6 @@ RecommendedSettingsDialog::RecommendedSettingsDialog(const Settings::GamePreset&
     auto* keep_button = buttons->addButton(tr("Keep Current Settings"), QDialogButtonBox::RejectRole);
     apply_button = buttons->addButton(tr("Apply Selected"), QDialogButtonBox::AcceptRole);
     keep_button->setDefault(true);
-    // Closing the window (reject) cancels the launch, so keeping settings has its own result.
     connect(apply_button, &QPushButton::clicked, this, [this] { done(Apply); });
     connect(keep_button, &QPushButton::clicked, this, [this] { done(Keep); });
     layout->addWidget(buttons);
@@ -279,7 +274,6 @@ RecommendedSettingsDialog::RecommendedSettingsDialog(const Settings::GamePreset&
                                             new QKeyEvent(QEvent::KeyPress, key, Qt::NoModifier));
             });
 
-    // Size to the content, but never past most of the screen; the setting list scrolls instead.
     layout->activate();
     QSize size = sizeHint().expandedTo(QSize(560, 0));
     if (const QScreen* screen = parent ? parent->screen() : this->screen()) {

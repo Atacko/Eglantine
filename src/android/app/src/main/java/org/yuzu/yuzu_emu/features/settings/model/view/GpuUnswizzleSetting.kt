@@ -56,7 +56,6 @@ class GpuUnswizzleSetting(
 ) {
     override val type = SettingsItem.TYPE_GPU_UNSWIZZLE
 
-    // Check if GPU unswizzle is enabled via the dedicated boolean setting
     fun isEnabled(needsGlobal: Boolean = false): Boolean =
         BooleanSetting.GPU_UNSWIZZLE_ENABLED.getBoolean(needsGlobal)
 

@@ -26,4 +26,4 @@ IPolicyManagerSystem::IPolicyManagerSystem(Core::System& system_)
 
 IPolicyManagerSystem::~IPolicyManagerSystem() = default;
 
-} // namespace Service::OMM
+}

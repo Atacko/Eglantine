@@ -44,4 +44,4 @@ private:
     bool m_is_initialized{};
 };
 
-} // namespace Service::VI
+}

@@ -9,10 +9,6 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.RecyclerView.Recycler
 import org.yuzu.yuzu_emu.R
 
-/**
- *  Cut down version of the solution provided here
- *  https://stackoverflow.com/questions/26666143/recyclerview-gridlayoutmanager-how-to-auto-detect-span-count
- */
 class AutofitGridLayoutManager(
     context: Context,
     columnWidth: Int

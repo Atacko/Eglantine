@@ -14,19 +14,12 @@
 
 namespace Service::Nx2FrameInterval {
 
-// Hyrule Warriors: Age of Imprisonment advances its simulation by a whole number of 60 Hz frames
-// per frame, read from a global, and waits that many vblanks itself. The global is 1 for one
-// player and 2 in split screen, so below 60 fps one player runs in slow motion. The loader finds
-// the global (and the value the game copies into it) next to its single copy; with
-// hyrule_dynamic_fps the present path switches it to 2 while the game runs below about 50 fps.
 
-/// Picks 1 (60 fps) or 2 (30 fps) from the time between presents.
 class Controller {
 public:
     using Clock = std::chrono::steady_clock;
     using Duration = std::chrono::duration<double, std::milli>;
 
-    /// nominal: one 60 Hz frame at the current speed limit.
     [[nodiscard]] u32 Update(Clock::time_point now, Duration nominal) {
         if (last == Clock::time_point{}) {
             last = now;
@@ -35,7 +28,6 @@ public:
         const Duration frame = now - last;
         last = now;
         if (frame > MaxFrame) {
-            // Loading or a pause: not a frame rate to react to.
             ResetWindow();
             probe_frames = 0;
             probe_sum = {};
@@ -54,7 +46,6 @@ public:
                 next_probe = now + probe_delay;
             }
         } else if (now >= next_probe) {
-            // At 2 the game waits for the second vblank, so only trying 1 shows whether it fits.
             interval = 1;
             probing = true;
             probe_frames = 0;
@@ -68,14 +59,13 @@ public:
     }
 
 private:
-    // A few percent of slow motion beats halving the frame rate: only below about 50 fps.
     static constexpr Duration MaxFrame{100.0};
-    static constexpr double DropAbove = 1.2;      // mean of the window (50 fps)
-    static constexpr double KeepAtOrBelow = 1.12; // mean of a probe (about 53.5 fps)
-    static constexpr double GiveUpAbove = 1.5;    // mean of a probe so far (40 fps)
-    static constexpr int ProbeSkip = 2;           // frames the switch itself takes
+    static constexpr double DropAbove = 1.2;
+    static constexpr double KeepAtOrBelow = 1.12;
+    static constexpr double GiveUpAbove = 1.5;
+    static constexpr int ProbeSkip = 2;
     static constexpr int ProbeFrames = 30;
-    static constexpr int ProbeEarliestGiveUp = 8; // single frames spike: judge means only
+    static constexpr int ProbeEarliestGiveUp = 8;
     static constexpr std::chrono::seconds FirstProbeDelay{2};
     static constexpr std::chrono::seconds MaxProbeDelay{16};
 
@@ -119,4 +109,4 @@ private:
     Clock::time_point next_probe{};
 };
 
-} // namespace Service::Nx2FrameInterval
+}

@@ -74,8 +74,6 @@ bool MultiplyByElementHalfPrecision(TranslatorVisitor& v, Imm<1> L, Imm<1> M, Im
     const IR::U16 result = [&]() -> IR::U16 {
         IR::U16 operand1 = v.V_scalar(esize, Vn);
 
-        // TODO: Currently we don't implement half-precision paths
-        //       for regular multiplication and extended multiplication.
         ASSERT(extra_behavior != ExtraBehavior::None
             && extra_behavior != ExtraBehavior::MultiplyExtended);
         if (extra_behavior == ExtraBehavior::Subtract) {
@@ -108,7 +106,7 @@ bool SaturatingDoublingMultiplyAccumulateLong(TranslatorVisitor& v, Imm<2> size,
     v.V(128, Vd, result);
     return true;
 }
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::FMLA_elt_1(Imm<1> L, Imm<1> M, Imm<4> Vmlo, Imm<1> H, Vec Vn, Vec Vd) {
     return MultiplyByElementHalfPrecision(*this, L, M, Vmlo, H, Vn, Vd, ExtraBehavior::Accumulate);
@@ -191,4 +189,4 @@ bool TranslatorVisitor::SQDMULL_elt_1(Imm<2> size, Imm<1> L, Imm<1> M, Imm<4> Vm
     return true;
 }
 
-}  // namespace Dynarmic::A64
+}

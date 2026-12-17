@@ -23,4 +23,4 @@ struct IndirectBranchTableInfo {
 std::optional<IndirectBranchTableInfo> TrackIndirectBranchTable(Environment& env, Location brx_pos,
                                                                 Location block_begin);
 
-} // namespace Shader::Maxwell
+}

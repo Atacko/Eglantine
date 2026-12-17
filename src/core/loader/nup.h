@@ -16,25 +16,15 @@
 namespace FileSys {
 class NACP;
 class NupContainer;
-} // namespace FileSys
+}
 
 namespace Loader {
 
-/// Loads a NUP (NX Package) container: loose ExeFS/RomFS trees for a base
-/// program plus its updates in one file. The newest update package is layered
-/// over the base; add-on content RomFS trees are registered with the DLC service.
 class AppLoader_NUP final : public AppLoader {
 public:
     explicit AppLoader_NUP(FileSys::VirtualFile file_, std::size_t requested_program_index = 0);
     ~AppLoader_NUP() override;
 
-    /**
-     * Identifies whether or not the given file is a NUP container.
-     *
-     * @param nup_file The file to identify.
-     *
-     * @return FileType::NUP, or FileType::Error if the file is not a NUP.
-     */
     static FileType IdentifyType(const FileSys::VirtualFile& nup_file);
 
     FileType GetFileType() const override {
@@ -58,7 +48,6 @@ public:
     ResultStatus ReadNSOModules(Modules& modules) override;
 
 private:
-    /// Base title whose DLC IDs this container's add-on content uses (edition metadata aware).
     [[nodiscard]] u64 AddonApplicationId() const;
     [[nodiscard]] u64 AlternateAddonApplicationId() const;
 
@@ -73,4 +62,4 @@ private:
     bool has_program{};
 };
 
-} // namespace Loader
+}

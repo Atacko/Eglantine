@@ -37,7 +37,6 @@ Result NotificationServiceImpl::RegisterAlarmSetting(AlarmSettingId* out_alarm_s
     new_alarm.alarm_setting_id = last_alarm_setting_id++;
     alarms.push_back(new_alarm);
 
-    // TODO: Save application parameter data
 
     LOG_WARNING(Service_NOTIF,
                 "(STUBBED) called, application_parameter_size={}, setting_id={}, kind={}, muted={}",
@@ -88,7 +87,6 @@ Result NotificationServiceImpl::LoadApplicationParameter(u32* out_size,
         R_THROW(ResultUnknown);
     }
 
-    // TODO: Read application parameter related to this setting id
     ApplicationParameter application_parameter{};
 
     LOG_WARNING(Service_NOTIF, "(STUBBED) called, alarm_setting_id={}", alarm_setting_id);
@@ -110,7 +108,6 @@ Result NotificationServiceImpl::DeleteAlarmSetting(AlarmSettingId alarm_setting_
 }
 
 Result NotificationServiceImpl::Initialize(u64 aruid) {
-    // TODO: Load previous alarms from config
 
     LOG_WARNING(Service_NOTIF, "(STUBBED) called");
     R_SUCCEED();
@@ -292,4 +289,4 @@ Result INotificationServices::GetNotificationPresentationSetting(
     R_SUCCEED();
 }
 
-} // namespace Service::Glue
+}

@@ -204,13 +204,11 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("audout:u", audio_out_manager, 30);
     server_manager->RegisterNamedService("audout:a", std::make_shared<IAudioOutManagerForApplet>(system), 30);
     server_manager->RegisterNamedService("auddev", std::make_shared<IAudioSnoopManager>(system), 30);
-    // Depends on audout:u and audin:u on ctor!
     server_manager->RegisterNamedService("audctl", std::make_shared<IAudioController>(system), 30);
     server_manager->RegisterNamedService("audrec:a", std::make_shared<IFinalOutputRecorderManagerForApplet>(system), 30);
     server_manager->RegisterNamedService("audrec:u", std::make_shared<IFinalOutputRecorderManager>(system), 30);
     auto audio_renderer_manager = std::make_shared<IAudioRendererManager>(system);
     server_manager->RegisterNamedService("audren:u", audio_renderer_manager, 30);
-    // Switch 2 audio entry point (nn::audio::CreateUserClientSessionByHipc).
     server_manager->RegisterNamedService(
         "aud:u",
         std::make_shared<IUserClientSession>(system, audio_out_manager, audio_renderer_manager), 30);
@@ -221,4 +219,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::Audio
+}

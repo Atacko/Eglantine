@@ -16,4 +16,4 @@ public:
     ~IECommerceInterface() override;
 };
 
-} // namespace Service::NS
+}

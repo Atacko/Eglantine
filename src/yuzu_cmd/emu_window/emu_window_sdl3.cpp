@@ -93,14 +93,12 @@ EmuWindow_SDL3::EmuWindow_SDL3(InputCommon::InputSubsystem* input_subsystem_, Co
                 "{} | {}-{} | FPS: {:.0f} ({:.0f}%)", Common::g_build_fullname,
                 Common::g_scm_branch, Common::g_scm_desc, results.average_game_fps,
                 results.emulation_speed * 100.0f));
-            // AppKit requires title updates on the main thread.
             delete self->pending_title.exchange(title);
             return 2000;
         }, this);
     }
     mouse_timer = SDL_AddTimer(100, [](void *userdata, SDL_TimerID, Uint32) -> Uint32 {
         auto* this_ = (EmuWindow_SDL3*)userdata;
-        // The timer can fire before the input subsystem has created its mouse driver.
         if (auto* const mouse = this_->input_subsystem->GetMouse()) {
             mouse->NotifyChanged();
         }
@@ -136,7 +134,6 @@ InputCommon::MouseButton EmuWindow_SDL3::SDLButtonToMouseButton(u32 button) cons
     }
 }
 
-/// @brief Translates pixel position to float position
 EmuWindow_SDL3::FloatPairNonHFA EmuWindow_SDL3::MouseToTouchPos(s32 touch_x, s32 touch_y) const {
     int w = 0, h = 0;
     SDL_GetWindowSize(render_window, &w, &h);
@@ -182,14 +179,12 @@ void EmuWindow_SDL3::OnFingerUp() {
     input_subsystem->GetTouchScreen()->ReleaseAllTouch();
 }
 
-// Seconds since the first frame; shared by the key script (yuzu.cpp) and key recording.
 double Nx2KeyClockSeconds() {
     static const auto begin = std::chrono::steady_clock::now();
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
 }
 
 void EmuWindow_SDL3::OnKeyEvent(int key, u8 state) {
-    // EDEN_NX2_KEY_RECORD=<file>: append each press/release ("seconds:code", "seconds:-code").
     static std::FILE* const record = [] {
         const char* path = std::getenv("EDEN_NX2_KEY_RECORD");
         return path ? std::fopen(path, "w") : nullptr;
@@ -234,9 +229,6 @@ void EmuWindow_SDL3::SampleBenchmarkPerformance() {
     }
     next_benchmark_sample = now + std::chrono::milliseconds{250};
     if (!benchmark_trace_initialized) {
-        // A hidden window still presents through the NX2 path, so background benchmarks record
-        // samples without a window; a minimized one stops compositing, so its numbers are not
-        // comparable and it is skipped.
         if (SDL_GetWindowFlags(render_window) & SDL_WINDOW_MINIMIZED) {
             return;
         }
@@ -283,9 +275,7 @@ bool EmuWindow_SDL3::IsShown() const {
     return is_shown;
 }
 
-/// Called by the renderer on its thread after each presented frame: steps the TAS engine.
 void EmuWindow_SDL3::OnFrameDisplayed() {
-    // Without this TAS scripts never advanced in eden-cli (only the Qt frontend called it).
     input_subsystem->GetTas()->UpdateThread();
 }
 
@@ -307,7 +297,6 @@ void EmuWindow_SDL3::Fullscreen() {
     SDL_DisplayMode display_mode;
     switch (Settings::values.fullscreen_mode.GetValue()) {
     case Settings::FullscreenMode::Exclusive:
-        // Set window size to render size before entering fullscreen in exclusive mode.
         if (const SDL_DisplayMode* display_mode_ptr = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(render_window))) {
             display_mode = *display_mode_ptr;
             SDL_SetWindowSize(render_window, display_mode.w, display_mode.h);
@@ -332,8 +321,6 @@ void EmuWindow_SDL3::Fullscreen() {
         LOG_ERROR(Frontend, "Borderless fullscreening failed: {}", SDL_GetError());
         [[fallthrough]];
     default:
-        // Fallback algorithm: Maximise window.
-        // Works on all systems (unless something is seriously wrong), so no fallback for this one.
         LOG_INFO(Frontend, "Falling back on a maximised window...");
         SDL_MaximizeWindow(render_window);
         break;
@@ -341,11 +328,6 @@ void EmuWindow_SDL3::Fullscreen() {
 }
 
 void EmuWindow_SDL3::OnEvent(SDL_Event& event) {
-    // Notice how we skip the "update title" aspect on most events
-    // this is because some WMs do NOT like changing titles while resizing
-    // so let's just... not do that, thanks :)
-    // Afterall we don't really expect the user to pay attention to the titlebar
-    // while they're moving a lot of shit around...
     switch (event.type) {
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
@@ -366,13 +348,11 @@ void EmuWindow_SDL3::OnEvent(SDL_Event& event) {
     case SDL_EVENT_KEY_UP:
         return OnKeyEvent(int(event.key.scancode), event.key.down ? 1 : 0);
     case SDL_EVENT_MOUSE_MOTION:
-        // ignore if it came from touch
         if (event.button.which != SDL_TOUCH_MOUSEID)
             OnMouseMotion(event.motion.x, event.motion.y);
         return;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        // ignore if it came from touch
         if (event.button.which != SDL_TOUCH_MOUSEID)
             OnMouseButton(event.button.button, event.button.down ? 1 : 0, s32(event.button.x), s32(event.button.y));
         return;
@@ -391,10 +371,8 @@ void EmuWindow_SDL3::OnEvent(SDL_Event& event) {
     }
 }
 
-// Credits to Samantas5855 and others for this function.
 void EmuWindow_SDL3::SetWindowIcon() {
 #if defined(__EMSCRIPTEN__) || defined(__wasi__)
-    // Icons do not work yet
 #else
     SDL_IOStream* const yuzu_icon_stream = SDL_IOFromConstMem((void*)yuzu_icon, yuzu_icon_size);
     if (yuzu_icon_stream == nullptr) {
@@ -406,7 +384,6 @@ void EmuWindow_SDL3::SetWindowIcon() {
         LOG_WARNING(Frontend, "Failed to read BMP from stream.");
         return;
     }
-    // The icon is attached to the window pointer
     SDL_SetWindowIcon(render_window, window_icon);
     SDL_DestroySurface(window_icon);
 #endif

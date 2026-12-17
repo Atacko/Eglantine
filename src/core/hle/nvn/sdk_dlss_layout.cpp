@@ -11,15 +11,6 @@
 namespace Core::NvnHle {
 namespace {
 
-// The NVNdlssNetwork layouts of the NVN2 SDKs, as each one's nvnDlssNetworkInitialize writes them
-// (and its Resize, Finalize and nvnCommandBufferEvaluateDlss read them):
-//   0x258: Ocarina of Time's (API 231.40, sdk+0x659b40) and Star Fox's (231.39, sdk+0x661340);
-//   0x220: Donkey Kong Bananza 3.2.0's (231.30, sdk+0x5dcd90). switch2-recomp (drakolordx7,
-//          runtime/src/gfx/nvn/api_dlss.cpp) documents the same layout for Pokopia's SDK 20.5.25;
-//   0x218: Donkey Kong Bananza 1.0.0's (231.16, sdk+0x5b8bd0): no initial output size (its SDK
-//          has no nvnDlssNetworkResize), the flags word right after the current output.
-// The newer layout's extra 0x38 bytes are backend state (a 0x18-byte block before the storage
-// fields, 0x20 bytes before the evaluation entries) the HLE does not keep.
 constexpr std::array<DlssNetworkLayout, 3> Layouts{{
     {
         .sdk = "API 231.39/231.40 (Ocarina of Time, Star Fox)",
@@ -83,7 +74,6 @@ constexpr std::array<DlssNetworkLayout, 3> Layouts{{
     },
 }};
 
-/// Every field lies inside its network and past the shared fields (handle, texture IDs).
 constexpr bool FieldsInside(const DlssNetworkLayout& l) {
     if (l.size > MaxDlssNetworkSize || DlssNetworkTextureIds + DlssTextureIdBytes > l.size) {
         return false;
@@ -112,15 +102,12 @@ struct Store {
     u32 bytes;
 };
 
-/// A store through x0 at an immediate offset (STR unsigned offset, STUR, STP signed offset, of
-/// general or SIMD&FP registers), or nullopt for any other instruction.
 std::optional<Store> StoreThroughX0(u32 w) {
     if (((w >> 5) & 31) != 0) {
         return std::nullopt;
     }
     const bool simd = ((w >> 26) & 1) != 0;
     const u32 size = w >> 30;
-    // Bytes of one register of a single-register store (opc 0 B/H/S/D/W/X, SIMD opc 2 size 0 Q).
     const auto single_bytes = [&]() -> u32 {
         const u32 opc = (w >> 22) & 3;
         if (opc == 0) {
@@ -128,21 +115,21 @@ std::optional<Store> StoreThroughX0(u32 w) {
         }
         return simd && opc == 2 && size == 0 ? 16u : 0u;
     };
-    if ((w & 0x3b000000) == 0x39000000) { // STR (immediate, unsigned offset)
+    if ((w & 0x3b000000) == 0x39000000) {
         const u32 bytes = single_bytes();
         if (bytes == 0) {
             return std::nullopt;
         }
         return Store{static_cast<s64>((w >> 10) & 0xfff) * bytes, bytes};
     }
-    if ((w & 0x3b200c00) == 0x38000000) { // STUR
+    if ((w & 0x3b200c00) == 0x38000000) {
         const u32 bytes = single_bytes();
         if (bytes == 0) {
             return std::nullopt;
         }
         return Store{SignExtend((w >> 12) & 0x1ff, 9), bytes};
     }
-    if ((w & 0x3bc00000) == 0x29000000) { // STP (signed offset)
+    if ((w & 0x3bc00000) == 0x29000000) {
         u32 bytes = 0;
         if (simd) {
             bytes = size == 0 ? 4u : size == 1 ? 8u : size == 2 ? 16u : 0u;
@@ -157,17 +144,14 @@ std::optional<Store> StoreThroughX0(u32 w) {
     return std::nullopt;
 }
 
-bool IsMoveWide(u32 w) { // MOVZ / MOVN / MOVK
+bool IsMoveWide(u32 w) {
     return (w & 0x1f800000) == 0x12800000;
 }
 
-bool IsSimdModifiedImmediate(u32 w) { // MOVI / MVNI / FMOV (vector, immediate)
+bool IsSimdModifiedImmediate(u32 w) {
     return (w & 0x9ff80400) == 0x0f000400;
 }
 
-/// One past the highest byte a SetDefaults stores through its object pointer: a leaf of
-/// immediate moves and stores through x0 that ends in `ret` (the shape every NVN2 SDK compiles the
-/// DLSS SetDefaults to). nullopt for anything else.
 std::optional<u32> SetDefaultsExtent(std::span<const u8> image, u64 address) {
     constexpr u32 MaxInstructions = 32;
     if (address % 4 != 0) {
@@ -194,8 +178,6 @@ std::optional<u32> SetDefaultsExtent(std::span<const u8> image, u64 address) {
     return std::nullopt;
 }
 
-/// The size nvnDlssNetworkInitialize clears its network with: the `mov w2, #size` and `mov w1,
-/// wzr` before its first call (memset(network, 0, size)), with x0 untouched until then.
 std::optional<u32> InitializeClearSize(std::span<const u8> image, u64 address) {
     constexpr u32 MaxInstructions = 24;
     constexpr u32 MovW1Wzr = 0x2a1f03e1;
@@ -206,11 +188,11 @@ std::optional<u32> InitializeClearSize(std::span<const u8> image, u64 address) {
     bool w1_zero = false;
     for (u32 i = 0; i < MaxInstructions && address + 4 * (i + 1) <= image.size(); ++i) {
         const u32 w = SdkImageWord(image, address + 4 * i);
-        if ((w & 0xfc000000) == 0x94000000) { // BL
+        if ((w & 0xfc000000) == 0x94000000) {
             return w1_zero ? size : std::nullopt;
         }
         const u32 rd = w & 31;
-        if ((w & 0xffe0001f) == 0x52800002) { // MOVZ w2, #imm16
+        if ((w & 0xffe0001f) == 0x52800002) {
             size = (w >> 5) & 0xffff;
             continue;
         }
@@ -218,21 +200,20 @@ std::optional<u32> InitializeClearSize(std::span<const u8> image, u64 address) {
             w1_zero = true;
             continue;
         }
-        // x0 (the network) and the two arguments must reach the call as set.
-        const bool writes_low = IsMoveWide(w) || (w & 0x1f000000) == 0x11000000 || // ADD/SUB imm
-                                (w & 0x1f000000) == 0x0a000000 ||                  // logical reg
-                                (w & 0x1f800000) == 0x12000000;                    // logical imm
+        const bool writes_low = IsMoveWide(w) || (w & 0x1f000000) == 0x11000000 ||
+                                (w & 0x1f000000) == 0x0a000000 ||
+                                (w & 0x1f800000) == 0x12000000;
         if (writes_low && (rd == 0 || rd == 1 || rd == 2)) {
             return std::nullopt;
         }
-        if ((w & 0xfc000000) == 0x14000000 || (w & 0xfe1ffc1f) == 0xd61f0000 /* BR/BLR/RET */) {
+        if ((w & 0xfc000000) == 0x14000000 || (w & 0xfe1ffc1f) == 0xd61f0000 ) {
             return std::nullopt;
         }
     }
     return std::nullopt;
 }
 
-} // namespace
+}
 
 std::span<const DlssNetworkLayout> KnownDlssNetworkLayouts() {
     return Layouts;
@@ -279,4 +260,4 @@ std::optional<SdkDlssSizes> ReadSdkDlssSizes(std::span<const u8> image,
                         .parameters_set_defaults = *parameters_defaults};
 }
 
-} // namespace Core::NvnHle
+}

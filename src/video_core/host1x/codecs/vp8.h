@@ -20,7 +20,7 @@ namespace Tegra {
 
 namespace Host1x {
 class Host1x;
-} // namespace Host1x
+}
 
 namespace Decoders {
 enum class Vp8SurfaceIndex : u32 {
@@ -59,5 +59,5 @@ private:
     Common::ScratchBuffer<u8> frame_scratch;
 };
 
-} // namespace Decoders
-} // namespace Tegra
+}
+}

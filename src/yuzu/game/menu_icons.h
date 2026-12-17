@@ -7,9 +7,6 @@
 
 namespace MenuIcons {
 
-/// Glyphs for the game list's context menus. They are painted in the application palette's ink
-/// (and its highlighted ink while their row is selected) rather than taken from the icon theme, so
-/// they read the same on every theme and on both light and dark palettes.
 enum class Glyph {
     StarOutline,
     StarFilled,
@@ -34,4 +31,4 @@ enum class Glyph {
 
 QIcon Make(Glyph glyph);
 
-} // namespace MenuIcons
+}

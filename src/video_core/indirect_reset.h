@@ -31,4 +31,4 @@ struct IndirectResetListRange {
     }
     return IndirectResetListRange{begin, size};
 }
-} // namespace VideoCommon
+}

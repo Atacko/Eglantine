@@ -11,7 +11,6 @@ constexpr char msg[] = "The blue frogs are singing under the crimson sky.\n"
 using namespace Common;
 
 TEST_CASE("CityHash", "[common]") {
-    // These test results were built against a known good version.
     REQUIRE(CityHash64(msg, sizeof(msg)) == 0x92d5c2e9cbfbbc01);
     REQUIRE(CityHash64WithSeed(msg, sizeof(msg), 0xdead) == 0xbfbe93f21a2820dd);
     REQUIRE(CityHash64WithSeeds(msg, sizeof(msg), 0xbeef, 0xcafe) == 0xb343317955fc8a06);

@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# Turn the compiler errors in a captured build log into GitHub Actions error annotations and a
-# step summary. The default runner annotation for a failed step only says "Process completed with
-# exit code N", which hides the real diagnostic; this makes the diagnostic the first thing shown.
-#
-# Usage: annotate-build-errors.sh [log]   (default: build.log)
-#        BUILD_ERROR_LIMIT=25 overrides how many annotations are emitted.
 
 set -uo pipefail
 
@@ -20,7 +14,6 @@ strip_ansi() {
     sed -E 's/\x1b\[[0-9;]*[A-Za-z]//g' "$log"
 }
 
-# Workflow commands escape % and newlines in the message; properties additionally escape , and :.
 data_escape() {
     local value=$1
     value=${value//'%'/'%25'}
@@ -69,27 +62,20 @@ while IFS= read -r raw; do
     [[ -z $line ]] && continue
 
     if [[ $line =~ ^(.+)\(([0-9]+)(,([0-9]+))?\):[[:space:]]*(fatal[[:space:]]+)?error[[:space:]]+([A-Za-z]+[0-9]+):[[:space:]]*(.*)$ ]]; then
-        # MSVC: path(line[,col]): error C1234: message
         emit "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}" \
             "error ${BASH_REMATCH[6]}: ${BASH_REMATCH[7]}"
     elif [[ $line =~ ^(.+):([0-9]+):([0-9]+):[[:space:]]*(fatal[[:space:]]+)?error:[[:space:]]*(.*)$ ]]; then
-        # clang/gcc: path:line:col: error: message
         emit "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" \
             "error: ${BASH_REMATCH[5]}"
     elif [[ $line =~ ^(.+):([0-9]+):[[:space:]]*(fatal[[:space:]]+)?error:[[:space:]]*(.*)$ ]]; then
-        # clang/gcc without a column
         emit "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "" "error: ${BASH_REMATCH[4]}"
     elif [[ $line =~ ^(.+)[[:space:]]:[[:space:]]*(fatal[[:space:]]+)?error[[:space:]]+([A-Za-z]+[0-9]+):[[:space:]]*(.*)$ ]]; then
-        # linkers and MSBuild: path : error LNK1234: message
         emit "${BASH_REMATCH[1]}" "" "" "error ${BASH_REMATCH[3]}: ${BASH_REMATCH[4]}"
     elif [[ $line =~ ^(FAILED:|ninja:[[:space:]]+build stopped|CMake Error|make(\[[0-9]+\])?:[[:space:]]+\*\*\*) ]]; then
         fallback+=("$line")
     fi
 done < <(strip_ansi)
 
-# Nothing parsed means the failure was not a compiler diagnostic (a script, a install step, or an
-# output format this script does not know yet). Point at the failing target or the end of the log
-# rather than staying silent.
 if ((count == 0)); then
     if ((${#fallback[@]})); then
         emit "" "" "" "${fallback[0]}"

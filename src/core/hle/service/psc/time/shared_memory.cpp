@@ -13,16 +13,12 @@ namespace {
 template <typename T>
 constexpr inline T ReadFromLockFreeAtomicType(const LockFreeAtomicType<T>* p) {
     while (true) {
-        // Get the counter.
         auto counter = p->m_counter;
 
-        // Get the value.
         auto value = p->m_value[counter % 2];
 
-        // Fence memory.
         std::atomic_thread_fence(std::memory_order_acquire);
 
-        // Check that the counter matches.
         if (counter == p->m_counter) {
             return value;
         }
@@ -31,22 +27,17 @@ constexpr inline T ReadFromLockFreeAtomicType(const LockFreeAtomicType<T>* p) {
 
 template <typename T>
 constexpr inline void WriteToLockFreeAtomicType(LockFreeAtomicType<T>* p, const T& value) {
-    // Get the current counter.
     auto counter = p->m_counter;
 
-    // Increment the counter.
     ++counter;
 
-    // Store the updated value.
     p->m_value[counter % 2] = value;
 
-    // Fence memory.
     std::atomic_thread_fence(std::memory_order_release);
 
-    // Set the updated counter.
     p->m_counter = counter;
 }
-} // namespace
+}
 
 SharedMemory::SharedMemory(Core::System& system)
     : m_system{system}, m_k_shared_memory{m_system.Kernel().GetTimeSharedMem()},
@@ -84,4 +75,4 @@ void SharedMemory::UpdateBaseTime(s64 time) {
     WriteToLockFreeAtomicType(&m_shared_memory_ptr->steady_time_points, time_point);
 }
 
-} // namespace Service::PSC::Time
+}

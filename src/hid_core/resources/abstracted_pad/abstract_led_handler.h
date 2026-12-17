@@ -19,7 +19,6 @@ struct AppletResourceHolder;
 class NpadAbstractedPadHolder;
 class NpadAbstractPropertiesHandler;
 
-/// Handles Npad request from HID interfaces
 class NpadAbstractLedHandler final {
 public:
     explicit NpadAbstractLedHandler(Kernel::KernelCore& kernel_);
@@ -48,4 +47,4 @@ private:
     u64 led_interval{};
     Kernel::KernelCore& kernel;
 };
-} // namespace Service::HID
+}

@@ -28,7 +28,6 @@ public:
     explicit Nvdec(Host1x& host1x, s32 id, u32 syncpt);
     ~Nvdec();
 
-    /// Writes the method into the state, Invoke Execute() if encountered
     void ProcessMethod(u32 method, u32 arg) override;
 
     u32 GetSyncpoint() const {
@@ -36,10 +35,8 @@ public:
     }
 
 private:
-    /// Create the decoder when the codec id is set
     void CreateDecoder(NvdecCommon::VideoCodec codec);
 
-    /// Invoke codec to decode a frame
     void Execute();
 
     NvdecCommon::NvdecRegisters regs{};
@@ -53,6 +50,6 @@ private:
     u32 syncpoint;
 };
 
-} // namespace Host1x
+}
 
-} // namespace Tegra
+}

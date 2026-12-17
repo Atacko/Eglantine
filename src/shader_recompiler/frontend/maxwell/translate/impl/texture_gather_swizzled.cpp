@@ -117,7 +117,7 @@ void Store16(TranslatorVisitor& v, u64 insn, const IR::Value& sample) {
     v.X(tld4s.dest_reg_a, Pack(v, swizzled[0], swizzled[1]));
     v.X(tld4s.dest_reg_b, Pack(v, swizzled[2], swizzled[3]));
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::TLD4S(u64 insn) {
     const IR::Value sample{Sample(*this, insn)};
@@ -128,4 +128,4 @@ void TranslatorVisitor::TLD4S(u64 insn) {
     }
 }
 
-} // namespace Shader::Maxwell
+}

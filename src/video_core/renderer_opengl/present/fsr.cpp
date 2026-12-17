@@ -95,4 +95,4 @@ bool FSR::NeedsRecreation(const Common::Rectangle<u32>& screen) {
     return screen.GetWidth() != width || screen.GetHeight() != height;
 }
 
-} // namespace OpenGL
+}

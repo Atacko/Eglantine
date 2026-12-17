@@ -13,12 +13,8 @@ class FixedRatioSurfaceView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0
 ) : SurfaceView(context, attrs, defStyleAttr) {
-    private var aspectRatio: Float = 0f // (width / height), 0f is a special value for stretch
+    private var aspectRatio: Float = 0f
 
-    /**
-     * Sets the desired aspect ratio for this view
-     * @param ratio the ratio to force the view to, or null to stretch to fit
-     */
     fun setAspectRatio(ratio: Rational?) {
         aspectRatio = ratio?.toFloat() ?: 0f
         requestLayout()
@@ -30,7 +26,6 @@ class FixedRatioSurfaceView @JvmOverloads constructor(
         if (aspectRatio != 0f) {
             val displayAspect = displayWidth / displayHeight
             if (displayAspect < aspectRatio) {
-                // Max out width
                 val halfHeight = displayHeight / 2
                 val surfaceHeight = displayWidth / aspectRatio
                 val newTop: Float = halfHeight - (surfaceHeight / 2)
@@ -44,7 +39,6 @@ class FixedRatioSurfaceView @JvmOverloads constructor(
                 )
                 return
             } else {
-                // Max out height
                 val halfWidth = displayWidth / 2
                 val surfaceWidth = displayHeight * aspectRatio
                 val newLeft: Float = halfWidth - (surfaceWidth / 2)

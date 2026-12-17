@@ -26,7 +26,7 @@ u64 PassKey(u32 width, u32 height, u32 images) {
     return (u64{width} & 0xffff) | ((u64{height} & 0xffff) << 16) | (u64{images} << 32) |
            (1ULL << 40);
 }
-} // Anonymous namespace
+}
 
 bool GpuPassTimer::Enabled() {
     static const bool enabled = [] {
@@ -93,7 +93,6 @@ void GpuPassTimer::Category(vk::CommandBuffer cmdbuf, GpuTime category) {
 void GpuPassTimer::End(vk::CommandBuffer cmdbuf) {
     if (current >= 0) {
         Slot& slot = slots[current];
-        // The last query of the slot is kept for this mark.
         cmdbuf.WriteTimestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, *pool,
                               static_cast<u32>(current) * QUERIES_PER_SLOT +
                                   static_cast<u32>(slot.keys.size()));
@@ -196,4 +195,4 @@ void GpuPassTimer::Report() {
     dropped = 0;
 }
 
-} // namespace Vulkan
+}

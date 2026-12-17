@@ -127,7 +127,6 @@ private:
         BitField<29, 3, u32> index;
     };
 
-    // #undef MESOSPHERE_ENABLE_LARGE_PHYSICAL_ADDRESS_CAPABILITIES
     static constexpr u64 PhysicalMapAllowedMask = (1ULL << 36) - 1;
 
     union MapRange {
@@ -293,4 +292,4 @@ private:
     u32 m_program_type{};
 };
 
-} // namespace Kernel
+}

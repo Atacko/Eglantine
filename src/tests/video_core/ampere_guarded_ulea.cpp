@@ -49,12 +49,10 @@ public:
 
 TEST_CASE("Ampere guarded ULEA translates natively with and without carry out",
           "[video_core][ampere]") {
-    // @!UP5 ULEA UR4, UR6, 0x1, 0x2 and the same on UR5, from Pokemon Pokopia's fullscreen
-    // pixel shaders (the black sky).
     for (const Instruction lea : {Instruction{{0x0604d891, 0x1, 0x0f8e103f, 0x000fca00}},
                                   Instruction{{0x0405d891, 0x1, 0x0f8e103f, 0x000fe200}}}) {
         auto with_carry = lea;
-        with_carry.words[2] &= ~(7U << 17); // write carry out predicate directly in SSA IR
+        with_carry.words[2] &= ~(7U << 17);
         for (const Instruction variant : {lea, with_carry}) {
             const std::array code{variant, Exit};
             const auto analysis = AnalyzeProgram(code);
@@ -74,4 +72,4 @@ TEST_CASE("Ampere guarded ULEA translates natively with and without carry out",
         }
     }
 }
-} // namespace
+}

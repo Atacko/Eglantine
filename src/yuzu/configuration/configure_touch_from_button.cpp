@@ -89,7 +89,6 @@ ConfigureTouchFromButton::~ConfigureTouchFromButton() = default;
 void ConfigureTouchFromButton::showEvent(QShowEvent* ev) {
     QWidget::showEvent(ev);
 
-    // width values are not valid in the constructor
     const int w =
         ui->binding_list->viewport()->contentsRect().width() / binding_list_model->columnCount();
     if (w <= 0) {
@@ -251,8 +250,8 @@ void ConfigureTouchFromButton::GetButtonInput(const int row_index, const bool is
     grabKeyboard();
     grabMouse();
     qApp->setOverrideCursor(QCursor(Qt::CursorShape::ArrowCursor));
-    timeout_timer->start(5000); // Cancel after 5 seconds
-    poll_timer->start(200);     // Check for new inputs every 200ms
+    timeout_timer->start(5000);
+    poll_timer->start(200);
 }
 
 void ConfigureTouchFromButton::NewBinding(const QPoint& pos) {
@@ -422,7 +421,7 @@ int TouchScreenPreview::AddDot(const int device_x, const int device_y) {
     auto* dot = new QLabel(this);
     dot->setAttribute(Qt::WA_TranslucentBackground);
     dot->setFont(dot_font);
-    dot->setText(QChar(0xD7)); // U+00D7 Multiplication Sign
+    dot->setText(QChar(0xD7));
     dot->setAlignment(Qt::AlignmentFlag::AlignCenter);
     dot->setProperty(PropId, ++max_dot_id);
     dot->setProperty(PropX, device_x);
@@ -450,7 +449,6 @@ void TouchScreenPreview::RemoveDot(const int id) {
 void TouchScreenPreview::HighlightDot(const int id, const bool active) const {
     for (const auto& dot : dots) {
         if (dot.first == id) {
-            // use color property from the stylesheet, or fall back to the default palette
             if (dot_highlight_color.isValid()) {
                 dot.second->setStyleSheet(
                     active ? QStringLiteral("color: %1").arg(dot_highlight_color.name())

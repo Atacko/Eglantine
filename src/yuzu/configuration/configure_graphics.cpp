@@ -91,9 +91,8 @@ ConfigureGraphics::ConfigureGraphics(
                                                 Settings::values.bg_green.GetValue(),
                                                 Settings::values.bg_blue.GetValue()));
     UpdateAPILayout();
-    PopulateVSyncModeSelection(false); //< must happen after UpdateAPILayout
+    PopulateVSyncModeSelection(false);
 
-    // VSync setting needs to be determined after populating the VSync combobox
     const auto vsync_mode_setting = Settings::values.vsync_mode.GetValue();
     const auto vsync_mode = VSyncSettingToMode(vsync_mode_setting);
     int index{};
@@ -163,16 +162,16 @@ void ConfigureGraphics::PopulateVSyncModeSelection(bool use_setting) {
     }
     vsync_mode_combobox->setEnabled(true);
 
-    const int current_index = //< current selected vsync mode from combobox
+    const int current_index =
         vsync_mode_combobox->currentIndex();
-    const auto current_mode = //< current selected vsync mode as a VkPresentModeKHR
+    const auto current_mode =
         current_index == -1 || use_setting
             ? VSyncSettingToMode(Settings::values.vsync_mode.GetValue())
             : vsync_mode_combobox_enum_map[current_index];
     int index{};
-    const int device{vulkan_device_combobox->currentIndex()}; //< current selected Vulkan device
+    const int device{vulkan_device_combobox->currentIndex()};
 
-    const auto& present_modes = //< relevant vector of present modes for the selected device or API
+    const auto& present_modes =
         backend == Settings::RendererBackend::Vulkan && device > -1 ? device_present_modes[device]
                                                                     : default_present_modes;
 
@@ -230,7 +229,6 @@ void ConfigureGraphics::UpdateDeviceSelection(int device) {
 ConfigureGraphics::~ConfigureGraphics() = default;
 
 void ConfigureGraphics::showEvent(QShowEvent* event) {
-    // A running game's path settles a moment after its boot.
     vtx_hle->Refresh();
     QWidget::showEvent(event);
 }
@@ -250,7 +248,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
     std::map<u32, QWidget*> hold_display;
     std::vector<QWidget*> hold_api;
     QCheckBox* frame_gen_checkbox = nullptr;
-    // The 'Graphics path' group: the path and VTX-HLE's own options.
     std::map<u32, ConfigurationShared::Widget*> hold_path;
     const auto is_path_setting = [](u32 id) {
         return id == Settings::values.graphics_path.Id() ||
@@ -279,7 +276,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         }
 #endif
 #ifndef EGLANTINE_STREAMLINE
-        // Only builds with NVIDIA Streamline (Windows) can use it.
         if (setting->Id() == Settings::values.nvidia_dlss.Id() ||
             setting->Id() == Settings::values.nvidia_dlss_quality.Id()) {
             continue;
@@ -288,7 +284,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
 
         ConfigurationShared::Widget* widget = [&]() {
             if (setting->Id() == Settings::values.fsr_sharpening_slider.Id()) {
-                // FSR needs a reversed slider and a 0.5 multiplier
                 return builder.BuildWidget(
                     setting, apply_funcs, ConfigurationShared::RequestType::ReverseSlider, true,
                     0.5f, nullptr, tr("%", "FSR/SGSR sharpening percentage (e.g. 50%)"));
@@ -306,7 +301,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         }
 
         if (setting->Id() == Settings::values.renderer_backend.Id()) {
-            // Add the renderer combobox now so it's at the top
             api_grid_layout->addWidget(widget);
             api_combobox = widget->combobox;
             api_restore_global_button = widget->restore_button;
@@ -314,23 +308,16 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
                 api_restore_global_button->connect(api_restore_global_button,
                                                    &QAbstractButton::clicked,
                                                    [this](bool) { UpdateAPILayout(); });
-                // Detach API's restore button and place it where we want
-                // Lets us put it on the side, and it will automatically scale if there's a
-                // second combobox (vulkan_device)
                 widget->layout()->removeWidget(api_restore_global_button);
                 api_layout->addWidget(api_restore_global_button);
             }
         } else if (setting->Id() == Settings::values.vulkan_device.Id()) {
-            // Keep track of vulkan_device's combobox so we can populate it
             hold_api.push_back(widget);
             vulkan_device_combobox = widget->combobox;
             vulkan_device_widget = widget;
         } else if (setting->Id() == Settings::values.vsync_mode.Id()) {
-            // Keep track of vsync_mode's combobox so we can populate it
             vsync_mode_combobox = widget->combobox;
 
-            // Since vsync is populated at runtime, we have to manually set up the button for
-            // restoring the global setting.
             if (!Settings::IsConfiguringGlobal()) {
                 QPushButton* restore_button =
                     ConfigurationShared::Widget::CreateRestoreGlobalButton(
@@ -358,11 +345,9 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
             }
             hold_graphics.emplace(setting->Id(), widget);
         } else if (setting->Id() == Settings::values.aspect_ratio.Id()) {
-            // Keep track of the aspect ratio combobox to update other UI tabs that need it
             aspect_ratio_combobox = widget->combobox;
             hold_graphics.emplace(setting->Id(), widget);
         } else if (setting->Id() == Settings::values.resolution_setup.Id()) {
-            // Keep track of the resolution combobox to update other UI tabs that need it
             resolution_combobox = widget->combobox;
             hold_graphics.emplace(setting->Id(), widget);
         } else if (setting->Id() == Settings::values.nx2_render_target.Id()) {
@@ -388,7 +373,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
 #ifdef EGLANTINE_STREAMLINE
         } else if (setting->Id() == Settings::values.nvidia_dlss.Id()) {
             dlss_checkbox = widget->checkbox;
-            // NVIDIA's files and a download button under the checkbox.
             QWidget* group = new QWidget(this);
             QVBoxLayout* group_layout = new QVBoxLayout(group);
             group_layout->setContentsMargins(0, 0, 0, 0);
@@ -424,8 +408,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         for (const auto& [id, widget] : hold_path) {
             path_layout.addWidget(widget);
         }
-        // VTX-HLE's options only show while it is selected (hidden rather than disabled: a
-        // disabled widget would read as using the global value).
         const auto path_it = hold_path.find(Settings::values.graphics_path.Id());
         QComboBox* const path_box = path_it != hold_path.end() ? path_it->second->combobox : nullptr;
         if (path_box != nullptr) {
@@ -451,8 +433,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
             connect(path_box, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                     [update_path_options](int) { update_path_options(); });
             update_path_options();
-            // The settings VTX-HLE does not apply grey out while the dropdown says VTX-HLE (and
-            // no running game decides otherwise); every tab shares the Builder's VtxHleGrey.
             path_combobox = path_box;
             connect(path_box, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                     [this](int) { UpdateVtxHle(); });
@@ -511,8 +491,6 @@ void ConfigureGraphics::Setup(const ConfigurationShared::Builder& builder) {
         api_grid_layout->addWidget(widget);
     }
 
-    // Background color is too specific to build into the new system, so we manage it here
-    // (3 settings, all collected into a single widget with a QColor to manage on top)
     if (Settings::IsConfiguringGlobal()) {
         apply_funcs.push_back([this](bool powered_on) {
             Settings::values.bg_red.SetValue(static_cast<u8>(bg_color.red()));
@@ -658,7 +636,6 @@ void ConfigureGraphics::UpdateAPILayout() {
 }
 
 void ConfigureGraphics::UpdateVtxHle() {
-    // The Advanced and Extensions tabs follow the same way: the Builder's greying is shared.
     if (path_combobox == nullptr) {
         return;
     }

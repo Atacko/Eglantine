@@ -26,7 +26,7 @@ struct TempDir {
     }
 };
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NX tools: saved archives get the .nx extension", "[frontend][nx]") {
     CHECK(WithNxExtension("/games/Game") == "/games/Game.nx");
@@ -51,7 +51,6 @@ TEST_CASE("NX tools: listing a folder never throws", "[frontend][nx]") {
 }
 
 TEST_CASE("NX tools: an untouched file-name title is not written", "[frontend][nx]") {
-    // An archive without a title shows its file name; keeping it must not store it as the title.
     CHECK_FALSE(IsTitleEdit("My Game", "My Game"));
     CHECK_FALSE(IsTitleEdit("", "My Game"));
     CHECK(IsTitleEdit("My Game (EU)", "My Game"));
@@ -66,7 +65,6 @@ TEST_CASE("NX tools: the update folder below a picked parent is found", "[fronte
     CHECK(UpdateFolder(dir.path / "updates") == update);
     CHECK(UpdateFolder(dir.path) == update);
 
-    // Two candidates: the choice is kept as is.
     std::filesystem::create_directories(dir.path / "updates" / "131072" / "exefs");
     CHECK(UpdateFolder(dir.path / "updates") == dir.path / "updates");
     CHECK(UpdateFolder(dir.path / "missing") == dir.path / "missing");
@@ -79,8 +77,6 @@ void Put(const std::filesystem::path& path, const std::string& data) {
     std::ofstream{path, std::ios::binary} << data;
 }
 
-// An NPDM header, ACI0 with the program ID, and an ACID magic after a Switch 1 (0x200) or
-// Switch 2 (0x300) signature area.
 std::string Npdm(u64 program_id, bool switch2) {
     std::string npdm(0x600, '\0');
     npdm.replace(0, 4, "META");
@@ -108,7 +104,7 @@ std::string Nacp(const std::string& version, u64 save_data_owner) {
     return nacp;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NX tools: plain dumps need no import manifest", "[frontend][nx]") {
     TempDir dir{"eglantine-nx-manifest-plain"};
@@ -173,7 +169,6 @@ TEST_CASE("NX tools: an update of a program with a base depends on it", "[fronte
     CHECK(manifest.find("dependency\tp0400abcd00010000-65536\trequired-base\t"
                         "p0400abcd00010000-base\n") != std::string::npos);
 
-    // nxformat takes no loose files in a snapshot folder.
     Put(dir.path / "base/program/0/control.nacp", "x");
     CHECK(TreeImportManifest(dir.path, error).empty());
     CHECK(error.find("base/program/0/control.nacp") != std::string::npos);

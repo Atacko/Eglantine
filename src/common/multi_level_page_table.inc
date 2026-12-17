@@ -73,4 +73,4 @@ void MultiLevelPageTable<BaseAddr>::AllocateLevel(u64 index) {
     first_level_map[index] = base;
 }
 
-} // namespace Common
+}

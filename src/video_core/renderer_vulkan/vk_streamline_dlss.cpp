@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// NVIDIA DLSS (through NVIDIA Streamline) in place of a game's DLSS evaluation.
 
 #include <array>
 #include <cstdlib>
@@ -23,7 +22,6 @@ namespace Vulkan {
 namespace {
 
 constexpr VkFormat OUTPUT_FORMAT = VK_FORMAT_R16G16B16A16_SFLOAT;
-// Streamline clears the output before DLSS writes it.
 constexpr VkImageUsageFlags OUTPUT_USAGE = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
                                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -33,7 +31,6 @@ int EnvInt(const char* name, int fallback) {
     return value ? std::atoi(value) : fallback;
 }
 
-// DLSS validates the render size against the mode's range: pick the mode for this ratio.
 sl::DLSSMode ModeFor(VkExtent2D render, VkExtent2D upscale) {
     const f32 ratio = static_cast<f32>(render.width) / static_cast<f32>(upscale.width);
     if (ratio >= 0.99f) {
@@ -66,9 +63,6 @@ sl::DLSSMode ConfiguredMode(VkExtent2D render, VkExtent2D upscale) {
     }
 }
 
-// Preset K for every mode: NVIDIA's defaults for Performance/Ultra Performance (M, L) draw thin
-// horizontal lines in Fire Emblem at 2x resolution scale. EDEN_NX2_DLSS_PRESET=J|K|L|M picks
-// another model, EDEN_NX2_DLSS_PRESET=default leaves the choice to NVIDIA.
 sl::DLSSPreset Preset() {
     const char* const value = std::getenv("EDEN_NX2_DLSS_PRESET");
     if (value && value[0] >= 'J' && value[0] <= 'M') {
@@ -123,7 +117,7 @@ sl::Resource Resource(VkImage image, VkImageView view, VkFormat format, VkImageL
     return resource;
 }
 
-} // Anonymous namespace
+}
 
 StreamlineDlssUpscaler::StreamlineDlssUpscaler(const Device& device_, Scheduler& scheduler_,
                                                MemoryAllocator& memory_allocator_)
@@ -163,8 +157,6 @@ StreamlineDlssUpscaler::StreamlineDlssUpscaler(const Device& device_, Scheduler&
 }
 
 StreamlineDlssUpscaler::~StreamlineDlssUpscaler() {
-    // Not scheduler.Finish(): this runs when the renderer goes away, after the game's channels are
-    // released, and a submit would touch their state. Nothing more gets recorded by then.
     void(device.GetLogical().WaitIdle());
     if (Streamline::IsDlssAvailable()) {
         Streamline::GetApi().free_resources(sl::kFeatureDLSS, sl::ViewportHandle{0u});
@@ -173,7 +165,7 @@ StreamlineDlssUpscaler::~StreamlineDlssUpscaler() {
 
 void StreamlineDlssUpscaler::CreateOutput(VkExtent2D upscale_size) {
     if (output_image) {
-        scheduler.Finish(); // the old output may still be in use
+        scheduler.Finish();
     }
     output_image = memory_allocator.CreateImage(VkImageCreateInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -255,10 +247,6 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         reset = true;
     }
 
-    // The game's own setup (Fortune's Weave: render-size motion vectors, reversed depth). Its
-    // colour is linear and goes above 1 with no exposure passed, so by default DLSS gets the HDR
-    // path with its own auto exposure. EDEN_NX2_DLSS_HDR=0 / EDEN_NX2_DLSS_AUTO_EXPOSURE=0 turn
-    // those off.
     sl::DLSSOptions options{};
     options.mode = ConfiguredMode(in.render_size, in.upscale_size);
     options.outputWidth = in.upscale_size.width;
@@ -304,8 +292,6 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
                       output_view_handle = *output_view](vk::CommandBuffer cmdbuf) {
         const Streamline::Api& api = Streamline::GetApi();
         const sl::ViewportHandle viewport{0u};
-        // The caller draws the output this frame even when DLSS writes nothing to it: clear it
-        // then, rather than show undefined contents (FSR 3.1 takes over from the next frame).
         const auto clear_output = [&] {
             const VkImageSubresourceRange range{
                 .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -364,8 +350,6 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         constexpr VkAccessFlags WRITES =
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
             VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-        // The inputs come from the game's draws and dispatches and stay in GENERAL otherwise;
-        // DLSS reads them as sampled images.
         const std::array to_read{
             Barrier(in.color, WRITES, VK_ACCESS_SHADER_READ_BIT, VK_IMAGE_LAYOUT_GENERAL,
                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL),
@@ -377,8 +361,6 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, {}, {}, to_read);
 
-        // DLSS super resolution only reads the jitter, motion and depth conventions; the camera
-        // fields are for frame generation, which this doesn't use.
         const f32 rw = static_cast<f32>(in.render_size.width);
         const f32 rh = static_cast<f32>(in.render_size.height);
         sl::Constants constants{};
@@ -388,7 +370,6 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
         constants.clipToPrevClip = Identity();
         constants.prevClipToClip = Identity();
         constants.jitterOffset = {in.jitter[0], in.jitter[1]};
-        // Streamline wants motion in [-1,1] screen units; ours turns into render pixels.
         constants.mvecScale = {in.motion_vector_scale[0] / rw, in.motion_vector_scale[1] / rh};
         constants.cameraPinholeOffset = {0.0f, 0.0f};
         constants.cameraPos = {0.0f, 0.0f, 0.0f};
@@ -420,7 +401,6 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
                                        VK_IMAGE_LAYOUT_GENERAL, in.upscale_size, OUTPUT_USAGE);
         const sl::Extent render_area{0, 0, in.render_size.width, in.render_size.height};
         const sl::Extent output_area{0, 0, in.upscale_size.width, in.upscale_size.height};
-        // Local tags: everything stays put until the evaluation is recorded.
         sl::ResourceTag color_tag{&color, sl::kBufferTypeScalingInputColor,
                                   sl::ResourceLifecycle::eValidUntilEvaluate, &render_area};
         sl::ResourceTag depth_tag{&depth, sl::kBufferTypeDepth,
@@ -461,9 +441,8 @@ bool StreamlineDlssUpscaler::Upscale(const Inputs& in) {
             clear_output();
         }
     });
-    // DLSS binds its own pipelines and descriptors on the command buffer.
     scheduler.InvalidateState();
     return true;
 }
 
-} // namespace Vulkan
+}

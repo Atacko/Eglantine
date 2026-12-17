@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Don't move this! put it below and MSVC will get angry!
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 #ifdef _WIN32
@@ -27,7 +26,6 @@
 #include "yuzu/startup_checks.h"
 
 void CheckVulkan() {
-    // Probe the Vulkan loader from the startup child process.
     Vulkan::vk::InstanceDispatch dld;
     const auto library = Vulkan::OpenLibrary();
     Vulkan::vk::Instance instance;
@@ -40,7 +38,6 @@ void CheckVulkan() {
 
 bool CheckEnvVars(bool* is_child) {
 #ifdef _WIN32
-    // Check environment variable to see if we are the child
     char variable_contents[8];
     const DWORD startup_check_var =
         GetEnvironmentVariableA(STARTUP_CHECK_ENV_VAR, variable_contents, 8);
@@ -49,7 +46,6 @@ bool CheckEnvVars(bool* is_child) {
         return true;
     }
 
-    // Don't perform startup checks if we are a child process
     char is_child_s[8];
     const DWORD is_child_len = GetEnvironmentVariableA(IS_CHILD_ENV_VAR, is_child_s, 8);
     if (is_child_len > 0 && std::strncmp(is_child_s, ENV_VAR_ENABLED_TEXT, 8) == 0) {
@@ -73,7 +69,6 @@ bool CheckEnvVars(bool* is_child) {
 
 bool StartupChecks(const char* arg0, bool* has_broken_vulkan, bool perform_vulkan_check) {
 #ifdef _WIN32
-    // Set the startup variable for child processes
     const bool env_var_set = SetEnvironmentVariableA(STARTUP_CHECK_ENV_VAR, ENV_VAR_ENABLED_TEXT);
     if (!env_var_set) {
         fmt::print(stderr, "SetEnvironmentVariableA failed to set {} with error {}\n",
@@ -82,7 +77,6 @@ bool StartupChecks(const char* arg0, bool* has_broken_vulkan, bool perform_vulka
     }
 
     if (perform_vulkan_check) {
-        // Spawn child process that performs Vulkan check
         PROCESS_INFORMATION process_info;
         std::memset(&process_info, '\0', sizeof(process_info));
 
@@ -90,7 +84,6 @@ bool StartupChecks(const char* arg0, bool* has_broken_vulkan, bool perform_vulka
             return false;
         }
 
-        // Wait until the process exits and get exit code from it
         WaitForSingleObject(process_info.hProcess, INFINITE);
         DWORD exit_code = STILL_ACTIVE;
         const int err = GetExitCodeProcess(process_info.hProcess, &exit_code);
@@ -98,7 +91,6 @@ bool StartupChecks(const char* arg0, bool* has_broken_vulkan, bool perform_vulka
             fmt::print(stderr, "GetExitCodeProcess failed with error {}\n", GetLastError());
         }
 
-        // Vulkan is broken if the child crashed (return value is not zero)
         *has_broken_vulkan = (exit_code != 0);
 
         if (CloseHandle(process_info.hProcess) == 0) {
@@ -128,7 +120,6 @@ bool StartupChecks(const char* arg0, bool* has_broken_vulkan, bool perform_vulka
             return false;
         }
 
-        // Get exit code from child process
         int status;
         const int r_val = waitpid(pid, &status, 0);
         if (r_val == -1) {
@@ -136,7 +127,6 @@ bool StartupChecks(const char* arg0, bool* has_broken_vulkan, bool perform_vulka
             fmt::print(stderr, "wait failed with error {}\n", err);
             return false;
         }
-        // Vulkan is broken if the child crashed (return value is not zero)
         *has_broken_vulkan = (status != 0);
     }
 
@@ -161,16 +151,16 @@ bool SpawnChild(const char* arg0, PROCESS_INFORMATION* pi, int flags) {
     std::strncpy(p_name, arg0, 254);
     p_name[254] = '\0';
 
-    const bool process_created = CreateProcessA(nullptr,       // lpApplicationName
-                                                p_name,        // lpCommandLine
-                                                nullptr,       // lpProcessAttributes
-                                                nullptr,       // lpThreadAttributes
-                                                false,         // bInheritHandles
-                                                flags,         // dwCreationFlags
-                                                nullptr,       // lpEnvironment
-                                                nullptr,       // lpCurrentDirectory
-                                                &startup_info, // lpStartupInfo
-                                                pi             // lpProcessInformation
+    const bool process_created = CreateProcessA(nullptr,
+                                                p_name,
+                                                nullptr,
+                                                nullptr,
+                                                false,
+                                                flags,
+                                                nullptr,
+                                                nullptr,
+                                                &startup_info,
+                                                pi
     );
     if (!process_created) {
         fmt::print(stderr, "CreateProcessA failed with error {}\n", GetLastError());
@@ -184,12 +174,10 @@ pid_t SpawnChild(const char* arg0) {
     const pid_t pid = fork();
 
     if (pid == -1) {
-        // error
         const int err = errno;
         fmt::print(stderr, "fork failed with error {}\n", err);
         return pid;
     } else if (pid == 0) {
-        // child
         execlp(arg0, arg0, nullptr);
         const int err = errno;
         fmt::print(stderr, "execl failed with error {}\n", err);

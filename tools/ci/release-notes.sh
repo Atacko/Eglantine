@@ -2,10 +2,6 @@
 
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
-# usage: release-notes.sh <output.md>
-# Env: KIND TAG SHA REPO BRANCH PREV_TAG MACOS_RUNNER ASSET_DIR (default release-assets).
-# Published assets are named eglantine_<tag>_<platform>.<ext>; the download tables include only
-# assets that exist, so one-platform manual builds are supported.
 set -euo pipefail
 
 out="${1:?usage: release-notes.sh <output.md>}"
@@ -68,7 +64,6 @@ commits() { git log --no-merges --pretty='- %s (`%h`)' "$@" 2>/dev/null | head -
   a_pgo=$(linux_cell linux-aarch64-pgo)
   if [[ -n "$x_std$x_pgo$a_std$a_pgo" ]]; then
     cat <<'EOF2'
-## Linux
 
 The AppImage is self-contained (needs glibc 2.39 or newer: Ubuntu 24.04, Fedora 40, Debian 13, Arch): make it executable with `chmod +x` and run it. The tar.gz uses your system Qt and needs Qt 6.8 or newer (Arch, Fedora 41, Debian 13, Ubuntu 25.04 or newer). On Ubuntu 24.04, use the AppImage.
 
@@ -84,7 +79,6 @@ EOF2
   w_pgo=$(link 'MinGW PGO zip' windows-x86_64-pgo.zip)
   if [[ -n "$w_msvc$w_pgo" ]]; then
     cat <<'EOF2'
-## Windows
 
 Windows packages are in-place zip files: extract and run `eglantine.exe`, or `eden-cli.exe` from a terminal.
 
@@ -110,7 +104,6 @@ EOF2
   fi
 
   cat <<'EOF2'
-## Support Eglantine
 
 Eglantine is free and open source. If you would like to help with build machines, hosting and development, you can donate on [Open Collective](https://opencollective.com/eglantine-community).
 EOF2

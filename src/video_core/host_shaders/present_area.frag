@@ -1,6 +1,5 @@
 #version 460 core
 
-// Area sampling based on the public-domain filter by Sam Belliveau and Filippo Tarpini.
 
 layout(location = 0) in vec2 frag_tex_coord;
 layout(location = 0) out vec4 color;
@@ -14,7 +13,6 @@ float PixelCoverage(float start, float end, float pixel) {
     return clamp(end - pixel, 0.0, 1.0) - clamp(start - pixel, 0.0, 1.0);
 }
 
-// Adjacent texels can share one bilinear sample at their weighted centre.
 vec2 SamplePair(float start, float end, float pixel, int count) {
     float first = PixelCoverage(start, end, pixel);
     float second = count > 1 ? PixelCoverage(start, end, pixel + 1.0) : 0.0;

@@ -23,7 +23,7 @@ void RRO(TranslatorVisitor& v, u64 insn, const IR::F32& src) {
 
     v.F(rro.dest_reg, v.ir.FPAbsNeg(src, rro.abs != 0, rro.neg != 0));
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::RRO_reg(u64 insn) {
     RRO(*this, insn, GetFloatReg20(insn));
@@ -37,4 +37,4 @@ void TranslatorVisitor::RRO_imm(u64) {
     throw NotImplementedException("RRO (imm)");
 }
 
-} // namespace Shader::Maxwell
+}

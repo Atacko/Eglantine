@@ -40,4 +40,4 @@ struct HostAdapter {
     HostAdapterKind kind;
 };
 
-} // namespace Network
+}

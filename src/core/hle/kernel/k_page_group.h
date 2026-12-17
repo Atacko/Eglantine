@@ -214,4 +214,4 @@ private:
     const KPageGroup* m_pg{};
 };
 
-} // namespace Kernel
+}

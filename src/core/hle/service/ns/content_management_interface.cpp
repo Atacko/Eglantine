@@ -26,7 +26,7 @@ IContentManagementInterface::IContentManagementInterface(Core::System& system_)
         {601, nullptr, "ListApplicationContentMetaStatus"},
         {605, nullptr, "ListApplicationContentMetaStatusWithRightsCheck"},
         {607, nullptr, "IsAnyApplicationRunning"},
-        {608, nullptr, "Unknown608"}, //21.0.0+
+        {608, nullptr, "Unknown608"},
     };
     // clang-format on
 
@@ -82,4 +82,4 @@ Result IContentManagementInterface::GetUnknown71(Out<u64> out_value_a, Out<u64> 
     R_SUCCEED();
 }
 
-} // namespace Service::NS
+}

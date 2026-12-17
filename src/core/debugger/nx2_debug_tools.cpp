@@ -44,13 +44,9 @@ namespace Core::Nx2Debug {
 using nlohmann::json;
 using namespace std::chrono_literals;
 
-/// Lines the log ring keeps for log_tail.
 constexpr size_t RING_LINES = 20000;
-/// Bytes one read_memory or read_gpu_memory call returns at most.
 constexpr u64 MAX_READ = 64 * 1024;
-/// Bytes one write_memory call writes at most.
 constexpr size_t MAX_WRITE = 4096;
-/// Presented frames one input or input_sequence call holds at most (10 minutes at 60 fps).
 constexpr u64 MAX_INPUT_FRAMES = 36000;
 constexpr size_t MAX_INPUT_STEPS = 1000;
 
@@ -84,12 +80,10 @@ struct ToolState {
     u64 program_id;
     std::filesystem::path dump_directory;
     std::chrono::steady_clock::time_point start{std::chrono::steady_clock::now()};
-    /// Names this session's captures apart from earlier ones in the same dump directory.
     s64 session{std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch())
                     .count()};
     std::string log_filter{Settings::values.log_filter.GetValue()};
-    /// EDEN_NX2_DEBUG_WRITE=1 at launch: write_memory may change guest memory.
     bool write_enabled{[] {
         const char* const value = std::getenv("EDEN_NX2_DEBUG_WRITE");
         return value != nullptr && std::string_view{value} == "1";
@@ -125,12 +119,10 @@ std::string HexAddress(u64 value) {
     return fmt::format("{:#x}", value);
 }
 
-/// A path as UTF-8 with forward slashes, for results and logs.
 std::string PathText(const std::filesystem::path& path) {
     return Common::FS::ToUTF8String(path.generic_u8string());
 }
 
-/// An address as a JSON number or a hex string (0x optional).
 u64 AddressParam(const json& params, const char* name) {
     const json& value = params.at(name);
     if (value.is_number_unsigned()) {
@@ -154,7 +146,6 @@ u64 AddressParam(const json& params, const char* name) {
     return address;
 }
 
-/// The size of a read: 1 to MAX_READ bytes, not wrapping past the end of the address space.
 u64 ReadSize(const json& params, u64 address) {
     const json& value = params.at("size");
     if (!value.is_number_integer() || value.get<s64>() < 1 || value.get<u64>() > MAX_READ) {
@@ -175,9 +166,6 @@ Kernel::KProcess& Application(ToolState& state) {
     return *process;
 }
 
-/// A host pointer to the byte at address, or null when its page is not mapped. GetPointerSilent
-/// reads the page entry as guest cores do, with no commit, log or GPU download; it masks the top
-/// 16 bits, so addresses there would alias and are unmapped instead.
 const u8* GuestByte(Memory::Memory& memory, u64 address) {
     return (address >> 48) == 0 ? memory.GetPointerSilent(address) : nullptr;
 }
@@ -186,7 +174,6 @@ bool IsVulkan() {
     return Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
 }
 
-/// Waits for a future in short slices so a stopping server does not wait out the timeout.
 template <typename T>
 bool WaitReady(const ToolState& state, std::future<T>& future, std::chrono::milliseconds timeout) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -303,7 +290,6 @@ json LogTail(ToolState&, const json& params) {
             matched.push_back(&line);
         }
     }
-    // From the start the newest lines; after a sequence number the oldest ones, to page forward.
     const bool more = matched.size() > limit;
     if (more) {
         if (after == 0) {
@@ -411,7 +397,6 @@ json RejectShaders(ToolState&, const json& params) {
     const bool reject = params.value("reject", true);
     const u64 generation = VideoCore::Nx2Debug::SetRejected(hashes, reject);
     if (NvnHle::HleRunning()) {
-        // The set is kept, but only the emulated GPU's shader cache reads it.
         return {{"rejected", HexList(VideoCore::Nx2Debug::RejectedHashes())},
                 {"applied", false},
                 {"vtx_hle", true},
@@ -478,7 +463,6 @@ json ReadMemory(ToolState& state, const json& params) {
     return result;
 }
 
-/// For experiments only: off unless the emulator was started with EDEN_NX2_DEBUG_WRITE=1.
 json WriteMemory(ToolState& state, const json& params) {
     if (!state.write_enabled) {
         throw std::runtime_error{"write_memory is off: start the emulator with "
@@ -590,9 +574,6 @@ json ReadGpuMemory(ToolState& state, const json& params) {
     return result;
 }
 
-/// Holds the steps on player 1 (or the handheld controller when player 1 is not connected) from
-/// the next present on, and returns once they are done. The injector stops by itself after the
-/// last step; leaving this function by any path removes it.
 json RunInput(ToolState& state, const std::vector<InputStep>& steps, const json& params,
               const ClientGone& client_gone) {
     u64 total = 0;
@@ -690,7 +671,6 @@ json StageHashes(const Probe::DrawInfo& info) {
     return out;
 }
 
-/// Polls until done() or the timeout, in short slices so a stopping server does not wait it out.
 template <typename Done>
 void PollFor(const ToolState& state, std::chrono::milliseconds timeout, Done&& done) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -711,7 +691,6 @@ json NvnDraws(ToolState& state, const json& params) {
     const bool running = Probe::ArmCensus(presents);
     Probe::Census census = Probe::LastCensus();
     if (!running) {
-        // Armed just now: wait for the first full frame.
         PollFor(state, 3s, [&] {
             census = Probe::LastCensus();
             return census.present > before;
@@ -938,7 +917,7 @@ Handlers MakeHandlers(const std::shared_ptr<ToolState>& state) {
     };
 }
 
-} // Anonymous namespace
+}
 
 u64 ParseShaderHash(std::string_view text) {
     const std::string_view digits =
@@ -978,7 +957,6 @@ json NvnStatsFromLog(std::span<const std::string> lines, size_t census_lines) {
         }
         return nullptr;
     };
-    // The lines of the latest report starting at a header line; `part` marks its other lines.
     const auto block = [&](std::string_view header, std::string_view part, size_t keep,
                            size_t& total) {
         json out = json::array();
@@ -1108,7 +1086,6 @@ GuestSearch SearchGuestMemory(Memory::Memory& memory, std::span<const u8> patter
                               u64 end, size_t max_hits,
                               std::chrono::steady_clock::time_point deadline) {
     GuestSearch search{.hits = {}, .next = end, .complete = true, .scanned = 0};
-    // The bytes of a run of mapped pages that a match starting there could still need.
     std::vector<u8> window;
     window.reserve(Memory::YUZU_PAGESIZE + pattern.size());
     for (u64 address = start; address < end;) {
@@ -1239,7 +1216,6 @@ Service::~Service() {
     state->stopping.store(true, std::memory_order_relaxed);
     VideoCore::Nx2Debug::EndSession();
     server.reset();
-    // A skip set left by a client does not outlive the boot it was made for.
     VideoCommon::NvnDrawProbe::Reset();
     Common::Log::SetRingCapacity(0);
 }
@@ -1274,4 +1250,4 @@ std::unique_ptr<Service> MaybeStartService(System& system, std::string title, u6
     }
 }
 
-} // namespace Core::Nx2Debug
+}

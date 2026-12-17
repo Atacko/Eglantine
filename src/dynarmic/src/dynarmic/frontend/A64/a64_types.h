@@ -126,7 +126,7 @@ inline Vec operator+(Vec vec, size_t number) {
     return static_cast<Vec>(new_vec);
 }
 
-}  // namespace Dynarmic::A64
+}
 
 template<>
 struct fmt::formatter<Dynarmic::A64::Reg> : fmt::formatter<std::string> {

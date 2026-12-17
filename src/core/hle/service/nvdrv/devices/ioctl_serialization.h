@@ -38,19 +38,16 @@ NvResult WrapGeneric(F&& callable, std::span<const u8> input, std::span<const u8
     constexpr bool HasInlInVarArg  = !std::is_same_v<InlInVarArg, Null>;
     constexpr bool HasInlOutVarArg = !std::is_same_v<InlOutVarArg, Null>;
 
-    // Declare the fixed-size input value.
     FixedArg fixed{};
     size_t var_offset = 0;
 
     if constexpr (HasFixedArg) {
-        // Read the fixed-size input value.
         var_offset = (std::min)(sizeof(FixedArg), input.size());
         if (var_offset > 0) {
             std::memcpy(&fixed, input.data(), var_offset);
         }
     }
 
-    // Read the variable-sized inputs.
     const size_t num_var_args = HasVarArg ? ((input.size() - var_offset) / sizeof(VarArg)) : 0;
     std::vector<VarArg> var_args(num_var_args);
     if constexpr (HasVarArg) {
@@ -67,14 +64,11 @@ NvResult WrapGeneric(F&& callable, std::span<const u8> input, std::span<const u8
         }
     }
 
-    // Construct inline output data.
     const size_t num_inl_out_var_args = HasInlOutVarArg ? (inline_output.size() / sizeof(InlOutVarArg)) : 0;
     std::vector<InlOutVarArg> inl_out_var_args(num_inl_out_var_args);
 
-    // Perform the call.
     NvResult result = callable(fixed, var_args, inl_in_var_args, inl_out_var_args);
 
-    // Copy outputs.
     if constexpr (HasFixedArg) {
         if (output.size() > 0) {
             std::memcpy(output.data(), &fixed, (std::min)(output.size(), sizeof(FixedArg)));
@@ -88,14 +82,12 @@ NvResult WrapGeneric(F&& callable, std::span<const u8> input, std::span<const u8
         }
     }
 
-    // Copy inline outputs.
     if constexpr (HasInlOutVarArg) {
         if (num_inl_out_var_args > 0) {
             std::memcpy(inline_output.data(), inl_out_var_args.data(), num_inl_out_var_args * sizeof(InlOutVarArg));
         }
     }
 
-    // We're done.
     return result;
 }
 
@@ -159,4 +151,4 @@ NvResult WrapFixedInlIn(Self* self, F&& callable, std::span<const u8> input, std
 
 // clang-format on
 
-} // namespace Service::Nvidia::Devices
+}

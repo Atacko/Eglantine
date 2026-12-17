@@ -50,8 +50,6 @@ Result Discover(const std::filesystem::path& root, bool deep, Supported supporte
             add_file(path / "main");
         }
     };
-    // A storage holds exefs/ directly, or one program/<index>/exefs/ per program of the
-    // application (multi-program dumps).
     const auto probe_storage = [&](const fs::path& storage) {
         probe(storage / "exefs");
         std::error_code ec;
@@ -124,4 +122,4 @@ Result Discover(const std::filesystem::path& root, bool deep, Supported supporte
     return result;
 }
 
-} // namespace GameListDiscovery
+}

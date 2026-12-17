@@ -13,4 +13,4 @@ ISaveDataTransferProhibiter::ISaveDataTransferProhibiter(Core::System& system_)
 
 ISaveDataTransferProhibiter::~ISaveDataTransferProhibiter() = default;
 
-} // namespace Service::FileSystem
+}

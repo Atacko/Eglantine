@@ -11,7 +11,6 @@
 
 namespace Kernel::Svc {
 
-/// Get which CPU core is executing the current thread
 int32_t GetCurrentProcessorNumber(Core::System& system) {
     LOG_TRACE(Kernel_SVC, "called");
     return static_cast<int32_t>(system.CurrentPhysicalCore().CoreIndex());
@@ -25,4 +24,4 @@ int32_t GetCurrentProcessorNumber64From32(Core::System& system) {
     return GetCurrentProcessorNumber(system);
 }
 
-} // namespace Kernel::Svc
+}

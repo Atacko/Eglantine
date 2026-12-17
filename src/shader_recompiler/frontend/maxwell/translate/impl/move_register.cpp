@@ -26,7 +26,7 @@ void MOV(TranslatorVisitor& v, u64 insn, const IR::U32& src, bool is_mov32i = fa
     }
     v.X(mov.dest_reg, src);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::MOV_reg(u64 insn) {
     if (env.IsNativeProgram() && ((insn >> 39) & 15) == 0 && ((insn >> 44) & 15) == 10) {
@@ -54,4 +54,4 @@ void TranslatorVisitor::MOV32I(u64 insn) {
     MOV(*this, insn, GetImm32(insn), true);
 }
 
-} // namespace Shader::Maxwell
+}

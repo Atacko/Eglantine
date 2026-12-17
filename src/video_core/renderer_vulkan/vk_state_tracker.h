@@ -20,7 +20,7 @@ namespace Tegra {
 namespace Control {
 struct ChannelState;
 }
-} // namespace Tegra
+}
 
 namespace Vulkan {
 
@@ -78,7 +78,7 @@ enum : u8 {
 };
 static_assert(Last <= (std::numeric_limits<u8>::max)());
 
-} // namespace Dirty
+}
 
 class StateTracker {
     using Maxwell = Tegra::Engines::Maxwell3D::Regs;
@@ -316,7 +316,6 @@ public:
 
     void ChangeChannel(Tegra::Control::ChannelState& channel_state);
 
-    /// Stops using the bound channel's flags, for when it goes away.
     void ClearChannel() {
         flags = &default_flags;
     }
@@ -352,4 +351,4 @@ private:
     f32 depth_clamp_max{};
 };
 
-} // namespace Vulkan
+}

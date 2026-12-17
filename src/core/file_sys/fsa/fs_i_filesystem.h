@@ -108,7 +108,6 @@ public:
         R_RETURN(this->DoQueryEntry(dst, dst_size, src, src_size, query, path));
     }
 
-    // These aren't accessible as commands
     Result CommitProvisionally(s64 counter) {
         R_RETURN(this->DoCommitProvisionally(counter));
     }
@@ -187,7 +186,6 @@ private:
         R_THROW(ResultNotImplemented);
     }
 
-    // These aren't accessible as commands
     Result DoCommitProvisionally(s64 counter) {
         R_THROW(ResultNotImplemented);
     }
@@ -203,4 +201,4 @@ private:
     Service::FileSystem::VfsDirectoryServiceWrapper backend;
 };
 
-} // namespace FileSys::Fsa
+}

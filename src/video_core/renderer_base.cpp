@@ -47,4 +47,4 @@ void RendererBase::RequestScreenshot(void* data, std::function<void(bool)> callb
     renderer_settings.screenshot_requested = true;
 }
 
-} // namespace VideoCore
+}

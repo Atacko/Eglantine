@@ -34,4 +34,4 @@ struct PolyfillOptions {
 void Optimize(IR::Block& block, const A32::UserConfig& conf, const Optimization::PolyfillOptions& polyfill_options);
 void Optimize(IR::Block& block, const A64::UserConfig& conf, const Optimization::PolyfillOptions& polyfill_options);
 
-}  // namespace Dynarmic::Optimization
+}

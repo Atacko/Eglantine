@@ -140,7 +140,6 @@ void MirrorPages::TakeInvalid(u64 offset, u64 length, std::vector<std::pair<u64,
         const u64 mask = (count == 64 ? ~u64{0} : ((u64{1} << count) - 1)) << bit;
         const u64 invalid = ~valid[word] & mask;
         if (invalid == mask) {
-            // A whole stretch of invalid pages (the common first use).
             if (!in_run) {
                 run_begin = page;
                 in_run = true;
@@ -189,7 +188,6 @@ void Context::Impl::AttachStorageState(Pool& pool, PoolMirror& mirror) {
             pool.size, line_guard_stats, replay_thread.get_id());
     }
     if (memory != nullptr && (mirror.monitor || mirror.line_guard)) {
-        // Runs on the guest thread whose access hit an armed page, before the access lands.
         memory->SetAccessCallback(
             mirror.track_id, [monitor = mirror.monitor, guard = mirror.line_guard,
                               base = pool.address](u64 va, u64 size) {
@@ -213,10 +211,6 @@ void Context::Impl::AttachStorageState(Pool& pool, PoolMirror& mirror) {
 }
 
 PoolMirror* Context::Impl::VramMirror(Pool& pool, bool create, bool storage) {
-    // EDEN_NX2_TRY_VTXCOV_BIGPOOL: a read-only mirror of a pool over the TRY_STORAGE_VRAM limit
-    // stays read-only, and the pool gets no storage mirror (the limit bounds what raw-global
-    // dispatches copy in and snapshot); its storage ranges stay in guest memory, whose writes
-    // (NotePoolWrite) make the read-only mirror's pages stale.
     const bool big_read_only = (vtxcov & VTXCOV_BIGPOOL) != 0 && try_storage_vram &&
                                pool.size > try_storage_vram_max_bytes;
     if (pool.vram_mirror) {
@@ -224,12 +218,9 @@ PoolMirror* Context::Impl::VramMirror(Pool& pool, bool create, bool storage) {
             return nullptr;
         }
         if (storage && !pool.vram_mirror->storage && create) {
-            // A read-only mirror takes its first written storage range: from here on it is a
-            // storage mirror (raw table, raw-writing snapshots, write-back merges). Its valid
-            // pages stay valid: raw writes made them stale while it was read-only.
             AttachStorageState(pool, *pool.vram_mirror);
             pool_generation.fetch_add(1, std::memory_order_release);
-            ++ro_alias_generation; // the mirror alias table's target changed
+            ++ro_alias_generation;
             stats.vram_mirrors_promoted.fetch_add(1, std::memory_order_relaxed);
         }
         return pool.vram_mirror.get();
@@ -249,19 +240,15 @@ PoolMirror* Context::Impl::VramMirror(Pool& pool, bool create, bool storage) {
         return nullptr;
     };
     if ((vtxcov & VTXCOV_BIGPOOL) != 0 && pool.size > try_storage_vram_max_bytes) {
-        // Read-only mirrors of any size (the budget below still holds); a storage one is not
-        // refused for good, so a later read-only use may still mirror the pool.
         if (storage && try_storage_vram) {
             return nullptr;
         }
     } else if (pool.size > try_storage_vram_max_bytes && (try_storage_vram || !storage)) {
         if (!storage && !try_storage_vram) {
-            return nullptr; // only a read-only mirror is too big; a storage one is not limited
+            return nullptr;
         }
         return refuse("TRY_STORAGE_VRAM pool-size limit");
     }
-    // Read-only mirrors leave half of the budget to the storage ones (and are not refused for
-    // good: a written storage range may still make the pool's mirror).
     if (!storage && vram_mirror_bytes + pool.size > debug.pool_mirror_max_bytes / 2) {
         return nullptr;
     }
@@ -308,13 +295,13 @@ PoolMirror* Context::Impl::VramMirror(Pool& pool, bool create, bool storage) {
     vram_mirrored.push_back(&pool);
     vram_mirror_bytes += pool.size;
     if (storage) {
-        pool_generation.fetch_add(1, std::memory_order_release); // the raw table gains the pool
+        pool_generation.fetch_add(1, std::memory_order_release);
     }
     stats.vram_mirrors.fetch_add(1, std::memory_order_relaxed);
     if (!storage) {
         stats.vram_mirrors_read_only.fetch_add(1, std::memory_order_relaxed);
     }
-    ++ro_alias_generation; // the alias table gains this mirror
+    ++ro_alias_generation;
     LOG_INFO(Render_Vulkan, "[nvn] pool {:#x} ({:#x} bytes, flags {:#x}) has a {}VRAM mirror ({} MiB "
                             "in {} mirrors)",
              pool.address, pool.size, pool.flags, storage ? "" : "read-only ",
@@ -323,7 +310,6 @@ PoolMirror* Context::Impl::VramMirror(Pool& pool, bool create, bool storage) {
 }
 
 VtxCov Context::Impl::ReadOnlyMirrorMiss(const Pool& pool) const {
-    // The rules of VramMirror(pool, true, false), in its order.
     if (!vtx_mirror) {
         return VtxCov::FewDraws;
     }
@@ -349,7 +335,7 @@ bool Context::Impl::MirrorCurrent(Pool& pool, u64 offset, u64 size) {
     }
     if (mirror->write_epoch &&
         mirror->write_epoch->load(std::memory_order_acquire) == mirror->epoch_clean) {
-        return true; // no page of the pool was written since the last whole-pool collect
+        return true;
     }
     VC::GuestMemory* const memory = guest.load(std::memory_order_acquire);
     return memory == nullptr || !memory->AnyWritten(mirror->track_id, pool.address + offset, size);
@@ -364,18 +350,13 @@ void Context::Impl::MirrorCollectCpuWrites(Pool& pool, PoolMirror& mirror, u64 o
     if (mirror.write_epoch) {
         epoch = mirror.write_epoch->load(std::memory_order_acquire);
         if (epoch == mirror.epoch_clean) {
-            return; // nothing was written since a collect that left no page dirty
+            return;
         }
-        // Something was: collect the whole pool (a pool's dirty bitmap is small, and a page
-        // invalidated early is only ever copied again when used), so the next check is free.
         offset = 0;
         size = pool.size;
     }
-    // Pages the CPU wrote since they were copied in are copied again.
     thread_local std::vector<std::pair<u64, u64>> written;
     written.clear();
-    // Invalid read-only pages have no contents to protect until MirrorArmRuns copies them
-    // again. Keep the storage mirror's write-back and access tracking unchanged.
     if (mirror.storage) {
         memory->TakeWritten(mirror.track_id, pool.address + offset, size, written);
     } else {
@@ -389,7 +370,7 @@ void Context::Impl::MirrorCollectCpuWrites(Pool& pool, PoolMirror& mirror, u64 o
         }
     }
     if (mirror.write_epoch) {
-        mirror.epoch_clean = epoch; // read before the collect: a write in between shows as a change
+        mirror.epoch_clean = epoch;
     }
 }
 
@@ -463,8 +444,6 @@ void Context::Impl::MirrorArmRuns(Pool& pool, PoolMirror& mirror, VC::GuestMemor
     for (size_t i = first_new; i < runs.size(); ++i) {
         const auto [begin, end] = runs[i];
         if (memory != nullptr) {
-            // Tracked from now on: a CPU write after this point is seen at the next use. The copy
-            // runs on the GPU later and reads the guest bytes as they are then (at least as new).
             memory->Arm(mirror.track_id, pool.address + begin, end - begin);
         }
         stats.vram_copy_in_runs.fetch_add(1, std::memory_order_relaxed);
@@ -542,9 +521,8 @@ void Context::Impl::ReleaseVramMirror(Pool& pool) {
             }
         }
     }
-    ++ro_alias_generation; // the alias table loses this mirror
+    ++ro_alias_generation;
     vram_mirror_bytes -= pool.size;
-    // The buffer goes with the pool, after the last submission that used it completed.
 }
 
 u64 MirrorPages::ValidPages() const {
@@ -555,4 +533,4 @@ u64 MirrorPages::ValidPages() const {
     return count;
 }
 
-} // namespace Vulkan::Nvn
+}

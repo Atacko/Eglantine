@@ -86,10 +86,8 @@ double Ms(Clock::duration d) {
 }
 
 std::atomic<bool> g_enabled{};
-/// The recorder and open Windows: events are counted while above zero.
 std::atomic<int> g_counting{};
 
-// Events are counted in per-thread shards: CPU write events come from every guest core at once.
 struct alignas(64) Shard {
     std::array<std::atomic<u64>, NumEvents> count{};
     std::array<std::atomic<u64>, NumEvents> ns{};
@@ -149,7 +147,6 @@ std::vector<EventTimes> EventDifference(const EventTotals& before, const EventTo
     return result;
 }
 
-// Guest thread CPU times, read from the core's source.
 std::mutex g_guest_mutex;
 GuestThreadSource g_guest_source{};
 
@@ -171,8 +168,6 @@ GuestSnapshot TakeGuestSnapshot() {
     return snap;
 }
 
-/// The busiest guest threads between two snapshots, in host ms (the guest clock is scaled by
-/// how far it moved against wall time).
 std::vector<GuestThreadTimes> GuestDifference(const GuestSnapshot& before,
                                               const GuestSnapshot& after, size_t limit) {
     std::vector<GuestThreadTimes> result;
@@ -271,8 +266,6 @@ std::vector<GpuThreadTimes> GpuDifference(const std::vector<GpuSnapshot>& before
     return result;
 }
 
-// Host thread times: Linux's per-thread scheduler statistics (time on a CPU and time runnable
-// but waiting for one, in ns), sampled every 20 ms on a thread of their own.
 struct TaskTimes {
     int tid{};
     u64 run_ns{};
@@ -323,8 +316,6 @@ HostSample TakeHostSample() {
         ::closedir(dir);
     }
     if (const auto stat = ReadSmallFile("/proc/self/stat")) {
-        // Fields after the command name, which may hold spaces: state is field 3, minflt 10,
-        // majflt 12.
         if (const size_t close = stat->rfind(')'); close != std::string::npos) {
             unsigned long long minflt = 0;
             unsigned long long majflt = 0;
@@ -368,7 +359,6 @@ struct State {
     bool has_last{};
     Clock::time_point last_entered;
     Clock::time_point last_paced;
-    /// The previous present's parts, which fall inside the frame that ends at this one.
     Clock::duration last_fence{};
     Clock::duration last_composite{};
     Clock::duration last_pace{};
@@ -396,7 +386,7 @@ State& GetState() {
 
 struct Sampler {
     std::mutex mutex;
-    std::deque<HostSample> samples; ///< The last 6 s
+    std::deque<HostSample> samples;
     std::unordered_map<int, std::string> names;
     std::jthread thread;
 };
@@ -407,8 +397,6 @@ Sampler& GetSampler() {
 }
 
 #ifdef __linux__
-/// Host thread times between two samples: the busiest `limit` threads, plus any that waited long
-/// for a CPU. `names` caches thread names by tid.
 std::vector<HostThreadTimes> HostDifference(const HostSample& before, const HostSample& after,
                                             std::unordered_map<int, std::string>& names,
                                             size_t limit) {
@@ -431,7 +419,6 @@ std::vector<HostThreadTimes> HostDifference(const HostSample& before, const Host
     std::sort(host.begin(), host.end(),
               [](const HostThreadTimes& a, const HostThreadTimes& b) { return a.cpu_ms > b.cpu_ms; });
     if (host.size() > limit) {
-        // Keep the threads that waited long for a CPU even when they ran little.
         const double long_wait = 5.0 * std::max(1.0, Ms(after.when - before.when) / 100.0);
         std::stable_partition(host.begin() + limit, host.end(),
                               [&](const HostThreadTimes& t) { return t.run_queue_ms >= long_wait; });
@@ -473,7 +460,6 @@ void FillHost(Spike& spike, Clock::time_point start, Clock::time_point end) {
 #endif
 }
 
-/// Records a finished spike (state mutex held).
 void Finish(State& state, Spike spike) {
     const auto now = Clock::now();
     if (now - state.log_window > std::chrono::seconds{1}) {
@@ -495,8 +481,6 @@ void Finish(State& state, Spike spike) {
     }
 }
 
-/// Finishes the pending spikes the host samples now cover (state mutex held). `all` finishes
-/// every one, with host times or without.
 void FinishPending(State& state, std::optional<Clock::time_point> covered, bool all) {
     auto& pending = state.pending;
     for (auto it = pending.begin(); it != pending.end();) {
@@ -551,7 +535,6 @@ void StartFromEnvironment() {
             std::scoped_lock lock{state.mutex};
             state.min_ms = ms;
         }
-        // EDEN_NX2_SPIKES_RATIO=<x>: a spike must also be x times the median (default 2).
         if (const char* const ratio = std::getenv("EDEN_NX2_SPIKES_RATIO"); ratio != nullptr) {
             const double value_ratio = std::atof(ratio);
             if (value_ratio > 0.0) {
@@ -564,7 +547,7 @@ void StartFromEnvironment() {
     });
 }
 
-} // Anonymous namespace
+}
 
 bool Enabled() {
     return g_enabled.load(std::memory_order_relaxed);
@@ -602,7 +585,6 @@ void SetEnabled(bool enabled) {
     g_counting.fetch_sub(1, std::memory_order_relaxed);
     FinishPending(state, std::nullopt, true);
     lock.unlock();
-    // Joined without the state mutex: the sampler takes it.
     GetSampler().thread = {};
     lock.lock();
     Profile::g_publish.store(false, std::memory_order_relaxed);
@@ -695,8 +677,6 @@ void OnPresent(Clock::time_point entered, Clock::time_point waited, Clock::time_
                     s.log.push_back(lines[i].text);
                 }
             }
-            // The frame is the previous present to this one; the host samples are taken every
-            // 20 ms, so the sampler finishes the spike once one lands after it.
             pending.start = state.last_entered;
             pending.end = entered;
             state.pending.push_back(std::move(pending));
@@ -712,7 +692,6 @@ void OnPresent(Clock::time_point entered, Clock::time_point waited, Clock::time_
 #ifndef __linux__
     FinishPending(state, std::nullopt, true);
 #else
-    // A sampler that stopped answering must not hold spikes back for ever.
     for (const auto& pending : state.pending) {
         if (entered - pending.end > std::chrono::seconds{1}) {
             FinishPending(state, std::nullopt, true);
@@ -846,4 +825,4 @@ WindowReport Window::Finish(size_t max_threads) {
     return report;
 }
 
-} // namespace VideoCommon::Nx2Spikes
+}

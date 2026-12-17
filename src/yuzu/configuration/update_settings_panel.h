@@ -12,7 +12,6 @@
 class QLabel;
 class QPushButton;
 
-// The button of the Updates settings that checks the chosen release channel now.
 class UpdateSettingsPanel : public QWidget {
     Q_OBJECT
 
@@ -22,7 +21,6 @@ public:
         Settings::UpdateVariant variant;
     };
 
-    // `choice` gives the release channel and build type shown in the settings, applied or not.
     explicit UpdateSettingsPanel(std::function<Choice()> choice, QWidget* parent = nullptr);
     ~UpdateSettingsPanel() override;
 

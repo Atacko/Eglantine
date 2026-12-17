@@ -18,12 +18,12 @@ IDaemonController::IDaemonController(Core::System& system_)
         {2, D<&IDaemonController::GetGlobalAutoUploadSetting>, "GetGlobalAutoUploadSetting"},
         {3, D<&IDaemonController::SetGlobalAutoUploadSetting>, "SetGlobalAutoUploadSetting"},
         {4, D<&IDaemonController::RunTransferTaskAutonomyRegistration>, "RunTransferTaskAutonomyRegistration"},
-        {5, D<&IDaemonController::GetGlobalAutoDownloadSetting>, "GetGlobalAutoDownloadSetting"}, // 11.0.0+
-        {6, D<&IDaemonController::SetGlobalAutoDownloadSetting>, "SetGlobalAutoDownloadSetting"}, // 11.0.0+
+        {5, D<&IDaemonController::GetGlobalAutoDownloadSetting>, "GetGlobalAutoDownloadSetting"},
+        {6, D<&IDaemonController::SetGlobalAutoDownloadSetting>, "SetGlobalAutoDownloadSetting"},
         {10, nullptr, "CreateForbiddenSaveDataInidication"},
         {11, D<&IDaemonController::StopAutonomyTaskExecution>, "StopAutonomyTaskExecution"},
         {12, D<&IDaemonController::GetAutonomyTaskStatus>, "GetAutonomyTaskStatus"},
-        {13, nullptr, "Unknown13_20_0_0_Plus"}, // 20.0.0+
+        {13, nullptr, "Unknown13_20_0_0_Plus"},
     };
     // clang-format on
 
@@ -70,11 +70,9 @@ Result IDaemonController::RunTransferTaskAutonomyRegistration(Common::UUID user_
                                                               u64 application_id) {
     LOG_INFO(Service_OLSC, "called, user_id={} application_id={:016X}", user_id.FormattedString(),
              application_id);
-    // Simulate starting an autonomy task: set status to 1 (running) then back to 0 (idle)
     AppKey key{user_id, application_id};
-    autonomy_task_status_[key] = 1; // running
-    // TODO: In a real implementation this would be asynchronous. We'll immediately set to idle.
-    autonomy_task_status_[key] = 0; // idle
+    autonomy_task_status_[key] = 1;
+    autonomy_task_status_[key] = 0;
     R_SUCCEED();
 }
 
@@ -106,4 +104,4 @@ Result IDaemonController::GetAutonomyTaskStatus(Out<u8> out_status, Common::UUID
     R_SUCCEED();
 }
 
-} // namespace Service::OLSC
+}

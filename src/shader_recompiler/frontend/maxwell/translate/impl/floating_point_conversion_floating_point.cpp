@@ -72,7 +72,6 @@ void F2F(TranslatorVisitor& v, u64 insn, const IR::F16F32F64& src_a, bool abs) {
         switch (f2f.RoundingOperation()) {
         case RoundingOp::None:
         case RoundingOp::Pass:
-            // Make sure NANs are handled properly
             switch (f2f.src_size) {
             case FloatFormat::F16:
                 input = v.ir.FPAdd(input, v.ir.FPConvert(16, v.ir.Imm32(0.0f)), fp_control);
@@ -121,7 +120,7 @@ void F2F(TranslatorVisitor& v, u64 insn, const IR::F16F32F64& src_a, bool abs) {
         throw NotImplementedException("Invalid dest format {}", f2f.dst_size.Value());
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::F2F_reg(u64 insn) {
     union {
@@ -210,4 +209,4 @@ void TranslatorVisitor::F2F_imm([[maybe_unused]] u64 insn) {
     F2F(*this, insn, src_a, f2f.abs != 0);
 }
 
-} // namespace Shader::Maxwell
+}

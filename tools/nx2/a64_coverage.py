@@ -2,9 +2,6 @@
 
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Report which AArch64 encodings in NSO .text segments are not decoded by dynarmic.
-# Usage: a64_coverage.py <a64.inc> <nso> [<nso> ...]
-# The NSO files are only read.
 import struct
 import sys
 from collections import Counter
@@ -83,7 +80,6 @@ def load_patterns(inc):
     return pats
 
 
-# Named ARMv8.1+ encodings, for labelling what dynarmic rejects.
 NAMED = [
     ("LSE atomic (LDADD/LDCLR/LDEOR/LDSET/LD[SU]MAX/MIN)", 0x3F208C00, 0x38200000),
     ("LSE SWP", 0x3F20FC00, 0x38208000),
@@ -143,7 +139,6 @@ def main():
                 ex = int(unk[hit][0])
                 print(f"  {c:9d}  {name}  (e.g. {ex:08x})")
         rest = unk[~named]
-        # Group the remainder by the top 11 bits (rough instruction class).
         groups = Counter((int(x) >> 21) for x in rest)
         examples = {}
         for x in rest:

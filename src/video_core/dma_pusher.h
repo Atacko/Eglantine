@@ -51,14 +51,6 @@ enum class SubmissionMode : u32 {
     IncreaseOnce = 5
 };
 
-// Note that, traditionally, methods are treated as 4-byte addressable locations, and hence
-// their numbers are written down multiplied by 4 in Docs. Here we are not multiply by 4.
-// So the values you see in docs might be multiplied by 4.
-// Register documentation:
-// https://github.com/NVIDIA/open-gpu-doc/blob/ab27fc22db5de0d02a4cabe08e555663b62db4d4/classes/host/cla26f.h
-//
-// Register Description (approx):
-// https://github.com/NVIDIA/open-gpu-doc/blob/ab27fc22db5de0d02a4cabe08e555663b62db4d4/manuals/volta/gv100/dev_pbdma.ref.txt
 enum class BufferMethods : u32 {
     BindObject = 0x0,
     Illegal = 0x1,
@@ -124,18 +116,10 @@ struct CommandList final {
 
     boost::container::small_vector<CommandListHeader, 512> command_lists;
     boost::container::small_vector<CommandHeader, 512> prefetch_command_list;
-    /// EDEN_NX2_PB_CHECK: hash of each entry's words when it was submitted.
     std::vector<u64> submit_hashes;
-    /// The entries' words when they were submitted (NX2), each entry's at submitted_offsets[i]:
-    /// executed instead of the memory, which the game may already be refilling for a later frame.
     std::vector<CommandHeader> submitted_words;
     std::vector<u32> submitted_offsets;
-    /// Entries (ascending) not copied when submitted, because a GPU map still queued covers them:
-    /// DmaPusher::Push copies them after the map, and until then they read memory.
     std::vector<u32> deferred_entries;
-    /// DmaPusher::suspensions when the words were copied. A list copied during a suspension, or
-    /// that waited behind one, reads memory instead: games write the commands it runs before they
-    /// release the acquire.
     u64 snapshot_suspensions = 0;
     size_t front_deferred_cursor{};
     u32 front_deferred_index{};
@@ -154,7 +138,6 @@ struct CommandList final {
     }
 };
 
-/// FNV-1a over pushbuffer words (EDEN_NX2_PB_CHECK).
 inline u64 HashPushbufferWords(std::span<const u32> words) {
     u64 hash = 0xcbf29ce484222325ULL;
     for (const u32 word : words) {
@@ -163,28 +146,19 @@ inline u64 HashPushbufferWords(std::span<const u32> words) {
     return hash;
 }
 
-/// @brief The DmaPusher class implements DMA submission to FIFOs, providing an area of memory that the
-/// emulated app fills with commands and tells PFIFO to process. The pushbuffers are then assembled
-/// into a "command stream" consisting of 32-bit words that make up "commands".
-/// See https://envytools.readthedocs.io/en/latest/hw/fifo/dma-pusher.html#fifo-dma-pusher for
-/// details on this implementation.
 class DmaPusher final {
 public:
-    /// Counts suspensions on a semaphore acquire and the resumes after them, so it is odd while
-    /// the channel is suspended (see CommandList::snapshot_suspensions).
     std::atomic<u64> suspensions{0};
 
     explicit DmaPusher(Core::System& system_, MemoryManager& memory_manager_, Control::ChannelState& channel_state_);
     ~DmaPusher();
 
     void Push(CommandList&& entries) {
-        // Copied during a suspension, or behind one: copy again now, unless still suspended.
         const u64 now = suspensions.load(std::memory_order_acquire);
         if (!entries.submitted_offsets.empty() && (now & 1) == 0) {
             if (ResnapshotEnabled() && entries.snapshot_suspensions != now) {
                 RefreshSnapshot(entries, now);
             } else if (!entries.deferred_entries.empty()) {
-                // Behind a GPU map when submitted: the map has run by now (GPU::MapInOrder).
                 RefreshDeferredEntries(entries);
             }
         }
@@ -193,7 +167,6 @@ public:
 
     void DispatchCalls();
 
-    /// Switch 2: true while the channel is suspended on a semaphore acquire.
     [[nodiscard]] bool HasPendingAcquire() const {
         return puller.HasPendingAcquire();
     }
@@ -220,13 +193,11 @@ private:
     GPUVAddr written_gpu_page{~GPUVAddr{0}};
     u64 written_map_serial{~u64{0}};
     std::optional<u64> written_device_page;
-    /// Returns how many words were processed: fewer than given when a semaphore acquire
-    /// suspended the channel.
     size_t ProcessCommands(std::span<const CommandHeader> commands, size_t word_offset = 0,
                            bool owned_words = false);
     size_t ProcessCommandsFront(std::span<const CommandHeader> commands, size_t word_offset,
                                 bool owned_words);
-    size_t command_resume_offset{}; ///< Words of the current entry done before a suspension
+    size_t command_resume_offset{};
 
     void SetState(const CommandHeader& command_header);
 
@@ -240,19 +211,13 @@ private:
     void WatchArgument(u32 method, u32 argument) const;
 
 public:
-    /// Logs the GPFIFO entry being processed (and the one before it), read through the GPU MMU
-    /// and straight from guest memory, to find pushbuffer desyncs. Debug aid for Switch 2.
     void DumpCurrentEntry(const char* reason);
     void CheckSubmitHash(const CommandListHeader& header, u64 submit_hash);
     void RecordParsedEntry(const CommandListHeader& header, std::span<const CommandHeader> commands);
-    /// Whether the entry lies on device pages the GPU has written (NX2).
     bool IsGpuWrittenCommands(GPUVAddr address, size_t size);
-    /// Refreshes the list from its first unfinished entry, as of suspension count `now`.
     void RefreshSnapshot(CommandList& list, u64 now, size_t first_entry = 0);
-    /// Copies the list's deferred entries (CommandList::deferred_entries) from memory.
     void RefreshDeferredEntries(CommandList& list);
 
-    /// EDEN_NX2_RESNAPSHOT=0 turns snapshot refreshes off.
     static bool ResnapshotEnabled() {
         static const bool enabled = [] {
             const char* value = std::getenv("EDEN_NX2_RESNAPSHOT");
@@ -260,30 +225,25 @@ public:
         }();
         return enabled;
     }
-    /// Reads a command list on pages the GPU wrote into command_headers, from the copies the
-    /// buffer cache made after the work that wrote them or from guest memory for pages flushed
-    /// since. False when not all are current (or the list isn't GPU-written): the caller drains,
-    /// flushes and reads guest memory.
     bool ReadGpuWrittenCommands(GPUVAddr address, u32 count);
-    /// Brings command list words the GPU wrote (still only in host buffers) to guest memory.
     void FlushGpuWrittenCommands(GPUVAddr address, size_t size);
 
 private:
 
 public:
-    Common::ScratchBuffer<CommandHeader> command_headers; ///< Buffer for list of commands fetched at once
+    Common::ScratchBuffer<CommandHeader> command_headers;
 
-    std::deque<CommandList> dma_pushbuffer; ///< Queue of command lists to be processed
-    std::size_t dma_pushbuffer_subindex{};  ///< Index within a command list within the pushbuffer
+    std::deque<CommandList> dma_pushbuffer;
+    std::size_t dma_pushbuffer_subindex{};
 
     struct DmaState {
-        u32 method;            ///< Current method
-        u32 subchannel;        ///< Current subchannel
-        u32 method_count;      ///< Current method count
-        u32 length_pending;    ///< Large NI command length pending
-        GPUVAddr dma_get;      ///< Currently read segment
-        u64 dma_word_offset;   ///< Current word offset from address
-        bool non_incrementing; ///< Current command's NI flag
+        u32 method;
+        u32 subchannel;
+        u32 method_count;
+        u32 length_pending;
+        GPUVAddr dma_get;
+        u64 dma_word_offset;
+        bool non_incrementing;
         bool is_last_call;
     };
 
@@ -293,24 +253,18 @@ public:
 
     DmaState dma_state{};
 
-    // Switch 2: methods whose data continues in a later GPFIFO entry, set aside while other
-    // command buffers run (NVN interleaves several, so more than one can be pending).
     struct ParkedMethod {
         u32 method;
         u32 subchannel;
         u32 method_count;
         bool non_incrementing;
         bool increment_once;
-        GPUVAddr resume_address; ///< Where the entry that continues the method starts
+        GPUVAddr resume_address;
     };
-    /// Resumes a parked method continued at `entry_address`; with `park`, parks the unfinished
-    /// method when the entry starts elsewhere.
     void ResolveSplitMethod(GPUVAddr entry_address, bool park);
-    /// Whether an entry of `list` from index `from` on starts where the split entry ended.
     bool SplitResumesLater(const CommandList& list, size_t from) const;
     static constexpr size_t MaxParkedMethods = 16;
 
-    // Debug aid: hashes of the words of the last entries as they were parsed.
     struct ParsedEntry {
         GPUVAddr address;
         u32 size;
@@ -319,7 +273,7 @@ public:
     std::array<ParsedEntry, 64> parsed_entries{};
     size_t parsed_entry_count{};
     std::vector<ParkedMethod> parked_methods;
-    GPUVAddr split_method_end{}; ///< End of the last entry that ended inside a method
+    GPUVAddr split_method_end{};
 
     std::array<Engines::EngineInterface*, max_subchannels> subchannels{};
     std::array<Engines::EngineTypes, max_subchannels> subchannel_type;
@@ -330,10 +284,10 @@ public:
 
     VideoCore::RasterizerInterface* rasterizer = nullptr;
 
-    const bool ib_enable : 1 = true; ///< IB mode enabled
+    const bool ib_enable : 1 = true;
     bool dma_increment_once : 1 = false;
     bool signal_sync : 1 = false;
     bool synced : 1 = false;
 };
 
-} // namespace Tegra
+}

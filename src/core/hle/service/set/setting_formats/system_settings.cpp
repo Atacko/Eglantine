@@ -74,4 +74,4 @@ SystemSettings DefaultSystemSettings() {
     return settings;
 }
 
-} // namespace Service::Set
+}

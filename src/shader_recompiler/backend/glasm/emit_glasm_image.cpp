@@ -41,7 +41,6 @@ struct ScopedRegister {
 
 std::string Texture(EmitContext& ctx, IR::TextureInstInfo info,
                     [[maybe_unused]] const IR::Value& index) {
-    // FIXME: indexed reads
     if (info.type == TextureType::Buffer) {
         return fmt::format("texture[{}]", ctx.texture_buffer_bindings.at(info.descriptor_index));
     } else {
@@ -51,7 +50,6 @@ std::string Texture(EmitContext& ctx, IR::TextureInstInfo info,
 
 std::string Image(EmitContext& ctx, IR::TextureInstInfo info,
                   [[maybe_unused]] const IR::Value& index) {
-    // FIXME: indexed reads
     if (info.type == TextureType::Buffer) {
         return fmt::format("image[{}]", ctx.image_buffer_bindings.at(info.descriptor_index));
     } else {
@@ -131,8 +129,6 @@ void SwizzleOffsets(EmitContext& ctx, Register off_x, Register off_y, const IR::
                     const IR::Value& offset2) {
     const Register offsets_a{ctx.reg_alloc.Consume(offset1)};
     const Register offsets_b{ctx.reg_alloc.Consume(offset2)};
-    // Input swizzle:  [XYXY] [XYXY]
-    // Output swizzle: [XXXX] [YYYY]
     ctx.Add("MOV {}.x,{}.x;"
             "MOV {}.y,{}.z;"
             "MOV {}.z,{}.x;"
@@ -174,8 +170,6 @@ std::pair<std::string, ScopedRegister> Coord(EmitContext& ctx, const IR::Value& 
     }
     std::string coord_vec{fmt::to_string(Register{ctx.reg_alloc.Consume(coord)})};
     if (coord.InstRecursive()->HasUses()) {
-        // Move non-dead coords to a separate register, although this should never happen because
-        // vectors are only assembled for immediate texture instructions
         ctx.Add("MOV.F RC,{};", coord_vec);
         coord_vec = "RC";
     }
@@ -231,7 +225,7 @@ IR::Inst* PrepareSparse(IR::Inst& inst) {
     }
     return sparse_inst;
 }
-} // Anonymous namespace
+}
 
 void EmitImageSampleImplicitLod(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
                                 const IR::Value& coord, Register bias_lc, const IR::Value& offset) {
@@ -296,7 +290,6 @@ void EmitImageSampleExplicitLod(EmitContext& ctx, IR::Inst& inst, const IR::Valu
 void EmitImageSampleDrefImplicitLod(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
                                     const IR::Value& coord, const IR::Value& dref,
                                     const IR::Value& bias_lc, const IR::Value& offset) {
-    // Allocate early to avoid aliases
     const auto info{inst.Flags<IR::TextureInstInfo>()};
     ScopedRegister staging;
     if (info.type == TextureType::ColorArrayCube) {
@@ -401,7 +394,6 @@ void EmitImageSampleDrefImplicitLod(EmitContext& ctx, IR::Inst& inst, const IR::
 void EmitImageSampleDrefExplicitLod(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
                                     const IR::Value& coord, const IR::Value& dref,
                                     const IR::Value& lod, const IR::Value& offset) {
-    // Allocate early to avoid aliases
     const auto info{inst.Flags<IR::TextureInstInfo>()};
     ScopedRegister staging;
     if (info.type == TextureType::ColorArrayCube) {
@@ -448,7 +440,6 @@ void EmitImageSampleDrefExplicitLod(EmitContext& ctx, IR::Inst& inst, const IR::
 
 void EmitImageGather(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
                      const IR::Value& coord, const IR::Value& offset, const IR::Value& offset2) {
-    // Allocate offsets early so they don't overwrite any consumed register
     const auto [off_x, off_y]{AllocOffsetsRegs(ctx, offset2)};
     const auto info{inst.Flags<IR::TextureInstInfo>()};
     const char comp{"xyzw"[info.gather_component]};
@@ -473,9 +464,7 @@ void EmitImageGather(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
 void EmitImageGatherDref(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
                          const IR::Value& coord, const IR::Value& offset, const IR::Value& offset2,
                          const IR::Value& dref) {
-    // FIXME: This instruction is not working as expected
 
-    // Allocate offsets early so they don't overwrite any consumed register
     const auto [off_x, off_y]{AllocOffsetsRegs(ctx, offset2)};
     const auto info{inst.Flags<IR::TextureInstInfo>()};
     const auto sparse_inst{PrepareSparse(inst)};
@@ -561,7 +550,6 @@ void EmitImageGradient(EmitContext& ctx, IR::Inst& inst, const IR::Value& index,
     ScopedRegister dpdx, dpdy, coords;
     const bool multi_component{info.num_derivatives > 1 || info.has_lod_clamp};
     if (multi_component) {
-        // Allocate this early to avoid aliasing other registers
         dpdx = ScopedRegister{ctx.reg_alloc};
         dpdy = ScopedRegister{ctx.reg_alloc};
         if (info.num_derivatives >= 3) {
@@ -890,4 +878,4 @@ void EmitBoundImageAtomicExchange32(EmitContext&) {
     throw LogicError("Unreachable instruction");
 }
 
-} // namespace Shader::Backend::GLASM
+}

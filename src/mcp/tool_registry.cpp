@@ -14,7 +14,6 @@
 
 namespace Mcp {
 
-/// True for 1 to 64 characters of [a-z0-9_] starting with a lowercase letter.
 bool IsValidToolName(std::string_view name) {
     if (name.empty() || name.size() > 64 || name[0] < 'a' || name[0] > 'z') {
         return false;
@@ -27,7 +26,6 @@ bool IsValidToolName(std::string_view name) {
     return true;
 }
 
-/// Registers a tool, asserting that it is well formed and its name is unique.
 void ToolRegistry::Add(Tool tool) {
     ASSERT_MSG(IsValidToolName(tool.name), "invalid MCP tool name '{}'", tool.name);
     ASSERT_MSG(!tool.description.empty(), "MCP tool '{}' has no description", tool.name);
@@ -38,13 +36,11 @@ void ToolRegistry::Add(Tool tool) {
     ASSERT_MSG(inserted, "duplicate MCP tool '{}'", it->first);
 }
 
-/// The tool with this name, or nullptr.
 const Tool* ToolRegistry::Find(std::string_view name) const {
     const auto it = tools.find(name);
     return it == tools.end() ? nullptr : &it->second;
 }
 
-/// Definitions of all tools, in name order, for tools/list.
 json ToolRegistry::ListJson() const {
     json list = json::array();
     for (const auto& [name, tool] : tools) {
@@ -55,8 +51,6 @@ json ToolRegistry::ListJson() const {
 
 namespace {
 
-/// Whether value has the JSON Schema type named by type. Integral floats such as 3.0 count as
-/// integers; unknown type names always match.
 bool MatchesType(const json& value, std::string_view type) {
     if (type == "object") {
         return value.is_object();
@@ -74,7 +68,6 @@ bool MatchesType(const json& value, std::string_view type) {
         if (value.is_number_integer()) {
             return true;
         }
-        // No cast to an integer type here: that is undefined for values out of its range.
         const double d = value.is_number_float() ? value.get<double>() : 0.5;
         return std::isfinite(d) && std::trunc(d) == d && std::fabs(d) <= 9.007199254740992e15;
     }
@@ -84,12 +77,11 @@ bool MatchesType(const json& value, std::string_view type) {
     if (type == "null") {
         return value.is_null();
     }
-    return true; // unknown keyword values are not enforced
+    return true;
 }
 
-} // namespace
+}
 
-/// Checks a value against a JSON Schema subset; returns the first error found, or nullopt.
 std::optional<std::string> ValidateArguments(const json& schema, const json& value,
                                              const std::string& path) {
     if (!schema.is_object()) {
@@ -184,4 +176,4 @@ std::optional<std::string> ValidateArguments(const json& schema, const json& val
     return std::nullopt;
 }
 
-} // namespace Mcp
+}

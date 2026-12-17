@@ -89,7 +89,6 @@ struct TranslatorVisitor final {
         return ThumbExpandImm_C(i, imm3, imm8, ir.Imm1(0)).imm32;
     }
 
-    // Creates an immediate of the given value
     IR::UAny I(size_t bitsize, u64 value);
 
     IR::ResultAndCarry<IR::U32> EmitImmShift(IR::U32 value, ShiftType type, Imm<3> imm3, Imm<2> imm2, IR::U1 carry_in);
@@ -100,12 +99,10 @@ struct TranslatorVisitor final {
     template<typename FnT>
     bool EmitVfpVectorOperation(bool sz, ExtReg d, ExtReg m, const FnT& fn);
 
-    // Barrier instructions
     bool arm_DMB(Imm<4> option);
     bool arm_DSB(Imm<4> option);
     bool arm_ISB(Imm<4> option);
 
-    // Branch instructions
     bool arm_B(Cond cond, Imm<24> imm24);
     bool arm_BL(Cond cond, Imm<24> imm24);
     bool arm_BLX_imm(bool H, Imm<24> imm24);
@@ -113,7 +110,6 @@ struct TranslatorVisitor final {
     bool arm_BX(Cond cond, Reg m);
     bool arm_BXJ(Cond cond, Reg m);
 
-    // Coprocessor instructions
     bool arm_CDP(Cond cond, size_t opc1, CoprocReg CRn, CoprocReg CRd, size_t coproc_no, size_t opc2, CoprocReg CRm);
     bool arm_LDC(Cond cond, bool p, bool u, bool d, bool w, Reg n, CoprocReg CRd, size_t coproc_no, Imm<8> imm8);
     bool arm_MCR(Cond cond, size_t opc1, CoprocReg CRn, Reg t, size_t coproc_no, size_t opc2, CoprocReg CRm);
@@ -122,11 +118,9 @@ struct TranslatorVisitor final {
     bool arm_MRRC(Cond cond, Reg t2, Reg t, size_t coproc_no, size_t opc, CoprocReg CRm);
     bool arm_STC(Cond cond, bool p, bool u, bool d, bool w, Reg n, CoprocReg CRd, size_t coproc_no, Imm<8> imm8);
 
-    // CRC32 instructions
     bool arm_CRC32(Cond cond, Imm<2> sz, Reg n, Reg d, Reg m);
     bool arm_CRC32C(Cond cond, Imm<2> sz, Reg n, Reg d, Reg m);
 
-    // Data processing instructions
     bool arm_ADC_imm(Cond cond, bool S, Reg n, Reg d, int rotate, Imm<8> imm8);
     bool arm_ADC_reg(Cond cond, bool S, Reg n, Reg d, Imm<5> imm5, ShiftType shift, Reg m);
     bool arm_ADC_rsr(Cond cond, bool S, Reg n, Reg d, Reg s, ShiftType shift, Reg m);
@@ -176,12 +170,10 @@ struct TranslatorVisitor final {
     bool arm_TST_reg(Cond cond, Reg n, Imm<5> imm5, ShiftType shift, Reg m);
     bool arm_TST_rsr(Cond cond, Reg n, Reg s, ShiftType shift, Reg m);
 
-    // Exception generating instructions
     bool arm_BKPT(Cond cond, Imm<12> imm12, Imm<4> imm4);
     bool arm_SVC(Cond cond, Imm<24> imm24);
     bool arm_UDF();
 
-    // Extension instructions
     bool arm_SXTAB(Cond cond, Reg n, Reg d, SignExtendRotation rotate, Reg m);
     bool arm_SXTAB16(Cond cond, Reg n, Reg d, SignExtendRotation rotate, Reg m);
     bool arm_SXTAH(Cond cond, Reg n, Reg d, SignExtendRotation rotate, Reg m);
@@ -195,7 +187,6 @@ struct TranslatorVisitor final {
     bool arm_UXTB16(Cond cond, Reg d, SignExtendRotation rotate, Reg m);
     bool arm_UXTH(Cond cond, Reg d, SignExtendRotation rotate, Reg m);
 
-    // Hint instructions
     bool arm_PLD_imm(bool add, bool R, Reg n, Imm<12> imm12);
     bool arm_PLD_reg(bool add, bool R, Reg n, Imm<5> imm5, ShiftType shift, Reg m);
     bool arm_SEV();
@@ -204,7 +195,6 @@ struct TranslatorVisitor final {
     bool arm_WFI();
     bool arm_YIELD();
 
-    // Load/Store
     bool arm_LDRBT();
     bool arm_LDRHT();
     bool arm_LDRSBT();
@@ -240,7 +230,6 @@ struct TranslatorVisitor final {
     bool arm_STRH_imm(Cond cond, bool P, bool U, bool W, Reg n, Reg t, Imm<4> imm8a, Imm<4> imm8b);
     bool arm_STRH_reg(Cond cond, bool P, bool U, bool W, Reg n, Reg t, Reg m);
 
-    // Load/Store multiple instructions
     bool arm_LDM(Cond cond, bool W, Reg n, RegList list);
     bool arm_LDMDA(Cond cond, bool W, Reg n, RegList list);
     bool arm_LDMDB(Cond cond, bool W, Reg n, RegList list);
@@ -253,7 +242,6 @@ struct TranslatorVisitor final {
     bool arm_STMIB(Cond cond, bool W, Reg n, RegList list);
     bool arm_STM_usr();
 
-    // Miscellaneous instructions
     bool arm_BFC(Cond cond, Imm<5> msb, Reg d, Imm<5> lsb);
     bool arm_BFI(Cond cond, Imm<5> msb, Reg d, Imm<5> lsb, Reg n);
     bool arm_CLZ(Cond cond, Reg d, Reg m);
@@ -265,56 +253,45 @@ struct TranslatorVisitor final {
     bool arm_SEL(Cond cond, Reg n, Reg d, Reg m);
     bool arm_UBFX(Cond cond, Imm<5> widthm1, Reg d, Imm<5> lsb, Reg n);
 
-    // Unsigned sum of absolute difference functions
     bool arm_USAD8(Cond cond, Reg d, Reg m, Reg n);
     bool arm_USADA8(Cond cond, Reg d, Reg a, Reg m, Reg n);
 
-    // Packing instructions
     bool arm_PKHBT(Cond cond, Reg n, Reg d, Imm<5> imm5, Reg m);
     bool arm_PKHTB(Cond cond, Reg n, Reg d, Imm<5> imm5, Reg m);
 
-    // Reversal instructions
     bool arm_REV(Cond cond, Reg d, Reg m);
     bool arm_REV16(Cond cond, Reg d, Reg m);
     bool arm_REVSH(Cond cond, Reg d, Reg m);
 
-    // Saturation instructions
     bool arm_SSAT(Cond cond, Imm<5> sat_imm, Reg d, Imm<5> imm5, bool sh, Reg n);
     bool arm_SSAT16(Cond cond, Imm<4> sat_imm, Reg d, Reg n);
     bool arm_USAT(Cond cond, Imm<5> sat_imm, Reg d, Imm<5> imm5, bool sh, Reg n);
     bool arm_USAT16(Cond cond, Imm<4> sat_imm, Reg d, Reg n);
 
-    // Divide instructions
     bool arm_SDIV(Cond cond, Reg d, Reg m, Reg n);
     bool arm_UDIV(Cond cond, Reg d, Reg m, Reg n);
 
-    // Multiply (Normal) instructions
     bool arm_MLA(Cond cond, bool S, Reg d, Reg a, Reg m, Reg n);
     bool arm_MLS(Cond cond, Reg d, Reg a, Reg m, Reg n);
     bool arm_MUL(Cond cond, bool S, Reg d, Reg m, Reg n);
 
-    // Multiply (Long) instructions
     bool arm_SMLAL(Cond cond, bool S, Reg dHi, Reg dLo, Reg m, Reg n);
     bool arm_SMULL(Cond cond, bool S, Reg dHi, Reg dLo, Reg m, Reg n);
     bool arm_UMAAL(Cond cond, Reg dHi, Reg dLo, Reg m, Reg n);
     bool arm_UMLAL(Cond cond, bool S, Reg dHi, Reg dLo, Reg m, Reg n);
     bool arm_UMULL(Cond cond, bool S, Reg dHi, Reg dLo, Reg m, Reg n);
 
-    // Multiply (Halfword) instructions
     bool arm_SMLALxy(Cond cond, Reg dHi, Reg dLo, Reg m, bool M, bool N, Reg n);
     bool arm_SMLAxy(Cond cond, Reg d, Reg a, Reg m, bool M, bool N, Reg n);
     bool arm_SMULxy(Cond cond, Reg d, Reg m, bool M, bool N, Reg n);
 
-    // Multiply (word by halfword) instructions
     bool arm_SMLAWy(Cond cond, Reg d, Reg a, Reg m, bool M, Reg n);
     bool arm_SMULWy(Cond cond, Reg d, Reg m, bool M, Reg n);
 
-    // Multiply (Most significant word) instructions
     bool arm_SMMLA(Cond cond, Reg d, Reg a, Reg m, bool R, Reg n);
     bool arm_SMMLS(Cond cond, Reg d, Reg a, Reg m, bool R, Reg n);
     bool arm_SMMUL(Cond cond, Reg d, Reg m, bool R, Reg n);
 
-    // Multiply (Dual) instructions
     bool arm_SMLAD(Cond cond, Reg d, Reg a, Reg m, bool M, Reg n);
     bool arm_SMLALD(Cond cond, Reg dHi, Reg dLo, Reg m, bool M, Reg n);
     bool arm_SMLSD(Cond cond, Reg d, Reg a, Reg m, bool M, Reg n);
@@ -322,7 +299,6 @@ struct TranslatorVisitor final {
     bool arm_SMUAD(Cond cond, Reg d, Reg m, bool M, Reg n);
     bool arm_SMUSD(Cond cond, Reg d, Reg m, bool M, Reg n);
 
-    // Parallel Add/Subtract (Modulo arithmetic) instructions
     bool arm_SADD8(Cond cond, Reg n, Reg d, Reg m);
     bool arm_SADD16(Cond cond, Reg n, Reg d, Reg m);
     bool arm_SASX(Cond cond, Reg n, Reg d, Reg m);
@@ -336,7 +312,6 @@ struct TranslatorVisitor final {
     bool arm_USUB8(Cond cond, Reg n, Reg d, Reg m);
     bool arm_USUB16(Cond cond, Reg n, Reg d, Reg m);
 
-    // Parallel Add/Subtract (Saturating) instructions
     bool arm_QADD8(Cond cond, Reg n, Reg d, Reg m);
     bool arm_QADD16(Cond cond, Reg n, Reg d, Reg m);
     bool arm_QASX(Cond cond, Reg n, Reg d, Reg m);
@@ -350,7 +325,6 @@ struct TranslatorVisitor final {
     bool arm_UQSUB8(Cond cond, Reg n, Reg d, Reg m);
     bool arm_UQSUB16(Cond cond, Reg n, Reg d, Reg m);
 
-    // Parallel Add/Subtract (Halving) instructions
     bool arm_SHADD8(Cond cond, Reg n, Reg d, Reg m);
     bool arm_SHADD16(Cond cond, Reg n, Reg d, Reg m);
     bool arm_SHASX(Cond cond, Reg n, Reg d, Reg m);
@@ -364,13 +338,11 @@ struct TranslatorVisitor final {
     bool arm_UHSUB8(Cond cond, Reg n, Reg d, Reg m);
     bool arm_UHSUB16(Cond cond, Reg n, Reg d, Reg m);
 
-    // Saturated Add/Subtract instructions
     bool arm_QADD(Cond cond, Reg n, Reg d, Reg m);
     bool arm_QSUB(Cond cond, Reg n, Reg d, Reg m);
     bool arm_QDADD(Cond cond, Reg n, Reg d, Reg m);
     bool arm_QDSUB(Cond cond, Reg n, Reg d, Reg m);
 
-    // Synchronization Primitive instructions
     bool arm_CLREX();
     bool arm_SWP(Cond cond, Reg n, Reg t, Reg t2);
     bool arm_SWPB(Cond cond, Reg n, Reg t, Reg t2);
@@ -397,7 +369,6 @@ struct TranslatorVisitor final {
     bool arm_LDAEXH(Cond cond, Reg n, Reg t);
     bool arm_LDREXH(Cond cond, Reg n, Reg t);
 
-    // Status register access instructions
     bool arm_CPS();
     bool arm_MRS(Cond cond, Reg d);
     bool arm_MSR_imm(Cond cond, unsigned mask, int rotate, Imm<8> imm8);
@@ -406,7 +377,6 @@ struct TranslatorVisitor final {
     bool arm_SETEND(bool E);
     bool arm_SRS();
 
-    // thumb16
     bool thumb16_LSL_imm(Imm<5> imm5, Reg m, Reg d);
     bool thumb16_LSR_imm(Imm<5> imm5, Reg m, Reg d);
     bool thumb16_ASR_imm(Imm<5> imm5, Reg m, Reg d);
@@ -487,7 +457,6 @@ struct TranslatorVisitor final {
     bool thumb16_B_t1(Cond cond, Imm<8> imm8);
     bool thumb16_B_t2(Imm<11> imm11);
 
-    // thumb32 load/store multiple instructions
     bool thumb32_LDMDB(bool W, Reg n, Imm<16> reg_list);
     bool thumb32_LDMIA(bool W, Reg n, Imm<16> reg_list);
     bool thumb32_POP(Imm<16> reg_list);
@@ -495,7 +464,6 @@ struct TranslatorVisitor final {
     bool thumb32_STMIA(bool W, Reg n, Imm<15> reg_list);
     bool thumb32_STMDB(bool W, Reg n, Imm<15> reg_list);
 
-    // thumb32 load/store dual, load/store exclusive, table branch instructions
     bool thumb32_LDA(Reg n, Reg t);
     bool thumb32_LDRD_imm_1(bool U, Reg n, Reg t, Reg t2, Imm<8> imm8);
     bool thumb32_LDRD_imm_2(bool U, bool W, Reg n, Reg t, Reg t2, Imm<8> imm8);
@@ -515,7 +483,6 @@ struct TranslatorVisitor final {
     bool thumb32_TBB(Reg n, Reg m);
     bool thumb32_TBH(Reg n, Reg m);
 
-    // thumb32 data processing (shifted register) instructions
     bool thumb32_TST_reg(Reg n, Imm<3> imm3, Imm<2> imm2, ShiftType type, Reg m);
     bool thumb32_AND_reg(bool S, Reg n, Imm<3> imm3, Reg d, Imm<2> imm2, ShiftType type, Reg m);
     bool thumb32_BIC_reg(bool S, Reg n, Imm<3> imm3, Reg d, Imm<2> imm2, ShiftType type, Reg m);
@@ -534,7 +501,6 @@ struct TranslatorVisitor final {
     bool thumb32_SUB_reg(bool S, Reg n, Imm<3> imm3, Reg d, Imm<2> imm2, ShiftType type, Reg m);
     bool thumb32_RSB_reg(bool S, Reg n, Imm<3> imm3, Reg d, Imm<2> imm2, ShiftType type, Reg m);
 
-    // thumb32 data processing (modified immediate) instructions
     bool thumb32_TST_imm(Imm<1> i, Reg n, Imm<3> imm3, Imm<8> imm8);
     bool thumb32_AND_imm(Imm<1> i, bool S, Reg n, Imm<3> imm3, Reg d, Imm<8> imm8);
     bool thumb32_BIC_imm(Imm<1> i, bool S, Reg n, Imm<3> imm3, Reg d, Imm<8> imm8);
@@ -552,7 +518,6 @@ struct TranslatorVisitor final {
     bool thumb32_SUB_imm_1(Imm<1> i, bool S, Reg n, Imm<3> imm3, Reg d, Imm<8> imm8);
     bool thumb32_RSB_imm(Imm<1> i, bool S, Reg n, Imm<3> imm3, Reg d, Imm<8> imm8);
 
-    // thumb32 data processing (plain binary immediate) instructions.
     bool thumb32_ADR_t2(Imm<1> imm1, Imm<3> imm3, Reg d, Imm<8> imm8);
     bool thumb32_ADR_t3(Imm<1> imm1, Imm<3> imm3, Reg d, Imm<8> imm8);
     bool thumb32_ADD_imm_2(Imm<1> imm1, Reg n, Imm<3> imm3, Reg d, Imm<8> imm8);
@@ -568,7 +533,6 @@ struct TranslatorVisitor final {
     bool thumb32_USAT(bool sh, Reg n, Imm<3> imm3, Reg d, Imm<2> imm2, Imm<5> sat_imm);
     bool thumb32_USAT16(Reg n, Reg d, Imm<4> sat_imm);
 
-    // thumb32 miscellaneous control instructions
     bool thumb32_BXJ(Reg m);
     bool thumb32_CLREX();
     bool thumb32_DMB(Imm<4> option);
@@ -584,13 +548,11 @@ struct TranslatorVisitor final {
     bool thumb32_MSR_reg(bool R, Reg n, Imm<4> mask);
     bool thumb32_MRS_reg(bool R, Reg d);
 
-    // thumb32 branch instructions
     bool thumb32_BL_imm(Imm<1> S, Imm<10> hi, Imm<1> j1, Imm<1> j2, Imm<11> lo);
     bool thumb32_BLX_imm(Imm<1> S, Imm<10> hi, Imm<1> j1, Imm<1> j2, Imm<11> lo);
     bool thumb32_B(Imm<1> S, Imm<10> hi, Imm<1> j1, Imm<1> j2, Imm<11> lo);
     bool thumb32_B_cond(Imm<1> S, Cond cond, Imm<6> hi, Imm<1> j1, Imm<1> j2, Imm<11> lo);
 
-    // thumb32 store single data item instructions
     bool thumb32_STRB_imm_1(Reg n, Reg t, bool P, bool U, Imm<8> imm8);
     bool thumb32_STRB_imm_2(Reg n, Reg t, Imm<8> imm8);
     bool thumb32_STRB_imm_3(Reg n, Reg t, Imm<12> imm12);
@@ -607,7 +569,6 @@ struct TranslatorVisitor final {
     bool thumb32_STRT(Reg n, Reg t, Imm<8> imm8);
     bool thumb32_STR_reg(Reg n, Reg t, Imm<2> imm2, Reg m);
 
-    // thumb32 load byte and memory hints
     bool thumb32_PLD_lit(bool U, Imm<12> imm12);
     bool thumb32_PLD_imm8(bool W, Reg n, Imm<8> imm8);
     bool thumb32_PLD_imm12(bool W, Reg n, Imm<12> imm12);
@@ -627,7 +588,6 @@ struct TranslatorVisitor final {
     bool thumb32_LDRSB_imm12(Reg n, Reg t, Imm<12> imm12);
     bool thumb32_LDRSBT(Reg n, Reg t, Imm<8> imm8);
 
-    // thumb32 load halfword instructions
     bool thumb32_LDRH_lit(bool U, Reg t, Imm<12> imm12);
     bool thumb32_LDRH_reg(Reg n, Reg t, Imm<2> imm2, Reg m);
     bool thumb32_LDRH_imm8(Reg n, Reg t, bool P, bool U, bool W, Imm<8> imm8);
@@ -639,14 +599,12 @@ struct TranslatorVisitor final {
     bool thumb32_LDRSH_imm12(Reg n, Reg t, Imm<12> imm12);
     bool thumb32_LDRSHT(Reg n, Reg t, Imm<8> imm8);
 
-    // thumb32 load word instructions
     bool thumb32_LDR_lit(bool U, Reg t, Imm<12> imm12);
     bool thumb32_LDR_reg(Reg n, Reg t, Imm<2> imm2, Reg m);
     bool thumb32_LDR_imm8(Reg n, Reg t, bool P, bool U, bool W, Imm<8> imm8);
     bool thumb32_LDR_imm12(Reg n, Reg t, Imm<12> imm12);
     bool thumb32_LDRT(Reg n, Reg t, Imm<8> imm8);
 
-    // thumb32 data processing (register) instructions
     bool thumb32_ASR_reg(bool S, Reg m, Reg d, Reg s);
     bool thumb32_LSL_reg(bool S, Reg m, Reg d, Reg s);
     bool thumb32_LSR_reg(bool S, Reg m, Reg d, Reg s);
@@ -664,7 +622,6 @@ struct TranslatorVisitor final {
     bool thumb32_UXTH(Reg d, SignExtendRotation rotate, Reg m);
     bool thumb32_UXTAH(Reg n, Reg d, SignExtendRotation rotate, Reg m);
 
-    // thumb32 long multiply, long multiply accumulate, and divide instructions
     bool thumb32_SDIV(Reg n, Reg d, Reg m);
     bool thumb32_SMLAL(Reg n, Reg dLo, Reg dHi, Reg m);
     bool thumb32_SMLALD(Reg n, Reg dLo, Reg dHi, bool M, Reg m);
@@ -676,7 +633,6 @@ struct TranslatorVisitor final {
     bool thumb32_UMLAL(Reg n, Reg dLo, Reg dHi, Reg m);
     bool thumb32_UMULL(Reg n, Reg dLo, Reg dHi, Reg m);
 
-    // thumb32 miscellaneous instructions
     bool thumb32_CLZ(Reg n, Reg d, Reg m);
     bool thumb32_QADD(Reg n, Reg d, Reg m);
     bool thumb32_QDADD(Reg n, Reg d, Reg m);
@@ -688,7 +644,6 @@ struct TranslatorVisitor final {
     bool thumb32_REVSH(Reg n, Reg d, Reg m);
     bool thumb32_SEL(Reg n, Reg d, Reg m);
 
-    // thumb32 multiply instructions
     bool thumb32_MLA(Reg n, Reg a, Reg d, Reg m);
     bool thumb32_MLS(Reg n, Reg a, Reg d, Reg m);
     bool thumb32_MUL(Reg n, Reg d, Reg m);
@@ -706,7 +661,6 @@ struct TranslatorVisitor final {
     bool thumb32_USAD8(Reg n, Reg d, Reg m);
     bool thumb32_USADA8(Reg n, Reg a, Reg d, Reg m);
 
-    // thumb32 parallel add/sub instructions
     bool thumb32_SADD8(Reg n, Reg d, Reg m);
     bool thumb32_SADD16(Reg n, Reg d, Reg m);
     bool thumb32_SASX(Reg n, Reg d, Reg m);
@@ -746,7 +700,6 @@ struct TranslatorVisitor final {
     bool thumb32_UHSUB8(Reg n, Reg d, Reg m);
     bool thumb32_UHSUB16(Reg n, Reg d, Reg m);
 
-    // thumb32 coprocessor insturctions
     bool thumb32_MCRR(bool two, Reg t2, Reg t, size_t coproc_no, size_t opc, CoprocReg CRm);
     bool thumb32_MRRC(bool two, Reg t2, Reg t, size_t coproc_no, size_t opc, CoprocReg CRm);
     bool thumb32_STC(bool two, bool p, bool u, bool d, bool w, Reg n, CoprocReg CRd, size_t coproc_no, Imm<8> imm8);
@@ -755,7 +708,6 @@ struct TranslatorVisitor final {
     bool thumb32_MCR(bool two, size_t opc1, CoprocReg CRn, Reg t, size_t coproc_no, size_t opc2, CoprocReg CRm);
     bool thumb32_MRC(bool two, size_t opc1, CoprocReg CRn, Reg t, size_t coproc_no, size_t opc2, CoprocReg CRm);
 
-    // Floating-point three-register data processing instructions
     bool vfp_VADD(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm);
     bool vfp_VSUB(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm);
     bool vfp_VMUL(Cond cond, bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm);
@@ -773,7 +725,6 @@ struct TranslatorVisitor final {
     bool vfp_VMAXNM(bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm);
     bool vfp_VMINNM(bool D, size_t Vn, size_t Vd, bool sz, bool N, bool M, size_t Vm);
 
-    // Floating-point move instructions
     bool vfp_VMOV_u32_f64(Cond cond, size_t Vd, Reg t, bool D);
     bool vfp_VMOV_f64_u32(Cond cond, size_t Vn, Reg t, bool N);
     bool vfp_VMOV_u32_f32(Cond cond, size_t Vn, Reg t, bool N);
@@ -792,7 +743,6 @@ struct TranslatorVisitor final {
     bool vfp_VMOV_imm(Cond cond, bool D, Imm<4> imm4H, size_t Vd, bool sz, Imm<4> imm4L);
     bool vfp_VMOV_reg(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm);
 
-    // Floating-point misc instructions
     bool vfp_VABS(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm);
     bool vfp_VNEG(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm);
     bool vfp_VSQRT(Cond cond, bool D, size_t Vd, bool sz, bool M, size_t Vm);
@@ -812,11 +762,9 @@ struct TranslatorVisitor final {
     bool vfp_VRINT_rm(bool D, size_t rm, size_t Vd, bool sz, bool M, size_t Vm);
     bool vfp_VCVT_rm(bool D, size_t rm, size_t Vd, bool sz, bool U, bool M, size_t Vm);
 
-    // Floating-point system register access
     bool vfp_VMSR(Cond cond, Reg t);
     bool vfp_VMRS(Cond cond, Reg t);
 
-    // Floating-point load-store instructions
     bool vfp_VLDR(Cond cond, bool U, bool D, Reg n, size_t Vd, bool sz, Imm<8> imm8);
     bool vfp_VSTR(Cond cond, bool U, bool D, Reg n, size_t Vd, bool sz, Imm<8> imm8);
     bool vfp_VPOP(Cond cond, bool D, size_t Vd, bool sz, Imm<8> imm8);
@@ -826,10 +774,8 @@ struct TranslatorVisitor final {
     bool vfp_VLDM_a1(Cond cond, bool p, bool u, bool D, bool w, Reg n, size_t Vd, Imm<8> imm8);
     bool vfp_VLDM_a2(Cond cond, bool p, bool u, bool D, bool w, Reg n, size_t Vd, Imm<8> imm8);
 
-    // Advanced SIMD one register, modified immediate
     bool asimd_VMOV_imm(Imm<1> a, bool D, Imm<1> b, Imm<1> c, Imm<1> d, size_t Vd, Imm<4> cmode, bool Q, bool op, Imm<1> e, Imm<1> f, Imm<1> g, Imm<1> h);
 
-    // Advanced SIMD three register with same length
     bool asimd_VHADD(bool U, bool D, size_t sz, size_t Vn, size_t Vd, bool N, bool Q, bool M, size_t Vm);
     bool asimd_VQADD(bool U, bool D, size_t sz, size_t Vn, size_t Vd, bool N, bool Q, bool M, size_t Vm);
     bool asimd_VRHADD(bool U, bool D, size_t sz, size_t Vn, size_t Vd, bool N, bool Q, bool M, size_t Vm);
@@ -886,7 +832,6 @@ struct TranslatorVisitor final {
     bool v8_SHA256H2(bool D, size_t Vn, size_t Vd, bool N, bool Q, bool M, size_t Vm);
     bool v8_SHA256SU1(bool D, size_t Vn, size_t Vd, bool N, bool Q, bool M, size_t Vm);
 
-    // Advanced SIMD three registers with different lengths
     bool asimd_VADDL(bool U, bool D, size_t sz, size_t Vn, size_t Vd, bool op, bool N, bool M, size_t Vm);
     bool asimd_VSUBL(bool U, bool D, size_t sz, size_t Vn, size_t Vd, bool op, bool N, bool M, size_t Vm);
     bool asimd_VABAL(bool U, bool D, size_t sz, size_t Vn, size_t Vd, bool N, bool M, size_t Vm);
@@ -894,7 +839,6 @@ struct TranslatorVisitor final {
     bool asimd_VMLAL(bool U, bool D, size_t sz, size_t Vn, size_t Vd, bool op, bool N, bool M, size_t Vm);
     bool asimd_VMULL(bool U, bool D, size_t sz, size_t Vn, size_t Vd, bool P, bool N, bool M, size_t Vm);
 
-    // Advanced SIMD two registers and a scalar
     bool asimd_VMLA_scalar(bool Q, bool D, size_t sz, size_t Vn, size_t Vd, bool op, bool F, bool N, bool M, size_t Vm);
     bool asimd_VMLAL_scalar(bool U, bool D, size_t sz, size_t Vn, size_t Vd, bool op, bool N, bool M, size_t Vm);
     bool asimd_VMUL_scalar(bool Q, bool D, size_t sz, size_t Vn, size_t Vd, bool F, bool N, bool M, size_t Vm);
@@ -903,7 +847,6 @@ struct TranslatorVisitor final {
     bool asimd_VQDMULH_scalar(bool Q, bool D, size_t sz, size_t Vn, size_t Vd, bool N, bool M, size_t Vm);
     bool asimd_VQRDMULH_scalar(bool Q, bool D, size_t sz, size_t Vn, size_t Vd, bool N, bool M, size_t Vm);
 
-    // Two registers and a shift amount
     bool asimd_SHR(bool U, bool D, size_t imm6, size_t Vd, bool L, bool Q, bool M, size_t Vm);
     bool asimd_SRA(bool U, bool D, size_t imm6, size_t Vd, bool L, bool Q, bool M, size_t Vm);
     bool asimd_VRSHR(bool U, bool D, size_t imm6, size_t Vd, bool L, bool Q, bool M, size_t Vm);
@@ -921,7 +864,6 @@ struct TranslatorVisitor final {
     bool asimd_VSHLL(bool U, bool D, size_t imm6, size_t Vd, bool M, size_t Vm);
     bool asimd_VCVT_fixed(bool U, bool D, size_t imm6, size_t Vd, bool to_fixed, bool Q, bool M, size_t Vm);
 
-    // Advanced SIMD two register, miscellaneous
     bool asimd_VREV(bool D, size_t sz, size_t Vd, size_t op, bool Q, bool M, size_t Vm);
     bool asimd_VPADDL(bool D, size_t sz, size_t Vd, bool op, bool Q, bool M, size_t Vm);
     bool v8_AESD(bool D, size_t sz, size_t Vd, bool M, size_t Vm);
@@ -966,13 +908,11 @@ struct TranslatorVisitor final {
     bool asimd_VRSQRTE(bool D, size_t sz, size_t Vd, bool F, bool Q, bool M, size_t Vm);
     bool asimd_VCVT_integer(bool D, size_t sz, size_t Vd, bool op, bool U, bool Q, bool M, size_t Vm);
 
-    // Advanced SIMD miscellaneous
     bool asimd_VEXT(bool D, size_t Vn, size_t Vd, Imm<4> imm4, bool N, bool Q, bool M, size_t Vm);
     bool asimd_VTBL(bool D, size_t Vn, size_t Vd, size_t len, bool N, bool M, size_t Vm);
     bool asimd_VTBX(bool D, size_t Vn, size_t Vd, size_t len, bool N, bool M, size_t Vm);
     bool asimd_VDUP_scalar(bool D, Imm<4> imm4, size_t Vd, bool Q, bool M, size_t Vm);
 
-    // Advanced SIMD load/store structures
     bool v8_VST_multiple(bool D, Reg n, size_t Vd, Imm<4> type, size_t sz, size_t align, Reg m);
     bool v8_VLD_multiple(bool D, Reg n, size_t Vd, Imm<4> type, size_t sz, size_t align, Reg m);
     bool v8_VLD_all_lanes(bool D, Reg n, size_t Vd, size_t nn, size_t sz, bool T, bool a, Reg m);
@@ -980,4 +920,4 @@ struct TranslatorVisitor final {
     bool v8_VLD_single(bool D, Reg n, size_t Vd, size_t sz, size_t nn, size_t index_align, Reg m);
 };
 
-}  // namespace Dynarmic::A32
+}

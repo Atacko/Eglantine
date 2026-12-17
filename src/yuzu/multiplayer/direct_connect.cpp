@@ -34,7 +34,6 @@ DirectConnectWindow::DirectConnectWindow(Core::System& system_, QWidget* parent)
 
     ui->setupUi(this);
 
-    // setup the watcher for background connections
     watcher = new QFutureWatcher<void>;
     connect(watcher, &QFutureWatcher<void>::finished, this, &DirectConnectWindow::OnConnection);
 
@@ -42,7 +41,6 @@ DirectConnectWindow::DirectConnectWindow(Core::System& system_, QWidget* parent)
     ui->nickname->setText(
         QString::fromStdString(UISettings::values.multiplayer_nickname.GetValue()));
     if (ui->nickname->text().isEmpty() && !Settings::values.eden_username.GetValue().empty()) {
-        // Use yuzu Web Service user name as nickname by default
         ui->nickname->setText(QString::fromStdString(Settings::values.eden_username.GetValue()));
     }
     ui->ip->setValidator(validation.GetIP());
@@ -50,8 +48,6 @@ DirectConnectWindow::DirectConnectWindow(Core::System& system_, QWidget* parent)
     ui->port->setValidator(validation.GetPort());
     ui->port->setText(QString::number(UISettings::values.multiplayer_port.GetValue()));
 
-    // TODO(jroweboy): Show or hide the connection options based on the current value of the combo
-    // box. Add this back in when the traversal server support is added.
     connect(ui->connect, &QPushButton::clicked, this, &DirectConnectWindow::Connect);
 }
 
@@ -81,11 +77,9 @@ void DirectConnectWindow::Connect() {
         }
     }
     if (const auto member = Network::GetRoomMember().lock()) {
-        // Prevent the user from trying to join a room while they are already joining.
         if (member->GetState() == Network::RoomMember::State::Joining) {
             return;
         } else if (member->IsConnected()) {
-            // And ask if they want to leave the room if they are already in one.
             if (!NetworkMessage::WarnDisconnect()) {
                 return;
             }
@@ -100,7 +94,6 @@ void DirectConnectWindow::Connect() {
         return;
     }
 
-    // Store settings
     UISettings::values.multiplayer_nickname = ui->nickname->text().toStdString();
     UISettings::values.multiplayer_ip = ui->ip->text().toStdString();
     if (!ui->port->text().isEmpty()) {
@@ -111,7 +104,6 @@ void DirectConnectWindow::Connect() {
 
     emit SaveConfig();
 
-    // attempt to connect in a different thread
     QFuture<void> f = QtConcurrent::run([&] {
         if (auto room_member = Network::GetRoomMember().lock()) {
             auto port = UISettings::values.multiplayer_port.GetValue();
@@ -121,7 +113,6 @@ void DirectConnectWindow::Connect() {
         }
     });
     watcher->setFuture(f);
-    // and disable widgets and display a connecting while we wait
     BeginConnecting();
 }
 

@@ -37,4 +37,4 @@ private:
     std::jthread m_thread;
 };
 
-} // namespace Vulkan
+}

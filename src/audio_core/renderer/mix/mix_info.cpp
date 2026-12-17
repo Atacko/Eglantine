@@ -51,7 +51,6 @@ bool MixInfo::Update(EdgeMatrix& edge_matrix, const InParameter& in_params,
 
     ClearEffectProcessingOrder();
 
-    // Check all effects, and set their order if they belong to this mix.
     const auto count{effect_context.GetCount()};
     for (u32 i = 0; i < count; i++) {
         const auto& info{effect_context.GetInfo(i)};
@@ -75,19 +74,15 @@ bool MixInfo::UpdateConnection(EdgeMatrix& edge_matrix, const InParameter& in_pa
         has_new_connection = splitter_info.HasNewConnection();
     }
 
-    // Check if this mix matches the input parameters.
-    // If everything is the same, don't bother updating.
     if (dst_mix_id == in_params.dest_mix_id && dst_splitter_id == in_params.dest_splitter_id &&
         !has_new_connection) {
         return false;
     }
 
-    // Reset the mix in the graph, as we're about to update it.
     edge_matrix.RemoveEdges(mix_id);
 
     if (in_params.dest_mix_id == UnusedMixId) {
         if (in_params.dest_splitter_id != UnusedSplitterId) {
-            // If the splitter is used, connect this mix to each active destination.
             auto& splitter_info{splitter_context.GetInfo(in_params.dest_splitter_id)};
             auto const destination_count{splitter_info.GetDestinationCount()};
 
@@ -104,7 +99,6 @@ bool MixInfo::UpdateConnection(EdgeMatrix& edge_matrix, const InParameter& in_pa
             }
         }
     } else {
-        // If the splitter is not used, only connect this mix to its destination.
         edge_matrix.Connect(mix_id, in_params.dest_mix_id);
     }
 
@@ -117,4 +111,4 @@ bool MixInfo::HasAnyConnection() const {
     return dst_mix_id != UnusedMixId || dst_splitter_id != UnusedSplitterId;
 }
 
-} // namespace AudioCore::Renderer
+}

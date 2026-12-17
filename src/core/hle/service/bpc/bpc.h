@@ -18,4 +18,4 @@ namespace Service::BPC {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::BPC
+}

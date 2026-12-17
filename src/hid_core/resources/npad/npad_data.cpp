@@ -36,7 +36,6 @@ bool NPadData::GetNpadSystemExtState() const {
 }
 
 Result NPadData::SetSupportedNpadIdType(std::span<const Core::HID::NpadIdType> list) {
-    // Note: Real limit is 11. But array size is 10. N's bug?
     if (list.size() > MaxSupportedNpadIdTypes) {
         return ResultInvalidArraySize;
     }
@@ -223,4 +222,4 @@ std::size_t NPadData::GetNpadCaptureButtonAssignmentList(
     return out_list.size();
 }
 
-} // namespace Service::HID
+}

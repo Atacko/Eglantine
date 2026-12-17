@@ -50,4 +50,4 @@ private:
     const std::shared_ptr<Container> m_container;
 };
 
-} // namespace Service::VI
+}

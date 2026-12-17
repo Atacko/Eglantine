@@ -81,4 +81,4 @@ bool SystemManager::Remove(System& system_) {
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

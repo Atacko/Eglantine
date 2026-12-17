@@ -16,9 +16,6 @@
 
 namespace VideoCommon::Nx2Timeline {
 
-// EDEN_NX2_TIMELINE=1 (diagnostic): follows every command list the guest submits through the GPU
-// thread: when it was submitted, when the front finished parsing it and when the back finished
-// running it. The present statistics read them to show where the guest-to-fence time goes.
 
 [[nodiscard]] inline bool Enabled() {
     static const bool enabled = [] {
@@ -35,8 +32,8 @@ struct Stamps {
     std::array<std::atomic<u64>, Entries> front{};
     std::array<std::atomic<u64>, Entries> back{};
     std::array<std::atomic<u32>, Entries> words{};
-    std::array<std::atomic<u64>, Entries> front_cpu{}; ///< Thread CPU time at front done
-    std::array<std::atomic<u64>, Entries> back_cpu{};  ///< ... and at back done
+    std::array<std::atomic<u64>, Entries> front_cpu{};
+    std::array<std::atomic<u64>, Entries> back_cpu{};
     std::atomic<u64> submitted{0};
 };
 inline Stamps g_stamps;
@@ -47,7 +44,6 @@ inline Stamps g_stamps;
                                 .count());
 }
 
-/// Guest thread: a command list was submitted. Returns its number (0 when off).
 [[nodiscard]] inline u64 OnSubmit(u32 words) {
     if (!Enabled()) {
         return 0;
@@ -61,7 +57,6 @@ inline Stamps g_stamps;
     return seq;
 }
 
-/// CPU time of the calling thread in nanoseconds.
 [[nodiscard]] u64 ThreadCpuNow();
 
 inline void OnFront(u64 seq) {
@@ -78,10 +73,8 @@ inline void OnBack(u64 seq) {
     }
 }
 
-/// Averages over the presents since the last report, all in milliseconds.
 class FrameStats {
 public:
-    /// `enter`/`waited`: when the present was entered and when its fence wait returned.
     template <typename Log>
     void OnPresent(u64 enter, u64 waited, Log&& log) {
         if (!Enabled()) {
@@ -189,4 +182,4 @@ private:
     u64 previous_back_cpu{};
 };
 
-} // namespace VideoCommon::Nx2Timeline
+}

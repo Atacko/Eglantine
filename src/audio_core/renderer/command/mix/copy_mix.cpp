@@ -24,4 +24,4 @@ bool CopyMixBufferCommand::Verify(const AudioRenderer::CommandListProcessor& pro
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

@@ -48,11 +48,9 @@ public:
     }
 
     void SetInitialUsedSize(size_t reserved_size) {
-        // Check that the reserved size is valid.
         const size_t free_size = this->GetNumFreePages() * PageSize;
         ASSERT(m_heap_size >= free_size + reserved_size);
 
-        // Set the initial used size.
         m_initial_used_size = m_heap_size - free_size - reserved_size;
     }
 
@@ -66,7 +64,6 @@ public:
     }
 
     KPhysicalAddress AllocateAligned(s32 index, size_t num_pages, size_t align_pages) {
-        // TODO: linear search support?
         return this->AllocateByRandom(index, num_pages, align_pages);
     }
 
@@ -130,11 +127,9 @@ private:
 
         u64* Initialize(KPhysicalAddress addr, size_t size, size_t bs, size_t nbs,
                         u64* bit_storage) {
-            // Set shifts.
             m_block_shift = bs;
             m_next_block_shift = nbs;
 
-            // Align up the address.
             KPhysicalAddress end = addr + size;
             const size_t align = (m_next_block_shift != 0) ? (u64(1) << m_next_block_shift)
                                                            : (u64(1) << m_block_shift);
@@ -147,12 +142,9 @@ private:
         }
 
         KPhysicalAddress PushBlock(KPhysicalAddress address) {
-            // Set the bit for the free block.
             size_t offset = (address - m_heap_address) >> this->GetShift();
             m_bitmap.SetBit(offset);
 
-            // If we have a next shift, try to clear the blocks below this one and return the new
-            // address.
             if (this->GetNextShift()) {
                 const size_t diff = u64(1) << (this->GetNextShift() - this->GetShift());
                 offset = Common::AlignDown(offset, diff);
@@ -161,19 +153,16 @@ private:
                 }
             }
 
-            // We couldn't coalesce, or we're already as big as possible.
             return {};
         }
 
         KPhysicalAddress PopBlock(bool random) {
-            // Find a free block.
             s64 soffset = m_bitmap.FindFreeBlock(random);
             if (soffset < 0) {
                 return {};
             }
             const size_t offset = static_cast<size_t>(soffset);
 
-            // Update our tracking and return it.
             m_bitmap.ClearBit(offset);
             return m_heap_address + (offset << this->GetShift());
         }
@@ -227,4 +216,4 @@ private:
     std::vector<u64> m_management_data;
 };
 
-} // namespace Kernel
+}

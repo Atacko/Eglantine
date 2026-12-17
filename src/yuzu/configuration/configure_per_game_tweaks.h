@@ -25,7 +25,6 @@ namespace ConfigurationShared {
 class Builder;
 }
 
-// Per-game tab with the game's recommended settings and the options that only affect that game.
 class ConfigurePerGameTweaks : public QWidget {
     Q_OBJECT
 
@@ -35,11 +34,9 @@ public:
                                     QWidget* parent = nullptr);
     ~ConfigurePerGameTweaks() override;
 
-    // Whether the game has recommended settings or tweaks to show.
     static bool HasContent(u64 title_id);
 
     void ApplyConfiguration();
-    // Re-reads the values in use for the recommended settings.
     void RefreshRecommendations();
 
 signals:

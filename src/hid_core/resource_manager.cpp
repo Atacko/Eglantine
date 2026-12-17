@@ -42,20 +42,16 @@
 
 namespace Service::HID {
 
-// Updating period for each HID device.
-// Period time is obtained by measuring the number of samples in a second on HW using a homebrew
-// Correct npad_update_ns is 4ms this is overclocked to lower input lag
-constexpr auto npad_update_ns = std::chrono::nanoseconds{1 * 1000 * 1000};    // (1ms, 1000Hz)
-constexpr auto default_update_ns = std::chrono::nanoseconds{4 * 1000 * 1000}; // (4ms, 1000Hz)
-constexpr auto mouse_keyboard_update_ns = std::chrono::nanoseconds{8 * 1000 * 1000}; // (8ms, 125Hz)
-constexpr auto motion_update_ns = std::chrono::nanoseconds{5 * 1000 * 1000};         // (5ms, 200Hz)
+constexpr auto npad_update_ns = std::chrono::nanoseconds{1 * 1000 * 1000};
+constexpr auto default_update_ns = std::chrono::nanoseconds{4 * 1000 * 1000};
+constexpr auto mouse_keyboard_update_ns = std::chrono::nanoseconds{8 * 1000 * 1000};
+constexpr auto motion_update_ns = std::chrono::nanoseconds{5 * 1000 * 1000};
 
 ResourceManager::ResourceManager(Core::System& system_,
                                  std::shared_ptr<HidFirmwareSettings> settings)
     : firmware_settings{settings}, system{system_}, service_context{system_, "hid"} {
     applet_resource = std::make_shared<AppletResource>(system);
 
-    // Register update callbacks
     npad_update_event = Core::Timing::CreateEvent("HID::UpdatePadCallback",
                                                   [this](s64 time, std::chrono::nanoseconds ns_late)
                                                       -> std::optional<std::chrono::nanoseconds> {
@@ -194,7 +190,6 @@ Result ResourceManager::CreateAppletResource(u64 aruid) {
         return result;
     }
 
-    // Homebrew doesn't try to activate some controllers, so we activate them by default
     npad->Activate();
     six_axis->Activate();
     touch_screen->Activate();
@@ -261,7 +256,6 @@ void ResourceManager::InitializeHidCommonSampler() {
 }
 
 void ResourceManager::InitializeTouchScreenSampler() {
-    // This is nn.hid.TouchScreenSampler
     touch_resource = std::make_shared<TouchResource>(system);
     touch_driver = std::make_shared<TouchDriver>(system.HIDCore());
     touch_screen = std::make_shared<TouchScreen>(touch_resource);
@@ -290,7 +284,6 @@ void ResourceManager::InitializeConsoleSixAxisSampler() {
 }
 
 void ResourceManager::InitializeAHidSampler() {
-    // TODO
 }
 
 Result ResourceManager::RegisterCoreAppletResource() {
@@ -316,7 +309,6 @@ void ResourceManager::UnregisterAppletResourceUserId(u64 aruid) {
     std::scoped_lock lock{shared_mutex};
     applet_resource->UnregisterAppletResourceUserId(aruid);
     npad->UnregisterAppletResourceUserId(aruid);
-    // palma->UnregisterAppletResourceUserId(aruid);
 }
 
 Result ResourceManager::GetSharedMemoryHandle(Kernel::KSharedMemory** out_handle, u64 aruid) {
@@ -377,7 +369,6 @@ Result ResourceManager::SetAruidValidForVibration(u64 aruid, bool is_enabled) {
     if (has_changed) {
         auto devices = npad->GetAllVibrationDevices();
         for ([[maybe_unused]] auto* device : devices) {
-            // TODO
         }
     }
 
@@ -460,7 +451,6 @@ Result ResourceManager::SendVibrationValue(u64 aruid,
         device = GetNSVibrationDevice(handle);
     }
     if (device != nullptr) {
-        // Prevent sending vibrations to an inactive vibration handle
         if (!device->IsActive()) {
             return ResultSuccess;
         }
@@ -503,4 +493,4 @@ void ResourceManager::UpdateMotion(std::chrono::nanoseconds ns_late) {
     console_six_axis->OnUpdate(core_timing);
 }
 
-} // namespace Service::HID
+}

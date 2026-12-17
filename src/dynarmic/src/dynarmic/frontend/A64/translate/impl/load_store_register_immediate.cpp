@@ -33,7 +33,6 @@ static bool LoadStoreRegisterImmediate(TranslatorVisitor& v, bool wback, bool po
         return v.UnpredictableInstruction();
     }
 
-    // TODO: Check SP alignment
     IR::U64 address = Rn == Reg::SP ? IR::U64(v.SP(64)) : IR::U64(v.X(64, Rn));
     if (!postindex) {
         address = v.ir.Add(address, v.ir.Imm64(offset));
@@ -56,7 +55,6 @@ static bool LoadStoreRegisterImmediate(TranslatorVisitor& v, bool wback, bool po
         break;
     }
     case IR::MemOp::PREFETCH:
-        // Prefetch(address, Rt)
         break;
     }
 
@@ -103,14 +101,10 @@ bool TranslatorVisitor::STURx_LDURx(Imm<2> size, Imm<2> opc, Imm<9> imm9, Reg Rn
 }
 
 bool TranslatorVisitor::PRFM_imm([[maybe_unused]] Imm<12> imm12, [[maybe_unused]] Reg Rn, [[maybe_unused]] Reg Rt) {
-    // Currently a NOP (which is valid behavior, as indicated by
-    // the ARMv8 architecture reference manual)
     return true;
 }
 
 bool TranslatorVisitor::PRFM_unscaled_imm([[maybe_unused]] Imm<9> imm9, [[maybe_unused]] Reg Rn, [[maybe_unused]] Reg Rt) {
-    // Currently a NOP (which is valid behavior, as indicated by
-    // the ARMv8 architecture reference manual)
     return true;
 }
 
@@ -120,7 +114,6 @@ static bool LoadStoreSIMD(TranslatorVisitor& v, bool wback, bool postindex, size
 
     IR::U64 address;
     if (Rn == Reg::SP) {
-        // TODO: Check SP Alignment
         address = v.SP(64);
     } else {
         address = v.X(64, Rn);
@@ -246,4 +239,4 @@ bool TranslatorVisitor::LDUR_fpsimd(Imm<2> size, Imm<1> opc_1, Imm<9> imm9, Reg 
     return LoadStoreSIMD(*this, wback, postindex, scale, offset, IR::MemOp::LOAD, Rn, Vt);
 }
 
-}  // namespace Dynarmic::A64
+}

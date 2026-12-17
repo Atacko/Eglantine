@@ -13,4 +13,4 @@ class FPSR;
 template<typename FPT>
 FPT FPRecipExponent(FPT op, FPCR fpcr, FPSR& fpsr);
 
-}  // namespace Dynarmic::FP
+}

@@ -67,7 +67,7 @@ void RenumberBindingsInOrder(std::vector<u32>& words) {
     }
 }
 
-} // Anonymous namespace
+}
 
 bool IsSpirvModule(std::span<const u8> blob) {
     if (blob.size() < SPIRV_HEADER_WORDS * sizeof(u32) || blob.size() % sizeof(u32) != 0) {
@@ -90,4 +90,4 @@ std::vector<u32> AdoptSpirvModule(std::span<const u8> blob) {
     return words;
 }
 
-} // namespace VideoCore::FrameGen
+}

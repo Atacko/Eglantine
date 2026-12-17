@@ -19,24 +19,14 @@
 
 namespace Common {
 
-/// SPSC ring buffer
-/// @tparam T            Element type
-/// @tparam capacity     Number of slots in ring buffer
 template <typename T, std::size_t capacity>
     requires std::is_trivial_v<T>
 class RingBuffer {
-    /// A "slot" is made of a single `T`.
     static constexpr std::size_t slot_size = sizeof(T);
-    // Ensure capacity is sensible.
     static_assert(capacity < (std::numeric_limits<std::size_t>::max)() / 2);
     static_assert((capacity & (capacity - 1)) == 0, "capacity must be a power of two");
-    // Ensure lock-free.
     static_assert(std::atomic_size_t::is_always_lock_free);
 public:
-    /// Pushes slots into the ring buffer
-    /// @param new_slots   Pointer to the slots to push
-    /// @param slot_count  Number of slots to push
-    /// @returns The number of slots actually pushed
     std::size_t Push(const void* new_slots, std::size_t slot_count) {
         std::lock_guard lock(rb_mutex);
 
@@ -59,10 +49,6 @@ public:
         return Push(input.data(), input.size());
     }
 
-    /// Pops slots from the ring buffer
-    /// @param output     Where to store the popped slots
-    /// @param max_slots  Maximum number of slots to pop
-    /// @returns The number of slots actually popped
     std::size_t Pop(void* output, std::size_t max_slots = ~std::size_t(0)) {
         std::lock_guard lock(rb_mutex);
 
@@ -88,22 +74,19 @@ public:
         return out;
     }
 
-    /// @returns Number of slots used
     [[nodiscard]] inline std::size_t Size() const {
         return write_index - read_index;
     }
 
-    /// @returns Maximum size of ring buffer
     [[nodiscard]] consteval std::size_t Capacity() const {
         return capacity;
     }
 
 private:
     std::array<T, capacity> m_data;
-    // This is wrong, a thread-safe ringbuffer is impossible.
     std::size_t read_index{0};
     std::size_t write_index{0};
     std::mutex rb_mutex;
 };
 
-} // namespace Common
+}

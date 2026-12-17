@@ -101,16 +101,12 @@ public:
         std::scoped_lock lk{connection_lock};
 
         if (stopped || !state) {
-            // Do not notify the debugger about another event.
-            // It should be ignored.
             return false;
         }
 
-        // Set up the state.
         stopped = true;
         state->info = signal_info;
 
-        // Write a single byte into the pipe to wake up the debug interface.
         boost::system::error_code error;
         boost::asio::write(state->signal_pipe, boost::asio::buffer(&stopped, sizeof(stopped)),
                            error);
@@ -123,8 +119,6 @@ public:
         return true;
     }
 
-    // These functions are callbacks from the frontend, and the lock will be held.
-    // There is no need to relock it.
 
     std::span<const u8> ReadFromClient() override {
         return ReceiveInto(state->client_socket, state->client_data);
@@ -153,12 +147,10 @@ private:
 
         LOG_INFO(Debug_GDBStub, "Starting server on port {}...", port);
 
-        // Run the connection thread.
         connection_thread = std::jthread([&, port](std::stop_token stop_token) {
             Common::SetCurrentThreadName("Debugger");
 
             try {
-                // Initialize the listening socket and accept a new client.
                 tcp::endpoint endpoint{boost::asio::ip::address_v4::any(), port};
                 tcp::acceptor acceptor{io_context, endpoint};
 
@@ -177,26 +169,19 @@ private:
 
         std::scoped_lock lk{connection_lock};
 
-        // Find the process we are going to debug.
         SetDebugProcess();
 
-        // Ensure everything is stopped.
         PauseEmulation();
 
-        // Set up the new frontend.
         frontend = std::make_unique<GDBStub>(*this, system, debug_process.GetPointerUnsafe());
 
-        // Set the new state. This will tear down any existing state.
         state.emplace(std::move(peer), io_context, system.Kernel());
 
-        // Set up the client signals for new data.
         AsyncReceiveInto(state->signal_pipe, state->pipe_data, [&](auto d) { PipeData(d); });
         AsyncReceiveInto(state->client_socket, state->client_data, [&](auto d) { ClientData(d); });
 
-        // Set the active thread.
         UpdateActiveThread();
 
-        // Set up the frontend.
         frontend->Connected();
     }
 
@@ -212,10 +197,8 @@ private:
         switch (state->info.type) {
         case SignalType::Stopped:
         case SignalType::Watchpoint:
-            // Stop emulation.
             PauseEmulation();
 
-            // Notify the client.
             state->active_thread = {system.Kernel(), state->info.thread};
             UpdateActiveThread();
 
@@ -230,11 +213,9 @@ private:
         case SignalType::ShuttingDown:
             frontend->ShuttingDown();
 
-            // Release members.
             state->active_thread.Reset(nullptr);
             debug_process.Reset(nullptr);
 
-            // Wait for emulation to shut down gracefully now.
             boost::system::error_code error;
             state->client_socket.shutdown(boost::asio::socket_base::shutdown_both, error);
             state->signal_pipe.close();
@@ -277,8 +258,6 @@ private:
                 break;
             }
             case DebuggerAction::ShutdownEmulation: {
-                // Spawn another thread that will exit after shutdown,
-                // to avoid a deadlock
                 Core::System* system_ref{&system};
                 std::thread t([system_ref] { system_ref->Exit(); });
                 t.detach();
@@ -292,7 +271,6 @@ private:
         Kernel::KScopedLightLock ll{debug_process->GetListLock()};
         Kernel::KScopedSchedulerLock sl{system.Kernel()};
 
-        // Put all threads to sleep on next scheduler round.
         for (auto& thread : ThreadList()) {
             thread.RequestSuspend(system.Kernel(), Kernel::SuspendType::Debug);
         }
@@ -302,7 +280,6 @@ private:
         Kernel::KScopedLightLock ll{debug_process->GetListLock()};
         Kernel::KScopedSchedulerLock sl{system.Kernel()};
 
-        // Wake up all threads.
         for (auto& thread : ThreadList()) {
             if (std::addressof(thread) == except) {
                 continue;
@@ -318,7 +295,6 @@ private:
         Kernel::KScopedLightLock ll{debug_process->GetListLock()};
         Kernel::KScopedSchedulerLock sl{system.Kernel()};
 
-        // Wake up only the specified threads.
         for (auto* thread : threads) {
             if (!thread || thread == except) {
                 continue;
@@ -341,7 +317,6 @@ private:
         auto& threads{ThreadList()};
         for (auto& thread : threads) {
             if (std::addressof(thread) == state->active_thread.GetPointerUnsafe()) {
-                // Thread is still alive, no need to update.
                 return;
             }
         }
@@ -416,4 +391,4 @@ void Debugger::NotifyShutdown() {
     }
 }
 
-} // namespace Core
+}

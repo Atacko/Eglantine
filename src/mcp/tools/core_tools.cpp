@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Phase 1 tools: emulator status and the event timeline.
 
 #include <thread>
 
@@ -24,7 +23,6 @@
 
 namespace Mcp {
 
-/// An event as JSON; log events also get their level name.
 json EventJson(const Event& e) {
     json out{{"seq", e.seq},
              {"t_ms", static_cast<double>(e.time_us) / 1000.0},
@@ -40,7 +38,6 @@ json EventJson(const Event& e) {
     return out;
 }
 
-/// Shared filter arguments for timeline and wait_for.
 json FilterProperties() {
     return json{
         {"since_seq",
@@ -65,7 +62,6 @@ json FilterProperties() {
     };
 }
 
-/// Builds a timeline query from the shared filter arguments.
 Timeline::Query ParseQuery(const json& args) {
     Timeline::Query q;
     q.since_seq = args.value("since_seq", u64{0});
@@ -91,7 +87,6 @@ Timeline::Query ParseQuery(const json& args) {
     return q;
 }
 
-/// FPS, speed, frame time and shader builds from the host, or null if unavailable.
 json PerfJson(ToolContext& ctx) {
     if (!ctx.host) {
         return nullptr;
@@ -110,8 +105,6 @@ u64 PresentedFrames() {
     return Core::g_nx2_present_count.load(std::memory_order_relaxed);
 }
 
-/// Waits until `frames` more frames are presented, the timeout or a server stop.
-/// Returns the number of frames actually presented.
 u64 WaitFrames(u64 frames, std::chrono::milliseconds timeout, std::stop_token stop) {
     const u64 start = PresentedFrames();
     const auto deadline = std::chrono::steady_clock::now() + timeout;
@@ -124,7 +117,6 @@ u64 WaitFrames(u64 frames, std::chrono::milliseconds timeout, std::stop_token st
 
 namespace {
 
-/// Lowercase hex string of the bytes, two digits each, no separators.
 std::string HexBytes(std::span<const u8> bytes) {
     std::string out;
     for (const u8 b : bytes) {
@@ -133,12 +125,9 @@ std::string HexBytes(std::span<const u8> bytes) {
     return out;
 }
 
-/// status: frontend and build version, MCP state, and when a game runs its ids, title, frame and
-/// docked mode. Perf is added whenever the host has a valid sample.
 ToolResult Status(ToolContext& ctx, const json&) {
     json out;
     out["frontend"] = ctx.host ? ctx.host->FrontendName() : "none";
-    // The scm_rev globals are arrays of unknown bound, which json can't deduce: make strings.
     out["version"] = {{"build", std::string{Common::g_build_fullname}},
                       {"rev", std::string{Common::g_scm_rev}},
                       {"branch", std::string{Common::g_scm_branch}}};
@@ -164,8 +153,6 @@ ToolResult Status(ToolContext& ctx, const json&) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// timeline: returns up to "limit" matching events after since_seq, with next_seq to continue
-/// from, and "dropped"/"truncated" only when non-zero.
 ToolResult ReadTimeline(ToolContext& ctx, const json& args) {
     if (!ctx.timeline) {
         return ToolResult::Error("timeline unavailable");
@@ -187,16 +174,13 @@ ToolResult ReadTimeline(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// wait_for: blocks the HTTP worker thread handling the request until a matching event arrives
-/// or the timeout passes. Without since_seq only events pushed after the call starts count. On a
-/// match next_seq is that event's seq; on timeout it is the last seq and "matched" is false.
 ToolResult WaitFor(ToolContext& ctx, const json& args) {
     if (!ctx.timeline) {
         return ToolResult::Error("timeline unavailable");
     }
     Timeline::Query q = ParseQuery(args);
     if (!args.contains("since_seq")) {
-        q.since_seq = ctx.timeline->LastSeq(); // only events from now on
+        q.since_seq = ctx.timeline->LastSeq();
     }
     const auto timeout = std::chrono::milliseconds{args.value("timeout_ms", 10000)};
     const auto found = ctx.timeline->WaitFor(q, timeout);
@@ -208,7 +192,6 @@ ToolResult WaitFor(ToolContext& ctx, const json& args) {
         json{{"matched", true}, {"event", EventJson(*found)}, {"next_seq", found->seq}});
 }
 
-/// mark: pushes an agent marker event and returns its seq.
 ToolResult Mark(ToolContext& ctx, const json& args) {
     if (!ctx.timeline) {
         return ToolResult::Error("timeline unavailable");
@@ -218,8 +201,6 @@ ToolResult Mark(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(json{{"seq", seq}});
 }
 
-/// set_log_filter: applies the filter string to the global logger and stores it in the settings
-/// value. Returns the new and previous filter strings; parse errors are not reported.
 ToolResult SetLogFilter(ToolContext&, const json& args) {
     const std::string filter_string = args.at("filter").get<std::string>();
     const std::string previous = Settings::values.log_filter.GetValue();
@@ -230,9 +211,8 @@ ToolResult SetLogFilter(ToolContext&, const json& args) {
     return ToolResult::Structured(json{{"filter", filter_string}, {"previous", previous}});
 }
 
-} // namespace
+}
 
-/// Registers status, timeline, wait_for, mark and set_log_filter.
 void RegisterCoreTools(ToolRegistry& registry) {
     registry.Add(Tool{
         .name = "status",
@@ -328,4 +308,4 @@ void RegisterAllTools(ToolRegistry& registry) {
     RegisterAbTestTools(registry);
 }
 
-} // namespace Mcp
+}

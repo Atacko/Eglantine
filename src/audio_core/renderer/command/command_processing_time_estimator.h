@@ -7,9 +7,6 @@
 #include "common/common_types.h"
 
 namespace AudioCore::Renderer {
-/**
- * Estimate the processing time required for all commands.
- */
 class ICommandProcessingTimeEstimator {
 public:
     virtual ~ICommandProcessingTimeEstimator() = default;
@@ -251,4 +248,4 @@ private:
     u32 buffer_count{};
 };
 
-} // namespace AudioCore::Renderer
+}

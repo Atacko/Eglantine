@@ -63,4 +63,4 @@ void StandardUserSystemClockCore::SetTimePointAndSignal(SteadyClockTimePoint& ti
     m_event->Signal(m_system.Kernel());
 }
 
-} // namespace Service::PSC::Time
+}

@@ -31,21 +31,18 @@
 class ChatMessage {
 public:
     explicit ChatMessage(const Network::ChatEntry& chat, QTime ts = {}) {
-        /// Convert the time to their default locale defined format
         QLocale locale;
         timestamp = locale.toString(ts.isValid() ? ts : QTime::currentTime(), QLocale::ShortFormat);
         nickname = QString::fromStdString(chat.nickname);
         username = QString::fromStdString(chat.username);
         message = QString::fromStdString(chat.message);
 
-        // Check for user pings
         QString cur_nickname, cur_username;
         if (auto room = Network::GetRoomMember().lock()) {
             cur_nickname = QString::fromStdString(room->GetNickname());
             cur_username = QString::fromStdString(room->GetUsername());
         }
 
-        // Handle pings at the beginning and end of message
         QString fixed_message = QStringLiteral(" %1 ").arg(message);
         if (fixed_message.contains(QStringLiteral(" @%1 ").arg(cur_nickname)) ||
             (!cur_username.isEmpty() &&
@@ -61,7 +58,6 @@ public:
         return contains_ping;
     }
 
-    /// Format the message using the players color
     QString GetPlayerChatMessage(u16 player) const {
         const bool is_dark_theme = QIcon::themeName().contains(QStringLiteral("dark")) ||
                                    QIcon::themeName().contains(QStringLiteral("midnight"));
@@ -76,9 +72,7 @@ public:
 
         QString style, text_color;
         if (ContainsPing()) {
-            // Add a background color to these messages
             style = QStringLiteral("background-color: %1").arg(QString::fromStdString(ping_color));
-            // Add a font color
             text_color = QStringLiteral("color='#000000'");
         }
 
@@ -107,7 +101,6 @@ private:
 class StatusMessage {
 public:
     explicit StatusMessage(const QString& msg, QTime ts = {}) {
-        /// Convert the time to their default locale defined format
         QLocale locale;
         timestamp = locale.toString(ts.isValid() ? ts : QTime::currentTime(), QLocale::ShortFormat);
         message = msg;
@@ -173,12 +166,10 @@ public:
 ChatRoom::ChatRoom(QWidget* parent) : QWidget(parent), ui(std::make_unique<Ui::ChatRoom>()) {
     ui->setupUi(this);
 
-    // set the item_model for player_view
 
     player_list = new QStandardItemModel(ui->player_view);
     ui->player_view->setModel(player_list);
     ui->player_view->setContextMenuPolicy(Qt::CustomContextMenu);
-    // set a header to make it look better though there is only one column
     player_list->insertColumns(0, 1);
     player_list->setHeaderData(0, Qt::Horizontal, tr("Members"));
 
@@ -188,13 +179,11 @@ ChatRoom::ChatRoom(QWidget* parent) : QWidget(parent), ui(std::make_unique<Ui::C
     font.setPointSizeF(10);
     ui->chat_history->setFont(font);
 
-    // register the network structs to use in slots and signals
     qRegisterMetaType<Network::ChatEntry>();
     qRegisterMetaType<Network::StatusMessageEntry>();
     qRegisterMetaType<Network::RoomInformation>();
     qRegisterMetaType<Network::RoomMember::State>();
 
-    // Connect all the widgets to the appropriate events
     connect(ui->player_view, &QTreeView::customContextMenuRequested, this,
             &ChatRoom::PopupContextMenu);
     connect(ui->chat_message, &QLineEdit::returnPressed, this, &ChatRoom::OnSendChat);
@@ -205,7 +194,6 @@ ChatRoom::ChatRoom(QWidget* parent) : QWidget(parent), ui(std::make_unique<Ui::C
 ChatRoom::~ChatRoom() = default;
 
 void ChatRoom::Initialize() {
-    // setup the callbacks for network updates
     if (auto member = Network::GetRoomMember().lock()) {
         member->BindOnChatMessageReceived(
             [this](const Network::ChatEntry& chat) { emit ChatReceived(chat); });
@@ -259,7 +247,6 @@ bool ChatRoom::ValidateMessage(const std::string& msg) {
 }
 
 void ChatRoom::OnRoomUpdate(const Network::RoomInformation& info) {
-    // TODO(B3N30): change title
     if (auto room_member = Network::GetRoomMember().lock()) {
         SetPlayerList(room_member->GetMemberInformation());
     }
@@ -280,7 +267,6 @@ void ChatRoom::OnChatReceive(const Network::ChatEntry& chat) {
         return;
     }
     if (auto room = Network::GetRoomMember().lock()) {
-        // get the id of the player
         auto members = room->GetMemberInformation();
         auto it = std::find_if(members.begin(), members.end(),
                                [&chat](const Network::RoomMember::MemberInformation& member) {
@@ -380,7 +366,6 @@ void ChatRoom::UpdateIconDisplay() {
 }
 
 void ChatRoom::SetPlayerList(const Network::RoomMember::MemberList& member_list) {
-    // TODO(B3N30): Remember which row is selected
     player_list->removeRows(0, player_list->rowCount());
     for (const auto& member : member_list) {
         if (member.nickname.empty())
@@ -390,7 +375,6 @@ void ChatRoom::SetPlayerList(const Network::RoomMember::MemberList& member_list)
 
 #ifdef ENABLE_WEB_SERVICE
         if (!icon_cache.count(member.avatar_url) && !member.avatar_url.empty()) {
-            // Start a request to get the member's avatar
             const QUrl url(QString::fromStdString(member.avatar_url));
             QFuture<std::string> future = QtConcurrent::run([url] {
                 WebService::Client client(
@@ -413,7 +397,6 @@ void ChatRoom::SetPlayerList(const Network::RoomMember::MemberList& member_list)
                             return;
                         icon_cache[avatar_url] =
                             pixmap.scaled(48, 48, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-                        // Update all the displayed icons with the new icon_cache
                         UpdateIconDisplay();
                     });
             future_watcher->setFuture(future);
@@ -423,7 +406,6 @@ void ChatRoom::SetPlayerList(const Network::RoomMember::MemberList& member_list)
         player_list->invisibleRootItem()->appendRow(name_item);
     }
     UpdateIconDisplay();
-    // TODO(B3N30): Restore row selection
 }
 
 void ChatRoom::OnChatTextChanged() {
@@ -456,7 +438,7 @@ void ChatRoom::PopupContextMenu(const QPoint& menu_location) {
         cur_nickname = room->GetNickname();
     }
 
-    if (nickname != cur_nickname) { // You can't block yourself
+    if (nickname != cur_nickname) {
         QAction* block_action = context_menu.addAction(tr("Block Player"));
 
         block_action->setCheckable(true);
@@ -478,7 +460,7 @@ void ChatRoom::PopupContextMenu(const QPoint& menu_location) {
         });
     }
 
-    if (has_mod_perms && nickname != cur_nickname) { // You can't kick or ban yourself
+    if (has_mod_perms && nickname != cur_nickname) {
         context_menu.addSeparator();
 
         QAction* kick_action = context_menu.addAction(tr("Kick"));

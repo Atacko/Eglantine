@@ -2,8 +2,6 @@
 
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Decide what the run is and emit: kind tag title version refspec sha skip prerelease nightly
-# publish prev_tag branch. Run from any directory in a full checkout with GH_TOKEN set.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -17,7 +15,6 @@ base=$(tr -d '[:space:]' < VERSION)
 mode="${GITHUB_EVENT_NAME:?GITHUB_EVENT_NAME is not set}"
 force=false
 
-# Strict SemVer shape; release candidates are represented as X.Y.Z-rcN.
 version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc([1-9][0-9]*))?$'
 [[ "$base" =~ $version_re ]] || {
   echo "VERSION must be X.Y.Z or X.Y.Z-rcN (without leading zeroes): $base" >&2
@@ -32,7 +29,6 @@ daily_tags() {
     jq -r '.[].tagName | select(startswith("daily-"))'
 }
 
-# Preserve the manual publish choice even when a manual daily is routed through schedule logic.
 if [[ "$mode" == workflow_dispatch ]]; then
   publish="${INPUT_PUBLISH:-true}"
 else
@@ -42,8 +38,6 @@ fi
 daily_branch="${DAILY_BRANCH:-nx2-experimental}"
 default_branch="${DEFAULT_BRANCH:-$daily_branch}"
 if [[ "$mode" == workflow_dispatch && "${INPUT_KIND:-branch}" == daily ]]; then
-  # The daily is normally dispatched on the default branch so the compiler cache it writes is
-  # readable by every ref; the daily branch itself is still accepted for a manual run.
   if [[ "${GITHUB_REF_NAME:-}" != "$daily_branch" && "${GITHUB_REF_NAME:-}" != "$default_branch" ]]; then
     echo "A manual daily build can only run from $daily_branch or the default branch" >&2
     exit 1
@@ -85,13 +79,11 @@ case "$mode" in
       kind=stable
       prerelease=false
     fi
-    # Fail before spending runner time if the corresponding changelog section is absent/empty.
     section=$(bash "$here/changelog-section.sh" "$core")
     [[ -n "$(tr -d '[:space:]' <<< "$section")" ]] || {
       echo "CHANGELOG.md has no non-empty [$core] section" >&2
       exit 1
     }
-    # Duplicate version tags/releases are a no-op. This does not enforce monotonic SemVer order.
     if git rev-parse -q --verify "refs/tags/$tag" >/dev/null ||
       gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
       skip=true
@@ -120,11 +112,6 @@ case "$mode" in
     ;;
 esac
 
-# What every leg shows its user: "[owner/repo/]branch - <commit time> (<sha>)",
-# or "... - <release id>" for a release. The rule lives in display-version.sh so
-# the workflows, the tarball, the Nix build and a manual dispatch all agree.
-# Two variants, because whether a leg is PGO is a per-leg decision (a dispatch
-# can build both), not a property of the run.
 owner=${GITHUB_REPOSITORY%%/*}
 repo_name=${GITHUB_REPOSITORY##*/}
 display_branch=$branch
@@ -135,8 +122,6 @@ case "$kind" in
     display_release=$tag
     ;;
   daily)
-    # Prefer the branch the daily was dispatched from; fall back to the
-    # configured daily branch for a schedule run on the default branch.
     display_branch=${branch:-$daily_branch}
     ;;
   branch) ;;
@@ -147,16 +132,9 @@ if [[ -n "$display_release" ]]; then
 fi
 display=$(bash "$here/display-version.sh" "${display_args[@]}")
 display_pgo=$(bash "$here/display-version.sh" "${display_args[@]}" --pgo)
-# The Nix side needs the same identity inside a store path name, where slashes
-# and parentheses are illegal; the script's --store rendering is the only place
-# that rule lives, so the legs do not re-derive it.
 display_store=$(bash "$here/display-version.sh" "${display_args[@]}" --store)
 display_pgo_store=$(bash "$here/display-version.sh" "${display_args[@]}" --pgo --store)
 
-# The file naming follows the identity: an AppImage, an artifact and a Nix store
-# path then carry the same string, so a downloaded file says which build it is.
-# `tag` stays a separate, shorter, URL-safe thing: it is the only field a client
-# can compare against a published release, and it must not carry slashes.
 version=$display_store
 
 title=$(oneline "$title")

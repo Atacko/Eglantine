@@ -102,10 +102,8 @@ void I2F(TranslatorVisitor& v, u64 insn, IR::U32U64 src) {
     auto value{v.ir.ConvertIToF(size_t(dst_bitsize), size_t(conversion_src_bitsize), is_signed, src, fp_control)};
     if (i2f.neg != 0) {
         if (i2f.abs != 0 || !is_signed) {
-            // We know the value is positive
             value = v.ir.FPNeg(value);
         } else {
-            // Only negate if the input isn't the lowest value
             IR::U1 is_least;
             if (src_bitsize == 64) {
                 is_least = v.ir.IEqual(src, v.ir.Imm64((std::numeric_limits<s64>::min)()));
@@ -140,7 +138,7 @@ void I2F(TranslatorVisitor& v, u64 insn, IR::U32U64 src) {
         throw NotImplementedException("Invalid float format {}", i2f.float_format.Value());
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::I2F_reg(u64 insn) {
     if (Is64(insn)) {
@@ -171,4 +169,4 @@ void TranslatorVisitor::I2F_imm(u64 insn) {
     }
 }
 
-} // namespace Shader::Maxwell
+}

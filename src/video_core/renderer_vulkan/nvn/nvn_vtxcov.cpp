@@ -73,4 +73,4 @@ std::string FormatVtxCov(const VtxCovCounts& counts, u64 presents, u64 copy_in_b
                        VtxCovSwitchNames(switches));
 }
 
-} // namespace Vulkan::Nvn
+}

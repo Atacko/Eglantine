@@ -39,7 +39,7 @@ void SaveReadIds(const std::set<std::string>& ids) {
     }
 }
 
-} // namespace
+}
 
 NewsStorage& NewsStorage::Instance() {
     static NewsStorage s;
@@ -73,14 +73,12 @@ StoredNews& NewsStorage::Upsert(std::string_view news_id, std::string_view user_
     auto it = items.find(key);
     const bool exists = it != items.end();
 
-    // implemented a little "read" file. All in cache.
     const auto read_ids = LoadReadIds();
     const bool was_read = read_ids.contains(std::string(news_id));
 
     NewsRecord rec{};
     CopyZ(rec.news_id, news_id);
     CopyZ(rec.user_id, user_id);
-    // there is nx_notice and nx_promotion for tags pre-existing
     CopyZ(rec.topic_id, topic_id.empty() ? "nx_notice" : topic_id);
 
     rec.received_time = exists ? it->second.record.received_time : (time ? time : Now());
@@ -166,4 +164,4 @@ void NewsStorage::ResetOpenCounter() {
 }
 
 
-} // namespace Service::News
+}

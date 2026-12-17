@@ -58,8 +58,6 @@ public:
 
     void BindInterface(DeviceInterface* device_inter);
 
-    /// Marks the memory behind [address, address + size) cold (Common::HostMemory::HintCold),
-    /// from a low-priority thread: data the host GPU has its own copy of, e.g. uploaded textures.
     void HintCold(DAddr address, size_t size);
 
     DAddr Allocate(size_t size);
@@ -76,7 +74,6 @@ public:
         TrackContinuityImpl(address, virtual_address, size, asid);
     }
 
-    // Write / Read
     template <typename T>
     T* GetPointer(DAddr address);
 
@@ -132,12 +129,8 @@ public:
 
     void UpdatePagesCachedCount(DAddr addr, size_t size, s32 delta);
 
-    /// Whether any cache (buffer tracker, texture cache, shader cache) tracks a page of this range
-    /// at this device address. A physical page can be mapped at several device addresses; a cache
-    /// counts only the addresses it uses, so a guest write needs no rasterizer notification for
-    /// the other aliases. Lock free (the counters are atomic).
     [[nodiscard]] bool IsAnyPageCached(DAddr addr, size_t size) const {
-        const size_t page_end = (addr + size + page_size - 1) >> page_bits; // = YUZU_PAGEBITS
+        const size_t page_end = (addr + size + page_size - 1) >> page_bits;
         for (size_t page = addr >> page_bits; page < page_end; ++page) {
             if (cached_pages->at(page >> subentries_shift).Count(page).load(
                     std::memory_order_acquire) != 0) {
@@ -147,10 +140,8 @@ public:
         return false;
     }
 
-    // New batch API to update multiple ranges with a single lock acquisition.
     void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta);
 
-    /// Traps the next guest CPU read of these pages, to learn which GPU writes the CPU reads.
     void ArmReadTraps(DAddr addr, size_t size);
 
 private:
@@ -159,10 +150,6 @@ private:
         u8* host_ptr{};
     };
 
-    /// A thread's last four page translations of one manager. Several threads read through
-    /// them (the GPU thread, the fencing thread, service threads): one cache shared by all was
-    /// cleared by Map on a service thread between the GPU thread's null check of an entry and
-    /// its use, and the GPU thread copied from address 0 (title 1 crashed every few minutes).
     struct TranslationCache {
         const void* owner{};
         u64 generation{};
@@ -171,7 +158,6 @@ private:
     };
     static inline thread_local TranslationCache t_cache{};
 
-    /// This thread's translations, emptied when Map or Unmap ran since they were made.
     TranslationCache& Translations() {
         const u64 current = translation_generation.load(std::memory_order_acquire);
         if (t_cache.owner != this || t_cache.generation != current) {
@@ -180,14 +166,13 @@ private:
         return t_cache;
     }
 
-    // Internal helper that performs the update assuming the caller already holds the necessary lock.
     void UpdatePagesCachedCountNoLock(DAddr addr, size_t size, s32 delta);
 
 private:
     static constexpr size_t device_virtual_bits = Traits::device_virtual_bits;
     static constexpr size_t device_as_size = 1ULL << device_virtual_bits;
     static constexpr size_t physical_min_bits = 32;
-    static constexpr size_t physical_max_bits = 35; // covers the 12 GiB layout plus nx2 graphics server memory
+    static constexpr size_t physical_max_bits = 35;
     static constexpr size_t page_bits = 12;
     static constexpr size_t page_size = 1ULL << page_bits;
     static constexpr size_t page_mask = page_size - 1ULL;
@@ -233,12 +218,10 @@ private:
     Common::SparseLargeVector<u32> compressed_device_addr;
     Common::SparseLargeVector<TrackedEntry> tracked_entries;
 
-    // Process memory interfaces
 
     std::deque<size_t> id_pool;
     std::deque<Memory::Memory*> registered_processes;
 
-    // Memory protection management
 
     static constexpr size_t guest_max_as_bits = 39;
     static constexpr size_t guest_as_size = 1ULL << guest_max_as_bits;
@@ -256,7 +239,7 @@ private:
         tracked_entries.GetUnchecked(page_index).cpu_backing_address = address | (asid.id << asid_start_bit);
     }
 
-    std::atomic<u64> translation_generation{1}; ///< Bumped by Map and Unmap
+    std::atomic<u64> translation_generation{1};
     using CounterType = u8;
     using CounterAtomicType = std::atomic_uint8_t;
     static constexpr size_t subentries = 8 / sizeof(CounterType);
@@ -286,11 +269,8 @@ private:
     using CachedPages = std::array<CounterEntry, num_counter_entries>;
     std::unique_ptr<CachedPages> cached_pages;
     Common::RangeMutex counter_guard;
-    /// Map, Unmap and TrackContinuity change the reverse map exclusively; guest writes to
-    /// pages with several device aliases only read it (InnerGatherDeviceAddresses), on every
-    /// core at once, so they share it instead of queueing behind each other.
     std::shared_mutex mapping_guard;
 
 };
 
-} // namespace Core
+}

@@ -24,7 +24,6 @@ namespace Service::HID {
 class TouchResource;
 struct AutoPilotState;
 
-/// Handles touch request from HID interfaces
 class TouchScreen {
 public:
     TouchScreen(std::shared_ptr<TouchResource> resource);
@@ -65,4 +64,4 @@ private:
     std::shared_ptr<Core::Timing::EventType> touch_update_event;
 };
 
-} // namespace Service::HID
+}

@@ -52,4 +52,4 @@ inline void Barrier() {
 #endif
 }
 
-}  // namespace Dynarmic::Atomic
+}

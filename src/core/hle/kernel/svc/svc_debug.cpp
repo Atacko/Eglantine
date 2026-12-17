@@ -194,4 +194,4 @@ Result GetDebugThreadParam64From32(Core::System& system, uint64_t* out_64, uint3
     R_RETURN(GetDebugThreadParam(system, out_64, out_32, debug_handle, thread_id, param));
 }
 
-} // namespace Kernel::Svc
+}

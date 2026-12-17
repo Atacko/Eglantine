@@ -26,15 +26,11 @@ using Counter = Common::ProgressCounter;
 constexpr size_t CHUNKS = 32;
 constexpr size_t CHUNK_SIZE = 16 * 1024;
 constexpr size_t MAX_DATA = CHUNK_SIZE / 2;
-// Feed an idle worker early, without limiting large commands or forcing an
-// additional handoff when it still has published chunks to process.
 constexpr size_t MIN_BATCH = 4 * 1024;
 constexpr size_t Align(size_t bytes) {
     return (bytes + 7) & ~size_t{7};
 }
 
-// Vulkan handles are integers or pointers to opaque structs. Other pointer arguments
-// refer to caller storage and need a specific copying rule or a synchronous call.
 template <typename T>
 constexpr bool ByValue = !std::is_pointer_v<T> || (!std::is_void_v<std::remove_pointer_t<T>> &&
                                                    !std::is_const_v<std::remove_pointer_t<T>> &&
@@ -64,8 +60,6 @@ const T* Copy(std::byte*& dst, const T* src, u32 count) {
     return static_cast<const T*>(ptr);
 }
 
-// A chunk owns every byte read by its calls. It never moves, so a packet may contain
-// pointers to its own payload. Only the producer recycles completed chunks.
 struct alignas(64) Chunk {
     struct alignas(8) Header {
         void (*invoke)(const std::byte*);
@@ -113,8 +107,6 @@ public:
         return p + prefix;
     }
 
-    // After joining the published prefix the producer owns the command pool again.
-    // Run a short tail here instead of waking the worker just to wait for it.
     void Drain() {
         if (!done.Reached(tail)) {
             done.WaitFor(tail);
@@ -152,11 +144,9 @@ private:
     std::thread worker;
 };
 
-} // namespace
+}
 
 struct CommandStream::Impl {
-    // Only the replay thread uses the recording dispatch. Vulkan callbacks cannot
-    // carry a user pointer. The worker calls the original entry points directly.
     static inline thread_local Impl* current{};
     const DispatchTable& direct;
     DispatchTable commands;
@@ -390,8 +380,6 @@ struct CommandStream::Impl {
         Copy(dst, offsets, num_offsets);
     }
 
-    // Size and copy the same member. The other pointers may be undefined even when
-    // non-null, so only use the one specified by descriptorType.
     template <class F>
     static bool VisitWrite(const VkWriteDescriptorSet& src, VkWriteDescriptorSet& out, F visit) {
         switch (src.descriptorType) {
@@ -461,7 +449,6 @@ struct CommandStream::Impl {
                 commands.*field = fn;
             }
         };
-        // All loaded commands must participate in ordering, even if no batching rule exists.
 #define VK_COMMAND(name) set(&DispatchTable::name, &Record<&DispatchTable::name>);
 #include "video_core/vulkan_common/vulkan_commands.inc"
 #undef VK_COMMAND
@@ -534,4 +521,4 @@ void CommandStream::PushTemplate(vk::CommandBuffer cmd, VkDescriptorUpdateTempla
     }
 }
 
-} // namespace Vulkan::Nvn
+}

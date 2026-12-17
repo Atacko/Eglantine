@@ -29,22 +29,22 @@ constexpr unsigned B = 1 << 2;
 constexpr unsigned A = 1 << 3;
 
 constexpr std::array MASK{
-    0U,            //
-    R,             //
-    G,             //
-    R | G,         //
-    B,             //
-    R | B,         //
-    G | B,         //
-    R | G | B,     //
-    A,             //
-    R | A,         //
-    G | A,         //
-    R | G | A,     //
-    B | A,         //
-    R | B | A,     //
-    G | B | A,     //
-    R | G | B | A, //
+    0U,
+    R,
+    G,
+    R | G,
+    B,
+    R | B,
+    G | B,
+    R | G | B,
+    A,
+    R | A,
+    G | A,
+    R | G | A,
+    B | A,
+    R | B | A,
+    G | B | A,
+    R | G | B | A,
 };
 
 enum class Size : u64 {
@@ -63,19 +63,18 @@ enum class Clamp : u64 {
     TRAP,
 };
 
-// https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#cache-operators
 enum class LoadCache : u64 {
-    CA, // Cache at all levels, likely to be accessed again
-    CG, // Cache at global level (L2 and below, not L1)
-    CI, // ???
-    CV, // Don't cache and fetch again (volatile)
+    CA,
+    CG,
+    CI,
+    CV,
 };
 
 enum class StoreCache : u64 {
-    WB, // Cache write-back all coherent levels
-    CG, // Cache at global level (L2 and below, not L1)
-    CS, // Cache streaming, likely to be accessed once
-    WT, // Cache write-through (to system memory, volatile?)
+    WB,
+    CG,
+    CS,
+    WT,
 };
 
 ImageFormat Format(Size size) {
@@ -171,7 +170,6 @@ IR::Value MakeColor(TranslatorVisitor& v, IR::Reg reg, int num_regs) {
     return ir.CompositeConstruct(colors[0], colors[1], colors[2], colors[3]);
 }
 
-// Bytes per texel of the formats a byte-addressed (.BA) surface store can target; 0 for the rest.
 u32 TexelBytes(TexturePixelFormat format) {
     switch (format) {
     case TexturePixelFormat::R8_UNORM:
@@ -241,7 +239,7 @@ u32 StoreBytes(Size size) {
     throw NotImplementedException("Invalid size {}", size);
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::SULD(u64 insn) {
     union {
@@ -251,12 +249,12 @@ void TranslatorVisitor::SULD(u64 insn) {
         BitField<23, 1, u64> ba;
         BitField<33, 3, Type> type;
         BitField<24, 2, LoadCache> cache;
-        BitField<20, 3, Size> size;   // .D
-        BitField<20, 4, u64> swizzle; // .P
+        BitField<20, 3, Size> size;
+        BitField<20, 4, u64> swizzle;
         BitField<49, 2, Clamp> clamp;
         BitField<0, 8, IR::Reg> dest_reg;
         BitField<8, 8, IR::Reg> coord_reg;
-        BitField<36, 13, u64> bound_offset;    // is_bound
+        BitField<36, 13, u64> bound_offset;
         BitField<39, 8, IR::Reg> bindless_reg; // !is_bound
     } const suld{insn};
 
@@ -311,12 +309,12 @@ void TranslatorVisitor::SUST(u64 insn) {
         BitField<23, 1, u64> ba;
         BitField<33, 3, Type> type;
         BitField<24, 2, StoreCache> cache;
-        BitField<20, 3, Size> size;   // .D
-        BitField<20, 4, u64> swizzle; // .P
+        BitField<20, 3, Size> size;
+        BitField<20, 4, u64> swizzle;
         BitField<49, 2, Clamp> clamp;
         BitField<0, 8, IR::Reg> data_reg;
         BitField<8, 8, IR::Reg> coord_reg;
-        BitField<36, 13, u64> bound_offset;    // is_bound
+        BitField<36, 13, u64> bound_offset;
         BitField<39, 8, IR::Reg> bindless_reg; // !is_bound
     } const sust{insn};
 
@@ -328,9 +326,6 @@ void TranslatorVisitor::SUST(u64 insn) {
     }
     const bool is_typed{sust.d != 0};
     if (is_typed && sust.ba != 0) {
-        // .BA: x is a byte offset into the row. Split the store into whole texels of the bound
-        // surface, read from its descriptor (Yoshi and the Mysterious Book stores 32 bits as two
-        // R16 texels at x = 4 * i).
         if (sust.is_bound == 0) {
             throw NotImplementedException("BA with a bindless surface");
         }
@@ -370,7 +365,6 @@ void TranslatorVisitor::SUST(u64 insn) {
             const IR::U32 column{i == 0 ? x : IR::U32{ir.IAdd(x, ir.Imm32(i))}};
             IR::Value color;
             if (texel < 4) {
-                // Bytes or halves of the data registers, lowest address first.
                 const u32 per_register{4 / texel};
                 const IR::U32 value{ir.BitFieldExtract(
                     X(sust.data_reg + static_cast<int>(i / per_register)),
@@ -405,8 +399,6 @@ void TranslatorVisitor::SUST(u64 insn) {
         if (mask == 0xf) {
             color = MakeColor(*this, sust.data_reg, 4);
         } else {
-            // The data registers hold the masked components in order; the others keep the
-            // texel's current values.
             const IR::Value texel{ir.ImageRead(handle, coords, info)};
             std::array<IR::U32, 4> components;
             IR::Reg data_reg{sust.data_reg};
@@ -422,4 +414,4 @@ void TranslatorVisitor::SUST(u64 insn) {
     ir.ImageWrite(handle, coords, color, info);
 }
 
-} // namespace Shader::Maxwell
+}

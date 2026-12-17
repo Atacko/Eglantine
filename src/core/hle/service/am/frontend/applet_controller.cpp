@@ -82,8 +82,6 @@ void Controller::Initialize() {
                "Unknown ControllerSupportArgPrivate revision={} with size={}",
                controller_applet_version, controller_private_arg.arg_private_size);
 
-    // Some games such as Cave Story+ set invalid values for the ControllerSupportMode.
-    // Defer to arg_size to set the ControllerSupportMode.
     if (controller_private_arg.mode >= ControllerSupportMode::MaxControllerSupportMode) {
         switch (controller_private_arg.arg_size) {
         case sizeof(ControllerSupportArgOld):
@@ -105,8 +103,6 @@ void Controller::Initialize() {
         }
     }
 
-    // Some games such as Cave Story+ set invalid values for the ControllerSupportCaller.
-    // This is always 0 (Application) except with ShowControllerFirmwareUpdateForSystem.
     if (controller_private_arg.caller >= ControllerSupportCaller::MaxControllerSupportCaller) {
         if (controller_private_arg.flag_1 &&
             (controller_private_arg.mode == ControllerSupportMode::ShowControllerFirmwareUpdate ||
@@ -247,8 +243,6 @@ void Controller::Execute() {
 void Controller::ConfigurationComplete(bool is_success) {
     ControllerSupportResultInfo result_info{};
 
-    // If enable_single_mode is enabled, player_count is 1 regardless of any other parameters.
-    // Otherwise, only count connected players from P1-P8.
     result_info.player_count = is_single_mode ? 1 : system.HIDCore().GetPlayerCount();
 
     result_info.selected_id = static_cast<u32>(system.HIDCore().GetFirstNpadId());
@@ -272,4 +266,4 @@ Result Controller::RequestExit() {
     R_SUCCEED();
 }
 
-} // namespace Service::AM::Frontend
+}

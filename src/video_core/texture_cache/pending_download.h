@@ -26,9 +26,6 @@ struct PendingImageDownload {
     }
 };
 
-// Whole-image copies are recorded together at commit time. Repeated requests
-// for the same live image therefore observe the same contents. Keep the first
-// occurrence so reverse CPU writeback order remains unchanged for aliases.
 template <class Image, class Downloads>
 size_t DeduplicatePendingImageDownloads(Downloads& downloads, Common::SlotVector<Image>& images) {
     std::unordered_set<const Image*> seen;
@@ -40,8 +37,6 @@ size_t DeduplicatePendingImageDownloads(Downloads& downloads, Common::SlotVector
     return previous_size - downloads.size();
 }
 
-// Cache slots may be recycled before queued GPU downloads are submitted or
-// consumed. Keep the actual image, including its metadata, until those finish.
 template <class Image, class Downloads, class Batches>
 bool RetainPendingImageDownloads(Common::SlotId id, Image& image, Downloads& pending,
                                  Batches& submitted) {
@@ -58,4 +53,4 @@ bool RetainPendingImageDownloads(Common::SlotId id, Image& image, Downloads& pen
     return retained != nullptr;
 }
 
-} // namespace VideoCommon
+}

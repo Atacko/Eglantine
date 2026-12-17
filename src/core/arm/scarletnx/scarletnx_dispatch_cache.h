@@ -30,8 +30,6 @@ public:
         return (generation & 1) == 0;
     }
 
-    // NVN thunks and the guest's many render call sites are often aligned alike.
-    // Give them a wider index once the process starts using HLE graphics.
     void EnableNvnCache() {
         if (!m_nvn_entries) {
             m_nvn_entries = std::make_unique<Entry[]>(1U << NvnIndexBits);
@@ -51,7 +49,6 @@ public:
         if (cached.module && cached.pc == pc) {
             const auto generation = read_generation();
             if (IsStable(generation) && generation == cached.generation) {
-                // Retired modules remain mapped, but a dispatch slot can be concurrently cleared.
                 const auto entry = read_slot(cached.module, pc);
                 if (entry && read_generation() == generation) {
                     return {cached.module, entry, false};
@@ -79,14 +76,10 @@ private:
     std::unique_ptr<Entry[]> m_nvn_entries;
 };
 
-// The library can dispatch through a host-provided table. NVN calls frequently alternate
-// between the application, the SDK and their thunks. Cache positive entries from all three
-// while leaving code outside the configured span to the ordinary module lookup.
 class ScarletNxSharedDispatch {
 public:
     using GuestFn = ScarletNxDispatchCache::GuestFn;
 
-    // Called under the process lock. The table never moves once visible to a CPU.
     bool Initialize(u64 begin, u64 end) {
         constexpr u64 MaxCodeBytes = 128ULL << 20;
         if (m_slots) {
@@ -114,11 +107,8 @@ public:
 
     void Bind(CPU& cpu) const;
 
-    /// Seed every valid leader in one pass, keeping the earliest module on overlap.
     void PublishModule(const snx_recompiled* module);
 
-    // Only the process writes slots, serialized with code invalidation. Generated code reads
-    // the function pointers atomically using the same ABI as a recompiler-owned table.
     void Publish(u64 pc, GuestFn fn) {
         static_assert(std::atomic_ref<GuestFn>::is_always_lock_free);
         if (fn && Contains(pc)) {
@@ -143,4 +133,4 @@ private:
     u64 m_end{};
 };
 
-} // namespace Core
+}

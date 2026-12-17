@@ -56,4 +56,4 @@ void DebugPad::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     shared_memory.debug_pad_lifo.WriteNextEntry(next_state);
 }
 
-} // namespace Service::HID
+}

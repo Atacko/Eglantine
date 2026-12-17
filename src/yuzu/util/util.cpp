@@ -24,14 +24,12 @@
 
 QFont GetMonospaceFont() {
     QFont font(QStringLiteral("monospace"));
-    // Automatic fallback to a monospace font on on platforms without a font called "monospace"
     font.setStyleHint(QFont::Monospace);
     font.setFixedPitch(true);
     return font;
 }
 
 const std::optional<Common::UUID> GetProfileID() {
-    // if there's only a single profile, the user probably wants to use that... right?
     const auto& profiles = QtCommon::system->GetProfileManager().FindExistingProfileUUIDs();
     if (profiles.size() == 1) {
         return profiles[0];

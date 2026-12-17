@@ -25,7 +25,6 @@ bool CondCanContinue(const ConditionalState cond_state, const A32::IREmitter& ir
     if (cond_state == ConditionalState::None)
         return true;
 
-    // TODO: This is more conservative than necessary.
     return std::all_of(ir.block.instructions.begin(), ir.block.instructions.end(), [](const IR::Inst& inst) {
         return !WritesToCPSR(inst.GetOpcode());
     });
@@ -35,7 +34,6 @@ bool IsConditionPassed(TranslatorVisitor& v, IR::Cond cond) {
     ASSERT(v.cond_state != ConditionalState::Break && "This should never happen. We requested a break but that wasn't honored.");
 
     if (cond == IR::Cond::NV) {
-        // NV conditional is obsolete
         v.cond_state = ConditionalState::Break;
         v.RaiseException(Exception::UnpredictableInstruction);
         return false;
@@ -51,7 +49,6 @@ bool IsConditionPassed(TranslatorVisitor& v, IR::Cond cond) {
                 return true;
             }
 
-            // cond has changed, abort
             v.cond_state = ConditionalState::Break;
             v.ir.SetTerm(IR::Term::LinkBlockFast{v.ir.current_location});
             return false;
@@ -59,21 +56,16 @@ bool IsConditionPassed(TranslatorVisitor& v, IR::Cond cond) {
     }
 
     if (cond == IR::Cond::AL) {
-        // Everything is fine with the world
         return true;
     }
 
-    // non-AL cond
 
     if (!v.ir.block.instructions.empty()) {
-        // We've already emitted instructions. Quit for now, we'll make a new block here later.
         v.cond_state = ConditionalState::Break;
         v.ir.SetTerm(IR::Term::LinkBlockFast{v.ir.current_location});
         return false;
     }
 
-    // We've not emitted instructions yet.
-    // We'll emit one instruction, and set the block-entry conditional appropriately.
 
     v.cond_state = ConditionalState::Translating;
     v.ir.block.SetCondition(cond);
@@ -82,4 +74,4 @@ bool IsConditionPassed(TranslatorVisitor& v, IR::Cond cond) {
     return true;
 }
 
-}  // namespace Dynarmic::A32
+}

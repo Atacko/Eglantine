@@ -31,10 +31,6 @@
 
 namespace VideoCommon::Nx2Sampler {
 
-// EDEN_NX2_SAMPLER=1 (Linux, diagnostic): signals the GPU front ("GPU") and back ("GPUBack")
-// threads 500 times a second, records where they were, and every 20 s logs the most frequent
-// leaf functions and call chains as "module+offset", for `addr2line -f -C -e <binary>`. A thread
-// sleeping in a wait shows up in the wait function, so the shares are of wall time.
 class Sampler {
 public:
     static void MaybeStart() {
@@ -71,7 +67,7 @@ private:
         const int n = backtrace(frames, Depth + 2);
         const size_t slot = self.head.fetch_add(1, std::memory_order_relaxed) % RingSize;
         Sample& sample = self.ring[slot];
-        sample.depth = n > 2 ? n - 2 : 0; // The handler and the signal trampoline
+        sample.depth = n > 2 ? n - 2 : 0;
         for (int i = 0; i < sample.depth; ++i) {
             sample.pc[i] = frames[i + 2];
         }
@@ -80,7 +76,7 @@ private:
 
     void Start() {
         void* warm[4];
-        backtrace(warm, 4); // Loads libgcc outside a signal handler
+        backtrace(warm, 4);
         struct sigaction action{};
         action.sa_sigaction = &Handler;
         action.sa_flags = SA_SIGINFO | SA_RESTART;
@@ -116,7 +112,6 @@ private:
         const pid_t pid = getpid();
         char path[96];
         std::snprintf(path, sizeof(path), "/proc/%d/task", pid);
-        // Scan the task directory for the thread names.
         FILE* list = popen(("ls " + std::string(path)).c_str(), "r");
         if (list == nullptr) {
             return found;
@@ -141,7 +136,7 @@ private:
     }
 
     void Run() {
-        prctl(PR_SET_NAME, "nx2sampler", 0, 0, 0); // It inherited "GPU" and would sample itself
+        prctl(PR_SET_NAME, "nx2sampler", 0, 0, 0);
         using clock = std::chrono::steady_clock;
         std::vector<std::pair<s32, std::string>> targets;
         std::map<s32, std::string> names;
@@ -206,7 +201,6 @@ private:
                              chains[i].first, total[side], chains[i].second);
                 }
             }
-            // Each report covers its own 20 s window.
             for (int side = 0; side < 2; ++side) {
                 leaf[side].clear();
                 chain[side].clear();
@@ -221,12 +215,12 @@ private:
     std::thread thread;
 };
 
-} // namespace VideoCommon::Nx2Sampler
+}
 
 #else
 namespace VideoCommon::Nx2Sampler {
 struct Sampler {
     static void MaybeStart() {}
 };
-} // namespace VideoCommon::Nx2Sampler
+}
 #endif

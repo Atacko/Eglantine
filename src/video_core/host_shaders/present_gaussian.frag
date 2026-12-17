@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Code adapted from the following sources:
-// - https://learnopengl.com/Advanced-Lighting/Bloom
-// - https://www.rastergrid.com/blog/2010/09/efficient-gaussian-blur-with-linear-sampling/
 
 #version 460 core
 
@@ -49,7 +46,6 @@ void main() {
     vec4 base = texture(color_texture, vec2(frag_tex_coord)) * weight[0];
     vec2 tex_offset = 1.0f / textureSize(color_texture, 0);
 
-    // TODO(Blinkhawk): This code can be optimized through shader group instructions.
     vec4 horizontal = blurHorizontal(color_texture, frag_tex_coord, tex_offset);
     vec4 vertical = blurVertical(color_texture, frag_tex_coord, tex_offset);
     vec4 diagonalA = blurDiagonal(color_texture, frag_tex_coord, tex_offset);

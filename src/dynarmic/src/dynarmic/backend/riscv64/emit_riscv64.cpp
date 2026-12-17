@@ -173,4 +173,4 @@ void EmitRelocation(biscuit::Assembler& as, EmitContext& ctx, LinkTarget link_ta
     as.NOP();
 }
 
-}  // namespace Dynarmic::Backend::RV64
+}

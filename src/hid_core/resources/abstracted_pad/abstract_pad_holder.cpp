@@ -99,4 +99,4 @@ std::size_t NpadAbstractedPadHolder::GetStyleIndexList(
     return list_size;
 }
 
-} // namespace Service::HID
+}

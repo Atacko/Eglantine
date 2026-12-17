@@ -19,7 +19,6 @@ namespace UpdateDownload {
 Outcome Download(const Request& request, QSaveFile& file, const Callbacks& callbacks) {
     const std::string filename = file.fileName().toStdString();
 
-    // TODO(crueter): Move to net.cpp
     constexpr std::size_t timeout_seconds = 15;
     constexpr int max_redirects = 5;
 
@@ -36,7 +35,6 @@ Outcome Download(const Request& request, QSaveFile& file, const Callbacks& callb
     bool body_wanted = false;
     bool write_failed = false;
 
-    // A redirect response carries no file, only the final answer is saved.
     auto response_handler = [&body_wanted](const httplib::Response& response) {
         body_wanted = response.status >= 200 && response.status < 300;
         return true;
@@ -57,8 +55,6 @@ Outcome Download(const Request& request, QSaveFile& file, const Callbacks& callb
         return true;
     };
 
-    // GitHub's file server sometimes answers 502-504 or drops the connection for a moment: try up
-    // to three times, a few seconds apart, starting the file over each time.
     constexpr int attempts = 3;
     httplib::Result result;
     for (int attempt = 1; attempt <= attempts; ++attempt) {
@@ -72,8 +68,6 @@ Outcome Download(const Request& request, QSaveFile& file, const Callbacks& callb
                 break;
             }
         }
-        // GitHub redirects release downloads to another host. Redirects are followed here, one
-        // client per host, because httplib's own redirect does not carry the bundled CA store over.
         std::string url = request.url;
         std::string path = request.path;
         for (int redirect = 0;; ++redirect) {
@@ -140,4 +134,4 @@ Outcome Download(const Request& request, QSaveFile& file, const Callbacks& callb
     return {};
 }
 
-} // namespace UpdateDownload
+}

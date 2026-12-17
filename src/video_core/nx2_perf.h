@@ -15,109 +15,60 @@
 #include "common/common_types.h"
 #include "common/logging.h"
 
-// Switches for the NX2 GPU optimizations, all on by default (names in opt_names).
-// EDEN_NX2_PERF_OPT=0 turns every one off; EDEN_NX2_PERF_SAFE=1 turns off the experimental ones
-// (DefaultOffMask); EDEN_NX2_PERF_ON=<name>,... turns named ones back on and
-// EDEN_NX2_PERF_OFF=<name>,... turns named ones off. EDEN_NX2_PERF_VERIFY=1 computes each
-// optimized answer the old way too, logs any difference and uses the old answer.
 namespace VideoCommon::Nx2Perf {
 
 enum class Opt : unsigned {
-    Bounds,            ///< MaxContinuousRange / GetMemoryLayoutSize from map-time runs
-    Method,            ///< Maxwell3D fast method dispatch on the back
-    CbBatch,           ///< Consecutive constant buffer words uploaded in one write
-    CleanWords,        ///< SynchronizeBuffer skips clean tracker words
-    IndexRebind,       ///< Repeated vkCmdBindIndexBuffer skipped
-    UsageTracker,      ///< UsageTracker::Track skips pages known to be used
-    FrontSleep,        ///< The split front sleeps instead of yielding while it waits
-    SubmitBudget,      ///< 4096-draw native submission budget outside MoltenVK
-    FragmentBarrier,   ///< FragmentBarrier deferred to the next draw that reads the pass
-    FenceFlush,        ///< 5 ms DeferFlush, command list copies submitted at once
-    PipelineRetention, ///< Sixteen sessions of used pipelines, saved every 15 s
+    Bounds,
+    Method,
+    CbBatch,
+    CleanWords,
+    IndexRebind,
+    UsageTracker,
+    FrontSleep,
+    SubmitBudget,
+    FragmentBarrier,
+    FenceFlush,
+    PipelineRetention,
     SortedPageBatches,
     QmdScratch,
     QueryDiagnostics,
     QueryUploadScratch,
-    MacroReadEarly, ///< MME DMA reads outside GPU-written 1 MiB regions skip the full drain
-    MacroReadCbOverlay, ///< Early MME reads overlay queued constant buffer words instead of waiting
-    MacroReadWriterSet, ///< Early MME reads wait only for entries that can write memory
-    PreflushAging,      ///< Preflush marks the CPU stopped reading age out
-    EagerPublish,       ///< The front publishes ring entries while the back is idle, and at writers
-    FrontSameFirst,     ///< Split front: same-value state writes skipped before any other work
-    FrontClassTable,    ///< Split front: executable method classes from one precomputed table
-    FrontRun,           ///< Split front: a command's direct 3D register words written in one call
-    MacroBatch,  ///< Front macro writes buffered in the JIT, same-value ones dropped inline
-    MacroBorrow, ///< Front macros read their parameters from the command words in place
-    MacroState,  ///< The front macro JIT keeps its State across calls
-    DownloadBatch,      ///< Fence-time downloads: one copy per buffer, ranges <= 4 KiB apart merged
-    PipelineFastCache,  ///< Direct-mapped graphics pipeline cache in front of the slow path
-    DrawPreamble,       ///< GPU::TickWork skips the sync mutex when no request is queued
-    BindMemo,           ///< Unchanged non-written binds skip touch, sync and usage across draws
-    /// Split back, Ampere: submits recorded draws while the front waits for the back or the
-    /// host GPU has run dry, so a command list copy waits only for the tail behind it
+    MacroReadEarly,
+    MacroReadCbOverlay,
+    MacroReadWriterSet,
+    PreflushAging,
+    EagerPublish,
+    FrontSameFirst,
+    FrontClassTable,
+    FrontRun,
+    MacroBatch,
+    MacroBorrow,
+    MacroState,
+    DownloadBatch,
+    PipelineFastCache,
+    DrawPreamble,
+    BindMemo,
     SubmitWhileWaited,
-    /// Pipeline eviction keeps the ones built at boot that this session has not drawn with yet
     PipelineKeepPreloaded,
-    /// Native 64 KiB uniform banks: guest bytes compared with the shadow on the frame's first
-    /// bind only, not on every draw (a later CPU rewrite in the frame shows one frame late)
     BankOncePerFrame,
-    /// GPUDirtyMemoryManager::Gather returns without its locks when nothing was collected
     DirtyGatherFast,
-    /// Texture handles of one draw stage read through one translated constant buffer page,
-    /// not a GPU page walk per handle
     HandlePageCache,
-    /// Split front: a native macro call whose MME DMA read only feeds its last writes (render
-    /// enable) runs without waiting for the back; the back writes those from the real words
     DmaForward,
-    /// Split front: an instance loop's draw.begin right after the same one, still unpublished,
-    /// is counted into that ring entry (bits 24-31); the back adds the instances
     DrawBeginCoalesce,
-    /// A suspended channel's 1 ms front sleep ends at once on a new submit or on a GPU release
-    /// that latches a waiter (Tegra::Nx2PendingWake in nx2.h)
     PendingWake,
-    /// Diagnostics (EDEN_NX2_DIAG*): the back counts draws in a thread-local table with cached
-    /// ablate/inspect answers and folds them into the shared state under one lock
     DiagDrawLite,
-    /// Async shaders: once a frame spent its budget building pipelines at run time, a draw that
-    /// may be skipped while its pipeline builds is skipped without building it (built next frame)
     ShaderBuildBudget,
-    /// Stale-slot compute rebuilds keep dispatching the previous pipeline while the replacement
-    /// compiles on a worker thread, swapping it in once IsBuilt() is true
     ComputeRebuildAsync,
-    /// Boot disk-cache loading compiles every persisted compute translation with a distinct
-    /// MappedStoragePointerKeys and swaps to a built alternate on a stale-slot trigger
     ComputePreloadVariants,
-    /// Async shaders: skip a small no-depth draw instead of waiting when its color target already
-    /// holds an earlier frame's output and was not fully cleared this frame; treat indirect draws
-    /// (draw_element_count == 0) as not small
     StaleTargetSkip,
-    /// Async shaders: when a depth-tested color draw is skipped, record its geometry identity and
-    /// skip depth-only draws for the same geometry for up to 2 frames or until the material
-    /// pipeline is built
     GeometryConsistency,
-    /// Async shaders: reserve half the per-frame shader build budget for G-buffer draws and the
-    /// highest-priority deferred keys from the previous frame (G-buffer first, then by draw count)
     BuildOrderPriority,
-    /// Async shaders: keep FileEnvironments of graphics pipelines skipped at boot and replay their
-    /// translation and compilation on background workers on first skippable use
     ReplayDiskRecordings,
-    /// Async shaders: a draw the build budget defers still queues its pipeline's translation,
-    /// so a later frame finds it translating or done instead of starting it then
     QueueDeferredTranslation,
-    /// Native stages: a stage another thread is translating is waited for and reused instead of
-    /// translated a second time (threads that hold no such stage themselves)
     StageInFlight,
-    /// Graphics pipelines with the same descriptor layout share their set layout, pipeline layout
-    /// and update template (PipelineLayoutCache): creating them waits on a driver lock while
-    /// pipelines compile
     SharedPipelineLayouts,
-    /// Translation threads run at normal priority, above the driver compile workers (both stay
-    /// below the emulation's threads): every skipped draw waits for its translation first
     TranslationPriority,
-    /// Shared layouts are saved per title and created at boot, before anything compiles
     SavedPipelineLayouts,
-    /// A translation thread waiting for a stage another thread translates runs other queued
-    /// translations meanwhile instead of idling
     HelpWhileInFlight,
     Count,
 };
@@ -154,12 +105,10 @@ constexpr u64 Bit(Opt opt) {
     return u64{1} << static_cast<unsigned>(opt);
 }
 
-/// Bit i of an off-mask is opt_names[i]: set means off.
 constexpr bool IsOff(u64 mask, size_t index) {
     return ((mask >> index) & 1) != 0;
 }
 
-/// Off under EDEN_NX2_PERF_SAFE unless EDEN_NX2_PERF_ON names them: the experimental switches.
 inline constexpr u64 DefaultOffMask() {
     u64 mask = 0;
     for (const Opt opt : {Opt::MacroReadCbOverlay, Opt::MacroReadWriterSet, Opt::PreflushAging,
@@ -174,7 +123,6 @@ inline constexpr u64 DefaultOffMask() {
     return mask;
 }
 
-/// The off-mask from EDEN_NX2_PERF_SAFE (safe), EDEN_NX2_PERF_ON (on) and EDEN_NX2_PERF_OFF (off).
 inline u64 ParseOffMask(bool safe, std::string_view on, std::string_view off) {
     u64 mask = safe ? DefaultOffMask() : u64{0};
     while (!on.empty()) {
@@ -214,11 +162,9 @@ inline bool Enabled() {
 }
 
 namespace detail {
-/// Off-mask in effect (bit set = off; every switch when EDEN_NX2_PERF_OPT=0); ~0 before the
-/// first On().
 inline std::atomic<u64> live_off_mask{~u64{0}};
 u64 InitOffMask();
-} // namespace detail
+}
 
 inline bool On(Opt opt) {
     u64 off = detail::live_off_mask.load(std::memory_order_relaxed);
@@ -236,4 +182,4 @@ inline bool Verify() {
     return verify;
 }
 
-} // namespace VideoCommon::Nx2Perf
+}

@@ -16,7 +16,6 @@ namespace Vulkan {
 
 class Device;
 
-/// What the GPU time outside render passes goes to (GpuPassTimer).
 enum class GpuTime : u32 {
     Outside = 0,
     Compute,
@@ -29,10 +28,6 @@ enum class GpuTime : u32 {
     Count,
 };
 
-/// EDEN_NX2_GPU_PASS_TIMING=1: GPU timestamps around every render pass of the scheduler's command
-/// buffers. Every two seconds the log gets the GPU time spent inside render passes, grouped by
-/// render area and attachment count, and outside them (compute, copies, clears, barriers).
-/// Only the scheduler's worker thread calls it.
 class GpuPassTimer {
 public:
     static bool Enabled();
@@ -40,13 +35,10 @@ public:
     explicit GpuPassTimer(const Device& device);
     ~GpuPassTimer();
 
-    /// A new primary command buffer: takes a free query slot and resets it.
     void Begin(vk::CommandBuffer cmdbuf);
     void PassBegin(vk::CommandBuffer cmdbuf, u32 width, u32 height, u32 images);
     void PassEnd(vk::CommandBuffer cmdbuf);
-    /// Work of this kind follows; inside a render pass it starts when the pass ends.
     void Category(vk::CommandBuffer cmdbuf, GpuTime category);
-    /// Before the command buffer ends; reads finished slots back.
     void End(vk::CommandBuffer cmdbuf);
 
 private:
@@ -81,4 +73,4 @@ private:
     std::chrono::steady_clock::time_point window_start{std::chrono::steady_clock::now()};
 };
 
-} // namespace Vulkan
+}

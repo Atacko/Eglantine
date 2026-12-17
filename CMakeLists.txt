@@ -18,9 +18,6 @@ if(NOT DEFINED CPM_SOURCE_CACHE)
         set(CPM_SOURCE_CACHE "$ENV{CPM_SOURCE_CACHE}")
     else()
         set(CPM_SOURCE_CACHE "${CMAKE_SOURCE_DIR}/.cache/cpm")
-        # A linked worktree gets its own .cache/cpm, so point it at the main checkout's
-        # cache instead of downloading every dependency again. The link stays inside the
-        # worktree, so the paths ccache rewrites are the same in every checkout.
         if(EXISTS "${CMAKE_SOURCE_DIR}/.git" AND NOT IS_DIRECTORY "${CMAKE_SOURCE_DIR}/.git")
             file(READ "${CMAKE_SOURCE_DIR}/.git" git_file LIMIT 1024)
             string(REGEX MATCH "gitdir: *([^\n\r]+)" git_match "${git_file}")
@@ -68,9 +65,7 @@ if (NOT DEFINED ARCHITECTURE)
     message(FATAL_ERROR "Architecture didn't make it out of scope, did you delete DetectArchitecture.cmake?")
 endif()
 
-# Needed for FFmpeg w/ VAAPI and DRM
 if (OPENBSD)
-    # OpenBSD 7.8 broke libcxx when upgrading, so we must define the PSTL backend manually
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -I${CMAKE_SYSROOT}/usr/X11R6/include -D_LIBCPP_PSTL_BACKEND_SERIAL=1")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -I${CMAKE_SYSROOT}/usr/X11R6/include -D_LIBCPP_PSTL_BACKEND_SERIAL=1")
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -L${CMAKE_SYSROOT}/usr/X11R6/lib")
@@ -80,7 +75,6 @@ elseif (NETBSD)
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -L${CMAKE_SYSROOT}/usr/X11R7/lib")
 endif()
 
-# NetBSD: Fun for the whole family!
 if (NETBSD)
     set(ENV{PKG_CONFIG_PATH} "${PKG_CONFIG_PATH}:${CMAKE_SYSROOT}/usr/pkg/lib/ffmpeg7/pkgconfig")
 endif()
@@ -90,7 +84,6 @@ if (YUZU_STATIC_ROOM)
     set(YUZU_ROOM ON)
     set(YUZU_ROOM_STANDALONE ON)
 
-    # disable e v e r y t h i n g
     set(ENABLE_QT OFF)
     set(YUZU_CMD OFF)
     set(ENABLE_CUBEB OFF)
@@ -100,7 +93,6 @@ if (YUZU_STATIC_ROOM)
     set(ENABLE_WEB_SERVICE OFF)
     set(ENABLE_LIBUSB OFF)
 
-    # allow static libs for boost though
     set(Boost_USE_STATIC_LIBS ON)
     set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
     set(OPENSSL_USE_STATIC_LIBS ON)
@@ -110,7 +102,6 @@ if (YUZU_STATIC_ROOM)
     set(fmt_FORCE_BUNDLED ON)
 endif()
 
-# qt stuff
 option(ENABLE_QT "Enable the Qt frontend" ON)
 option(ENABLE_QT_TRANSLATION "Enable translations for the Qt frontend" ON)
 option(ENABLE_UPDATE_CHECKER "Enable update checker (for Qt and Android)" OFF)
@@ -122,7 +113,6 @@ cmake_dependent_option(YUZU_USE_BUNDLED_QT "Download bundled Qt binaries" "${MSV
 option(ENABLE_DEBUG_TOOLS "Enable debugging tools (maxwell disassembler, SPIRV translator, etc)" OFF)
 option(ENABLE_WERROR "Enable -Werror diagnostics" ON)
 
-# Handle specific -Werror downgrades safely across platforms
 if(ENABLE_WERROR)
     if(CMAKE_COMPILER_IS_GNUCC OR CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         if(CMAKE_C_FLAGS MATCHES "-Werror=unused")
@@ -135,44 +125,32 @@ if(ENABLE_WERROR)
         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-error=unused -Wno-error=unused-function")
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-error=unused -Wno-error=unused-function")
     elseif(MSVC)
-        # Windows Specifically
         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /wd4100 /wd4101")
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /wd4100 /wd4101")
     endif()
 endif()
 
 
-# Lossless Scaling frame generation. Only Android.
 option(ENABLE_LSFG "Enable frame generation (LSFG and FSR 3 Fluid Motion)" ON)
 
 option(ENABLE_RESHADE "Enable ReShade FX post-processing effects" ON)
 
-# non-linux bundled qt are static
 if (YUZU_USE_BUNDLED_QT AND (APPLE OR NOT UNIX))
     set(YUZU_STATIC_BUILD ON)
 endif()
 
-# TODO: does mingw need any of this anymore
-# static stuff
 option(YUZU_STATIC_BUILD "Use static libraries and executables if available" OFF)
 
-# TODO: StaticBuild.cmake
 if (YUZU_STATIC_BUILD)
-    # lol
     set(Boost_USE_STATIC_LIBS ON)
     set(BUILD_SHARED_LIBS OFF)
 
-    ## find .a libs first (static, usually)
     set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
 
-    ## some libraries use CMAKE_IMPORT_LIBRARY_SUFFIX e.g. Harfbuzz ##
     set(CMAKE_IMPORT_LIBRARY_SUFFIX ".a")
 
     if (MINGW)
-        # simple hook to reject dynamic libs
         function(find_library var)
-            # also skip previously-found libraries cuz... yaknow
-            # UNLESS they are dll.a :{
             if (${var} AND NOT ${var} MATCHES "dll\\.a$")
                 return()
             endif()
@@ -187,7 +165,6 @@ if (YUZU_STATIC_BUILD)
             endif()
         endfunction()
 
-        # msys2 quazip does not build a static lib
         set(QuaZip-Qt6_FORCE_BUNDLED ON)
 
         set(YUZU_USE_BUNDLED_FFMPEG ON)
@@ -200,7 +177,6 @@ if (YUZU_STATIC_BUILD)
         set(YUZU_USE_BUNDLED_SDL3 ON)
         set(YUZU_USE_BUNDLED_OPENSSL ON)
 
-        # these libs do not properly provide static libs/let you do it with cmake
         set(fmt_FORCE_BUNDLED ON)
         set(SPIRV-Headers_FORCE_BUNDLED ON)
         set(zstd_FORCE_BUNDLED ON)
@@ -214,7 +190,6 @@ if (MSVC AND ARCHITECTURE_x86)
 endif()
 
 if (CXX_CLANG_CL)
-    # clang-cl prints literally 10000+ warnings without this
     add_compile_options(
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-command-line-argument>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unsafe-buffer-usage>
@@ -236,7 +211,6 @@ if (CXX_CLANG_CL)
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-c++98-compat>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-c99-compat>
         $<$<COMPILE_LANGUAGE:C,CXX>:/EHsc>)
-    # REQUIRED CPU features IN Windows-amd64
     if (ARCHITECTURE_x86_64)
         add_compile_options(
             $<$<COMPILE_LANGUAGE:C,CXX>:-msse4.1>
@@ -245,14 +219,10 @@ if (CXX_CLANG_CL)
     endif()
 endif()
 
-# Disable Warnings as Errors for MSVC
 if (MSVC AND NOT CXX_CLANG)
-    # This was dripping into spirv, being overriden, and causing cl flag override warning
-    # set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /W3 /WX-")
     set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} /W3 /WX-")
 endif()
 
-# Set runtime library to MD/MDd for all configurations
 if(MSVC)
     if (YUZU_USE_BUNDLED_QT AND ARCHITECTURE_arm64)
         set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -262,13 +232,11 @@ if(MSVC)
         set(libflag MD)
     endif()
 
-    # Force all projects (including external dependencies) to use the same runtime
     set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /${libflag}")
     set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} /${libflag}d")
     set(CMAKE_C_FLAGS_RELEASE "${CMAKE_C_FLAGS_RELEASE} /${libflag}")
     set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} /${libflag}d")
 
-    # Add this to ensure Cubeb uses the same runtime
     add_compile_options(
         $<$<COMPILE_LANGUAGE:C,CXX>:$<$<CONFIG:Debug>:/${libflag}d>>
         $<$<COMPILE_LANGUAGE:C,CXX>:$<$<CONFIG:Release>:/${libflag}>>
@@ -276,7 +244,6 @@ if(MSVC)
         $<$<COMPILE_LANGUAGE:C,CXX>:$<$<CONFIG:MinSizeRel>:/${libflag}>>)
 endif()
 
-# TODO(crueter): Cleanup, each dep that has a bundled option should allow to choose between bundled, external, system
 option(ENABLE_CUBEB "Enables the cubeb audio backend" ON)
 
 set(EXT_DEFAULT OFF)
@@ -286,9 +253,6 @@ endif()
 
 option(YUZU_USE_BUNDLED_SDL3 "Download bundled SDL3 build" ${EXT_DEFAULT})
 
-# RenHDrum (https://github.com/trzz1214/RenHDrum): HD Rumble for Switch controllers and audio
-# haptics for a wired DualSense. The library is loaded at runtime; without it the standard rumble
-# is used.
 option(ENABLE_RENHDRUM "Play controller vibration through RenHDrum when renhdrum.dll is present" ON)
 cmake_dependent_option(RENHDRUM_SDL_PATCHES
     "Build SDL3 from source with RenHDrum's HD Rumble transport patches" OFF "ENABLE_RENHDRUM" OFF)
@@ -297,11 +261,9 @@ if (RENHDRUM_SDL_PATCHES AND YUZU_USE_BUNDLED_SDL3)
     set(YUZU_USE_BUNDLED_SDL3 OFF)
 endif()
 
-# ffmpeg
 option(YUZU_USE_BUNDLED_FFMPEG "Download bundled FFmpeg" ${EXT_DEFAULT})
 cmake_dependent_option(YUZU_USE_EXTERNAL_FFMPEG "Build FFmpeg from external source" "${SOLARIS}" "NOT WIN32 AND NOT ANDROID" OFF)
 
-# sirit
 set(BUNDLED_SIRIT_DEFAULT OFF)
 if (MSVC AND NOT (CMAKE_BUILD_TYPE MATCHES "Deb") OR ANDROID)
     set(BUNDLED_SIRIT_DEFAULT ON)
@@ -309,7 +271,6 @@ endif()
 
 option(YUZU_USE_BUNDLED_SIRIT "Download bundled sirit" ${BUNDLED_SIRIT_DEFAULT})
 
-# FreeBSD 15+ has libusb, versions below should disable it
 cmake_dependent_option(ENABLE_LIBUSB "Enable the use of LibUSB" ON "WIN32 OR LINUX OR FREEBSD OR APPLE" OFF)
 
 cmake_dependent_option(ENABLE_OPENGL "Enable OpenGL" ON "NOT (WIN32 AND ARCHITECTURE_arm64) AND NOT APPLE AND NOT ANDROID" OFF)
@@ -323,8 +284,6 @@ cmake_dependent_option(USE_DISCORD_PRESENCE "Enables Discord Rich Presence" OFF 
 
 option(YUZU_TESTS "Compile tests" "${BUILD_TESTING}")
 
-# Install udev rules on Linux (mainly for gyros)
-# Only acts on joysticks and nothing else.
 cmake_dependent_option(YUZU_INSTALL_UDEV_RULES "Install udev rules for gyro access" OFF "LINUX" OFF)
 
 option(YUZU_DOWNLOAD_ANDROID_VVL "Download validation layer binary for android" ON)
@@ -337,11 +296,6 @@ set(EGLANTINE_UPDATE_REPO "Eglantine-Community/Eglantine" CACHE STRING "GitHub o
 set(EGLANTINE_RELEASE_PLATFORM "" CACHE STRING "Release asset platform of this build, e.g. windows-x86_64, linux-aarch64-pgo, macos-arm64")
 set(EGLANTINE_FOLLOW_BRANCH "" CACHE STRING "Branch of the update repository this build follows for tester builds; set by CI branch builds")
 
-# GetSCMRev (CMakeModules/GetSCMRev.cmake) reads GIT-COMMIT, GIT-REFSPEC,
-# GIT-TAG and GIT-RELEASE from the source root so a build with no .git still
-# reports the identity the CI handed it. GIT-NIGHTLY does the same for this
-# option, so a builder that cannot pass -D (a Nix derivation, a source tarball)
-# can still mark a nightly without growing an extra package per qualifier.
 if (EXISTS ${CMAKE_SOURCE_DIR}/GIT-NIGHTLY)
     set(NIGHTLY_BUILD ON)
 endif()
@@ -395,22 +349,16 @@ endif()
 
 if (UNIX AND NOT (LINUX OR WIN32))
     if(CXX_APPLE OR CXX_CLANG)
-        # libc++ has stop_token and jthread as experimental
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexperimental-library")
         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fexperimental-library")
     else()
-        # Uses glibc, mostly?
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -D_LIBCPP_ENABLE_EXPERIMENTAL=1")
         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -D_LIBCPP_ENABLE_EXPERIMENTAL=1")
     endif()
 endif()
 
-# Build/optimization presets
 if (CXX_GCC OR CXX_CLANG)
     if (ARCHITECTURE_x86_64)
-        # See https://gcc.gnu.org/onlinedocs/gcc/x86-Options.html
-        # Generic supports Pentium Pro instruction set and above
-        # TODO: if a value is unknown, pass that as march and mtune
         set(YUZU_BUILD_PRESET "custom" CACHE STRING "Build preset to use. One of: custom, generic, v3, zen2, zen4, native")
 
         if (${YUZU_BUILD_PRESET} STREQUAL "generic")
@@ -427,7 +375,6 @@ if (CXX_GCC OR CXX_CLANG)
             set(mtune znver4)
         endif()
     elseif(ARCHITECTURE_arm64)
-        # See https://gcc.gnu.org/onlinedocs/gcc/AArch64-Options.html
         set(YUZU_BUILD_PRESET "custom" CACHE STRING "Build preset to use. One of: custom, generic, optimized, armv9, native")
         set(mtune generic)
         if (${YUZU_BUILD_PRESET} STREQUAL "generic")
@@ -450,25 +397,18 @@ if (CXX_GCC OR CXX_CLANG)
     endif()
 endif()
 
-# Configure C++ standard
-# ===========================
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Output binaries to bin/
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)
 
-# System imported libraries
-# =======================================================================
 
-# Prefer the -pthread flag on Linux.
 set(THREADS_PREFER_PTHREAD_FLAG ON)
 find_package(Threads REQUIRED)
 
 find_package(RenderDoc MODULE)
 
-# openssl funniness
 if (YUZU_USE_BUNDLED_OPENSSL)
     set(BUILD_SHARED_LIBS OFF)
     AddJsonPackage(openssl-ci)
@@ -496,19 +436,15 @@ set(BUILD_SHARED_LIBS OFF)
 set(BUILD_TESTING OFF)
 set(ENABLE_TESTING OFF)
 
-# boost
 set(BOOST_INCLUDE_LIBRARIES algorithm icl pool container heap asio headers process filesystem crc variant)
 
 AddJsonPackage(boost)
 
-# really annoying thing where boost::headers doesn't work with cpm
-# TODO(crueter) investigate
 set(BOOST_NO_HEADERS ${Boost_ADDED})
 
 if (Boost_ADDED)
     add_compile_definitions(YUZU_BOOST_v1)
     if (NOT MSVC OR CXX_CLANG)
-        # solaris sucks
         if (SOLARIS)
             add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-pthreads>)
         endif()
@@ -521,19 +457,14 @@ if (Boost_ADDED)
     endif()
 endif()
 
-# fmt
 AddJsonPackage(fmt)
 
-# lz4
 AddJsonPackage(lz4)
 
 if (lz4_ADDED)
     add_library(lz4::lz4 ALIAS lz4_static)
 endif()
 
-# zstd
-# Always bundled: NUP archives are only byte-identical across platforms when every build
-# compresses with the same zstd version.
 set(zstd_FORCE_BUNDLED ON)
 AddJsonPackage(zstd)
 
@@ -542,21 +473,17 @@ if (zstd_ADDED)
     add_library(zstd::libzstd ALIAS libzstd_static)
 endif()
 
-# nxformat (.nx game archives)
 include(NxFormat)
 
-# nlohmann
 AddJsonPackage(nlohmann)
 
 if (NOT YUZU_STATIC_ROOM)
-    # zlib
     AddJsonPackage(zlib)
 
     if (ZLIB_ADDED)
         add_library(ZLIB::ZLIB ALIAS zlibstatic)
     endif()
 
-    # Opus
     AddJsonPackage(opus)
 
     if (Opus_ADDED)
@@ -576,34 +503,24 @@ if(NOT TARGET Boost::headers)
     AddJsonPackage(boost_headers)
 endif()
 
-# List of all FFmpeg components required
 set(FFmpeg_COMPONENTS
     avcodec
     avfilter
     avutil
     swscale)
 
-# This function should be passed a list of all files in a target. It will automatically generate
-# file groups following the directory hierarchy, so that the layout of the files in IDEs matches the
-# one in the filesystem.
 function(create_target_directory_groups target_name)
-    # Place any files that aren't in the source list in a separate group so that they don't get in
-    # the way.
     source_group("Other Files" REGULAR_EXPRESSION ".")
 
     get_target_property(target_sources "${target_name}" SOURCES)
 
     foreach(file_name IN LISTS target_sources)
         get_filename_component(dir_name "${file_name}" PATH)
-        # Group names use '\' as a separator even though the entire rest of CMake uses '/'...
         string(REPLACE "/" "\\" group_name "${dir_name}")
         source_group("${group_name}" FILES "${file_name}")
     endforeach()
 endfunction()
 
-# Platform-specific library requirements
-# Put these BEFORE EXTERNALS or Boost WILL die
-# =============================================
 
 if (APPLE)
     foreach(fw Carbon Metal Cocoa IOKit CoreVideo CoreMedia Security UniformTypeIdentifiers Foundation)
@@ -611,17 +528,14 @@ if (APPLE)
         list(APPEND PLATFORM_LIBRARIES ${${fw}_LIBRARY})
     endforeach()
 elseif (WIN32)
-    # Target Windows 10
     add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
     set(PLATFORM_LIBRARIES ${PLATFORM_LIBRARIES} winmm iphlpapi ws2_32 wlanapi advapi32)
     if (MINGW)
-        # PSAPI is the Process Status API
         set(PLATFORM_LIBRARIES ${PLATFORM_LIBRARIES} psapi imm32 version crypt32 rpcrt4 gdi32 wldap32 mswsock)
     endif()
 elseif (MANAGARM)
     set(PLATFORM_LIBRARIES iconv intl)
 elseif (HAIKUOS)
-    # Haiku is so special :)
     set(PLATFORM_LIBRARIES bsd /boot/system/lib/libnetwork.so)
 elseif (CMAKE_SYSTEM_NAME MATCHES "^(Linux|kFreeBSD|GNU|SunOS)$")
     set(PLATFORM_LIBRARIES rt)
@@ -631,8 +545,6 @@ message(STATUS "Platform Libraries: ${PLATFORM_LIBRARIES}")
 
 add_subdirectory(externals)
 
-# pass targets from externals
-# TODO(crueter): CPMUtil Propagate func?
 find_package(enet)
 
 if (ARCHITECTURE_x86 OR ARCHITECTURE_x86_64)
@@ -673,7 +585,6 @@ if (NOT YUZU_STATIC_ROOM)
     endif()
 endif()
 
-# Qt stuff
 if (ENABLE_QT)
     if (YUZU_USE_BUNDLED_QT)
         AddQt(Eden-CI/Qt 6.11.1)
@@ -705,13 +616,10 @@ if (ENABLE_QT)
     message(STATUS "Using target Qt at ${QT_TARGET_PATH}")
     message(STATUS "Using host Qt at ${QT_HOST_PATH}")
 
-    ## Components ##
 
-    # Best practice is to ask for all components at once, so they are from the same version
     set(YUZU_QT_COMPONENTS Core Widgets Charts Concurrent Gui)
     if (LINUX OR FREEBSD)
         list(APPEND YUZU_QT_COMPONENTS DBus)
-        # yes Qt, we get it
         set(QT_NO_PRIVATE_MODULE_WARNING ON)
         list(APPEND YUZU_QT_OPTIONAL GuiPrivate)
     endif()
@@ -735,20 +643,15 @@ if (ENABLE_QT)
         set(ENABLE_QT_TRANSLATION OFF)
     endif()
     set(QT_MAJOR_VERSION 6)
-    # Qt6 sets cxx_std_17 and we need to undo that
     set_target_properties(Qt6::Platform PROPERTIES INTERFACE_COMPILE_FEATURES "")
 
-    ## Qt Externals ##
 
-    # QuaZip
     AddJsonPackage(quazip)
 endif()
 
 if (NOT YUZU_STATIC_ROOM AND NOT (YUZU_USE_BUNDLED_FFMPEG OR YUZU_USE_EXTERNAL_FFMPEG))
-    # Use system installed FFmpeg
     find_package(FFmpeg REQUIRED QUIET COMPONENTS ${FFmpeg_COMPONENTS})
 
-    # TODO(crueter): Version
     set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_NAMES FFmpeg)
     set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_SHAS "unknown (system)")
     set_property(GLOBAL APPEND PROPERTY CPM_PACKAGE_URLS "https://github.com/FFmpeg/FFmpeg")
@@ -756,30 +659,19 @@ endif()
 
 if (WIN32 AND YUZU_CRASH_DUMPS)
     message(STATUS "YUZU_CRASH_DUMPS is unimplemented on Windows. Check back later.")
-    # set(BREAKPAD_VER "breakpad-c89f9dd")
-    # download_bundled_external("breakpad/" ${BREAKPAD_VER} "breakpad-win" BREAKPAD_PREFIX "c89f9dd")
 
-    # set(BREAKPAD_CLIENT_INCLUDE_DIR "${BREAKPAD_PREFIX}/include")
-    # set(BREAKPAD_CLIENT_LIBRARY "${BREAKPAD_PREFIX}/lib/libbreakpad_client.lib")
 
-    # add_library(libbreakpad_client INTERFACE IMPORTED)
-    # target_link_libraries(libbreakpad_client INTERFACE "${BREAKPAD_CLIENT_LIBRARY}")
-    # target_include_directories(libbreakpad_client INTERFACE "${BREAKPAD_CLIENT_INCLUDE_DIR}")
 endif()
 
-# Include source code
-# ===================
 
-# Adjustments for MSVC + Ninja
 if (MSVC AND CMAKE_GENERATOR STREQUAL "Ninja")
     add_compile_options(
-        /wd4464 # relative include path contains '..'
-        /wd4711 # function 'function' selected for automatic inline expansion
-        /wd4820 # 'bytes' bytes padding added after construct 'member_name'
+        /wd4464
+        /wd4711
+        /wd4820
     )
 endif()
 
-# Adjustments for clang-cl
 if (MSVC AND CXX_CLANG)
     if (ARCHITECTURE_x86_64)
         set(FILE_ARCH x86_64)
@@ -799,8 +691,6 @@ if (MSVC AND CXX_CLANG)
     link_libraries(llvm-mingw-runtime)
 endif()
 
-# Daily workflows run from the default branch, but setup-build writes the release
-# tag into the source checkout. Keep local and branch builds opt-in.
 set(SCARLETNX_DEFAULT OFF)
 if (NIGHTLY_BUILD AND NOT CMAKE_CROSSCOMPILING AND
     ((LINUX AND EGLANTINE_RELEASE_PLATFORM MATCHES "^linux-(x86_64|aarch64)(-pgo)?$") OR
@@ -837,23 +727,14 @@ if (ENABLE_DEBUG_TOOLS)
     add_subdirectory(tools/maxwell-ir)
 endif()
 
-# Set yuzu project or yuzu-cmd project as default StartUp Project in Visual Studio depending on whether QT is enabled or not
 if(ENABLE_QT)
     set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT yuzu)
 else()
     set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT yuzu-cmd)
 endif()
 
-# Installation instructions
-# =========================
 
-# Install freedesktop.org metadata files, following those specifications:
-# https://specifications.freedesktop.org/desktop-entry-spec/desktop-entry-spec-latest.html
-# https://specifications.freedesktop.org/icon-theme-spec/icon-theme-spec-latest.html
-# https://specifications.freedesktop.org/shared-mime-info-spec/shared-mime-info-spec-latest.html
-# https://www.freedesktop.org/software/appstream/docs/
 
-# TODO: Icon/install handling n such should be put into dist/CMakeLists.txt
 if(ENABLE_QT AND UNIX AND NOT APPLE)
     install(FILES "dist/dev.eglantine.eglantine.desktop"
         DESTINATION "share/applications")
@@ -861,7 +742,6 @@ if(ENABLE_QT AND UNIX AND NOT APPLE)
         DESTINATION "share/icons/hicolor/scalable/apps"
         RENAME "dev.eglantine.eglantine.svg")
 
-    # TODO: these files need to be updated.
     install(FILES "dist/dev.eglantine.eglantine.xml"
         DESTINATION "share/mime/packages")
     install(FILES "dist/dev.eglantine.eglantine.metainfo.xml"

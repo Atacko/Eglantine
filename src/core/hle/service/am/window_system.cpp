@@ -42,10 +42,8 @@ void WindowSystem::Update() {
         LOG_DEBUG(Service_AM, "called, home_menu={} application={} overlay={}",
                   m_home_menu != nullptr, m_application != nullptr, m_overlay_display != nullptr);
 
-        // Loop through all applets and remove terminated applets.
         this->PruneTerminatedAppletsLocked();
 
-        // If the home menu is being locked into the foreground, handle that.
         if (!this->LockHomeMenuIntoForegroundLocked()) {
             const bool overlay_takes_input = this->DoesOverlayTakeInputLocked();
 
@@ -269,7 +267,6 @@ void WindowSystem::OnSystemButtonPress(SystemButtonType type) {
 }
 
 void WindowSystem::OnHomeButtonPressed(ButtonPressDuration type) {
-    // Map duration to SystemButtonType for legacy callers
     switch (type) {
     case ButtonPressDuration::ShortPressing:
         OnSystemButtonPress(SystemButtonType::HomeButtonShortPressing);
@@ -282,19 +279,16 @@ void WindowSystem::OnHomeButtonPressed(ButtonPressDuration type) {
 }
 
 void WindowSystem::PruneTerminatedAppletsLocked() {
-    for (auto it = m_applets.begin(); it != m_applets.end(); /* ... */) {
+    for (auto it = m_applets.begin(); it != m_applets.end(); ) {
         const auto& [aruid, applet] = *it;
 
         std::scoped_lock lk{applet->lock};
 
         if (!applet->process->IsTerminated()) {
-            // Not terminated.
             it = std::next(it);
             continue;
         }
 
-        // A winding applet has had its own process killed but is kept alive as a transparent slot
-        // while the reserved applet running in its place finishes (see WindAndDoReserved()).
         if (applet->is_winding) {
             if (!applet->child_applets.empty()) {
                 it = std::next(it);
@@ -324,42 +318,33 @@ void WindowSystem::PruneTerminatedAppletsLocked() {
             applet->reserved_applet.reset();
         }
 
-        // Terminated, so ensure all child applets are terminated.
         if (!applet->child_applets.empty()) {
             this->TerminateChildAppletsLocked(applet.get());
 
-            // Not ready to unlink until all child applets are terminated.
             it = std::next(it);
             continue;
         }
 
-        // Erase from caller applet's list of children.
         if (auto caller_applet = applet->caller_applet.lock(); caller_applet) {
             std::scoped_lock lk2{caller_applet->lock};
             std::erase(caller_applet->child_applets, applet);
             applet->caller_applet.reset();
 
-            // We don't need to update the activity state of the caller applet yet.
-            // It will be recalculated once we fall out of the termination handling path.
         }
 
-        // If this applet was foreground, it no longer is.
         if (applet.get() == m_foreground_requested_applet) {
             m_foreground_requested_applet = nullptr;
         }
 
-        // If this was the home menu, we should clean up.
         if (applet.get() == m_home_menu) {
             m_home_menu = nullptr;
             m_foreground_requested_applet = m_application;
         }
 
-        // If this was the application, we should try to switch to the home menu.
         if (applet.get() == m_application) {
             m_application = nullptr;
             m_foreground_requested_applet = m_home_menu;
 
-            // If we have a home menu, send it the application exited message.
             if (m_home_menu) {
                 m_home_menu->lifecycle_manager.PushUnorderedMessage(m_system.Kernel(), AppletMessage::ApplicationExited);
             }
@@ -371,17 +356,13 @@ void WindowSystem::PruneTerminatedAppletsLocked() {
 
         this->UpdateCurrentApplicationLocked();
 
-        // Finalize applet.
         applet->OnProcessTerminatedLocked();
 
-        // Request update to ensure quiescence.
         m_event_observer->RequestUpdate();
 
-        // Unlink and advance.
         it = m_applets.erase(it);
     }
 
-    // If the last applet has exited, exit the system.
     if (m_applets.empty()) {
         m_system.Exit();
     }
@@ -410,18 +391,15 @@ bool WindowSystem::RestartAppletProcessLocked(const std::shared_ptr<Applet>& app
 }
 
 bool WindowSystem::LockHomeMenuIntoForegroundLocked() {
-    // If the home menu is not locked into foreground, then there's nothing to do.
     if (m_home_menu == nullptr || !m_home_menu_foreground_locked) {
         m_home_menu_foreground_locked = false;
         return false;
     }
 
-    // Terminate any direct child applets of the home menu.
     std::scoped_lock lk{m_home_menu->lock};
 
     this->TerminateChildAppletsLocked(m_home_menu);
 
-    // When there are zero child applets left, we can proceed with the update.
     if (m_home_menu->child_applets.empty()) {
         m_home_menu->window_visible = true;
         m_foreground_requested_applet = m_home_menu;
@@ -457,7 +435,6 @@ bool WindowSystem::DoesOverlayTakeInputLocked() const {
 }
 
 void WindowSystem::UpdateAppletStateLocked(Applet* applet, bool is_foreground, bool overlay_takes_input) {
-    // With no applet, we don't have anything to do.
     if (!applet) {
         return;
     }
@@ -489,7 +466,6 @@ void WindowSystem::UpdateAppletStateLocked(Applet* applet, bool is_foreground, b
 
     const bool is_overlay = applet->applet_id == AppletId::OverlayDisplay;
 
-    // Update visibility state.
     const bool should_be_visible =
         is_overlay ? applet->window_visible : (is_foreground && applet->window_visible);
     applet->display_layer_manager.SetWindowVisibility(should_be_visible);
@@ -500,21 +476,17 @@ void WindowSystem::UpdateAppletStateLocked(Applet* applet, bool is_foreground, b
 
     applet->SetInteractibleLocked(needs_hid_input, needs_hid_input);
 
-    // Update focus state and suspension.
     const bool is_obscured = has_obscuring_child_applets || !applet->window_visible;
     const auto state = applet->lifecycle_manager.GetActivityState();
 
     if (is_obscured && state != obscured_state) {
-        // Set obscured state.
         applet->lifecycle_manager.SetActivityState(obscured_state);
         applet->UpdateSuspensionStateLocked(true);
     } else if (!is_obscured && state != visible_state) {
-        // Set visible state.
         applet->lifecycle_manager.SetActivityState(visible_state);
         applet->UpdateSuspensionStateLocked(true);
     }
 
-    // Layer ordering. Composition sorts back-to-front. Now with enums for calrity.
     s32 z_index = Background;
     if (is_overlay) {
         z_index = this->IsOverlayOpenLocked(*applet) ? Overlay : Background;
@@ -523,10 +495,9 @@ void WindowSystem::UpdateAppletStateLocked(Applet* applet, bool is_foreground, b
     }
     applet->display_layer_manager.SetOverlayZIndex(z_index);
 
-    // Recurse into child applets.
     for (const auto& child_applet : applet->child_applets) {
         this->UpdateAppletStateLocked(child_applet.get(), is_foreground, overlay_takes_input);
     }
 }
 
-} // namespace Service::AM
+}

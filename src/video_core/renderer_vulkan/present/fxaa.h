@@ -25,8 +25,6 @@ public:
 
     void Draw(const Device& device, Scheduler& scheduler, size_t image_index, VkImage* inout_image, VkImageView* inout_image_view) override;
 
-    /// Limits the pass to the top-left part of the image that is shown (the crop); the rest of
-    /// the output keeps its earlier contents.
     void SetDrawnArea(VkExtent2D area) {
         m_area = {(std::min)(area.width, m_extent.width), (std::min)(area.height, m_extent.height)};
     }
@@ -65,4 +63,4 @@ private:
     bool m_images_ready{};
 };
 
-} // namespace Vulkan
+}

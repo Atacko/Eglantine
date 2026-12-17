@@ -24,11 +24,6 @@ enum class Exception;
 enum class ExtReg;
 enum class Reg;
 
-/**
- * Convenience class to construct a basic block of the intermediate representation.
- * `block` is the resulting block.
- * The user of this class updates `current_location` as appropriate.
- */
 class IREmitter : public IR::IREmitter {
     IR::U64 ImmCurrentLocationDescriptor();
 public:
@@ -114,4 +109,4 @@ public:
     enum ArchVersion arch_version;
 };
 
-}  // namespace Dynarmic::A32
+}

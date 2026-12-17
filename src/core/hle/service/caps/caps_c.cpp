@@ -53,4 +53,4 @@ Result IAlbumControlService::SetShimLibraryVersion(ShimLibraryVersion library_ve
     R_SUCCEED();
 }
 
-} // namespace Service::Capture
+}

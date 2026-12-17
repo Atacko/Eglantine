@@ -46,4 +46,4 @@ Result IMonitorService::FinalizeMonitor() {
     R_SUCCEED();
 }
 
-} // namespace Service::LDN
+}

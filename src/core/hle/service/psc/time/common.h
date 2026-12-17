@@ -141,7 +141,6 @@ inline std::chrono::nanoseconds ConvertToTimeSpan(s64 ticks) {
     constexpr auto one_second_ns{
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::seconds(1)).count()};
 
-    // The guest counter's frequency: 31.25 MHz for Switch 2 titles.
     const s64 frequency{static_cast<s64>(Common::g_wall_clock.GetGuestCNTFRQ())};
     const s64 max{frequency * ((std::numeric_limits<s64>::max)() / one_second_ns)};
 
@@ -170,7 +169,7 @@ constexpr inline Result GetSpanBetweenTimePoints(s64* out_seconds, const SteadyC
     R_SUCCEED();
 }
 
-} // namespace Service::PSC::Time
+}
 
 template <>
 struct fmt::formatter<Service::PSC::Time::TimeType> : fmt::formatter<fmt::string_view> {

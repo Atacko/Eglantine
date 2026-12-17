@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright yuzu/Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// import android.annotation.SuppressLint
 import com.android.build.gradle.api.ApplicationVariant
 import kotlin.collections.setOf
 import org.jlleitschuh.gradle.ktlint.reporter.ReporterType
@@ -22,11 +21,6 @@ plugins {
     id("idea")
 }
 
-/**
- * Use the number of seconds/10 since Jan 1 2016 as the versionCode.
- * This lets us upload a new build at most every 10 seconds for the
- * next 680 years.
- */
 val autoVersion = (((System.currentTimeMillis() / 1000) - 1451606400) / 10).toInt()
 
 val edenDir = project(":Eden").projectDir
@@ -55,7 +49,6 @@ android {
     }
 
     packaging {
-        // This is necessary for libadrenotools custom driver loading
         jniLibs.useLegacyPackaging = true
     }
 
@@ -64,8 +57,6 @@ android {
     }
 
     defaultConfig {
-        // CI and local release builds pass -PappId to build the same sources under another
-        // package name; everything else uses the published one.
         applicationId = providers.gradleProperty("appId").orNull
             ?: "dev.eglantine.eglantine_emulator"
         minSdk = 24
@@ -81,9 +72,9 @@ android {
 
                 arguments.addAll(
                     listOf(
-                        "-DENABLE_QT=0", // Don't use QT
-                        "-DENABLE_WEB_SERVICE=1", // Enable web service
-                        "-DANDROID_ARM_NEON=true", // cryptopp requires Neon to work
+                        "-DENABLE_QT=0",
+                        "-DENABLE_WEB_SERVICE=1",
+                        "-DANDROID_ARM_NEON=true",
                         "-DYUZU_USE_CPM=ON",
                         "-DCPMUTIL_FORCE_BUNDLED=ON",
                         "-DYUZU_USE_BUNDLED_FFMPEG=ON",
@@ -125,12 +116,8 @@ android {
         }
     }
 
-    // The app name is constructed with the appNameSuffix and appNameBase manifest placeholders
-    // suffix is used for build type--remember to include a space beforehand
 
-    // Define build types, which are orthogonal to product flavors.
     buildTypes {
-        // Signed by release key, allowing for upload to Play Store.
         release {
             signingConfig = if (keystoreFile != null) {
                 signingConfigs.getByName("release")
@@ -153,8 +140,6 @@ android {
             )
         }
 
-        // builds a release build that doesn't need signing
-        // Attaches 'debug' suffix to version and package name, allowing installation alongside the release build.
         register("relWithDebInfo") {
             isDefault = true
             signingConfig = signingConfigs.getByName("default")
@@ -171,8 +156,6 @@ android {
             isJniDebuggable = true
         }
 
-        // Signed by debug key disallowing distribution on Play Store.
-        // Attaches 'debug' suffix to version and package name, allowing installation alongside the release build.
         debug {
             signingConfig = signingConfigs.getByName("default")
             isDebuggable = true
@@ -184,8 +167,6 @@ android {
         }
     }
 
-    // appNameBase is used for the primary identifier
-    // this should be "Eden <flavorName>"
     flavorDimensions.add("version")
     productFlavors {
         create("mainline") {
@@ -271,7 +252,6 @@ android {
         val currentName = manifestPlaceholders["appNameBase"] as? String ?: "Eglantine"
         val suffix = if (isNightly) " Nightly" else ""
 
-        // apply nightly suffix I/A
         resValue("string", "app_name_suffixed", "$currentName$suffix")
         resValue("string", "app_name", "Eglantine$suffix")
     }
@@ -286,10 +266,8 @@ android {
 
 idea {
     module {
-        // Inclusion to exclude build/ dir from non-Android
         excludeDirs.add(file("${edenDir}/build"))
 
-        // also exclude CPM cache from automatic indexing
         excludeDirs.add(file("${edenDir}/.cache"))
     }
 }

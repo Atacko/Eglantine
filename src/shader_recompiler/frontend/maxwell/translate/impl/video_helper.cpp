@@ -22,8 +22,7 @@ IR::U32 ExtractVideoOperandValue(IR::IREmitter& ir, const IR::U32& value, VideoW
 }
 
 VideoWidth GetVideoSourceWidth(VideoWidth width, bool is_immediate) {
-    // immediates must be 16-bit format.
     return is_immediate ? VideoWidth::Short : width;
 }
 
-} // namespace Shader::Maxwell
+}

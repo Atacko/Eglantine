@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The replay side of the debug server draw methods `nvn_draws`, `nvn_draw_skip` and
-// `nvn_draw_dump` (video_core/nvn_draw_probe.h).
 
 #include <algorithm>
 #include <cstring>
@@ -25,7 +23,6 @@ namespace Probe = VideoCommon::NvnDrawProbe;
 constexpr const char* StageNames[Probe::StageCount] = {
     "vertex", "fragment", "geometry", "tess_control", "tess_eval", "compute", "task", "mesh"};
 
-/// Bytes of a game uniform buffer and of a storage buffer a dump shows.
 constexpr u64 DumpUniformBytes = 0x1000;
 constexpr u64 DumpStorageBytes = 0x100;
 
@@ -76,15 +73,12 @@ const char* BackingName(Pool::Backing backing) {
     }
 }
 
-} // Anonymous namespace
+}
 
 void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe) {
     const VC::DescriptorLayout& layout = pipe.descriptors;
     text += fmt::format("descriptor bindings: {}\n", layout.bindings.size());
 
-    // One buffer binding: the range the game bound, where the descriptor points (the plan and
-    // the patched descriptor infos of BuildDescriptors), then the bytes the GPU reads as far as
-    // the CPU can see them.
     const auto buffer = [&](const std::string& label, const BufferBinding& game, bool uniform,
                             bool written, size_t info_index, u64 max_bytes) {
         text += fmt::format("{} guest {:#x} size {:#x}{}", label, game.address, game.size,
@@ -119,8 +113,6 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
         };
         std::string where;
         if (uniform && use == nullptr) {
-            // BuildDescriptors' private arena copy (inline updates or a misaligned range) or the
-            // uniform snapshot: the bytes are rebuilt the same way.
             if (snapshot != UniformSnapshotView::npos) {
                 std::memcpy(bytes.data(), usnap.Bytes(snapshot, game.address), bytes.size());
                 readable = true;
@@ -182,7 +174,7 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
         Probe::AppendRows(text, bytes);
     };
 
-    size_t info_index = 0; // BuildDescriptors' order: one info per uniform / storage element
+    size_t info_index = 0;
     for (const VC::DescriptorBinding& binding : layout.bindings) {
         const u32 stage = static_cast<u32>(binding.stage);
         const char* stage_name = stage < Probe::StageCount ? StageNames[stage] : "?";
@@ -342,7 +334,6 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
             break;
         }
         case VC::DescriptorKind::UniformTexelBuffer:
-            // BuildDescriptors binds a copy of the texture buffer's bytes (TexelBufferView).
             for (u32 i = 0; i < binding.count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const u32 texture_word =
@@ -368,7 +359,6 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
             break;
         }
     }
-    // Game uniform slots no descriptor reads (folded away or unused): only listed.
     for (u32 stage = 0; stage < BIND_STAGES; ++stage) {
         if (stages[stage].program_serial == 0 || !pipe.stages[stage].present) {
             continue;
@@ -406,7 +396,6 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
                             u32 used_streams, bool mesh) {
     Probe::DrawInfo info;
     for (u32 stage = 0; stage < Probe::StageCount; ++stage) {
-        // A draw runs no compute stage: the one still bound belongs to the last dispatch.
         info.hashes[stage] = stages[stage].program_serial != 0 && stage != STAGE_COMPUTE
                                  ? ProfStageHash(stage)
                                  : 0;
@@ -416,7 +405,6 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
     info.indexed = index != nullptr;
     info.mesh = mesh;
     info.indirect = element_count == 0 && !mesh;
-    // The same test PrepareDraw applies when it binds a staged copy.
     const auto staged = [&](u64 address, u64 size, const Pool* pool) {
         if (staged_vertex.empty() || pass_shader_writes || pool == nullptr ||
             pool->backing != Pool::Backing::Imported) {
@@ -499,7 +487,6 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
             continue;
         }
         AppendHex(text, data, bytes, 32);
-        // 32-bit float attributes of this stream, first 32 vertices.
         for (u32 a = 0; a < vertex_input.attribute_count && a < MAX_VERTEX_ATTRIBUTES; ++a) {
             const auto& attribute = vertex_input.attributes[a];
             const u32 components = FloatComponents(attribute.format);
@@ -528,7 +515,6 @@ bool DrawContext::ProbeDraw(const PipelineBase& pipe, u32 mode, u32 element_coun
                             index->bytes, index->type, info.index_staged);
         const u8* data = impl.GuestPointer(index->address, index->bytes);
         if (data != nullptr && index->bytes >= size) {
-            // The restart marker (all ones in the index type, as the host binds it) is no vertex.
             const bool restart = fixed.primitive_restart != 0;
             const u32 marker = size == 4 ? ~0u : (1u << (size * 8)) - 1;
             u32 lo = ~0u;
@@ -572,7 +558,6 @@ void DrawContext::ProbeDispatchDump(const Probe::DumpTicket& ticket, const Pipel
                                    hash);
     if (arguments != nullptr) {
         text += fmt::format("groups: indirect at {:#x}", p.indirect);
-        // The CPU view: arguments an earlier GPU command of this submission writes are not there.
         if (const u8* data = impl.GuestPointer(p.indirect, 3 * sizeof(u32))) {
             std::array<u32, 3> groups;
             std::memcpy(groups.data(), data, sizeof(groups));
@@ -642,4 +627,4 @@ void DrawContext::ProbeFlushImages() {
     probe_images.clear();
 }
 
-} // namespace Vulkan::Nvn
+}

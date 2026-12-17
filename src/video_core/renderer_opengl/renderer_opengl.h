@@ -20,7 +20,7 @@
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace Core::Frontend {
 class EmuWindow;
@@ -84,4 +84,4 @@ private:
     std::unique_ptr<BlitScreen> blit_applet;
 };
 
-} // namespace OpenGL
+}

@@ -37,7 +37,7 @@ bool IsValidMultiStreamStreamCounts(s32 total_stream_count, s32 stereo_stream_co
     return IsValidMultiStreamChannelCount(total_stream_count) &&
            stereo_stream_count >= 0 && stereo_stream_count <= total_stream_count;
 }
-} // namespace
+}
 
 OpusDecoder::OpusDecoder(Core::System& system_) : system{system_} {
     init_thread = std::jthread([this](std::stop_token stop_token) { Init(stop_token); });
@@ -49,7 +49,6 @@ OpusDecoder::~OpusDecoder() {
         return;
     }
 
-    // Shutdown the thread
     const auto lock = LockRequest();
     Send(Direction::DSP, Message::Shutdown);
     auto msg = Receive(Direction::Host);
@@ -201,12 +200,6 @@ void OpusDecoder::Main(std::stop_token stop_token) {
             auto channel_count = static_cast<s32>(shared_memory.host_send_data[3]);
             auto total_stream_count = static_cast<s32>(shared_memory.host_send_data[4]);
             auto stereo_stream_count = static_cast<s32>(shared_memory.host_send_data[5]);
-            // Nintendo seem to have a bug here, they try to use &host_send_data[6] for the channel
-            // mappings, but [6] is never set, and there is not enough room in the argument data for
-            // more than 40 channels, when 255 are possible.
-            // It also means the mapping values are undefined, though likely always 0,
-            // and the mappings given by the game are ignored. The mappings are copied to this
-            // dedicated buffer host side, so let's do as intended.
             auto mappings = shared_memory.channel_mapping.data();
 
             if (sample_rate <= 0 || !IsValidMultiStreamChannelCount(channel_count) ||
@@ -281,4 +274,4 @@ void OpusDecoder::Main(std::stop_token stop_token) {
     }
 }
 
-} // namespace AudioCore::ADSP::OpusDecoder
+}

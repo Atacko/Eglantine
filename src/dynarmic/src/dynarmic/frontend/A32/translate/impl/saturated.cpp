@@ -8,9 +8,7 @@
 
 namespace Dynarmic::A32 {
 
-// Saturation instructions
 
-// SSAT<c> <Rd>, #<imm>, <Rn>{, <shift>}
 bool TranslatorVisitor::arm_SSAT(Cond cond, Imm<5> sat_imm, Reg d, Imm<5> imm5, bool sh, Reg n) {
     if (d == Reg::PC || n == Reg::PC) {
         return UnpredictableInstruction();
@@ -30,7 +28,6 @@ bool TranslatorVisitor::arm_SSAT(Cond cond, Imm<5> sat_imm, Reg d, Imm<5> imm5, 
     return true;
 }
 
-// SSAT16<c> <Rd>, #<imm>, <Rn>
 bool TranslatorVisitor::arm_SSAT16(Cond cond, Imm<4> sat_imm, Reg d, Reg n) {
     if (d == Reg::PC || n == Reg::PC) {
         return UnpredictableInstruction();
@@ -52,7 +49,6 @@ bool TranslatorVisitor::arm_SSAT16(Cond cond, Imm<4> sat_imm, Reg d, Reg n) {
     return true;
 }
 
-// USAT<c> <Rd>, #<imm5>, <Rn>{, <shift>}
 bool TranslatorVisitor::arm_USAT(Cond cond, Imm<5> sat_imm, Reg d, Imm<5> imm5, bool sh, Reg n) {
     if (d == Reg::PC || n == Reg::PC) {
         return UnpredictableInstruction();
@@ -72,7 +68,6 @@ bool TranslatorVisitor::arm_USAT(Cond cond, Imm<5> sat_imm, Reg d, Imm<5> imm5, 
     return true;
 }
 
-// USAT16<c> <Rd>, #<imm4>, <Rn>
 bool TranslatorVisitor::arm_USAT16(Cond cond, Imm<4> sat_imm, Reg d, Reg n) {
     if (d == Reg::PC || n == Reg::PC) {
         return UnpredictableInstruction();
@@ -82,7 +77,6 @@ bool TranslatorVisitor::arm_USAT16(Cond cond, Imm<4> sat_imm, Reg d, Reg n) {
         return true;
     }
 
-    // UnsignedSaturation takes a *signed* value as input, hence sign extension is required.
     const auto saturate_to = static_cast<size_t>(sat_imm.ZeroExtend());
     const auto lo_operand = ir.SignExtendHalfToWord(ir.LeastSignificantHalf(ir.GetRegister(n)));
     const auto hi_operand = ir.SignExtendHalfToWord(MostSignificantHalf(ir, ir.GetRegister(n)));
@@ -95,9 +89,7 @@ bool TranslatorVisitor::arm_USAT16(Cond cond, Imm<4> sat_imm, Reg d, Reg n) {
     return true;
 }
 
-// Saturated Add/Subtract instructions
 
-// QADD<c> <Rd>, <Rm>, <Rn>
 bool TranslatorVisitor::arm_QADD(Cond cond, Reg n, Reg d, Reg m) {
     if (d == Reg::PC || n == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -116,7 +108,6 @@ bool TranslatorVisitor::arm_QADD(Cond cond, Reg n, Reg d, Reg m) {
     return true;
 }
 
-// QSUB<c> <Rd>, <Rm>, <Rn>
 bool TranslatorVisitor::arm_QSUB(Cond cond, Reg n, Reg d, Reg m) {
     if (d == Reg::PC || n == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -135,7 +126,6 @@ bool TranslatorVisitor::arm_QSUB(Cond cond, Reg n, Reg d, Reg m) {
     return true;
 }
 
-// QDADD<c> <Rd>, <Rm>, <Rn>
 bool TranslatorVisitor::arm_QDADD(Cond cond, Reg n, Reg d, Reg m) {
     if (d == Reg::PC || n == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -156,7 +146,6 @@ bool TranslatorVisitor::arm_QDADD(Cond cond, Reg n, Reg d, Reg m) {
     return true;
 }
 
-// QDSUB<c> <Rd>, <Rm>, <Rn>
 bool TranslatorVisitor::arm_QDSUB(Cond cond, Reg n, Reg d, Reg m) {
     if (d == Reg::PC || n == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -177,9 +166,7 @@ bool TranslatorVisitor::arm_QDSUB(Cond cond, Reg n, Reg d, Reg m) {
     return true;
 }
 
-// Parallel saturated instructions
 
-// QASX<c> <Rd>, <Rn>, <Rm>
 bool TranslatorVisitor::arm_QASX(Cond cond, Reg n, Reg d, Reg m) {
     if (d == Reg::PC || n == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -203,7 +190,6 @@ bool TranslatorVisitor::arm_QASX(Cond cond, Reg n, Reg d, Reg m) {
     return true;
 }
 
-// QSAX<c> <Rd>, <Rn>, <Rm>
 bool TranslatorVisitor::arm_QSAX(Cond cond, Reg n, Reg d, Reg m) {
     if (d == Reg::PC || n == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -227,7 +213,6 @@ bool TranslatorVisitor::arm_QSAX(Cond cond, Reg n, Reg d, Reg m) {
     return true;
 }
 
-// UQASX<c> <Rd>, <Rn>, <Rm>
 bool TranslatorVisitor::arm_UQASX(Cond cond, Reg n, Reg d, Reg m) {
     if (d == Reg::PC || n == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -251,7 +236,6 @@ bool TranslatorVisitor::arm_UQASX(Cond cond, Reg n, Reg d, Reg m) {
     return true;
 }
 
-// UQSAX<c> <Rd>, <Rn>, <Rm>
 bool TranslatorVisitor::arm_UQSAX(Cond cond, Reg n, Reg d, Reg m) {
     if (d == Reg::PC || n == Reg::PC || m == Reg::PC) {
         return UnpredictableInstruction();
@@ -275,4 +259,4 @@ bool TranslatorVisitor::arm_UQSAX(Cond cond, Reg n, Reg d, Reg m) {
     return true;
 }
 
-}  // namespace Dynarmic::A32
+}

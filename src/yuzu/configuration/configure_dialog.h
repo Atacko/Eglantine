@@ -69,7 +69,6 @@ public:
 
     void ApplyConfiguration();
 
-    /// Selects the Profiles tab of the System category.
     void SelectProfilesTab();
 
 private slots:
@@ -78,9 +77,7 @@ private slots:
 signals:
     void LanguageChanged(const QString& locale);
     void ExternalContentDirsChanged();
-    // Emitted before the dialog closes as if OK was pressed.
     void OpenVersionManagerRequested();
-    // Emitted before the dialog closes as if OK was pressed.
     void LaunchExperimentalBuildRequested(const QString& install_dir);
 
 private:

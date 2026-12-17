@@ -14,7 +14,6 @@ TouchScreen::~TouchScreen() = default;
 Result TouchScreen::Activate() {
     std::scoped_lock lock{mutex};
 
-    // TODO: Result result = CreateThread();
     Result result = ResultSuccess;
     if (result.IsError()) {
         return result;
@@ -22,7 +21,6 @@ Result TouchScreen::Activate() {
 
     result = touch_resource->ActivateTouch();
     if (result.IsError()) {
-        // TODO: StopThread();
     }
 
     return result;
@@ -41,7 +39,6 @@ Result TouchScreen::Deactivate() {
         return result;
     }
 
-    // TODO: return StopThread();
     return ResultSuccess;
 }
 
@@ -116,4 +113,4 @@ void TouchScreen::OnTouchUpdate(u64 timestamp) {
     touch_resource->OnTouchUpdate(timestamp);
 }
 
-} // namespace Service::HID
+}

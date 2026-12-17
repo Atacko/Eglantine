@@ -20,7 +20,7 @@
 #include <android/log.h>
 #endif
 #ifdef _WIN32
-#include <windows.h> // For OutputDebugStringW
+#include <windows.h>
 #else
 #include <fcntl.h>
 #include <unistd.h>
@@ -47,8 +47,6 @@
 
 namespace Common::Log {
 
-/// @brief A log entry. Log entries are store in a structured format to permit more varied output
-/// formatting on different frontends, as well as facilitating filtering and aggregation.
 struct Entry {
     char const* message = nullptr;
     size_t message_len = 0;
@@ -62,9 +60,6 @@ struct Entry {
 
 namespace {
 
-/// @brief Returns the name of the passed log class as a C-string. Subclasses are separated by periods
-/// instead of underscores as in the enumeration.
-/// @note GetClassName is a macro defined by Windows.h, grrr...
 const char* GetLogClassName(Class log_class) {
     switch (log_class) {
 #define CLS(x) case Class::x: return #x;
@@ -76,7 +71,6 @@ const char* GetLogClassName(Class log_class) {
     }
 }
 
-/// @brief Returns the name of the passed log level as a C-string.
 const char* GetLevelName(Level log_level) {
     switch (log_level) {
 #define LVL(x) case Level::x: return #x;
@@ -93,7 +87,6 @@ const char* GetLevelName(Level log_level) {
 
 constexpr char LogLineFormat[] = "[{:4d}.{:06d}] {} <{}> {}:{}:{}: {}\n";
 
-// Some IDEs prefer <file>:<line> instead, so let's just do that :)
 std::string FormatLogMessage(const Entry& entry) {
     if (!entry.filename) return "";
     auto const time_seconds = uint32_t(entry.timestamp.count() / 1000000);
@@ -148,8 +141,6 @@ bool ParseFilterRule(Filter& instance, Iterator begin, Iterator end) {
     return true;
 }
 
-/// @brief Trims up to and including the last of ../, ..\, src/, src\ in a string
-/// do not be fooled this isn't generating new strings on .rodata :)
 constexpr const char* TrimSourcePath(std::string_view source) noexcept {
     const auto rfind = [source](const std::string_view match) {
         return source.rfind(match) == source.npos ? 0 : (source.rfind(match) + match.size());
@@ -158,14 +149,12 @@ constexpr const char* TrimSourcePath(std::string_view source) noexcept {
     return source.data() + idx;
 }
 
-/// @brief Interface for logging backends.
 struct Backend {
     virtual ~Backend() noexcept = default;
     virtual void Write(const Entry& entry) noexcept = 0;
     virtual void Flush() noexcept = 0;
 };
 
-/// @brief Instead of using fmt::format() just use the system's formatting capabilities directly
 struct DirectFormatArgs {
     const char *class_name;
     const char *level_name;
@@ -181,7 +170,6 @@ struct DirectFormatArgs {
     };
 }
 
-/// @brief Backend that writes to stdout and with color
 struct ColorConsoleBackend final : public Backend {
 #ifdef _WIN32
     explicit ColorConsoleBackend() noexcept {
@@ -195,19 +183,17 @@ struct ColorConsoleBackend final : public Backend {
         if (enabled && console_handle != INVALID_HANDLE_VALUE) {
             WORD color = WORD([&entry]() {
                 switch (entry.log_level) {
-                case Level::Debug: return FOREGROUND_GREEN | FOREGROUND_BLUE; // Cyan
-                case Level::Info: return FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE; // Bright gray
+                case Level::Debug: return FOREGROUND_GREEN | FOREGROUND_BLUE;
+                case Level::Info: return FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE;
                 case Level::Warning: return FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_INTENSITY;
                 case Level::Error: return FOREGROUND_RED | FOREGROUND_INTENSITY;
                 case Level::Critical: return FOREGROUND_RED | FOREGROUND_BLUE | FOREGROUND_INTENSITY;
                 default: break;
                 }
-                return FOREGROUND_INTENSITY; // Grey
+                return FOREGROUND_INTENSITY;
             }());
             SetConsoleTextAttribute(console_handle, color);
             auto const df = GetDirectFormatArgs(entry);
-            // One write per line: MinGW's fprintf emits each character separately, and stdout is
-            // unbuffered here, so every character became a WriteFile on the thread that logs.
             fmt::memory_buffer line;
             fmt::format_to(fmt::appender(line), "[{:4d}.{:06d}] {} <{}> {}:{}:{}: ", df.time_seconds, df.time_fractional, df.class_name, df.level_name, entry.filename, entry.line_num, entry.function);
             line.append(entry.message, entry.message + entry.message_len);
@@ -219,24 +205,22 @@ struct ColorConsoleBackend final : public Backend {
     CONSOLE_SCREEN_BUFFER_INFO original_info = {};
     HANDLE console_handle = INVALID_HANDLE_VALUE;
     std::atomic_bool enabled = false;
-#else // ^^^ Windows vvv POSIX
+#else
     explicit ColorConsoleBackend() noexcept {}
     ~ColorConsoleBackend() noexcept override {}
     void Write(const Entry& entry) noexcept override {
         if (enabled) {
             auto const color_str = [&entry]() -> const char* {
                 switch (entry.log_level) {
-                case Level::Debug: return "[0;36m"; // Cyan
-                case Level::Info: return "[0;37m"; // Bright gray
-                case Level::Warning: return "[1;33m"; // Bright yellow
-                case Level::Error: return "[1;31m"; // Bright red
-                case Level::Critical: return "[1;35m"; // Bright magenta
-                default: return "[1;30m"; // Grey
+                case Level::Debug: return "[0;36m";
+                case Level::Info: return "[0;37m";
+                case Level::Warning: return "[1;33m";
+                case Level::Error: return "[1;31m";
+                case Level::Critical: return "[1;35m";
+                default: return "[1;30m";
                 }
             }();
             auto const df = GetDirectFormatArgs(entry);
-            // more restrictive, because take for example this simple prelude:
-            // [  50.872256] Config <Info> common/settings.cpp:142:LogSettings:
             char buffer[256];
             auto result = fmt::format_to_n(buffer, sizeof(buffer) - 1, "\x1b{}[{:4d}.{:06d}] {} <{}> {}:{}:{}: ", color_str, df.time_seconds, df.time_fractional, df.class_name, df.level_name, entry.filename, entry.line_num, entry.function, entry.message);
             std::fwrite(buffer, 1, (std::min)(sizeof(buffer) - 1, result.size), stdout);
@@ -250,13 +234,10 @@ struct ColorConsoleBackend final : public Backend {
 };
 
 #ifndef __OPENORBIS__
-/// @brief Backend that writes to a file passed into the constructor
 struct FileBackend final : public Backend {
     explicit FileBackend(const std::filesystem::path filename) noexcept {
         auto old_filename = filename;
         old_filename += ".old.txt";
-        // Existence checks are done within the functions themselves.
-        // We don't particularly care if these succeed or not.
         void(FS::RemoveFile(old_filename));
         void(FS::RenameFile(filename, old_filename));
         file.emplace(filename, FS::FileAccessMode::Write, FS::FileType::TextFile);
@@ -270,12 +251,7 @@ struct FileBackend final : public Backend {
         auto message = FormatLogMessage(entry);
 #ifndef __ANDROID__
         if (Settings::values.censor_username.GetValue()) {
-            // This must be a static otherwise it would get checked on EVERY
-            // instance of logging an entry...
             static std::string username = []() -> std::string {
-                // in order of precedence
-                // LOGNAME usually works on UNIX, USERNAME on Windows
-                // Some UNIX systems suck and don't use LOGNAME so we also need USER :(
                 for (auto const var : { "LOGNAME", "USERNAME", "USER", })
                     if (auto const s = ::getenv(var); s != nullptr)
                         return std::string{s};
@@ -287,17 +263,13 @@ struct FileBackend final : public Backend {
 #endif
         bytes_written += file->WriteSpan(std::span<const char>{message.begin(), message.end()});
 
-        // Option to log each line rather than 4k buffers
         if (Settings::values.log_flush_line.GetValue())
             file->Flush();
 
         using namespace Common::Literals;
-        // Prevent logs from exceeding a set maximum size in the event that log entries are spammed.
         const auto write_limit = Settings::values.extended_logging.GetValue() ? 1_GiB : 100_MiB;
         const bool write_limit_exceeded = bytes_written > write_limit;
         if (entry.log_level >= Level::Error || write_limit_exceeded) {
-            // Stop writing after the write limit is exceeded.
-            // Don't close the file so we can print a stacktrace if necessary
             if (write_limit_exceeded)
                 enabled = false;
             file->Flush();
@@ -313,7 +285,6 @@ private:
     bool enabled = true;
 };
 #endif
-/// @brief Backend that keeps the last lines in memory, off unless the debug server turns it on
 struct RingBackend final : public Backend {
     void Write(const Entry& entry) noexcept override {
         if (capacity.load(std::memory_order_relaxed) == 0) {
@@ -337,7 +308,6 @@ struct RingBackend final : public Backend {
     u64 next_sequence = 1;
 };
 #ifdef _WIN32
-/// @brief Backend that writes to Visual Studio's output window
 struct DebuggerBackend final : public Backend {
     explicit DebuggerBackend() noexcept = default;
     ~DebuggerBackend() noexcept override = default;
@@ -348,7 +318,6 @@ struct DebuggerBackend final : public Backend {
 };
 #endif
 #ifdef __ANDROID__
-/// @brief Backend that writes to the Android logcat
 struct LogcatBackend : public Backend {
     explicit LogcatBackend() noexcept = default;
     ~LogcatBackend() noexcept override = default;
@@ -371,9 +340,7 @@ struct LogcatBackend : public Backend {
 };
 #endif
 
-/// @brief Static state as a singleton.
 struct Impl {
-    // Well, I mean it's the default constructor!
     explicit Impl() noexcept : filter(Level::Trace) {}
 
     template<typename F>
@@ -406,28 +373,23 @@ struct Impl {
 #endif
     std::chrono::steady_clock::time_point time_origin{std::chrono::steady_clock::now()};
 };
-} // Anonymous namespace
+}
 
 void Filter::ParseFilterString(std::string_view filter_view) {
     auto clause_begin = filter_view.cbegin();
     while (clause_begin < filter_view.cend()) {
         auto clause_end = std::find(clause_begin, filter_view.cend(), ' ');
-        // If clause isn't empty
         if (clause_end != clause_begin) {
             ParseFilterRule(*this, clause_begin, clause_end);
         }
         if (clause_end != filter_view.cend()) {
-            // Skip over the whitespace
             ++clause_end;
         }
         clause_begin = clause_end;
     }
 }
 
-// Constructor shall NOT depend upon Settings() or whatever
-// it's ran at global static ctor() time... so BE CAREFUL MFER!
 static std::optional<Common::Log::Impl> logging_instance{};
-/// See SetExternalSink. Loaded once per message that passes the filter; nullptr when unset.
 static std::atomic<Common::Log::ExternalSink> external_sink{nullptr};
 
 void SetExternalSink(ExternalSink sink) {
@@ -510,7 +472,6 @@ bool IsLevelEnabled(Class log_class, Level log_level) {
     return logging_instance && logging_instance->filter.CheckMessage(log_class, log_level);
 }
 
-/// Formats a message that passes the filter and writes it to every backend and the external sink.
 void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename, unsigned int line_num, const char* function, fmt::string_view format, const fmt::format_args& args) {
     if (logging_instance && logging_instance->filter.CheckMessage(log_class, log_level)) {
         auto const flush = ::Settings::values.log_flush_line.GetValue();
@@ -548,4 +509,4 @@ void FmtLogMessageImpl(Class log_class, Level log_level, const char* filename, u
         }
     }
 }
-} // namespace Common::Log
+}

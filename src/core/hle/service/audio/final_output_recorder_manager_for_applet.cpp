@@ -22,4 +22,4 @@ IFinalOutputRecorderManagerForApplet::IFinalOutputRecorderManagerForApplet(Core:
 
 IFinalOutputRecorderManagerForApplet::~IFinalOutputRecorderManagerForApplet() = default;
 
-} // namespace Service::Audio
+}

@@ -10,8 +10,6 @@
 
 namespace Vulkan::Nvn {
 
-/// Mappings of a physical pool into one virtual pool, built in virtual order.
-/// A physical interval can have multiple virtual aliases, including nested subranges.
 class SparseWriteRanges {
 public:
     void Add(u64 physical, u64 size, u64 address) {
@@ -27,8 +25,6 @@ public:
         if (begin >= end) {
             return;
         }
-        // Delay sorting until a write actually hits this physical pool. Remapping a
-        // streaming atlas does not force a sort of all of its backing pools.
         if (!indexed) {
             std::ranges::sort(runs, {}, &Run::begin);
             u64 furthest = 0;
@@ -57,4 +53,4 @@ private:
     bool indexed{};
 };
 
-} // namespace Vulkan::Nvn
+}

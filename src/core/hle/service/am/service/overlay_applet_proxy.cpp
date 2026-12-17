@@ -117,4 +117,4 @@ namespace Service::AM {
         *out_debug_functions = std::make_shared<IDebugFunctions>(system);
         R_SUCCEED();
     }
-} // namespace Service::AM
+}

@@ -10,7 +10,6 @@ import org.yuzu.yuzu_emu.NativeLibrary
 import android.os.Build
 
 object Log {
-    // Tracks whether we should share the old log or the current log
     var gameLaunched = false
 
     external fun debug(message: String)

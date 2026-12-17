@@ -29,7 +29,7 @@ constexpr u32 DISPATCH_TILE_SHIFT = 3;
     };
 }
 
-} // Anonymous namespace
+}
 
 LsfgAlphaPasses::LsfgAlphaPasses(const Device& device, const LsfgShaders& shaders) {
     using namespace VideoCore::FrameGen::PerformanceShader;
@@ -137,4 +137,4 @@ void LsfgAlpha::DispatchStage(vk::CommandBuffer cmdbuf, u64 frame_count, size_t 
     cmdbuf.Dispatch(GroupCount(extent.width), GroupCount(extent.height), 1);
 }
 
-} // namespace Vulkan
+}

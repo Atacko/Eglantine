@@ -34,4 +34,4 @@ private:
     std::vector<u8> opened_payload;
 };
 
-} // namespace Service::News
+}

@@ -145,4 +145,4 @@ Result IHardwareOpusDecoder::DecodeInterleavedForMultiStream(
     R_SUCCEED();
 }
 
-} // namespace Service::Audio
+}

@@ -19,4 +19,4 @@ constexpr Result ResultInvalidArrayLength{ErrorModule::Account, 32};
 constexpr Result ResultApplicationInfoAlreadyInitialized{ErrorModule::Account, 41};
 constexpr Result ResultAccountUpdateFailed{ErrorModule::Account, 100};
 
-} // namespace Service::Account
+}

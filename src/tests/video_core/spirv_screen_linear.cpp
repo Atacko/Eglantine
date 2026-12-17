@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Screen-linear varyings are passed times w and read back times FragCoord.w (issue 53).
 
 #include <vector>
 
@@ -38,7 +37,6 @@ public:
     void Dump(u64, u64) override {}
 };
 
-// Fragment program that outputs generic 0, or vertex program that writes Position and generic 0.
 struct Program {
     Shader::ObjectPool<IR::Inst> pool;
     IR::Block block{pool};
@@ -104,7 +102,7 @@ Counts Count(const std::vector<u32>& code) {
     }
     return counts;
 }
-} // namespace
+}
 
 TEST_CASE("Fragment stage reads screen-linear generics perspective-correct times FragCoord.w",
           "[video_core][spirv][screen_linear]") {
@@ -128,7 +126,6 @@ TEST_CASE("Last vertex stage writes screen-linear generics times Position.w",
         const Counts rewritten = Count(vertex.Emit(true));
         CHECK(rewritten.vector_times_scalar == plain.vector_times_scalar + 1);
     }
-    // A geometry stage may emit a written output more than once: it is never rescaled.
     Program geometry{Shader::Stage::Geometry};
     geometry.program.output_vertices = 1;
     CHECK(Count(geometry.Emit(true)).vector_times_scalar ==

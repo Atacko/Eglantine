@@ -12,8 +12,6 @@ namespace VideoCore::Surface {
 namespace {
 using Table = std::array<std::array<u64, 2>, MaxPixelFormat>;
 
-// Compatibility table taken from Table 3.X.2 in:
-// https://www.khronos.org/registry/OpenGL/extensions/ARB/ARB_texture_view.txt
 
 constexpr std::array VIEW_CLASS_128_BITS{
     PixelFormat::R32G32B32A32_FLOAT,
@@ -24,9 +22,6 @@ constexpr std::array VIEW_CLASS_128_BITS{
 constexpr std::array VIEW_CLASS_96_BITS{
     PixelFormat::R32G32B32_FLOAT,
 };
-// Missing formats:
-// PixelFormat::RGB32UI,
-// PixelFormat::RGB32I,
 
 constexpr std::array VIEW_CLASS_64_BITS{
     PixelFormat::R32G32_FLOAT,       PixelFormat::R32G32_UINT,
@@ -35,7 +30,6 @@ constexpr std::array VIEW_CLASS_64_BITS{
     PixelFormat::R16G16B16A16_UINT,  PixelFormat::R16G16B16A16_SINT,
 };
 
-// TODO: How should we handle 48 bits?
 
 constexpr std::array VIEW_CLASS_32_BITS{
     PixelFormat::R16G16_FLOAT,      PixelFormat::B10G11R11_FLOAT, PixelFormat::R32_FLOAT,
@@ -56,7 +50,6 @@ constexpr std::array VIEW_CLASS_32_BITS_NO_BGR{
     PixelFormat::A8B8G8R8_SINT,     PixelFormat::A2B10G10R10_UINT,
 };
 
-// TODO: How should we handle 24 bits?
 
 constexpr std::array VIEW_CLASS_16_BITS{
     PixelFormat::R16_FLOAT,  PixelFormat::R8G8_UINT,  PixelFormat::R16_UINT,
@@ -156,8 +149,6 @@ constexpr std::array VIEW_CLASS_ASTC_12x12_RGBA{
     PixelFormat::ASTC_2D_12X12_SRGB,
 };
 
-// Compatibility table taken from Table 4.X.1 in:
-// https://www.khronos.org/registry/OpenGL/extensions/ARB/ARB_copy_image.txt
 
 constexpr std::array COPY_CLASS_128_BITS{
     PixelFormat::R32G32B32A32_UINT, PixelFormat::R32G32B32A32_FLOAT, PixelFormat::R32G32B32A32_SINT,
@@ -166,9 +157,6 @@ constexpr std::array COPY_CLASS_128_BITS{
     PixelFormat::BC7_UNORM,         PixelFormat::BC7_SRGB,           PixelFormat::BC6H_SFLOAT,
     PixelFormat::BC6H_UFLOAT,
 };
-// Missing formats:
-// PixelFormat::RGBA32I
-// COMPRESSED_RG_RGTC2
 
 constexpr std::array COPY_CLASS_64_BITS{
     PixelFormat::R16G16B16A16_FLOAT, PixelFormat::R16G16B16A16_UINT,
@@ -177,11 +165,6 @@ constexpr std::array COPY_CLASS_64_BITS{
     PixelFormat::R32G32_FLOAT,       PixelFormat::R32G32_SINT,
     PixelFormat::BC1_RGBA_UNORM,     PixelFormat::BC1_RGBA_SRGB,
 };
-// Missing formats:
-// COMPRESSED_RGB_S3TC_DXT1_EXT
-// COMPRESSED_SRGB_S3TC_DXT1_EXT
-// COMPRESSED_RGBA_S3TC_DXT1_EXT
-// COMPRESSED_SIGNED_RED_RGTC1
 
 constexpr void Enable(Table& table, size_t format_a, size_t format_b) {
     table[format_a][format_b / 64] |= u64(1) << (format_b % 64);
@@ -210,7 +193,6 @@ constexpr bool IsSupported(const Table& table, PixelFormat format_a, PixelFormat
 constexpr Table MakeViewTable() {
     Table view{};
     for (size_t i = 0; i < MaxPixelFormat; ++i) {
-        // Identity is allowed
         Enable(view, i, i);
     }
     EnableRange(view, VIEW_CLASS_128_BITS);
@@ -268,7 +250,7 @@ constexpr Table MakeNonNativeBgrCopyTable() {
     EnableRange(copy, VIEW_CLASS_32_BITS);
     return copy;
 }
-} // Anonymous namespace
+}
 
 bool IsViewCompatible(PixelFormat format_a, PixelFormat format_b, bool broken_views,
                       bool native_bgr) {
@@ -276,7 +258,6 @@ bool IsViewCompatible(PixelFormat format_a, PixelFormat format_b, bool broken_vi
         return true;
     }
     if (broken_views) {
-        // If format views are broken, only accept formats that are identical.
         return format_a == format_b;
     }
     static constexpr Table BGR_TABLE = MakeNativeBgrViewTable();
@@ -293,4 +274,4 @@ bool IsCopyCompatible(PixelFormat format_a, PixelFormat format_b, bool native_bg
     return IsSupported(native_bgr ? BGR_TABLE : NO_BGR_TABLE, format_a, format_b);
 }
 
-} // namespace VideoCore::Surface
+}

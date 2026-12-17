@@ -17,7 +17,7 @@ namespace Common {
 
 namespace detail {
 constexpr size_t DefaultCapacity = 0x1000;
-} // namespace detail
+}
 
 template <typename T, size_t Capacity = detail::DefaultCapacity>
 class SPSCQueue {
@@ -76,12 +76,10 @@ private:
     bool Emplace(Args&&... args) noexcept {
         const std::size_t write_index = producer.index.load(std::memory_order::relaxed);
         if constexpr (Mode == PushMode::Try) {
-            // Check if we have free slots to write to.
             if ((write_index - consumer.index.load(std::memory_order::acquire)) == Capacity) {
                 return false;
             }
         } else if constexpr (Mode == PushMode::Wait) {
-            // Wait until we have free slots to write to.
             std::unique_lock lock{producer.cv_mutex};
             producer.cv.wait(lock, [this, write_index] {
                 return (write_index - consumer.index.load(std::memory_order::acquire)) < Capacity;
@@ -89,13 +87,9 @@ private:
         } else {
             static_assert(Mode < PushMode::Count, "Invalid PushMode.");
         }
-        // Determine the position to write to.
         const std::size_t pos = write_index % Capacity;
-        // Emplace into the queue.
         std::construct_at(std::addressof(m_data[pos]), std::forward<Args>(args)...);
-        // Increment the write index.
         ++producer.index;
-        // Notify the consumer that we have pushed into the queue.
         std::scoped_lock lock{consumer.cv_mutex};
         consumer.cv.notify_one();
         return true;
@@ -105,18 +99,15 @@ private:
     bool Pop(T& t, [[maybe_unused]] std::stop_token stop_token = {}) noexcept {
         const std::size_t read_index = consumer.index.load(std::memory_order::relaxed);
         if constexpr (Mode == PopMode::Try) {
-            // Check if the queue is empty.
             if (read_index == producer.index.load(std::memory_order::acquire)) {
                 return false;
             }
         } else if constexpr (Mode == PopMode::Wait) {
-            // Wait until the queue is not empty.
             std::unique_lock lock{consumer.cv_mutex};
             consumer.cv.wait(lock, [this, read_index] {
                 return read_index != producer.index.load(std::memory_order::acquire);
             });
         } else if constexpr (Mode == PopMode::WaitWithStopToken) {
-            // Wait until the queue is not empty.
             std::unique_lock lock{consumer.cv_mutex};
             consumer.cv.wait(lock, stop_token, [this, read_index] {
                 return read_index != producer.index.load(std::memory_order::acquire);
@@ -127,13 +118,9 @@ private:
         } else {
             static_assert(Mode < PopMode::Count, "Invalid PopMode.");
         }
-        // Determine the position to read from.
         const std::size_t pos = read_index % Capacity;
-        // Pop the data off the queue, moving it.
         t = std::move(m_data[pos]);
-        // Increment the read index.
         ++consumer.index;
-        // Notify the producer that we have popped off the queue.
         std::scoped_lock lock{producer.cv_mutex};
         producer.cv.notify_one();
         return true;
@@ -238,4 +225,4 @@ private:
     alignas(64) std::mutex read_mutex;
 };
 
-} // namespace Common
+}

@@ -15,10 +15,6 @@
 
 namespace WebService {
 
-/**
- * Implementation of AnnounceMultiplayerRoom::Backend that (de)serializes room information into/from
- * JSON, and submits/gets it to/from the yuzu web service
- */
 class RoomJson : public AnnounceMultiplayerRoom::Backend {
 public:
     RoomJson(const std::string& host_, const std::string& username_, const std::string& token_)
@@ -44,4 +40,4 @@ private:
     std::string room_id;
 };
 
-} // namespace WebService
+}

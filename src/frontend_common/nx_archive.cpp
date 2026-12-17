@@ -106,7 +106,6 @@ std::optional<u64> ParseNumber(std::string_view text, int base) {
     return value;
 }
 
-// Subfolders named by a decimal number, by that number.
 std::vector<std::pair<u64, fs::path>> NumberedDirs(const fs::path& parent) {
     std::vector<std::pair<u64, fs::path>> dirs;
     std::error_code ec;
@@ -159,8 +158,6 @@ struct Npdm {
     bool switch2;
 };
 
-// The program ID (ACI0 + 0x10) and the ACID layout: Switch 2 NPDMs put the ACID magic after a
-// 0x300-byte signature area instead of 0x200.
 std::optional<Npdm> ReadNpdm(const fs::path& path) {
     const auto data = ReadFile(path, 1 << 20);
     const auto magic_at = [&](u64 offset, std::string_view magic) {
@@ -239,15 +236,11 @@ public:
             return {};
         }
 
-        // The Switch 2 program starts (a Switch 2 Edition is a later program of its
-        // application); otherwise the first one.
         const auto primary =
             std::ranges::find_if(programs, [](const auto& p) { return p.second.switch2; });
         const u64 primary_id =
             primary != programs.end() ? primary->first : programs.begin()->first;
         const char* platform = programs[primary_id].switch2 ? "switch2" : "switch1";
-        // nxformat takes the application from the control data's save data owner, else the
-        // program ID.
         u64 application = programs[primary_id].save_data_owner;
         for (const auto& [id, program] : programs) {
             if (application == 0) {
@@ -312,7 +305,6 @@ private:
         bool nested;
     };
 
-    // The folders holding one program each: program/<index>/, else the storage itself.
     static std::vector<fs::path> SnapshotDirs(const fs::path& storage) {
         auto dirs = ProgramDirs(storage);
         if (dirs.empty() && (HasDirectory(storage, "exefs") || HasDirectory(storage, "romfs"))) {
@@ -321,8 +313,6 @@ private:
         return dirs;
     }
 
-    // dlc/<add-on title ID>/<n>/ holds romfs/ directly, or base/ and updates/<version>/ (plain
-    // or with program/0/). Dumped add-on updates are complete trees: only the newest is kept.
     std::vector<Addon> FindAddons() const {
         std::vector<Addon> addons;
         const auto dlc = FindDirectory(root, "dlc");
@@ -382,8 +372,6 @@ private:
         return true;
     }
 
-    // The folders, control data and .listing files of one snapshot folder. nxformat takes no
-    // other loose files there.
     bool Describe(std::string& out, const std::string& key, const fs::path& dir, bool executable,
                   std::string& error) const {
         std::error_code ec;
@@ -415,7 +403,6 @@ private:
                     out += fmt::format("display-version\t{}\t{}\n", key, nacp->version);
                 }
             }
-            // nxformat takes the 16 original NACP languages (not Polish or Thai).
             constexpr std::size_t NativeLanguages = 16;
             for (std::size_t i = 0; i < NativeLanguages; ++i) {
                 const auto icon =
@@ -426,7 +413,6 @@ private:
                 }
             }
         }
-        // FTP dumps leave .listing files in every folder.
         std::vector<fs::path> listings;
         for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end;
              it.increment(ec)) {
@@ -450,7 +436,7 @@ private:
     std::map<u64, Program> programs;
 };
 
-} // namespace
+}
 
 std::string TreeImportManifest(const std::filesystem::path& dump_root, std::string& error) {
     error.clear();
@@ -462,4 +448,4 @@ std::string TreeImportManifest(const std::filesystem::path& dump_root, std::stri
     }
 }
 
-} // namespace FrontendCommon::NxArchive
+}

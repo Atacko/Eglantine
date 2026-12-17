@@ -18353,4 +18353,4 @@ const std::array<unsigned char, 293516> FONT_EXTENDED_CHINESE_SIMPLIFIED{{
     0xda, 0x7e, 0x74, 0xf9, 0x01, 0xc4, 0xbc, 0x7e, 0xf9, 0x00, 0x00, 0x00,
 }};
 
-} // namespace FileSys::SystemArchive::SharedFontData
+}

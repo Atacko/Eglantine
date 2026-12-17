@@ -28,4 +28,4 @@ Result IReceiverService::OpenReceiver(Out<SharedPointer<IReceiver>> out_receiver
     R_SUCCEED();
 }
 
-} // namespace Service::PSC
+}

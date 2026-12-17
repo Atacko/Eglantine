@@ -27,4 +27,4 @@ bool VerifyLogin(const std::string& host, const std::string& username, const std
     return *iter == username;
 }
 
-} // namespace WebService
+}

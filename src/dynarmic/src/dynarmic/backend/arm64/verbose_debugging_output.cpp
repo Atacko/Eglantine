@@ -22,7 +22,7 @@ void EmitVerboseDebuggingOutput(oaknut::CodeGenerator& code, EmitContext& ctx) {
     code.SUB(SP, SP, sizeof(RegisterData));
     for (int i = 0; i < 30; i++) {
         if (i == 18) {
-            continue;  // Platform register
+            continue;
         }
         code.STR(oaknut::XReg{i}, SP, offsetof(RegisterData, x) + i * sizeof(u64));
     }
@@ -47,7 +47,7 @@ void EmitVerboseDebuggingOutput(oaknut::CodeGenerator& code, EmitContext& ctx) {
     }
     for (int i = 0; i < 30; i++) {
         if (i == 18) {
-            continue;  // Platform register
+            continue;
         }
         code.LDR(oaknut::XReg{i}, SP, offsetof(RegisterData, x) + i * sizeof(u64));
     }
@@ -108,4 +108,4 @@ void PrintVerboseDebuggingOutputLine(RegisterData& reg_data, HostLocType reg_typ
     fmt::print("\n");
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

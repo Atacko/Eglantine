@@ -69,7 +69,6 @@ Common::Input::DriverResult GenericProtocol::SetImuConfig(GyroSensitivity gsen,
 }
 
 Common::Input::DriverResult GenericProtocol::GetBattery(u32& battery_level) {
-    // This function is meant to request the high resolution battery status
     battery_level = 0;
     return Common::Input::DriverResult::NotSupported;
 }
@@ -104,7 +103,6 @@ Common::Input::DriverResult GenericProtocol::GetSerialNumber(SerialNumber& seria
 }
 
 Common::Input::DriverResult GenericProtocol::GetTemperature(u32& temperature) {
-    // Not all devices have temperature sensor
     temperature = 25;
     return Common::Input::DriverResult::NotSupported;
 }
@@ -138,4 +136,4 @@ Common::Input::DriverResult GenericProtocol::SetLedBlinkPattern(u8 leds) {
     return SetLedPattern(static_cast<u8>(leds << 4));
 }
 
-} // namespace InputCommon::Joycon
+}

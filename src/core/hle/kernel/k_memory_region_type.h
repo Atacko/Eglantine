@@ -140,7 +140,7 @@ private:
     bool m_dense_only{};
 };
 
-} // namespace impl
+}
 
 constexpr inline auto KMemoryRegionType_None = impl::KMemoryRegionTypeValue();
 
@@ -149,9 +149,6 @@ constexpr inline auto KMemoryRegionType_Dram = KMemoryRegionType_None.DeriveInit
 static_assert(KMemoryRegionType_Kernel.GetValue() == 0x1);
 static_assert(KMemoryRegionType_Dram.GetValue() == 0x2);
 
-// constexpr inline auto KMemoryRegionType_CoreLocalRegion =
-// KMemoryRegionType_None.DeriveInitial(2).Finalize();
-// static_assert(KMemoryRegionType_CoreLocalRegion.GetValue() == 0x4);
 
 constexpr inline auto KMemoryRegionType_DramKernelBase =
     KMemoryRegionType_Dram.DeriveSparse(0, 3, 0)
@@ -223,8 +220,6 @@ constexpr inline auto KMemoryRegionType_DramPoolPartition =
 static_assert(KMemoryRegionType_DramPoolPartition.GetValue() ==
               (0x26 | KMemoryRegionAttr_LinearMapped | KMemoryRegionAttr_NoUserMap));
 
-// UNUSED: .Derive(4, 1);
-// UNUSED: .Derive(4, 2);
 constexpr inline const auto KMemoryRegionType_DramPoolManagement =
     KMemoryRegionType_DramPoolPartition.Derive(4, 0).SetAttribute(
         KMemoryRegionAttr_CarveoutProtected);
@@ -264,7 +259,6 @@ static_assert(KMemoryRegionType_VirtualDramHeapBase.GetValue() == 0x1A);
 static_assert(KMemoryRegionType_VirtualDramKernelPtHeap.GetValue() == 0x2A);
 static_assert(KMemoryRegionType_VirtualDramKernelTraceBuffer.GetValue() == 0x4A);
 
-// UNUSED: .Derive(4, 2);
 constexpr inline const auto KMemoryRegionType_VirtualDramUnknownDebug =
     KMemoryRegionType_Dram.Advance(2).Derive(4, 0);
 constexpr inline const auto KMemoryRegionType_VirtualDramKernelSecureAppletMemory =
@@ -275,7 +269,6 @@ static_assert(KMemoryRegionType_VirtualDramUnknownDebug.GetValue() == (0x32));
 static_assert(KMemoryRegionType_VirtualDramKernelSecureAppletMemory.GetValue() == (0x52));
 static_assert(KMemoryRegionType_VirtualDramKernelSecureUnknown.GetValue() == (0x92));
 
-// UNUSED: .Derive(4, 3);
 constexpr inline const auto KMemoryRegionType_VirtualDramKernelInitPt =
     KMemoryRegionType_VirtualDramHeapBase.Derive(4, 0);
 constexpr inline const auto KMemoryRegionType_VirtualDramPoolManagement =
@@ -286,10 +279,6 @@ static_assert(KMemoryRegionType_VirtualDramKernelInitPt.GetValue() == 0x31A);
 static_assert(KMemoryRegionType_VirtualDramPoolManagement.GetValue() == 0x51A);
 static_assert(KMemoryRegionType_VirtualDramUserPool.GetValue() == 0x61A);
 
-// NOTE: For unknown reason, the pools are derived out-of-order here.
-// It's worth eventually trying to understand why Nintendo made this choice.
-// UNUSED: .Derive(6, 0);
-// UNUSED: .Derive(6, 1);
 constexpr inline const auto KMemoryRegionType_VirtualDramApplicationPool =
     KMemoryRegionType_VirtualDramUserPool.Derive(4, 0);
 constexpr inline const auto KMemoryRegionType_VirtualDramAppletPool =
@@ -315,7 +304,6 @@ static_assert(KMemoryRegionType_BoardDeviceBase.GetValue() == 0x5);
 #elif defined(ARCH_ARM)
 #error "Unimplemented"
 #else
-// Default to no architecture devices.
 constexpr inline auto NumArchitectureDeviceRegions = 0;
 #endif
 static_assert(NumArchitectureDeviceRegions >= 0);
@@ -323,7 +311,6 @@ static_assert(NumArchitectureDeviceRegions >= 0);
 #if defined(BOARD_NINTENDO_NX)
 #include "core/hle/kernel/board/nintendo/nx/k_memory_region_device_types.inc"
 #else
-// Default to no board devices.
 constexpr inline auto NumBoardDeviceRegions = 0;
 #endif
 static_assert(NumBoardDeviceRegions >= 0);
@@ -342,7 +329,6 @@ constexpr inline auto KMemoryRegionType_KernelMiscDerivedBase =
     KMemoryRegionType_KernelMisc.DeriveTransition();
 static_assert(KMemoryRegionType_KernelMiscDerivedBase.GetValue() == 0x149);
 
-// UNUSED: .Derive(7, 0);
 constexpr inline auto KMemoryRegionType_KernelMiscMainStack =
     KMemoryRegionType_KernelMiscDerivedBase.Derive(7, 1);
 constexpr inline auto KMemoryRegionType_KernelMiscMappedDevice =
@@ -351,7 +337,6 @@ constexpr inline auto KMemoryRegionType_KernelMiscExceptionStack =
     KMemoryRegionType_KernelMiscDerivedBase.Derive(7, 3);
 constexpr inline auto KMemoryRegionType_KernelMiscUnknownDebug =
     KMemoryRegionType_KernelMiscDerivedBase.Derive(7, 4);
-// UNUSED: .Derive(7, 5);
 constexpr inline auto KMemoryRegionType_KernelMiscIdleStack =
     KMemoryRegionType_KernelMiscDerivedBase.Derive(7, 6);
 static_assert(KMemoryRegionType_KernelMiscMainStack.GetValue() == 0xB49);
@@ -380,4 +365,4 @@ constexpr KMemoryRegionType GetTypeForVirtualLinearMapping(u32 type_id) {
     }
 }
 
-} // namespace Kernel
+}

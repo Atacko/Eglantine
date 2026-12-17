@@ -291,7 +291,6 @@ public:
     }
 
 private:
-    // NOTE: This is public and virtual in Nintendo's kernel.
     void Finalize(KernelCore& kernel) override {
         m_mappings.Finalize();
         if (m_thread) {
@@ -314,4 +313,4 @@ private:
     size_t m_size{};
 };
 
-} // namespace Kernel
+}

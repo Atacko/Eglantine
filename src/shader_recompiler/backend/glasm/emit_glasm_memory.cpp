@@ -19,14 +19,11 @@ namespace Shader::Backend::GLASM {
 namespace {
 void StorageOp(EmitContext& ctx, const IR::Value& binding, ScalarU32 offset,
                std::string_view then_expr, std::string_view else_expr = {}) {
-    // Operate on bindless SSBO, call the expression with bounds checking
-    // address = c[binding].xy
-    // length  = c[binding].z
     const u32 sb_binding{binding.U32()};
-    ctx.Add("PK64.U DC,c[{}];"           // pointer = address
-            "CVT.U64.U32 DC.z,{};"       // offset = uint64_t(offset)
-            "ADD.U64 DC.x,DC.x,DC.z;"    // pointer += offset
-            "SLT.U.CC RC.x,{},c[{}].z;", // cc = offset < length
+    ctx.Add("PK64.U DC,c[{}];"
+            "CVT.U64.U32 DC.z,{};"
+            "ADD.U64 DC.x,DC.x,DC.z;"
+            "SLT.U.CC RC.x,{},c[{}].z;",
             sb_binding, offset, offset, sb_binding);
     if (else_expr.empty()) {
         ctx.Add("IF NE.x;{}ENDIF;", then_expr);
@@ -44,21 +41,21 @@ void GlobalStorageOp(EmitContext& ctx, Register address, bool pointer_based, std
             continue;
         }
         const u64 ssbo_align_mask{~(ctx.profile.min_ssbo_alignment - 1U)};
-        ctx.Add("LDC.U64 DC.x,c{}[{}];"    // unaligned_ssbo_addr
-                "AND.U64 DC.x,DC.x,{};"    // ssbo_addr = unaligned_ssbo_addr & ssbo_align_mask
-                "LDC.U32 RC.x,c{}[{}];"    // ssbo_size_u32
-                "CVT.U64.U32 DC.y,RC.x;"   // ssbo_size = ssbo_size_u32
-                "ADD.U64 DC.y,DC.y,DC.x;"  // ssbo_end = ssbo_addr + ssbo_size
-                "SGE.U64 RC.x,{}.x,DC.x;"  // a = input_addr >= ssbo_addr ? -1 : 0
-                "SLT.U64 RC.y,{}.x,DC.y;"  // b = input_addr < ssbo_end   ? -1 : 0
-                "AND.U.CC RC.x,RC.x,RC.y;" // cond = a && b
-                "IF NE.x;"                 // if cond
-                "SUB.U64 DC.x,{}.x,DC.x;", // offset = input_addr - ssbo_addr
+        ctx.Add("LDC.U64 DC.x,c{}[{}];"
+                "AND.U64 DC.x,DC.x,{};"
+                "LDC.U32 RC.x,c{}[{}];"
+                "CVT.U64.U32 DC.y,RC.x;"
+                "ADD.U64 DC.y,DC.y,DC.x;"
+                "SGE.U64 RC.x,{}.x,DC.x;"
+                "SLT.U64 RC.y,{}.x,DC.y;"
+                "AND.U.CC RC.x,RC.x,RC.y;"
+                "IF NE.x;"
+                "SUB.U64 DC.x,{}.x,DC.x;",
                 ssbo.cbuf_index, ssbo.cbuf_offset, ssbo_align_mask, ssbo.cbuf_index,
                 ssbo.cbuf_offset + 8, address, address, address);
         if (pointer_based) {
-            ctx.Add("PK64.U DC.y,c[{}];"      // host_ssbo = cbuf
-                    "ADD.U64 DC.x,DC.x,DC.y;" // host_addr = host_ssbo + offset
+            ctx.Add("PK64.U DC.y,c[{}];"
+                    "ADD.U64 DC.x,DC.x,DC.y;"
                     "{}"
                     "ELSE;",
                     index, expr);
@@ -130,7 +127,7 @@ void Atom(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding, ScalarU32 
                   fmt::format("ATOM.{}.{} {},{},DC.x;", operation, size, ret, value));
     }
 }
-} // Anonymous namespace
+}
 
 void EmitLoadGlobalU8(EmitContext& ctx, IR::Inst& inst, Register address) {
     GlobalLoad(ctx, inst, address, "U8");
@@ -687,4 +684,4 @@ void EmitGlobalAtomicMaxF32x2(EmitContext&) {
     throw NotImplementedException("GLASM instruction");
 }
 
-} // namespace Shader::Backend::GLASM
+}

@@ -14,7 +14,6 @@
 
 namespace VideoCommon {
 
-// Diagnostic only. CompleteCopy may read bytes only after the existing GPU retirement check.
 class ListWriterTrace {
 public:
     static constexpr size_t MaxPageBytes = 4096;
@@ -82,7 +81,6 @@ public:
         copies.emplace(key, Copy{page, version, version, scoped ? state->begin_version : 0,
                                  scoped ? active_shader : 0, begin, end, scoped, recent_input});
     }
-    // Host writes can update a completed staging copy in place before it is retired.
     void FreezeCopy(uintptr_t key, u64 final_version) {
         if (auto it = copies.find(key); it != copies.end()) {
             it->second.version = final_version;
@@ -207,4 +205,4 @@ private:
     bool recent_input{};
 };
 
-} // namespace VideoCommon
+}

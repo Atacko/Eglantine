@@ -9,16 +9,16 @@
 namespace VideoCommon {
 
 enum class QueryFlagBits : u32 {
-    HasTimestamp = 1 << 0,       ///< Indicates if this query has a timestamp.
-    IsFinalValueSynced = 1 << 1, ///< Indicates if the query has been synced in the host
-    IsHostSynced = 1 << 2,       ///< Indicates if the query has been synced in the host
-    IsGuestSynced = 1 << 3,      ///< Indicates if the query has been synced with the guest.
-    IsHostManaged = 1 << 4,      ///< Indicates if this query points to a host query
-    IsRewritten = 1 << 5,        ///< Indicates if this query was rewritten by another query
-    IsInvalidated = 1 << 6,      ///< Indicates the value of th query has been nullified.
-    IsOrphan = 1 << 7,           ///< Indicates the query has not been set by a guest query.
-    IsFence = 1 << 8,            ///< Indicates the query is a fence.
-    IsHostReadPublished = 1 << 9, ///< The result was read from its GPU copy.
+    HasTimestamp = 1 << 0,
+    IsFinalValueSynced = 1 << 1,
+    IsHostSynced = 1 << 2,
+    IsGuestSynced = 1 << 3,
+    IsHostManaged = 1 << 4,
+    IsRewritten = 1 << 5,
+    IsInvalidated = 1 << 6,
+    IsOrphan = 1 << 7,
+    IsFence = 1 << 8,
+    IsHostReadPublished = 1 << 9,
 };
 DECLARE_ENUM_FLAG_OPERATORS(QueryFlagBits)
 
@@ -29,17 +29,14 @@ public:
     u64 value{};
 
 protected:
-    // Default constructor
     QueryBase() = default;
 
-    // Parameterized constructor
     QueryBase(DAddr address, QueryFlagBits flags_, u64 value_)
         : guest_address(address), flags(flags_), value{value_} {}
 };
 
 class GuestQuery : public QueryBase {
 public:
-    // Parameterized constructor
     GuestQuery(bool isLong, VAddr address, u64 queryValue)
         : QueryBase(address, QueryFlagBits::IsFinalValueSynced, queryValue) {
         if (isLong) {
@@ -50,10 +47,8 @@ public:
 
 class HostQueryBase : public QueryBase {
 public:
-    // Default constructor
     HostQueryBase() : QueryBase(0, QueryFlagBits::IsHostManaged | QueryFlagBits::IsOrphan, 0) {}
 
-    // Parameterized constructor
     HostQueryBase(bool has_timestamp, VAddr address)
         : QueryBase(address, QueryFlagBits::IsHostManaged, 0), start_bank_id{}, size_banks{},
           start_slot{}, size_slots{} {
@@ -68,4 +63,4 @@ public:
     size_t size_slots{};
 };
 
-} // namespace VideoCommon
+}

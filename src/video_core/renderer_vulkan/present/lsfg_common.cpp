@@ -89,7 +89,7 @@ VkImageMemoryBarrier MakeBarrier(const LsfgImage& image, VkAccessFlags src_acces
     };
 }
 
-} // Anonymous namespace
+}
 
 LsfgImage::LsfgImage(const Device& device, MemoryAllocator& memory_allocator, VkExtent2D extent_,
                      VkFormat format_)
@@ -336,4 +336,4 @@ vk::Sampler CreateLsfgSampler(const Device& device, VkSamplerAddressMode address
     });
 }
 
-} // namespace Vulkan
+}

@@ -38,4 +38,4 @@ struct JitStateInfo {
     const size_t offsetof_halt_reason;
 };
 
-}  // namespace Dynarmic::Backend::X64
+}

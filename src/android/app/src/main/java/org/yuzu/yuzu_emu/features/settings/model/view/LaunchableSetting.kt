@@ -6,9 +6,6 @@ package org.yuzu.yuzu_emu.features.settings.model.view
 import android.content.Intent
 import androidx.annotation.StringRes
 
-/**
- * A settings item that launches an intent when clicked.
- */
 class LaunchableSetting(
     @StringRes titleId: Int = 0,
     titleString: String = "",

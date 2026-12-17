@@ -25,8 +25,6 @@ inline consteval std::array<char, N> StringToArray(const char (&s)[N + 1]) {
     return r;
 }
 
-/// @brief Helper functions for the decoders.
-/// @tparam MatcherT The type of the Matcher to use.
 template<class MatcherT>
 struct detail {
     using opcode_type = typename MatcherT::opcode_type;
@@ -34,9 +32,6 @@ struct detail {
 
     static constexpr size_t opcode_bitsize = mcl::bitsizeof<opcode_type>;
 
-    /// @brief Generates the mask and the expected value after masking from a given bitstring.
-    /// A '0' in a bitstring indicates that a zero must be present at that bit position.
-    /// A '1' in a bitstring indicates that a one must be present at that bit position.
 #ifdef __clang__
     static constexpr auto GetMaskAndExpect(std::array<char, opcode_bitsize> bitstring) {
 #else
@@ -55,19 +50,14 @@ struct detail {
                 mask |= one << bit_position;
                 break;
             default:
-                // Ignore
                 break;
             }
         }
         return std::make_tuple(mask, expect);
     }
 
-    /// @brief Generates the masks and shifts for each argument.
-    /// A '-' in a bitstring indicates that we don't care about that value.
-    /// An argument is specified by a continuous string of the same character.
     template<size_t N>
     static consteval auto GetArgInfo(std::array<char, opcode_bitsize> bitstring) {
-        //static_assert(N > 0, "unexpected field");
         std::array<opcode_type, N> masks = {};
         std::array<size_t, N> shifts = {};
         size_t arg_index = 0;
@@ -86,24 +76,19 @@ struct detail {
                     arg_index++;
                 }
                 const size_t bit_position = opcode_bitsize - i - 1;
-                //static_assert(arg_index >= N, "unexpected field");
                 masks[arg_index] |= opcode_type(1) << bit_position;
                 shifts[arg_index] = bit_position;
             }
         }
 #if !defined(DYNARMIC_IGNORE_ASSERTS) && !defined(__ANDROID__)
-        // Avoids a MSVC ICE, and avoids Android NDK issue.
         DEBUG_ASSERT(std::all_of(masks.begin(), masks.end(), [](auto m) { return m != 0; }));
 #endif
         return std::make_tuple(masks, shifts);
     }
 
-    /// @brief This struct's Make member function generates a lambda which decodes an instruction
-    /// based on the provided arg_masks and arg_shifts. The Visitor member function to call is
-    /// provided as a template argument.
 #ifdef _MSC_VER
 #    pragma warning(push)
-#    pragma warning(disable : 4800)  // forcing value to bool 'true' or 'false' (performance warning)
+#    pragma warning(disable : 4800)
 #endif
     template<typename V, typename ReturnType, typename... Args>
     struct VisitorCaller {
@@ -128,5 +113,5 @@ struct detail {
 
 #define DYNARMIC_DECODER_GET_MATCHER_FUNCTION(MatcherT, fn, name, bitstring) Decoder::detail::detail<MatcherT<V>>::template GetMatcherFunction<bitstring, V>(visitor, instruction, &V::fn)
 
-}  // namespace detail
-}  // namespace Dynarmic::Decoder
+}
+}

@@ -17,7 +17,7 @@ class System;
 namespace Loader {
 class AppLoader;
 enum class ResultStatus : u16;
-} // namespace Loader
+}
 
 namespace Kernel {
 class KProcess;
@@ -69,4 +69,4 @@ private:
     bool m_process_started{};
 };
 
-} // namespace Service
+}

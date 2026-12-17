@@ -21,7 +21,7 @@ IAudioController::IAudioController(Core::System& system_)
         {2, D<&IAudioController::GetLibraryAppletExpectedMasterVolume>, "GetLibraryAppletExpectedMasterVolume"},
         {3, D<&IAudioController::ChangeMainAppletMasterVolume>, "ChangeMainAppletMasterVolume"},
         {4, D<&IAudioController::SetTransparentVolumeRate>, "SetTransparentVolumeRate"},
-        {5, &IAudioController::StubReplyZeroed, "Unknown5"}, //20.0.0+
+        {5, &IAudioController::StubReplyZeroed, "Unknown5"},
     };
     // clang-format on
 
@@ -35,7 +35,6 @@ Result IAudioController::SetExpectedMasterVolume(f32 main_applet_volume,
     LOG_DEBUG(Service_AM, "called. main_applet_volume={}, library_applet_volume={}",
               main_applet_volume, library_applet_volume);
 
-    // Ensure the volume values remain within the 0-100% range
     m_main_applet_volume = std::clamp(main_applet_volume, MinAllowedVolume, MaxAllowedVolume);
     m_library_applet_volume = std::clamp(library_applet_volume, MinAllowedVolume, MaxAllowedVolume);
 
@@ -66,11 +65,10 @@ Result IAudioController::ChangeMainAppletMasterVolume(f32 volume, s64 fade_time_
 Result IAudioController::SetTransparentVolumeRate(f32 transparent_volume_rate) {
     LOG_DEBUG(Service_AM, "called. transparent_volume_rate={}", transparent_volume_rate);
 
-    // Clamp volume range to 0-100%.
     m_transparent_volume_rate =
         std::clamp(transparent_volume_rate, MinAllowedVolume, MaxAllowedVolume);
 
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

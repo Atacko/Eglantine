@@ -144,4 +144,4 @@ void DeviceSession::SetRingSize(u32 ring_size) {
     stream->SetRingSize(ring_size);
 }
 
-} // namespace AudioCore
+}

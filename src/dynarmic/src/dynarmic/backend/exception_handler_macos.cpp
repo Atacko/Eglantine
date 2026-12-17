@@ -59,7 +59,7 @@ struct CodeBlockInfo {
 
 struct MachMessage {
     mach_msg_header_t head;
-    char data[2048];  ///< Arbitrary size
+    char data[2048];
 };
 
 class MachHandler final {
@@ -91,8 +91,6 @@ MachHandler::MachHandler() {
     KCHECK(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &server_port));
     KCHECK(mach_port_insert_right(mach_task_self(), server_port, server_port, MACH_MSG_TYPE_MAKE_SEND));
     KCHECK(task_set_exception_ports(mach_task_self(), EXC_MASK_BAD_ACCESS, server_port, EXCEPTION_STATE | MACH_EXCEPTION_CODES, THREAD_STATE));
-    // The below doesn't actually work, and I'm not sure why; since this doesn't work we'll have a spurious
-    // error message upon shutdown.
     mach_port_t prev;
     KCHECK(mach_port_request_notification(mach_task_self(), server_port, MACH_NOTIFY_PORT_DESTROYED, 0, server_port, MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev));
 #undef KCHECK
@@ -160,7 +158,6 @@ kern_return_t MachHandler::HandleRequest(arm_thread_state64_t* ts) {
 
     FakeCall fc = iter->cb(ts->__pc);
 
-    // TODO: Sign with ptrauth_sign_unauthenticated if pointer authentication is enabled.
     ts->__pc = fc.call_pc;
 
     return KERN_SUCCESS;
@@ -194,7 +191,7 @@ void RegisterHandler() {
     }
 }
 
-}  // anonymous namespace
+}
 
 mig_external kern_return_t catch_mach_exception_raise(mach_port_t, mach_port_t, mach_port_t, exception_type_t, mach_exception_data_t, mach_msg_type_number_t) {
     fmt::print(stderr, "dynarmic: Unexpected mach message: mach_exception_raise\n");
@@ -207,10 +204,10 @@ mig_external kern_return_t catch_mach_exception_raise_state_identity(mach_port_t
 }
 
 mig_external kern_return_t catch_mach_exception_raise_state(
-    mach_port_t /*exception_port*/,
+    mach_port_t ,
     exception_type_t exception,
-    const mach_exception_data_t /*code*/,  // code[0] is as per kern_return.h, code[1] is rip.
-    mach_msg_type_number_t /*codeCnt*/,
+    const mach_exception_data_t ,
+    mach_msg_type_number_t ,
     int* flavor,
     const thread_state_t old_state,
     mach_msg_type_number_t old_stateCnt,
@@ -229,7 +226,6 @@ mig_external kern_return_t catch_mach_exception_raise_state(
         return KERN_FAILURE;
     }
 
-    // The input/output pointers are not necessarily 8-byte aligned.
     dynarmic_thread_state_t ts;
     std::memcpy(&ts, old_state, sizeof(ts));
 
@@ -290,4 +286,4 @@ void ExceptionHandler::SetFastmemCallback(std::function<FakeCall(u64)> cb) {
     impl->SetCallback(cb);
 }
 
-}  // namespace Dynarmic::Backend
+}

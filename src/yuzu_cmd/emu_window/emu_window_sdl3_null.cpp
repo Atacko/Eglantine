@@ -19,7 +19,6 @@
 #include "yuzu_cmd/emu_window/emu_window_sdl3_null.h"
 
 #ifdef YUZU_USE_EXTERNAL_SDL3
-// Include this before SDL.h to prevent the external from including a dummy
 #define USING_GENERATED_CONFIG_H
 #include <SDL3/SDL_config.h>
 #endif

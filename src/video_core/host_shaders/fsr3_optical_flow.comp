@@ -13,10 +13,9 @@ layout(push_constant) uniform PushConstants {
     float block_size;
 };
 
-// ΓöÇΓöÇ Shared memory tile cache ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 const uint TILE = 16u;
 const uint BORDER = 2u;
-const uint PADDED = TILE + 2u * BORDER; // 20
+const uint PADDED = TILE + 2u * BORDER;
 shared float s_curr_luma[PADDED * PADDED];
 
 float rgb2luma(vec3 c) {
@@ -56,7 +55,6 @@ void main() {
 
     float center_diff = abs(curr_luma - rgb2luma(texture(PreviousFrame, uv).rgb));
 
-    // Early-out only for truly identical pixels (very tight threshold)
     if (center_diff < 0.002) {
         imageStore(OutMotionVectors, pixel_coord, vec4(0.0, 0.0, 0.0, 0.0));
         return;
@@ -65,7 +63,6 @@ void main() {
     vec2 best_motion = vec2(0.0);
     float min_diff = center_diff;
 
-    // Large diamond (radius 2)
     const vec2 diamond_large[4] = vec2[](
         vec2(0.0, -2.0),
         vec2(-2.0, 0.0), vec2(2.0, 0.0),
@@ -82,7 +79,6 @@ void main() {
         }
     }
 
-    // Small refinement diamond (radius 1)
     const vec2 diamond_small[4] = vec2[](
         vec2(0.0, -1.0),
         vec2(-1.0, 0.0), vec2(1.0, 0.0),
@@ -101,11 +97,9 @@ void main() {
         }
     }
 
-    // ΓöÇΓöÇ Dampen very small motions to prevent micro-jitter ΓöÇΓöÇ
-    // Motions below ~0.5 pixels are likely noise, not real movement
     float motion_len = length(best_motion);
     if (motion_len < 0.5) {
-        best_motion *= motion_len * 2.0; // smooth fade to zero
+        best_motion *= motion_len * 2.0;
     }
 
     imageStore(OutMotionVectors, pixel_coord, vec4(best_motion, 0.0, 0.0));

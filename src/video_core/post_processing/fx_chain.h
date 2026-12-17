@@ -83,4 +83,4 @@ private:
     std::atomic<u64> generation{1};
 };
 
-} // namespace VideoCore
+}

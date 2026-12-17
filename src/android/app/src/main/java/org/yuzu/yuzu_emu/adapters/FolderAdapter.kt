@@ -36,7 +36,6 @@ class FolderAdapter(val activity: FragmentActivity, val gamesViewModel: GamesVie
                 path.text = Uri.parse(model.uriString).path
                 path.marquee()
 
-                // Set type indicator, shows below folder name, to see if DLC or Games
                 typeIndicator.text = when (model.type) {
                     DirectoryType.GAME -> activity.getString(R.string.games)
                     DirectoryType.EXTERNAL_CONTENT -> activity.getString(R.string.external_content)

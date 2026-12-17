@@ -27,15 +27,11 @@ struct LaunchParams {
     bool enable_gdbstub = false;
     std::optional<u16> override_gdb_port{};
     std::optional<std::string> log_filter{};
-    // Built-in MCP server: --mcp, --mcp-port <port>, --mcp-allow-writes
     bool mcp_enable = false;
     std::optional<u16> mcp_port{};
     bool mcp_allow_writes = false;
-    // --pack-nup <dump> [<out.nup>]: packs a loose dump instead of booting a game (eden-cli).
     std::optional<std::string> pack_nup_source{};
-    // --unpack-nup <file.nup> [<out_dir>]: extracts a NUP back into a loose dump.
     std::optional<std::string> unpack_nup_source{};
-    // --edit-nup <file.nup>: rewrites default-language metadata in place.
     std::optional<std::string> edit_nup_source{};
     std::optional<std::string> edit_nup_name{};
     std::optional<std::string> edit_nup_icon{};
@@ -46,18 +42,13 @@ struct LaunchParams {
     bool fullscreen = false;
     bool force_null_render = false;
     bool force_single_core = false;
-    // print
     bool print_version = false;
     bool print_help = false;
-    // qt
     bool launch_hlaunch = false;
     bool launch_qlaunch = false;
     bool launch_setup = false;
 };
 
-/// Maps the legacy single-dash launch shortcut tokens (-qlaunch, -hlaunch, -setup) to their
-/// long option spelling. Returns nullptr for other arguments. getopt reads "-qlaunch" as the
-/// short option cluster -q -l -a -u nch, so ParseLaunchParams rewrites exact tokens first.
 const char* LaunchShortcutLongOption(const char* arg) noexcept;
 
 LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wchar_t *argv_w[]) noexcept;

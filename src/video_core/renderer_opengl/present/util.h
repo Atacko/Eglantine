@@ -40,4 +40,4 @@ static inline OGLSampler CreateNearestNeighborSampler() {
     return sampler;
 }
 
-} // namespace OpenGL
+}

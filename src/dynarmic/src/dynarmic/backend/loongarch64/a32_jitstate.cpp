@@ -54,4 +54,4 @@ void A32JitState::SetFpscr(u32 fpscr) {
     upper_location_descriptor = (upper_location_descriptor & 0x0000ffff) | (fpscr & FPCR_MASK);
 }
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

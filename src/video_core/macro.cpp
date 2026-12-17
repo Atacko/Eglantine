@@ -73,7 +73,7 @@ bool IsTopologySafe(Maxwell3D::Regs::PrimitiveTopology topology) {
     }
 }
 
-} // Anonymous namespace
+}
 
 void HLE_DrawArraysIndirect::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
     auto topology = static_cast<Maxwell3D::Regs::PrimitiveTopology>(parameters[0]);
@@ -213,11 +213,9 @@ void HLE_MultiDrawIndexedIndirectCount::Execute(Core::System& system, Engines::M
         const u32 start_indirect = parameters[0];
         const u32 end_indirect = parameters[1];
         if (start_indirect >= end_indirect) {
-            // Nothing to do.
             return;
         }
-        const u32 padding = parameters[3]; // padding is in words
-        // size of each indirect segment
+        const u32 padding = parameters[3];
         const u32 indirect_words = 5 + padding;
         const u32 stride = indirect_words * sizeof(u32);
         const std::size_t draw_count = end_indirect - start_indirect;
@@ -246,7 +244,6 @@ void HLE_MultiDrawIndexedIndirectCount::Execute(Core::System& system, Engines::M
 }
 void HLE_MultiDrawIndexedIndirectCount::Fallback(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters) {
     SCOPE_EXIT {
-        // Clean everything.
         maxwell3d.regs.vertex_id_base = 0x0;
         maxwell3d.engine_state = Maxwell3D::EngineHint::None;
         maxwell3d.replace_table.clear();
@@ -255,7 +252,6 @@ void HLE_MultiDrawIndexedIndirectCount::Fallback(Core::System& system, Engines::
     const u32 start_indirect = parameters[0];
     const u32 end_indirect = parameters[1];
     if (start_indirect >= end_indirect) {
-        // Nothing to do.
         return;
     }
     const auto topology = Maxwell3D::Regs::PrimitiveTopology(parameters[2]);
@@ -267,8 +263,6 @@ void HLE_MultiDrawIndexedIndirectCount::Fallback(Core::System& system, Engines::
     const std::size_t last_draw = start_indirect + (std::min)(effective_draws, max_draws);
     for (std::size_t index = first_draw; index < last_draw; index++) {
         const std::size_t base = index * std::size_t{indirect_words} + 5;
-        // The draw range comes from GPU memory: before a compute pass has written it, it is
-        // garbage, and indexing the parameters with it read far past their end.
         if (base + 4 >= parameters.size()) {
             static std::atomic<u32> logged{};
             if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
@@ -373,7 +367,7 @@ void HLE_SetRasterBoundingBox::Execute(Core::System& system, Engines::Maxwell3D&
     regs.raster_bounding_box.pad.Assign(scratch_data & raster_enabled);
 }
 void HLE_ClearConstBuffer::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, std::span<const u32> parameters, [[maybe_unused]] u32 method) {
-    static constexpr std::array<u32, 0x7000> zeroes{}; //must be bigger than either 7000 or 5F00
+    static constexpr std::array<u32, 0x7000> zeroes{};
     maxwell3d.RefreshParameters();
     auto& regs = maxwell3d.regs;
     regs.const_buffer.size = u32(base_size);
@@ -430,9 +424,7 @@ void HLE_TransformFeedbackSetup::Execute(Core::System& system, Engines::Maxwell3
     HLE_MACRO_ELEM(0xFC0CF27F5FFAA661ULL, HLE_TransformFeedbackSetup, ()) \
     HLE_MACRO_ELEM(0xB5F74EDB717278ECULL, HLE_DrawIndirectByteCount, ()) \
 
-// Allocates and returns a cached macro if the hash matches a known function.
 [[nodiscard]] inline AnyCachedMacro GetHLEProgram(u64 hash) noexcept {
-    // Compiler will make you a GREAT job at making an ad-hoc hash table :)
     switch (hash) {
 #define HLE_MACRO_ELEM(HASH, TY, VAL) case HASH: return TY VAL;
     HLE_MACRO_LIST
@@ -448,39 +440,29 @@ void MacroInterpreterImpl::Execute(Core::System& system, Engines::Maxwell3D& max
     parameters.resize(params.size());
     std::memcpy(parameters.data(), params.data(), params.size() * sizeof(u32));
 
-    // Execute the code until we hit an exit condition.
     bool keep_executing = true;
     while (keep_executing) {
         keep_executing = Step(system, maxwell3d, false);
     }
 
-    // Assert the the macro used all the input parameters
     ASSERT(next_parameter_index == parameters.size());
 }
 
-/// Resets the execution engine state, zeroing registers, etc.
 void MacroInterpreterImpl::Reset() {
     registers = {};
     pc = 0;
     delayed_pc = {};
     method_address.raw = 0;
-    // Vector must hold its last indices otherwise chaos will ensue
-    // The next parameter index starts at 1, because $r1 already has the value of the first
-    // parameter.
     next_parameter_index = 1;
     carry_flag = false;
 }
 
-/// @brief Executes a single macro instruction located at the current program counter. Returns whether
-/// the interpreter should keep running.
-/// @param is_delay_slot Whether the current step is being executed due to a delay slot in a previous instruction.
 bool MacroInterpreterImpl::Step(Core::System& system, Engines::Maxwell3D& maxwell3d, bool is_delay_slot) {
     u32 base_address = pc;
 
     Macro::Opcode opcode = GetOpcode();
     pc += 4;
 
-    // Update the program counter if we were delayed
     if (delayed_pc) {
         ASSERT(is_delay_slot);
         pc = *delayed_pc;
@@ -535,14 +517,12 @@ bool MacroInterpreterImpl::Step(Core::System& system, Engines::Maxwell3D& maxwel
         u32 value = GetRegister(opcode.src_a);
         bool taken = EvaluateBranchCondition(opcode.branch_condition, value);
         if (taken) {
-            // Ignore the delay slot if the branch has the annul bit.
             if (opcode.branch_annul) {
                 pc = base_address + opcode.GetBranchTarget();
                 return true;
             }
 
             delayed_pc = base_address + opcode.GetBranchTarget();
-            // Execute one more instruction due to the delay slot.
             return Step(system, maxwell3d, true);
         }
         break;
@@ -552,17 +532,13 @@ bool MacroInterpreterImpl::Step(Core::System& system, Engines::Maxwell3D& maxwel
         break;
     }
 
-    // An instruction with the Exit flag will not actually
-    // cause an exit if it's executed inside a delay slot.
     if (opcode.is_exit && !is_delay_slot) {
-        // Exit has a delay slot, execute the next instruction
         Step(system, maxwell3d, true);
         return false;
     }
     return true;
 }
 
-/// Calculates the result of an ALU operation. src_a OP src_b;
 u32 MacroInterpreterImpl::GetALUResult(Macro::ALUOperation operation, u32 src_a, u32 src_b) {
     switch (operation) {
     case Macro::ALUOperation::Add: {
@@ -602,45 +578,36 @@ u32 MacroInterpreterImpl::GetALUResult(Macro::ALUOperation operation, u32 src_a,
     }
 }
 
-/// Performs the result operation on the input result and stores it in the specified register (if necessary).
 void MacroInterpreterImpl::ProcessResult(Core::System& system, Engines::Maxwell3D& maxwell3d, Macro::ResultOperation operation, u32 reg, u32 result) {
     switch (operation) {
     case Macro::ResultOperation::IgnoreAndFetch:
-        // Fetch parameter and ignore result.
         SetRegister(reg, FetchParameter());
         break;
     case Macro::ResultOperation::Move:
-        // Move result.
         SetRegister(reg, result);
         break;
     case Macro::ResultOperation::MoveAndSetMethod:
-        // Move result and use as Method Address.
         SetRegister(reg, result);
         SetMethodAddress(result);
         break;
     case Macro::ResultOperation::FetchAndSend:
-        // Fetch parameter and send result.
         SetRegister(reg, FetchParameter());
         Send(system, maxwell3d, result);
         break;
     case Macro::ResultOperation::MoveAndSend:
-        // Move and send result.
         SetRegister(reg, result);
         Send(system, maxwell3d, result);
         break;
     case Macro::ResultOperation::FetchAndSetMethod:
-        // Fetch parameter and use result as Method Address.
         SetRegister(reg, FetchParameter());
         SetMethodAddress(result);
         break;
     case Macro::ResultOperation::MoveAndSetMethodFetchAndSend:
-        // Move result and use as Method Address, then fetch and send parameter.
         SetRegister(reg, result);
         SetMethodAddress(result);
         Send(system, maxwell3d, FetchParameter());
         break;
     case Macro::ResultOperation::MoveAndSetMethodSend:
-        // Move result and use as Method Address, then send bits 12:17 of result.
         SetRegister(reg, result);
         SetMethodAddress(result);
         Send(system, maxwell3d, (result >> 12) & 0b111111);
@@ -651,7 +618,6 @@ void MacroInterpreterImpl::ProcessResult(Core::System& system, Engines::Maxwell3
     }
 }
 
-/// Evaluates the branch condition and returns whether the branch should be taken or not.
 bool MacroInterpreterImpl::EvaluateBranchCondition(Macro::BranchCondition cond, u32 value) const {
     switch (cond) {
     case Macro::BranchCondition::Zero:
@@ -662,40 +628,31 @@ bool MacroInterpreterImpl::EvaluateBranchCondition(Macro::BranchCondition cond, 
     UNREACHABLE();
 }
 
-/// Reads an opcode at the current program counter location.
 Macro::Opcode MacroInterpreterImpl::GetOpcode() const {
     ASSERT((pc % sizeof(u32)) == 0);
     ASSERT(pc < code.size() * sizeof(u32));
     return {code[pc / sizeof(u32)]};
 }
 
-/// Returns the specified register's value. Register 0 is hardcoded to always return 0.
 u32 MacroInterpreterImpl::GetRegister(u32 register_id) const {
     return registers[register_id];
 }
 
-/// Sets the register to the input value.
 void MacroInterpreterImpl::SetRegister(u32 register_id, u32 value) {
-    // Register 0 is hardwired as the zero register.
-    // Ensure no writes to it actually occur.
     if (register_id == 0)
         return;
     registers[register_id] = value;
 }
 
-/// Calls a GPU Engine method with the input parameter.
 void MacroInterpreterImpl::Send(Core::System& system, Engines::Maxwell3D& maxwell3d, u32 value) {
     maxwell3d.CallMethod(system, method_address.address, value, true);
-    // Increment the method address by the method increment.
     method_address.address.Assign(method_address.address.Value() + method_address.increment.Value());
 }
 
-/// Reads a GPU register located at the method address.
 u32 MacroInterpreterImpl::Read(Engines::Maxwell3D& maxwell3d, u32 method) const {
     return maxwell3d.GetRegisterValue(method);
 }
 
-/// Returns the next parameter in the parameter queue.
 u32 MacroInterpreterImpl::FetchParameter() {
     ASSERT(next_parameter_index < parameters.size());
     return parameters[next_parameter_index++];
@@ -719,20 +676,16 @@ constexpr std::bitset<32> PERSISTENT_REGISTERS = Common::X64::BuildRegSet({
     BRANCH_HOLDER,
 });
 
-// Arbitrarily chosen based on current booting games.
 constexpr size_t MAX_CODE_SIZE = 0x10000;
 
 std::bitset<32> PersistentCallerSavedRegs() {
     return PERSISTENT_REGISTERS & Common::X64::ABI_ALL_CALLER_SAVED;
 }
 
-/// @brief Must enforce W^X constraints, as we yet don't havea  global "NO_EXECUTE" support flag
-/// the speed loss is minimal, and in fact may be negligible, however for your peace of mind
-/// I simply included known OSes whom had W^X issues
 #if defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)
 static const auto default_cg_mode = Xbyak::DontSetProtectRWE;
 #else
-static const auto default_cg_mode = nullptr; //Allow RWE
+static const auto default_cg_mode = nullptr;
 #endif
 
 struct MacroJITx64Impl final : public Xbyak::CodeGenerator, public DynamicCachedMacro {
@@ -921,13 +874,10 @@ void MacroJITx64Impl::Compile_ALU(Core::System& system, Macro::Opcode opcode) {
 
 void MacroJITx64Impl::Compile_AddImmediate(Core::System& system, Macro::Opcode opcode) {
     if (optimizer.skip_dummy_addimmediate) {
-        // Games tend to use this as an exit instruction placeholder. It's to encode an instruction
-        // without doing anything. In our case we can just not emit anything.
         if (opcode.result_operation == Macro::ResultOperation::Move && opcode.dst == 0) {
             return;
         }
     }
-    // Check for redundant moves
     if (optimizer.optimize_for_method_move &&
         opcode.result_operation == Macro::ResultOperation::MoveAndSetMethod) {
         if (next_opcode.has_value()) {
@@ -1011,7 +961,6 @@ void MacroJITx64Impl::Compile_Read(Core::System& system, Macro::Opcode opcode) {
         }
     }
 
-    // Equivalent to Engines::Maxwell3D::GetRegisterValue:
     if (optimizer.enable_asserts) {
         Xbyak::Label pass_range_check;
         cmp(RESULT, static_cast<u32>(Engines::Maxwell3D::Regs::NUM_REGS));
@@ -1038,9 +987,7 @@ void MacroJITx64Impl::Compile_Send(Core::System& system, Xbyak::Reg32 value) {
     Common::X64::ABI_PopRegistersAndAdjustStack(*this, PersistentCallerSavedRegs(), 0);
 
     Xbyak::Label dont_process{};
-    // Get increment
     test(METHOD_ADDRESS, 0x3f000);
-    // If zero, method address doesn't update
     je(dont_process);
 
     mov(ecx, METHOD_ADDRESS);
@@ -1062,7 +1009,7 @@ void MacroJITx64Impl::Compile_Branch(Macro::Opcode opcode) {
 
     Xbyak::Label end;
     auto value = Compile_GetRegister(opcode.src_a, eax);
-    cmp(value, 0); // test(value, value);
+    cmp(value, 0);
     if (optimizer.has_delayed_pc) {
         switch (opcode.branch_condition) {
         case Macro::BranchCondition::Zero:
@@ -1111,8 +1058,6 @@ void MacroJITx64Impl::Optimizer_ScanFlags() {
         op.raw = raw_op;
 
         if (op.operation == Macro::Operation::ALU) {
-            // Scan for any ALU operations which actually use the carry flag, if they don't exist in
-            // our current code we can skip emitting the carry flag handling operations
             if (op.alu_operation == Macro::ALUOperation::AddWithCarry ||
                 op.alu_operation == Macro::ALUOperation::SubtractWithBorrow) {
                 optimizer.can_skip_carry = false;
@@ -1128,12 +1073,10 @@ void MacroJITx64Impl::Optimizer_ScanFlags() {
 }
 
 void MacroJITx64Impl::Compile(Core::System& system) {
-    // Matching PROTECT_RE needed for W^X systems
     setProtectMode(Xbyak::CodeArray::ProtectMode::PROTECT_RW);
     labels.fill(Xbyak::Label());
 
     Common::X64::ABI_PushRegistersAndAdjustStack(*this, Common::X64::ABI_ALL_CALLEE_SAVED, 8);
-    // JIT state
     mov(STATE, Common::X64::ABI_PARAM1);
     mov(PARAMETERS, Common::X64::ABI_PARAM2);
     mov(MAX_PARAMETER, Common::X64::ABI_PARAM3);
@@ -1143,21 +1086,14 @@ void MacroJITx64Impl::Compile(Core::System& system) {
 
     mov(dword[STATE + offsetof(JITState, registers) + 4], Compile_FetchParameter());
 
-    // Track get register for zero registers and mark it as no-op
     optimizer.zero_reg_skip = true;
 
-    // AddImmediate tends to be used as a NOP instruction, if we detect this we can
-    // completely skip the entire code path and no emit anything
     optimizer.skip_dummy_addimmediate = true;
 
-    // SMO tends to emit a lot of unnecessary method moves, we can mitigate this by only emitting
-    // one if our register isn't "dirty"
     optimizer.optimize_for_method_move = true;
 
-    // Enable run-time assertions in JITted code
     optimizer.enable_asserts = false;
 
-    // Check to see if we can skip emitting certain instructions
     Optimizer_ScanFlags();
 
     const u32 op_count = static_cast<u32>(code.size());
@@ -1221,10 +1157,8 @@ bool MacroJITx64Impl::Compile_NextInstruction(Core::System& system) {
             mov(rax, end_of_code);
             test(BRANCH_HOLDER, BRANCH_HOLDER);
             cmove(BRANCH_HOLDER, rax);
-            // Jump to next instruction to skip delay slot check
             je(labels[pc + 1], T_NEAR);
         } else {
-            // TODO(ogniK): Optimize delay slot branching
             Xbyak::Label no_delay_slot{};
             test(BRANCH_HOLDER, BRANCH_HOLDER);
             je(no_delay_slot, T_NEAR);
@@ -1269,7 +1203,6 @@ Xbyak::Reg32 MacroJITx64Impl::Compile_FetchParameter() {
 
 Xbyak::Reg32 MacroJITx64Impl::Compile_GetRegister(u32 index, Xbyak::Reg32 dst) {
     if (index == 0) {
-        // Register 0 is always zero
         xor_(dst, dst);
     } else {
         mov(dst, dword[STATE + offsetof(JITState, registers) + index * sizeof(u32)]);
@@ -1280,8 +1213,6 @@ Xbyak::Reg32 MacroJITx64Impl::Compile_GetRegister(u32 index, Xbyak::Reg32 dst) {
 
 void MacroJITx64Impl::Compile_ProcessResult(Core::System& system, Macro::ResultOperation operation, u32 reg) {
     const auto SetRegister = [this](u32 reg_index, const Xbyak::Reg32& result) {
-        // Register 0 is supposed to always return 0. NOP is implemented as a store to the zero
-        // register.
         if (reg_index == 0) {
             return;
         }
@@ -1301,28 +1232,23 @@ void MacroJITx64Impl::Compile_ProcessResult(Core::System& system, Macro::ResultO
         SetMethodAddress(RESULT);
         break;
     case Macro::ResultOperation::FetchAndSend:
-        // Fetch parameter and send result.
         SetRegister(reg, Compile_FetchParameter());
         Compile_Send(system, RESULT);
         break;
     case Macro::ResultOperation::MoveAndSend:
-        // Move and send result.
         SetRegister(reg, RESULT);
         Compile_Send(system, RESULT);
         break;
     case Macro::ResultOperation::FetchAndSetMethod:
-        // Fetch parameter and use result as Method Address.
         SetRegister(reg, Compile_FetchParameter());
         SetMethodAddress(RESULT);
         break;
     case Macro::ResultOperation::MoveAndSetMethodFetchAndSend:
-        // Move result and use as Method Address, then fetch and send parameter.
         SetRegister(reg, RESULT);
         SetMethodAddress(RESULT);
         Compile_Send(system, Compile_FetchParameter());
         break;
     case Macro::ResultOperation::MoveAndSetMethodSend:
-        // Move result and use as Method Address, then send bits 12:17 of result.
         SetRegister(reg, RESULT);
         SetMethodAddress(RESULT);
         shr(RESULT, 12);
@@ -1339,7 +1265,7 @@ Macro::Opcode MacroJITx64Impl::GetOpCode() const {
     ASSERT(pc < code.size());
     return {code[pc]};
 }
-} // Anonymous namespace
+}
 #endif
 
 static void Dump(u64 hash, std::span<const u32> code, bool decompiled = false) {
@@ -1372,19 +1298,12 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
             std::ofstream dump("native-graphics-mme-" + std::to_string(context) + ".bin", std::ios::binary);
             dump.write(reinterpret_cast<const char*>(native_code.data()), sizeof(native_code));
         }
-        // EDEN_NX2_MME_LOG: log every macro call (runs ~750,000 times a second in title 1).
         if (static const bool log_calls = std::getenv("EDEN_NX2_MME_LOG") != nullptr; log_calls) {
             LOG_DEBUG(HW_GPU, "Native MME context={:#x}", context);
             LOG_DEBUG(HW_GPU, "Native MME start={:#x}, parameters={}, data={:08x}", method, parameters.size(), fmt::join(parameters, ","));
         }
-        // Reused between calls (a macro never calls another: methods >= 0xe00 are refused below);
-        // filled only for calls that are interpreted.
         auto& fifo = native_fifo;
         native_interpreter.active_dram = &maxwell3d.GetNativeDataRam();
-        // EDEN_NX2_MME_RECORD=<file>: write the first 200000 calls (u32 start, u32 count, the
-        // parameters) and then the macro code to <file>.code, to check interpreter changes
-        // offline against the previous interpreter. EDEN_NX2_MME_RECORD_SKIP=<n>: skip the first
-        // n calls (title 1 makes ~1,000,000 a second in 3D scenes).
         if (static const char* const record_path = std::getenv("EDEN_NX2_MME_RECORD"); record_path != nullptr) {
             static std::ofstream record{record_path, std::ios::binary};
             static u32 recorded{};
@@ -1407,13 +1326,10 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                 }
             }
         }
-        // A method write of the macro (also what a remembered call replays).
         bool read_memory = false;
         const auto emit = [&](u32 address, u32 value) {
                 if (address >= 0xe00) return false;
                 if (address == 0x556) {
-                    // SET_RENDER_ENABLE_OVERRIDE: 0 use the render-enable condition, 1 always,
-                    // 2 never. Log a histogram every 20000 macro writes (pop-in diagnostics).
                     static std::array<u64, 4> modes{};
                     static u64 enable_writes{};
                     ++modes[value & 3];
@@ -1426,9 +1342,6 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                     VideoCommon::Nx2Profile::Scope method_scope{VideoCommon::Nx2Profile::Zone::Method};
                     maxwell3d.CallMethod(system, address, value, true);
                 }
-                // Turing MME memory reads (methods 0x550 SET_MME_MEM_ADDRESS_A/B, 0x558 data RAM
-                // address, 0x55c MME_DMA_READ into data RAM, 0x560 MME_DMA_READ_FIFOED into
-                // the load FIFO, which the macro then reads after a load barrier).
                 constexpr u32 MemAddressA = 0x154, MemAddressB = 0x155, DataRamAddress = 0x156;
                 constexpr u32 DmaRead = 0x157, DmaReadFifoed = 0x158;
                 if (address == DmaRead || address == DmaReadFifoed) {
@@ -1437,9 +1350,6 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                                             maxwell3d.GetRegisterValue(MemAddressB);
                     auto& memory = maxwell3d.GetMemoryManager();
                     const u32 ram = maxwell3d.GetRegisterValue(DataRamAddress);
-                    // The words may have just been written by the GPU (e.g. indirect draw arguments
-                    // from a culling dispatch) and still be only in host buffers: flush them first,
-                    // or the macro draws with an older frame's arguments (objects pop in and out).
                     const size_t read_bytes = size_t{std::min<u32>(value, 0x1000)} * 4;
                     if (VideoCommon::Nx2Profile::Enabled()) {
                         VideoCommon::Nx2Profile::Add(VideoCommon::Nx2Profile::Counter::DmaReadBytes, read_bytes);
@@ -1456,9 +1366,6 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                             LOG_INFO(HW_GPU, "Native MME DMA read flushed GPU-written memory ({} times)", flushes);
                         }
                     }
-                    // The query cache holds occlusion reports and, in accurate GPU mode, report and
-                    // semaphore writes until a fence: write them out, or occlusion predicates read
-                    // stale values. It belongs to the split's back, so flush only there.
                     if (!VideoCommon::GpuSplit::Get().Active() ||
                         VideoCommon::GpuSplit::OnBackThread()) {
                         memory.FlushQueryResults(source, read_bytes);
@@ -1491,8 +1398,6 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                 return true;
             };
 #ifdef ARCHITECTURE_x86_64
-        // Macro code runs compiled to x86-64 (macro_turing_jit.h) instead of through the memo
-        // and the interpreter; EDEN_NX2_MME_JIT=0 goes back to those.
         static const bool use_jit = [] {
             const char* value = std::getenv("EDEN_NX2_MME_JIT");
             return value == nullptr || value[0] != '0';
@@ -1517,13 +1422,11 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
             return;
         }
 #endif
-        // EDEN_NX2_MME_MEMO=0: interpret every call (see macro_memo.h).
         static const bool use_memo = [] {
             const char* value = std::getenv("EDEN_NX2_MME_MEMO");
             return value == nullptr || value[0] != '0';
         }();
         if (use_memo) {
-            // EDEN_NX2_MME_MEMO_STATS: log the memo's counters every 2^24 calls.
             if (static const bool memo_stats = std::getenv("EDEN_NX2_MME_MEMO_STATS") != nullptr;
                 memo_stats && (++native_calls & 0xffffff) == 0) {
                 const auto& stats = native_memo.GetStatistics();
@@ -1559,8 +1462,6 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
                 }
                 return emit(address, value);
             });
-        // Remember the call if its effects depend only on its parameters and the data RAM words
-        // it read (and the macro code did not change under it).
         if (use_memo && result.success && !read_memory && !native_interpreter.read_registers &&
             !native_interpreter.reread_data_ram && code_generation == native_code_generation) {
             native_memo.Store(method, parameters, native_interpreter.data_ram_reads,
@@ -1622,7 +1523,6 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
         return;
     }
 
-    // Macro not compiled, check if it's uploaded and if so, compile it
     std::span<const u32> code;
     auto macro_code = uploaded_macro_code.find(method);
     if (macro_code == uploaded_macro_code.end()) {
@@ -1673,4 +1573,4 @@ AnyCachedMacro MacroEngine::Compile(Core::System& system, Engines::Maxwell3D& ma
     return MacroInterpreterImpl(code);
 }
 
-} // namespace Tegra
+}

@@ -118,4 +118,4 @@ bool RingConProtocol::IsEnabled() const {
     return is_enabled;
 }
 
-} // namespace InputCommon::Joycon
+}

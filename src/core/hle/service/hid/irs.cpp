@@ -87,7 +87,6 @@ Result IRS::StopImageProcessor(Core::IrSensor::IrCameraHandle camera_handle,
 
     R_TRY(IsIrCameraHandleValid(camera_handle));
 
-    // TODO: Stop Image processor
     npad_device->SetPollingMode(Core::HID::EmulatedDeviceIndex::RightIndex,
                                 Common::Input::PollingMode::Active);
     R_SUCCEED();
@@ -244,7 +243,6 @@ Result IRS::SuspendImageProcessor(Core::IrSensor::IrCameraHandle camera_handle,
 
     R_TRY(IsIrCameraHandleValid(camera_handle));
 
-    // TODO: Suspend image processor
 
     R_SUCCEED();
 }
@@ -260,7 +258,6 @@ Result IRS::CheckFirmwareVersion(Core::IrSensor::IrCameraHandle camera_handle,
 
     R_TRY(IsIrCameraHandleValid(camera_handle));
 
-    // TODO: Check firmware version
 
     R_SUCCEED();
 }
@@ -275,7 +272,6 @@ Result IRS::SetFunctionLevel(Core::IrSensor::IrCameraHandle camera_handle,
 
     R_TRY(IsIrCameraHandleValid(camera_handle));
 
-    // TODO: Set Function level
 
     R_SUCCEED();
 }
@@ -336,7 +332,6 @@ Result IRS::StopImageProcessorAsync(Core::IrSensor::IrCameraHandle camera_handle
 
     R_TRY(IsIrCameraHandleValid(camera_handle));
 
-    // TODO: Stop image processor async
     npad_device->SetPollingMode(Core::HID::EmulatedDeviceIndex::RightIndex,
                                 Common::Input::PollingMode::Active);
 
@@ -383,4 +378,4 @@ IRS_SYS::IRS_SYS(Core::System& system_) : ServiceFramework{system_, "irs:sys"} {
 
 IRS_SYS::~IRS_SYS() = default;
 
-} // namespace Service::IRS
+}

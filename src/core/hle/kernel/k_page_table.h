@@ -13,4 +13,4 @@ public:
     ~KPageTable() = default;
 };
 
-} // namespace Kernel
+}

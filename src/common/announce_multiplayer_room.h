@@ -32,19 +32,19 @@ struct Member {
 };
 
 struct RoomInformation {
-    std::string name;          ///< Name of the server
-    std::string description;   ///< Server description
-    u32 member_slots{};        ///< Maximum number of members in this room
-    u16 port{};                ///< The port of this room
-    GameInfo preferred_game;   ///< Game to advertise that you want to play
-    std::string host_username; ///< Forum username of the host
+    std::string name;
+    std::string description;
+    u32 member_slots{};
+    u16 port{};
+    GameInfo preferred_game;
+    std::string host_username;
 };
 
 struct Room {
     RoomInformation information;
 
     std::string id;
-    std::string verify_uid; ///< UID used for verification
+    std::string verify_uid;
     std::string ip;
     u32 net_version{};
     bool has_password = false;
@@ -53,76 +53,34 @@ struct Room {
 };
 using RoomList = std::vector<Room>;
 
-/**
- * A AnnounceMultiplayerRoom interface class. A backend to submit/get to/from a web service should
- * implement this interface.
- */
 class Backend {
 public:
     virtual ~Backend() = default;
 
-    /**
-     * Sets the Information that gets used for the announce
-     * @param uid The Id of the room
-     * @param name The name of the room
-     * @param description The room description
-     * @param port The port of the room
-     * @param net_version The version of the libNetwork that gets used
-     * @param has_password True if the room is password protected
-     * @param preferred_game The preferred game of the room
-     * @param preferred_game_id The title id of the preferred game
-     */
     virtual void SetRoomInformation(const std::string& name, const std::string& description,
                                     const u16 port, const u32 max_player, const u32 net_version,
                                     const bool has_password, const GameInfo& preferred_game) = 0;
-    /**
-     * Adds a player information to the data that gets announced
-     * @param member The player to add
-     */
     virtual void AddPlayer(const Member& member) = 0;
 
-    /**
-     * Updates the data in the announce service. Re-register the room when required.
-     * @result The result of the update attempt
-     */
     virtual WebService::WebResult Update() = 0;
 
-    /**
-     * Registers the data in the announce service
-     * @result The result of the register attempt. When the result code is Success, A global Guid of
-     * the room which may be used for verification will be in the result's returned_data.
-     */
     virtual WebService::WebResult Register() = 0;
 
-    /**
-     * Empties the stored players
-     */
     virtual void ClearPlayers() = 0;
 
-    /**
-     * Get the room information from the announce service
-     * @result A list of all rooms the announce service has
-     */
     virtual RoomList GetRoomList() = 0;
 
-    /**
-     * Sends a delete message to the announce service
-     */
     virtual void Delete() = 0;
 };
 
-/**
- * Empty implementation of AnnounceMultiplayerRoom interface that drops all data. Used when a
- * functional backend implementation is not available.
- */
 class NullBackend : public Backend {
 public:
     ~NullBackend() = default;
-    void SetRoomInformation(const std::string& /*name*/, const std::string& /*description*/,
-                            const u16 /*port*/, const u32 /*max_player*/, const u32 /*net_version*/,
-                            const bool /*has_password*/,
-                            const GameInfo& /*preferred_game*/) override {}
-    void AddPlayer(const Member& /*member*/) override {}
+    void SetRoomInformation(const std::string& , const std::string& ,
+                            const u16 , const u32 , const u32 ,
+                            const bool ,
+                            const GameInfo& ) override {}
+    void AddPlayer(const Member& ) override {}
     WebService::WebResult Update() override {
         return WebService::WebResult{WebService::WebResult::Code::NoWebservice,
                                      "WebService is missing", ""};
@@ -139,4 +97,4 @@ public:
     void Delete() override {}
 };
 
-} // namespace AnnounceMultiplayerRoom
+}

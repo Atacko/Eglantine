@@ -53,13 +53,12 @@ def build(code):
     assert text is not None, 'no .text section in template'
     old_size, = struct.unpack_from('<Q', t, text + 32)
     out = t + code
-    struct.pack_into('<Q', out, text + 24, len(t))      # sh_offset
-    struct.pack_into('<Q', out, text + 32, len(code))   # sh_size
-    # The function symbol's st_size must follow (symtab entries are 24 bytes, st_size at +16).
+    struct.pack_into('<Q', out, text + 24, len(t))
+    struct.pack_into('<Q', out, text + 32, len(code))
     for i in range(shnum):
         base = shoff + i * shentsize
         sh_type, = struct.unpack_from('<I', t, base + 4)
-        if sh_type == 2:  # SHT_SYMTAB
+        if sh_type == 2:
             off, size = struct.unpack_from('<QQ', t, base + 24)
             for e in range(off, off + size, 24):
                 if struct.unpack_from('<Q', out, e + 16)[0] == old_size:

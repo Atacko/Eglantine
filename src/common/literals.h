@@ -27,4 +27,4 @@ constexpr u64 operator""_PiB(unsigned long long int x) {
     return 1024_TiB * x;
 }
 
-} // namespace Common::Literals
+}

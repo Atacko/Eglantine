@@ -71,4 +71,4 @@ Result IHOSBinderDriver::TransactParcelAuto(s32 binder_id, u32 transaction_id,
     R_RETURN(this->TransactParcel(binder_id, transaction_id, parcel_data, parcel_reply, flags));
 }
 
-} // namespace Service::Nvnflinger
+}

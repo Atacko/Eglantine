@@ -15,7 +15,7 @@ struct FirmwareVersion;
 struct VibrationDeviceHandle;
 struct VibrationValue;
 struct VibrationDeviceInfo;
-} // namespace Core::HID
+}
 
 namespace Core::Timing {
 struct EventType;
@@ -24,7 +24,7 @@ struct EventType;
 namespace Kernel {
 class KEvent;
 class KSharedMemory;
-} // namespace Kernel
+}
 
 namespace Service::HID {
 class AppletResource;
@@ -152,18 +152,7 @@ private:
     std::shared_ptr<Core::Timing::EventType> mouse_keyboard_update_event;
     std::shared_ptr<Core::Timing::EventType> motion_update_event;
 
-    // TODO: Create these resources
-    // std::shared_ptr<AudioControl> audio_control{nullptr};
-    // std::shared_ptr<ButtonConfig> button_config{nullptr};
-    // std::shared_ptr<Config> config{nullptr};
-    // std::shared_ptr<Connection> connection{nullptr};
-    // std::shared_ptr<CustomConfig> custom_config{nullptr};
-    // std::shared_ptr<Digitizer> digitizer{nullptr};
-    // std::shared_ptr<Hdls> hdls{nullptr};
-    // std::shared_ptr<PlayReport> play_report{nullptr};
-    // std::shared_ptr<Rail> rail{nullptr};
 
-    // Touch Resources
     std::shared_ptr<Gesture> gesture{nullptr};
     std::shared_ptr<TouchScreen> touch_screen{nullptr};
     std::shared_ptr<TouchResource> touch_resource{nullptr};
@@ -174,4 +163,4 @@ private:
     KernelHelpers::ServiceContext service_context;
 };
 
-} // namespace Service::HID
+}

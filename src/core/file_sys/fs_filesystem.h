@@ -80,4 +80,4 @@ struct FileSystemAttribute {
 };
 static_assert(sizeof(FileSystemAttribute) == 0xC0, "FileSystemAttribute has incorrect size");
 
-} // namespace FileSys
+}

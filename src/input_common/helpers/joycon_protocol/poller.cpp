@@ -65,7 +65,6 @@ void JoyconPoller::ReadPassiveMode(std::span<u8> buffer) {
 }
 
 void JoyconPoller::ReadNfcIRMode(std::span<u8> buffer, const MotionStatus& motion_status) {
-    // This mode is compatible with the active mode
     ReadActiveMode(buffer, motion_status, {});
 }
 
@@ -122,7 +121,6 @@ void JoyconPoller::UpdateActiveLeftPadInput(const InputReportActive& input,
 
     if (motion_status.is_enabled) {
         auto left_motion = GetMotionInput(input, motion_status);
-        // Rotate motion axis to the correct direction
         left_motion.accel_y = -left_motion.accel_y;
         left_motion.accel_z = -left_motion.accel_z;
         left_motion.gyro_x = -left_motion.gyro_x;
@@ -158,7 +156,6 @@ void JoyconPoller::UpdateActiveRightPadInput(const InputReportActive& input,
 
     if (motion_status.is_enabled) {
         auto right_motion = GetMotionInput(input, motion_status);
-        // Rotate motion axis to the correct direction
         right_motion.accel_x = -right_motion.accel_x;
         right_motion.accel_y = -right_motion.accel_y;
         right_motion.gyro_z = -right_motion.gyro_z;
@@ -370,8 +367,7 @@ MotionData JoyconPoller::GetMotionInput(const InputReportActive& input,
     motion.gyro_y = GetGyroValue(raw_gyro_y, gyro_cal[0], motion_status.gyro_sensitivity);
     motion.gyro_z = GetGyroValue(raw_gyro_z, gyro_cal[2], motion_status.gyro_sensitivity);
 
-    // TODO(German77): Return all three samples data
     return motion;
 }
 
-} // namespace InputCommon::Joycon
+}

@@ -27,20 +27,17 @@ enum class GamePlayRecordingState : u32 {
     Enabled,
 };
 
-// This is nn::oe::FocusState
 enum class FocusState : u8 {
     InFocus = 1,
     NotInFocus = 2,
     Background = 3,
 };
 
-// This is nn::oe::OperationMode
 enum class OperationMode : u8 {
     Handheld = 0,
     Docked = 1,
 };
 
-// This is nn::am::service::SystemButtonType
 enum class SystemButtonType {
     None,
     HomeButtonShortPressing,
@@ -121,7 +118,6 @@ enum class AppletProgramId : u64 {
     MaxProgramId = 0x0100000000001FFFull,
 };
 
-// This is nn::am::AppletMessage
 enum class AppletMessage : u32 {
     None = 0,
     ChangeIntoForeground = 1,
@@ -202,7 +198,6 @@ enum class ProgramSpecifyKind : u32 {
     RestartProgram = 2,
 };
 
-// Maufeat: Use enums for zindex instead of using random zindex numbers
 enum AppletZIndex : s32 {
     Background = 0,
     Foreground = 1,
@@ -233,13 +228,11 @@ struct AppletAttribute {
 };
 static_assert(sizeof(AppletAttribute) == 0x80, "AppletAttribute has incorrect size.");
 
-// This is nn::oe::DisplayVersion
 struct DisplayVersion {
     std::array<char, 0x10> string;
 };
 static_assert(sizeof(DisplayVersion) == 0x10, "DisplayVersion has incorrect size.");
 
-// This is nn::pdm::ApplicationPlayStatistics
 struct ApplicationPlayStatistics {
     u64 application_id;
     u64 play_time_ns;
@@ -253,4 +246,4 @@ using ProgramId = u64;
 struct Applet;
 class AppletDataBroker;
 
-} // namespace Service::AM
+}

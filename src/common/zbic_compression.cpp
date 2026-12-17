@@ -29,7 +29,7 @@ bool IsZBIC(std::span<const u8> src) {
     }
     u32 magic = 0;
     std::memcpy(&magic, src.data(), sizeof(u32));
-    return magic == ZSTD_MAGICNUMBER; // 0x4349425A ("ZBIC")
+    return magic == ZSTD_MAGICNUMBER;
 }
 
 int DecompressDataZBIC(std::span<u8> dst, std::span<const u8> src) {
@@ -43,4 +43,4 @@ int DecompressDataZBIC(std::span<u8> dst, std::span<const u8> src) {
     return static_cast<int>(res);
 }
 
-} // namespace Common::Compression
+}

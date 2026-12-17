@@ -16,17 +16,14 @@
 namespace {
 namespace Ocarina = VideoCommon::OcarinaUpscale;
 
-// The scene camera's projection in the game (rows), from a frame dump.
 constexpr std::array<f32, 16> Projection{
     1.206f, 0.0f, 0.0f, 0.0f, 0.0f, 2.1445f, 0.0f, 0.0f,
     0.0f, 0.0f, -1.00001f, -0.2f, 0.0f, 0.0f, -1.0f, 0.0f,
 };
 
-/// A view looking along -z turned by yaw radians about y and moved to eye.
 Ocarina::Matrix View(f64 yaw, std::array<f64, 3> eye) {
     const f64 c = std::cos(yaw);
     const f64 s = std::sin(yaw);
-    // Rotation transposed, then the eye moved to the origin.
     const Ocarina::Matrix rotation{c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0,
                                    s, 0.0, c,  0.0, 0.0, 0.0, 0.0, 1.0};
     const Ocarina::Matrix translation{1.0, 0.0, 0.0, -eye[0], 0.0, 1.0, 0.0, -eye[1],
@@ -47,7 +44,6 @@ std::array<f32, 16> ViewProjection(f64 yaw, std::array<f64, 3> eye) {
     return result;
 }
 
-/// (pixel x, pixel y, device depth) of a world point.
 std::array<f64, 3> Project(const Ocarina::Matrix& screen, std::array<f64, 3> point) {
     std::array<f64, 4> h{};
     for (size_t row = 0; row < 4; ++row) {
@@ -57,7 +53,6 @@ std::array<f64, 3> Project(const Ocarina::Matrix& screen, std::array<f64, 3> poi
     return {h[0] / h[3], h[1] / h[3], h[2] / h[3]};
 }
 
-/// What the motion vector shader computes: the offset to the previous frame's pixel.
 std::array<f64, 2> Motion(const std::array<f32, 16>& columns, f64 x, f64 y, f64 depth) {
     std::array<f64, 4> h{};
     const std::array<f64, 4> v{x, y, depth, 1.0};
@@ -71,7 +66,7 @@ std::array<f64, 2> Motion(const std::array<f32, 16>& columns, f64 x, f64 y, f64 
 
 const Ocarina::Matrix Viewport = Ocarina::ViewportMatrix(0.0f, 0.0f, 1920.0f, 1080.0f, 1.0f,
                                                          0.5f, 0.5f);
-} // Anonymous namespace
+}
 
 TEST_CASE("Ocarina upscale recognizes the scene camera", "[ocarina_upscale]") {
     REQUIRE(Ocarina::IsPerspective(Projection));
@@ -131,14 +126,12 @@ TEST_CASE("Ocarina upscale motion follows the camera", "[ocarina_upscale]") {
     const auto current = Ocarina::ScreenMatrix(Viewport, ViewProjection(0.32, {1.4, 2.0, 2.5}));
     const auto reprojection = Ocarina::Reprojection(previous, current);
     REQUIRE(reprojection);
-    // Points in front of both cameras, near and far.
     for (const auto& point : {std::array<f64, 3>{-2.0, 1.0, -10.0},
                               std::array<f64, 3>{-30.0, -5.0, -200.0},
                               std::array<f64, 3>{3.0, 2.5, -4.0}}) {
         const auto now = Project(current, point);
         const auto before = Project(previous, point);
         const auto motion = Motion(*reprojection, now[0], now[1], now[2]);
-        // f32 matrices and a far depth near 1: within a tenth of a pixel.
         REQUIRE(std::abs(now[0] + motion[0] - before[0]) < 0.1);
         REQUIRE(std::abs(now[1] + motion[1] - before[1]) < 0.1);
     }

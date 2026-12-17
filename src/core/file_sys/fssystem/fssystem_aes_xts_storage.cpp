@@ -44,30 +44,22 @@ AesXtsStorage::AesXtsStorage(VirtualFile base, const void* key1, const void* key
 }
 
 size_t AesXtsStorage::Read(u8* buffer, size_t size, size_t offset) const {
-    // Allow zero-size reads.
     if (size == 0)
         return size;
 
-    // Ensure buffer is valid and we can only read at block aligned offsets.
     ASSERT(buffer != nullptr);
     ASSERT(Common::IsAligned(offset, AesBlockSize) && Common::IsAligned(size, AesBlockSize));
     m_base_storage->Read(buffer, size, offset);
 
-    // Setup the counter.
     std::array<u8, IvSize> ctr;
     std::memcpy(ctr.data(), m_iv.data(), IvSize);
     AddCounter(ctr.data(), IvSize, offset / m_block_size);
 
-    // Handle any unaligned data before the start; then read said data into a local pooled
-    // buffer that resides on the stack, do not use the global memory allocator this is a
-    // very tiny (512 bytes) buffer so should be fine to keep on the stack (Nca::XtsBlockSize wide buffer)
     size_t processed_size = 0;
     if ((offset % m_block_size) != 0) {
-        // Decrypt into our pooled stack buffer (max bound = NCA::XtsBlockSize)
         boost::container::static_vector<u8, NcaHeader::XtsBlockSize> tmp_buf;
         ASSERT(m_block_size <= tmp_buf.max_size());
         tmp_buf.resize(m_block_size);
-        // Determine the size of the pre-data read.
         auto const skip_size = size_t(offset - Common::AlignDown(offset, m_block_size));
         auto const data_size = (std::min)(size, m_block_size - skip_size);
         if (skip_size > 0)
@@ -82,12 +74,11 @@ size_t AesXtsStorage::Read(u8* buffer, size_t size, size_t offset) const {
         ASSERT(processed_size == (std::min)(size, m_block_size - skip_size));
     }
 
-    // Decrypt aligned chunks.
     auto* cur = buffer + processed_size;
     for (size_t remaining = size - processed_size; remaining > 0; ) {
         auto const cur_size = (std::min)(m_block_size, remaining);
         m_cipher->SetIV(ctr);
-        auto* char_cur = reinterpret_cast<char*>(cur); //same repr cur - diff signedness
+        auto* char_cur = reinterpret_cast<char*>(cur);
         m_cipher->Transcode(char_cur, cur_size, char_cur, Core::Crypto::Op::Decrypt);
         remaining -= cur_size;
         cur += cur_size;
@@ -100,4 +91,4 @@ size_t AesXtsStorage::GetSize() const {
     return m_base_storage->GetSize();
 }
 
-} // namespace FileSys
+}

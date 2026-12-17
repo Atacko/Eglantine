@@ -16,7 +16,7 @@ namespace Shader {
 struct Info;
 struct Profile;
 struct RuntimeInfo;
-} // namespace Shader
+}
 
 namespace Shader::Backend {
 struct Bindings;
@@ -25,7 +25,7 @@ struct Bindings;
 namespace Shader::IR {
 class Inst;
 struct Program;
-} // namespace Shader::IR
+}
 
 namespace Shader::Backend::GLASM {
 
@@ -38,7 +38,6 @@ public:
     void Add(const char* format_str, IR::Inst& inst, Args&&... args) {
         code += fmt::format(fmt::runtime(format_str), reg_alloc.Define(inst),
                             std::forward<Args>(args)...);
-        // TODO: Remove this
         code += '\n';
     }
 
@@ -46,14 +45,12 @@ public:
     void LongAdd(const char* format_str, IR::Inst& inst, Args&&... args) {
         code += fmt::format(fmt::runtime(format_str), reg_alloc.LongDefine(inst),
                             std::forward<Args>(args)...);
-        // TODO: Remove this
         code += '\n';
     }
 
     template <typename... Args>
     void Add(const char* format_str, Args&&... args) {
         code += fmt::format(fmt::runtime(format_str), std::forward<Args>(args)...);
-        // TODO: Remove this
         code += '\n';
     }
 
@@ -76,4 +73,4 @@ public:
     bool uses_y_direction{};
 };
 
-} // namespace Shader::Backend::GLASM
+}

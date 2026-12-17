@@ -88,7 +88,7 @@ private:
     std::string token;
 };
 
-} // namespace
+}
 
 int main(int argc, char* argv[]) {
     try {

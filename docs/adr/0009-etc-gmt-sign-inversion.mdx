@@ -1,0 +1,22 @@
+---
+title: "ADR 0009: Etc/GMT sign inversion"
+sidebar_label: "0009 Etc/GMT signs"
+---
+
+# ADR 0009: Etc/GMT sign inversion
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+POSIX time zone names under `Etc/GMT` use reversed signs: `GMT+6` has an offset
+of `-21600` seconds (`-6` hours), not `+6` hours. The emulator computes a numeric
+UTC offset and must format it as the matching zone name.
+
+## Decision
+
+When generating an `Etc/GMT` name from an hour offset, reverse the sign:
+positive hours produce `Etc/GMT-<hours>` and negative hours produce
+`Etc/GMT+<hours>`. The stored zone mapping and offset arithmetic stay in the
+conventional sign convention.

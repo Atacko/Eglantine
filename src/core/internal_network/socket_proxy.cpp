@@ -59,7 +59,7 @@ u16 InternetChecksum(std::span<const u8> data) {
     return static_cast<u16>(~sum);
 }
 
-} // namespace
+}
 
 ProxySocket::ProxySocket() noexcept {}
 
@@ -93,27 +93,21 @@ bool ProxySocket::AcceptsProxyPacket(const ProxyPacket& packet) {
 
 void ProxySocket::HandleProxyPacket(const ProxyPacket& packet) {
     {
-        // Runs on the room thread, while the game thread may bind, close or reconfigure the socket.
-        // Check again: the socket may have changed since AcceptsProxyPacket.
         std::lock_guard guard(packets_mutex);
         if (!MatchesPacket(packet)) {
             return;
         }
         received_packets.push(packet);
     }
-    // A MSG_PEEK reader leaves the packet queued, so every waiter must see it
     packets_cv.notify_all();
 }
 
 std::optional<PollEvents> ProxySocket::EmulatedPoll(PollEvents events) {
     std::lock_guard guard(packets_mutex);
     PollEvents revents{};
-    // A queued packet reads at once. So does a closed socket, whose reads fail, and a stream,
-    // whose reads report its end while nothing is queued (see Recv).
     if (closed || !received_packets.empty() || socket_type == Type::STREAM) {
         revents |= events & (PollEvents::In | PollEvents::RdNorm);
     }
-    // Sends go to the room without waiting.
     revents |= events & PollEvents::Out;
     return revents;
 }
@@ -205,8 +199,6 @@ std::pair<s32, Errno> ProxySocket::RecvMsg(int flags, std::span<u8> message, Soc
                                            u32& msg_flags) {
     msg_flags = 0;
     {
-        // Room TCP sockets have no peer (Connect and Send are stubs). Report an empty queue as the
-        // end of the stream, as before, instead of blocking the bsd service until the timeout.
         std::lock_guard guard(packets_mutex);
         if (socket_type == Type::STREAM && received_packets.empty()) {
             return {0, Errno::SUCCESS};
@@ -228,10 +220,6 @@ std::pair<s32, Errno> ProxySocket::Receive(int flags, std::span<u8> message, Soc
         if (!blocking || (flags & FLAG_MSG_DONTWAIT) != 0) {
             return {-1, Errno::AGAIN};
         }
-        // TODO (flTobi): Verify the timeout behavior and break when connection is lost
-        // When receive_timeout is set to zero, the socket is supposed to wait indefinitely until a
-        // packet arrives. In order to prevent lost packets from hanging the emulation thread, we
-        // set the timeout to 5s instead. An expired wait is reported like an SO_RCVTIMEO timeout.
         const u32 timeout = receive_timeout == 0 ? 5000 : receive_timeout;
         if (!packets_cv.wait_for(lock, std::chrono::milliseconds{timeout},
                                  [this] { return closed || !received_packets.empty(); })) {
@@ -250,15 +238,14 @@ std::pair<s32, Errno> ProxySocket::ReceivePacket(int flags, std::span<u8> messag
     const ProxyPacket& packet = received_packets.front();
     if (addr) {
         addr->family = Domain::INET;
-        addr->ip = packet.local_endpoint.ip;         // The senders ip address
-        addr->portno = packet.local_endpoint.portno; // The senders port number
+        addr->ip = packet.local_endpoint.ip;
+        addr->portno = packet.local_endpoint.portno;
     }
 
     const std::span<const u8> unread = std::span{packet.data}.subspan(front_read_offset);
     const std::size_t read_bytes = (std::min)(unread.size(), max_length);
     std::memcpy(message.data(), unread.data(), read_bytes);
 
-    // Unlike a stream's, the part of a datagram that does not fit is never read: report it.
     if (socket_type != Type::STREAM && read_bytes < unread.size()) {
         msg_flags |= FLAG_MSG_TRUNC;
     }
@@ -268,10 +255,8 @@ std::pair<s32, Errno> ProxySocket::ReceivePacket(int flags, std::span<u8> messag
     }
 
     if (socket_type == Type::STREAM && read_bytes < unread.size()) {
-        // Keep the unread part of the stream for the next call
         front_read_offset += read_bytes;
     } else {
-        // Like BSD recv(), the rest of a datagram that does not fit is discarded
         received_packets.pop();
         front_read_offset = 0;
     }
@@ -459,7 +444,6 @@ Errno ProxySocket::SetRcvTimeo(u32 value) {
 }
 
 Errno ProxySocket::SetNoDelay(bool enable) {
-    // Room sockets have no TCP stack; the option is only kept for GetNoDelay.
     std::lock_guard guard(packets_mutex);
     no_delay = enable;
     return Errno::SUCCESS;
@@ -490,4 +474,4 @@ bool ProxySocket::IsOpened() const {
     return fd != INVALID_SOCKET;
 }
 
-} // namespace Network
+}

@@ -6,7 +6,6 @@ layout(std430, set = 0, binding = 0) readonly buffer Source { uint source_words[
 layout(std430, set = 0, binding = 1) writeonly buffer Destination { uint dest_words[]; };
 layout(push_constant) uniform Parameters { uint source_bias; uint source_size; uint total_words; };
 
-// Diagnostic conversion of the captured 69-byte layout: insert three bytes before offset 65.
 void main() {
     uint word = gl_GlobalInvocationID.x;
     if (word >= total_words) return;

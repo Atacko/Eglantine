@@ -13,8 +13,6 @@ ModSelectDialog::ModSelectDialog(const QStringList& mods, QWidget* parent)
     item_model = new QStandardItemModel(ui->treeView);
     ui->treeView->setModel(item_model);
 
-    // We must register all custom types with the Qt Automoc system so that we are able to use it
-    // with signals/slots. In this case, QList falls under the umbrella of custom types.
     qRegisterMetaType<QList<QStandardItem*>>("QList<QStandardItem*>");
 
     for (const auto& mod : mods) {

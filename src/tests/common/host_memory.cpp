@@ -227,7 +227,6 @@ TEST_CASE("HostMemory: backing is views of BackingViewSize back to back; ranges 
         REQUIRE(mem.VirtualBasePointer() != nullptr);
         address = backing;
 
-        // Separate views (a driver query of one view no longer walks the whole backing).
         MEMORY_BASIC_INFORMATION region{};
         for (const size_t offset : {size_t{0}, View - 4_KiB, View, 2 * View, 2 * View + 4_KiB}) {
             REQUIRE(VirtualQuery(backing + offset, &region, sizeof(region)) == sizeof(region));
@@ -235,8 +234,6 @@ TEST_CASE("HostMemory: backing is views of BackingViewSize back to back; ranges 
             REQUIRE(region.State == MEM_COMMIT);
         }
 
-        // The backing stays one contiguous range: bytes written across the boundary are the
-        // section's bytes, seen through a guest mapping across it too, also after a cold hint.
         for (size_t i = 0; i < 64; ++i) {
             backing[View - 32 + i] = static_cast<u8>(i + 1);
         }
@@ -257,7 +254,6 @@ TEST_CASE("HostMemory: backing is views of BackingViewSize back to back; ranges 
         guest[40] = 0xaa;
         REQUIRE(backing[View + 8] == 0xaa);
 
-        // The last (short) view.
         backing[2 * View] = 5;
         REQUIRE(backing[2 * View] == 5);
         mem.Unmap(0x100000, 128_KiB, HEAP);

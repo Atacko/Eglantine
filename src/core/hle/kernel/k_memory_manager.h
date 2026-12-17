@@ -40,7 +40,6 @@ public:
         Shift = 4,
         Mask = (0xF << Shift),
 
-        // Aliases.
         Unsafe = Application,
         Secure = System,
     };
@@ -71,7 +70,6 @@ public:
     }
 
     void Open(KPhysicalAddress address, size_t num_pages) {
-        // Repeatedly open references until we've done so for all pages.
         while (num_pages) {
             auto& manager = this->GetManager(address);
             const size_t cur_pages = (std::min)(num_pages, manager.GetPageOffsetToEnd(address));
@@ -87,7 +85,6 @@ public:
     }
 
     void OpenFirst(KPhysicalAddress address, size_t num_pages) {
-        // Repeatedly open references until we've done so for all pages.
         while (num_pages) {
             auto& manager = this->GetManager(address);
             const size_t cur_pages = (std::min)(num_pages, manager.GetPageOffsetToEnd(address));
@@ -103,10 +100,8 @@ public:
     }
 
     void Close(KPhysicalAddress address, size_t num_pages) {
-        // Pages that may be freed here may hold data: the next allocation clears them.
         this->MarkDirty(address, num_pages);
 
-        // Repeatedly close references until we've done so for all pages.
         while (num_pages) {
             auto& manager = this->GetManager(address);
             const size_t cur_pages = (std::min)(num_pages, manager.GetPageOffsetToEnd(address));
@@ -304,7 +299,6 @@ private:
                 ASSERT(m_page_reference_counts[index] > 0);
                 const RefCount ref_count = (--m_page_reference_counts[index]);
 
-                // Keep track of how many zero refcounts we see in a row, to minimize calls to free.
                 if (ref_count == 0) {
                     if (free_count > 0) {
                         free_count++;
@@ -381,4 +375,4 @@ private:
     PoolArray<bool> m_has_optimized_process{};
 };
 
-} // namespace Kernel
+}

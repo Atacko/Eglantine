@@ -30,7 +30,6 @@
 
 namespace FileSys {
 
-// The size of blocks to use when vfs raw copying into nand.
 constexpr size_t VFS_RC_LARGE_COPY_BLOCK = 0x400000;
 
 std::string ContentProviderEntry::DebugInfo() const {
@@ -95,11 +94,10 @@ static std::string GetCNMTName(TitleType type, u64 title_id) {
         "Application",
         "Patch",
         "AddOnContent",
-        "" ///< Currently unknown 'DeltaTitle'
+        ""
     };
 
     auto index = static_cast<std::size_t>(type);
-    // If the index is after the jump in TitleType, subtract it out.
     if (index >= static_cast<std::size_t>(TitleType::Application)) {
         index -= static_cast<std::size_t>(TitleType::Application) -
                  static_cast<std::size_t>(TitleType::FirmwarePackageB);
@@ -138,8 +136,6 @@ static std::shared_ptr<NSP> OpenContainerAsNsp(const VirtualFile& file, Loader::
         return secure_partition;
     }
 
-    // SAF-backed files can occasionally fail type-guessing despite being valid NSP/XCI.
-    // As a last resort, probe both container parsers directly.
     {
         auto nsp = std::make_shared<NSP>(file);
         if (nsp->GetStatus() == Loader::ResultStatus::Success) {
@@ -159,9 +155,6 @@ static std::shared_ptr<NSP> OpenContainerAsNsp(const VirtualFile& file, Loader::
     return nullptr;
 }
 
-// Checks that every .ncz entry in the container is NCZBLOCK. Solid NCZ has no random access,
-// and the whole point of this build is to reject it at scan time so such files never appear
-// in the game list. Containers without any .ncz (plain NSP/XCI) pass through.
 static bool ContainerIsFullyBlockCompressed(const std::shared_ptr<NSP>& nsp) {
     if (!nsp) {
         return false;
@@ -172,10 +165,10 @@ static bool ContainerIsFullyBlockCompressed(const std::shared_ptr<NSP>& nsp) {
             continue;
         }
         if (!Core::Crypto::IsBlockCompressedNCZ(entry)) {
-            return false; // solid NCZ -> reject the whole container
+            return false;
         }
     }
-    return true; // no .ncz at all, or all block-compressed
+    return true;
 }
 
 template <typename Callback>
@@ -329,7 +322,6 @@ static bool AddExternalEntriesFromContainer(const std::shared_ptr<NSP>& nsp, Ent
 ContentRecordType GetCRTypeFromNCAType(NCAContentType type) {
     switch (type) {
     case NCAContentType::Program:
-        // TODO(DarkLordZach): Differentiate between Program and Patch
         return ContentRecordType::Program;
     case NCAContentType::Meta:
         return ContentRecordType::Meta;
@@ -339,7 +331,6 @@ ContentRecordType GetCRTypeFromNCAType(NCAContentType type) {
     case NCAContentType::PublicData:
         return ContentRecordType::Data;
     case NCAContentType::Manual:
-        // TODO(DarkLordZach): Peek at NCA contents to differentiate Manual and Legal.
         return ContentRecordType::HtmlDocument;
     default:
         ASSERT_MSG(false, "Invalid NCAContentType={:02X}", type);
@@ -559,7 +550,6 @@ VirtualFile RegisteredCache::OpenFileOrDirectoryConcat(const VirtualDir& open_di
     }
 
     std::vector<VirtualFile> concat;
-    // Since the files are a two-digit hex number, max is FF.
     for (std::size_t i = 0; i < 0x100; ++i) {
         auto next = nca_dir->GetFile(fmt::format("{:02X}", i));
         if (next != nullptr) {
@@ -584,13 +574,6 @@ VirtualFile RegisteredCache::OpenFileOrDirectoryConcat(const VirtualDir& open_di
 
 VirtualFile RegisteredCache::GetFileAtID(NcaID id) const {
     VirtualFile file;
-    // Try all five relevant modes of file storage:
-    // (bit 2 = uppercase/lower, bit 1 = within a two-digit dir, bit 0 = .cnmt suffix)
-    // 000: /000000**/{:032X}.nca
-    // 010: /{:032X}.nca
-    // 100: /000000**/{:032x}.nca
-    // 110: /{:032x}.nca
-    // 111: /{:032x}.cnmt.nca
     for (u8 i = 0; i < 8; ++i) {
         if ((i % 2) == 1 && i != 7)
             continue;
@@ -894,15 +877,12 @@ InstallResult RegisteredCache::InstallEntry(const NSP& nsp, bool overwrite_if_ex
 
     const auto result = RemoveExistingEntry(title_id);
 
-    // Install Metadata File
     const auto meta_result = RawInstallNCA(**meta_iter, copy, overwrite_if_exists, meta_id_data);
     if (meta_result != InstallResult::Success) {
         return meta_result;
     }
 
-    // Install all the other NCAs
     for (const auto& record : cnmt.GetContentRecords()) {
-        // Ignore DeltaFragments, they are not useful to us
         if (record.type == ContentRecordType::DeltaFragment) {
             continue;
         }
@@ -912,7 +892,6 @@ InstallResult RegisteredCache::InstallEntry(const NSP& nsp, bool overwrite_if_ex
         }
         if (nca->GetStatus() == Loader::ResultStatus::ErrorMissingBKTRBaseRomFS &&
             nca->GetTitleId() != title_id) {
-            // Create fake cnmt for patch to multiprogram application
             const auto sub_nca_result =
                 InstallEntry(*nca, cnmt.GetHeader(), record, overwrite_if_exists, copy);
             if (sub_nca_result != InstallResult::Success) {
@@ -1009,14 +988,12 @@ bool RegisteredCache::RemoveExistingEntry(u64 title_id) const {
         return false;
     };
 
-    // If an entry exists in the registered cache, remove it
     if (HasEntry(title_id, ContentRecordType::Meta)) {
         LOG_INFO(Loader,
                  "Previously installed entry (v{}) for title_id={:016X} detected! "
                  "Attempting to remove...",
                  GetEntryVersion(title_id).value_or(0), title_id);
 
-        // Get all the ncas associated with the current CNMT and delete them
         const auto meta_old_id =
             GetNcaIDFromMetadata(title_id, ContentRecordType::Meta).value_or(NcaID{});
         const auto program_id =
@@ -1041,7 +1018,6 @@ bool RegisteredCache::RemoveExistingEntry(u64 title_id) const {
                          deleted_html || deleted_legal);
     }
 
-    // If patch entries for any program exist in yuzu meta, remove them
     for (u8 i = 0; i < 0x10; i++) {
         const auto meta_dir = dir->CreateDirectoryRelative("yuzu_meta");
         const auto filename = GetCNMTName(TitleType::Update, title_id + i);
@@ -1075,10 +1051,6 @@ InstallResult RegisteredCache::RawInstallNCA(const NCA& nca, const VfsCopyFuncti
     const auto in = nca.GetBaseFile();
     Core::Crypto::SHA256Hash hash{};
 
-    // Calculate NcaID
-    // NOTE: Because computing the SHA256 of an entire NCA is quite expensive (especially if the
-    // game is massive), we're going to cheat and only hash the first MB of the NCA.
-    // Also, for XCIs the NcaID matters, so if the override id isn't none, use that.
     NcaID id{};
     if (override_id) {
         id = *override_id;
@@ -1116,7 +1088,6 @@ InstallResult RegisteredCache::RawInstallNCA(const NCA& nca, const VfsCopyFuncti
 }
 
 bool RegisteredCache::RawInstallYuzuMeta(const CNMT& cnmt) {
-    // Reasoning behind this method can be found in the comment for InstallEntry, NCA overload.
     const auto meta_dir = dir->CreateDirectoryRelative("yuzu_meta");
     const auto filename = GetCNMTName(cnmt.GetType(), cnmt.GetTitleID());
     if (meta_dir->GetFile(filename) == nullptr) {
@@ -1127,7 +1098,6 @@ bool RegisteredCache::RawInstallYuzuMeta(const CNMT& cnmt) {
     } else {
         auto out = meta_dir->GetFile(filename);
         CNMT old_cnmt(out);
-        // Returns true on change
         if (old_cnmt.UnionRecords(cnmt)) {
             out->Resize(0);
             const auto buffer = old_cnmt.Serialize();
@@ -1278,13 +1248,11 @@ void ManualContentProvider::AddEntryWithVersion(TitleType title_type, ContentRec
         });
 
         if (it != multi_version_entries.end()) {
-            // Update existing entry
             it->files[size_t(content_type)] = file;
             if (!version_string.empty()) {
                 it->version_string = version_string;
             }
         } else {
-            // Add new entry
             ExternalUpdateEntry new_entry;
             new_entry.title_id = title_id;
             new_entry.version = version;
@@ -1297,10 +1265,9 @@ void ManualContentProvider::AddEntryWithVersion(TitleType title_type, ContentRec
         if (existing == entries.end()) {
             entries.insert_or_assign({title_type, content_type, title_id}, file);
         } else {
-            // Check if this version is higher
             for (const auto& entry : multi_version_entries) {
                 if (entry.title_id == title_id && entry.version > version) {
-                    return; // Don't replace with lower version
+                    return;
                 }
             }
             entries.insert_or_assign({title_type, content_type, title_id}, file);
@@ -1317,7 +1284,6 @@ bool ManualContentProvider::AddEntriesFromContainer(VirtualFile file, bool only_
         return false;
     }
 
-    // Reject solid NCZ (.nsz without -B): only block-compressed NCZ is supported.
     if (!ContainerIsFullyBlockCompressed(nsp)) {
         LOG_DEBUG(Service_FS, "Skipping solid-compressed container: {}", file->GetName());
         return false;
@@ -1465,8 +1431,6 @@ void ExternalContentProvider::ScanDirectory(const VirtualDir& dir) {
         }
 
         const auto extension = Common::ToLower(filename.substr(dot_pos + 1));
-        // .xcz is an XCI container, but its updates only work through the NSP/PFS0 path
-        // (DecompressNCZ), not ProcessXCI. So route .xcz here on purpose.
         if (extension == "nsp" || extension == "nsz" || extension == "xcz") {
             ProcessNSP(file);
         } else if (extension == "xci") {
@@ -1485,7 +1449,6 @@ void ExternalContentProvider::ProcessNSP(const VirtualFile& file) {
         return;
     }
 
-    // Reject solid NCZ (.nsz without -B): Eden only supports block-compressed NCZ.
     if (!ContainerIsFullyBlockCompressed(nsp)) {
         LOG_DEBUG(Service_FS, "Skipping solid-compressed container: {}", file->GetName());
         return;
@@ -1521,7 +1484,6 @@ VirtualFile ExternalContentProvider::GetEntryUnparsed(u64 title_id, ContentRecor
 }
 
 VirtualFile ExternalContentProvider::GetEntryRaw(u64 title_id, ContentRecordType type) const {
-    // Try to find in AOC (DLC) entries
     {
         const auto it = entries.find({title_id, type, TitleType::AOC});
         if (it != entries.end()) {
@@ -1529,7 +1491,6 @@ VirtualFile ExternalContentProvider::GetEntryRaw(u64 title_id, ContentRecordType
         }
     }
 
-    // Try to find in Update entries
     {
         const auto it = entries.find({title_id, type, TitleType::Update});
         if (it != entries.end()) {
@@ -1593,4 +1554,4 @@ VirtualFile ExternalContentProvider::GetEntryForVersion(u64 title_id, ContentRec
     return nullptr;
 }
 
-} // namespace FileSys
+}

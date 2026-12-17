@@ -44,4 +44,4 @@ ISystemUpdateControl::ISystemUpdateControl(Core::System& system_)
 
 ISystemUpdateControl::~ISystemUpdateControl() = default;
 
-} // namespace Service::NS
+}

@@ -33,7 +33,7 @@ constexpr auto Rscratch0() {
     } else if constexpr (bitsize == 64) {
         return Xscratch0;
     } else {
-        return Xscratch0; //UNREACHABLE();
+        return Xscratch0;
     }
 }
 
@@ -44,7 +44,7 @@ constexpr auto Rscratch1() {
     } else if constexpr (bitsize == 64) {
         return Xscratch1;
     } else {
-        return Xscratch1; //UNREACHABLE();
+        return Xscratch1;
     }
 }
 
@@ -70,4 +70,4 @@ constexpr RegisterList ABI_CALLER_SAVE = 0xffffffff'4000ffff;
 void ABI_PushRegisters(oaknut::CodeGenerator& code, RegisterList rl, std::size_t stack_space);
 void ABI_PopRegisters(oaknut::CodeGenerator& code, RegisterList rl, std::size_t stack_space);
 
-}  // namespace Dynarmic::Backend::Arm64
+}

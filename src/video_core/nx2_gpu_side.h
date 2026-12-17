@@ -11,4 +11,4 @@ constexpr bool On(Opt) {
     return true;
 }
 
-} // namespace VideoCommon::Nx2GpuSide
+}

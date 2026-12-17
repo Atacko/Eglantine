@@ -32,4 +32,4 @@ private:
     Result GetSize(Out<s64> out_size);
 };
 
-} // namespace Service::FileSystem
+}

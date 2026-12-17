@@ -30,4 +30,4 @@ private:
     void GetBatteryChargeInfoFields(HLERequestContext& ctx);
 };
 
-} // namespace Service::PTM
+}

@@ -27,8 +27,8 @@ TEST_CASE("A64: ADD", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x8b020020);  // ADD X0, X1, X2
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x8b020020);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetRegister(0, 0);
     jit.SetRegister(1, 1);
@@ -50,13 +50,13 @@ TEST_CASE("A64: ADD{V,P}", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x0E31B801);  // ADDV b1, v0.8b
-    env.code_mem.emplace_back(0x4E31B802);  // ADDV b2, v0.16b
-    env.code_mem.emplace_back(0x0E71B803);  // ADDV h3, v0.4h
-    env.code_mem.emplace_back(0x4E71B804);  // ADDV h4, v0.8h
-    env.code_mem.emplace_back(0x0EA0BC05);  // ADDP v5.2s, v0.2s, v0.2s
-    env.code_mem.emplace_back(0x4EB1B806);  // ADDV s6, v0.4s
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x0E31B801);
+    env.code_mem.emplace_back(0x4E31B802);
+    env.code_mem.emplace_back(0x0E71B803);
+    env.code_mem.emplace_back(0x4E71B804);
+    env.code_mem.emplace_back(0x0EA0BC05);
+    env.code_mem.emplace_back(0x4EB1B806);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetVector(0, {0x0101010101010101, 0x0101010101010101});
     jit.SetPC(0);
@@ -123,13 +123,13 @@ TEST_CASE("A64: UADDL{V,P}", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x2E303801);  // UADDLV h1, v0.8b
-    env.code_mem.emplace_back(0x6E303802);  // UADDLV h2, v0.16b
-    env.code_mem.emplace_back(0x2E703803);  // UADDLV s3, v0.4h
-    env.code_mem.emplace_back(0x6E703804);  // UADDLV s4, v0.8h
-    env.code_mem.emplace_back(0x2EA02805);  // UADDLP v5.1d, v0.2s
-    env.code_mem.emplace_back(0x6EB03806);  // UADDLV d6, v0.4s
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x2E303801);
+    env.code_mem.emplace_back(0x6E303802);
+    env.code_mem.emplace_back(0x2E703803);
+    env.code_mem.emplace_back(0x6E703804);
+    env.code_mem.emplace_back(0x2EA02805);
+    env.code_mem.emplace_back(0x6EB03806);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetVector(0, {0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF});
     jit.SetPC(0);
@@ -151,13 +151,13 @@ TEST_CASE("A64: SADDL{V,P}", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x0E303801);  // SADDLV h1, v0.8b
-    env.code_mem.emplace_back(0x4E303802);  // SADDLV h2, v0.16b
-    env.code_mem.emplace_back(0x0E703803);  // SADDLV s3, v0.4h
-    env.code_mem.emplace_back(0x4E703804);  // SADDLV s4, v0.8h
-    env.code_mem.emplace_back(0x0EA02805);  // SADDLP v5.1d, v0.2s
-    env.code_mem.emplace_back(0x4EB03806);  // SADDLV d6, v0.4s
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x0E303801);
+    env.code_mem.emplace_back(0x4E303802);
+    env.code_mem.emplace_back(0x0E703803);
+    env.code_mem.emplace_back(0x4E703804);
+    env.code_mem.emplace_back(0x0EA02805);
+    env.code_mem.emplace_back(0x4EB03806);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetVector(0, {0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF});
     jit.SetPC(0);
@@ -179,15 +179,15 @@ TEST_CASE("A64: VQADD", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x6e210c02);  // UQADD v2.16b, v0.16b, v1.16b
-    env.code_mem.emplace_back(0x4e210c03);  // SQADD v3.16b, v0.16b, v1.16b
-    env.code_mem.emplace_back(0x6e610c04);  // UQADD v4.8h,  v0.8h,  v1.8h
-    env.code_mem.emplace_back(0x4e610c05);  // SQADD v5.8h,  v0.8h,  v1.8h
-    env.code_mem.emplace_back(0x6ea10c06);  // UQADD v6.4s,  v0.4s,  v1.4s
-    env.code_mem.emplace_back(0x4ea10c07);  // SQADD v7.4s,  v0.4s,  v1.4s
-    env.code_mem.emplace_back(0x6ee10c08);  // UQADD v8.2d,  v0.2d,  v1.2d
-    env.code_mem.emplace_back(0x4ee10c09);  // SQADD v9.2d,  v0.2d,  v1.2d
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x6e210c02);
+    env.code_mem.emplace_back(0x4e210c03);
+    env.code_mem.emplace_back(0x6e610c04);
+    env.code_mem.emplace_back(0x4e610c05);
+    env.code_mem.emplace_back(0x6ea10c06);
+    env.code_mem.emplace_back(0x4ea10c07);
+    env.code_mem.emplace_back(0x6ee10c08);
+    env.code_mem.emplace_back(0x4ee10c09);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetVector(0, {0x7F7F7F7F7F7F7F7F, 0x7FFFFFFF7FFF7FFF});
     jit.SetVector(1, {0x8010FF00807F0000, 0x8000000080008000});
@@ -212,15 +212,15 @@ TEST_CASE("A64: VQSUB", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x6e212c02);  // UQSUB v2.16b, v0.16b, v1.16b
-    env.code_mem.emplace_back(0x4e212c03);  // SQSUB v3.16b, v0.16b, v1.16b
-    env.code_mem.emplace_back(0x6e612c04);  // UQSUB v4.8h,  v0.8h,  v1.8h
-    env.code_mem.emplace_back(0x4e612c05);  // SQSUB v5.8h,  v0.8h,  v1.8h
-    env.code_mem.emplace_back(0x6ea12c06);  // UQSUB v6.4s,  v0.4s,  v1.4s
-    env.code_mem.emplace_back(0x4ea12c07);  // SQSUB v7.4s,  v0.4s,  v1.4s
-    env.code_mem.emplace_back(0x6ee12c08);  // UQSUB v8.2d,  v0.2d,  v1.2d
-    env.code_mem.emplace_back(0x4ee12c09);  // SQSUB v9.2d,  v0.2d,  v1.2d
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x6e212c02);
+    env.code_mem.emplace_back(0x4e212c03);
+    env.code_mem.emplace_back(0x6e612c04);
+    env.code_mem.emplace_back(0x4e612c05);
+    env.code_mem.emplace_back(0x6ea12c06);
+    env.code_mem.emplace_back(0x4ea12c07);
+    env.code_mem.emplace_back(0x6ee12c08);
+    env.code_mem.emplace_back(0x4ee12c09);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetVector(0, {0x8010FF00807F0000, 0x8000000080008000});
     jit.SetVector(1, {0x7F7F7F7F7F7F7F7F, 0x7FFFFFFF7FFF7FFF});
@@ -245,9 +245,9 @@ TEST_CASE("A64: REV", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0xdac00c00);  // REV X0, X0
-    env.code_mem.emplace_back(0x5ac00821);  // REV W1, W1
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xdac00c00);
+    env.code_mem.emplace_back(0x5ac00821);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetRegister(0, 0xaabbccddeeff1100);
     jit.SetRegister(1, 0xaabbccdd);
@@ -267,8 +267,8 @@ TEST_CASE("A64: REV32", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0xdac00800);  // REV32 X0, X0
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xdac00800);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetRegister(0, 0xaabbccddeeff1100);
     jit.SetPC(0);
@@ -285,9 +285,9 @@ TEST_CASE("A64: REV16", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0xdac00400);  // REV16 X0, X0
-    env.code_mem.emplace_back(0x5ac00421);  // REV16 W1, W1
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xdac00400);
+    env.code_mem.emplace_back(0x5ac00421);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetRegister(0, 0xaabbccddeeff1100);
     jit.SetRegister(1, 0xaabbccdd);
@@ -747,10 +747,10 @@ TEST_CASE("A64: XTN", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x0e212803);  // XTN v3.8b, v0.8h
-    env.code_mem.emplace_back(0x0e612824);  // XTN v4.4h, v1.4s
-    env.code_mem.emplace_back(0x0ea12845);  // XTN v5.2s, v2.2d
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x0e212803);
+    env.code_mem.emplace_back(0x0e612824);
+    env.code_mem.emplace_back(0x0ea12845);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(0, {0x3333222211110000, 0x7777666655554444});
@@ -771,18 +771,16 @@ TEST_CASE("A64: TBL", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x0e000100);  // TBL v0.8b,  { v8.16b                           }, v0.8b
-    env.code_mem.emplace_back(0x4e010101);  // TBL v1.16b, { v8.16b                           }, v1.16b
-    env.code_mem.emplace_back(0x0e022102);  // TBL v2.8b,  { v8.16b, v9.16b                   }, v2.8b
-    env.code_mem.emplace_back(0x4e032103);  // TBL v3.16b, { v8.16b, v9.16b                   }, v3.16b
-    env.code_mem.emplace_back(0x0e044104);  // TBL v4.8b,  { v8.16b, v9.16b, v10.16b          }, v4.8b
-    env.code_mem.emplace_back(0x4e054105);  // TBL v5.16b, { v8.16b, v9.16b, v10.16b          }, v5.16b
-    env.code_mem.emplace_back(0x0e066106);  // TBL v6.8b,  { v8.16b, v9.16b, v10.16b, v11.16b }, v6.8b
-    env.code_mem.emplace_back(0x4e076107);  // TBL v7.16b, { v8.16b, v9.16b, v10.16b, v11.16b }, v7.16b
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x0e000100);
+    env.code_mem.emplace_back(0x4e010101);
+    env.code_mem.emplace_back(0x0e022102);
+    env.code_mem.emplace_back(0x4e032103);
+    env.code_mem.emplace_back(0x0e044104);
+    env.code_mem.emplace_back(0x4e054105);
+    env.code_mem.emplace_back(0x0e066106);
+    env.code_mem.emplace_back(0x4e076107);
+    env.code_mem.emplace_back(0x14000000);
 
-    // Indices
-    // 'FF' intended to test out-of-index
     jit.SetVector(0, {0x000102030405'FF'07, 0x08090a0b0c0d0e0f});
     jit.SetVector(1, {0x000102030405'FF'07, 0x08090a0b0c0d0e0f});
     jit.SetVector(2, {0x100011011202'FF'03, 0x1404150516061707});
@@ -792,7 +790,6 @@ TEST_CASE("A64: TBL", "[a64]") {
     jit.SetVector(6, {0x403010004131'FF'01, 0x4232120243332303});
     jit.SetVector(7, {0x403010004131'FF'01, 0x4232120243332303});
 
-    // Table
     jit.SetVector(8, {0x7766554433221100, 0xffeeddccbbaa9988});
     jit.SetVector(9, {0xffffffffffffffff, 0xffffffffffffffff});
     jit.SetVector(10, {0xeeeeeeeeeeeeeeee, 0xeeeeeeeeeeeeeeee});
@@ -819,18 +816,16 @@ TEST_CASE("A64: TBX", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x0e001100);  // TBX v0.8b,  { v8.16b                           }, v0.8b
-    env.code_mem.emplace_back(0x4e011101);  // TBX v1.16b, { v8.16b                           }, v1.16b
-    env.code_mem.emplace_back(0x0e023102);  // TBX v2.8b,  { v8.16b, v9.16b                   }, v2.8b
-    env.code_mem.emplace_back(0x4e033103);  // TBX v3.16b, { v8.16b, v9.16b                   }, v3.16b
-    env.code_mem.emplace_back(0x0e045104);  // TBX v4.8b,  { v8.16b, v9.16b, v10.16b          }, v4.8b
-    env.code_mem.emplace_back(0x4e055105);  // TBX v5.16b, { v8.16b, v9.16b, v10.16b          }, v5.16b
-    env.code_mem.emplace_back(0x0e067106);  // TBX v6.8b,  { v8.16b, v9.16b, v10.16b, v11.16b }, v6.8b
-    env.code_mem.emplace_back(0x4e077107);  // TBX v7.16b, { v8.16b, v9.16b, v10.16b, v11.16b }, v7.16b
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x0e001100);
+    env.code_mem.emplace_back(0x4e011101);
+    env.code_mem.emplace_back(0x0e023102);
+    env.code_mem.emplace_back(0x4e033103);
+    env.code_mem.emplace_back(0x0e045104);
+    env.code_mem.emplace_back(0x4e055105);
+    env.code_mem.emplace_back(0x0e067106);
+    env.code_mem.emplace_back(0x4e077107);
+    env.code_mem.emplace_back(0x14000000);
 
-    // Indices
-    // 'FF' intended to test out-of-index
     jit.SetVector(0, {0x000102030405'FF'07, 0x08090a0b0c0d0e0f});
     jit.SetVector(1, {0x000102030405'FF'07, 0x08090a0b0c0d0e0f});
     jit.SetVector(2, {0x100011011202'FF'03, 0x1404150516061707});
@@ -840,7 +835,6 @@ TEST_CASE("A64: TBX", "[a64]") {
     jit.SetVector(6, {0x403010004131'FF'01, 0x4232120243332303});
     jit.SetVector(7, {0x403010004131'FF'01, 0x4232120243332303});
 
-    // Table
     jit.SetVector(8, {0x7766554433221100, 0xffeeddccbbaa9988});
     jit.SetVector(9, {0xffffffffffffffff, 0xffffffffffffffff});
     jit.SetVector(10, {0xeeeeeeeeeeeeeeee, 0xeeeeeeeeeeeeeeee});
@@ -867,8 +861,8 @@ TEST_CASE("A64: AND", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x8a020020);  // AND X0, X1, X2
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x8a020020);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetRegister(0, 0);
     jit.SetRegister(1, 1);
@@ -890,10 +884,10 @@ TEST_CASE("A64: Bitmasks", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x3200c3e0);  // ORR W0, WZR, #0x01010101
-    env.code_mem.emplace_back(0x320c8fe1);  // ORR W1, WZR, #0x00F000F0
-    env.code_mem.emplace_back(0x320003e2);  // ORR W2, WZR, #1
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x3200c3e0);
+    env.code_mem.emplace_back(0x320c8fe1);
+    env.code_mem.emplace_back(0x320003e2);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
 
@@ -912,8 +906,8 @@ TEST_CASE("A64: ANDS NZCV", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x6a020020);  // ANDS W0, W1, W2
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x6a020020);
+    env.code_mem.emplace_back(0x14000000);
 
     SECTION("N=1, Z=0") {
         jit.SetRegister(0, 0);
@@ -969,11 +963,11 @@ TEST_CASE("A64: CBZ", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x34000060);  // 0x00 : CBZ X0, label
-    env.code_mem.emplace_back(0x320003e2);  // 0x04 : MOV X2, 1
-    env.code_mem.emplace_back(0x14000000);  // 0x08 : B.
-    env.code_mem.emplace_back(0x321f03e2);  // 0x0C : label: MOV X2, 2
-    env.code_mem.emplace_back(0x14000000);  // 0x10 : B .
+    env.code_mem.emplace_back(0x34000060);
+    env.code_mem.emplace_back(0x320003e2);
+    env.code_mem.emplace_back(0x14000000);
+    env.code_mem.emplace_back(0x321f03e2);
+    env.code_mem.emplace_back(0x14000000);
 
     SECTION("no branch") {
         jit.SetPC(0);
@@ -1004,11 +998,11 @@ TEST_CASE("A64: TBZ", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x36180060);  // 0x00 : TBZ X0, 3, label
-    env.code_mem.emplace_back(0x320003e2);  // 0x04 : MOV X2, 1
-    env.code_mem.emplace_back(0x14000000);  // 0x08 : B .
-    env.code_mem.emplace_back(0x321f03e2);  // 0x0C : label: MOV X2, 2
-    env.code_mem.emplace_back(0x14000000);  // 0x10 : B .
+    env.code_mem.emplace_back(0x36180060);
+    env.code_mem.emplace_back(0x320003e2);
+    env.code_mem.emplace_back(0x14000000);
+    env.code_mem.emplace_back(0x321f03e2);
+    env.code_mem.emplace_back(0x14000000);
 
     SECTION("no branch") {
         jit.SetPC(0);
@@ -1050,8 +1044,8 @@ TEST_CASE("A64: FABD", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x6eb5d556);  // FABD.4S V22, V10, V21
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x6eb5d556);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(10, {0xb4858ac77ff39a87, 0x9fce5e14c4873176});
@@ -1069,10 +1063,10 @@ TEST_CASE("A64: FABS", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4ef8f804);  // FABS v4.8h, v0.8h
-    env.code_mem.emplace_back(0x4ea0f825);  // FABS v5.4s, v1.4s
-    env.code_mem.emplace_back(0x4ee0f846);  // FABS v6.2d, v2.2d
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4ef8f804);
+    env.code_mem.emplace_back(0x4ea0f825);
+    env.code_mem.emplace_back(0x4ee0f846);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(0, {0xffffffffffffffff, 0xffffffffffff8000});
@@ -1093,9 +1087,9 @@ TEST_CASE("A64: FMIN (example)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4ea1f400);  // FMIN.4S V0, V0, V1
-    env.code_mem.emplace_back(0x4ee3f442);  // FMIN.2D V2, V2, V3
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4ea1f400);
+    env.code_mem.emplace_back(0x4ee3f442);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(0, {0x7fc00000'09503366, 0x00000000'7f984a37});
@@ -1117,9 +1111,9 @@ TEST_CASE("A64: FMAX (example)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4e21f400);  // FMAX.4S V0, V0, V1
-    env.code_mem.emplace_back(0x4e63f442);  // FMAX.2D V2, V2, V3
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4e21f400);
+    env.code_mem.emplace_back(0x4e63f442);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(0, {0x7fc00000'09503366, 0x00000000'7f984a37});
@@ -1141,9 +1135,9 @@ TEST_CASE("A64: FMINNM (example)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4ea1c400);  // FMINNM.4S V0, V0, V1
-    env.code_mem.emplace_back(0x4ee3c442);  // FMINNM.2D V2, V2, V3
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4ea1c400);
+    env.code_mem.emplace_back(0x4ee3c442);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(0, {0x7fc00000'09503366, 0x00000000'7f984a37});
@@ -1165,9 +1159,9 @@ TEST_CASE("A64: FMAXNM (example)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4e21c400);  // FMAXNM.4S V0, V0, V1
-    env.code_mem.emplace_back(0x4e63c442);  // FMAXNM.2D V2, V2, V3
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4e21c400);
+    env.code_mem.emplace_back(0x4e63c442);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(0, {0x7fc00000'09503366, 0x00000000'7f984a37});
@@ -1189,8 +1183,8 @@ TEST_CASE("A64: FMAXNM (example 2)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4e3bc6fd);  // FMAXNM.4S V29, V23, V27
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4e3bc6fd);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetFpcr(0x01400000);
@@ -1217,9 +1211,9 @@ TEST_CASE("A64: 128-bit exclusive read/write", "[a64]") {
 
     A64::Jit jit{conf};
 
-    env.code_mem.emplace_back(0xc87f0861);  // LDXP X1, X2, [X3]
-    env.code_mem.emplace_back(0xc8241865);  // STXP W4, X5, X6, [X3]
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xc87f0861);
+    env.code_mem.emplace_back(0xc8241865);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetRegister(3, 0x1234567812345678);
@@ -1243,16 +1237,16 @@ TEST_CASE("A64: CNTPCT_EL0", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0xd53be021);  // MRS X1, CNTPCT_EL0
-    env.code_mem.emplace_back(0xd503201f);  // NOP
-    env.code_mem.emplace_back(0xd503201f);  // NOP
-    env.code_mem.emplace_back(0xd503201f);  // NOP
-    env.code_mem.emplace_back(0xd503201f);  // NOP
-    env.code_mem.emplace_back(0xd503201f);  // NOP
-    env.code_mem.emplace_back(0xd503201f);  // NOP
-    env.code_mem.emplace_back(0xd53be022);  // MRS X2, CNTPCT_EL0
-    env.code_mem.emplace_back(0xcb010043);  // SUB X3, X2, X1
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xd53be021);
+    env.code_mem.emplace_back(0xd503201f);
+    env.code_mem.emplace_back(0xd503201f);
+    env.code_mem.emplace_back(0xd503201f);
+    env.code_mem.emplace_back(0xd503201f);
+    env.code_mem.emplace_back(0xd503201f);
+    env.code_mem.emplace_back(0xd503201f);
+    env.code_mem.emplace_back(0xd53be022);
+    env.code_mem.emplace_back(0xcb010043);
+    env.code_mem.emplace_back(0x14000000);
 
     env.ticks_left = 10;
     CheckedRun([&]() { jit.Run(); });
@@ -1266,8 +1260,8 @@ TEST_CASE("A64: FNMSUB 1", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x1f618a9c);  // FNMSUB D28, D20, D1, D2
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x1f618a9c);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(20, {0xe73a51346164bd6c, 0x8080000000002b94});
@@ -1286,8 +1280,8 @@ TEST_CASE("A64: FNMSUB 2", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x1f2ab88e);  // FNMSUB S14, S4, S10, S14
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x1f2ab88e);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(4, {0x3c9623b101398437, 0x7ff0abcd0ba98d27});
@@ -1307,8 +1301,8 @@ TEST_CASE("A64: FMADD", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x1f5e0e4a);  // FMADD D10, D18, D30, D3
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x1f5e0e4a);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(18, {0x8000007600800000, 0x7ff812347f800000});
@@ -1328,11 +1322,11 @@ TEST_CASE("A64: FMLA.4S(lane)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4f8f11c0);  // FMLA.4S V0, V14, V15[0]
-    env.code_mem.emplace_back(0x4faf11c1);  // FMLA.4S V1, V14, V15[1]
-    env.code_mem.emplace_back(0x4f8f19c2);  // FMLA.4S V2, V14, V15[2]
-    env.code_mem.emplace_back(0x4faf19c3);  // FMLA.4S V3, V14, V15[3]
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4f8f11c0);
+    env.code_mem.emplace_back(0x4faf11c1);
+    env.code_mem.emplace_back(0x4f8f19c2);
+    env.code_mem.emplace_back(0x4faf19c3);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(0, {0x3ff00000'3ff00000, 0x00000000'00000000});
@@ -1358,11 +1352,11 @@ TEST_CASE("A64: FMUL.4S(lane)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4f8f91c0);  // FMUL.4S V0, V14, V15[0]
-    env.code_mem.emplace_back(0x4faf91c1);  // FMUL.4S V1, V14, V15[1]
-    env.code_mem.emplace_back(0x4f8f99c2);  // FMUL.4S V2, V14, V15[2]
-    env.code_mem.emplace_back(0x4faf99c3);  // FMUL.4S V3, V14, V15[3]
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4f8f91c0);
+    env.code_mem.emplace_back(0x4faf91c1);
+    env.code_mem.emplace_back(0x4f8f99c2);
+    env.code_mem.emplace_back(0x4faf99c3);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(14, {0x3ff00000'3ff00000, 0x3ff00000'3ff00000});
@@ -1383,8 +1377,8 @@ TEST_CASE("A64: FMLA.4S (denormal)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4e2fcccc);  // FMLA.4S V12, V6, V15
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4e2fcccc);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(12, {0x3c9623b17ff80000, 0xbff0000080000076});
@@ -1404,8 +1398,8 @@ TEST_CASE("A64: FMLA.4S (0x80800000)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4e38cc2b);  // FMLA.4S V11, V1, V24
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4e38cc2b);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(11, {0xc79b271efff05678, 0xffc0000080800000});
@@ -1419,17 +1413,14 @@ TEST_CASE("A64: FMLA.4S (0x80800000)", "[a64]") {
     REQUIRE(jit.GetVector(11) == Vector{0xc79b271e7fc00000, 0x7fc0000080000000});
 }
 
-// x64 has different rounding behaviour to AArch64.
-// AArch64 performs rounding after flushing-to-zero.
-// x64 performs rounding before flushing-to-zero.
 TEST_CASE("A64: FMADD (0x80800000)", "[a64]") {
     A64TestEnv env;
     A64::UserConfig jit_user_config{};
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x1f0f7319);  // FMADD S25, S24, S15, S28
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x1f0f7319);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(24, {0x00800000, 0});
@@ -1449,9 +1440,9 @@ TEST_CASE("A64: FNEG failed to zero upper", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x2ea0fb50);  // FNEG.2S V16, V26
-    env.code_mem.emplace_back(0x2e207a1c);  // SQNEG.8B V28, V16
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x2ea0fb50);
+    env.code_mem.emplace_back(0x2e207a1c);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(26, {0x071286fde8f34a90, 0x837cffa8be382f60});
@@ -1470,12 +1461,9 @@ TEST_CASE("A64: FRSQRTS", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x5eb8fcad);  // FRSQRTS S13, S5, S24
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x5eb8fcad);
+    env.code_mem.emplace_back(0x14000000);
 
-    // These particular values result in an intermediate value during
-    // the calculation that is close to infinity. We want to verify
-    // that this special case is handled appropriately.
 
     jit.SetPC(0);
     jit.SetVector(5, {0xfc6a0206, 0});
@@ -1494,10 +1482,9 @@ TEST_CASE("A64: SQDMULH.8H (saturate)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4e62b420);  // SQDMULH.8H V0, V1, V2
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4e62b420);
+    env.code_mem.emplace_back(0x14000000);
 
-    // Make sure that saturating values are tested
 
     jit.SetPC(0);
     jit.SetVector(1, {0x7fff80007ffe8001, 0x7fff80007ffe8001});
@@ -1517,10 +1504,9 @@ TEST_CASE("A64: SQDMULH.4S (saturate)", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x4ea2b420);  // SQDMULH.4S V0, V1, V2
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x4ea2b420);
+    env.code_mem.emplace_back(0x14000000);
 
-    // Make sure that saturating values are tested
 
     jit.SetPC(0);
     jit.SetVector(1, {0x7fffffff80000000, 0x7fffffff80000000});
@@ -1545,8 +1531,8 @@ TEST_CASE("A64: This is an infinite loop if fast dispatch is enabled", "[a64]") 
     env.code_mem.emplace_back(0x2ef41c11);
     env.code_mem.emplace_back(0x0f07fdd8);
     env.code_mem.emplace_back(0x9ac90d09);
-    env.code_mem.emplace_back(0xd63f0120);  // BLR X9
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xd63f0120);
+    env.code_mem.emplace_back(0x14000000);
 
     env.ticks_left = 6;
     CheckedRun([&]() { jit.Run(); });
@@ -1558,8 +1544,8 @@ TEST_CASE("A64: EXTR", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x93d8fef7);  // EXTR X23, X23, X24, #63
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x93d8fef7);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetRegister(23, 0);
@@ -1577,26 +1563,26 @@ TEST_CASE("A64: Isolated GetNZCVFromOp", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0xaa1f03f5);  // MOV X21, XZR
-    env.code_mem.emplace_back(0x912a02da);  // ADD X26, X22, #0xa80
-    env.code_mem.emplace_back(0x913662dc);  // ADD X28, X22, #0xd98
-    env.code_mem.emplace_back(0x320003e8);  // MOV W8, #1
-    env.code_mem.emplace_back(0xa9006bfc);  // STP X28, X26, [SP]
-    env.code_mem.emplace_back(0x7200011f);  // TST W8, #1
-    env.code_mem.emplace_back(0xf94007e8);  // LDR X8, [SP, #8]
-    env.code_mem.emplace_back(0x321e03e3);  // MOV W3, #4
-    env.code_mem.emplace_back(0xaa1303e2);  // MOV X2, X19
-    env.code_mem.emplace_back(0x9a881357);  // CSEL X23, X26, X8, NE
-    env.code_mem.emplace_back(0xf94003e8);  // LDR X8, [SP]
-    env.code_mem.emplace_back(0xaa1703e0);  // MOV X0, X23
-    env.code_mem.emplace_back(0x9a881396);  // CSEL X22, X28, X8, NE
-    env.code_mem.emplace_back(0x92407ea8);  // AND X8, X21, #0xffffffff
-    env.code_mem.emplace_back(0x1ac8269b);  // LSR W27, W20, W8
-    env.code_mem.emplace_back(0x0b1b0768);  // ADD W8, W27, W27, LSL #1
-    env.code_mem.emplace_back(0x937f7d01);  // SBFIZ X1, X8, #1, #32
-    env.code_mem.emplace_back(0x2a1f03e4);  // MOV W4, WZR
-    env.code_mem.emplace_back(0x531e7779);  // LSL W25, W27, #2
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xaa1f03f5);
+    env.code_mem.emplace_back(0x912a02da);
+    env.code_mem.emplace_back(0x913662dc);
+    env.code_mem.emplace_back(0x320003e8);
+    env.code_mem.emplace_back(0xa9006bfc);
+    env.code_mem.emplace_back(0x7200011f);
+    env.code_mem.emplace_back(0xf94007e8);
+    env.code_mem.emplace_back(0x321e03e3);
+    env.code_mem.emplace_back(0xaa1303e2);
+    env.code_mem.emplace_back(0x9a881357);
+    env.code_mem.emplace_back(0xf94003e8);
+    env.code_mem.emplace_back(0xaa1703e0);
+    env.code_mem.emplace_back(0x9a881396);
+    env.code_mem.emplace_back(0x92407ea8);
+    env.code_mem.emplace_back(0x1ac8269b);
+    env.code_mem.emplace_back(0x0b1b0768);
+    env.code_mem.emplace_back(0x937f7d01);
+    env.code_mem.emplace_back(0x2a1f03e4);
+    env.code_mem.emplace_back(0x531e7779);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
 
@@ -1610,12 +1596,12 @@ TEST_CASE("A64: Optimization failure when folding ADD", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0xbc4f84be);  // LDR S30, [X5], #248
-    env.code_mem.emplace_back(0x9a0c00ea);  // ADC X10, X7, X12
-    env.code_mem.emplace_back(0x5a1a0079);  // SBC W25, W3, W26
-    env.code_mem.emplace_back(0x9b0e2be9);  // MADD X9, XZR, X14, X10
-    env.code_mem.emplace_back(0xfa5fe8a9);  // CCMP X5, #31, #9, AL
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xbc4f84be);
+    env.code_mem.emplace_back(0x9a0c00ea);
+    env.code_mem.emplace_back(0x5a1a0079);
+    env.code_mem.emplace_back(0x9b0e2be9);
+    env.code_mem.emplace_back(0xfa5fe8a9);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetRegister(0, 0x46e15845dba57924);
@@ -1712,9 +1698,9 @@ TEST_CASE("A64: Cache Maintenance Instructions", "[a64]") {
     jit.SetRegister(0, 0xcafed00d);
     jit.SetRegister(1, 0xcafebabe);
 
-    env.code_mem.emplace_back(0xd50b7520);  // ic ivau, x0
-    env.code_mem.emplace_back(0xd5087621);  // dc ivac, x1
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0xd50b7520);
+    env.code_mem.emplace_back(0xd5087621);
+    env.code_mem.emplace_back(0x14000000);
 
     env.ticks_left = 3;
     CheckedRun([&]() { jit.Run(); });
@@ -1722,7 +1708,7 @@ TEST_CASE("A64: Cache Maintenance Instructions", "[a64]") {
 
 TEST_CASE("A64: Memory access (fastmem)", "[a64]") {
     constexpr size_t address_width = 12;
-    constexpr size_t memory_size = 1ull << address_width;  // 4K
+    constexpr size_t memory_size = 1ull << address_width;
     constexpr size_t page_size = 4 * 1024;
     constexpr size_t buffer_size = 2 * page_size;
     char buffer[buffer_size];
@@ -1744,11 +1730,11 @@ TEST_CASE("A64: Memory access (fastmem)", "[a64]") {
     memset(backing_memory, 0, memory_size);
     memcpy(backing_memory + 0x100, "Lorem ipsum dolor sit amet, consectetur adipiscing elit.", 57);
 
-    env.MemoryWrite(0, 0xA9401404, sizeof(u32));   // LDP X4, X5, [X0]
-    env.MemoryWrite(4, 0xF9400046, sizeof(u32));   // LDR X6, [X2]
-    env.MemoryWrite(8, 0xA9001424, sizeof(u32));   // STP X4, X5, [X1]
-    env.MemoryWrite(12, 0xF9000066, sizeof(u32));  // STR X6, [X3]
-    env.MemoryWrite(16, 0x14000000, sizeof(u32));  // B .
+    env.MemoryWrite(0, 0xA9401404, sizeof(u32));
+    env.MemoryWrite(4, 0xF9400046, sizeof(u32));
+    env.MemoryWrite(8, 0xA9001424, sizeof(u32));
+    env.MemoryWrite(12, 0xF9000066, sizeof(u32));
+    env.MemoryWrite(16, 0x14000000, sizeof(u32));
     jit.SetRegister(0, 0x100);
     jit.SetRegister(1, 0x1F0);
     jit.SetRegister(2, 0x10F);
@@ -1770,9 +1756,9 @@ TEST_CASE("A64: SQRDMULH QC flag when output invalidated", "[a64]") {
     jit_user_config.callbacks = &env;
     A64::Jit jit{jit_user_config};
 
-    env.code_mem.emplace_back(0x0fbcd38b);  // SQRDMULH.2S V11, V28, V28[1]
-    env.code_mem.emplace_back(0x7ef0f8eb);  // FMINP.2D    D11, V7
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x0fbcd38b);
+    env.code_mem.emplace_back(0x7ef0f8eb);
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetPC(0);
     jit.SetVector(7, {0xb1b5'd0b1'4e54'e281, 0xb4cb'4fec'8563'1032});
@@ -1787,9 +1773,6 @@ TEST_CASE("A64: SQRDMULH QC flag when output invalidated", "[a64]") {
 }
 
 TEST_CASE("A64: SDIV maximally", "[a64]") {
-    // No indication of this overflow case is produced, and the 32-bit result written to
-    // R[d] must be the bottom 32 bits of the binary representation of +231.
-    // So the result of the division is 0x80000000.
     A64TestEnv env;
     A64::UserConfig jit_user_config{};
     jit_user_config.callbacks = &env;
@@ -1828,7 +1811,6 @@ TEST_CASE("A64: SDIV maximally (Immediate)", "[a64]") {
         code.MOVZ(X11, 0x8000);
         code.MOVZ(X10, 0x0000);
 
-        // 0xffff_ffff
         code.MOV(X0, X12);
         code.LSL(X0, X0, 16);
         code.ORR(X0, X0, X12);
@@ -1837,7 +1819,6 @@ TEST_CASE("A64: SDIV maximally (Immediate)", "[a64]") {
         code.LSL(X0, X0, 16);
         code.ORR(X0, X0, X12);
 
-        // 0x8000_0000
         code.MOV(X1, X11);
         code.LSL(X1, X1, 16);
         code.ORR(X1, X1, X10);
@@ -1846,12 +1827,10 @@ TEST_CASE("A64: SDIV maximally (Immediate)", "[a64]") {
         code.LSL(X1, X1, 16);
         code.ORR(X1, X1, X10);
 
-        // 0xffff_ffff
         code.MOV(X3, X12);
         code.LSL(X3, X3, 16);
         code.ORR(X3, X3, X12);
 
-        // 0x8000_0000
         code.MOV(X4, X11);
         code.LSL(X4, X4, 16);
         code.ORR(X4, X4, X10);
@@ -1874,9 +1853,6 @@ TEST_CASE("A64: SDIV maximally (Immediate)", "[a64]") {
     }
 }
 
-// Restricted register set required to trigger:
-// const HostLocList any_gpr = { HostLoc::RAX, HostLoc::RBX, HostLoc::RCX, HostLoc::R13, HostLoc::R14 };
-// const HostLocList any_xmm = { HostLoc::XMM1, HostLoc::XMM2, HostLoc::XMM3, HostLoc::XMM4, HostLoc::XMM5, HostLoc::XMM6 };
 TEST_CASE("A64: rand1", "[a64]") {
     A64TestEnv env;
     A64::UserConfig jit_user_config{};
@@ -1884,7 +1860,7 @@ TEST_CASE("A64: rand1", "[a64]") {
     A64::Jit jit{jit_user_config};
 
     env.code_mem = {0x2ea2e69a, 0x6f7168e7, 0x7eb0f816, 0x6ebd369d, 0x1e65c302, 0x1e63011c, 0x1e67c349, 0x0f861bd6, 0x9e59cbbc, 0x5e61cb8b, 0x6e218b01, 0x4eb2409f, 0x7f7c2452, 0x7e207a8d, 0xd503369f};
-    env.code_mem.emplace_back(0x14000000);  // B .
+    env.code_mem.emplace_back(0x14000000);
 
     jit.SetRegister(0, 0x67e1d59cc30a788c);
     jit.SetRegister(1, 0x0e771a2a79dfb060);
@@ -1994,7 +1970,7 @@ TEST_CASE("A64: rand1", "[a64]") {
 
 TEST_CASE("A64: rand3", "[a64]") {
     constexpr size_t address_width = 12;
-    constexpr size_t memory_size = 1ull << address_width;  // 4K
+    constexpr size_t memory_size = 1ull << address_width;
     constexpr size_t page_size = 4 * 1024;
     constexpr size_t buffer_size = 2 * page_size;
     char buffer[buffer_size];
@@ -2014,21 +1990,19 @@ TEST_CASE("A64: rand3", "[a64]") {
     A64::Jit jit{config};
     memset(backing_memory, 0, memory_size);
 
-    // cat rand2.txt | awk '{print "env.code_mem.emplace_back(0x"$2"); // "$0}' > rand2-out.tx
-    env.MemoryWrite(100, 0x58028edd, sizeof(u32)); // 0000000000000084  58028edd      ldr     x29, #20952
-    env.MemoryWrite(104, 0x14000000, sizeof(u32)); // 0000000000000ea4  14000000      b       #0
+    env.MemoryWrite(100, 0x58028edd, sizeof(u32));
+    env.MemoryWrite(104, 0x14000000, sizeof(u32));
 
     jit.SetPC(100);
     jit.SetPstate(0xb0000000);
     jit.SetFpcr(0x01000000);
     env.ticks_left = 110;
-    //fmt::print("{}", jit.Disassemble());
     CheckedRun([&]() { jit.Run(); });
 }
 
 TEST_CASE("A64: rand2", "[a64][.]") {
     constexpr size_t address_width = 12;
-    constexpr size_t memory_size = 1ull << address_width;  // 4K
+    constexpr size_t memory_size = 1ull << address_width;
     constexpr size_t page_size = 4 * 1024;
     constexpr size_t buffer_size = 2 * page_size;
     char buffer[buffer_size];
@@ -2048,7 +2022,6 @@ TEST_CASE("A64: rand2", "[a64][.]") {
     A64::Jit jit{config};
     memset(backing_memory, 0, memory_size);
 
-    // cat rand2.txt | awk '{print "env.code_mem.emplace_back(0x"$2"); // "$0}' > rand2-out.tx
     static constexpr std::array<uint32_t, 4096> code32 = {0xea80f352, 0x6e65e59d, 0x1e20c343, 0x2e3a7192, 0x2e267249, 0xd500405f, 0x6f01f461, 0x6eb684fc, 0x58028edd, 0x0ea5f5b6, 0x0ea069fb, 0x2e769517, 0x5e066063, 0x1e65c3f5, 0x4f00ff52, 0x93401cf6, 0x1e274248, 0x6f67aaf5, 0x5e0c0782, 0x5ef43f3c, 0x2e6595b7, 0x4e20590f, 0xb35aa451, 0x6ee2c5ed, 0x4e32bf46, 0x2ea1ba8f, 0x2f68a85e, 0x9237d90a, 0x5e23dd10, 0x0e762e32, 0x4e31a8cf, 0xce1f3360, 0x781a4ac0, 0x13834066, 0x5fa8101c, 0x6f7c5594, 0x0e71bb68, 0xbc0b3e8f, 0x785dbbda, 0x6f51e794, 0xce50af75, 0x1ad728ec, 0x6ee0da4c, 0xb84efa14, 0x2eb3f613, 0x4e287ade, 0x4eb8c734, 0x2e83f4e8, 0x0e397c80, 0xd08f93f8, 0xce718e48, 0x0f672a0d, 0x2e9edd40, 0x0e14128b, 0x6f5942e6, 0x8b3a0f03, 0x3c5d16b9, 0x7f7e3743, 0x4f4c54e4, 0x0ea0a9e9, 0x9e59dbe6, 0x6e7ddcd3, 0xcec08377, 0x9ba759f8, 0x2ea5046e, 0x0e24c569, 0xb8979780, 0x4e31b98c, 0x4efe4f46, 0x4ea7c762, 0x7e61c9c6, 0x6e30c880, 0x1ada0c25, 0x4e603a2f, 0xda9d7218, 0x0d40c5d9, 0x5e214b05, 0x9ba9efc5, 0x5e61b81e, 0x6e7bc31c, 0x0e61a163, 0x9e5832d2, 0x4e772248, 0x4e3d17c8, 0x92624f60, 0x7a1a02dc, 0x79891f65, 0x6eb45036, 0x0e321ee8, 0x4e2566f0, 0x4ea02b9b, 0x0f9dcb3d, 0x2e21b9f9, 0x0e21a8c3, 0xda1700bd, 0x6ea0fb38, 0x7e607a0b, 0x72845817, 0x7f61068e, 0x0d60e529, 0x4ea0ca5c, 0x1a94b20f, 0x8b87419d, 0x7ea9ed71, 0x2ea1a86e, 0x4d40c4da, 0x5ea0eada, 0x784ba96e, 0x7eb6ee02, 0x3db1c710, 0x0e217836, 0x7ee0bb96, 0x4e786c08, 0x4e976a08, 0x489ffe86, 0x4e79fc9b, 0x0e21cbce, 0x5ef7fc65, 0x4ea1286d, 0xd29c771e, 0x6f5c2839, 0x0ea00a9d, 0x6ee44c06, 0x5ee1d858, 0x5ef2fda6, 0x7eb0c9fe, 0x7f762791, 0x2e212ae6, 0x4e61c9db, 0x13003c57, 0x5ee1b8f8, 0x0f2396d2, 0x6ea0db1e, 0x0e71ba82, 0xab29c807, 0x6ef8f8b3, 0x1f18d4a1, 0x0e261d15, 0x1e290081, 0x1b0c7d12, 0x4e7771c3, 0xf845f1e4, 0x4d40c9e8, 0xce778452, 0x6eb9879d, 0x6e21c93d, 0xcec0829f, 0x52a0969f, 0x1e772b4f, 0x7ee1da88, 0x5f52fe0a, 0x7f3387b1, 0x5e214850, 0x1e65c025, 0x0e2ca294, 0x2e614829, 0x1e640077, 0x9e240048, 0x4ebe9537, 0x9bb7925e, 0x38b669c5, 0x2840d089, 0x6f43e648, 0x2e662d28, 0x4eabaff3, 0x6e734cc7, 0x0e31baee, 0x7ee0d93c, 0x5e282bde, 0x7e21bba4, 0x4e6c75fa, 0x5ac01217, 0x7f4304af, 0x1e7878ed, 0x1ada2196, 0x7ee1aba3, 0x93407f3c, 0x4f6c34eb, 0x6e3447a9, 0x7e7ae545, 0x5e0802bb, 0x6eeae63a, 0x7ee1da62, 0x5e280bb3, 0xf81d4009, 0x1e603b21, 0x5e281a14, 0x6eb0a99b, 0x1e266a25, 0x0d60cafe, 0x0e0b6194, 0x7a4ed2c5, 0x92b762ec, 0x4e6b5749, 0x3c16a6e5, 0x4ea0a92b, 0x0fa58b6a, 0x5f76148c, 0x6e30c95f, 0x1e6540fd, 0x5e28e40f, 0x0d403fd4, 0x7e30da36, 0x7fda9b51, 0x2ea04bde, 0x1e25c3d2, 0x1ee0434c, 0x5e21d8e7, 0x5ee1ba51, 0x5e61aba9, 0x4e2849fb, 0x5ee098ea, 0x4e60f63d, 0x0f280443, 0x5ee0da27, 0x2e78a6ce, 0x78054afc, 0x4e14286b, 0x4e218bd8, 0x2a3d2551, 0x3a04017a, 0x5f4317cd, 0x0e604a37, 0x9a834614, 0x0e2edf4d, 0x7a51a0a0, 0x5f8e9043, 0x6ea06bb2, 0xaa2857dd, 0x7a1903fc, 0x301ba9ba, 0x9ac929cd, 0x4e061ff0, 0x2e38fcfc, 0x0e2f614a, 0x7ee0d8e4, 0x6e73afda, 0x7f4156f7, 0x0e6078bf, 0x4ee1d9ed, 0x93403fbe, 0xce6f8640, 0x4e3855e3, 0x6f76fe23, 0x112466e8, 0x1e358a90, 0x7f45272c, 0x6ea19a9d, 0x8a696350, 0x1e3900f6, 0x5e61c866, 0x0e3fbfd0, 0x5ee09ad0, 0x0e651d27, 0x4dffc35e, 0x2e20c6ce, 0x0fbe118d, 0x1e656a15, 0xd1357365, 0x0e20a847, 0xce4a835c, 0x4e203905, 0x2e60090d, 0x7f4a27bb, 0x1e64c316, 0xce7d86a4, 0x7ebded2d, 0x6e70a97e, 0x4eb9a42b, 0x0e209bef, 0x6f151730, 0x0e7e30f7, 0x4e724509, 0xd503375f, 0xce58b6ae, 0x5e21a9b8, 0xcb2ca538, 0x5ac01131, 0x6ea19a24, 0xeb40c8b3, 0xc8df7d65, 0x78108341, 0x3218ab9b, 0x0f3da7dd, 0x2e003089, 0x4e21cab5, 0x8aa5c924, 0x1a94950c, 0x123e506f, 0x13117e37, 0x1ee6005b, 0x5ac00647, 0x5eec8cd5, 0x7ef0fb3d, 0x9223272a, 0x5ee0cb02, 0x6e66071d, 0x6ea1dbbf, 0x5e61c903, 0x5ac015ea, 0x93db6206, 0x7e62b5e3, 0x6ea0c87b, 0xdac0090e, 0x48df7d90, 0x6e206ba5, 0x9e2503c2, 0x6e25fc89, 0x4d60e2db, 0x1e3e22a0, 0x2eb81c19, 0x7856ea00, 0x5fbfb22d, 0x1e630244, 0x4e202a83, 0x1f50a722, 0x7f7b55d2, 0x0fae89b9, 0x4e781d73, 0xce738c3a, 0x4f15a591, 0x6e21c7e1, 0x586ff77e, 0x8a5d3592, 0x93401c67, 0x5e61cb86, 0xce6bc2c1, 0x6e393f10, 0x9bb70ec3, 0xdac0098c, 0x4da84b95, 0x7f494476, 0x9ace5c11, 0x7e61ca14, 0x4f7a60ef, 0x1ad32b39, 0x0ea3777f, 0x5e61da7f, 0x4f1404e2, 0x4e3244e2, 0x6e1b1ceb, 0x0dee5aac, 0x4e2f9dc4, 0x5ea1b8c3, 0x1e59f863, 0xd500403f, 0x4e3ae7d0, 0x4ef5c6ea, 0x08dffe3b, 0x6e36f4f6, 0x2e764f29, 0x0e726f23, 0x5f42375b, 0x7f71fc40, 0x6e618aad, 0x93403e5b, 0x0e205976, 0x0e7250c4, 0x6eb0abc9, 0x2e2049f0, 0x5f14754d, 0x7f6ce468, 0x6f950bbe, 0x6e31aa47, 0x4eb83396, 0x0dccc952, 0x2ea1ca90, 0xce69c701, 0xb0bed69e, 0x7c5dec39, 0x4e2868a2, 0x0e591b08, 0x5f34e6dd, 0x3a449184, 0x5e3ce6de, 0x4ea149b7, 0x4e7ad29b, 0xba198503, 0x1f683e8f, 0xfa52f2a7, 0x6e30dffc, 0x4e6c3d17, 0x2eae3248, 0xd503349f, 0x1e60002c, 0x0f180680, 0x9e240049, 0x6f75774e, 0xa90d8678, 0x9ad924c4, 0x7eb0f85b, 0x0e205aaf, 0x7ee08899, 0x5f4bffd8, 0x1b0ff5f3, 0x4ee11dcd, 0x2e218948, 0x0dcb2733, 0x4eac107c, 0x4ea04a53, 0x4e287b44, 0x0e60b82a, 0x5ee0ebbc, 0xce454ff1, 0x5e1761e7, 0x5e09202f, 0x0e0c0754, 0x1e72e6b9, 0x7e21da70, 0x0fbdb20c, 0x5efb8c84, 0xd500401f, 0x3a47526e, 0x1e680acf, 0x7f7375fc, 0xf80522da, 0x4ee60c02, 0x4d40c2e7, 0x6f89096b, 0x7ee1bb6e, 0x5e280b4a, 0x1e3120c8, 0x7eb2ef96, 0x4fd012dd, 0x0f3027ef, 0x4e2078a8, 0xd503201f, 0x2e2312d9, 0x6ebf1c6e, 0x5ee1f8df, 0x4e607a46, 0x6e30c877, 0x6c09d2d1, 0x4e61abd8, 0x0e35267e, 0x6ac17728, 0x0e861aa0, 0x6f63fe26, 0x6f157628, 0x6f30a5f9, 0x4d60cc0c, 0x4e21cb59, 0x2e68a3fb, 0x7efae601, 0x6ea0f82c, 0x9b25ec12, 0x1a1a0305, 0x0e043fe1, 0x6e73c0ed, 0x6ea1b8c0, 0x7e20380b, 0x0f0534e8, 0x1f56bc7d, 0xba0c0128, 0x1e672160, 0x6e7b259b, 0x7ee07b5d, 0x9a820443, 0x4e040581, 0x2f1d87e8, 0x1acd2f5b, 0x6e20794f, 0x2e6a3c93, 0xc8dffe13, 0xce5ab1c6, 0x6eea55f6, 0x4ea039b3, 0x0d602fec, 0x2e246e2f, 0x7857be39, 0xb80608fb, 0x1e67c017, 0x9bcf7f63, 0x0f92d857, 0x5e0812f7, 0x1e210172, 0x7e6128e9, 0x7ea94d41, 0x981179e1, 0x1effb018, 0x2e600828, 0x0eb9c6b2, 0x6ee1baae, 0x4ea0db28, 0x2ea1487b, 0x4ea6c7f0, 0x2e2374c7, 0x7e30d8dd, 0xb9991fa7, 0x4e791e3e, 0x889f7c4b, 0x0e6c753c, 0x1e740ad1, 0x1e244324, 0x1ef33010, 0x5ac01102, 0x9bd97fba, 0x6e290143, 0x1e2220d8, 0x4d8d5aee, 0x6f28570b, 0xfa4ab0c1, 0xdac00b14, 0x7ea1a90e, 0x2e3027d8, 0x6f25a733, 0x4e61a96e, 0x4e1a2fcb, 0x0e22fe0a, 0xc8df7cd0, 0x5e280a55, 0x4e012b20, 0x7e70dbf4, 0x520c5a4e, 0x6ea6c57f, 0x0e861af8, 0xd503233f, 0x889ffe3c, 0x5e274ea9, 0x4e21a89a, 0x0e170c02, 0x6efd4c0b, 0xd5033ebf, 0x6e61a92c, 0x2e205b72, 0x789fb828, 0x0e626e94, 0x2ea6724c, 0x9a10028b, 0x2c6c51fc, 0x5a9de6b9, 0x6e6881f3, 0x5ee0ea6b, 0x0faec36e, 0x0e955bca, 0x1acf206d, 0x7f6f571b, 0x4e286930, 0x12b41ceb, 0x1e770b7a, 0x0ea18ac2, 0x5e282aaf, 0xf2b7fa1e, 0x1ac34311, 0x13167d11, 0x4ea63412, 0x6e758038, 0x2f1d85d6, 0x0f275480, 0x0ead6c71, 0x6e204b69, 0x1e6303f4, 0x5e0031ef, 0x13001e40, 0x7a16006f, 0x6e6ae4c0, 0x0f0f242f, 0x6e674f50, 0x4e606b7a, 0x7e6ee684, 0x1e6b5957, 0x7ea1bbab, 0x7ea0b6cb, 0xce4da241, 0x0ea1b953, 0x0eb2af4b, 0x9ac309d0, 0x6e61d8bd, 0x5ea0d890, 0x5f47d1e7, 0xfa5981ca, 0x1e7f7959, 0x6ef24dd8, 0x0e0a41d1, 0x5ee0e898, 0x4e6038e2, 0x13097d65, 0x6f839088, 0x9e290265, 0x0e208824, 0x2e65af79, 0x6f36a561, 0x9ad3204b, 0x0e21482e, 0x1e24431d, 0xd50330bf, 0x0df641aa, 0x6e602a83, 0xce30505f, 0x5e025238, 0xd503201f, 0x4e608880, 0x4de9c38d, 0x5e0f5348, 0x6eb48ca9, 0x50fda31b, 0x2e251eec, 0x7842ba50, 0xd8a1cd86, 0x2ea09862, 0x0ea09983, 0x2ea333b0, 0x0ea6032c, 0x4f94801b, 0x7e3ee57d, 0x38135e4f, 0xd8fdd9dd, 0x5ee0fcde, 0x9e64033d, 0x6e37f547, 0x6e3dd7ef, 0x13003f3d, 0x0e602f9f, 0x4e7ad014, 0x9b3b6857, 0x5ea0cb67, 0x0eb31c9f, 0x4e7c5372, 0x5e61b8c0, 0x0ea19b23, 0x0ee6e1df, 0x6e63a626, 0x2f139405, 0x7eb0f96d, 0x9e588c63, 0x2e714c3a, 0x6e8c941e, 0x0f61b331, 0x6f01f625, 0x4e78d4ea, 0x6f403709, 0x1a0300da, 0xda0102c8, 0x7e61d9fd, 0xb89469bb, 0x0c838780, 0x2e60a590, 0x4dfd29e1, 0x4e150f2e, 0xce2810bc, 0x5f541591, 0x9ee60259, 0x2eb40e56, 0x5e014027, 0x2ef71faf, 0x4e2d452f, 0x5ee0a813, 0x4eb03301, 0x38443acf, 0x6eabd502, 0x0e2ee71e, 0x5a960364, 0xce7ec596, 0x7efbed09, 0x4ef42ea2, 0x0eb30ea5, 0x5ee0d9f8, 0x6f513552, 0xf89eb3fa, 0x7ea2eca6, 0x9b00cc19, 0xf897409e, 0x1e73485f, 0x381afa77, 0x0f169f3b, 0x5ee1aa70, 0x5e1803ee, 0x0dbf5a4c, 0xce78c7a6, 0x9b0b260c, 0x2ef8fa19, 0x6e70aa4b, 0xce45b805, 0x2ea08e86, 0x4ee0bafd, 0x2ea09a1f, 0x4e218900, 0x6e744f13, 0xce518653, 0xf81b7a68, 0xce45ac5e, 0x7e62e416, 0x1a1b02b6, 0x7e21db48, 0x381daaaf, 0x6b2c0987, 0x0e2ec651, 0x4eae8502, 0x9bde7ca0, 0x6f47201f, 0x7e61a8a3, 0x6e60d5db, 0x4e2879de, 0xf81d194e, 0x4f1b8d05, 0x4d0048b2, 0x6e203be9, 0x4e3e7eb1, 0x0e260ef8, 0x2e688518, 0x7e3fec46, 0xdac00843, 0xf85c8917, 0x2e212a0f, 0x0e8196da, 0xd503359f, 0xce4c81f2, 0x6ee19992, 0x6e21ca79, 0x4d40c1d2, 0x4f5816ef, 0x4e34c3ea, 0x4df7c283, 0x7ef7eeb6, 0x18e276ce, 0xab0d21c0, 0xd5032f7f, 0x4ea00dbf, 0x5ac01251, 0xd0121955, 0x7f1495e4, 0x7ef0fa11, 0x5e24dd9c, 0x9add25b5, 0x0eb2bdef, 0x9e1977c7, 0x6f4b26bd, 0x0e200a9c, 0x9b4f7c00, 0x0ea0392e, 0x7e212a2c, 0x0b248b90, 0x1acc27a1, 0x2e701c90, 0x5ee1b870, 0x5e280aba, 0x5ea0780e, 0x1e264246, 0x4e052d04, 0x0e731dc4, 0xce461997, 0x9a9e9413, 0x3d462048, 0x5ea1fac5, 0x2ea0c8c4, 0x9a030280, 0x2ebda4b8, 0x5eef8614, 0x6eadc4e0, 0xbd035a8f, 0x4e606b84, 0x4eb1aba1, 0x4e286928, 0x4e2858cc, 0x9add0ce9, 0x4e070d65, 0x5fd399d5, 0x0f03fde7, 0x6ee90c74, 0x4ef8e31e, 0x381d986a, 0x5ea0ebf4, 0x5ea0d87e, 0x2e76ac9e, 0x6eb36cd4, 0x2e6e1c4c, 0x2e2feebc, 0x1ace4b03, 0x5ee0db12, 0x5ea0e9b1, 0x2e1c32d5, 0x5fa49a09, 0x0e258737, 0x7e21ca8e, 0xce4f9988, 0x5f7f56a6, 0x0e739766, 0x4e28586c, 0x6e619908, 0xd500401f, 0xf88b9252, 0x6e251c8e, 0x9e20015b, 0x7f1486b9, 0x717c339b, 0x1f31ff70, 0x4ea0eb62, 0x9acb0926, 0x489f7d85, 0x4e209b54, 0x2e84cf03, 0x2e65946c, 0x0e7d80cd, 0xc8dffecc, 0xce668bd8, 0x6e2188af, 0xeb4ada34, 0x2b25ec33, 0x0d40e6e7, 0x4eb2c757, 0x4ec82ad0, 0x7e21cb0a, 0x0e21a847, 0x4e0b1ec0, 0x381e6ac0, 0x6e61c8f5, 0x0f10071c, 0x2ee21daa, 0x5e61ab31, 0x6e218892, 0x2e7e7cb5, 0x6f2826aa, 0x7f6b54df, 0x4eaa2620, 0xdac00034, 0x4f6477be, 0x7e6148ea, 0x4eef1f57, 0x78459aeb, 0x2ebc3f10, 0x2e35f4eb, 0x4fbf19ce, 0xd8d0e58e, 0x2e21bbc7, 0x6ee0cab6, 0x9bc57e3f, 0x2f854037, 0x4e92181c, 0x6e6d1f89, 0x0f305545, 0x4ee19a57, 0x0e887bdf, 0x5e1a4185, 0x7ef0c821, 0x2eb6607c, 0x2ea0d9b8, 0x9e0380f4, 0x2ebf1c83, 0x1e62597d, 0x7f6e2548, 0x5ac00205, 0x4e616adb, 0xce638b8c, 0x5e1653cf, 0x2e6069be, 0x0e2ac641, 0x1e33c76f, 0xce44956d, 0x9bb90d31, 0x1e24c20a, 0x7ee038c1, 0x93407e5e, 0x4e280127, 0xc8df7f7d, 0xba42f263, 0x1e6f199c, 0x6e212889, 0x6e92f60e, 0x6ebdc499, 0x8b9acbf8, 0x4d40c581, 0x3a020250, 0x6e6a6716, 0x9248403b, 0x9081ffea, 0x4e603856, 0x9ad1242b, 0x6f270579, 0x1a070349, 0xcec08133, 0xd503305f, 0x5a1a00ca, 0x2e60b8a2, 0x0e5f28fd, 0x0e31a3da, 0x7e61cbc1, 0xd503399f, 0x5f5e54aa, 0x0eb8bdea, 0x4eba8f10, 0x4e2a2e60, 0x2f3da7d6, 0x1e58e297, 0x6e71aa3e, 0x6b86701a, 0xce4fa5e6, 0x4ee7c463, 0x8a79307f, 0x0ebea541, 0x2e218af4, 0x4e774f8a, 0xb9b95dc5, 0x6e61abd5, 0x4dd1e814, 0x4da72098, 0x98307582, 0x3a512101, 0x7ef95497, 0x1ace5535, 0x5a0c0349, 0x4e28581b, 0x6ebf1c02, 0x5ea1da23, 0x1e274314, 0x5e25dd29, 0x6e75f594, 0x6eaf6ed5, 0x4e214abe, 0x4e064172, 0x2e21c8f4, 0xf84c5b08, 0x1e244312, 0x14000000};
     for (size_t i = 0; i < code32.size(); ++i)
         env.MemoryWrite(100 + i, code32[i], sizeof(u32));
@@ -2173,17 +2146,13 @@ TEST_CASE("A64: SABD", "[a64]") {
     code.SABD(V2.S4(), V7.S4(), V8.S4());
 
     constexpr std::array<Vector, 9> vectors = {
-        // expected output vectors (int8, int16, int32)
         Vector{0xa8'4a'cd'0f'7b'2b'78'49, 0x00'ff'88'01'29'34'10'1d},
         Vector{0x1b8c'83cc'4640'37e5, 0x1696'ab90'3d96'2155},
         Vector{0x1c656335'733d91c4, 0x1a488da4'b025dc65},
-        // int8 input vectors  [3-4]
         Vector{0x81'60'7e'60'c4'd6'20'34, 0x12'7f'f7'00'3f'db'0b'a0},
         Vector{0x29'16'b1'6f'3f'ab'a8'7d, 0x12'80'7f'ff'16'0f'fb'83},
-        // int16 input vectors [5-6]
         Vector{0x8bbd'c450'2dd9'7179, 0xf171'966c'33f2'423b},
         Vector{0xa749'481c'e799'3994, 0xdadb'41fc'f65c'20e6},
-        // int32 input vectors [7-8]
         Vector{0x57816e27'df8b9293, 0xe1808186'495e497a},
         Vector{0x73e6d15c'52c92457, 0xfbc90f2a'99386d15},
     };
@@ -2203,7 +2172,6 @@ TEST_CASE("A64: SABD", "[a64]") {
     CHECK(jit.GetVector(1) == vectors[1]);
     CHECK(jit.GetVector(2) == vectors[2]);
 
-    // ensure the correct results are not being produced randomly
     jit.SetPC(0);
     jit.SetVectors(std::array<Vector, 32>{});
     jit.SetVector(3, vectors[4]);
@@ -2335,10 +2303,8 @@ TEST_CASE("A64: {S,U}MIN.S, {S,U}MAX.S", "[a64]") {
     code.UMAX(V15.S4(), V1.S4(), V0.S4());
 
     constexpr std::array<Vector, 6> vectors = {
-        // initial input vectors [0-1]
         Vector{0x7FFFFFFF'00000002, 0x76543209'01234567},
         Vector{0x80000000'00000003, 0x76543210'F1234567},
-        // expected output vectors [2-5]
         Vector{0x80000000'00000002, 0x76543209'F1234567},
         Vector{0x7FFFFFFF'00000002, 0x76543209'01234567},
         Vector{0x7FFFFFFF'00000003, 0x76543210'01234567},
@@ -2381,10 +2347,8 @@ TEST_CASE("A64: {S,U}MIN.H, {S,U}MAX.H", "[a64]") {
     code.UMAX(V15.H8(), V1.H8(), V0.H8());
 
     constexpr std::array<Vector, 6> vectors = {
-        // initial input vectors [0-1]
         Vector{0x0123'0000'0002'7FFE, 0x8764'0123'7FFF'FFFE},
         Vector{0xF123'FFFF'0003'7FFF, 0x8765'0124'8000'FFFF},
-        // expected output vectors [2-5]
         Vector{0xF123'FFFF'0002'7FFE, 0x8764'0123'8000'FFFE},
         Vector{0x0123'0000'0002'7FFE, 0x8764'0123'7FFF'FFFE},
         Vector{0x0123'0000'0003'7FFF, 0x8765'0124'7FFF'FFFF},
@@ -2427,10 +2391,8 @@ TEST_CASE("A64: {S,U}MIN.B, {S,U}MAX.B", "[a64]") {
     code.UMAX(V15.B16(), V1.B16(), V0.B16());
 
     constexpr std::array<Vector, 6> vectors = {
-        // initial input vectors [0-1]
         Vector{0x40'70'F0'A0'02'7E'7F'FE, 0xC2'B0'7E'7F'00'18'9A'12},
         Vector{0x41'71'F1'A1'03'7F'80'FF, 0xC3'B1'82'81'FF'81'99'34},
-        // expected output vectors [2-5]
         Vector{0x40'70'F0'A0'02'7E'80'FE, 0xC2'B0'82'81'FF'81'99'12},
         Vector{0x40'70'F0'A0'02'7E'7F'FE, 0xC2'B0'7E'7F'00'18'99'12},
         Vector{0x41'71'F1'A1'03'7F'7F'FF, 0xC3'B1'7E'7F'00'18'9A'34},
@@ -2472,10 +2434,8 @@ TEST_CASE("A64: {S,U}MINP.S, {S,U}MAXP.S", "[a64]") {
     code.UMAXP(V9.S4(), V0.S4(), V1.S4());
 
     constexpr std::array<Vector, 12> vectors = {
-        // initial input vectors [0-1]
         Vector{0x00000003'00000002, 0xF1234567'01234567},
         Vector{0x80000000'7FFFFFFF, 0x76543210'76543209},
-        // expected output vectors [2-9]
         Vector{0x80000000'00000002, 0},
         Vector{0x7FFFFFFF'00000002, 0},
         Vector{0xF1234567'00000002, 0x76543209'80000000},
@@ -2484,7 +2444,6 @@ TEST_CASE("A64: {S,U}MINP.S, {S,U}MAXP.S", "[a64]") {
         Vector{0x80000000'00000003, 0},
         Vector{0x01234567'00000003, 0x76543210'7FFFFFFF},
         Vector{0xF1234567'00000003, 0x76543210'80000000},
-        // input vectors with elements swapped pairwise [10-11]
         Vector{0x00000002'00000003, 0x01234567'F1234567},
         Vector{0x7FFFFFFF'80000000, 0x76543209'76543210},
     };
@@ -2505,8 +2464,6 @@ TEST_CASE("A64: {S,U}MINP.S, {S,U}MAXP.S", "[a64]") {
     CHECK(jit.GetVector(8) == vectors[8]);
     CHECK(jit.GetVector(9) == vectors[9]);
 
-    // run the same tests again but with the input vectors swapped pairwise,
-    // to ensure we aren't randomly producing the correct values
     jit.SetPC(0);
     jit.SetVectors(std::array<Vector, 32>{});
     jit.SetVector(0, vectors[10]);
@@ -2542,10 +2499,8 @@ TEST_CASE("A64: {S,U}MINP.H, {S,U}MAXP.H", "[a64]") {
     code.UMAXP(V9.H8(), V0.H8(), V1.H8());
 
     constexpr std::array<Vector, 12> vectors = {
-        // initial input vectors [0-1]
         Vector{0x0003'0002'7FFF'7FFE, 0xF123'0123'FFFF'0000},
         Vector{0x8000'7FFF'FFFF'FFFE, 0x8765'8764'0123'0124},
-        // expected output vectors [2-9]
         Vector{0x8000'FFFE'0002'7FFE, 0},
         Vector{0x7FFF'FFFE'0002'7FFE, 0},
         Vector{0xF123'FFFF'0002'7FFE, 0x8764'0123'8000'FFFE},
@@ -2554,7 +2509,6 @@ TEST_CASE("A64: {S,U}MINP.H, {S,U}MAXP.H", "[a64]") {
         Vector{0x8000'FFFF'0003'7FFF, 0},
         Vector{0x0123'0000'0003'7FFF, 0x8765'0124'7FFF'FFFF},
         Vector{0xF123'FFFF'0003'7FFF, 0x8765'0124'8000'FFFF},
-        // input vectors with elements swapped pairwise [10-11]
         Vector{0x0002'0003'7FFE'7FFF, 0x0123'F123'0000'FFFF},
         Vector{0x7FFF'8000'FFFE'FFFF, 0x8764'8765'0124'0123},
     };
@@ -2575,8 +2529,6 @@ TEST_CASE("A64: {S,U}MINP.H, {S,U}MAXP.H", "[a64]") {
     CHECK(jit.GetVector(8) == vectors[8]);
     CHECK(jit.GetVector(9) == vectors[9]);
 
-    // run the same tests again but with the input vectors swapped pairwise,
-    // to ensure we aren't randomly producing the correct values
     jit.SetPC(0);
     jit.SetVectors(std::array<Vector, 32>{});
     jit.SetVector(0, vectors[10]);
@@ -2612,10 +2564,8 @@ TEST_CASE("A64: {S,U}MINP.B, {S,U}MAXP.B", "[a64]") {
     code.UMAXP(V9.B16(), V0.B16(), V1.B16());
 
     constexpr std::array<Vector, 12> vectors = {
-        // initial input vectors [0-1]
         Vector{0x02'03'7F'7E'80'7F'FF'FE, 0x40'41'70'71'F0'F1'A0'A1},
         Vector{0xFF'00'81'18'99'9A'12'34, 0xC3'C2'B1'B0'82'7E'81'7F},
-        // expected output vectors [2-9]
         Vector{0xFF'81'99'12'02'7E'80'FE, 0},
         Vector{0x00'18'99'12'02'7E'7F'FE, 0},
         Vector{0x40'70'F0'A0'02'7E'80'FE, 0xC2'B0'82'81'FF'81'99'12},
@@ -2624,7 +2574,6 @@ TEST_CASE("A64: {S,U}MINP.B, {S,U}MAXP.B", "[a64]") {
         Vector{0xFF'81'9A'34'03'7F'80'FF, 0},
         Vector{0x41'71'F1'A1'03'7F'7F'FF, 0xC3'B1'7E'7F'00'18'9A'34},
         Vector{0x41'71'F1'A1'03'7F'80'FF, 0xC3'B1'82'81'FF'81'9A'34},
-        // input vectors with elements swapped pairwise [10-11]
         Vector{0x03'02'7E'7F'7F'80'FE'FF, 0x41'40'71'70'F1'F0'A1'A0},
         Vector{0x00'FF'18'81'9A'99'34'12, 0xC2'C3'B0'B1'7E'82'7F'81},
     };
@@ -2648,8 +2597,6 @@ TEST_CASE("A64: {S,U}MINP.B, {S,U}MAXP.B", "[a64]") {
     CHECK(jit.GetVector(8) == vectors[8]);
     CHECK(jit.GetVector(9) == vectors[9]);
 
-    // run the same tests again but with the input vectors swapped pairwise,
-    // to ensure we aren't randomly producing the correct values
     jit.SetPC(0);
     jit.SetVectors(std::array<Vector, 32>{});
     jit.SetVector(0, vectors[10]);
@@ -2678,7 +2625,6 @@ TEST_CASE("A64: SQABS", "[a64]") {
     A64::Jit jit{jit_user_config};
 
     oaknut::VectorCodeGenerator code{env.code_mem, nullptr};
-    // should set QC flag
     code.SQABS(V0.B16(), V0.B16());
     code.MRS(X0, oaknut::SystemReg::FPSR);
     code.MSR(oaknut::SystemReg::FPSR, XZR);
@@ -2695,7 +2641,6 @@ TEST_CASE("A64: SQABS", "[a64]") {
     code.MRS(X3, oaknut::SystemReg::FPSR);
     code.MSR(oaknut::SystemReg::FPSR, XZR);
 
-    // should not set QC flag
     code.SQABS(V10.B16(), V10.B16());
     code.MRS(X10, oaknut::SystemReg::FPSR);
     code.MSR(oaknut::SystemReg::FPSR, XZR);
@@ -2713,12 +2658,10 @@ TEST_CASE("A64: SQABS", "[a64]") {
 
     jit.SetPC(0);
     jit.SetFpsr(0);
-    // contains one value that will be saturated
     jit.SetVector(0, Vector{0x2B'7F'EC'D6'77'CE'80'10, 0x9D'EA'82'45'81'CD'42'FC});
     jit.SetVector(1, Vector{0x3D74'9114'8000'B0BE, 0x3F0F'E281'CE50'0616});
     jit.SetVector(2, Vector{0x218630B5'BEC18D71, 0x9042167E'80000000});
     jit.SetVector(3, Vector{0x89C1B48FBC43F53B, 0x8000000000000000});
-    // contains no values that will be saturated
     jit.SetVector(10, Vector{0x2B'7F'EC'D6'77'CE'00'10, 0x9D'EA'82'45'81'CD'42'FC});
     jit.SetVector(11, Vector{0x3D74'9114'0000'B0BE, 0x3F0F'E281'CE50'0616});
     jit.SetVector(12, Vector{0x218630B5'BEC18D71, 0x9042167E'00000000});
@@ -2755,7 +2698,7 @@ TEST_CASE("A64: RBIT{16b}", "[a64]") {
     code.RBIT(V1.B16(), V2.B16());
     code.RBIT(V2.B16(), V1.B16());
     jit.SetVector(2, { 0xcafedead, 0xbabebeef });
-    jit.SetPC(0); // at _start
+    jit.SetPC(0);
     env.ticks_left = env.code_mem.size();
     CheckedRun([&]() { jit.Run(); });
     REQUIRE(jit.GetVector(1)[0] == 0x537f7bb5);
@@ -2776,7 +2719,7 @@ TEST_CASE("A64: CLZ{X}", "[a64]") {
     jit.SetRegister(3, 0xfffffffffffffff0);
     jit.SetRegister(4, 0x0fffffff0ffffff0);
     jit.SetRegister(5, 0x07fffffeffeffef0);
-    jit.SetPC(0); // at _start
+    jit.SetPC(0);
     env.ticks_left = env.code_mem.size();
     CheckedRun([&]() { jit.Run(); });
     REQUIRE(jit.GetRegister(0) == 0);
@@ -2796,7 +2739,7 @@ TEST_CASE("A64: CLZ{W}", "[a64]") {
     jit.SetRegister(3, 0xffff1110);
     jit.SetRegister(4, 0x0fff1110);
     jit.SetRegister(5, 0x07fffffe);
-    jit.SetPC(0); // at _start
+    jit.SetPC(0);
     env.ticks_left = env.code_mem.size();
     CheckedRun([&]() { jit.Run(); });
     REQUIRE(jit.GetRegister(0) == 0);
@@ -2812,13 +2755,11 @@ TEST_CASE("A64: Manual Vector Min/Max U64 (Optimizer Test)", "[a64]") {
 
     oaknut::VectorCodeGenerator code{env.code_mem, nullptr};
 
-    // MaxU64 pattern: (a > b) ? a : b
-    code.CMHI(V2.D2(), V0.D2(), V1.D2());   // V2 = Mask (A > B)
-    code.BSL(V2.B16(), V0.B16(), V1.B16()); // V2 = Result
+    code.CMHI(V2.D2(), V0.D2(), V1.D2());
+    code.BSL(V2.B16(), V0.B16(), V1.B16());
 
-    // MinU64 pattern: (a > b) ? b : a
-    code.CMHI(V3.D2(), V0.D2(), V1.D2());   // V3 = Mask (A > B)
-    code.BSL(V3.B16(), V1.B16(), V0.B16()); // V3 = Result
+    code.CMHI(V3.D2(), V0.D2(), V1.D2());
+    code.BSL(V3.B16(), V1.B16(), V0.B16());
 
     jit.SetPC(0);
     jit.SetVector(0, {100, 20});
@@ -2839,12 +2780,12 @@ TEST_CASE("A64: Rounding", "[a64]") {
 
     oaknut::VectorCodeGenerator code{env.code_mem, nullptr};
 
-    code.FRINTN(V1.S4(), V0.S4()); // ToNearest_TieEven
-    code.FRINTM(V2.S4(), V0.S4()); // TowardsMinusInfinity
-    code.FRINTP(V3.S4(), V0.S4()); // TowardsPlusInfinity
-    code.FRINTZ(V4.S4(), V0.S4()); // TowardsZero
-    code.FRINTA(V5.S4(), V0.S4()); // ToNearest_TieAwayFromZero
-    code.FRINTX(V6.S4(), V0.S4()); // ToNearest_TieAwayFromZero
+    code.FRINTN(V1.S4(), V0.S4());
+    code.FRINTM(V2.S4(), V0.S4());
+    code.FRINTP(V3.S4(), V0.S4());
+    code.FRINTZ(V4.S4(), V0.S4());
+    code.FRINTA(V5.S4(), V0.S4());
+    code.FRINTX(V6.S4(), V0.S4());
 
     jit.SetPC(0);
     jit.SetVector(0, {0x4001e17c4001e17c, 0x4001e17c4001e17c});

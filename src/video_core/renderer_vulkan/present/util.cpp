@@ -682,7 +682,6 @@ vk::Sampler CreateCubicSampler(const Device& device, VkCubicFilterWeightsQCOM qc
         .pNext = nullptr,
         .cubicWeights = qcom_weights
     };
-    // If not specified, assume Catmull-Rom
     if (qcom_weights != VK_CUBIC_FILTER_WEIGHTS_CATMULL_ROM_QCOM)
         ci_nn.pNext = &ci_qcom_nn;
     return device.GetLogical().CreateSampler(ci_nn);
@@ -737,4 +736,4 @@ void BeginRenderPass(vk::CommandBuffer& cmdbuf, VkRenderPass render_pass, VkFram
     cmdbuf.SetScissor(0, scissor);
 }
 
-} // namespace Vulkan
+}

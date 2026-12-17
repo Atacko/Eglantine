@@ -59,9 +59,8 @@ bool TranslateSingleInstruction(IR::Block& block, LocationDescriptor descriptor,
     return should_continue;
 }
 
-}  // namespace Dynarmic::A64
+}
 
-// ls -l | awk '{print "#include \"dynarmic/frontend/A64/translate/impl/" $9 "\""}'
 #include "dynarmic/frontend/A64/translate/impl/a64_branch.cpp"
 #include "dynarmic/frontend/A64/translate/impl/a64_exception_generating.cpp"
 #include "dynarmic/frontend/A64/translate/impl/data_processing_addsub.cpp"

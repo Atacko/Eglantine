@@ -43,20 +43,16 @@ Result ISaveDataInfoReader::ReadSaveDataInfo(
     Out<u64> out_count, OutArray<SaveDataInfo, BufferAttr_HipcMapAlias> out_entries) {
     LOG_DEBUG(Service_FS, "called");
 
-    // Calculate how many entries we can fit in the output buffer
     const u64 count_entries = out_entries.size();
 
-    // Cap at total number of entries.
     const u64 actual_entries = (std::min)(count_entries, info.size() - next_entry_index);
 
-    // Determine data start and end
     const auto* begin = reinterpret_cast<u8*>(info.data() + next_entry_index);
     const auto* end = reinterpret_cast<u8*>(info.data() + next_entry_index + actual_entries);
     const auto range_size = static_cast<std::size_t>(std::distance(begin, end));
 
     next_entry_index += actual_entries;
 
-    // Write the data to memory
     std::memcpy(out_entries.data(), begin, range_size);
     *out_count = actual_entries;
 
@@ -85,7 +81,6 @@ void ISaveDataInfoReader::FindNormalSaves(FileSys::SaveDataSpaceId space,
                                           const FileSys::VirtualDir& type) {
     for (const auto& save_id : type->GetSubdirectories()) {
         for (const auto& user_id : save_id->GetSubdirectories()) {
-            // Skip non user id subdirectories
             if (user_id->GetName().size() != 0x20) {
                 continue;
             }
@@ -95,7 +90,6 @@ void ISaveDataInfoReader::FindNormalSaves(FileSys::SaveDataSpaceId space,
             std::reverse(user_id_numeric.begin(), user_id_numeric.end());
 
             if (save_id_numeric != 0) {
-                // System Save Data
                 info.emplace_back(SaveDataInfo{
                     0,
                     space,
@@ -135,7 +129,6 @@ void ISaveDataInfoReader::FindNormalSaves(FileSys::SaveDataSpaceId space,
 void ISaveDataInfoReader::FindTemporaryStorageSaves(FileSys::SaveDataSpaceId space,
                                                     const FileSys::VirtualDir& type) {
     for (const auto& user_id : type->GetSubdirectories()) {
-        // Skip non user id subdirectories
         if (user_id->GetName().size() != 0x20) {
             continue;
         }
@@ -161,4 +154,4 @@ void ISaveDataInfoReader::FindTemporaryStorageSaves(FileSys::SaveDataSpaceId spa
     }
 }
 
-} // namespace Service::FileSystem
+}

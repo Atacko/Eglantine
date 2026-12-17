@@ -88,4 +88,4 @@ void TS::OpenSession(HLERequestContext& ctx) {
     rb.PushIpcInterface<ISession>(ctx, system);
 }
 
-} // namespace Service::PTM
+}

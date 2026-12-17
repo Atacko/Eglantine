@@ -14,4 +14,4 @@ namespace Service::SSL {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::SSL
+}

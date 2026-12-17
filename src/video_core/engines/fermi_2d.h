@@ -32,11 +32,6 @@ namespace Blitter {
 class SoftwareBlitEngine;
 }
 
-/**
- * This Engine is known as G80_2D. Documentation can be found in:
- * https://github.com/envytools/envytools/blob/master/rnndb/graph/g80_2d.xml
- * https://cgit.freedesktop.org/mesa/mesa/tree/src/gallium/drivers/nouveau/nv50/nv50_2d.xml.h
- */
 
 #define FERMI2D_REG_INDEX(field_name)                                                              \
     (offsetof(Tegra::Engines::Fermi2D::Regs, field_name) / sizeof(u32))
@@ -46,13 +41,10 @@ public:
     explicit Fermi2D(MemoryManager& memory_manager_);
     ~Fermi2D() override;
 
-    /// Binds a rasterizer to this engine.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
-    /// Write the value to the register identified by method.
     void CallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call) override;
 
-    /// Write multiple values to the register identified by method.
     void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) override;
 
     enum class Origin : u32 {
@@ -73,11 +65,7 @@ public:
         ROP = 4,
         SrcCopyPremult = 5,
         BlendPremult = 6,
-        // Not a hardware operation: a copy that decodes sRGB-encoded values to linear, for the
-        // nx2 upscale fallback standing in for a program that decodes its output.
         SrcCopySrgbToLinear = 7,
-        // Not a hardware operation either: a copy that squares each color channel, standing in
-        // for a program whose input stores their square roots.
         SrcCopySquare = 8,
     };
 
@@ -318,8 +306,6 @@ private:
     std::unique_ptr<Blitter::SoftwareBlitEngine> sw_blitter;
     MemoryManager& memory_manager;
 
-    /// Performs the copy from the source surface to the destination surface as configured in the
-    /// registers.
     void Blit();
 
     void ConsumeSinkImpl(Core::System& system) override;
@@ -368,4 +354,4 @@ ASSERT_REG_POSITION(pixels_from_memory, 0x880);
 
 #undef ASSERT_REG_POSITION
 
-} // namespace Tegra::Engines
+}

@@ -34,4 +34,4 @@ private:
     Kernel::KScopedAutoObject<Kernel::KProcess> m_process_handle;
 };
 
-} // namespace Service::AM
+}

@@ -25,7 +25,6 @@ u32 Run(Controller& controller, Controller::Clock::time_point& now, std::chrono:
     return interval;
 }
 
-/// Frames of `frame` until the interval becomes `want`; returns the time that took.
 std::chrono::nanoseconds Until(Controller& controller, Controller::Clock::time_point& now,
                                std::chrono::nanoseconds frame, u32 want) {
     const auto start = now;
@@ -34,7 +33,7 @@ std::chrono::nanoseconds Until(Controller& controller, Controller::Clock::time_p
     }
     return now - start;
 }
-} // namespace
+}
 
 TEST_CASE("NX2 frame interval follows whether 60 fps holds", "[core][nx2_frame_interval]") {
     Controller controller;
@@ -71,8 +70,8 @@ TEST_CASE("NX2 frame interval follows whether 60 fps holds", "[core][nx2_frame_i
         const auto first = Until(controller, now, 33'333'333ns, 1);
         REQUIRE(first >= 2s);
         REQUIRE(first < 2s + 34ms);
-        REQUIRE(Run(controller, now, 35ms, 9) == 1); // 2 skipped + 7 measured
-        REQUIRE(Run(controller, now, 35ms, 1) == 2); // 8 measured below 40 fps
+        REQUIRE(Run(controller, now, 35ms, 9) == 1);
+        REQUIRE(Run(controller, now, 35ms, 1) == 2);
         const auto second = Until(controller, now, 33'333'333ns, 1);
         REQUIRE(second >= 4s);
         REQUIRE(second < 4s + 34ms);
@@ -118,7 +117,7 @@ TEST_CASE("NX2 frame interval follows whether 60 fps holds", "[core][nx2_frame_i
     SECTION("A pause during a try forgets the frames before it") {
         REQUIRE(Run(controller, now, 22ms, 60) == 2);
         Until(controller, now, 33'333'333ns, 1);
-        REQUIRE(Run(controller, now, 35ms, 5) == 1); // 2 skipped + 3 slow measured
+        REQUIRE(Run(controller, now, 35ms, 5) == 1);
         REQUIRE(Run(controller, now, 2s, 1) == 1);
         REQUIRE(Run(controller, now, 16'666'666ns, 40) == 1);
     }

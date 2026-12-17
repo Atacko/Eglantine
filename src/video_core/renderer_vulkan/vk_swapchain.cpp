@@ -49,10 +49,7 @@ VkSurfaceFormatKHR ChooseSwapSurfaceFormat(vk::Span<VkSurfaceFormatKHR> formats)
 
 static VkPresentModeKHR ChooseSwapPresentMode(bool has_imm, bool has_mailbox,
                                               bool has_fifo_relaxed) {
-    // Mailbox doesn't lock the application like FIFO (vsync)
-    // FIFO present mode locks the framerate to the monitor's refresh rate
     Settings::VSyncMode setting = [has_imm, has_mailbox]() {
-        // Choose Mailbox or Immediate if unlocked and those modes are supported
         const auto mode = Settings::values.vsync_mode.GetValue();
         if (Settings::values.frame_gen.GetValue()) {
             return mode == Settings::VSyncMode::FifoRelaxed ? mode : Settings::VSyncMode::Fifo;
@@ -121,7 +118,7 @@ VkCompositeAlphaFlagBitsKHR ChooseAlphaFlags(const VkSurfaceCapabilitiesKHR& cap
     }
 }
 
-} // Anonymous namespace
+}
 
 Swapchain::~Swapchain() = default;
 
@@ -164,7 +161,6 @@ VkResult Swapchain::TryCreate(
 }
 
 VkResult Swapchain::Retire() {
-    // Submitted work can still wait on semaphores owned by the old swapchain.
     if (swapchain) {
         std::scoped_lock lock{scheduler.submit_mutex};
         const VkResult result = device.GetLogical().WaitIdle();
@@ -206,7 +202,6 @@ VkResult Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities
     present_mode = ChooseSwapPresentMode(has_imm, has_mailbox, has_fifo_relaxed);
 
     u32 requested_image_count{capabilities.minImageCount + 1};
-    // Ensure Triple buffering if possible.
     if (capabilities.maxImageCount > 0) {
         if (requested_image_count > capabilities.maxImageCount) {
             requested_image_count = capabilities.maxImageCount;
@@ -232,7 +227,6 @@ VkResult Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities
         .queueFamilyIndexCount = 0,
         .pQueueFamilyIndices = nullptr,
 #ifdef __ANDROID__
-        // On Android, do not allow surface rotation to deviate from the frontend.
         .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
 #else
         .preTransform = capabilities.currentTransform,
@@ -250,14 +244,12 @@ VkResult Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities
         swapchain_ci.queueFamilyIndexCount = static_cast<u32>(queue_indices.size());
         swapchain_ci.pQueueFamilyIndices = queue_indices.data();
     }
-    // According to Vulkan spec, when using VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR,
-    // the base format (imageFormat) MUST be included in pViewFormats
     const std::array view_formats{
-        swapchain_ci.imageFormat,  // Base format MUST be first
+        swapchain_ci.imageFormat,
         VK_FORMAT_B8G8R8A8_UNORM,
         VK_FORMAT_B8G8R8A8_SRGB,
 #ifdef __ANDROID__
-        VK_FORMAT_R8G8B8A8_UNORM,  // Android may use RGBA
+        VK_FORMAT_R8G8B8A8_UNORM,
         VK_FORMAT_R8G8B8A8_SRGB,
 #endif
     };
@@ -271,7 +263,6 @@ VkResult Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities
         format_list.pNext = std::exchange(swapchain_ci.pNext, &format_list);
         swapchain_ci.flags |= VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR;
     }
-    // Request the size again to reduce the possibility of a TOCTOU race condition.
     VkSurfaceCapabilitiesKHR updated_capabilities{};
     if (const VkResult result =
             physical_device.GetSurfaceCapabilitiesKHR(surface, updated_capabilities);
@@ -282,7 +273,6 @@ VkResult Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities
     if (swapchain_ci.imageExtent.width == 0 || swapchain_ci.imageExtent.height == 0) {
         return VK_ERROR_OUT_OF_DATE_KHR;
     }
-    // Don't add code within this and the swapchain creation.
     if (const VkResult result = device.GetLogical().CreateSwapchainKHR(swapchain_ci, swapchain);
         result != VK_SUCCESS) {
         return SwapchainError(result, "create Vulkan swapchain");
@@ -299,7 +289,6 @@ VkResult Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities
     }
     image_count = static_cast<u32>(images.size());
 #ifdef __ANDROID__
-    // Android is already ordered the same as Switch.
     image_view_format = VK_FORMAT_R8G8B8A8_UNORM;
 #else
     image_view_format = VK_FORMAT_B8G8R8A8_UNORM;
@@ -327,7 +316,6 @@ VkResult Swapchain::CreateSemaphores() {
             return SwapchainError(result, "create swapchain render semaphore");
         }
     }
-    // New semaphores: nothing waits on them yet.
     present_semaphore_ticks.Reset(image_count);
     return VK_SUCCESS;
 }
@@ -348,4 +336,4 @@ bool Swapchain::NeedsPresentModeUpdate() const {
     return present_mode != requested_mode;
 }
 
-} // namespace Vulkan
+}

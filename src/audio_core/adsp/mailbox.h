@@ -57,4 +57,4 @@ private:
     Common::SPSCQueue<u32> adsp_queue;
 };
 
-} // namespace AudioCore::ADSP
+}

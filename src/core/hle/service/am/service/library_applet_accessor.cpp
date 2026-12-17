@@ -50,7 +50,7 @@ void ReplaceEmptyUuidWithCurrentUser(const std::shared_ptr<LibraryAppletStorage>
     }
 }
 
-} // namespace
+}
 
 ILibraryAppletAccessor::ILibraryAppletAccessor(Core::System& system_,
                                                std::shared_ptr<AppletDataBroker> broker,
@@ -66,11 +66,11 @@ ILibraryAppletAccessor::ILibraryAppletAccessor(Core::System& system_,
         {25, D<&ILibraryAppletAccessor::Terminate>, "Terminate"},
         {30, D<&ILibraryAppletAccessor::GetResult>, "GetResult"},
         {50, &ILibraryAppletAccessor::StubReplyZeroed, "SetOutOfFocusApplicationSuspendingEnabled"},
-        {60, D<&ILibraryAppletAccessor::PresetLibraryAppletGpuTimeSliceZero>, "PresetLibraryAppletGpuTimeSliceZero"}, //10.0.0+
+        {60, D<&ILibraryAppletAccessor::PresetLibraryAppletGpuTimeSliceZero>, "PresetLibraryAppletGpuTimeSliceZero"},
         {70, &ILibraryAppletAccessor::StubReplyZeroed, "Unknown70"},
-        {80, &ILibraryAppletAccessor::StubReplyZeroed, "RequestForLibraryAppletToGetForeground"}, //19.0.0+
-        {81, &ILibraryAppletAccessor::StubReplyInterface, "GetCurrentChildLibraryApplet"}, //19.0.0+
-        {90, D<&ILibraryAppletAccessor::Unknown90>, "Unknown90"}, //20.0.0+
+        {80, &ILibraryAppletAccessor::StubReplyZeroed, "RequestForLibraryAppletToGetForeground"},
+        {81, &ILibraryAppletAccessor::StubReplyInterface, "GetCurrentChildLibraryApplet"},
+        {90, D<&ILibraryAppletAccessor::Unknown90>, "Unknown90"},
         {100, D<&ILibraryAppletAccessor::PushInData>, "PushInData"},
         {101, D<&ILibraryAppletAccessor::PopOutData>, "PopOutData"},
         {102, &ILibraryAppletAccessor::StubReplyZeroed, "PushExtraStorage"},
@@ -81,8 +81,8 @@ ILibraryAppletAccessor::ILibraryAppletAccessor(Core::System& system_,
         {110, &ILibraryAppletAccessor::StubReplyZeroed, "NeedsToExitProcess"},
         {120, D<&ILibraryAppletAccessor::GetLibraryAppletInfo>, "GetLibraryAppletInfo"},
         {150, &ILibraryAppletAccessor::StubReplyZeroed, "RequestForAppletToGetForeground"},
-        {160, D<&ILibraryAppletAccessor::GetIndirectLayerConsumerHandle>, "GetIndirectLayerConsumerHandle"}, //2.0.0+
-        {170, D<&ILibraryAppletAccessor::Unknown170>, "Unknown170"}, //22.0.0+
+        {160, D<&ILibraryAppletAccessor::GetIndirectLayerConsumerHandle>, "GetIndirectLayerConsumerHandle"},
+        {170, D<&ILibraryAppletAccessor::Unknown170>, "Unknown170"},
     };
     // clang-format on
 
@@ -148,8 +148,6 @@ Result ILibraryAppletAccessor::Unknown90() {
 Result ILibraryAppletAccessor::PushInData(SharedPointer<IStorage> storage) {
     LOG_DEBUG(Service_AM, "called");
 
-    // Special case for ProfileSelect applet, to enable single user play as
-    // somehow some games want an additional user and not let you continue...
     if (m_applet->applet_id == AppletId::ProfileSelect) {
         auto impl = storage->GetImpl();
         const s64 size = impl->GetSize();
@@ -216,8 +214,6 @@ Result ILibraryAppletAccessor::GetPopInteractiveOutDataEvent(
 Result ILibraryAppletAccessor::GetIndirectLayerConsumerHandle(Out<u64> out_handle) {
     LOG_WARNING(Service_AM, "(STUBBED) called");
 
-    // We require a non-zero handle to be valid. Using 0xdeadbeef allows us to trace if this is
-    // actually used anywhere
     *out_handle = 0xdeadbeef;
     R_SUCCEED();
 }
@@ -258,4 +254,4 @@ void ILibraryAppletAccessor::FrontendRequestExit() {
     }
 }
 
-} // namespace Service::AM
+}

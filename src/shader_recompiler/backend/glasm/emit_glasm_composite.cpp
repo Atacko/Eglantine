@@ -30,7 +30,6 @@ void CompositeConstruct(EmitContext& ctx, IR::Inst& inst, Values&&... elements) 
 void CompositeExtract(EmitContext& ctx, IR::Inst& inst, Register composite, u32 index, char type) {
     const Register ret{ctx.reg_alloc.Define(inst)};
     if (ret == composite && index == 0) {
-        // No need to do anything here, the source and destination are the same register
         return;
     }
     ctx.Add("MOV.{} {}.x,{}.{};", type, ret, composite, "xyzw"[index]);
@@ -42,25 +41,19 @@ void CompositeInsert(EmitContext& ctx, IR::Inst& inst, Register composite, Objec
     const Register ret{ctx.reg_alloc.Define(inst)};
     const char swizzle{"xyzw"[index]};
     if (ret != composite && ret == object) {
-        // The object is aliased with the return value, so we have to use a temporary to insert
         ctx.Add("MOV.{} RC,{};"
                 "MOV.{} RC.{},{};"
                 "MOV.{} {},RC;",
                 type, composite, type, swizzle, object, type, ret);
     } else if (ret != composite) {
-        // The input composite is not aliased with the return value so we have to copy it before
-        // hand. But the insert object is not aliased with the return value, so we don't have to
-        // worry about that
         ctx.Add("MOV.{} {},{};"
                 "MOV.{} {}.{},{};",
                 type, ret, composite, type, ret, swizzle, object);
     } else {
-        // The return value is aliased so we can just insert the object, it doesn't matter if it's
-        // aliased
         ctx.Add("MOV.{} {}.{},{};", type, ret, swizzle, object);
     }
 }
-} // Anonymous namespace
+}
 
 void EmitCompositeConstructU32x2(EmitContext& ctx, IR::Inst& inst, const IR::Value& e1,
                                  const IR::Value& e2) {
@@ -240,4 +233,4 @@ void EmitCompositeInsertF64x4([[maybe_unused]] EmitContext& ctx,
     throw NotImplementedException("GLASM instruction");
 }
 
-} // namespace Shader::Backend::GLASM
+}

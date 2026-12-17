@@ -3,8 +3,6 @@
 // SPDX-FileCopyrightText: Copyright 2020 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Shared by device entry point loading and the NVN command recorder. Every command
-// must preserve recording order, even when called through a fallback implementation.
 VK_COMMAND(vkCmdBeginConditionalRenderingEXT)
 VK_COMMAND(vkCmdBeginQuery)
 VK_COMMAND(vkCmdBeginRenderPass)

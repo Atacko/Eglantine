@@ -102,7 +102,7 @@ template <std::size_t Size>
 bool IsAllZeroArray(const std::array<u8, Size>& array) {
     return std::all_of(array.begin(), array.end(), [](const auto& elem) { return elem == 0; });
 }
-} // Anonymous namespace
+}
 
 u64 GetSignatureTypeDataSize(SignatureType type) {
     switch (type) {
@@ -182,8 +182,6 @@ Ticket Ticket::SynthesizeCommon(Key128 title_key, const std::array<u8, 16>& righ
 }
 
 Ticket Ticket::Read(const FileSys::VirtualFile& file) {
-    // Attempt to read up to the largest ticket size, and make sure we read at least a signature
-    // type.
     std::array<u8, sizeof(RSA4096Ticket)> raw_data{};
     auto read_size = file->Read(raw_data.data(), raw_data.size(), 0);
     if (read_size < sizeof(SignatureType)) {
@@ -194,8 +192,6 @@ Ticket Ticket::Read(const FileSys::VirtualFile& file) {
 }
 
 Ticket Ticket::Read(std::span<const u8> raw_data) {
-    // Some tools read only 0x180 bytes of ticket data instead of 0x2C0, so
-    // just make sure we have at least the bare minimum of data to work with.
     SignatureType sig_type;
     if (raw_data.size() < sizeof(SignatureType)) {
         LOG_WARNING(Crypto, "Attempted to parse ticket buffer with invalid size {}.", raw_data.size());
@@ -380,7 +376,6 @@ Loader::ResultStatus DeriveSDKeys(std::array<Key256, 2>& sd_keys, KeyManager& ke
         keys.GetKey(S256KeyType::SDKeySource, u64(SDKeyType::NCA)),
     };
 
-    // Combine sources and seed
     for (auto& source : sd_key_sources) {
         for (std::size_t i = 0; i < source.size(); ++i) {
             source[i] = static_cast<u8>(source[i] ^ sd_seed[i & 0xF]);
@@ -388,11 +383,9 @@ Loader::ResultStatus DeriveSDKeys(std::array<Key256, 2>& sd_keys, KeyManager& ke
     }
 
     AESCipher<Key128> cipher(sd_kek, Mode::ECB);
-    // The transform manipulates sd_keys as part of the Transcode, so the return/output is
-    // unnecessary. This does not alter sd_keys_sources.
     std::transform(sd_key_sources.begin(), sd_key_sources.end(), sd_keys.begin(), sd_key_sources.begin(), [&cipher](const Key256& source, Key256& out) {
         cipher.Transcode(source.data(), source.size(), out.data(), Op::Decrypt);
-        return source; ///< Return unaltered source to satisfy output requirement.
+        return source;
     });
 
     keys.SetKey(S256KeyType::SDKey, sd_keys[0], u64(SDKeyType::Save));
@@ -414,7 +407,6 @@ std::vector<Ticket> GetTicketblob(const Common::FS::IOFile& ticket_save) {
     for (std::size_t offset = 0; offset + 0x4 < buffer.size(); ++offset) {
         if (buffer[offset] == 0x4 && buffer[offset + 1] == 0x0 && buffer[offset + 2] == 0x1 &&
             buffer[offset + 3] == 0x0) {
-            // NOTE: Assumes ticket blob will only contain RSA-2048 tickets.
             auto ticket = Ticket::Read(std::span{buffer.data() + offset, sizeof(RSA2048Ticket)});
             offset += sizeof(RSA2048Ticket);
             if (ticket.IsValid()) {
@@ -435,7 +427,6 @@ static std::array<u8, size> operator^(const std::array<u8, size>& lhs, const std
 
 template <size_t target_size, size_t in_size>
 static std::array<u8, target_size> MGF1(const std::array<u8, in_size>& seed) {
-    // Avoids truncation overflow within the loop below.
     static_assert(target_size <= 0xFF);
 
     std::array<u8, in_size + 4> seed_exp{};
@@ -516,14 +507,11 @@ std::optional<Key128> KeyManager::ParseTicketTitleKey(const Ticket& ticket) {
 
     std::array<u8, 0x100> rsa_step;
     {
-        // Private context for OpenSSL bignumbers
-        // Inside block because I dont wanna pollute the space...
         const auto& title_key_block = ticket.GetData().title_key_block;
         BIGNUM* D = BN_bin2bn(eticket_rsa_keypair.decryption_key.data(), int(eticket_rsa_keypair.decryption_key.size()), NULL);
         BIGNUM* N = BN_bin2bn(eticket_rsa_keypair.modulus.data(), int(eticket_rsa_keypair.modulus.size()), NULL);
         BIGNUM* S = BN_bin2bn(title_key_block.data(), int(title_key_block.size()), NULL);
         BIGNUM* M = BN_new();
-        // M = S ^ D mod N
         BN_mod_exp(M, S, D, N, NULL);
         BN_bn2bin(M, rsa_step.data());
         BN_free(D);
@@ -561,7 +549,6 @@ KeyManager::KeyManager() {
 }
 
 void KeyManager::ReloadKeys() {
-    // Initialize keys
     const auto keys_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::KeysDir);
     if (!Common::FS::CreateDir(keys_dir))
         LOG_ERROR(Core, "Failed to create the keys directory.");
@@ -803,7 +790,6 @@ void KeyManager::SetKey(S128KeyType id, Key128 key, u64 field1, u64 field2) {
         WriteKeyToFile(category, iter2->first, key);
     }
 
-    // Variable cases
     if (id == S128KeyType::KeyArea) {
         static constexpr std::array<const char*, 3> kak_names = {
             "key_area_key_application_{:02X}",
@@ -931,13 +917,11 @@ void KeyManager::DeriveBase() {
             continue;
         }
 
-        // Derive keyblob key
         const auto key = DeriveKeyblobKey(
             sbk, tsec, GetKey(S128KeyType::Source, u64(SourceKeyType::Keyblob), i));
 
         SetKey(S128KeyType::Keyblob, key, i);
 
-        // Derive keyblob MAC key
         if (!HasKey(S128KeyType::Source, u64(SourceKeyType::KeyblobMAC))) {
             continue;
         }
@@ -951,7 +935,6 @@ void KeyManager::DeriveBase() {
             continue;
         }
 
-        // Decrypt keyblob
         if (keyblobs[i] == std::array<u8, 0x90>{}) {
             keyblobs[i] = DecryptKeyblob(encrypted_keyblobs[i], key);
             WriteKeyToFile<0x90>(KeyCategory::Console, fmt::format("keyblob_{:02X}", i),
@@ -962,7 +945,6 @@ void KeyManager::DeriveBase() {
         std::memcpy(package1.data(), keyblobs[i].data() + 0x80, sizeof(Key128));
         SetKey(S128KeyType::Package1, package1, i);
 
-        // Derive master key
         if (HasKey(S128KeyType::Source, u64(SourceKeyType::Master))) {
             SetKey(S128KeyType::Master,
                    DeriveMasterKey(keyblobs[i], GetKey(S128KeyType::Source,
@@ -987,7 +969,6 @@ void KeyManager::DeriveBase() {
             continue;
         }
 
-        // Derive general purpose keys
         DeriveGeneralPurposeKeys(i);
     }
 
@@ -1011,25 +992,18 @@ void KeyManager::DeriveBase() {
 }
 
 void KeyManager::DeriveETicket(PartitionDataManager& data, const FileSys::ContentProvider& provider) {
-    // The emulator no longer derives the ETicket RSA Kek.
-    // It is now required for the user to provide this key in their keys file.
     if (!HasKey(S128KeyType::ETicketRSAKek)) {
         LOG_WARNING(Crypto, "ETicket RSA Kek not found, skipping eTicket parsing.");
         return;
     }
 
-    // Decrypt PRODINFO to get the extended kek needed for the RSA keypair.
     data.DecryptProdInfo(GetBISKey(0));
 
-    // The extended kek is read from the decrypted PRODINFO.
     eticket_extended_kek = data.GetETicketExtendedKek();
     WriteKeyToFile(KeyCategory::Console, "eticket_extended_kek", eticket_extended_kek);
 
-    // Derive the final RSA keypair using the user-provided ETicketRSAKek
-    // and the extended kek from PRODINFO.
     DeriveETicketRSAKey();
 
-    // Load personalized tickets from the NAND.
     PopulateTickets();
 }
 
@@ -1157,4 +1131,4 @@ bool KeyManager::AddTicket(const Ticket& ticket) {
     SetKey(S128KeyType::Titlekey, key.value(), rights_id[1], rights_id[0]);
     return true;
 }
-} // namespace Core::Crypto
+}

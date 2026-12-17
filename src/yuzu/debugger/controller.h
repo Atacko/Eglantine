@@ -18,7 +18,7 @@ namespace Core::HID {
 class HIDCore;
 class EmulatedController;
 enum class ControllerTriggerType;
-} // namespace Core::HID
+}
 
 class ControllerDialog : public QWidget {
     Q_OBJECT
@@ -28,13 +28,10 @@ public:
                               std::shared_ptr<InputCommon::InputSubsystem> input_subsystem_,
                               QWidget* parent = nullptr);
 
-    /// Returns a QAction that can be used to toggle visibility of this dialog.
     QAction* toggleViewAction();
 
-    /// Reloads the widget to apply any changes in the configuration
     void refreshConfiguration();
 
-    /// Disables events from the emulated controller
     void UnloadController();
 
 protected:
@@ -42,7 +39,6 @@ protected:
     void hideEvent(QHideEvent* ev) override;
 
 private:
-    /// Redirects input from the widget to the TAS driver
     void ControllerUpdate(Core::HID::ControllerTriggerType type);
 
     int callback_key;

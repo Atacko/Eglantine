@@ -50,4 +50,4 @@ Opcode Decode(u64 insn) {
     return Opcode::NOP;
 }
 
-} // namespace Shader::Maxwell
+}

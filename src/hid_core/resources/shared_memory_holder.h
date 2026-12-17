@@ -19,7 +19,6 @@ class KSharedMemory;
 namespace Service::HID {
 struct SharedMemoryFormat;
 
-// This is nn::hid::detail::SharedMemoryHolder
 class SharedMemoryHolder {
 public:
     Result Initialize(Core::System& system);
@@ -37,7 +36,6 @@ public:
     INSERT_PADDING_BYTES(0x38);
     SharedMemoryFormat* address = nullptr;
 };
-// Correct size is 0x50 bytes
 static_assert(sizeof(SharedMemoryHolder) == 0x50, "SharedMemoryHolder is an invalid size");
 
-} // namespace Service::HID
+}

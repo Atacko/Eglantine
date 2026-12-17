@@ -152,7 +152,6 @@ void GCAdapter::UpdatePadType(std::size_t port, ControllerTypes pad_type) {
     if (pads[port].type == pad_type) {
         return;
     }
-    // Device changed reset device and set new type
     pads[port].axis_origin = {};
     pads[port].reset_origin_counter = {};
     pads[port].enable_vibration = {};
@@ -241,7 +240,6 @@ bool GCAdapter::Setup() {
     libusb_device* const device = libusb_get_device(usb_adapter_handle->get());
 
     LOG_INFO(Input, "GC adapter is now connected");
-    // GC Adapter found and accessible, registering it
     if (GetGCEndpoint(device)) {
         rumble_enabled = true;
         input_error_counter = 0;
@@ -286,7 +284,6 @@ bool GCAdapter::CheckDeviceAccess() {
         return false;
     }
 
-    // This fixes payload problems from offbrand GCAdapters
     const s32 control_transfer_error =
         libusb_control_transfer(usb_adapter_handle->get(), 0x21, 11, 0x0001, 0, nullptr, 0, 1000);
     if (control_transfer_error < 0) {
@@ -319,8 +316,6 @@ bool GCAdapter::GetGCEndpoint(libusb_device* device) {
             }
         }
     }
-    // This transfer seems to be responsible for clearing the state of the adapter
-    // Used to clear the "busy" state of when the device is unexpectedly unplugged
     unsigned char clear_payload = 0x13;
     libusb_interrupt_transfer(usb_adapter_handle->get(), output_endpoint, &clear_payload,
                               sizeof(clear_payload), nullptr, 16);
@@ -346,9 +341,6 @@ bool GCAdapter::IsVibrationEnabled([[maybe_unused]] const PadIdentifier& identif
 }
 
 void GCAdapter::UpdateVibrations() {
-    // Use 8 states to keep the switching between on/off fast enough for
-    // a human to feel different vibration strength
-    // More states == more rumble strengths == slower update time
     constexpr u8 vibration_states = 8;
 
     vibration_counter = (vibration_counter + 1) % vibration_states;
@@ -415,9 +407,6 @@ std::vector<Common::ParamPackage> GCAdapter::GetInputDevices() const {
 }
 
 ButtonMapping GCAdapter::GetButtonMappingForDevice(const Common::ParamPackage& params) {
-    // This list is missing ZL/ZR since those are not considered buttons.
-    // We will add those afterwards
-    // This list also excludes any button that can't be really mapped
     static constexpr std::array<std::pair<Settings::NativeButton::Values, PadButton>, 14>
         switch_to_gcadapter_button = {
             std::pair{Settings::NativeButton::A, PadButton::ButtonA},
@@ -448,7 +437,6 @@ ButtonMapping GCAdapter::GetButtonMappingForDevice(const Common::ParamPackage& p
         mapping.insert_or_assign(switch_button, std::move(button_params));
     }
 
-    // Add the missing bindings for ZL/ZR
     static constexpr std::array<std::tuple<Settings::NativeButton::Values, PadButton, PadAxes>, 2>
         switch_to_gcadapter_axis = {
             std::tuple{Settings::NativeButton::ZL, PadButton::TriggerL, PadAxes::TriggerLeft},
@@ -548,4 +536,4 @@ bool GCAdapter::IsStickInverted(const Common::ParamPackage& params) {
     return true;
 }
 
-} // namespace InputCommon
+}

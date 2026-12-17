@@ -48,7 +48,6 @@ class QueryCacheBase : public VideoCommon::ChannelSetupCaches<VideoCommon::Chann
     using RuntimeType = typename Traits::RuntimeType;
 
 public:
-    /// Device pages this cache ever registered objects on (InnerInvalidation skips the rest).
     VideoCommon::PageFilter page_filter;
 
     union QueryLocation {
@@ -78,7 +77,6 @@ public:
         }
     }
 
-    /// Writes out the finalized reports in the region. True when some still wait for host results.
     bool SemiFlushRegion(VAddr addr, std::size_t size) {
         bool result = false;
         IterateCache<false>(addr, size, [this, &result](QueryLocation location) {
@@ -88,7 +86,6 @@ public:
         return result;
     }
 
-    /// Vulkan may publish a copied result without waiting for unrelated fence callbacks.
     bool TryFlushHostQueryRegion(VAddr addr, std::size_t size);
 
     static bool HostQueryReadbackEnabled() {
@@ -107,7 +104,6 @@ public:
         return mask;
     }
 
-    /// Return true when a CPU region is modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr addr, size_t size) {
         bool result = false;
         IterateCache<false>(addr, size, [this, &result](QueryLocation location) {
@@ -130,12 +126,10 @@ public:
 
     bool AccelerateHostConditionalRendering();
 
-    // Async downloads
     void CommitAsyncFlushes();
 
     bool HasUncommittedFlushes() const;
 
-    /// Whether a new fence has queries to flush or host writes to sync for this cache.
     bool HasPendingFenceWork() const;
 
     bool ShouldWaitAsyncFlushes();
@@ -192,7 +186,6 @@ protected:
                     func(query.second);
                 }
             }
-            // Only pages with a query in the range: the scan above already found none elsewhere.
             if constexpr (remove_from_cache) {
                 if (!matched) {
                     continue;
@@ -226,4 +219,4 @@ protected:
     std::unique_ptr<QueryCacheBaseImpl> impl;
 };
 
-} // namespace VideoCommon
+}

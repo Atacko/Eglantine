@@ -149,4 +149,4 @@ void APM_Sys::GetCurrentPerformanceConfiguration(HLERequestContext& ctx) {
         controller.GetCurrentPerformanceConfiguration(controller.GetCurrentPerformanceMode()));
 }
 
-} // namespace Service::APM
+}

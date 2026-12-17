@@ -99,7 +99,7 @@ std::string ComposePreset(const FxPresetDesc& desc) {
     return out;
 }
 
-} // Anonymous namespace
+}
 
 std::filesystem::path GetFxPresetDirectory() {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::PostPresetDir);
@@ -258,4 +258,4 @@ bool IsActiveFxPresetModified() {
            SerializeFxChain(ParseFxChain(preset->chain));
 }
 
-} // namespace VideoCore
+}

@@ -56,10 +56,6 @@ struct Alarm : public Common::IntrusiveListBaseNode<Alarm> {
     }
 
     Result Lock() {
-        // TODO
-        // if (m_lock_service) {
-        //     return m_lock_service->Lock();
-        // }
         R_SUCCEED();
     }
 
@@ -68,8 +64,6 @@ struct Alarm : public Common::IntrusiveListBaseNode<Alarm> {
     u32 m_priority;
     Kernel::KEvent* m_event{};
     s64 m_alert_time{};
-    // TODO
-    // nn::psc::sf::IPmStateLock* m_lock_service{};
 };
 
 class Alarms {
@@ -134,4 +128,4 @@ private:
     Alarm m_alarm;
 };
 
-} // namespace Service::PSC::Time
+}

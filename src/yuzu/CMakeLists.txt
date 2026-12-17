@@ -9,8 +9,6 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
-# Set the RPATH for Qt Libraries
-# This must be done before the `yuzu` target is created
 if (YUZU_USE_BUNDLED_QT AND LINUX)
     set(CMAKE_BUILD_RPATH "${CMAKE_BINARY_DIR}/bin/lib/")
 endif()
@@ -276,19 +274,11 @@ add_executable(yuzu
 
 set_target_properties(yuzu PROPERTIES OUTPUT_NAME "eglantine")
 
-# Shipped next to the executable: the NX2 switches a GUI launch cannot set another way. Read at
-# startup (LoadNx2Switches in main.cpp); a user copy in %APPDATA%\eglantine overrides it.
 add_custom_command(TARGET yuzu POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${PROJECT_SOURCE_DIR}/dist/nx2_switches.txt" "$<TARGET_FILE_DIR:yuzu>/nx2_switches.txt"
     VERBATIM)
 
-# HD Rumble ships as its own library, not linked in, so it can be left out of a build or swapped
-# for a newer one without rebuilding the emulator. On Windows it has to sit beside the executable:
-# that is where LoadLibrary looks, and the loader prefers the executable's directory precisely so a
-# user can drop in a different renhdrum.dll. RENHDRUM_DLL is the library the packager bundles;
-# RENHDRUM_LIBRARY in the environment still wins over it, and so does a file next to the exe when
-# the build embeds no path (which is the case on Windows).
 if (WIN32 AND ENABLE_RENHDRUM AND RENHDRUM_DLL)
     if (NOT EXISTS "${RENHDRUM_DLL}")
         message(FATAL_ERROR "RENHDRUM_DLL does not exist: ${RENHDRUM_DLL}")
@@ -345,11 +335,8 @@ if (ENABLE_QT_TRANSLATION)
     option(GENERATE_QT_TRANSLATION "Generate en.ts as the translation source file" OFF)
     option(WORKAROUND_BROKEN_LUPDATE "Run lupdate directly through CMake if Qt's convenience wrappers don't work" OFF)
 
-    # Update source TS file if enabled
     if (GENERATE_QT_TRANSLATION)
         get_target_property(SRCS yuzu SOURCES)
-        # these calls to qt_create_translation also creates a rule to generate en.qm which conflicts with providing english plurals
-        # so we have to set a OUTPUT_LOCATION so that we don't have multiple rules to generate en.qm
         set_source_files_properties(${YUZU_QT_LANGUAGES}/en.ts PROPERTIES OUTPUT_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/translations")
         if (WORKAROUND_BROKEN_LUPDATE)
             add_custom_command(OUTPUT ${YUZU_QT_LANGUAGES}/en.ts
@@ -374,7 +361,6 @@ if (ENABLE_QT_TRANSLATION)
                 -target-language en_US)
         endif()
 
-        # Generate plurals into dist/english_plurals/generated_en.ts so it can be used to revise dist/english_plurals/en.ts
         set(GENERATED_PLURALS_FILE ${PROJECT_SOURCE_DIR}/dist/english_plurals/generated_en.ts)
         set_source_files_properties(${GENERATED_PLURALS_FILE} PROPERTIES OUTPUT_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/plurals")
         if (WORKAROUND_BROKEN_LUPDATE)
@@ -397,17 +383,13 @@ if (ENABLE_QT_TRANSLATION)
         add_custom_target(translation ALL DEPENDS ${YUZU_QT_LANGUAGES}/en.ts ${GENERATED_PLURALS_FILE})
     endif()
 
-    # Find all TS files except en.ts
     file(GLOB_RECURSE LANGUAGES_TS ${YUZU_QT_LANGUAGES}/*.ts)
     list(REMOVE_ITEM LANGUAGES_TS ${YUZU_QT_LANGUAGES}/en.ts)
 
-    # Compile TS files to QM files
     qt_add_translation(LANGUAGES_QM ${LANGUAGES_TS})
 
-    # Compile english plurals TS file to en.qm
     qt_add_translation(LANGUAGES_QM ${PROJECT_SOURCE_DIR}/dist/english_plurals/en.ts)
 
-    # Build a QRC file from the QM file list
     set(LANGUAGES_QRC ${CMAKE_CURRENT_BINARY_DIR}/languages.qrc)
     file(WRITE ${LANGUAGES_QRC} "<RCC><qresource prefix=\"languages\">\n")
     foreach (QM ${LANGUAGES_QM})
@@ -416,7 +398,6 @@ if (ENABLE_QT_TRANSLATION)
     endforeach (QM)
     file(APPEND ${LANGUAGES_QRC} "</qresource></RCC>")
 
-    # Add the QRC file to package in all QM files
     qt_add_resources(LANGUAGES ${LANGUAGES_QRC})
 else()
     set(LANGUAGES)
@@ -428,11 +409,9 @@ target_sources(yuzu
         ${LANGUAGES}
         ${THEMES})
 
-# TODO(crueter): Move Assets.car/icon/icns handling to its own Module.
 if (APPLE)
     target_sources(yuzu PRIVATE util/macos_sleep.cpp util/macos_sleep.h)
 
-    # Xcode will automatically generate the Assets.car and icns file for us.
     set(_dist "${CMAKE_SOURCE_DIR}/dist")
     if (CMAKE_GENERATOR MATCHES "Xcode")
         set(_icons "${_dist}/eglantine.icon")
@@ -440,10 +419,8 @@ if (APPLE)
         set_target_properties(yuzu PROPERTIES
             XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME eglantine
             MACOSX_BUNDLE_ICON_FILE eglantine
-            # Also force xcode to manage signing for us.
             XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED ON
             XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED ON)
-    # Otherwise, we'll use our own.
     else()
         set(_icons "${_dist}/eglantine.icns" "${_dist}/Assets.car")
     endif()
@@ -464,7 +441,6 @@ if (APPLE)
         XCODE_FILE_ATTRIBUTES "CodeSignOnCopy")
     target_sources(yuzu PRIVATE ${MOLTENVK_LIBRARY})
 elseif(WIN32)
-    # compile as a win32 gui application instead of a console application
     target_link_libraries(yuzu PRIVATE Qt6::EntryPointPrivate)
     if(MSVC)
         target_link_libraries(yuzu PRIVATE version.lib)
@@ -485,7 +461,6 @@ if (ENABLE_MCP_SERVER)
 endif()
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
 target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Charts Qt6::Concurrent)
-# Unpacks NVIDIA's files from the Streamline release (nvidia_dlss_panel.cpp).
 target_link_libraries(yuzu PRIVATE ZLIB::ZLIB)
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 if (ENABLE_OPENGL)
@@ -515,9 +490,6 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
-    # Copy the Qt DLLs and plugins next to the executable. WINDEPLOYQT_EXECUTABLE was never set, so
-    # this step ran the emulator itself with windeployqt's arguments and failed every build that
-    # uses an installed Qt (the Windows release workflow).
     if (TARGET Qt6::windeployqt)
         set(WINDEPLOYQT_EXECUTABLE "$<TARGET_FILE:Qt6::windeployqt>")
     else()
@@ -526,9 +498,6 @@ if (WIN32 AND NOT YUZU_USE_BUNDLED_QT)
     endif()
     if (WINDEPLOYQT_EXECUTABLE)
         set(YUZU_EXE_DIR "$<TARGET_FILE_DIR:yuzu>")
-        # MSYS2's Qt also has the GLib network information plugin. It pulls in GIO, which reads every
-        # app and mail client registration in the registry as soon as it loads, so malware sandboxes
-        # flag the package. Windows uses the Network List Manager plugin instead.
         set(YUZU_WINDEPLOYQT_EXTRA_ARGS "")
         if (MINGW)
             set(YUZU_WINDEPLOYQT_EXTRA_ARGS --exclude-plugins qglib)
@@ -548,7 +517,6 @@ if (YUZU_ROOM)
 endif()
 
 if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
-    # needed for vma
     target_compile_options(yuzu PRIVATE
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
@@ -560,11 +528,8 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT MSVC)
     set_property(SOURCE startup_checks.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-exceptions)
 endif()
 
-# Remember that the linker is incredibly stupid.
 target_link_libraries(yuzu PRIVATE OpenSSL::SSL OpenSSL::Crypto SDL3::SDL3)
 
-# NX archive conversion and editing (nx_tools.cpp) runs nxformat in the process, linked statically,
-# or in MinGW builds loaded from nxformat.dll next to the executable.
 if (TARGET eglantine_nxformat)
     target_sources(yuzu PRIVATE nx_tools.h nx_tools.cpp)
     target_link_libraries(yuzu PRIVATE eglantine_nxformat)

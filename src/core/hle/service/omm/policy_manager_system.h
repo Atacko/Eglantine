@@ -20,4 +20,4 @@ public:
     ~IPolicyManagerSystem() override;
 };
 
-} // namespace Service::OMM
+}

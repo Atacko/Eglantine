@@ -1,0 +1,29 @@
+---
+title: "ADR 0005: ScarletNX fault decoding is conservative"
+sidebar_label: "0005 ScarletNX faults"
+---
+
+# ADR 0005: ScarletNX fault decoding is conservative
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+ScarletNX recovers guest memory access details from host fault records. A
+missing or unfamiliar record must not be treated as a read, because the
+emulator would then load from a page that was actually written or executed.
+Likewise, the Windows store decoder must not turn an unsupported instruction
+into an ordinary memory copy.
+
+## Decision
+
+Linux AArch64 fault records are variable-length, 16-byte-aligned signal
+records. Walk them while the header, size, alignment, and bounds are valid. An
+ESR magic match decodes the exception class; a missing or malformed record
+returns `ScarletNxAccess::Unknown` and is never guessed to be a read.
+
+The Windows Win64 store handler accepts only the indexed register stores emitted
+by the pinned Sail backend. The decoded address must match the address Windows
+reported. Atomic operations, stores spanning pages, and unknown encodings are
+rejected rather than approximated by a plain memory copy.

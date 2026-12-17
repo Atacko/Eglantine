@@ -38,30 +38,17 @@
 namespace {
 
 constexpr int SideGap = 16;
-/// Room under the centered card for its title, when game names are shown.
 constexpr int TitleReserve = 36;
-/// Room under the title for the pager row, which is always shown.
 constexpr int PagerReserve = 44;
-/// The narrowest a stacked card may peek past the one in front of it. Below this the stack
-/// shows fewer cards instead of slivers nobody can recognise.
 constexpr qreal MinPeek = 40.0;
-/// Size falloff per step into the stack, so the strip reads as receding.
 constexpr qreal ScaleStep = 0.90;
 constexpr qreal MinScale = 0.40;
-/// Trapezoid tilt of the stacked cards: their far edge is this much narrower, and this much
-/// shorter, than the edge facing the center.
 constexpr qreal TiltSqueeze = 0.14;
 constexpr qreal TiltHeight = 0.95;
-/// Depth fog: the panel's Window colour at this alpha per step into the stack, the same wash the
-/// details panel uses to fade banners into the surface.
 constexpr int FogPerStep = 55;
 constexpr int FogMax = 170;
-/// The deepest stack the setting may ask for, whatever ends up in the config file.
 constexpr int MaxSideCount = 12;
 
-/// How opaque a stacked card is at `depth` with `count` cards a side shown: solid up close,
-/// dissolving to nothing at the stack's edge. Cards fade out of existence as they recede and
-/// fade back in at the back of the stack as they return.
 qreal StackAlpha(qreal depth, int count) {
     const qreal d = std::abs(depth);
     const qreal solid = std::max<qreal>(1.0, count - 2.0);
@@ -73,23 +60,13 @@ qreal StackAlpha(qreal depth, int count) {
 }
 constexpr int FocusRingWidth = 2;
 constexpr int AnimationMs = 220;
-/// A hovered stacked card keeps this share of its depth fog, so it brightens under the mouse.
 constexpr qreal HoverFogScale = 0.35;
-/// A pressed card shrinks to this, so the press shows before anything else happens.
 constexpr qreal PressScale = 0.96;
-/// Pointer travel to card travel while dragging: 1 keeps the grabbed card under the pointer.
 constexpr qreal DragGain = 1.0;
-/// The backdrop and the screen reader wait this long for the strip to stop on a game.
 constexpr int SettleMs = 120;
-/// How far a flick carries on after release: seconds of the release velocity.
 constexpr qreal FlingSeconds = 0.22;
 constexpr int MaxFlingCards = 12;
-/// Icon sizes are quantized to this many pixels so a live window resize hits the scaling cache
-/// instead of re-filtering every card at every pixel step.
 constexpr int SizeBucket = 32;
-/// Cached icon sources are capped in physical pixels: full-card-height entries would crowd Qt's
-/// small default pixmap cache, and every eviction re-filters mid-animation. A card never needs
-/// more detail than this; the last stretch to the card's size is a cheap per-frame smooth blit.
 constexpr int MaxCenterSourcePx = 768;
 constexpr int MaxStackSourcePx = 512;
 
@@ -102,8 +79,6 @@ int SizeBucketOf(qreal side) {
     return std::max(SizeBucket * 2, int(side) / SizeBucket * SizeBucket);
 }
 
-/// Mitchell-Netravali bicubic filter: crisper than the painter's bilinear when a small icon is
-/// enlarged onto a full-height card, without the ringing sharper windows produce on hard edges.
 qreal MitchellWeight(qreal x) {
     constexpr qreal b = 1.0 / 3.0;
     constexpr qreal c = 1.0 / 3.0;
@@ -135,8 +110,6 @@ std::vector<FilterTaps> BuildTaps(int in_count, int out_count) {
         t.start = int(std::floor(center)) - half + 1;
         qreal sum = 0.0;
         for (int i = t.start; i < t.start + 2 * half; ++i) {
-            // Negative lobes ring around sharp text and logo edges when a small icon is
-            // enlarged, so the kernel is kept non-negative: a touch softer, but artifact-free.
             const qreal weight = std::max<qreal>(0.0, MitchellWeight((i - center) / scale));
             t.weights.push_back(weight);
             sum += weight;
@@ -150,7 +123,6 @@ std::vector<FilterTaps> BuildTaps(int in_count, int out_count) {
     return taps;
 }
 
-/// Two separable passes with edge clamping; runs once per icon and size, never per frame.
 QImage MitchellResample(const QImage& source, const QSize& target) {
     if (source.size() == target) {
         return source.convertToFormat(QImage::Format_ARGB32);
@@ -200,13 +172,8 @@ QImage MitchellResample(const QImage& source, const QSize& target) {
     return out;
 }
 
-/// The card's icon at `bucket` logical pixels square, resampled once and cached: the model's
-/// decoration is pre-scaled to the icon-size setting, so enlarging it per frame with the
-/// painter's filter both looked soft and cost a smooth stretch per card per frame.
 QPixmap ScaledCardIcon(const QModelIndex& index, int bucket, qreal dpr, int cap_px) {
     const int px = std::min(cap_px, std::max(1, qRound(bucket * dpr)));
-    // The icon the user chose through the artwork feature overrides the embedded one, as in
-    // every other view; otherwise the embedded original beats the pre-scaled decoration.
     const u64 program_id = index.data(GameListItemPath::ProgramIdRole).toULongLong();
     const bool custom_icon = QtCommon::GameArt::HasIcon(program_id);
     QPixmap source;
@@ -222,8 +189,6 @@ QPixmap ScaledCardIcon(const QModelIndex& index, int bucket, qreal dpr, int cap_
     if (source.isNull()) {
         return {};
     }
-    // Keyed by the pixmap itself: two rows of the same title (two dumps of one game) must not
-    // share an entry, and neither must a placeholder stand in for a real icon.
     const QString key = QStringLiteral("eglantine-carousel-%1-%2-%3")
                             .arg(source.cacheKey())
                             .arg(px)
@@ -232,8 +197,6 @@ QPixmap ScaledCardIcon(const QModelIndex& index, int bucket, qreal dpr, int cap_
     if (QPixmapCache::find(key, &cached)) {
         return cached;
     }
-    // A custom icon's decoration is scaled down to the icon-size setting; resample the file
-    // instead. The key stays the decoration's, which changes whenever the custom icon does.
     QImage full = source.toImage();
     if (custom_icon) {
         QImage original(QtCommon::GameArt::IconPath(program_id));
@@ -259,7 +222,6 @@ struct CarouselMetrics {
     qreal card_w = 0.0;
     qreal card_h = 0.0;
     qreal peek = 0.0;
-    /// Stacked cards shown on each side: the setting, or fewer when the width cannot fit them.
     int side_count = 1;
     bool names = false;
 };
@@ -268,35 +230,23 @@ CarouselMetrics MetricsFor(const QSize& area) {
     CarouselMetrics m;
     m.names = UISettings::values.show_game_name.GetValue();
     const qreal title = (m.names ? TitleReserve : 0.0) + PagerReserve;
-    // The centered card is the carousel's icon size, shrunk only when the view is too short.
     const qreal available = std::max<qreal>(0.0, area.height() - 2 * SideGap - title);
     const qreal icon = UISettings::GameIconSize(Settings::GameListMode::CarouselView);
     m.card_h = std::max<qreal>(UISettings::MinGameIconSize, std::min(icon, available));
-    // The cartridge frame is portrait, and its slot is too: the stack, the peeks and the title
-    // all space a rectangle instead of a square with a rectangle painted inside it.
     const bool cartridge = UISettings::values.game_icon_borders.GetValue() &&
                            UISettings::values.game_cartridge_kind.GetValue() == 1;
     m.card_w = cartridge ? m.card_h * GameCard::CartridgeAspect : m.card_h;
-    // The card floats centered in the available height at every size.
     m.center = QPointF(area.width() / 2.0, SideGap + available / 2.0);
-    // The stacks share the width beside the center card, so a wide window shows more of each
-    // neighbour instead of empty space. A narrow one shows fewer neighbours, not thinner ones.
     const int wanted =
         std::clamp(int(UISettings::values.carousel_side_count.GetValue()), 1, MaxSideCount);
     const qreal room = std::max<qreal>(0.0, area.width() / 2.0 - m.card_w / 2.0 - SideGap);
     m.side_count = std::clamp(int(room / MinPeek), 1, wanted);
-    // Never wider than the deepest card shown, so neighbours still overlap instead of
-    // leaving gaps between them.
     const qreal deepest = m.card_w * std::max(MinScale, std::pow(ScaleStep, m.side_count)) *
                           (1.0 - TiltSqueeze);
     m.peek = std::clamp(room / m.side_count, MinPeek, std::max(MinPeek, deepest));
     return m;
 }
 
-/// The card's untilted rectangle at `depth`: 0 is the centered card, and the card `k` steps away
-/// tucks under the one in front of it, peeking `k * peek` past its edge. The tilt foreshortens a
-/// stacked card, so its slot is laid out on the foreshortened width and the peek stays exact.
-/// Fractional depths interpolate, so the strip slides as one piece while the position animates.
 QRectF CardRect(qreal depth, const CarouselMetrics& m) {
     const qreal d = std::abs(depth);
     const qreal fade = std::min(d, 1.0);
@@ -321,9 +271,6 @@ QRectF CardRect(qreal depth, const CarouselMetrics& m) {
     return {m.center.x() - w / 2.0, y, w, h};
 }
 
-/// Where the center of a card resting at `depth` sits, joined linearly between whole depths.
-/// The painted center is not monotonic just off the center slot (the card shrinks faster than it
-/// moves), so a drag follows this rail instead.
 qreal SlotCenterX(qreal depth, const CarouselMetrics& m) {
     const qreal lower = std::floor(depth);
     const qreal t = depth - lower;
@@ -334,7 +281,6 @@ qreal SlotCenterX(qreal depth, const CarouselMetrics& m) {
     return a + (CardRect(lower + 1.0, m).center().x() - a) * t;
 }
 
-/// The depth at which a card's rail center lands on `x`.
 qreal DepthForSlotX(qreal x, const CarouselMetrics& m) {
     qreal lo = -64.0;
     qreal hi = 64.0;
@@ -362,7 +308,6 @@ void DrawCardShadow(QPainter& p, const QRectF& rect, int alpha) {
     }
 }
 
-/// The title of the card taking the center slot, fading in as the card settles.
 QFont TitleFont(const QFont& base, const CarouselMetrics& m) {
     QFont font = base;
     font.setBold(true);
@@ -387,8 +332,6 @@ void DrawTitle(QPainter& p, const QModelIndex& index, const CarouselMetrics& m,
     p.setFont(base_font);
 }
 
-/// A stacked cartridge card: the label art and the frame under one tilt, drawn full body. The
-/// frame is cached per bucket, so the extra blit area over a strip costs nothing.
 void DrawStackedCartridge(QPainter& p, const QPixmap& icon, const QRectF& slot, qreal depth,
                           qreal dpr, const QPalette& pal, qreal fog_scale) {
     const qreal d = std::abs(depth);
@@ -400,8 +343,6 @@ void DrawStackedCartridge(QPainter& p, const QPixmap& icon, const QRectF& slot, 
     const qreal ah = art.height();
     QPolygonF one{QPointF(0, 0), QPointF(aw, 0), QPointF(aw, ah), QPointF(0, ah)};
     QPolygonF target;
-    // The whole cartridge maps across its slot: the edge facing the center keeps its height,
-    // the far edge is shorter and reads as receding.
     if (depth > 0.0) {
         target << QPointF(art.left(), art.top()) << QPointF(art.right(), yc - far_h / 2)
                << QPointF(art.right(), yc + far_h / 2) << QPointF(art.left(), art.bottom());
@@ -419,10 +360,6 @@ void DrawStackedCartridge(QPainter& p, const QPixmap& icon, const QRectF& slot, 
     }
     p.save();
     p.setTransform(tilt);
-    // The frame's slot carries a transparent margin and a faint baked shadow around the
-    // solid body. Clip and fog the body itself: washing the whole slot paints a translucent
-    // border around every stacked card, and a clip wider than the frame's own ~8%-width
-    // corners trims them.
     const QRectF body = GameCard::CartridgeBodyRect(QRectF(0, 0, aw, ah));
     const qreal body_radius =
         GameCard::CartridgeBodyRadius * aw / GameCard::CartridgeBase.width();
@@ -443,8 +380,6 @@ void DrawStackedCartridge(QPainter& p, const QPixmap& icon, const QRectF& slot, 
     p.restore();
 }
 
-/// One card at `depth`. Every visual parameter is continuous in the depth, so a card sliding out
-/// of the center shrinks, tilts and fogs in instead of snapping between two shapes.
 void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal depth,
               const QPalette& pal, bool focused, bool borders, qreal dpr, qreal peek,
               int center_bucket, int stack_bucket, qreal alpha, qreal fog_scale) {
@@ -457,11 +392,7 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
         return;
     }
     const bool cartridge = borders && UISettings::values.game_cartridge_kind.GetValue() == 1;
-    // The cartridge's own solid frame is its outline: a translucent shadow halo or a
-    // selection ring drawn around it reads as an ugly transparent border, so neither is
-    // drawn in cartridge mode.
     if (d < 1.0 && !cartridge) {
-        // Only the card taking the center slot casts the full shadow.
         DrawCardShadow(p, rect, int((1.0 - d) * 13));
     }
 
@@ -476,10 +407,6 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
             const QRectF& cart = rect;
             const QPixmap frame = GameCard::CartridgePixmap(qRound(cart.height()), dpr);
             if (!frame.isNull()) {
-                // The frame's slot carries a transparent margin and a faint baked shadow
-                // around the solid body; clip to the body so the silhouette matches the
-                // stacked cards and nothing translucent hugs the card. The frame goes down
-                // first and the game art sits on its label, cover-cropped.
                 const QRectF body = GameCard::CartridgeBodyRect(cart);
                 const qreal body_radius =
                     GameCard::CartridgeBodyRadius * cart.width() /
@@ -487,8 +414,6 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
                 QPainterPath body_clip;
                 body_clip.addRoundedRect(body, body_radius, body_radius);
                 p.setClipPath(body_clip);
-                // The frame first, the game art on its label: the label design shows through
-                // the art's transparent regions.
                 p.drawPixmap(cart, frame, QRectF(0, 0, frame.width(), frame.height()));
                 const QRectF label = GameCard::CartridgeLabelRect(cart);
                 p.save();
@@ -518,8 +443,6 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
         const qreal yc = rect.center().y();
         QPolygonF one{QPointF(0, 0), QPointF(side, 0), QPointF(side, side), QPointF(0, side)};
         QPolygonF target;
-        // The whole icon maps across the card's slot: the edge facing the center keeps its
-        // height, the far edge is shorter and reads as receding.
         if (depth > 0.0) {
             target << QPointF(rect.left(), rect.top()) << QPointF(rect.right(), yc - far_h / 2)
                    << QPointF(rect.right(), yc + far_h / 2) << QPointF(rect.left(), rect.bottom());
@@ -534,11 +457,6 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
             QPainterPath clip;
             clip.addRoundedRect(QRectF(0, 0, side, side), side * 0.08, side * 0.08);
             p.setClipPath(clip);
-            // Only the far-end sliver of a stacked card can be seen; the rest sits under the
-            // card in front, so drawing that strip alone keeps the resampling cheap. A card
-            // crossing the center slot has nothing in front of it and needs its whole body;
-            // a settled card needs just its peek, with the wider margin covering the gap a
-            // slide opens between stack neighbours.
             qreal margin;
             if (d < 1.0) {
                 margin = rect.width();
@@ -570,7 +488,7 @@ void DrawCard(QPainter& p, const QModelIndex& index, const QRectF& rect, qreal d
     }
 }
 
-} // namespace
+}
 
 GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
     setSelectionMode(QAbstractItemView::SingleSelection);
@@ -593,8 +511,6 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
         viewport()->update();
     });
 
-    // Full-height cards mean large icon entries; Qt's small default pixmap cache would evict
-    // them mid-animation and re-filter every frame. Raise it once, never lower it.
     if (QPixmapCache::cacheLimit() < 65536) {
         QPixmapCache::setCacheLimit(65536);
     }
@@ -671,8 +587,6 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
 
 void GameCarousel::SetModel(GameListModel* source, FlatGameList* model) {
     QListView::setModel(model);
-    // A repopulate replaces the rows, so the stored filter has to run over the new ones. The
-    // centered game is remembered before its row goes, so the reload does not land elsewhere.
     const auto remember_center = [this] {
         if (m_restore_path.isEmpty() && !m_visible.empty() && this->model()) {
             m_restore_path = this->model()
@@ -728,7 +642,6 @@ void GameCarousel::ApplyFilter(const QString& edit_filter_text, QAbstractItemMod
             }
         }
         if (restored < 0 && m_populating) {
-            // Still loading: leave the position, selection and backdrop until the game returns.
             viewport()->update();
             return;
         }
@@ -742,8 +655,6 @@ void GameCarousel::ApplyFilter(const QString& edit_filter_text, QAbstractItemMod
         emit CenteredGameChanged(0);
         return;
     }
-    // The selected game stays centered when the filter keeps it. Otherwise the game left in the
-    // center becomes the selection, so Enter and the sidebar act on the card on screen.
     const QModelIndex current = currentIndex();
     const int kept = restored >= 0 ? -1 : current.isValid() ? PositionOf(current.row()) : -1;
     const int position =
@@ -772,7 +683,6 @@ u64 GameCarousel::CenteredProgramId() const {
 }
 
 void GameCarousel::UpdateIconSize() {
-    // The metrics are worked out per paint, from the setting and the viewport.
     viewport()->update();
 }
 
@@ -810,12 +720,8 @@ void GameCarousel::MoveTo(int position, int duration_ms) {
     m_position_anim->setDuration(duration_ms < 0 ? AnimationMs : duration_ms);
     m_position_anim->setEasingCurve(QEasingCurve::OutCubic);
     m_position_anim->setKeyValues({{0.0, m_position}, {1.0, qreal(position)}});
-    // The backdrop follows the slide's destination, not the games it passes, and only once
-    // key repeats or wheel steps stop picking a new one.
     m_pending_center = position;
     m_settle_timer->start();
-    // The card settling into the center slot swaps to the center-sized icon; warm it now so
-    // the last frame of the slide does not hitch on its first resample.
     if (model() && position >= 0 && position < int(m_visible.size())) {
         const CarouselMetrics metrics = MetricsFor(viewport()->size());
         ScaledCardIcon(model()->index(m_visible[position], 0), SizeBucketOf(metrics.card_w),
@@ -879,8 +785,6 @@ void GameCarousel::paintEvent(QPaintEvent*) {
     p.setRenderHint(QPainter::SmoothPixmapTransform);
 
     const CarouselMetrics m = MetricsFor(viewport()->size());
-    // Every state change that matters to the pager repaints the strip, so it follows here.
-    // The setters are no-ops when nothing changed, so this does not repaint in a loop.
     SyncPager();
     const bool borders = UISettings::values.game_icon_borders.GetValue();
     const bool focused = hasFocus();
@@ -888,7 +792,6 @@ void GameCarousel::paintEvent(QPaintEvent*) {
     const int center_bucket = SizeBucketOf(m.card_w);
     const int stack_bucket = SizeBucketOf(m.card_w * ScaleStep);
 
-    // Draw the farthest cards first so the centered card sits on top of the stack.
     struct Card {
         int position;
         qreal depth;
@@ -904,12 +807,10 @@ void GameCarousel::paintEvent(QPaintEvent*) {
         if (!qFuzzyCompare(std::abs(a.depth), std::abs(b.depth))) {
             return std::abs(a.depth) > std::abs(b.depth);
         }
-        // While sliding, the outgoing card passes under the incoming one.
         return a.depth > b.depth;
     });
     for (const Card& card : cards) {
         const QRectF rect = CardRect(card.depth, m);
-        // A sliver past the viewport edge cannot be seen; skipping it also skips its icon fetch.
         if (rect.right() < 0.0 || rect.left() >= viewport()->width()) {
             continue;
         }
@@ -931,7 +832,6 @@ void GameCarousel::paintEvent(QPaintEvent*) {
     }
 
     if (m.names) {
-        // The title belongs to the card settling into the center slot and fades with it.
         const auto nearest = std::min_element(
             cards.begin(), cards.end(), [](const Card& a, const Card& b) {
                 return std::abs(a.depth) < std::abs(b.depth);
@@ -950,12 +850,8 @@ QModelIndex GameCarousel::indexAt(const QPoint& point) const {
         return {};
     }
     const CarouselMetrics m = MetricsFor(viewport()->size());
-    // The cartridge slot carries a transparent margin around the solid body, and the next
-    // card's art shows through it: hit-test the body, or a click on what looks like the
-    // neighbour's cartridge lands on the centered card's empty margin and selects nothing.
     const bool cartridge = UISettings::values.game_icon_borders.GetValue() &&
                            UISettings::values.game_cartridge_kind.GetValue() == 1;
-    // Only cards paintEvent draws can be hit: a faded-out card past the stack is not there.
     const int max_depth = m.side_count;
     int best = -1;
     qreal best_depth = 0.0;
@@ -1043,7 +939,6 @@ QModelIndex GameCarousel::moveCursor(CursorAction cursor_action, Qt::KeyboardMod
 }
 
 void GameCarousel::setSelection(const QRect& rect, QItemSelectionModel::SelectionFlags command) {
-    // A carousel cannot be rubber-banded: the card under the press is the card selected.
     const QModelIndex index = indexAt(rect.center());
     if (index.isValid()) {
         selectionModel()->select(index, command);
@@ -1068,8 +963,6 @@ void GameCarousel::wheelEvent(QWheelEvent* event) {
         QListView::wheelEvent(event);
         return;
     }
-    // The strip is one row deep: the wheel steps between games instead of scrolling. Trackpads
-    // and smooth wheels send many small deltas, so travel adds up to one step per notch.
     constexpr int Notch = 120;
     const int delta = event->angleDelta().x() + event->angleDelta().y();
     if (delta == 0) {
@@ -1096,8 +989,6 @@ void GameCarousel::wheelEvent(QWheelEvent* event) {
 }
 
 void GameCarousel::updateGeometries() {
-    // The cards follow m_position, not QListView's item layout. Without a scroll range nothing
-    // can shift the viewport's pixels under the painted strip.
     QAbstractItemView::updateGeometries();
     horizontalScrollBar()->setRange(0, 0);
     verticalScrollBar()->setRange(0, 0);
@@ -1176,7 +1067,6 @@ void GameCarousel::RetranslatePager() {
 }
 
 void GameCarousel::RefreshPagerPalette() {
-    // Muted like the details panel's secondary text.
     QPalette pal = m_play_time->palette();
     QColor muted = palette().color(QPalette::WindowText);
     muted.setAlpha(170);
@@ -1205,14 +1095,10 @@ void GameCarousel::SyncPager() {
                                   .data(Qt::DisplayRole)
                                   .toString()
                                   .trimmed();
-    // An empty play time keeps its room, so the arrows and Play stay under the cursor.
     m_play_time->setText(play_time);
     m_count->setText(QStringLiteral("%1 / %2").arg(position + 1).arg(count));
-    // Wide enough for the largest position, so the arrows do not shift while stepping.
     m_count->setMinimumWidth(m_count->fontMetrics().horizontalAdvance(
         QStringLiteral("%1 / %1").arg(count)));
-    // Both side columns get the room the wider one needs at most: the longest play time
-    // (hours can pass 999) on the left, Play on the right.
     const int spacing = 12;
     const int left_needed =
         m_play_time->fontMetrics().horizontalAdvance(QStringLiteral("0000:00:00")) + spacing +
@@ -1240,7 +1126,6 @@ void GameCarousel::SyncPager() {
 }
 
 void GameCarousel::mousePressEvent(QMouseEvent* event) {
-    // Other buttons keep the stock behaviour: a right press selects the card for its menu.
     if (event->button() != Qt::LeftButton || m_visible.empty()) {
         QListView::mousePressEvent(event);
         return;
@@ -1249,8 +1134,6 @@ void GameCarousel::mousePressEvent(QMouseEvent* event) {
     m_pressed = true;
     m_dragging = false;
     m_press_pos = event->position().toPoint();
-    // A press on a strip still travelling (a flick, a long jump) stops it where it is, as a
-    // finger would. The tail of a one-card slide is left to finish, so quick clicks still land.
     m_caught = false;
     if (m_position_anim->state() == QAbstractAnimation::Running &&
         std::abs(m_position_anim->endValue().toReal() - m_position) > 0.5) {
@@ -1274,8 +1157,6 @@ void GameCarousel::mouseMoveEvent(QMouseEvent* event) {
         if (std::abs(pos.x() - m_press_pos.x()) < QApplication::startDragDistance()) {
             return;
         }
-        // The drag holds the card under the press, or the centered one from empty space, and
-        // picks the strip up where it is, mid-slide included.
         m_dragging = true;
         m_position_anim->stop();
         const QModelIndex grabbed = indexAt(m_press_pos);
@@ -1293,18 +1174,15 @@ void GameCarousel::mouseMoveEvent(QMouseEvent* event) {
     }
     const qreal target_x = m_grab_x + (pos.x() - m_press_pos.x()) * DragGain;
     const qreal raw = m_grab_position - DepthForSlotX(target_x, m);
-    // Past either end the strip follows with growing resistance, then springs back on release.
     const qreal last = qreal(m_visible.size() - 1);
     const auto resist = [](qreal over) { return 0.5 * over / (1.0 + over); };
     m_position = raw < 0.0 ? -resist(-raw) : raw > last ? last + resist(raw - last) : raw;
 
     m_drag_samples.push_back({m_drag_clock.elapsed(), raw});
-    // Only the last ~100 ms decide the fling.
     while (m_drag_samples.size() > 2 &&
            m_drag_samples.back().ms - m_drag_samples.front().ms > 100) {
         m_drag_samples.erase(m_drag_samples.begin());
     }
-    // The backdrop waits for the release: it would flicker through every game passed.
     m_pending_center = std::clamp(int(std::lround(m_position)), 0, int(m_visible.size()) - 1);
     viewport()->update();
 }
@@ -1315,7 +1193,6 @@ void GameCarousel::mouseReleaseEvent(QMouseEvent* event) {
         return;
     }
     if (!m_pressed) {
-        // The release after a double-click.
         return;
     }
     m_pressed = false;
@@ -1328,7 +1205,6 @@ void GameCarousel::mouseReleaseEvent(QMouseEvent* event) {
         if (m_drag_samples.size() >= 2) {
             const DragSample& first = m_drag_samples.front();
             const DragSample& last = m_drag_samples.back();
-            // A pause before letting go is a placement, not a flick.
             if (m_drag_clock.elapsed() - last.ms < 60 && last.ms > first.ms) {
                 velocity = (last.position - first.position) * 1000.0 / (last.ms - first.ms);
             }
@@ -1345,7 +1221,6 @@ void GameCarousel::mouseReleaseEvent(QMouseEvent* event) {
     }
 
     if (m_caught) {
-        // Settle on the nearest card; the press only stopped the strip.
         m_caught = false;
         m_last_click_index = QPersistentModelIndex{};
         const int target =
@@ -1367,7 +1242,6 @@ void GameCarousel::mouseReleaseEvent(QMouseEvent* event) {
     const int position = PositionOf(index.row());
     m_last_click_center = position == CurrentPosition() && std::abs(m_position - position) < 0.05;
     if (!m_last_click_center) {
-        // A side card, or one still sliding in: bring it to the center, nothing more.
         setCurrentIndex(index);
         UpdateHover(pos);
         return;
@@ -1380,8 +1254,6 @@ void GameCarousel::mouseDoubleClickEvent(QMouseEvent* event) {
         QListView::mouseDoubleClickEvent(event);
         return;
     }
-    // Only the card that was already centered launches. A double-click on a side card just
-    // centers it, its first click already did, so quick browsing never starts a game.
     m_pressed = false;
     if (m_last_click_index.isValid() && m_last_click_center) {
         const QModelIndex index = m_last_click_index;

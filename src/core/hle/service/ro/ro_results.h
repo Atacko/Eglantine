@@ -26,4 +26,4 @@ constexpr Result ResultNotRegistered{ErrorModule::RO, 1029};
 constexpr Result ResultInvalidSession{ErrorModule::RO, 1030};
 constexpr Result ResultInvalidProcess{ErrorModule::RO, 1031};
 
-} // namespace Service::RO
+}

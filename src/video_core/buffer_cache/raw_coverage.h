@@ -24,21 +24,6 @@
 
 namespace VideoCommon {
 
-/// Raw global memory coverage diagnostic (EDEN_NX2_RAW_COVERAGE=1; measurement only, the picture
-/// is unchanged). The programs of both GPU paths report every raw global access their address
-/// table does not hold (raw_coverage_layout.h: the legacy path's table storage buffer, the NVN
-/// HLE path's driver bank); the host reads the miss ring of each 10 s window back and classifies
-/// the misses (ClassifyRawMiss):
-/// - null:       address below 4 KiB (a null pointer plus a field offset; at most
-///               Shader::RawCoverage::NULL_RECORDS of them are recorded and counted per window);
-/// - unmapped:   no GPU mapping (legacy: the GPU page table; NVN HLE: no memory pool holds it; on
-///               hardware an MMU fault: the pointer itself is wrong, e.g. data the guest wrote
-///               that we did not bring over);
-/// - past-end:   mapped, within 64 KiB after the end of a table range (that range is too short);
-/// - mapped-gap: mapped, but no table range holds it (our table misses a page: our bug; on NVN
-///               HLE the kind names the pool and why the table leaves it out);
-/// - late:       the table holds it by the time the window is read (it came in after the access,
-///               e.g. a guest memory import that was still queued).
 [[nodiscard]] inline bool RawCoverageEnabled() {
     static const bool enabled = [] {
         const char* const value = std::getenv("EDEN_NX2_RAW_COVERAGE");
@@ -58,7 +43,6 @@ inline constexpr u64 RAW_COVERAGE_PAGE_SIZE{4096};
 inline constexpr u64 RAW_COVERAGE_NULL_LIMIT{Shader::RawCoverage::NULL_ADDRESS_LIMIT};
 inline constexpr u64 RAW_COVERAGE_PAST_END_REACH{64 * 1024};
 
-/// The ring device address in the table header (words TABLE_RING_WORD..+1).
 [[nodiscard]] inline u64 RawTableRingAddress(std::span<const u8> table) {
     u64 address{};
     if (table.size() >= RAW_GLOBAL_TABLE_HEADER_BYTES) {
@@ -75,7 +59,6 @@ inline void SetRawTableRingAddress(std::span<u8> table, u64 address) {
     }
 }
 
-/// The entries of a table built by BuildRawGlobalTable.
 [[nodiscard]] inline std::vector<RawGlobalRange> RawTableRanges(std::span<const u8> table) {
     if (table.size() < RAW_GLOBAL_TABLE_HEADER_BYTES) {
         return {};
@@ -104,14 +87,11 @@ struct RawCoverageMiss {
 
 struct RawCoverageRing {
     std::vector<RawCoverageMiss> misses;
-    /// Misses the shaders counted. Once the ring is `full` they stop counting (a miss then only
-    /// reads the counter), so the count is a lower bound.
     u64 total{};
-    u64 dropped{}; ///< counted, but past the end of the ring (not recorded)
+    u64 dropped{};
     bool full{};
 };
 
-/// Decodes a ring the GPU is done with (raw_coverage_layout.h).
 inline void ParseRawCoverageRing(std::span<const u8> bytes, RawCoverageRing& out) {
     namespace Cov = Shader::RawCoverage;
     out.misses.clear();
@@ -149,17 +129,12 @@ inline constexpr size_t NUM_RAW_MISS_CLASSES{5};
 
 struct RawMissVerdict {
     RawMissClass kind{};
-    /// PastEnd: the range the address lies after, and how far past its end. MappedGap with
-    /// `pool`: the pool that holds the address.
     u64 range_guest{};
     u64 range_size{};
     u64 past{};
-    /// MappedGap (NVN HLE): why the table leaves the pool out (a static string), null otherwise.
     const char* pool{};
 };
 
-/// Classifies a missed guest address against the current table `ranges` (flattened) and the GPU
-/// page table (`is_mapped(address)`: a mapping holds the byte).
 template <typename IsMapped>
 [[nodiscard]] RawMissVerdict ClassifyRawMiss(u64 guest, std::span<const RawGlobalRange> ranges,
                                              IsMapped&& is_mapped) {
@@ -240,16 +215,11 @@ template <typename IsMapped>
     return fmt::format("op{}", op);
 }
 
-/// Shader::Stage values.
 [[nodiscard]] inline std::string RawCoverageStageName(u32 stage) {
     static constexpr std::array names{"vs", "tcs", "tes", "gs", "fs", "cs", "vsa", "task", "mesh"};
     return stage < names.size() ? std::string{names[stage]} : fmt::format("stage{}", stage);
 }
 
-/// Totals and log lines of the diagnostic: one summary line per window, one line the first time a
-/// (program, page) misses, the run totals so far after every window and the pages that missed
-/// most every TOP_EVERY_WINDOWS windows and at exit. Every line of a report made for a named GPU
-/// path ends with ` path=<name>` (the legacy path's lines have none).
 class RawCoverageReport {
 public:
     static constexpr size_t MAX_NEW_LINES_PER_WINDOW{64};
@@ -261,8 +231,6 @@ public:
     explicit RawCoverageReport(std::string_view path)
         : path_field{path.empty() ? std::string{} : fmt::format(" path={}", path)} {}
 
-    /// Adds a window's misses; `classify(address)` gives the RawMissVerdict of an address (the
-    /// lowest missed address of each page is classified). Returns the lines to log.
     template <typename Classify>
     std::vector<std::string> AddWindow(const RawCoverageRing& ring, u64 dispatches,
                                        u64 window_seconds, Classify&& classify) {
@@ -273,7 +241,7 @@ public:
             u32 op{};
             u32 stage{};
         };
-        std::map<std::pair<u64, u64>, PageMisses> pages; // (program, page)
+        std::map<std::pair<u64, u64>, PageMisses> pages;
         for (const RawCoverageMiss& miss : ring.misses) {
             PageMisses& page{pages[{miss.program, miss.guest & ~(RAW_COVERAGE_PAGE_SIZE - 1)}]};
             if (miss.guest < page.lowest) {
@@ -322,16 +290,12 @@ public:
             ClassText(classes), pages.size(), new_pages, path_field));
         lines.insert(lines.end(), std::make_move_iterator(new_lines.begin()),
                      std::make_move_iterator(new_lines.end()));
-        // Runs usually end by a kill (no exit summary): the totals so far after every window,
-        // the top pages every TOP_EVERY_WINDOWS windows.
         std::vector<std::string> summary{Summary(0, windows % TOP_EVERY_WINDOWS == 0)};
         lines.insert(lines.end(), std::make_move_iterator(summary.begin()),
                      std::make_move_iterator(summary.end()));
         return lines;
     }
 
-    /// The run totals so far and, with `top`, the pages that missed most. `tail` counts the misses
-    /// of the last, unfinished window (not classified; at exit).
     [[nodiscard]] std::vector<std::string> Summary(u64 tail, bool top_rows) const {
         std::vector<std::string> lines;
         lines.push_back(fmt::format("[raw] coverage run windows={} dispatches={} misses={} "
@@ -394,7 +358,6 @@ private:
         return "[raw] coverage miss " + MissFields(key, page, count) + path_field;
     }
 
-    /// " path=<name>" for a named GPU path, empty for the legacy path.
     std::string path_field;
 
     u64 windows{};
@@ -407,4 +370,4 @@ private:
     size_t logged_new_lines{};
 };
 
-} // namespace VideoCommon
+}

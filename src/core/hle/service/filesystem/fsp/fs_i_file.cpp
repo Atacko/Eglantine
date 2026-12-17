@@ -33,7 +33,6 @@ Result IFile::Read(
     LOG_DEBUG(Service_FS, "called, option={}, offset={:#x}, length={}", option.value, offset,
               size);
 
-    // Read the data from the Storage backend
     R_RETURN(
         backend->Read(reinterpret_cast<size_t*>(out_size.Get()), offset, out_buffer.data(), size));
 }
@@ -65,4 +64,4 @@ Result IFile::GetSize(Out<s64> out_size) {
     R_RETURN(backend->GetSize(out_size));
 }
 
-} // namespace Service::FileSystem
+}

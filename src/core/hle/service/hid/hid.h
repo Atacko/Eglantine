@@ -14,4 +14,4 @@ namespace Service::HID {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::HID
+}

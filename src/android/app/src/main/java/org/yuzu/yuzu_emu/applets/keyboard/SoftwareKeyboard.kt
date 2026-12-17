@@ -43,7 +43,6 @@ object SoftwareKeyboard {
         im.restartInput(overlayView)
         im.showSoftInput(overlayView, InputMethodManager.SHOW_FORCED)
 
-        // There isn't a good way to know that the IMM is dismissed, so poll every 500ms to submit inline keyboard result.
         val handler = Handler(Looper.myLooper()!!)
         val delayMs = 500
         handler.postDelayed(
@@ -56,7 +55,6 @@ object SoftwareKeyboard {
                         return
                     }
 
-                    // No longer visible, submit the result.
                     NativeLibrary.submitInlineKeyboardInput(KeyEvent.KEYCODE_ENTER)
                 }
             },
@@ -78,7 +76,6 @@ object SoftwareKeyboard {
         NativeLibrary.sEmulationActivity.get()!!.runOnUiThread { executeInlineImpl(config) }
     }
 
-    // Corresponds to Service::AM::Applets::SwkbdType
     enum class SwkbdType {
         Normal,
         NumberPad,
@@ -90,13 +87,11 @@ object SoftwareKeyboard {
         Korean
     }
 
-    // Corresponds to Service::AM::Applets::SwkbdPasswordMode
     enum class SwkbdPasswordMode {
         Disabled,
         Enabled
     }
 
-    // Corresponds to Service::AM::Applets::SwkbdResult
     enum class SwkbdResult {
         Ok,
         Cancel
@@ -124,7 +119,6 @@ object SoftwareKeyboard {
         var disable_cancel_button: Boolean = false
     ) : Serializable
 
-    // Corresponds to Frontend::KeyboardData
     @Keep
     data class KeyboardData(var result: Int, var text: String)
 }

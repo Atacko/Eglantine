@@ -44,17 +44,12 @@ struct FontRegion {
     u32 size;
 };
 
-// The below data is specific to shared font data dumped from Switch on f/w 2.2
-// Virtual address and offsets/sizes likely will vary by dump
 [[maybe_unused]] constexpr VAddr SHARED_FONT_MEM_VADDR{0x00000009d3016000ULL};
-constexpr u32 EXPECTED_RESULT{0x7f9a0218}; // What we expect the decrypted bfttf first 4 bytes to be
-constexpr u32 EXPECTED_MAGIC{0x36f81a1e};  // What we expect the encrypted bfttf first 4 bytes to be
+constexpr u32 EXPECTED_RESULT{0x7f9a0218};
+constexpr u32 EXPECTED_MAGIC{0x36f81a1e};
 constexpr u64 SHARED_FONT_MEM_SIZE{0x1100000};
 constexpr FontRegion EMPTY_REGION{0, 0};
 
-/// The controller button icons of the Switch's extension font that Switch 2 titles look up in the
-/// standard font: the face buttons, the shoulder buttons, the sticks, the directions and the
-/// plus and minus buttons.
 constexpr std::array<u32, 24> BUTTON_GLYPHS{
     0xE0A0, 0xE0A1, 0xE0A2, 0xE0A3, 0xE0A4, 0xE0A5, 0xE0A6, 0xE0A7, 0xE0A8, 0xE0A9, 0xE0B3, 0xE0B4,
     0xE0E0, 0xE0E1, 0xE0E2, 0xE0E3, 0xE0E4, 0xE0E5, 0xE0E6, 0xE0E7, 0xE0E8, 0xE0E9, 0xE0EF, 0xE0F0,
@@ -63,11 +58,10 @@ constexpr std::array<u32, 24> BUTTON_GLYPHS{
 static void DecryptSharedFont(const std::span<u32 const> input, std::span<u8> output, std::size_t& offset) {
     ASSERT(offset + (input.size() * sizeof(u32)) < SHARED_FONT_MEM_SIZE && "Shared fonts exceeds 17mb!");
     ASSERT(input[0] == EXPECTED_MAGIC && "Failed to derive key, unexpected magic number");
-    const u32 KEY = input[0] ^ EXPECTED_RESULT; // Derive key using an inverse xor
+    const u32 KEY = input[0] ^ EXPECTED_RESULT;
     std::vector<u32> transformed_font(input.size());
-    // TODO(ogniK): Figure out a better way to do this
     std::transform(input.begin(), input.end(), transformed_font.begin(), [&KEY](u32 font_data) { return Common::swap32(font_data ^ KEY); });
-    transformed_font[1] = Common::swap32(transformed_font[1]) ^ KEY; // "re-encrypt" the size
+    transformed_font[1] = Common::swap32(transformed_font[1]) ^ KEY;
     std::memcpy(output.data() + offset, transformed_font.data(), transformed_font.size() * sizeof(u32));
     offset += transformed_font.size() * sizeof(u32);
 }
@@ -78,9 +72,8 @@ void DecryptSharedFontToTTF(const std::vector<u32>& input, std::vector<u8>& outp
         LOG_ERROR(Service_NS, "Input font is empty");
         return;
     }
-    const u32 KEY = input[0] ^ EXPECTED_RESULT; // Derive key using an inverse xor
+    const u32 KEY = input[0] ^ EXPECTED_RESULT;
     std::vector<u32> transformed_font(input.size());
-    // TODO(ogniK): Figure out a better way to do this
     std::transform(input.begin(), input.end(), transformed_font.begin(), [&KEY](u32 font_data) { return Common::swap32(font_data ^ KEY); });
     std::memcpy(output.data(), transformed_font.data() + 2, (transformed_font.size() - 2) * sizeof(u32));
 }
@@ -136,9 +129,6 @@ private:
         rb.Push<u32>(region.size);
     }
 
-    // Takes u8 font types in the send buffer and fills the receive buffer with a 12-byte
-    // descriptor per available font. The reply says whether any descriptor was written and how
-    // many.
     void GetFontDataSet(HLERequestContext& ctx) {
         const auto types = ctx.CanReadBuffer() ? ctx.ReadBuffer() : std::span<const u8>{};
         const auto capacity = ctx.CanWriteBuffer() ? ctx.GetWriteBufferNumElements<Descriptor>() : 0;
@@ -162,7 +152,6 @@ private:
         rb.Push<u32>(static_cast<u32>(descriptors.size()));
     }
 
-    // The SDK closes its copy handle after OpenFont. Keep the transferred pages alive.
     Kernel::KTransferMemory* memory;
     std::vector<FontRegion> regions;
 };
@@ -171,20 +160,12 @@ struct IPlatformServiceManager::Impl {
     const FontRegion& GetSharedFontRegion(std::size_t index) const {
         return index < shared_font_regions.size() ? shared_font_regions[index] : EMPTY_REGION;
     }
-    // Automatically populated based on shared_fonts dump or system archives.
-    // 6 builtin fonts + extra 2 for whatever may come after
     boost::container::static_vector<FontRegion, 8> shared_font_regions;
-    /// Where Switch 2 GetBuiltInFontData finds the same fonts as plain TTF data: page-aligned
-    /// copies in builtin_font_memory (the Switch 1 font memory is full with the system fonts).
     boost::container::static_vector<FontRegion, 8> builtin_font_regions;
-    /// Offset in shared_font of each built-in font's data.
     boost::container::static_vector<u32, 8> builtin_font_sources;
-    /// The standard font with the controller button icons added, when the firmware's lacks them.
     std::vector<u8> builtin_standard_font;
     u32 builtin_font_memory_size{};
-    /// Made by the first GetBuiltInFontSharedMemory (Switch 2 titles only).
     Kernel::KSharedMemory* builtin_font_memory{};
-    /// Backing memory for the shared font data
     std::array<u8, SHARED_FONT_MEM_SIZE> shared_font;
 };
 
@@ -218,12 +199,9 @@ IPlatformServiceManager::IPlatformServiceManager(Core::System& system_, const ch
 
     auto& fsc = system.GetFileSystemController();
 
-    // Attempt to load shared font data from disk
     const auto* nand = fsc.GetSystemNANDContents();
     std::size_t offset = 0;
-    // Each font type's region, empty when the font could not be loaded.
     std::array<FontRegion, SHARED_FONTS.size()> type_regions{};
-    // Rebuild shared fonts from data ncas or synthesize
     for (size_t font_index = 0; font_index < SHARED_FONTS.size(); ++font_index) {
         const auto& font = SHARED_FONTS[font_index];
         FileSys::VirtualFile romfs;
@@ -254,19 +232,14 @@ IPlatformServiceManager::IPlatformServiceManager(Core::System& system_, const ch
         }
         std::vector<u32> font_data_u32(font_fp->GetSize() / sizeof(u32));
         font_fp->ReadBytes<u32>(font_data_u32.data(), font_fp->GetSize());
-        // We need to be BigEndian as u32s for the xor encryption
         std::transform(font_data_u32.begin(), font_data_u32.end(), font_data_u32.begin(),
                        Common::swap32);
-        // Font offset and size do not account for the header
         const FontRegion region{u32(offset + 8), u32((font_data_u32.size() * sizeof(u32)) - 8)};
         DecryptSharedFont(font_data_u32, impl->shared_font, offset);
         impl->shared_font_regions.push_back(region);
         type_regions[font_index] = region;
     }
 
-    // Switch 2 titles look the controller button icons up in the standard font. The firmware's has
-    // none of them (they are in the extension font), so the icons would draw as "?". The copy of the
-    // standard font that Switch 2 titles get is the firmware's with those glyphs added.
     constexpr size_t standard_type = static_cast<size_t>(SharedFontType::JapanUSEuropeStandard);
     constexpr size_t extension_type = static_cast<size_t>(SharedFontType::NintendoExtended);
     if (type_regions[standard_type].size != 0 && type_regions[extension_type].size != 0) {
@@ -278,7 +251,6 @@ IPlatformServiceManager::IPlatformServiceManager(Core::System& system_, const ch
                                                   BUTTON_GLYPHS);
     }
 
-    // The data after each BFTTF header is the plain font: GetBuiltInFontSharedMemory copies it.
     u32 builtin_offset = 0;
     for (size_t type_index = 0; type_index < type_regions.size(); ++type_index) {
         const auto& region = type_regions[type_index];
@@ -292,7 +264,6 @@ IPlatformServiceManager::IPlatformServiceManager(Core::System& system_, const ch
     impl->builtin_font_memory_size = std::max<u32>(builtin_offset, 0x1000);
 }
 
-// The Nx font SDK supplies transfer memory and expects an interface whose offsets refer to it.
 void IPlatformServiceManager::RequestLoadNxFont(HLERequestContext& ctx) {
     IPC::RequestParser rp{ctx};
     const u32 flags = rp.Pop<u32>();
@@ -329,8 +300,6 @@ void IPlatformServiceManager::RequestLoadNxFont(HLERequestContext& ctx) {
     rb.PushIpcInterface<INx2FontService>(ctx, system, transfer, std::move(regions));
 }
 
-// Switch 2: the shared memory GetBuiltInFontData offsets point into (copy handle, u32 size); the
-// SDK maps it read-only. It holds plain copies of the fonts, apart from the Switch 1 font memory.
 void IPlatformServiceManager::GetBuiltInFontSharedMemory(HLERequestContext& ctx) {
     LOG_WARNING(Service_NS, "(STUBBED) Switch 2 GetBuiltInFontSharedMemory, {:#x} bytes",
                 impl->builtin_font_memory_size);
@@ -368,14 +337,7 @@ void IPlatformServiceManager::GetBuiltInFontSharedMemory(HLERequestContext& ctx)
     rb.PushCopyObjects(ctx, *impl->builtin_font_memory);
 }
 
-// nn::pl::GetBuiltInFontData(BuiltInFontDataOunce*, BuiltInFontTypeOunce, bool): returns a 16-byte
-// bool that says whether the font exists and a 16-byte descriptor (u8 flags, u8 flag bit, u16,
-// u32 offset into the font shared memory, u32 size, u32). The client expects plain TrueType/OpenType
-// data there. The types are the SharedFontType values: the SDK's GetSharedFontAddress and
-// GetSharedFontSize pass their type through unchanged.
 void IPlatformServiceManager::GetBuiltInFontData(HLERequestContext& ctx) {
-    // The SDK packs the type in the first byte and the bool in the second; the two bytes after them
-    // are padding, left as whatever was on the caller's stack.
     IPC::RequestParser rp{ctx};
     const u32 args = rp.Pop<u32>();
     const u32 type = args & 0xff;
@@ -385,21 +347,16 @@ void IPlatformServiceManager::GetBuiltInFontData(HLERequestContext& ctx) {
     const FontRegion region = found ? regions[type] : EMPTY_REGION;
     LOG_WARNING(Service_NS, "(STUBBED) Switch 2 GetBuiltInFontData type={} flag={} -> offset={:#x} size={:#x}",
                 type, flag, region.offset, region.size);
-    // Raw reply: the bool at offset 0, the descriptor at offset 8.
     IPC::ResponseBuilder rb{ctx, 2 + 6};
     rb.Push(ResultSuccess);
     rb.Push<u32>(found ? 1 : 0);
     rb.Push<u32>(0);
-    rb.Push<u32>(0);
     rb.Push<u32>(region.offset);
     rb.Push<u32>(region.size);
     rb.Push<u32>(0);
+    rb.Push<u32>(0);
 }
 
-// nn::pl::GetBuiltInFontDataSet: up to six u8 font types in the A buffer, a B buffer of 12-byte
-// descriptors (u32 flags, u32 offset into the font shared memory, u32 size). Reply: u32 "available"
-// then the u32 descriptor count. Kirby and the Forgotten Land (Switch 2 Edition) polls this at boot
-// and waits forever while the auto stub answers with no fonts. Layout as in Orchid (c9950fca40).
 void IPlatformServiceManager::GetBuiltInFontDataSet(HLERequestContext& ctx) {
     struct Descriptor {
         u32_le flags;
@@ -407,7 +364,6 @@ void IPlatformServiceManager::GetBuiltInFontDataSet(HLERequestContext& ctx) {
         u32_le size;
     };
     static_assert(sizeof(Descriptor) == 12);
-    // The SDK passes at most six types: ignore anything past that.
     const auto all_types = ctx.ReadBuffer();
     const auto types = all_types.first((std::min<std::size_t>)(all_types.size(), 6));
     const auto capacity = std::min<std::size_t>(6, ctx.GetWriteBufferSize() / sizeof(Descriptor));
@@ -439,7 +395,6 @@ IPlatformServiceManager::~IPlatformServiceManager() {
 }
 
 Result IPlatformServiceManager::RequestLoad(SharedFontType type) {
-    // Games don't call this so all fonts should be loaded
     LOG_DEBUG(Service_NS, "called, shared_font_type={}", type);
     R_SUCCEED();
 }
@@ -464,13 +419,10 @@ Result IPlatformServiceManager::GetSharedMemoryAddressOffset(Out<u32> out_shared
 }
 
 Result IPlatformServiceManager::GetSharedMemoryNativeHandle(OutCopyHandle<Kernel::KSharedMemory> out_shared_memory_native_handle) {
-    // Map backing memory for the font data
     LOG_DEBUG(Service_NS, "called");
 
-    // Create shared font memory object
     std::memcpy(kernel.GetFontSharedMem().GetPointer(), impl->shared_font.data(), impl->shared_font.size());
 
-    // FIXME: this shouldn't belong to the kernel
     *out_shared_memory_native_handle = &kernel.GetFontSharedMem();
     R_SUCCEED();
 }
@@ -482,11 +434,8 @@ Result IPlatformServiceManager::GetSharedFontInOrderOfPriority(
     Out<u32> out_font_count, Set::LanguageCode language_code) {
     LOG_DEBUG(Service_NS, "called, language_code={:#x}", language_code);
 
-    // The maximum number of elements that can be returned is 6. Regardless of the available fonts
-    // or buffer size.
     constexpr size_t MaxElementCount = 6;
 
-    // TODO(ogniK): Have actual priority order
     const auto max_size = (std::min)({MaxElementCount, out_font_codes.size(), out_font_offsets.size(),
                                     out_font_sizes.size(), impl->shared_font_regions.size()});
 
@@ -503,4 +452,4 @@ Result IPlatformServiceManager::GetSharedFontInOrderOfPriority(
     R_SUCCEED();
 }
 
-} // namespace Service::NS
+}

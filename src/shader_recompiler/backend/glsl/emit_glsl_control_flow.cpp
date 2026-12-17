@@ -15,4 +15,4 @@ void EmitDemoteToHelperInvocation(EmitContext& ctx) {
     ctx.Add("discard;");
 }
 
-} // namespace Shader::Backend::GLSL
+}

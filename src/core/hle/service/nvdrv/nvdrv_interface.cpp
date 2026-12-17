@@ -40,9 +40,6 @@ void NVDRV::Open(HLERequestContext& ctx) {
     const std::string device_name(Common::StringFromBuffer(buffer));
     LOG_DEBUG(Service_NVDRV, "device_name={}", device_name);
 
-    // Switch 2 lists nvhost-prof-gpu with the other GPU nodes and the CUDA driver (Fire
-    // Emblem's subsdk1) opens it, so only refuse it to Switch 1 callers. Switch 2 opens get
-    // the logged stub device.
     if (device_name == "/dev/nvhost-prof-gpu" && !Devices::g_nx2_driver) {
         rb.Push<DeviceFD>(0);
         rb.PushEnum(NvResult::NotSupported);
@@ -75,7 +72,6 @@ void NVDRV::Ioctl1(HLERequestContext& ctx) {
         return;
     }
 
-    // Check device
     output_buffer.resize_destructive(ctx.GetWriteBufferSize(0));
     const auto input_buffer = ctx.ReadBuffer(0);
 
@@ -171,14 +167,11 @@ void NVDRV::Initialize(HLERequestContext& ctx) {
     };
 
     if (is_initialized) {
-        // No need to initialize again
         return;
     }
 
     IPC::RequestParser rp{ctx};
     const auto process_handle{ctx.GetCopyHandle(0)};
-    // The transfer memory is lent to nvdrv as a work buffer since nvdrv is
-    // unable to allocate as much memory on its own. For HLE it's unnecessary to handle it
     [[maybe_unused]] const auto transfer_memory_handle{ctx.GetCopyHandle(1)};
     [[maybe_unused]] const auto transfer_memory_size = rp.Pop<u32>();
 
@@ -251,8 +244,6 @@ void NVDRV::GetStatus(HLERequestContext& ctx) {
 }
 
 void NVDRV::DumpGraphicsMemoryInfo(HLERequestContext& ctx) {
-    // According to SwitchBrew, this has no inputs and no outputs, so effectively does nothing on
-    // retail hardware.
     LOG_DEBUG(Service_NVDRV, "called");
 
     IPC::ResponseBuilder rb{ctx, 2};
@@ -288,4 +279,4 @@ NVDRV::~NVDRV() {
     }
 }
 
-} // namespace Service::Nvidia
+}

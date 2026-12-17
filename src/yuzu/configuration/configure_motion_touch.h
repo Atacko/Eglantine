@@ -23,7 +23,6 @@ namespace Ui {
 class ConfigureMotionTouch;
 }
 
-/// A dialog for touchpad calibration configuration.
 class CalibrationConfigurationDialog : public QDialog {
     Q_OBJECT
 
@@ -40,7 +39,6 @@ private:
     QPushButton* cancel_button;
     std::unique_ptr<InputCommon::CemuhookUDP::CalibrationConfigurationJob> job;
 
-    // Configuration results
     bool completed{};
     u16 min_x{};
     u16 min_y{};
@@ -81,7 +79,6 @@ private:
     std::unique_ptr<Ui::ConfigureMotionTouch> ui;
     QStringListModel* udp_server_list_model;
 
-    // Coordinate system of the CemuhookUDP touch provider
     int min_x{};
     int min_y{};
     int max_x{};

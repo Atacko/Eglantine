@@ -42,44 +42,34 @@ public:
     Block(Block&&) = default;
     Block& operator=(Block&&) = default;
 
-    /// Appends a new instruction to the end of this basic block.
     void AppendNewInst(Opcode op, std::initializer_list<Value> args);
 
-    /// Prepends a copy of an instruction to this basic block before the insertion point.
     iterator PrependNewInst(iterator insertion_point, const Inst& base_inst);
 
-    /// Prepends a new instruction to this basic block before the insertion point.
     iterator PrependNewInst(iterator insertion_point, Opcode op,
                             std::initializer_list<Value> args = {}, u32 flags = 0);
 
-    /// Adds a new branch to this basic block.
     void AddBranch(Block* block);
 
-    /// Gets a mutable reference to the instruction list for this basic block.
     [[nodiscard]] InstructionList& Instructions() noexcept {
         return instructions;
     }
-    /// Gets an immutable reference to the instruction list for this basic block.
     [[nodiscard]] const InstructionList& Instructions() const noexcept {
         return instructions;
     }
 
-    /// Gets an immutable span to the immediate predecessors.
     [[nodiscard]] std::span<Block* const> ImmPredecessors() const noexcept {
         return imm_predecessors;
     }
-    /// Gets an immutable span to the immediate successors.
     [[nodiscard]] std::span<Block* const> ImmSuccessors() const noexcept {
         return imm_successors;
     }
 
-    /// Intrusively store the host definition of this instruction.
     template <typename DefinitionType>
     void SetDefinition(DefinitionType def) {
         definition = std::bit_cast<u32>(def);
     }
 
-    /// Return the intrusively stored host definition of this instruction.
     template <typename DefinitionType>
     [[nodiscard]] DefinitionType Definition() const noexcept {
         return std::bit_cast<DefinitionType>(definition);
@@ -92,8 +82,6 @@ public:
         return ssa_reg_values[RegIndex(reg)];
     }
 
-    /// Number of other fixed-count variables the SSA pass stores in blocks
-    /// (predicates, uniform predicates, the four condition flags and the indirect branch variable).
     static constexpr size_t NUM_SSA_VALUES = NUM_SSA_PREDS + 5;
 
     void SetSsaValue(size_t index, const Value& value) noexcept {
@@ -171,40 +159,28 @@ public:
         return instructions.crend();
     }
 
-    // Set the order of the block, it can be set pre order, the user decides
     void SetOrder(u32 new_order) {
         order = new_order;
     }
 
-    // Get the order of the block.
-    // The higher, the closer is the block to the end.
     [[nodiscard]] u32 GetOrder() const {
         return order;
     }
 
 private:
-    /// Memory pool for instruction list
     ObjectPool<Inst>* inst_pool;
 
-    /// List of instructions in this block
     InstructionList instructions;
 
-    /// Block immediate predecessors
     std::vector<Block*> imm_predecessors;
-    /// Block immediate successors
     std::vector<Block*> imm_successors;
 
-    /// Intrusively store the value of a register in the block.
     std::array<Value, NUM_REGS> ssa_reg_values;
-    /// Intrusively store the value of the other fixed-count SSA variables in the block.
     std::array<Value, NUM_SSA_VALUES> ssa_values;
-    /// Intrusively store if the block is sealed in the SSA pass.
     bool is_ssa_sealed{false};
 
-    /// Intrusively stored host definition of this block.
     u32 definition{};
 
-    /// Order of the block.
     u32 order{};
 };
 
@@ -217,4 +193,4 @@ using BlockList = std::vector<Block*>;
                                     std::map<const Inst*, size_t>& inst_to_index,
                                     size_t& inst_index);
 
-} // namespace Shader::IR
+}

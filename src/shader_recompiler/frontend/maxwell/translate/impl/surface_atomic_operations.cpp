@@ -22,9 +22,6 @@ enum class Type : u64 {
     _UNK7 = 7,
 };
 
-/// For any would be newcomer to here: Yes - GPU dissasembly says S64 should
-/// be after F16x2FTZRN. However if you do plan to revert this, you MUST test
-/// ToTK beforehand. As the game will break with the subtle change
 enum class Size : u64 {
     U32,
     S32,
@@ -163,7 +160,6 @@ void ImageAtomOp(TranslatorVisitor& v, IR::Reg dest_reg, IR::Reg operand_reg, IR
     info.type.Assign(tex_type);
     info.image_format.Assign(format);
 
-    // TODO: float/64-bit operand
     const IR::Value op_b{v.X(operand_reg)};
     const IR::Value color{ApplyAtomicOp(v.ir, handle, coords, op_b, info, op, is_signed)};
 
@@ -171,7 +167,7 @@ void ImageAtomOp(TranslatorVisitor& v, IR::Reg dest_reg, IR::Reg operand_reg, IR
         v.X(dest_reg, IR::U32{color});
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::SUATOM(u64 insn) {
     union {
@@ -185,7 +181,7 @@ void TranslatorVisitor::SUATOM(u64 insn) {
         BitField<8, 8, IR::Reg> coord_reg;
         BitField<20, 8, IR::Reg> operand_reg;
         BitField<36, 13, u64> bound_offset; // !is_bindless
-        BitField<39, 8, IR::Reg> bindless_reg; // is_bindless
+        BitField<39, 8, IR::Reg> bindless_reg;
     } const suatom{insn};
 
     ImageAtomOp(*this, suatom.dest_reg, suatom.operand_reg, suatom.coord_reg, suatom.bindless_reg,
@@ -194,17 +190,16 @@ void TranslatorVisitor::SUATOM(u64 insn) {
 }
 
 void TranslatorVisitor::SURED(u64 insn) {
-    // TODO: confirm offsets
     union {
         u64 raw;
         BitField<51, 1, u64> is_bound;
-        BitField<24, 3, AtomicOp> op; //OK - 24 (SURedOp)
-        BitField<33, 3, Type> type; //OK? - 33 (Dim)
-        BitField<20, 3, Size> size; //?
-        BitField<49, 2, Clamp> clamp; //OK - 49 (Clamp4)
-        BitField<0, 8, IR::Reg> operand_reg; //RA?
-        BitField<8, 8, IR::Reg> coord_reg; //RB?
-        BitField<36, 13, u64> bound_offset; //OK 33 (TidB)
+        BitField<24, 3, AtomicOp> op;
+        BitField<33, 3, Type> type;
+        BitField<20, 3, Size> size;
+        BitField<49, 2, Clamp> clamp;
+        BitField<0, 8, IR::Reg> operand_reg;
+        BitField<8, 8, IR::Reg> coord_reg;
+        BitField<36, 13, u64> bound_offset;
         BitField<39, 8, IR::Reg> bindless_reg; // !is_bound
     } const sured{insn};
     ImageAtomOp(*this, IR::Reg::RZ, sured.operand_reg, sured.coord_reg, sured.bindless_reg,
@@ -212,4 +207,4 @@ void TranslatorVisitor::SURED(u64 insn) {
                 sured.is_bound == 0, false);
 }
 
-} // namespace Shader::Maxwell
+}

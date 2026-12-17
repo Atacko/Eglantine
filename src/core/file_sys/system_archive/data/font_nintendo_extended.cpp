@@ -385,4 +385,4 @@ const std::array<unsigned char, 6024> FONT_NINTENDO_EXTENDED{{
     0x00, 0x01, 0x00, 0x01, 0xFF, 0xFF, 0x00, 0x0F,
 }};
 
-} // namespace FileSys::SystemArchive::SharedFontData
+}

@@ -33,4 +33,4 @@ bool DepopPrepareCommand::Verify(const AudioRenderer::CommandListProcessor& proc
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

@@ -16,4 +16,4 @@ public:
     void DoWorkerTask(KernelCore& kernel);
 };
 
-} // namespace Kernel
+}

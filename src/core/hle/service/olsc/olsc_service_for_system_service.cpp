@@ -35,10 +35,10 @@ IOlscServiceForSystemService::IOlscServiceForSystemService(Core::System& system_
         {203, nullptr, "RequestUpdateDataTransferPolicyCacheAsync"},
         {204, nullptr, "ClearDataTransferPolicyCache"},
         {205, nullptr, "RequestGetDataTransferPolicyAsync"},
-        {206, nullptr, "Unknown206"}, //21.0.0+
+        {206, nullptr, "Unknown206"},
         {300, nullptr, "GetUserSaveDataProperty"},
         {301, nullptr, "SetUserSaveDataProperty"},
-        {302, nullptr, "Unknown302"}, //21.0.0+
+        {302, nullptr, "Unknown302"},
         {400, nullptr, "CleanupSaveDataBackupContextForSpecificApplications"},
         {900, nullptr, "DeleteAllTransferTask"},
         {902, nullptr, "DeleteAllSeriesInfo"},
@@ -53,7 +53,7 @@ IOlscServiceForSystemService::IOlscServiceForSystemService(Core::System& system_
         {911, nullptr, "DeleteAllSeriesInfoForSaveDataBackup"},
         {912, nullptr, "DeleteSeriesInfoForSaveDataBackup"},
         {913, nullptr, "GetSeriesInfoForSaveDataBackup"},
-        {914, nullptr, "Unknown914"}, //20.2.0+
+        {914, nullptr, "Unknown914"},
         {1000, nullptr, "UpdateIssueOld"},
         {1010, nullptr, "Unknown1010"},
         {1011, nullptr, "Unknown1011"},
@@ -141,4 +141,4 @@ Result IOlscServiceForSystemService::GetOlscServiceForSystemService(
     R_SUCCEED();
 }
 
-} // namespace Service::OLSC
+}

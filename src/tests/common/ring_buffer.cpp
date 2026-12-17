@@ -15,7 +15,6 @@ namespace Common {
 TEST_CASE("RingBuffer: Basic Tests", "[common]") {
     RingBuffer<char, 4> buf;
 
-    // Pushing values into a ring buffer with space should succeed.
     for (std::size_t i = 0; i < 4; i++) {
         const char elem = static_cast<char>(i);
         const std::size_t count = buf.Push(&elem, 1);
@@ -24,7 +23,6 @@ TEST_CASE("RingBuffer: Basic Tests", "[common]") {
 
     REQUIRE(buf.Size() == 4U);
 
-    // Pushing values into a full ring buffer should fail.
     {
         const char elem = static_cast<char>(42);
         const std::size_t count = buf.Push(&elem, 1);
@@ -33,7 +31,6 @@ TEST_CASE("RingBuffer: Basic Tests", "[common]") {
 
     REQUIRE(buf.Size() == 4U);
 
-    // Popping multiple values from a ring buffer with values should succeed.
     {
         const std::vector<char> popped = buf.Pop(2);
         REQUIRE(popped.size() == 2U);
@@ -43,7 +40,6 @@ TEST_CASE("RingBuffer: Basic Tests", "[common]") {
 
     REQUIRE(buf.Size() == 2U);
 
-    // Popping a single value from a ring buffer with values should succeed.
     {
         const std::vector<char> popped = buf.Pop(1);
         REQUIRE(popped.size() == 1U);
@@ -52,7 +48,6 @@ TEST_CASE("RingBuffer: Basic Tests", "[common]") {
 
     REQUIRE(buf.Size() == 1U);
 
-    // Pushing more values than space available should partially succeed.
     {
         std::vector<char> to_push(6);
         std::iota(to_push.begin(), to_push.end(), static_cast<char>(88));
@@ -62,7 +57,6 @@ TEST_CASE("RingBuffer: Basic Tests", "[common]") {
 
     REQUIRE(buf.Size() == 4U);
 
-    // Doing an unlimited pop should pop all values.
     {
         const std::vector<char> popped = buf.Pop();
         REQUIRE(popped.size() == 4U);
@@ -126,4 +120,4 @@ TEST_CASE("RingBuffer: Threaded Test", "[common]") {
     printf("RingBuffer: Threaded Test: full: %zu, empty: %zu\n", full, empty);
 }
 
-} // namespace Common
+}

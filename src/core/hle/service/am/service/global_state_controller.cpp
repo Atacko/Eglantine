@@ -73,4 +73,4 @@ Result IGlobalStateController::OpenCradleFirmwareUpdater(
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

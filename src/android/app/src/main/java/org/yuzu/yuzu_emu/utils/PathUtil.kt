@@ -9,9 +9,6 @@ import java.io.File
 
 object PathUtil {
 
-    /**
-     * Converts a content:// URI from the Storage Access Framework to a real filesystem path.
-     */
     fun getPathFromUri(uri: Uri): String? {
         val docId = try {
             DocumentsContract.getTreeDocumentId(uri)
@@ -25,7 +22,6 @@ object PathUtil {
             return "$primaryStoragePath/$relativePath"
         }
 
-        // external SD cards and other volumes)
         val storageIdString = docId.substringBefore(":")
         val removablePath = getRemovableStoragePath(storageIdString)
         if (removablePath != null) {
@@ -35,11 +31,6 @@ object PathUtil {
         return null
     }
 
-    /**
-     * Converts a content:// URI of a single document to a real filesystem path, for the tools
-     * that write next to a file (NUP packing, extraction and metadata edits). Returns null for
-     * providers that expose no path.
-     */
     fun getRealPathFromDocumentUri(uri: Uri): String? {
         if (uri.scheme == "file") {
             return uri.path
@@ -68,10 +59,6 @@ object PathUtil {
         return "$root/$relativePath"
     }
 
-    /**
-     * Validates that a path is a valid, writable directory.
-     * Creates the directory if it doesn't exist.
-     */
     fun validateDirectory(path: String): Boolean {
         val dir = File(path)
 
@@ -84,9 +71,6 @@ object PathUtil {
         return dir.isDirectory && dir.canWrite()
     }
 
-    /**
-     * Copies a directory recursively from source to destination.
-     */
     fun copyDirectory(source: File, destination: File, overwrite: Boolean = true): Boolean {
         return try {
             source.copyRecursively(destination, overwrite)
@@ -96,9 +80,6 @@ object PathUtil {
         }
     }
 
-    /**
-     * Checks if a directory has any content.
-     */
     fun hasContent(path: String): Boolean {
         val dir = File(path)
         return dir.exists() && dir.listFiles()?.isNotEmpty() == true

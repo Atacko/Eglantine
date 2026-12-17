@@ -210,6 +210,6 @@ void NsightAftermathTracker::CrashDumpDescriptionCallback(
         add_description);
 }
 
-} // namespace Vulkan
+}
 
-#endif // HAS_NSIGHT_AFTERMATH
+#endif

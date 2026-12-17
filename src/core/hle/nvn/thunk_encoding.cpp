@@ -11,7 +11,6 @@ bool DecodeLdrX16Literal(u32 word, u64 pc, u64& literal_address) {
     if ((word & 0xFF000000u) != 0x58000000u || (word & 0x1Fu) != 16u) {
         return false;
     }
-    // Sign-extend imm19.
     s32 imm19 = static_cast<s32>((word >> 5) & 0x7FFFFu);
     if (imm19 & 0x40000) {
         imm19 -= 0x80000;
@@ -27,4 +26,4 @@ void WriteSlotCode(std::span<u8> region) {
     }
 }
 
-} // namespace Core::NvnHle::Thunk
+}

@@ -9,4 +9,4 @@ QtProgressDialog::QtProgressDialog(const QString&, const QString&, int, int, QOb
                                    Qt::WindowFlags)
     : QObject(parent) {}
 
-} // namespace QtCommon::Frontend
+}

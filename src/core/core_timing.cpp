@@ -52,8 +52,6 @@ struct CoreTiming::Event {
     s64 reschedule_time;
     heap_t::handle_type handle{};
 
-    // Sort by time, unless the times are the same, in which case sort by
-    // the order added to the queue
     friend bool operator>(const Event& left, const Event& right) {
         return std::tie(left.time, left.fifo_order) > std::tie(right.time, right.fifo_order);
     }
@@ -82,19 +80,15 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
             on_thread_init();
             has_started = true;
 
-            // base frequency in MHz: 1ns (10^-9) = 1GHz (10^9)
             while (!stop_token.stop_requested()) {
                 while (!paused && !stop_token.stop_requested()) {
                     paused_set = false;
                     if (auto const next_time = Advance(); next_time) {
-                        // There are more events left in the queue, wait until the next event.
                         auto const wait_time = *next_time - GetGlobalTimeNs().count();
                         if (wait_time > 0) {
                             event.WaitFor(std::chrono::nanoseconds(wait_time));
                         }
                     } else {
-                        // Queue is empty, wait until another event is scheduled and signals us to
-                        // continue.
                         wait_set = true;
                         event.Wait();
                     }
@@ -115,7 +109,6 @@ void CoreTiming::ClearPendingEvents() {
 
 void CoreTiming::RequestStop() {
     stop_requested.store(true, std::memory_order_release);
-    // Wake both waits: the timing loop checks the flag after either of them.
     event.Set();
     pause_event.Set();
 }
@@ -207,7 +200,6 @@ void CoreTiming::UnscheduleEvent(const std::shared_ptr<EventType>& event_type,
         event_type->sequence_number++;
     }
 
-    // Force any in-progress events to finish
     if (type == UnscheduleEventType::Wait) {
         std::scoped_lock lk{advance_lock};
     }
@@ -255,8 +247,6 @@ u64 CoreTiming::GetGPUTicks() const {
 }
 
 std::optional<s64> CoreTiming::Advance() {
-    // A forced shutdown sets this before the frontend waits for the worker. Bail out before
-    // dispatching further events so a long event callback cannot keep the core alive.
     if (IsStopRequested()) {
         return std::nullopt;
     }
@@ -289,7 +279,6 @@ std::optional<s64> CoreTiming::Advance() {
                 basic_lock.lock();
 
                 if (evt_sequence_num != event_type->sequence_number) {
-                    // Heap handle is invalidated after external modification.
                     continue;
                 }
 
@@ -297,8 +286,6 @@ std::optional<s64> CoreTiming::Advance() {
                                                   ? new_schedule_time.value().count()
                                                   : evt.reschedule_time};
 
-                // If this event was scheduled into a pause, its time now is going to be way
-                // behind. Re-set this event to continue from the end of the pause.
                 auto next_time{evt.time + next_schedule_time};
                 const s64 resumed = pause_end_time.load(std::memory_order_relaxed);
                 if (evt.time < resumed) {
@@ -322,9 +309,6 @@ std::optional<s64> CoreTiming::Advance() {
 
 void CoreTiming::Reset() {
     paused = true;
-    // Request the stop before waking the thread: woken first, it could take the wake-up, see no
-    // stop request yet, and go back to waiting on pause_event for good (the join below then hung
-    // the frontend at boot).
     if (timer_thread.joinable()) {
         timer_thread.request_stop();
     }
@@ -336,14 +320,12 @@ void CoreTiming::Reset() {
     has_started = false;
 }
 
-/// @brief Returns current time in nanoseconds.
 std::chrono::nanoseconds CoreTiming::GetGlobalTimeNs() const noexcept {
     return is_multicore
         ? Common::g_wall_clock.GetTimeNS()
         : std::chrono::nanoseconds{Common::WallClock::CPUTickToNS(cpu_ticks)};
 }
 
-/// @brief Returns current time in microseconds.
 std::chrono::microseconds CoreTiming::GetGlobalTimeUs() const noexcept {
     return is_multicore
         ? Common::g_wall_clock.GetTimeUS()
@@ -356,4 +338,4 @@ void CoreTiming::SetTimerResolutionNs(std::chrono::nanoseconds ns) {
 }
 #endif
 
-} // namespace Core::Timing
+}

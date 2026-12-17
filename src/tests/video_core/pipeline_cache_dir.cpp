@@ -19,7 +19,6 @@ namespace {
 namespace fs = std::filesystem;
 using Settings::MarioKartWorldProgramId;
 
-// An empty shader directory, removed with everything in it at the end of the test.
 struct ScratchShaderDir {
     fs::path path = fs::temp_directory_path() /
                     ("pipeline-cache-dir-test-" +
@@ -33,7 +32,7 @@ struct ScratchShaderDir {
     }
 };
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Pipeline cache directory is created for a title on a fresh cache",
           "[video_core][vulkan][pipeline_cache_dir]") {
@@ -50,7 +49,6 @@ TEST_CASE("Mario Kart World pipeline cache subdirectory is created on a fresh ca
     REQUIRE_FALSE(fs::exists(shader.path / "0400c3f00006e000"));
     CHECK(Vulkan::CreatePipelineCacheDir(shader.path, MarioKartWorldProgramId) == expected);
     CHECK(fs::is_directory(expected));
-    // An existing cache directory is reused.
     CHECK(Vulkan::CreatePipelineCacheDir(shader.path, MarioKartWorldProgramId) == expected);
 }
 

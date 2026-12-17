@@ -24,4 +24,4 @@ enum MemoryArrangement {
     MemoryArrangement_12GB = 7,
 };
 
-} // namespace Kernel::Board::Nintendo::Nx::Smc
+}

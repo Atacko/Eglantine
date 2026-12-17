@@ -200,7 +200,6 @@ object NetPlayManager {
 
         Handler(Looper.getMainLooper()).post {
             if (!isChatOpen) {
-                // TODO(alekpop, crueter): Improve this, potentially a drawer at the top?
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
             }
         }
@@ -271,7 +270,6 @@ object NetPlayManager {
 
     fun getIpAddressByWifi(activity: Activity): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // For Android 12 (API 31) and above
             val connectivityManager = activity.getSystemService(ConnectivityManager::class.java)
             val network = connectivityManager.activeNetwork
             val capabilities = connectivityManager.getNetworkCapabilities(network)
@@ -284,7 +282,6 @@ object NetPlayManager {
             }
         }
 
-        // For Android 11 (API 30) and below
         try {
             val connectivityManager = activity.getSystemService(ConnectivityManager::class.java)
             val network = connectivityManager.activeNetwork

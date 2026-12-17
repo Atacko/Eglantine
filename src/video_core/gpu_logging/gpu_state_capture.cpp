@@ -40,4 +40,4 @@ void GPUStateCapture::WriteCrashDump(const std::string& crash_reason) {
     GPULogger::GetInstance().DumpStateToFile(crash_reason);
 }
 
-} // namespace GPU::Logging
+}

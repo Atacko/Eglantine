@@ -30,18 +30,16 @@ constexpr bool IsValidUnmapFromOwnerCodeMemoryPermission(MemoryPermission perm) 
     return perm == MemoryPermission::None;
 }
 
-} // namespace
+}
 
 Result CreateCodeMemory(Core::System& system, Handle* out, u64 address, uint64_t size) {
     LOG_TRACE(Kernel_SVC, "called, address={:#x}, size={:#x}", address, size);
 
-    // Validate address / size.
     R_UNLESS(Common::IsAligned(address, PageSize), ResultInvalidAddress);
     R_UNLESS(Common::IsAligned(size, PageSize), ResultInvalidSize);
     R_UNLESS(size > 0, ResultInvalidSize);
     R_UNLESS((address < address + size), ResultInvalidCurrentMemory);
 
-    // Create the code memory.
 
     KCodeMemory* code_mem = KCodeMemory::Create(system.Kernel());
     R_UNLESS(code_mem != nullptr, ResultOutOfResource);
@@ -49,16 +47,12 @@ Result CreateCodeMemory(Core::System& system, Handle* out, u64 address, uint64_t
         code_mem->Close(system.Kernel());
     };
 
-    // Verify that the region is in range.
     R_UNLESS(GetCurrentProcess(system.Kernel()).GetPageTable().Contains(address, size), ResultInvalidCurrentMemory);
 
-    // Initialize the code memory.
     R_TRY(code_mem->Initialize(system.Kernel(), system.DeviceMemory(), address, size));
 
-    // Register the code memory.
     KCodeMemory::Register(system.Kernel(), code_mem);
 
-    // Add the code memory to the handle table.
     R_TRY(GetCurrentProcess(system.Kernel()).GetHandleTable().Add(system.Kernel(), out, code_mem));
 
     R_SUCCEED();
@@ -73,65 +67,48 @@ Result ControlCodeMemory(Core::System& system, Handle code_memory_handle,
               "permission={:#x}",
               code_memory_handle, operation, address, size, perm);
 
-    // Validate the address / size.
     R_UNLESS(Common::IsAligned(address, PageSize), ResultInvalidAddress);
     R_UNLESS(Common::IsAligned(size, PageSize), ResultInvalidSize);
     R_UNLESS(size > 0, ResultInvalidSize);
     R_UNLESS((address < address + size), ResultInvalidCurrentMemory);
 
-    // Get the code memory from its handle.
     KScopedAutoObject code_mem = GetCurrentProcess(system.Kernel())
         .GetHandleTable()
         .GetObject<KCodeMemory>(system.Kernel(), code_memory_handle);
     R_UNLESS(code_mem.IsNotNull(), ResultInvalidHandle);
 
-    // NOTE: Here, Atmosphere extends the SVC to allow code memory operations on one's own process.
-    // This enables homebrew usage of these SVCs for JIT.
 
-    // Perform the operation.
     switch (operation) {
     case CodeMemoryOperation::Map: {
-        // Check that the region is in range.
         R_UNLESS(GetCurrentProcess(system.Kernel()).GetPageTable().CanContain(address, size, KMemoryState::CodeOut), ResultInvalidMemoryRegion);
 
-        // Check the memory permission.
         R_UNLESS(IsValidMapCodeMemoryPermission(perm), ResultInvalidNewMemoryPermission);
 
-        // Map the memory.
         R_TRY(code_mem->Map(system.Kernel(), address, size));
     } break;
     case CodeMemoryOperation::Unmap: {
-        // Check that the region is in range.
         R_UNLESS(GetCurrentProcess(system.Kernel()).GetPageTable().CanContain(address, size, KMemoryState::CodeOut), ResultInvalidMemoryRegion);
 
-        // Check the memory permission.
         R_UNLESS(IsValidUnmapCodeMemoryPermission(perm), ResultInvalidNewMemoryPermission);
 
-        // Unmap the memory.
         R_TRY(code_mem->Unmap(system.Kernel(), address, size));
     } break;
     case CodeMemoryOperation::MapToOwner: {
-        // Check that the region is in range.
         R_UNLESS(code_mem->GetOwner()->GetPageTable().CanContain(address, size,
                                                                  KMemoryState::GeneratedCode),
                  ResultInvalidMemoryRegion);
 
-        // Check the memory permission.
         R_UNLESS(IsValidMapToOwnerCodeMemoryPermission(perm), ResultInvalidNewMemoryPermission);
 
-        // Map the memory to its owner.
         R_TRY(code_mem->MapToOwner(system.Kernel(), address, size, perm));
     } break;
     case CodeMemoryOperation::UnmapFromOwner: {
-        // Check that the region is in range.
         R_UNLESS(code_mem->GetOwner()->GetPageTable().CanContain(address, size,
                                                                  KMemoryState::GeneratedCode),
                  ResultInvalidMemoryRegion);
 
-        // Check the memory permission.
         R_UNLESS(IsValidUnmapFromOwnerCodeMemoryPermission(perm), ResultInvalidNewMemoryPermission);
 
-        // Unmap the memory from its owner.
         R_TRY(code_mem->UnmapFromOwner(system.Kernel(), address, size));
     } break;
     default:
@@ -163,4 +140,4 @@ Result ControlCodeMemory64From32(Core::System& system, Handle code_memory_handle
     R_RETURN(ControlCodeMemory(system, code_memory_handle, operation, address, size, perm));
 }
 
-} // namespace Kernel::Svc
+}

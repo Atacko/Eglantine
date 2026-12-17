@@ -36,7 +36,6 @@
 
 namespace Kernel::Init {
 
-// For macro convenience.
 using KThreadLockInfo = KThread::LockWithPriorityInheritanceInfo;
 
 #define SLAB_COUNT(CLASS) kernel.SlabResourceCounts().num_##CLASS
@@ -73,7 +72,6 @@ enum KSlabType : u32 {
 
 #undef DEFINE_SLAB_TYPE_ENUM_MEMBER
 
-// Constexpr counts.
 constexpr size_t SlabCountKProcess = 80;
 constexpr size_t SlabCountKThread = 800;
 constexpr size_t SlabCountKEvent = 900;
@@ -103,10 +101,8 @@ static_assert(KernelPageBufferHeapSize ==
 static_assert(KernelPageBufferAdditionalSize ==
               (SlabCountExtraKThread + (SlabCountExtraKThread / 8)) * PageSize);
 
-} // namespace test
+}
 
-/// Helper function to translate from the slab virtual address to the reserved location in physical
-/// memory.
 static KPhysicalAddress TranslateSlabAddrToPhysical(KMemoryLayout& memory_layout,
                                                     KVirtualAddress slab_addr) {
     slab_addr -= memory_layout.GetSlabRegion().GetAddress();
@@ -120,10 +116,6 @@ KVirtualAddress InitializeSlabHeap(Core::System& system, KMemoryLayout& memory_l
     const size_t size = Common::AlignUp(sizeof(T) * num_objects, alignof(void*));
     KVirtualAddress start = Common::AlignUp(GetInteger(address), alignof(T));
 
-    // This should use the virtual memory address passed in, but currently, we do not setup the
-    // kernel virtual memory layout. Instead, we simply map these at a region of physical memory
-    // that we reserve for the slab heaps.
-    // TODO(bunnei): Fix this once we support the kernel virtual memory layout.
 
     if (size > 0) {
         void* backing_kernel_memory{system.DeviceMemory().GetPointer<void>(
@@ -144,7 +136,7 @@ size_t CalculateSlabHeapGapSize() {
     return KernelSlabHeapGapSize;
 }
 
-} // namespace
+}
 
 KSlabResourceCounts KSlabResourceCounts::CreateDefault() {
     return {
@@ -184,12 +176,10 @@ size_t CalculateTotalSlabHeapSize(const KernelCore& kernel) {
         size += Common::AlignUp(sizeof(NAME) * (COUNT), alignof(void*));                           \
     };
 
-    // Add the size required for each slab.
     FOREACH_SLAB_TYPE(ADD_SLAB_SIZE)
 
 #undef ADD_SLAB_SIZE
 
-    // Add the reserved size.
     size += CalculateSlabHeapGapSize();
 
     return size;
@@ -198,50 +188,36 @@ size_t CalculateTotalSlabHeapSize(const KernelCore& kernel) {
 void InitializeSlabHeaps(Core::System& system, KMemoryLayout& memory_layout) {
     auto& kernel = system.Kernel();
 
-    // Get the start of the slab region, since that's where we'll be working.
     const KMemoryRegion& slab_region = memory_layout.GetSlabRegion();
     KVirtualAddress address = slab_region.GetAddress();
 
-    // Clear the slab region.
-    // TODO: implement access to kernel VAs.
-    // std::memset(device_ptr, 0, slab_region.GetSize());
 
-    // Initialize slab type array to be in sorted order.
     std::array<KSlabType, KSlabType_Count> slab_types;
     for (size_t i = 0; i < slab_types.size(); i++) {
         slab_types[i] = static_cast<KSlabType>(i);
     }
 
-    // N shuffles the slab type array with the following simple algorithm.
     for (size_t i = 0; i < slab_types.size(); i++) {
         const size_t rnd = KSystemControl::GenerateRandomRange(0, slab_types.size() - 1);
         std::swap(slab_types[i], slab_types[rnd]);
     }
 
-    // Create an array to represent the gaps between the slabs.
     const size_t total_gap_size = CalculateSlabHeapGapSize();
     std::array<size_t, slab_types.size()> slab_gaps;
     for (auto& slab_gap : slab_gaps) {
-        // Note: This is an off-by-one error from Nintendo's intention, because GenerateRandomRange
-        // is inclusive. However, Nintendo also has the off-by-one error, and it's "harmless", so we
-        // will include it ourselves.
         slab_gap = KSystemControl::GenerateRandomRange(0, total_gap_size);
     }
 
-    // Sort the array, so that we can treat differences between values as offsets to the starts of
-    // slabs.
     for (size_t i = 1; i < slab_gaps.size(); i++) {
         for (size_t j = i; j > 0 && slab_gaps[j - 1] > slab_gaps[j]; j--) {
             std::swap(slab_gaps[j], slab_gaps[j - 1]);
         }
     }
 
-    // Track the gaps, so that we can free them to the unused slab tree.
     KVirtualAddress gap_start = address;
     size_t gap_size = 0;
 
     for (size_t i = 0; i < slab_gaps.size(); i++) {
-        // Add the random gap to the address.
         const auto cur_gap = (i == 0) ? slab_gaps[0] : slab_gaps[i] - slab_gaps[i - 1];
         address += cur_gap;
         gap_size += cur_gap;
@@ -253,17 +229,13 @@ void InitializeSlabHeaps(Core::System& system, KMemoryLayout& memory_layout) {
         }                                                                                          \
         break;
 
-        // Initialize the slabheap.
         switch (slab_types[i]) {
-            // For each of the slab types, we want to initialize that heap.
             FOREACH_SLAB_TYPE(INITIALIZE_SLAB_HEAP)
-            // If we somehow get an invalid type, abort.
         default:
             ASSERT_MSG(false, "Unknown slab type: {}", slab_types[i]);
             break;
         }
 
-        // If we've hit the end of a gap, free it.
         if (gap_start + gap_size != address) {
             gap_start = address;
             gap_size = 0;
@@ -271,7 +243,7 @@ void InitializeSlabHeaps(Core::System& system, KMemoryLayout& memory_layout) {
     }
 }
 
-} // namespace Kernel::Init
+}
 
 namespace Kernel {
 
@@ -282,20 +254,17 @@ void KPageBufferSlabHeap::Initialize(Core::System& system) {
         counts.num_KProcess + counts.num_KThread + (counts.num_KProcess + counts.num_KThread) / 8;
     const size_t slab_size = num_pages * PageSize;
 
-    // Reserve memory from the system resource limit.
     ASSERT(
         kernel.GetSystemResourceLimit()->Reserve(kernel, LimitableResource::PhysicalMemoryMax, slab_size));
 
-    // Allocate memory for the slab.
     constexpr auto AllocateOption = KMemoryManager::EncodeOption(
         KMemoryManager::Pool::System, KMemoryManager::Direction::FromFront);
     const KPhysicalAddress slab_address =
         kernel.MemoryManager().AllocateAndOpenContinuous(num_pages, 1, AllocateOption);
     ASSERT(slab_address != 0);
 
-    // Initialize the slabheap.
     KPageBuffer::InitializeSlabHeap(kernel, system.DeviceMemory().GetPointer<void>(slab_address),
                                     slab_size);
 }
 
-} // namespace Kernel
+}

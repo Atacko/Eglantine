@@ -18,10 +18,6 @@
 
 namespace Dynarmic {
 
-/**
- * Imm represents an immediate value in an AArch32/AArch64 instruction.
- * Imm is used during translation as a typesafe way of passing around immediates of fixed sizes.
- */
 template<size_t bit_size_>
 class Imm {
 public:
@@ -147,11 +143,6 @@ bool operator>=(Imm<bit_size> a, u32 b) {
     return !operator<(a, b);
 }
 
-/**
- * Concatenate immediates together.
- * Left to right corresponds to most significant imm to least significant imm.
- * This is equivalent to a:b:...:z in ASL.
- */
 template<size_t first_bit_size, size_t... rest_bit_sizes>
 auto concatenate(Imm<first_bit_size> first, Imm<rest_bit_sizes>... rest) {
     if constexpr (sizeof...(rest) == 0) {
@@ -163,7 +154,6 @@ auto concatenate(Imm<first_bit_size> first, Imm<rest_bit_sizes>... rest) {
     }
 }
 
-/// Expands an Advanced SIMD modified immediate.
 u64 AdvSIMDExpandImm(bool op, Imm<4> cmode, Imm<8> imm8);
 
-}  // namespace Dynarmic
+}

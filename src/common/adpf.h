@@ -23,4 +23,4 @@ void ReportFrameInterval();
 
 void Shutdown();
 
-} // namespace Common::ADPF
+}

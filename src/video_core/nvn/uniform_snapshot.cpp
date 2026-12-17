@@ -15,9 +15,6 @@ namespace {
 
 using Range = UniformBindingRange;
 
-/// Snapshot objects are reused: their byte vectors are a few hundred KiB to a few MiB per
-/// submission, and fresh pages made the copy about three times slower than memcpy
-/// (MacNativeGames ucap_bytes_get). The replay thread returns them when a submission is gone.
 class SnapshotRecycler {
 public:
     std::shared_ptr<UniformSnapshot> Acquire() {
@@ -33,8 +30,6 @@ public:
             object = std::make_unique<UniformSnapshot>();
         }
         object->ranges.clear();
-        // Keep the byte vector sized. Capture overwrites every successful range and shrinks
-        // to the bytes it actually read before handing off the snapshot.
         object->completed_seq = 0;
         return {object.release(), [this](UniformSnapshot* returned) { Release(returned); }};
     }
@@ -55,13 +50,10 @@ private:
 };
 
 SnapshotRecycler& Recycler() {
-    // Never destroyed: a submission may outlive static destruction order at exit.
     static auto* const recycler = new SnapshotRecycler;
     return *recycler;
 }
 
-/// Sorts by start (rng_sort): LSD radix sort on the 64-bit start, 8 bits per pass, skipping the
-/// bytes every key shares (the addresses of one frame differ only in their low bytes). Stable.
 void SortRanges(std::vector<Range>& ranges, std::vector<Range>& tmp) {
     const size_t n = ranges.size();
     if (n <= 32) {
@@ -103,11 +95,9 @@ void SortRanges(std::vector<Range>& ranges, std::vector<Range>& tmp) {
 constexpr u64 PAGE_BITS = 12;
 constexpr u64 PAGE_SIZE = u64{1} << PAGE_BITS;
 
-/// Keeps the ranges that start inside a snapshot pool, cut at the pool's end (a uniform binding
-/// is 256-byte granular and may run past it). `Range::pool_begin` records the enclosing pool.
 void AssignPools(std::vector<Range>& ranges, const UniformSnapshotPools& pools) {
     size_t kept = 0;
-    u64 pool_begin = 1; // the pool of the last lookup (sorted input: mostly the same pool)
+    u64 pool_begin = 1;
     u64 pool_end = 0;
     for (const Range& range : ranges) {
         if (range.begin < pool_begin || range.begin >= pool_end) {
@@ -136,7 +126,7 @@ void MarkWrittenRuns(const std::vector<std::pair<u64, u64>>& runs, UniformSnapsh
     }
 }
 
-} // namespace
+}
 
 void RearmUniformSnapshotPools(UniformSnapshotPools& pools, UniformSnapshotCpuPages& cpu,
                                GuestMemory& memory, std::vector<std::pair<u64, u64>>& runs,
@@ -163,23 +153,15 @@ void RearmUniformSnapshotPools(UniformSnapshotPools& pools, UniformSnapshotCpuPa
 
 namespace {
 
-/// Keeps the ranges whose every page the guest CPU wrote in this frame or the previous one.
-/// Peeks written pages during a frame without re-arming (`QueuePresentTexture` calls
-/// `RearmUniformSnapshotPools` once per frame), and arms pages seen for the first time (they
-/// qualify from their next write on). A pool the tracker cannot follow keeps its ranges (nothing
-/// tells its CPU writes from its GPU writes there; the GPU history still applies).
 u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
                    UniformSnapshotCpuPages& cpu, GuestMemory& memory,
                    std::vector<std::pair<u64, u64>>& runs) {
     if (cpu.last_rearm_presents != cpu.presents) {
-        // Callers (such as tests) that bump `cpu.presents` directly get the same once-per-frame
-        // collect+rearm as QueuePresentTexture.
         RearmUniformSnapshotPools(pools, cpu, memory, runs, cpu.last_rearm_presents + 1);
         cpu.last_rearm_presents = cpu.presents;
     }
     const u64 current_present = cpu.presents + 1;
     const u64 recent = cpu.presents;
-    // One pass per run of touched pages of one pool: the tracker is asked once per run.
     size_t i = 0;
     while (i < ranges.size()) {
         const u64 pool_begin = ranges[i].pool_begin;
@@ -246,7 +228,6 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
         }
         i = j;
     }
-    // Written in this frame (presents + 1) or the previous one (presents).
     size_t kept = 0;
     u64 last_pool_begin = ~u64{0};
     bool last_tracked = false;
@@ -261,8 +242,6 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
             blocked = false;
         }
         if (last_tracked) {
-            // Sorted starts let overlapping bindings reuse the written prefix. Stop at
-            // the first missing page. A shorter binding at the same start may still fit.
             const u64 first = range.begin >> PAGE_BITS;
             const u64 last = (range.end - 1) >> PAGE_BITS;
             if (first > checked_end) {
@@ -289,9 +268,6 @@ u64 KeepCpuWritten(std::vector<Range>& ranges, UniformSnapshotPools& pools,
     return dropped;
 }
 
-/// Merges the sorted ranges in place (mtl_sub_capture_ubos / usnap_take): overlapping ranges of
-/// one pool become one, and ranges at most UNIFORM_SNAPSHOT_MERGE_GAP apart merge while the
-/// result stays within UNIFORM_SNAPSHOT_MERGE_LIMIT.
 void MergeRanges(std::vector<Range>& ranges) {
     size_t kept = 0;
     for (size_t i = 0; i < ranges.size(); ++i) {
@@ -315,9 +291,8 @@ void MergeRanges(std::vector<Range>& ranges) {
     ranges.resize(kept);
 }
 
-} // namespace
+}
 
-// ---- UniformSnapshotShared ----------------------------------------------------------------
 
 void UniformSnapshotShared::Reset(UniformSnapshotMode mode_) {
     std::scoped_lock lock{mutex};
@@ -337,7 +312,7 @@ void UniformSnapshotShared::NoteGpuWrite(u64 begin, u64 end) {
         const auto previous = std::prev(it);
         if (previous->second >= begin) {
             if (previous->second >= end) {
-                return; // already there
+                return;
             }
             begin = previous->first;
             it = written.erase(previous);
@@ -378,8 +353,6 @@ u64 UniformSnapshotShared::ExcludeGpuWritten(std::vector<UniformBindingRange>& r
     if (written.empty()) {
         return 0;
     }
-    // Bindings are sorted by start. Reuse the surrounding GPU-written runs until a
-    // binding starts in or beyond the next one. The ends need not be sorted.
     auto next = written.begin();
     u64 dropped = 0;
     u64 previous_end = 0;
@@ -407,12 +380,10 @@ size_t UniformSnapshotShared::Runs() const {
 }
 
 UniformSnapshotShared& SharedUniformSnapshot() {
-    // Never destroyed: the replay thread may still note writes during static destruction.
     static auto* const shared = new UniformSnapshotShared;
     return *shared;
 }
 
-// ---- Capture ---------------------------------------------------------------------------------
 
 UniformBindingCollector::UniformBindingCollector(UniformSnapshotScratch& scratch,
                                                  UniformSnapshotTotals& totals)
@@ -424,8 +395,6 @@ void UniformBindingCollector::Add(const RecordHeader* header) {
     if (RecordPayloadSize(header) < sizeof(BindBuffersPayload)) {
         return;
     }
-    // Keep the table between submissions. A stale or colliding index is
-    // harmless: only an exact match in the newly collected prefix is reused.
     const auto* payload = RecordPayload<BindBuffersPayload>(header);
     const u32 available = static_cast<u32>(
         (RecordPayloadSize(header) - sizeof(BindBuffersPayload)) / sizeof(BufferRange));
@@ -439,7 +408,7 @@ void UniformBindingCollector::Add(const RecordHeader* header) {
             continue;
         }
         const u64 end = begin + size;
-        const u64 block = begin >> 8; // uniform buffer alignment
+        const u64 block = begin >> 8;
         auto& slot = recent[(block ^ (block >> 12) ^ (block >> 24)) & (recent.size() - 1)];
         if (slot < ranges.size()) {
             Range& previous = ranges[slot];
@@ -496,7 +465,6 @@ std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
     u64 offset = 0;
     for (const Range& range : ranges) {
         const u64 size = range.end - range.begin;
-        // A range the guest cannot read (unmapped) is left to the replay's live read.
         if (memory.Read(range.begin, snapshot->bytes.data() + offset, size)) {
             snapshot->ranges.push_back({range.begin, range.end, offset});
             offset += size;
@@ -511,4 +479,4 @@ std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
     return snapshot;
 }
 
-} // namespace VideoCommon::Nvn
+}

@@ -22,7 +22,6 @@ inline void PrepareGameOverlayPaint(QPainter& painter, const QSize& size, bool h
     painter.setOpacity(hovered ? GameOverlayHoverOpacity : 1.0);
 }
 
-// A Wayland subsurface above the game that does not make the render widget native.
 class GameOverlaySurface : public QRasterWindow {
 public:
     using PaintOverlay = std::function<void(QPainter&, const QSize&)>;

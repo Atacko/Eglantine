@@ -53,7 +53,6 @@ void Setting<CpuBackend, true>::LoadString(const std::string& input) {
     SetValue(GetDefault());
 }
 
-// Clang 14 and earlier have errors when explicitly instantiating these classes
 #ifndef CANNOT_EXPLICITLY_INSTANTIATE
 #define SETTING(TYPE, RANGED) template class Setting<TYPE, RANGED>
 #define SWITCHABLE(TYPE, RANGED) template class SwitchableSetting<TYPE, RANGED>
@@ -93,8 +92,6 @@ SWITCHABLE(u32, false);
 SWITCHABLE(u8, false);
 SWITCHABLE(u8, true);
 
-// Used in UISettings
-// TODO see if we can move this to uisettings.cpp
 SWITCHABLE(ConfirmStop, true);
 
 #undef SETTING
@@ -131,12 +128,10 @@ std::string GetTimeZoneString(TimeZone time_zone) {
     return Common::TimeZone::FindSystemTimeZone();
 }
 
-/// Logs every setting's value, modified ones first, hiding the token secrets.
 void LogSettings() {
     std::deque<std::string> settings_list;
     for (auto& [category, settings] : values.linkage.by_category) {
         for (const auto& setting : settings) {
-            // Hide the token secrets, for security reasons.
             if (setting->Id() != values.eden_token.Id() && setting->Id() != values.mcp_token.Id()) {
                 auto const is_default = setting->ToString() == setting->DefaultToString();
                 auto const name = fmt::format(
@@ -203,8 +198,6 @@ bool IsFastmemEnabled() {
     else if (values.cpu_accuracy.GetValue() == CpuAccuracy::Unsafe)
         return bool(values.cpuopt_unsafe_host_mmu);
 #if defined(__linux__) && defined(ARCHITECTURE_arm64)
-    // Only 4kb systems support host MMU right now
-    // TODO: Support this
     return getpagesize() == 4096;
 #elif !defined(__APPLE__) && !defined(__ANDROID__) && !defined(_WIN32) && !defined(__linux__) && !defined(__FreeBSD__)
     return false;
@@ -542,7 +535,6 @@ size_t FrameGenMaxGenerations() {
 }
 
 void RestoreGlobalState(bool is_powered_on) {
-    // If a game is running, DO NOT restore the global settings state
     if (is_powered_on) {
         return;
     }
@@ -551,7 +543,6 @@ void RestoreGlobalState(bool is_powered_on) {
         reset();
     }
 
-    // Reset per-game flags
     values.use_squashed_iterated_blend = false;
 }
 
@@ -641,4 +632,4 @@ bool IsOpenGL() {
     }
 }
 
-} // namespace Settings
+}

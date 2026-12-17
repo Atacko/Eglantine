@@ -201,4 +201,4 @@ vk::Framebuffer BlitScreen::CreateFramebuffer(const Device& device, const VkImag
     });
 }
 
-} // namespace Vulkan
+}

@@ -130,13 +130,11 @@ void ConfigureHotkeys::Configure(QModelIndex index) {
         return;
     }
 
-    // Controller configuration is selected
     if (index.column() == controller_column) {
         ConfigureController(index);
         return;
     }
 
-    // Swap to the hotkey column
     index = index.sibling(index.row(), hotkey_column);
 
     const auto previous_key = model->data(index);
@@ -192,9 +190,8 @@ void ConfigureHotkeys::ConfigureController(QModelIndex index) {
     pressed_capture_button = false;
 
     model->setData(index, tr("[waiting]"));
-    timeout_timer->start(2500); // Cancel after 2.5 seconds
-    poll_timer->start(100);     // Check for new inputs every 100ms
-    // We need to disable configuration to be able to read npad buttons
+    timeout_timer->start(2500);
+    poll_timer->start(100);
     controller->DisableConfiguration();
 }
 
@@ -202,7 +199,6 @@ void ConfigureHotkeys::SetPollingResult(const bool cancel) {
     timeout_timer->stop();
     poll_timer->stop();
     (*input_setter)(cancel);
-    // Re-Enable configuration
     controller->EnableConfiguration();
 
     input_setter = std::nullopt;
@@ -374,7 +370,6 @@ void ConfigureHotkeys::PopupContextMenu(const QPoint& menu_location) {
         return;
     }
 
-    // Swap to the hotkey column if the controller hotkey column is not selected
     if (index.column() != controller_column) {
         index = index.sibling(index.row(), hotkey_column);
     }

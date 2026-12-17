@@ -3,10 +3,7 @@
 
 #version 460 core
 
-//precision float;
-//precision int;
 
-// Operation modes: RGBA -> 1, RGBY -> 3, LERP -> 4
 #define OperationMode 1
 #define EdgeThreshold 8.0/255.0
 
@@ -103,7 +100,6 @@ void main() {
             float minY = min(min(left.y,left.z),min(right.x,right.w));
             float deltaY = clamp(EdgeSharpness*finalY, minY, maxY) -color.w;
 
-            //smooth high contrast input
             deltaY = clamp(deltaY, -23.0 / 255.0, 23.0 / 255.0);
 
             color.x = clamp((color.x+deltaY),0.0,1.0);
@@ -111,6 +107,6 @@ void main() {
             color.z = clamp((color.z+deltaY),0.0,1.0);
         }
     }
-    color.w = 1.0;  //assume alpha channel is not used
+    color.w = 1.0;
     out_Target0.xyzw = color;
 }

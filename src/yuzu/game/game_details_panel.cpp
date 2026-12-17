@@ -36,11 +36,7 @@ namespace {
 constexpr int IconSize = 84;
 constexpr int SideMargin = 16;
 constexpr int OverlayButtonSize = 28;
-/// Height of the action bar buttons. Buttons in the panel body match it so the panel reads as
-/// one set of controls.
 constexpr int ActionButtonHeight = 38;
-/// The primary action stands a little taller than the icon buttons beside it. The stylesheet pins
-/// the button's box, so the height also has to be passed to it below.
 constexpr int PlayButtonHeight = ActionButtonHeight + 4;
 
 enum class Glyph { Play, Configure, StarOutline, StarFilled, More };
@@ -71,7 +67,6 @@ QIcon MakeGlyph(Glyph glyph, const QColor& color, qreal dpr, int size = 20) {
         p.drawPolygon(QPolygonF{QPointF(6, 3.5), QPointF(6, 16.5), QPointF(16.5, 10)});
         break;
     case Glyph::Configure:
-        // Three sliders.
         for (int i = 0; i < 3; ++i) {
             const qreal y = 4.5 + i * 5.5;
             const qreal knob = i == 1 ? 13 : (i == 0 ? 6.5 : 9);
@@ -109,15 +104,11 @@ QColor WithAlpha(QColor color, int alpha) {
     return color;
 }
 
-/// Steps a surface colour up for hover states, whichever direction the palette goes.
 QColor Emphasized(const QColor& color, int amount) {
     return color.lightness() < 128 ? color.lighter(amount) : color.darker(amount);
 }
 
 void SetMuted(QWidget* widget, int alpha = 150) {
-    // Derive the muted ink from the application palette rather than the widget's own palette:
-    // widgets that were already muted carry their old colour, so re-muting them would keep the
-    // previous theme's text after a theme switch.
     QColor color = QApplication::palette().color(QPalette::WindowText);
     color.setAlpha(alpha);
     QPalette pal = widget->palette();
@@ -132,7 +123,6 @@ void ClearLayout(QLayout* layout) {
     }
 }
 
-/// Lays chips out left to right and wraps them onto further lines when they don't fit.
 class FlowLayout : public QLayout {
 public:
     FlowLayout(int spacing_) : spacing{spacing_} {
@@ -205,12 +195,6 @@ private:
     int spacing;
 };
 
-/// Check box that elides its label to the width it gets instead of demanding the full width.
-/// Icon-only button over the artwork that paints its pill and glyph itself. A styled QToolButton has its frame
-/// and icon laid out by the platform style, which draws the surface smaller than the widget and
-/// scales the glyph down to fit: at 28 px the icon came out at roughly half its size, which read
-/// as broken artwork buttons. Painting both keeps the geometry exact on every style and theme,
-/// and lets the panel own the surface instead of a translucent scrim over the artwork.
 class IconButton : public QToolButton {
 public:
     IconButton(int size, int icon_size, QWidget* parent) : QToolButton{parent} {
@@ -271,15 +255,12 @@ protected:
 };
 
 IconButton* MakeOverlayButton(QWidget* parent) {
-    // At 16 px the brush's handle and bristles collapse into one diagonal stroke.
     return new IconButton(OverlayButtonSize, 20, parent);
 }
 
-} // namespace
+}
 
 GameDetailsHeader::GameDetailsHeader(QWidget* parent) : QWidget{parent} {
-    // Not Fixed: a fixed policy caps the height at sizeHint(), so the layout centres the header
-    // in its taller height-for-width slot and the title is clipped.
     QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     policy.setHeightForWidth(true);
     setSizePolicy(policy);
@@ -332,7 +313,6 @@ void GameDetailsHeader::SetGame(const GameDetailsInfo& info, const QImage& hero_
 
 void GameDetailsHeader::SetIcon(const QPixmap& icon_) {
     icon = icon_;
-    // Without a banner, a heavily downscaled icon stretched across makes a soft colour wash.
     fallback_hero = icon.isNull() ? QImage{}
                                   : icon.toImage().scaled(12, 12, Qt::IgnoreAspectRatio,
                                                           Qt::SmoothTransformation);
@@ -427,8 +407,6 @@ void GameDetailsHeader::LayoutLabels() {
     close_button->move(width() - OverlayButtonSize - SideMargin, SideMargin / 2);
     banner_edit->move(close_button->x() - OverlayButtonSize - 8, close_button->y());
 
-    // Sits inside the icon's bottom-right corner. Hung off the corner itself it ended up past
-    // the header's bottom edge, which cut the button in half.
     const QRect icon_rect = IconRect();
     icon_edit->move(icon_rect.right() + 1 - OverlayButtonSize - 4,
                     icon_rect.bottom() + 1 - OverlayButtonSize - 4);
@@ -444,11 +422,8 @@ void GameDetailsHeader::RefreshGlyphs() {
     const QColor color = palette().color(QPalette::WindowText);
 
     close_button->setIcon(QtCommon::Icons::Get(QStringLiteral("close"), color));
-    // The brush the home screen already uses to mean "change the artwork", so both panels ask
-    // for it with the same symbol.
     banner_edit->setIcon(QtCommon::Icons::Get(QStringLiteral("paintbrush"), color));
     icon_edit->setIcon(QtCommon::Icons::Get(QStringLiteral("paintbrush"), color));
-    // The glyphs are palette-derived: repaint the buttons that paint them.
     for (QToolButton* button : {close_button, banner_edit, icon_edit}) {
         button->update();
     }
@@ -457,8 +432,6 @@ void GameDetailsHeader::RefreshGlyphs() {
 void GameDetailsHeader::changeEvent(QEvent* event) {
     if (event->type() == QEvent::PaletteChange && developer) {
         RefreshDeveloperPalette();
-        // Setting child style sheets while Qt is still applying the change crashes it, so the
-        // glyphs and button surfaces follow on the next event loop turn.
         if (!glyph_refresh_queued) {
             glyph_refresh_queued = true;
             QMetaObject::invokeMethod(
@@ -495,7 +468,6 @@ void GameDetailsHeader::paintEvent(QPaintEvent*) {
         p.fillRect(hero_rect, wash);
     }
 
-    // Fade the banner into the panel so the title area reads as one surface.
     QLinearGradient fade(0, hero_rect.top(), 0, hero_rect.bottom() + 1);
     fade.setColorAt(0.55, WithAlpha(window, 0));
     fade.setColorAt(1.0, window);
@@ -573,12 +545,10 @@ GameDetailsPanel::GameDetailsPanel(QWidget* parent) : HomeSidePanel{parent} {
     body->setSpacing(8);
     content_layout->addLayout(body);
 
-    // Chips
     chip_row = new FlowLayout(6);
     body->addLayout(chip_row);
     body->addSpacing(10);
 
-    // Add-ons
     add_ons_heading = MakeHeading(scroll_content);
     body->addWidget(add_ons_heading);
     add_on_list = new AddOnList(scroll_content);
@@ -589,7 +559,6 @@ GameDetailsPanel::GameDetailsPanel(QWidget* parent) : HomeSidePanel{parent} {
     body->addWidget(add_on_list);
     body->addSpacing(10);
 
-    // Shaders
     shaders_heading = MakeHeading(scroll_content);
     body->addWidget(shaders_heading);
     shaders_box = new QWidget(scroll_content);
@@ -614,7 +583,6 @@ GameDetailsPanel::GameDetailsPanel(QWidget* parent) : HomeSidePanel{parent} {
     body->addWidget(shaders_box);
     body->addSpacing(10);
 
-    // Technical details, collapsed by default
     technical_toggle = new QToolButton(scroll_content);
     technical_toggle->setObjectName(QStringLiteral("gameTechnicalDetails"));
     technical_toggle->setCheckable(true);
@@ -622,7 +590,6 @@ GameDetailsPanel::GameDetailsPanel(QWidget* parent) : HomeSidePanel{parent} {
     technical_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     technical_toggle->setArrowType(Qt::RightArrow);
     technical_toggle->setCursor(Qt::PointingHandCursor);
-    // Full width so the header is one row across the panel rather than a label plus a stray arrow.
     technical_toggle->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     QFont toggle_font = technical_toggle->font();
     toggle_font.setBold(true);
@@ -645,7 +612,6 @@ GameDetailsPanel::GameDetailsPanel(QWidget* parent) : HomeSidePanel{parent} {
 
     body->addStretch(1);
 
-    // Action bar, pinned below the scrolled content
     auto* action_bar = new QFrame(this);
     action_bar->setObjectName(QStringLiteral("gameDetailsActions"));
     auto* actions = new QHBoxLayout(action_bar);
@@ -682,7 +648,6 @@ GameDetailsPanel::GameDetailsPanel(QWidget* parent) : HomeSidePanel{parent} {
     });
     SetFooter(action_bar);
 
-    // Artwork menus on the header's edit buttons
     artwork = new GameArtwork(this);
     connect(artwork, &GameArtwork::BusyChanged, header, &GameDetailsHeader::SetBusy);
     connect(artwork, &GameArtwork::IconChanged, this, &GameDetailsPanel::IconChanged);
@@ -700,7 +665,6 @@ GameDetailsPanel::GameDetailsPanel(QWidget* parent) : HomeSidePanel{parent} {
         connect(menu, &QMenu::aboutToShow, this, [this, menu, hero] {
             artwork->FillMenu(menu, hero, game.program_id, game.title);
         });
-        // The pointer may have left the header while the menu was open.
         connect(menu, &QMenu::aboutToHide, header, &GameDetailsHeader::UpdateEditButtons,
                 Qt::QueuedConnection);
     }
@@ -766,7 +730,6 @@ QImage GameDetailsPanel::LoadHero(u64 program_id) {
     QImage image;
     const QString path = QtCommon::GameArt::HeroPath(program_id);
     if (QFileInfo::exists(path)) {
-        // Decode at the size the banner is shown at, not the stored size.
         QImageReader reader(path);
         const QSize full = reader.size();
         const int target = static_cast<int>(MaxPanelWidth * devicePixelRatioF());
@@ -874,8 +837,6 @@ void GameDetailsPanel::RefreshGlyphs() {
     const QColor accent = pal.color(QPalette::Highlight);
     const QColor on_accent = pal.color(QPalette::BrightText);
 
-    // Pastel accents (the rose and sky dark themes) carry dark ink, which leaves white text hard to
-    // read, so the primary action gets a deeper fill while keeping its white label and glyph.
     QColor play_fill = accent;
     if (qGray(pal.color(QPalette::HighlightedText).rgb()) < 128) {
         play_fill = accent.darker(170);

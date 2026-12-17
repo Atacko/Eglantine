@@ -111,4 +111,4 @@ OGLAssemblyProgram CompileProgram(std::string_view code, GLenum target) {
     return program;
 }
 
-} // namespace OpenGL
+}

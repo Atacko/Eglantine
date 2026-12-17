@@ -101,4 +101,4 @@ private:
     Kernel::KEvent* unknown_3250_event{};
 };
 
-} // namespace Service::NS
+}

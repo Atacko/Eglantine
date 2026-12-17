@@ -25,4 +25,4 @@ private:
     Result InitializeSystem2();
 };
 
-} // namespace Service::LDN
+}

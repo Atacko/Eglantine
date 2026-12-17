@@ -47,10 +47,8 @@ void EmitIR<IR::Opcode::GetNZFromOp>(lagoon_assembler_t& as, EmitContext& ctx, I
     auto Xnz = ctx.reg_alloc.WriteX(inst);
     RegAlloc::Realize(Xvalue, Xnz);
 
-    // Z flag (bit 30): set if value == 0
     la_sltui(&as, Xnz->index, Xvalue->index, 1);
     la_slli_d(&as, Xnz->index, Xnz->index, 30);
-    // N flag (bit 31): set if value < 0 (signed)
     la_slt(&as, Xscratch0, Xvalue->index, LA_ZERO);
     la_slli_d(&as, Xscratch0, Xscratch0, 31);
     la_or(&as, Xnz->index, Xnz->index, Xscratch0);
@@ -94,7 +92,6 @@ EmittedBlockInfo EmitLoongArch64(lagoon_assembler_t& as, IR::Block block, const 
     reg_alloc.UpdateAllUses();
     reg_alloc.AssertNoMoreUses();
 
-    // TODO: Emit Terminal
     const auto term = block.GetTerminal();
     const IR::Term::LeafTerminal* leaft_term = std::get_if<IR::Term::LeafTerminal>(&term);
     const IR::Term::LinkBlock* link_block_term = std::get_if<IR::Term::LinkBlock>(leaft_term);
@@ -112,4 +109,4 @@ EmittedBlockInfo EmitLoongArch64(lagoon_assembler_t& as, IR::Block block, const 
     return ebi;
 }
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

@@ -42,7 +42,7 @@ void OpenFile() {
 
     std::setvbuf(file, nullptr, _IONBF, 0);
 }
-}  // anonymous namespace
+}
 
 bool PerfMapEnabled() noexcept {
     static const bool enabled = std::getenv("PERF_BUILDID_DIR") != nullptr;
@@ -52,7 +52,6 @@ bool PerfMapEnabled() noexcept {
 namespace detail {
 void PerfMapRegister(const void* start, const void* end, std::string_view friendly_name) {
     if (start == end) {
-        // Nothing to register
         return;
     }
 
@@ -68,7 +67,7 @@ void PerfMapRegister(const void* start, const void* end, std::string_view friend
     const std::string line = fmt::format("{:016x} {:016x} {:s}\n", reinterpret_cast<u64>(start), reinterpret_cast<u64>(end) - reinterpret_cast<u64>(start), friendly_name);
     std::fwrite(line.data(), sizeof *line.data(), line.size(), file);
 }
-}  // namespace detail
+}
 
 void PerfMapClear() {
     std::lock_guard guard{mutex};
@@ -82,6 +81,6 @@ void PerfMapClear() {
     OpenFile();
 }
 
-}  // namespace Dynarmic::Backend::X64
+}
 
 #endif

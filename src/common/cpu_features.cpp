@@ -41,11 +41,10 @@ static inline u64 xgetbv(u32 index) { return _xgetbv(index); }
 #else
 static inline void __cpuidex(int info[4], u32 function_id, u32 subfunction_id) {
 #if defined(__DragonFly__) || defined(__FreeBSD__)
-    // Despite the name, this is just do_cpuid() with ECX as second input.
     cpuid_count((u_int)function_id, (u_int)subfunction_id, (u_int*)info);
 #else
-    info[0] = function_id;    // eax
-    info[2] = subfunction_id; // ecx
+    info[0] = function_id;
+    info[2] = subfunction_id;
     __asm__("cpuid"
             : "=a"(info[0]), "=b"(info[1]), "=c"(info[2]), "=d"(info[3])
             : "a"(function_id), "c"(subfunction_id));
@@ -58,13 +57,12 @@ static inline u64 xgetbv(u32 index) {
     __asm__ __volatile__("xgetbv" : "=a"(eax), "=d"(edx) : "c"(index));
     return ((u64)edx << 32) | eax;
 }
-#endif // _MSC_VER
+#endif
 #endif
 
 namespace Common {
 std::optional<int> GetProcessorCount() {
 #if defined(_WIN32)
-    // Get the buffer length.
     DWORD length = 0;
     GetLogicalProcessorInformation(nullptr, &length);
     if (GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
@@ -73,7 +71,6 @@ std::optional<int> GetProcessorCount() {
     }
     std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> buffer(
         length / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION));
-    // Now query the core count.
     if (!GetLogicalProcessorInformation(buffer.data(), &length)) {
         LOG_ERROR(Frontend, "Failed to query core count.");
         return std::nullopt;
@@ -98,7 +95,6 @@ std::optional<int> GetProcessorCount() {
         return std::nullopt;
     }
 #else
-    // Shame on you
     return std::nullopt;
 #endif
 }
@@ -115,17 +111,13 @@ CPUCaps::Manufacturer CPUCaps::ParseManufacturer(std::string_view brand_string) 
     return Manufacturer::Unknown;
 }
 
-/// @brief Detects the various CPU features
 const CPUCaps g_cpu_caps = [] {
     CPUCaps caps = {};
 
-    // Assumes the CPU supports the CPUID instruction. Those that don't would likely not support
-    // yuzu at all anyway
     int cpu_id[4];
 
-    // Detect CPU's CPUID capabilities and grab manufacturer string
     __cpuid(cpu_id, 0x00000000);
-    const u32 max_std_fn = cpu_id[0]; // EAX
+    const u32 max_std_fn = cpu_id[0];
 
     std::memset(caps.brand_string, 0, std::size(caps.brand_string));
     std::memcpy(&caps.brand_string[0], &cpu_id[1], sizeof(u32));
@@ -134,14 +126,12 @@ const CPUCaps g_cpu_caps = [] {
 
     caps.manufacturer = CPUCaps::ParseManufacturer(caps.brand_string);
 
-    // Set reasonable default cpu string even if brand string not available
     std::strncpy(caps.cpu_string, caps.brand_string, std::size(caps.brand_string));
 
     __cpuid(cpu_id, 0x80000000);
 
     const u32 max_ex_fn = cpu_id[0];
 
-    // Detect family and other miscellaneous features
     if (max_std_fn >= 1) {
         __cpuid(cpu_id, 0x00000001);
         caps.sse3 = Common::Bit<0>(cpu_id[2]);
@@ -154,10 +144,6 @@ const CPUCaps g_cpu_caps = [] {
         caps.aes = Common::Bit<25>(cpu_id[2]);
         caps.f16c = Common::Bit<29>(cpu_id[2]);
 
-        // AVX support requires 3 separate checks:
-        //  - Is the AVX bit set in CPUID?
-        //  - Is the XSAVE bit set in CPUID?
-        //  - XGETBV result has the XCR bit set.
         if (Common::Bit<28>(cpu_id[2]) && Common::Bit<27>(cpu_id[2])) {
             if ((xgetbv(_XCR_XFEATURE_ENABLED_MASK) & 0x6) == 0x6) {
                 caps.avx = true;
@@ -168,7 +154,6 @@ const CPUCaps g_cpu_caps = [] {
 
         if (max_std_fn >= 7) {
             __cpuidex(cpu_id, 0x00000007, 0x00000000);
-            // Can't enable AVX{2,512} unless the XSAVE/XGETBV checks above passed
             if (caps.avx) {
                 caps.avx2 = Common::Bit<5>(cpu_id[1]);
                 caps.avx512f = Common::Bit<16>(cpu_id[1]);
@@ -190,7 +175,6 @@ const CPUCaps g_cpu_caps = [] {
     }
 
     if (max_ex_fn >= 0x80000004) {
-        // Extract CPU model string
         __cpuid(cpu_id, 0x80000002);
         std::memcpy(caps.cpu_string, cpu_id, sizeof(cpu_id));
         __cpuid(cpu_id, 0x80000003);
@@ -200,7 +184,6 @@ const CPUCaps g_cpu_caps = [] {
     }
 
     if (max_ex_fn >= 0x80000001) {
-        // Check for more features
         __cpuid(cpu_id, 0x80000001);
         caps.lzcnt = Common::Bit<5>(cpu_id[2]);
         caps.monitorx = Common::Bit<29>(cpu_id[2]);
@@ -216,10 +199,6 @@ const CPUCaps g_cpu_caps = [] {
         caps.tsc_crystal_ratio_denominator = cpu_id[0];
         caps.tsc_crystal_ratio_numerator = cpu_id[1];
         caps.crystal_frequency = cpu_id[2];
-        // Some CPU models might not return a crystal frequency.
-        // The CPU model can be detected to use the values from turbostat
-        // https://github.com/torvalds/linux/blob/master/tools/power/x86/turbostat/turbostat.c#L5569
-        // but it's easier to just estimate the TSC tick rate for these cases.
         if (caps.tsc_crystal_ratio_denominator) {
             caps.tsc_frequency = u64(caps.crystal_frequency)
                 * caps.tsc_crystal_ratio_numerator / caps.tsc_crystal_ratio_denominator;
@@ -358,13 +337,13 @@ namespace {
     char buffer[PROP_VALUE_MAX];
     int len{__system_property_get("ro.product.board", buffer)};
     board = std::string_view(buffer, static_cast<size_t>(len));
-    if (board == "s5e9925") { // Exynos 2200
+    if (board == "s5e9925") {
         cntfrq_el0 = 25600000;
-    } else if (board == "exynos2100") { // Exynos 2100
+    } else if (board == "exynos2100") {
         cntfrq_el0 = 26000000;
-    } else if (board == "exynos9810") { // Exynos 9810
+    } else if (board == "exynos9810") {
         cntfrq_el0 = 26000000;
-    } else if (board == "s5e8825") { // Exynos 1280
+    } else if (board == "s5e8825") {
         cntfrq_el0 = 26000000;
     } else {
         asm volatile("mrs %[cntfrq_el0], cntfrq_el0" : [cntfrq_el0] "=r"(cntfrq_el0));
@@ -375,7 +354,7 @@ namespace {
     return cntfrq_el0;
 #endif
 }
-} // namespace
+}
 
 WallClock::WallClock(bool invariant_, u64 rdtsc_frequency_) noexcept {
     host_cntfrq = std::max<u64>(GetHostCNTFRQ(), 1);
@@ -474,8 +453,6 @@ u64 WallClock::CPUTickToGuestCNTPCT(u64 cpu_tick) const {
     return MultiplyAndDivide64(cpu_tick, GetGuestCNTFRQ(), CPUTickFreq);
 }
 
-// Wall clock MUST be initialized AFTER g_cpu_caps
-// C++ only guarantees ctor init in the order they appear in TU
 WallClock g_wall_clock = [] {
 #if defined(ARCHITECTURE_x86_64)
     auto const& caps = Common::g_cpu_caps;
@@ -486,4 +463,4 @@ WallClock g_wall_clock = [] {
     return WallClock(true, 1);
 #endif
 }();
-} // namespace Common
+}

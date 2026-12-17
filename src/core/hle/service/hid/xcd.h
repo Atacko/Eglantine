@@ -20,4 +20,4 @@ public:
     ~XCD_SYS() override;
 };
 
-} // namespace Service::HID
+}

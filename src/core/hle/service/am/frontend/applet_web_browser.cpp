@@ -226,7 +226,7 @@ void ExtractSharedFonts(Core::System& system) {
     }
 }
 
-} // namespace
+}
 
 WebBrowser::WebBrowser(Core::System& system_, std::shared_ptr<Applet> applet_,
                        LibraryAppletMode applet_mode_,
@@ -375,23 +375,19 @@ void WebBrowser::WebBrowserExit(WebExitReason exit_reason, std::string last_url)
         || (web_arg_header.shim_kind == ShimKind::Web && web_applet_version >= WebAppletVersion::Version524288)
         || (web_arg_header.shim_kind == ShimKind::Lhub);
 
-    // https://switchbrew.org/wiki/Internet_Browser#TLVs
     if (use_tlv_output) {
         LOG_DEBUG(Service_AM, "Using TLV output: exit_reason={}, last_url={}, last_url_size={}", exit_reason, last_url, last_url.size());
 
-        // storage size for TLVs is 0x2000 bytes (as per switchbrew documentation)
         constexpr size_t TLV_STORAGE_SIZE = 0x2000;
         std::vector<u8> out_data(TLV_STORAGE_SIZE, 0);
 
         size_t current_offset = sizeof(WebArgHeader);
         u16 tlv_count = 0;
 
-        // align and matchng TLV struct alignment
         auto align_offset = [](size_t offset) -> size_t {
             return (offset + 7) & ~static_cast<size_t>(7);
         };
 
-        // 0x1 ShareExitReason
         {
             WebArgOutputTLV tlv{};
             tlv.output_tlv_type = WebArgOutputTLVType::ShareExitReason;
@@ -408,7 +404,6 @@ void WebBrowser::WebBrowserExit(WebExitReason exit_reason, std::string last_url)
             tlv_count++;
         }
 
-        // 0x2 LastUrl
         {
             WebArgOutputTLV tlv{};
             tlv.output_tlv_type = WebArgOutputTLVType::LastURL;
@@ -418,14 +413,12 @@ void WebBrowser::WebBrowserExit(WebExitReason exit_reason, std::string last_url)
             std::memcpy(out_data.data() + current_offset, &tlv, sizeof(WebArgOutputTLV));
             current_offset += sizeof(WebArgOutputTLV);
 
-            // null terminator
             std::memcpy(out_data.data() + current_offset, last_url.c_str(), last_url.size() + 1);
             current_offset += url_data_size;
             current_offset = align_offset(current_offset);
             tlv_count++;
         }
 
-        // 0x3 LastUrlSize
         {
             WebArgOutputTLV tlv{};
             tlv.output_tlv_type = WebArgOutputTLVType::LastURLSize;
@@ -454,7 +447,6 @@ void WebBrowser::WebBrowserExit(WebExitReason exit_reason, std::string last_url)
         return;
     }
 
-    // for old browser, keep old return, use WebCommonReturnValue
     WebCommonReturnValue web_common_return_value{};
 
     web_common_return_value.exit_reason = exit_reason;
@@ -540,7 +532,6 @@ void WebBrowser::InitializeShare() {}
 void WebBrowser::InitializeWeb() {
     external_url = ParseStringValue(GetInputTLVData(WebArgInputTLVType::InitialURL).value());
 
-    // Resolve Nintendo CDN URLs.
     external_url = ResolveURL(external_url);
 }
 
@@ -559,9 +550,6 @@ void WebBrowser::ExecuteLogin() {
 }
 
 void WebBrowser::ExecuteOffline() {
-    // TODO (Morph): This is a hack for WebSession foreground web applets such as those used by
-    //               Super Mario 3D All-Stars.
-    // TODO (Morph): Implement WebSession.
     if (applet_mode == LibraryAppletMode::AllForegroundInitiallyHidden) {
         LOG_WARNING(Service_AM, "WebSession is not implemented");
         return;
@@ -599,8 +587,6 @@ void WebBrowser::ExecuteShare() {
 void WebBrowser::ExecuteWeb() {
     LOG_INFO(Service_AM, "Opening external URL at {}", external_url);
     frontend.OpenExternalWebPage(external_url, [this](WebExitReason exit_reason, std::string last_url) {
-        // Offline and web applets must be explicitly exited from because they respect exit state
-        // Unlike the other web stuffs
         if (exit_reason == WebExitReason::ExitRequested || exit_reason == WebExitReason::EndButtonPressed)
             exit_reason = (web_arg_header.shim_kind == ShimKind::Web || web_arg_header.shim_kind == ShimKind::Offline)
                 ? WebExitReason::ExitRequested : WebExitReason::EndButtonPressed;
@@ -626,4 +612,4 @@ void WebBrowser::ExecuteLhub() {
 }
 
 
-} // namespace Service::AM::Frontend
+}

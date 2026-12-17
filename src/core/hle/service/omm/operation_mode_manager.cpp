@@ -49,4 +49,4 @@ IOperationModeManager::IOperationModeManager(Core::System& system_)
 
 IOperationModeManager::~IOperationModeManager() = default;
 
-} // namespace Service::OMM
+}

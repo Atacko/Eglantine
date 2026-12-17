@@ -148,7 +148,6 @@ void System::ReleaseBuffers() {
     bool signal{buffers.ReleaseBuffers(system.CoreTiming(), *session, false)};
 
     if (signal) {
-        // Signal if any buffer was released, or if none are registered, we need more.
         buffer_event->Signal(system.Kernel());
     }
 }
@@ -225,4 +224,4 @@ bool System::IsUac() const {
     return is_uac;
 }
 
-} // namespace AudioCore::AudioIn
+}

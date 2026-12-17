@@ -14,7 +14,6 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNNER = os.path.join(HERE, "thread_worker_wake.py")
 
-# Stands in for the compiler: writes a reproducer that ends as STUB_RESULT says, per mode.
 STUB_COMPILER = """#!/bin/sh
 [ -n "$STUB_BUILD_FAILS" ] && exit 1
 while [ $# -gt 0 ]; do

@@ -16,4 +16,4 @@ public:
     ~IDebugFunctions() override;
 };
 
-} // namespace Service::AM
+}

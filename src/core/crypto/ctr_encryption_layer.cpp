@@ -112,4 +112,4 @@ void CTREncryptionLayer::UpdateIV(std::size_t offset) const {
     }
     cipher.SetIV(iv);
 }
-} // namespace Core::Crypto
+}

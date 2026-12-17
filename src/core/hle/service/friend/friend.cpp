@@ -35,7 +35,7 @@ public:
             {10101, &IFriendService::GetFriendList, "GetFriendList"},
             {10102, nullptr, "UpdateFriendInfo"},
             {10110, nullptr, "GetFriendProfileImage"},
-            {10111, nullptr, "GetFriendProfileImageWithImageSize"}, // 18.0.0+
+            {10111, nullptr, "GetFriendProfileImageWithImageSize"},
             {10120, &IFriendService::CheckFriendListAvailability, "CheckFriendListAvailability"},
             {10121, nullptr, "EnsureFriendListAvailable"},
             {10200, nullptr, "SendFriendRequestForApplication"},
@@ -44,7 +44,7 @@ public:
             {10420, &IFriendService::CheckBlockedUserListAvailability, "CheckBlockedUserListAvailability"},
             {10421, nullptr, "EnsureBlockedUserListAvailable"},
             {10500, nullptr, "GetProfileList"},
-            {10501, nullptr, "GetProfileListV2"}, // 18.0.0+
+            {10501, nullptr, "GetProfileListV2"},
             {10600, nullptr, "DeclareOpenOnlinePlaySession"},
             {10601, &IFriendService::DeclareCloseOnlinePlaySession, "DeclareCloseOnlinePlaySession"},
             {10610, &IFriendService::UpdateUserPresence, "UpdateUserPresence"},
@@ -52,7 +52,7 @@ public:
             {10701, nullptr, "GetPlayHistoryRegistrationKeyWithNetworkServiceAccountId"},
             {10702, nullptr, "AddPlayHistory"},
             {11000, nullptr, "GetProfileImageUrl"},
-            {11001, nullptr, "GetProfileImageUrlV2"}, // 18.0.0+
+            {11001, nullptr, "GetProfileImageUrlV2"},
             {20100, &IFriendService::GetFriendCount, "GetFriendCount"},
             {20101, &IFriendService::GetNewlyFriendCount, "GetNewlyFriendCount"},
             {20102, nullptr, "GetFriendDetailedInfo"},
@@ -60,49 +60,49 @@ public:
             {20104, &IFriendService::RequestSyncFriendList, "RequestSyncFriendList"},
             {20105, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV1"},
             {20106, nullptr, "UpdateFriendInfoForViewerV1"},
-            {20107, nullptr, "GetFriendDetailedInfoV2"}, // 20.0.0+
-            {20108, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV2"}, // 22.0.0+
-            {20109, nullptr, "UpdateFriendInfoForViewerV2"}, // 22.0.0+
+            {20107, nullptr, "GetFriendDetailedInfoV2"},
+            {20108, &IFriendService::GetFriendListForViewer, "GetFriendListForViewerV2"},
+            {20109, nullptr, "UpdateFriendInfoForViewerV2"},
             {20110, nullptr, "LoadFriendSettingV1"},
-            {20111, nullptr, "LoadFriendSettingV2"}, // 22.0.0+
+            {20111, nullptr, "LoadFriendSettingV2"},
             {20200, &IFriendService::GetReceivedFriendRequestCount, "GetReceivedFriendRequestCount"},
             {20201, nullptr, "GetFriendRequestListV1"},
-            {20202, nullptr, "GetFriendRequestListV2"}, // 20.0.0+
-            {20203, nullptr, "GetFriendRequestReceivedNotificationCount"}, // 22.0.0+
+            {20202, nullptr, "GetFriendRequestListV2"},
+            {20203, nullptr, "GetFriendRequestReceivedNotificationCount"},
             {20300, nullptr, "GetFriendCandidateList"},
             {20301, nullptr, "GetNintendoNetworkIdInfo"},
-            {20302, nullptr, "GetSnsAccountLinkage"}, // 5.0.0-19.0.1
-            {20303, nullptr, "GetSnsAccountProfile"}, // 5.0.0-19.0.1
-            {20304, nullptr, "GetSnsAccountFriendList"}, // 5.0.0-19.0.1
+            {20302, nullptr, "GetSnsAccountLinkage"},
+            {20303, nullptr, "GetSnsAccountProfile"},
+            {20304, nullptr, "GetSnsAccountFriendList"},
             {20400, nullptr, "GetBlockedUserListV1"},
             {20401, nullptr, "SyncBlockedUserList"},
-            {20402, nullptr, "GetBlockedUserListV2"}, // 20.0.0+
+            {20402, nullptr, "GetBlockedUserListV2"},
             {20500, nullptr, "GetProfileExtraListV1"},
             {20501, nullptr, "GetRelationship"},
-            {20502, nullptr, "GetProfileExtraListV2"}, // 19.0.0+
+            {20502, nullptr, "GetProfileExtraListV2"},
             {20600, &IFriendService::GetUserPresenceView, "GetUserPresenceViewV1"},
-            {20601, &IFriendService::GetUserPresenceView, "GetUserPresenceViewV2"}, // 19.0.0+
+            {20601, &IFriendService::GetUserPresenceView, "GetUserPresenceViewV2"},
             {20700, nullptr, "GetPlayHistoryListV1"},
             {20701, &IFriendService::GetPlayHistoryStatistics, "GetPlayHistoryStatistics"},
-            {20702, nullptr, "GetPlayHistoryListV2"}, // 19.0.0+
+            {20702, nullptr, "GetPlayHistoryListV2"},
             {20800, &IFriendService::LoadUserSetting, "LoadUserSettingV1"},
             {20801, nullptr, "SyncUserSetting"},
-            {20802, &IFriendService::LoadUserSetting, "LoadUserSettingV2"}, // 19.0.0+
+            {20802, &IFriendService::LoadUserSetting, "LoadUserSettingV2"},
             {20900, &IFriendService::RequestListSummaryOverlayNotification, "RequestListSummaryOverlayNotification"},
             {21000, nullptr, "GetExternalApplicationCatalog"},
             {22000, nullptr, "GetReceivedFriendInvitationListV1"},
             {22001, nullptr, "GetReceivedFriendInvitationDetailedInfoV1"},
-            {22002, nullptr, "GetReceivedFriendInvitationListV2"}, // 19.0.0+
-            {22003, nullptr, "GetReceivedFriendInvitationDetailedInfoV2"}, // 19.0.0+
+            {22002, nullptr, "GetReceivedFriendInvitationListV2"},
+            {22003, nullptr, "GetReceivedFriendInvitationDetailedInfoV2"},
             {22010, &IFriendService::GetReceivedFriendInvitationCountCache, "GetReceivedFriendInvitationCountCache"},
             {30100, nullptr, "DropFriendNewlyFlags"},
             {30101, nullptr, "DeleteFriend"},
             {30110, nullptr, "DropFriendNewlyFlag"},
             {30120, nullptr, "ChangeFriendFavoriteFlag"},
             {30121, nullptr, "ChangeFriendOnlineNotificationFlag"},
-            {30130, nullptr, "SetFriendNote"}, // 22.0.0+
-            {30131, nullptr, "RequestUploadPendingNote"}, // 22.0.0+
-            {30190, nullptr, "RequestSyncLocalUpdates"}, // 22.0.0+
+            {30130, nullptr, "SetFriendNote"},
+            {30131, nullptr, "RequestUploadPendingNote"},
+            {30190, nullptr, "RequestSyncLocalUpdates"},
             {30200, nullptr, "SendFriendRequest"},
             {30201, nullptr, "SendFriendRequestWithApplicationInfoV1"},
             {30202, nullptr, "CancelFriendRequest"},
@@ -117,27 +117,27 @@ public:
             {30215, nullptr, "SendFriendRequestWithExternalApplicationCatalogId"},
             {30216, nullptr, "ResendFacedFriendRequest"},
             {30217, nullptr, "SendFriendRequestWithNintendoNetworkIdInfo"},
-            {30218, nullptr, "SendFriendRequestWithApplicationInfoV2"}, // 20.0.0+
-            {30300, nullptr, "GetSnsAccountLinkPageUrl"}, // 5.0.0-19.0.1
-            {30301, nullptr, "UnlinkSnsAccount"}, // 5.0.0-19.0.1
+            {30218, nullptr, "SendFriendRequestWithApplicationInfoV2"},
+            {30300, nullptr, "GetSnsAccountLinkPageUrl"},
+            {30301, nullptr, "UnlinkSnsAccount"},
             {30400, nullptr, "BlockUser"},
             {30401, nullptr, "BlockUserWithApplicationInfoV1"},
             {30402, nullptr, "UnblockUser"},
-            {30403, nullptr, "BlockUserWithApplicationInfoV2"}, // 20.0.0+
+            {30403, nullptr, "BlockUserWithApplicationInfoV2"},
             {30500, nullptr, "GetProfileExtraFromFriendCodeV1"},
-            {30501, nullptr, "GetProfileExtraFromFriendCodeV2"}, // 19.0.0+
+            {30501, nullptr, "GetProfileExtraFromFriendCodeV2"},
             {30700, nullptr, "DeletePlayHistory"},
-            {30701, nullptr, "AddPlayHistoryWithApplication"}, // 19.0.0+
+            {30701, nullptr, "AddPlayHistoryWithApplication"},
             {30810, nullptr, "ChangePresencePermission"},
             {30811, nullptr, "ChangeFriendRequestReception"},
             {30812, nullptr, "ChangePlayLogPermission"},
             {30820, nullptr, "IssueFriendCode"},
             {30830, nullptr, "ClearPlayLog"},
             {30900, nullptr, "SendFriendInvitationV1"},
-            {30901, nullptr, "SendFriendInvitationV2"}, // 19.0.0+
+            {30901, nullptr, "SendFriendInvitationV2"},
             {30910, nullptr, "ReadFriendInvitation"},
             {30911, nullptr, "ReadAllFriendInvitations"},
-            {31000, nullptr, "OpenUser"}, // 19.0.0+
+            {31000, nullptr, "OpenUser"},
             {40100, nullptr, "DeleteFriendListCache"},
             {40400, nullptr, "DeleteBlockedUserListCache"},
             {49900, nullptr, "DeleteNetworkServiceAccountCache"},
@@ -195,7 +195,6 @@ private:
     void Cancel(HLERequestContext& ctx) {
         LOG_DEBUG(Service_Friend, "(STUBBED) called.");
 
-        // TODO (jarrodnorwell)
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -213,8 +212,7 @@ private:
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
 
-        rb.Push<u32>(0); // Friend count
-        // TODO(ogniK): Return a buffer of u64s which are the "NetworkServiceAccountId"
+        rb.Push<u32>(0);
     }
 
     void CheckFriendListAvailability(HLERequestContext& ctx) {
@@ -229,12 +227,10 @@ private:
     }
 
     void GetBlockedUserListIds(HLERequestContext& ctx) {
-        // This is safe to stub, as there should be no adverse consequences from reporting no
-        // blocked users.
         LOG_WARNING(Service_Friend, "(STUBBED) called");
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
-        rb.Push<u32>(0); // Indicates there are no blocked users
+        rb.Push<u32>(0);
     }
 
     void CheckBlockedUserListAvailability(HLERequestContext& ctx) {
@@ -249,14 +245,12 @@ private:
     }
 
     void DeclareCloseOnlinePlaySession(HLERequestContext& ctx) {
-        // Stub used by Splatoon 2
         LOG_WARNING(Service_Friend, "(STUBBED) called");
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
     }
 
     void UpdateUserPresence(HLERequestContext& ctx) {
-        // Stub used by Retro City Rampage
         LOG_WARNING(Service_Friend, "(STUBBED) called");
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -293,7 +287,6 @@ private:
     void RequestSyncFriendList(HLERequestContext& ctx) {
         LOG_DEBUG(Service_Friend, "(STUBBED) called.");
 
-        // TODO (jarrodnorwell)
 
         IPC::ResponseBuilder rb{ctx, 2};
         rb.Push(ResultSuccess);
@@ -440,7 +433,6 @@ private:
             states.has_received_friend_request = false;
             break;
         default:
-            // HOS seems not have an error case for an unknown notification
             LOG_WARNING(Service_Friend, "Unknown notification {:08X}",
                         notification.notification_type);
             break;
@@ -459,7 +451,7 @@ private:
     struct SizedNotificationInfo {
         NotificationTypes notification_type;
         INSERT_PADDING_WORDS(
-            1); // TODO(ogniK): This doesn't seem to be used within any IPC returns as of now
+            1);
         u64_le account_id;
     };
     static_assert(sizeof(SizedNotificationInfo) == 0x10,
@@ -563,11 +555,6 @@ public:
     }
 };
 
-// Session returned by chat:u 0 and 1 (nn::chat::IUserShimScopedObject). Command 1 hands back a
-// handle the title waits on; 2-4 attach to the room info, local camera image processing mode and
-// local camera zoom change events (Switchbrew: no input, an event out). None of them fires outside
-// a GameChat room, so each gets the never-signalled stub event. The other named commands answer 0;
-// everything else falls through to the nx2 auto stub.
 class IChatSession final : public ServiceFramework<IChatSession> {
 public:
     explicit IChatSession(Core::System& system_) : ServiceFramework{system_, "nx2:chat:u::0"} {
@@ -593,11 +580,6 @@ public:
     }
 };
 
-// nn::chat::IUserLayoutCustomizationShimScopedObject, returned by chat:u 2. Per Switchbrew:
-// 0 Initialize(pid, u64), then 1 hands back an event official software takes right after it;
-// 10, 11 (u64 out), 13 (u8 and 16 bytes out) and 20 (u8 out) are unnamed, 12 ends the full-screen
-// section. Outside a GameChat room the layout never changes: the event never fires and the rest
-// answer 0.
 class IUserLayoutCustomizationShimScopedObject final
     : public ServiceFramework<IUserLayoutCustomizationShimScopedObject> {
 public:
@@ -612,12 +594,6 @@ public:
     }
 };
 
-// Switch 2 GameChat (chat:u, nn::chat::IUserService). 0 and 1 open the session the title keeps
-// using, 2 the layout customization object. 3 and 4 return objects nothing here implements yet
-// (virtual camera, selective talk), so each gets an nx2 stub whose commands all succeed empty; MKW
-// calls 3 at boot. Switchbrew leaves 0-4 unnamed: 2-4 are named after what they return. The named
-// settings commands answer 0, which is what a console outside a GameChat room reports; everything
-// else falls through to the nx2 auto stub.
 class IChatService final : public ServiceFramework<IChatService> {
 public:
     explicit IChatService(Core::System& system_) : ServiceFramework{system_, "nx2:chat:u"} {
@@ -657,9 +633,6 @@ private:
         rb.PushIpcInterface<IUserLayoutCustomizationShimScopedObject>(ctx, system);
     }
 
-    // 11: the nn::chat::RoomInfo (0xF0 bytes) of the room the user chats in. Nobody is ever in a
-    // room here, so it is all zeroes, ChattingUid (0x18) included. The auto stub left the title's
-    // buffer as it was.
     void GetRoomInfo(HLERequestContext& ctx) {
         LOG_DEBUG(Service_Friend, "called");
         constexpr std::array<u8, 0xF0> room_info{};
@@ -694,10 +667,9 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("friend:u", std::make_shared<Friend>(module, system, "friend:u"));
     server_manager->RegisterNamedService("friend:v", std::make_shared<Friend>(module, system, "friend:v"));
 
-    // Switch 2 GameChat. Titles block in sm until it exists, so register a stub for now.
     server_manager->RegisterNamedService("chat:u", std::make_shared<IChatService>(system));
 
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::Friend
+}

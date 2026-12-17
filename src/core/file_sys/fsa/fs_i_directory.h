@@ -21,8 +21,6 @@ class IDirectory {
 public:
     explicit IDirectory(VirtualDir backend_, OpenDirectoryMode mode)
         : backend(std::move(backend_)) {
-        // TODO(DarkLordZach): Verify that this is the correct behavior.
-        // Build entry index now to save time later.
         if (True(mode & OpenDirectoryMode::Directory)) {
             BuildEntryIndex(backend->GetSubdirectories(), DirectoryEntryType::Directory);
         }
@@ -69,7 +67,6 @@ private:
         R_SUCCEED();
     }
 
-    // TODO: Remove this when VFS is gone
     template <typename T>
     void BuildEntryIndex(const std::vector<T>& new_data, DirectoryEntryType type) {
         entries.reserve(entries.size() + new_data.size());
@@ -91,4 +88,4 @@ private:
     u64 next_entry_index = 0;
 };
 
-} // namespace FileSys::Fsa
+}

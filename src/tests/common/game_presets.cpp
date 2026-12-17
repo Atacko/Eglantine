@@ -66,7 +66,7 @@ void CheckPreferences(const Settings::Values& settings, bool global = false) {
     CHECK(settings.scaling_filter.GetValue(global) == Settings::ScalingFilter::NearestNeighbor);
     CHECK(settings.anti_aliasing.GetValue(global) == Settings::AntiAliasing::Smaa);
 }
-} // namespace
+}
 
 TEST_CASE("Display filter defaults use ScaleForce and FXAA", "[game_presets]") {
     auto settings = std::make_unique<Settings::Values>();
@@ -157,7 +157,6 @@ TEST_CASE("Donkey Kong Bananza preset uses real GPU time and no memory operation
     CHECK_FALSE(settings->sync_memory_operations.GetValue());
     CHECK(settings->vsync_mode.GetValue() == Settings::VSyncMode::Mailbox);
     CHECK(settings->use_reactive_flushing.GetValue());
-    // The global preferences stay as they were.
     CHECK(settings->gpu_clock.GetValue(true) == Settings::GpuClock::Boost);
     CHECK(settings->sync_memory_operations.GetValue(true));
 }

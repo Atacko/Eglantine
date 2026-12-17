@@ -33,4 +33,4 @@ private:
     std::unique_ptr<ConverterFactoryImpl> impl;
 };
 
-} // namespace Tegra::Engines::Blitter
+}

@@ -15,7 +15,7 @@
 namespace Service::Nvidia::NvCore {
 class Container;
 class SyncpointManager;
-} // namespace Service::Nvidia::NvCore
+}
 
 namespace Service::Nvidia::Devices {
 
@@ -57,26 +57,16 @@ public:
 
 private:
     struct InternalEvent {
-        // Mask representing registered events
 
-        // Each kernel event associated to an NV event
         Kernel::KEvent* kevent{};
-        // The status of the current NVEvent
         std::atomic<EventState> status{};
 
-        // Tells the NVEvent that it has failed.
         u32 fails{};
-        // When an NVEvent is waiting on GPU interrupt, this is the sync_point
-        // associated with it.
         u32 assigned_syncpt{};
-        // This is the value of the GPU interrupt for which the NVEvent is waiting
-        // for.
         u32 assigned_value{};
 
-        // Tells if an NVEvent is registered or not
         bool registered{};
 
-        // Used for waiting on a syncpoint & canceling it.
         Tegra::Host1x::SyncpointManager::ActionHandle wait_handle{};
 
         bool IsBeingUsed() const {
@@ -119,7 +109,7 @@ private:
 
     struct IocModuleMutexParams {
         u32_le id{};
-        u32_le lock{}; // (0 = unlock and 1 = lock)
+        u32_le lock{};
     };
     static_assert(sizeof(IocModuleMutexParams) == 8, "IocModuleMutexParams is incorrect size");
 
@@ -200,4 +190,4 @@ private:
     NvCore::SyncpointManager& syncpoint_manager;
 };
 
-} // namespace Service::Nvidia::Devices
+}

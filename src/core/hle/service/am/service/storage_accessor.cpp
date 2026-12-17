@@ -68,4 +68,4 @@ Result ITransferStorageAccessor::GetHandle(Out<s64> out_size,
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

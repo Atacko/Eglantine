@@ -28,7 +28,6 @@ while :; do
 	-[a-z]*)
 		opt=$(printf '%s' "$1" | sed 's/^-//')
 		while [ -n "$opt" ]; do
-			# cut out first char from the optstring
 			char=$(echo "$opt" | cut -c1)
 			opt=$(echo "$opt" | cut -c2-)
 
@@ -49,13 +48,6 @@ done
 
 [ -n "$PKG" ] || die "You must specify a package name."
 
-# This reads a single-line input from the user and also gives them
-# help if needed.
-# $1: The prompt itself, without any trailing spaces or whatever
-# $2: The help text that gets shown when the user types a question mark
-# $3: This is set to "required" if it's necessary,
-#     otherwise it can continue without input.
-# Stores its output in the "reply" variable
 read_single() {
 	while :; do
 		printf -- "-- %s" "$1"
@@ -73,18 +65,14 @@ read_single() {
 	done
 }
 
-# read_single, but optional
 optional() {
 	read_single "$1" "$2" "optional"
 }
 
-# a
 required() {
 	read_single "$1" "$2" "required"
 }
 
-# Basically the same as the single line function except multiline,
-# also it's never "required" so we don't need that handling.
 multi() {
 	echo "-- $1"
 	if [ -n "$2" ]; then
@@ -99,7 +87,6 @@ multi() {
 			continue
 		fi
 
-		# removes trailing EOF and empty lines
 		reply=$(printf '%s\n' "$reply" |
 			sed 's/\x04$//' |
 			sed '/^[[:space:]]*$/d')
@@ -108,7 +95,6 @@ multi() {
 	done
 }
 
-# the actual inputs :)
 
 required "Package repository (owner/repo)" \
 	"The remote repository this is stored on.
@@ -181,7 +167,6 @@ macos-universal ios-aarch64"
 	DISABLED_PLATFORMS="$reply"
 fi
 
-# invoke add.cmake for validation
 set -- "$@" \
 	-DKEY="$PKG" \
 	-DREPO="$REPO" \

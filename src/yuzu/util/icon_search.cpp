@@ -191,7 +191,6 @@ struct HttpResult {
     std::string detail;
 };
 
-// Every request shares one deadline and cancel flag, so a whole search can never run past it.
 HttpResult HttpGet(const std::string& full_url, std::chrono::steady_clock::time_point deadline,
                    const std::atomic_bool& cancel, const std::string& bearer_token = {}) {
     using namespace std::chrono;
@@ -275,7 +274,6 @@ std::string DecodeHtmlEntities(std::string text) {
     return text;
 }
 
-// Rows look like: <a href='./detail.php?id=N'><img ...></a></td><td><center>Title</center>
 std::vector<IconCandidate> ParseSearchResults(const std::string& html) {
     constexpr std::string_view id_marker = "detail.php?id=";
     constexpr std::string_view title_marker = "<td><center>";
@@ -318,8 +316,6 @@ std::string UrlEncodePathSegment(std::string value) {
     return encoded;
 }
 
-// Image URLs from a SteamGridDB response, best first. Heroes use the thumbnail: the full images
-// are several megabytes and the sidebar shows them at most ~700 px wide.
 std::vector<std::string> ParseSgdbImageUrls(const std::string& body, bool prefer_thumb) {
     std::vector<std::string> urls;
     const auto json = nlohmann::json::parse(body, nullptr, false);
@@ -407,8 +403,6 @@ IconSearchStatus ToSearchStatus(const HttpResult& res) {
     }
 }
 
-// Collects every SteamGridDB image of one kind that arrives before the deadline, for the user to
-// pick from. Sets out.status.
 void SearchSgdb(const std::string& search_name, const std::string& api_key, SgdbArtKind kind,
                 std::chrono::steady_clock::time_point deadline, const std::atomic_bool& cancel,
                 IconSearchResult& out) {
@@ -518,7 +512,6 @@ IconSearchResult RunIconSearch(const std::string& raw_query, u64 tid, const std:
             return !out.icon_bytes.empty();
         };
 
-        // Primary: switchiconshowdown.com, limited so the fallback keeps some of the time.
         IconSearchStatus primary = IconSearchStatus::NotFound;
         std::string primary_error;
         const auto primary_deadline = std::min(deadline, start + PrimarySourceDeadline);
@@ -547,7 +540,6 @@ IconSearchResult RunIconSearch(const std::string& raw_query, u64 tid, const std:
                 break;
             }
 
-            // The site can list one game several times; keep the closest title first.
             std::vector<std::pair<int, IconCandidate>> scored;
             for (auto& cand : candidates) {
                 const int score = ScoreCandidateTitle(cand.title, search_name);
@@ -578,7 +570,6 @@ IconSearchResult RunIconSearch(const std::string& raw_query, u64 tid, const std:
             return out;
         }
 
-        // Fallback: SteamGridDB, which needs the user's API key.
         if (api_key.empty()) {
             out.status = primary == IconSearchStatus::NotFound ? IconSearchStatus::NeedsApiKey
                                                                : primary;
@@ -596,14 +587,13 @@ IconSearchResult RunIconSearch(const std::string& raw_query, u64 tid, const std:
     return out;
 }
 
-} // namespace
+}
 
 IconSearch::IconSearch(QWidget* parent) : QObject(parent), parent_widget{parent} {
     connect(&watcher, &QFutureWatcher<IconSearchResult>::finished, this, &IconSearch::OnFinished);
 }
 
 IconSearch::~IconSearch() {
-    // Never block the UI thread: the detached worker stops on its own once it sees the flag.
     cancel_flag->store(true);
 }
 
@@ -630,7 +620,6 @@ void IconSearch::Run(const QString& name, u64 title_id, std::optional<SgdbArtKin
     sgdb_kind = kind;
     cancel_flag->store(false);
     emit RunningChanged(true);
-    // The worker captures no pointer to the dialog, so it may safely outlive it.
     watcher.setFuture(QtConcurrent::run(
         [query, title_id, kind, api_key = UISettings::values.steamgriddb_api_key.GetValue(),
          cancel = cancel_flag] {

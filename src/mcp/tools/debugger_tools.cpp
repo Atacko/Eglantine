@@ -4,9 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Breakpoints and watchpoints through the emulator's own GDB stub: the MCP connects to it on
-// localhost as a GDB client, so the debugger in core is used as it is. The stub only works when
-// `use_gdbstub` was on when the game booted (the CPU JIT compiles the debug checks then).
 
 #include <algorithm>
 #include <chrono>
@@ -68,14 +65,12 @@ void CloseSocket(SocketHandle s) {
 }
 #endif
 
-/// Blocking TCP connection to 127.0.0.1 with timed reads.
 class Socket {
 public:
     ~Socket() {
         Close();
     }
 
-    /// Connects to 127.0.0.1:port. Returns an error message, or "" on success.
     std::string Connect(u16 port) {
 #ifdef _WIN32
         static const bool wsa_ready = [] {
@@ -115,7 +110,6 @@ public:
         return handle != kNoSocket;
     }
 
-    /// Sends all of data. Returns false (and closes) on failure.
     bool Send(std::string_view data) {
         while (!data.empty() && IsOpen()) {
             const int sent = send(handle, data.data(), static_cast<int>(data.size()), 0);
@@ -128,7 +122,6 @@ public:
         return IsOpen();
     }
 
-    /// Appends whatever arrives within timeout to out. Returns false if the connection closed.
     bool Receive(std::string& out, milliseconds timeout) {
         if (!IsOpen()) {
             return false;
@@ -165,7 +158,6 @@ private:
     SocketHandle handle = kNoSocket;
 };
 
-/// Wraps a payload as a GDB remote protocol packet: $payload#checksum.
 std::string FramePacket(std::string_view payload) {
     u8 sum = 0;
     for (const char c : payload) {
@@ -174,8 +166,6 @@ std::string FramePacket(std::string_view payload) {
     return fmt::format("${}#{:02x}", payload, sum);
 }
 
-/// Removes the first complete packet from buffer and returns its payload. Acks ('+'/'-') are
-/// skipped. Returns nullopt while no complete packet has arrived.
 std::optional<std::string> TakePacket(std::string& buffer) {
     const size_t start = buffer.find('$');
     if (start == std::string::npos) {
@@ -189,7 +179,6 @@ std::optional<std::string> TakePacket(std::string& buffer) {
     }
     std::string payload = buffer.substr(start + 1, hash - start - 1);
     buffer.erase(0, hash + 3);
-    // Unescape '}' sequences (the stub escapes '#', '$', '}' and '*').
     std::string out;
     out.reserve(payload.size());
     for (size_t i = 0; i < payload.size(); ++i) {
@@ -202,15 +191,12 @@ std::optional<std::string> TakePacket(std::string& buffer) {
     return out;
 }
 
-/// Whether a reply is a stop notification (the target halted).
 bool IsStopReply(const std::string& packet) {
     return !packet.empty() && (packet[0] == 'T' || packet[0] == 'S');
 }
 
-/// Value of `key:` in a stop reply ("thread", "watch", "rwatch", "awatch", or a register number
-/// in hex), or nullopt.
 std::optional<std::string> StopField(const std::string& packet, std::string_view key) {
-    size_t pos = 3; // after "Tss"
+    size_t pos = 3;
     while (pos < packet.size()) {
         const size_t colon = packet.find(':', pos);
         const size_t semi = packet.find(';', pos);
@@ -225,7 +211,6 @@ std::optional<std::string> StopField(const std::string& packet, std::string_view
     return std::nullopt;
 }
 
-/// Breakpoint kinds, by GDB Z-packet type.
 enum class BreakType { Exec = 0, Write = 2, Read = 3, Access = 4 };
 
 std::string_view BreakTypeName(BreakType type) {
@@ -244,23 +229,19 @@ std::string_view BreakTypeName(BreakType type) {
 
 struct Breakpoint {
     u32 id = 0;
-    std::string expr; ///< As given (e.g. "Module+0x1234").
+    std::string expr;
     u64 address = 0;
     u64 size = 4;
     BreakType type = BreakType::Exec;
     std::string label;
-    bool stop = false; ///< Leave the game paused on a hit (otherwise log and continue).
+    bool stop = false;
     u64 max_hits = 1000;
     u64 hits = 0;
     bool enabled = true;
 };
 
-/// What the target is doing, as far as the client knows.
 enum class TargetState { Detached, Running, Paused };
 
-/// Talks to the GDB stub on one worker thread. Tools submit jobs, which run between packets: if
-/// the game is running, the worker interrupts it, runs the job and continues (unless the job
-/// leaves it paused).
 class DebugClient {
 public:
     static DebugClient& Get() {
@@ -268,7 +249,6 @@ public:
         return instance;
     }
 
-    /// Connects to the stub and lets the game run. Returns an error message or "".
     std::string Attach(ToolContext ctx) {
         std::unique_lock lock{mutex};
         if (state != TargetState::Detached) {
@@ -286,7 +266,6 @@ public:
         context = ctx;
         socket = std::move(sock);
         buffer.clear();
-        // The stub pauses the game when a client connects.
         state = TargetState::Paused;
         paused_info = json{{"reason", "attached"}};
         if (!Command("QStartNoAckMode").has_value()) {
@@ -303,7 +282,6 @@ public:
         return {};
     }
 
-    /// Removes breakpoints, lets the game run and disconnects.
     void Detach() {
         std::jthread finished;
         {
@@ -328,7 +306,6 @@ public:
         }
     }
 
-    /// Adds a breakpoint or watchpoint. Returns its id, or 0 with error set.
     u32 Add(Breakpoint bp, std::string& error) {
         std::unique_lock lock{mutex};
         if (state == TargetState::Detached) {
@@ -355,7 +332,6 @@ public:
         return error.empty() ? breakpoints.back().id : 0;
     }
 
-    /// Removes one breakpoint (or all with id 0). Returns how many were removed.
     size_t Remove(u32 id) {
         std::unique_lock lock{mutex};
         if (state == TargetState::Detached) {
@@ -381,7 +357,6 @@ public:
         return removed;
     }
 
-    /// Resumes a game paused by the debugger. Returns an error message or "".
     std::string Resume() {
         std::unique_lock lock{mutex};
         if (state == TargetState::Detached) {
@@ -395,7 +370,6 @@ public:
         return {};
     }
 
-    /// Pauses the game through the debugger. Returns an error message or "".
     std::string Pause() {
         std::unique_lock lock{mutex};
         if (state == TargetState::Detached) {
@@ -406,14 +380,12 @@ public:
         if (state == TargetState::Detached) {
             return "the GDB stub stopped answering";
         }
-        // Keep the stop description (pc, breakpoint): continue and step rely on it.
         if (was_running && paused_info.is_object() && !paused_info.contains("breakpoint")) {
             paused_info["reason"] = "paused by request";
         }
         return {};
     }
 
-    /// Executes one instruction of the paused thread and stays paused. Returns where it stopped.
     json Step(std::string& error) {
         std::unique_lock lock{mutex};
         if (state != TargetState::Paused) {
@@ -421,7 +393,6 @@ public:
                                                    : "the game is running; pause it first";
             return nullptr;
         }
-        // Stepping off an exec breakpoint needs it removed for that one instruction.
         Breakpoint* bp = StoppedAtExecBreakpoint();
         if (bp) {
             Command(RemovePacket(*bp));
@@ -438,7 +409,6 @@ public:
         return paused_info;
     }
 
-    /// Debugger state for status/dashboard.
     json Status() {
         std::unique_lock lock{mutex};
         json bps = json::array();
@@ -493,12 +463,10 @@ private:
                            bp.type == BreakType::Exec ? 4 : bp.size);
     }
 
-    /// Sends a raw command packet (no reply expected now, e.g. 'c').
     bool SendRaw(std::string_view payload) {
         return socket && socket->Send(FramePacket(payload));
     }
 
-    /// Reads the next packet within timeout. Stop replies are returned like any other packet.
     std::optional<std::string> ReadPacket(milliseconds timeout) {
         const auto deadline = steady_clock::now() + timeout;
         while (socket && socket->IsOpen()) {
@@ -519,7 +487,6 @@ private:
         return std::nullopt;
     }
 
-    /// Sends a command and returns its reply (stop replies arriving meanwhile are handled).
     std::optional<std::string> Command(std::string_view payload) {
         if (!SendRaw(payload)) {
             return std::nullopt;
@@ -538,8 +505,6 @@ private:
         return std::nullopt;
     }
 
-    /// Stops a running game (Ctrl-C) and waits for the stop reply. Any breakpoint hit that raced
-    /// with it is recorded first.
     void Interrupt(std::unique_lock<std::mutex>&) {
         if (state != TargetState::Running) {
             return;
@@ -551,8 +516,6 @@ private:
             return;
         }
         state = TargetState::Paused;
-        // A breakpoint hit that raced with the interrupt produces a second stop reply: take both
-        // now, so a stale one is not mistaken for a new stop later. Hits among them are recorded.
         std::vector<std::string> stops{*stop};
         while (auto extra = ReadPacket(milliseconds{30})) {
             if (IsStopReply(*extra)) {
@@ -577,7 +540,6 @@ private:
         paused_info = nullptr;
     }
 
-    /// Steps the active thread and returns its stop reply.
     std::optional<std::string> StepAndWait() {
         SendRaw("s");
         for (int i = 0; i < 4; ++i) {
@@ -592,7 +554,6 @@ private:
         return std::nullopt;
     }
 
-    /// The exec breakpoint the paused thread is sitting on, if any.
     Breakpoint* StoppedAtExecBreakpoint() {
         if (!paused_info.is_object() || !paused_info.contains("pc")) {
             return nullptr;
@@ -606,8 +567,6 @@ private:
         return nullptr;
     }
 
-    /// Before resuming from a breakpoint or watchpoint stop, executes the stopped instruction
-    /// with that breakpoint removed, so the game does not stop on it again at once.
     void StepOverStoppedBreakpoint() {
         Breakpoint* bp = nullptr;
         if (paused_info.is_object() && paused_info.contains("breakpoint")) {
@@ -626,7 +585,6 @@ private:
         Command(InsertPacket(*bp));
     }
 
-    /// Thread, registers and symbolized backtrace for a stop reply, read from the stopped thread.
     json DescribeStop(const std::string& packet, std::string reason) {
         json out{{"reason", std::move(reason)}};
         u64 thread_id = 0;
@@ -674,7 +632,6 @@ private:
         return out;
     }
 
-    /// The breakpoint a stop belongs to, or null (e.g. svcBreak or an unknown stop).
     Breakpoint* MatchStop(const json& stop) {
         if (stop.contains("data_address")) {
             const u64 addr = stop["data_address"].get<u64>();
@@ -696,7 +653,6 @@ private:
         return nullptr;
     }
 
-    /// Counts a hit on bp and posts it (timeline event + recent hits).
     void RecordHit(Breakpoint& bp, json& stop) {
         ++bp.hits;
         stop["breakpoint"] = bp.id;
@@ -705,8 +661,6 @@ private:
         PostStop(&bp, stop);
     }
 
-    /// Records a stop: a timeline event and the recent-hits list. Log-mode breakpoints are
-    /// stepped over and the game continues; stop-mode ones (and unknown stops) stay paused.
     void HandleStop(const std::string& packet) {
         state = TargetState::Paused;
         json stop = DescribeStop(packet, "breakpoint");
@@ -720,7 +674,6 @@ private:
         paused_info = stop;
         if (bp && !bp->stop) {
             if (bp->hits >= bp->max_hits) {
-                // A hot breakpoint would slow the game to a crawl: retire it.
                 Command(RemovePacket(*bp));
                 bp->enabled = false;
                 Post(fmt::format("breakpoint #{} disabled after {} hits", bp->id, bp->hits));
@@ -731,7 +684,6 @@ private:
         }
     }
 
-    /// Adds a stop to the recent hits and the timeline (kind "break").
     void PostStop(const Breakpoint* bp, json& stop) {
         stop["frame"] = PresentedFrames();
         recent_hits.push_back(stop);
@@ -756,7 +708,6 @@ private:
         }
     }
 
-    /// Worker: waits for stop replies while the game runs, and notices a closed connection.
     void Run(std::stop_token stop) {
         while (!stop.stop_requested()) {
             std::unique_lock lock{mutex};
@@ -787,7 +738,6 @@ private:
         }
     }
 
-    /// Drops the connection and all client state. Caller holds the mutex.
     void Reset(const std::string& why) {
         if (socket) {
             socket->Close();
@@ -821,9 +771,7 @@ private:
     std::jthread worker;
 };
 
-// ---- tools ---------------------------------------------------------------------------------
 
-/// debugger_status: whether the stub runs, attachment state, breakpoints and recent hits.
 ToolResult DebuggerStatus(ToolContext& ctx, const json&) {
     json out = DebugClient::Get().Status();
     out["stub_setting"] = Settings::values.use_gdbstub.GetValue();
@@ -836,7 +784,6 @@ ToolResult DebuggerStatus(ToolContext& ctx, const json&) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// debugger_attach: connects to the stub (the game keeps running).
 ToolResult DebuggerAttach(ToolContext& ctx, const json&) {
     if (std::string error = DebugClient::Get().Attach(ctx); !error.empty()) {
         return ToolResult::Error(error);
@@ -844,13 +791,11 @@ ToolResult DebuggerAttach(ToolContext& ctx, const json&) {
     return DebuggerStatus(ctx, json::object());
 }
 
-/// debugger_detach: removes all breakpoints, resumes the game and disconnects.
 ToolResult DebuggerDetach(ToolContext& ctx, const json&) {
     DebugClient::Get().Detach();
     return DebuggerStatus(ctx, json::object());
 }
 
-/// breakpoint_add: attaches if needed, resolves the address and inserts the breakpoint.
 ToolResult BreakpointAdd(ToolContext& ctx, const json& args) {
     auto& client = DebugClient::Get();
     if (!client.Attached()) {
@@ -888,14 +833,12 @@ ToolResult BreakpointAdd(ToolContext& ctx, const json& args) {
                            "continues. Wait for one with wait_for {kinds:['break']}."}});
 }
 
-/// breakpoint_list: the breakpoints with hit counts.
 ToolResult BreakpointList(ToolContext& ctx, const json&) {
     json status = DebugClient::Get().Status();
     return ToolResult::Structured(
         json{{"breakpoints", status["breakpoints"]}, {"attached", status["attached"]}});
 }
 
-/// breakpoint_remove: removes one breakpoint by id, or all.
 ToolResult BreakpointRemove(ToolContext&, const json& args) {
     const u32 id = args.value("all", false) ? 0 : args.value("id", u32{0});
     if (id == 0 && !args.value("all", false)) {
@@ -905,7 +848,6 @@ ToolResult BreakpointRemove(ToolContext&, const json& args) {
     return ToolResult::Structured(json{{"removed", removed}});
 }
 
-/// debugger_continue / debugger_pause / debugger_step.
 ToolResult DebuggerContinue(ToolContext&, const json&) {
     if (std::string error = DebugClient::Get().Resume(); !error.empty()) {
         return ToolResult::Error(error);
@@ -933,7 +875,7 @@ json EmptySchema() {
     return json{{"type", "object"}, {"properties", json::object()}, {"additionalProperties", false}};
 }
 
-} // namespace
+}
 
 json DebuggerStatusJson() {
     return DebugClient::Get().Status();
@@ -1069,4 +1011,4 @@ void RegisterDebuggerTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

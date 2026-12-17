@@ -16,4 +16,4 @@ public:
     ~IFactoryResetInterface() override;
 };
 
-} // namespace Service::NS
+}

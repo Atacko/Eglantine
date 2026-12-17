@@ -18,7 +18,6 @@
 namespace Shader::Ampere {
 
 struct Instruction {
-    // Trivial so UnpackNativeAmpereCode can memcpy packed words into it.
     std::array<u32, 4> words;
 
     [[nodiscard]] constexpr u32 Bits(u32 offset, u32 count) const noexcept {
@@ -48,9 +47,6 @@ constexpr u32 PackedRootTableBank = 17;
     return insn.Bits(38, 16) + table_offset;
 }
 
-/// The offset of an indexed constant load (LDC c[b][Ra + imm], ULDC c[b][URa + imm]): the
-/// immediate is signed, as Maxwell's LDC offset (Ocarina of Time's foliage culling reads
-/// c[0x4][R15 - 0x1e]).
 [[nodiscard]] constexpr u32 IndexedConstantOffset(const Instruction& insn) noexcept {
     const u32 bank = insn.Bits(54, 5);
     const u32 table_offset =
@@ -65,12 +61,10 @@ struct LoweringOptions {
     bool tensor{};
     bool compact_tensor{};
     u64 native_code_address{};
-    // Validation only. Translation gets the stage from the live or cached environment.
     TessellationStage tessellation_stage{};
     bool register_copies{};
 };
 
-/// Non-owning view of a native Ampere program ready for direct translation.
 struct NativeAmpereView {
     std::span<const Instruction> code;
     LoweringOptions options{};
@@ -78,8 +72,6 @@ struct NativeAmpereView {
     const std::vector<u8>* branch_targets{};
 };
 
-// Byte uniform loads, ULEA carries to UP3, two-source F2IP and I2F.U8 of a UR byte. Without them
-// five of Ocarina of Time's compute programs are rejected on every dispatch (LOD vegetation).
 inline bool LowerExtended() {
     const char* value = std::getenv("EDEN_NX2_LOWER_EXTENDED");
     return value == nullptr || value[0] != '0';
@@ -100,8 +92,6 @@ inline bool LowerExtended() {
     return options.compact_tensor ? std::string_view{"compact"} : std::string_view{"1"};
 }
 
-// EDEN_NX2_STRONG_GLOBAL_FENCE=1: LDG/STG .STRONG.GPU fenced with MEMBAR.GL on both sides
-// (Hookshot 2bbe7e183d). Off by default; part of the NVN translation key (TranslationSwitches).
 inline bool StrongGlobalFence() {
     static const bool enabled = [] {
         const char* value = std::getenv("EDEN_NX2_STRONG_GLOBAL_FENCE");
@@ -122,18 +112,17 @@ inline u64 NativeProgramKey(std::span<const Instruction> source) {
     return hash;
 }
 
-constexpr u64 NativeAmpereCodeMagic = 0x455245504d41584eULL; // "NXAMPERE"
+constexpr u64 NativeAmpereCodeMagic = 0x455245504d41584eULL;
 
 [[nodiscard]] inline bool UsesNativeCodeAddress(std::span<const Instruction> code) {
     return std::ranges::any_of(code, [](const Instruction& insn) {
-        // LEPC writing to a register, excluding instructions guarded by @!PT.
         return insn.Bits(0, 12) == 0x34e && insn.Bits(16, 8) != 255 && insn.Bits(12, 4) != 15;
     });
 }
 
 [[nodiscard]] inline bool UsesTensorMode(std::span<const Instruction> code) {
     return std::ranges::any_of(code, [](const Instruction& insn) {
-        return insn.Bits(0, 12) == 0x23c && insn.Bits(12, 4) != 15; // HMMA, excluding @!PT
+        return insn.Bits(0, 12) == 0x23c && insn.Bits(12, 4) != 15;
     });
 }
 
@@ -153,8 +142,6 @@ constexpr u64 NativeAmpereCodeMagic = 0x455245504d41584eULL; // "NXAMPERE"
         packed.resize(base + native.size() * 2);
         std::memcpy(packed.data() + base, native.data(), native.size_bytes());
     }
-    // The live title can enable tensor mode for every shader. Match the offline key when
-    // the program never uses that mode.
     const bool uses_tensor = (options.tensor || options.compact_tensor) && UsesTensorMode(native);
     const u64 flags = (u64{options.geometry} << 0) | (u64{uses_tensor && options.tensor} << 1) |
                       (u64{uses_tensor && options.compact_tensor} << 2) |
@@ -196,4 +183,4 @@ struct UnpackedNativeAmpere {
     return out;
 }
 
-} // namespace Shader::Ampere
+}

@@ -1,0 +1,42 @@
+---
+title: "ADR 0002: Guest memory write paths"
+sidebar_label: "0002 Guest memory write paths"
+---
+
+# ADR 0002: Guest memory write paths
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+Guest memory can be written through several paths. Each path has different
+obligations towards the rasterizer caches, access traps, and host mirror page
+tracking. Picking the wrong one silently drops invalidation or marks pages dirty
+twice.
+
+## Decision
+
+`Core::Memory::WriteBlock` invalidates cached rasterizer memory and notifies the
+active rasterizer. Writes to unmapped memory are ignored and logged.
+
+`Core::Memory::WriteBlockUnsafe` does not invalidate GPU memory, but it is still
+a guest write: access traps fire before it and the page tracker sees it like a
+guest store. Host services use it for buffers such as audio.
+
+`Core::Memory::WriteBlockUntracked` is reserved for write-back of GPU results by
+VTX-HLE. It bypasses device caches, page tracking, and access traps because the
+mirror that produced the bytes already holds them.
+
+`Core::Memory::NotifyHostWrite` tells the page tracker that a host writer changed
+a range without a guest store, for example through `GetPointer`, device memory
+backing, or IPC copies. It marks tracked pages dirty but does not notify device
+caches. It is cheap when no mirror is tracking memory.
+
+`Core::Memory::EnablePageTracker` is called by VTX-HLE when it hooks the
+application, before the game runs. Until then no range is tracked and the memory
+path hooks are a single flag check.
+
+Debug pages are not reachable through fastmem. Arming read traps forces the next
+guest read of rasterizer-cached pages through the slow path so the reactive GPU
+flush runs once.

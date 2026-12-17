@@ -16,4 +16,4 @@ public:
     ~Friend() override;
 };
 
-} // namespace Service::Friend
+}

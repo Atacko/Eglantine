@@ -64,7 +64,7 @@ void CheckBound(const Runtime& runtime, const Memory& memory, u64 address, u32 s
               std::memcmp(bytes.data(), memory.bytes.data() + address, size) == 0,
           "bound uniform data differs from guest memory");
 }
-} // namespace
+}
 
 TEST_CASE("Uniform streaming checks the current mapping during cooldown",
           "[video_core][uniform_stream]") {

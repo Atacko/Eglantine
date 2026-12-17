@@ -24,22 +24,15 @@ namespace Tegra {
 
 namespace Host1x {
 class Host1x;
-} // namespace Host1x
+}
 
-} // namespace Tegra
+}
 
 namespace Service::Nvidia::NvCore {
 
 class Container;
-/**
- * @brief The nvmap core class holds the global state for nvmap and provides methods to manage
- * handles
- */
 class NvMap {
 public:
-    /**
-     * @brief A handle to a contiguous block of memory in an application's address space
-     */
     struct Handle {
         std::mutex mutex;
 
@@ -82,22 +75,11 @@ public:
 
         Handle(u64 size, Id id);
 
-        /**
-         * @brief Sets up the handle with the given memory config, can allocate memory from the tmem
-         * if a 0 address is passed
-         */
         [[nodiscard]] NvResult Alloc(Flags pFlags, u32 pAlign, u8 pKind, u64 pAddress,
                                      NvCore::SessionId pSessionId);
 
-        /**
-         * @brief Increases the dupe counter of the handle for the given session
-         */
         [[nodiscard]] NvResult Duplicate(bool internal_session);
 
-        /**
-         * @brief Obtains a pointer to the handle's memory and marks the handle it as having been
-         * mapped
-         */
         u8* GetPointer() {
             if (!address) {
                 return nullptr;
@@ -108,9 +90,6 @@ public:
         }
     };
 
-    /**
-     * @brief Encapsulates the result of a FreeHandle operation
-     */
     struct FreeInfo {
         u64 address;       //!< Address the handle referred to before deletion
         u64 size;          //!< Page-aligned handle size
@@ -120,39 +99,18 @@ public:
 
     explicit NvMap(Container& core, Tegra::Host1x::Host1x& host1x);
 
-    /**
-     * @brief Creates an unallocated handle of the given size
-     */
     [[nodiscard]] NvResult CreateHandle(u64 size, std::shared_ptr<NvMap::Handle>& result_out);
 
     std::shared_ptr<Handle> GetHandle(Handle::Id handle);
 
     DAddr GetHandleAddress(Handle::Id handle);
 
-    /**
-     * @brief Maps a handle into the SMMU address space
-     * @note This operation is refcounted, the number of calls to this must eventually match the
-     * number of calls to `UnpinHandle`
-     * @return The SMMU virtual address that the handle has been mapped to
-     */
     DAddr PinHandle(Handle::Id handle, bool low_area_pin);
 
-    /**
-     * @brief When this has been called an equal number of times to `PinHandle` for the supplied
-     * handle it will be added to a list of handles to be freed when necessary
-     */
     void UnpinHandle(Handle::Id handle);
 
-    /**
-     * @brief Tries to duplicate a handle
-     */
     void DuplicateHandle(Handle::Id handle, bool internal_session = false);
 
-    /**
-     * @brief Tries to free a handle and remove a single dupe
-     * @note If a handle has no dupes left and has no other users a FreeInfo struct will be returned
-     * describing the prior state of the handle
-     */
     std::optional<FreeInfo> FreeHandle(Handle::Id handle, bool internal_session);
 
     void UnmapAllHandles(NvCore::SessionId session_id);
@@ -172,19 +130,10 @@ private:
 
     void AddHandle(std::shared_ptr<Handle> handle);
 
-    /**
-     * @brief Unmaps and frees the SMMU memory region a handle is mapped to
-     * @note Both `unmap_queue_lock` and `handle_description.mutex` MUST be locked when calling this
-     */
     void UnmapHandle(Handle& handle_description);
 
-    /**
-     * @brief Removes a handle from the map taking its dupes into account
-     * @note handle_description.mutex MUST be locked when calling this
-     * @return If the handle was removed from the map
-     */
     bool TryRemoveHandle(const Handle& handle_description);
 
     Container& core;
 };
-} // namespace Service::Nvidia::NvCore
+}

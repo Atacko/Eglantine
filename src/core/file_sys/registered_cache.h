@@ -67,10 +67,8 @@ constexpr u64 GetUpdateTitleID(u64 base_title_id) {
 
 ContentRecordType GetCRTypeFromNCAType(NCAContentType type);
 
-// boost flat_map requires operator< for O(log(n)) lookups.
 bool operator<(const ContentProviderEntry& lhs, const ContentProviderEntry& rhs);
 
-// std unique requires operator== to identify duplicates.
 bool operator==(const ContentProviderEntry& lhs, const ContentProviderEntry& rhs);
 bool operator!=(const ContentProviderEntry& lhs, const ContentProviderEntry& rhs);
 
@@ -96,7 +94,6 @@ public:
 
     virtual std::vector<ContentProviderEntry> ListEntries() const;
 
-    // If a parameter is not std::nullopt, it will be filtered for from all entries.
     virtual std::vector<ContentProviderEntry> ListEntriesFilter(
         std::optional<TitleType> title_type = {}, std::optional<ContentRecordType> record_type = {},
         std::optional<u64> title_id = {}) const = 0;
@@ -104,7 +101,6 @@ public:
     [[nodiscard]] std::optional<u64> GetParentApplicationId(u64 program_id) const;
 
 protected:
-    // A single instance of KeyManager to be used by GetEntry()
     Core::Crypto::KeyManager& keys = Core::Crypto::KeyManager::Instance();
 };
 
@@ -129,26 +125,10 @@ private:
     VirtualDir dir;
 };
 
-/*
- * A class that catalogues NCAs in the registered directory structure.
- * Nintendo's registered format follows this structure:
- *
- * Root
- *   | 000000XX <- XX is the ____ two digits of the NcaID
- *       | <hash>.nca <- hash is the NcaID (first half of SHA256 over entire file) (folder)
- *         | 00
- *         | 01 <- Actual content split along 4GB boundaries. (optional)
- *
- * (This impl also supports substituting the nca dir for an nca file, as that's more convenient
- * when 4GB splitting can be ignored.)
- */
 class RegisteredCache : public ContentProvider {
     friend class PlaceholderCache;
 
 public:
-    // Parsing function defines the conversion from raw file to NCA. If there are other steps
-    // besides creating the NCA from the file (e.g. NAX0 on SD Card), that should go in a custom
-    // parsing function.
     explicit RegisteredCache(
         VirtualDir dir, ContentProviderParsingFunction parsing_function =
                             [](const VirtualFile& file, const NcaID& id) { return file; });
@@ -166,22 +146,15 @@ public:
 
     std::unique_ptr<NCA> GetEntry(u64 title_id, ContentRecordType type) const override;
 
-    // If a parameter is not std::nullopt, it will be filtered for from all entries.
     std::vector<ContentProviderEntry> ListEntriesFilter(
         std::optional<TitleType> title_type = {}, std::optional<ContentRecordType> record_type = {},
         std::optional<u64> title_id = {}) const override;
 
-    // Raw copies all the ncas from the xci/nsp to the csache. Does some quick checks to make sure
-    // there is a meta NCA and all of them are accessible.
     InstallResult InstallEntry(const XCI& xci, bool overwrite_if_exists = false,
                                const VfsCopyFunction& copy = &VfsRawCopy);
     InstallResult InstallEntry(const NSP& nsp, bool overwrite_if_exists = false,
                                const VfsCopyFunction& copy = &VfsRawCopy);
 
-    // Due to the fact that we must use Meta-type NCAs to determine the existence of files, this
-    // poses quite a challenge. Instead of creating a new meta NCA for this file, yuzu will create a
-    // dir inside the NAND called 'yuzu_meta' and store the raw CNMT there.
-    // TODO(DarkLordZach): Author real meta-type NCAs and install those.
     InstallResult InstallEntry(const NCA& nca, TitleType type, bool overwrite_if_exists = false,
                                const VfsCopyFunction& copy = &VfsRawCopy);
 
@@ -189,7 +162,6 @@ public:
                                const ContentRecord& base_record, bool overwrite_if_exists = false,
                                const VfsCopyFunction& copy = &VfsRawCopy);
 
-    // Removes an existing entry based on title id
     bool RemoveExistingEntry(u64 title_id) const;
     bool Delete(const NcaID& id) const;
 
@@ -211,25 +183,21 @@ private:
     VirtualDir dir;
     ContentProviderParsingFunction parser;
 
-    // maps tid -> NcaID of meta
     ::Common::unordered_map<u64, NcaID> meta_id;
-    // maps tid -> meta
     ::Common::unordered_map<u64, CNMT> meta;
-    // maps tid -> meta for CNMT in yuzu_meta
     ::Common::unordered_map<u64, CNMT> yuzu_meta;
 };
 
 enum class ContentProviderUnionSlot {
-    GameArchive,    ///< Content bundled with the selected game archive
-    SysNAND,        ///< System NAND
-    UserNAND,       ///< User NAND
-    SDMC,           ///< SD Card
-    FrontendManual, ///< Frontend-defined game list or similar
-    External,       ///< External content from NSP/XCI files in configured directories
+    GameArchive,
+    SysNAND,
+    UserNAND,
+    SDMC,
+    FrontendManual,
+    External,
     Count,
 };
 
-// Combines multiple ContentProvider(s) (i.e. SysNAND, UserNAND, SDMC) into one interface.
 class ContentProviderUnion : public ContentProvider {
 public:
     ~ContentProviderUnion() override;
@@ -326,4 +294,4 @@ private:
     std::vector<ExternalUpdateEntry> multi_version_entries;
 };
 
-} // namespace FileSys
+}

@@ -201,7 +201,6 @@ class DriverManagerFragment : Fragment() {
                     "${GpuDriverHelper.driverStoragePath}${FileUtil.getFilename(result)}"
                 val driverFile = File(driverPath)
 
-                // Ignore file exceptions when a user selects an invalid zip
                 try {
                     if (!GpuDriverHelper.copyDriverToInternalStorage(result)) {
                         throw IOException("Driver failed validation!")

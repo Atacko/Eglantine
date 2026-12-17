@@ -46,49 +46,48 @@ private:
     };
 
     struct IoctlGpuCharacteristics {
-        u32_le arch;                       // 0x120 (NVGPU_GPU_ARCH_GM200)
-        u32_le impl;                       // 0xB (NVGPU_GPU_IMPL_GM20B)
-        u32_le rev;                        // 0xA1 (Revision A1)
-        u32_le num_gpc;                    // 0x1
-        u64_le l2_cache_size;              // 0x40000
-        u64_le on_board_video_memory_size; // 0x0 (not used)
-        u32_le num_tpc_per_gpc;            // 0x2
-        u32_le bus_type;                   // 0x20 (NVGPU_GPU_BUS_TYPE_AXI)
-        u32_le big_page_size;              // 0x20000
-        u32_le compression_page_size;      // 0x20000
-        u32_le pde_coverage_bit_count;     // 0x1B
-        u32_le available_big_page_sizes;   // 0x30000
-        u32_le gpc_mask;                   // 0x1
-        u32_le sm_arch_sm_version;         // 0x503 (Maxwell Generation 5.0.3?)
-        u32_le sm_arch_spa_version;        // 0x503 (Maxwell Generation 5.0.3?)
-        u32_le sm_arch_warp_count;         // 0x80
-        u32_le gpu_va_bit_count;           // 0x28
-        u32_le reserved;                   // NULL
-        u64_le flags;                      // 0x55
-        u32_le twod_class;                 // 0x902D (FERMI_TWOD_A)
-        u32_le threed_class;               // 0xB197 (MAXWELL_B)
-        u32_le compute_class;              // 0xB1C0 (MAXWELL_COMPUTE_B)
-        u32_le gpfifo_class;               // 0xB06F (MAXWELL_CHANNEL_GPFIFO_A)
-        u32_le inline_to_memory_class;     // 0xA140 (KEPLER_INLINE_TO_MEMORY_B)
-        u32_le dma_copy_class;             // 0xB0B5 (MAXWELL_DMA_COPY_A)
-        u32_le max_fbps_count;             // 0x1
-        u32_le fbp_en_mask;                // 0x0 (disabled)
-        u32_le max_ltc_per_fbp;            // 0x2
-        u32_le max_lts_per_ltc;            // 0x1
-        u32_le max_tex_per_tpc;            // 0x0 (not supported)
-        u32_le max_gpc_count;              // 0x1
-        u32_le rop_l2_en_mask_0;           // 0x21D70 (fuse_status_opt_rop_l2_fbp_r)
-        u32_le rop_l2_en_mask_1;           // 0x0
-        u64_le chipname;                   // 0x6230326D67 ("gm20b")
-        u64_le gr_compbit_store_base_hw;   // 0x0 (not supported)
+        u32_le arch;
+        u32_le impl;
+        u32_le rev;
+        u32_le num_gpc;
+        u64_le l2_cache_size;
+        u64_le on_board_video_memory_size;
+        u32_le num_tpc_per_gpc;
+        u32_le bus_type;
+        u32_le big_page_size;
+        u32_le compression_page_size;
+        u32_le pde_coverage_bit_count;
+        u32_le available_big_page_sizes;
+        u32_le gpc_mask;
+        u32_le sm_arch_sm_version;
+        u32_le sm_arch_spa_version;
+        u32_le sm_arch_warp_count;
+        u32_le gpu_va_bit_count;
+        u32_le reserved;
+        u64_le flags;
+        u32_le twod_class;
+        u32_le threed_class;
+        u32_le compute_class;
+        u32_le gpfifo_class;
+        u32_le inline_to_memory_class;
+        u32_le dma_copy_class;
+        u32_le max_fbps_count;
+        u32_le fbp_en_mask;
+        u32_le max_ltc_per_fbp;
+        u32_le max_lts_per_ltc;
+        u32_le max_tex_per_tpc;
+        u32_le max_gpc_count;
+        u32_le rop_l2_en_mask_0;
+        u32_le rop_l2_en_mask_1;
+        u64_le chipname;
+        u64_le gr_compbit_store_base_hw;
     };
     static_assert(sizeof(IoctlGpuCharacteristics) == 160,
                   "IoctlGpuCharacteristics is incorrect size");
 
     struct IoctlCharacteristics {
-        u64_le gpu_characteristics_buf_size; // must not be NULL, but gets overwritten with
-                                             // 0xA0=max_size
-        u64_le gpu_characteristics_buf_addr; // ignored, but must not be NULL
+        u64_le gpu_characteristics_buf_size;
+        u64_le gpu_characteristics_buf_addr;
         IoctlGpuCharacteristics gc;
     };
     static_assert(sizeof(IoctlCharacteristics) == 16 + sizeof(IoctlGpuCharacteristics),
@@ -105,7 +104,7 @@ private:
                   "IoctlGpuGetTpcMasksArgs is incorrect size");
 
     struct IoctlActiveSlotMask {
-        u32_le slot; // always 0x07
+        u32_le slot;
         u32_le mask;
     };
     static_assert(sizeof(IoctlActiveSlotMask) == 8, "IoctlActiveSlotMask is incorrect size");
@@ -166,7 +165,7 @@ private:
     static_assert(sizeof(ZbcDepthEntry) == 12, "ZbcDepthEntry is incorrect size");
 
     struct IoctlFlushL2 {
-        u32_le flush; // l2_flush | l2_invalidate << 1 | fb_flush << 2
+        u32_le flush;
         u32_le reserved;
     };
     static_assert(sizeof(IoctlFlushL2) == 8, "IoctlFlushL2 is incorrect size");
@@ -210,20 +209,17 @@ private:
 
     EventInterface& events_interface;
 
-    // Events
     NvResult Nx2GetEngineInfo(std::span<const u8> input, std::span<u8> output,
                               std::span<u8> inline_output);
 
-    // Set once a caller asked for the Switch 2 characteristics layout.
     bool nx2_caller{};
     Kernel::KEvent* error_notifier_event;
     Kernel::KEvent* unknown_event;
 
-    // ZBC Tables
     std::mutex zbc_mutex{};
     std::vector<ZbcColorEntry> zbc_colors{};
     std::vector<ZbcDepthEntry> zbc_depths{};
     const u32 supported_types = 2u;
 };
 
-} // namespace Service::Nvidia::Devices
+}

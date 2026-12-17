@@ -18,8 +18,6 @@ constexpr bool VertexRepackInputSupported(bool dynamic_input, bool experimental_
     return dynamic_input || experimental_static;
 }
 
-// Pipelines without dynamic vertex input repack when the device cannot fetch the 69-byte stride.
-// EGLANTINE_EXPERIMENTAL_STATIC_VERTEX_REPACK=1 forces the repack on, =0 forces it off.
 inline bool StaticVertexRepackSelected(const char* override_value, u32 stride_alignment) {
     if (override_value && std::strcmp(override_value, "1") == 0) {
         return true;
@@ -56,7 +54,6 @@ inline std::optional<VertexRepackParameters> MakeVertexRepackParameters(u32 offs
     const u64 output_size = vertices * 72;
     const u64 base = u64{offset} / alignment * alignment;
     const u64 bias = offset - base;
-    // The word-rounded range must not run past the end of the source buffer
     const u64 available = buffer_size > base ? buffer_size - base : 0;
     const u64 range = (std::min)((bias + size + 3) / 4 * 4, available);
     const u64 groups = (vertices * 18 + 127) / 128;
@@ -114,4 +111,4 @@ inline u32 RepackedVertexStride(u32 mask, u32 binding, u32 stride) {
     return mask & (1U << binding) ? 72U : stride;
 }
 
-} // namespace Vulkan
+}

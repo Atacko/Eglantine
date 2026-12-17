@@ -40,7 +40,7 @@ void JPGToMemory(void* context, void* data, int size) {
 
 void SanitizeJPEGImageSize(std::vector<u8>& image) {
     constexpr std::size_t max_jpeg_image_size = 0x20000;
-    constexpr int profile_dimensions = 174; // for grid view thingy
+    constexpr int profile_dimensions = 174;
     int original_width, original_height, color_channels;
 
     auto* plain_image =
@@ -71,14 +71,12 @@ void SanitizeJPEGImageSize(std::vector<u8>& image) {
     }
 }
 
-// .nup titles keep their control data in the loader, not the content provider.
 FileSys::PatchManager::Metadata GetApplicationControlMetadata(Core::System& system,
                                                               u64 application_id) {
     const FileSys::PatchManager pm{application_id, system.GetFileSystemController(),
                                    system.GetContentProvider()};
     auto control = pm.GetControlMetadata();
     if (control.first == nullptr) {
-        // Keep an installed icon unless the loader has the whole control data.
         auto loader =
             FileSys::PatchManager::GetRunningApplicationLoaderMetadata(system, application_id);
         if (loader.first != nullptr) {
@@ -88,11 +86,9 @@ FileSys::PatchManager::Metadata GetApplicationControlMetadata(Core::System& syst
     return control;
 }
 
-} // namespace
+}
 
 
-// IAsyncValue implementation for ListApplicationTitle
-// https://switchbrew.org/wiki/NS_services#ListApplicationTitle
 class IAsyncValue final : public ServiceFramework<IAsyncValue> {
 public:
     explicit IAsyncValue(Core::System& system_, s32 offset, s32 size)
@@ -159,7 +155,7 @@ IReadOnlyApplicationControlDataInterface::IReadOnlyApplicationControlDataInterfa
         {10, &IReadOnlyApplicationControlDataInterface::ListApplicationIcon, "ListApplicationIcon"},
         {13, &IReadOnlyApplicationControlDataInterface::ListApplicationTitle, "ListApplicationTitle"},
         {19, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>, "GetApplicationControlData"},
-        {23, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>, "GetApplicationControlData"}, //23.0.0+
+        {23, D<&IReadOnlyApplicationControlDataInterface::GetApplicationControlData3>, "GetApplicationControlData"},
     };
     // clang-format on
 
@@ -207,11 +203,9 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationDesiredLanguage(
     Out<ApplicationLanguage> out_desired_language, u32 supported_languages) {
     LOG_INFO(Service_NS, "called with supported_languages={:08X}", supported_languages);
 
-    // Get language code from settings
     const auto language_code =
         Set::GetLanguageCodeFromIndex(static_cast<s32>(Settings::values.language_index.GetValue()));
 
-    // Convert to application language, get priority list
     const auto application_language = ConvertToApplicationLanguage(language_code);
     if (application_language == std::nullopt) {
         LOG_ERROR(Service_NS, "Could not convert application language! language_code={}", language_code);
@@ -223,7 +217,6 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationDesiredLanguage(
         R_THROW(Service::NS::ResultApplicationLanguageNotFound);
     }
 
-    // Try to find a valid language.
     for (const auto lang : *priority_list) {
         const auto supported_flag = GetSupportedLanguageFlag(lang);
         if (supported_languages == 0 || (supported_languages & supported_flag) == supported_flag) {
@@ -322,11 +315,9 @@ void IReadOnlyApplicationControlDataInterface::ListApplicationIcon(HLERequestCon
     if (t_mem != nullptr && t_mem->GetOwner() != nullptr && app_count > 0) {
         auto& memory = t_mem->GetOwner()->GetMemory();
         const auto t_mem_address = t_mem->GetSourceAddress();
-        // u64 - app count
         memory.WriteBlock(t_mem_address + out_length, &app_count, sizeof(u64));
         out_length += sizeof(u64);
         ASSERT(out_length <= t_mem->GetSize());
-        // [list of u64] - size of icons
         for (size_t i = 0; i < app_count; ++i) {
             const u64 app_id = app_ids_buffer[i];
             const FileSys::PatchManager pm{app_id, system.GetFileSystemController(), system.GetContentProvider()};
@@ -337,7 +328,6 @@ void IReadOnlyApplicationControlDataInterface::ListApplicationIcon(HLERequestCon
             out_length += sizeof(u64);
             ASSERT(out_length <= t_mem->GetSize());
         }
-        // [list of raw icon data]
         for (size_t i = 0; i < app_count; ++i) {
             const u64 app_id = app_ids_buffer[i];
             const FileSys::PatchManager pm{app_id, system.GetFileSystemController(), system.GetContentProvider()};
@@ -455,9 +445,6 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(OutB
 
     const u32 actual_total_size = static_cast<u32>(nacp_size + available_icon_bytes);
 
-    // Out 1: always 0x10001 (likely presents flags: Bit0=Icon, Bit16=NACP)
-    // Out 2: reflects flag1 application (0 if flag1=0, 0x10001 if flag1=1)
-    // Out 3: The actual size of data
     *out_flags_a = 0x10001;
     *out_flags_b = (flag1 == 1) ? 0x10001 : 0;
     *out_actual_size = actual_total_size;
@@ -465,4 +452,4 @@ Result IReadOnlyApplicationControlDataInterface::GetApplicationControlData3(OutB
     R_SUCCEED();
 }
 
-} // namespace Service::NS
+}

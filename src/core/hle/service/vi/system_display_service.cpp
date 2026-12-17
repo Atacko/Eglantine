@@ -82,12 +82,9 @@ Result ISystemDisplayService::GetLayerZ(Out<u64> out_z_value, u64 layer_id) {
 
 Result ISystemDisplayService::SetLayerZ(u64 layer_id, u64 z_value) {
     LOG_DEBUG(Service_VI, "called. layer_id={}, z_value={}", layer_id, z_value);
-    // Forward to container using internal API when available
     R_RETURN(m_container->SetLayerZIndex(layer_id, static_cast<s32>(z_value)));
 }
 
-// This function currently does nothing but return a success error code in
-// the vi library itself, so do the same thing, but log out the passed in values.
 Result ISystemDisplayService::SetLayerVisibility(bool visible, u64 layer_id) {
     LOG_DEBUG(Service_VI, "called, layer_id={}, visible={}", layer_id, visible);
     R_RETURN(m_container->SetLayerVisibility(layer_id, visible));
@@ -124,7 +121,7 @@ Result ISystemDisplayService::GetDisplayMode(Out<DisplayMode> out_display_mode, 
         out_display_mode->height = static_cast<u32>(DisplayResolution::UndockedHeight);
     }
 
-    out_display_mode->refresh_rate = 60.f; // This wouldn't seem to be correct for 30 fps games.
+    out_display_mode->refresh_rate = 60.f;
     out_display_mode->unknown = 0;
 
     R_SUCCEED();
@@ -179,4 +176,4 @@ Result ISystemDisplayService::CancelSharedFrameBuffer(u64 layer_id, s64 slot) {
     R_RETURN(m_container->GetSharedBufferManager()->CancelSharedFrameBuffer(layer_id, slot));
 }
 
-} // namespace Service::VI
+}

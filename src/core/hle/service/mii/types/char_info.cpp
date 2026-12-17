@@ -482,4 +482,4 @@ bool CharInfo::operator==(const CharInfo& info) {
     return is_identical;
 }
 
-} // namespace Service::Mii
+}

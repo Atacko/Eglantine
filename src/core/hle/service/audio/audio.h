@@ -18,4 +18,4 @@ namespace Service::Audio {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::Audio
+}

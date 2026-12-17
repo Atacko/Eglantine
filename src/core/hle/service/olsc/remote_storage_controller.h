@@ -23,4 +23,4 @@ private:
     Result GetDataInfo(Out<std::array<u8, 0x38>> out_data, u64 application_id);
 };
 
-} // namespace Service::OLSC
+}

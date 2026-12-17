@@ -57,7 +57,6 @@ public:
         const std::size_t frames = samples.size() / channels;
         const auto replay_frames = (std::min)(frames, FadeFrames - missing_frames);
         for (std::size_t frame = 0; frame < replay_frames; ++frame) {
-            // Reflect the tail at each end so it starts at the most recent frame and has no seam.
             const auto phase = missing_frames % (2 * history_frames);
             const auto offset = (std::min)(phase, 2 * history_frames - 1 - phase);
             const auto index = (history_end + HistoryFrames - 1 - offset) % HistoryFrames;
@@ -85,4 +84,4 @@ private:
     std::size_t recovered_frames{RecoveryFrames};
 };
 
-} // namespace AudioCore::Sink
+}

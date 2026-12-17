@@ -31,4 +31,4 @@ constexpr HaltReason TranslateHaltReason(Dynarmic::HaltReason hr) {
     return HaltReason(hr);
 }
 
-} // namespace Core
+}

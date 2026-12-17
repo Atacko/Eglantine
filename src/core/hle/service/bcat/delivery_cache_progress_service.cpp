@@ -41,4 +41,4 @@ Result IDeliveryCacheProgressService::GetImpl(
     R_SUCCEED();
 }
 
-} // namespace Service::BCAT
+}

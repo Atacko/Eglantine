@@ -167,4 +167,4 @@ Result IHardwareOpusDecoderManager::GetWorkBufferSizeForMultiStreamExEx(
     R_SUCCEED();
 }
 
-} // namespace Service::Audio
+}

@@ -34,7 +34,6 @@
 
 namespace {
 
-/// Runs fn on the window's (GUI) thread and waits for it. Must not be called from the GUI thread.
 template <typename Fn>
 auto RunOnGuiThread(QObject* context, Fn&& fn) {
     using R = decltype(fn());
@@ -48,8 +47,6 @@ auto RunOnGuiThread(QObject* context, Fn&& fn) {
     }
 }
 
-/// Recursively appends every item under item that has a non-empty full path (folders and
-/// favorites included, so the result may hold duplicates).
 void CollectGames(const QStandardItem* item, std::vector<Mcp::GameEntry>& out) {
     if (item == nullptr) {
         return;
@@ -67,7 +64,7 @@ void CollectGames(const QStandardItem* item, std::vector<Mcp::GameEntry>& out) {
     }
 }
 
-} // namespace
+}
 
 QtMcpHost::QtMcpHost(MainWindow& window_) : window{window_} {}
 
@@ -85,7 +82,6 @@ void QtMcpHost::OnStatsUpdated(const Core::PerfStatsResults& results,
     perf.shaders_building = static_cast<u32>(shaders.NumBuildingNoReport());
 }
 
-/// The last stats update, marked invalid when no game is running.
 Mcp::PerfSnapshot QtMcpHost::GetPerfSnapshot() {
     std::scoped_lock lock{perf_mutex};
     Mcp::PerfSnapshot snapshot = perf;
@@ -99,7 +95,6 @@ InputCommon::InputSubsystem* QtMcpHost::GetInputSubsystem() {
     return window.input_subsystem.get();
 }
 
-/// The game list's entries, one per path, read on the GUI thread.
 std::optional<std::vector<Mcp::GameEntry>> QtMcpHost::ListGames() {
     return RunOnGuiThread(&window, [this]() -> std::optional<std::vector<Mcp::GameEntry>> {
         if (window.game_list == nullptr) {
@@ -108,7 +103,6 @@ std::optional<std::vector<Mcp::GameEntry>> QtMcpHost::ListGames() {
         std::vector<Mcp::GameEntry> games;
         const QStandardItemModel* model = window.game_list->GetModel();
         CollectGames(model->invisibleRootItem(), games);
-        // Favorites duplicate entries; keep the first of each path.
         std::vector<Mcp::GameEntry> unique;
         for (auto& game : games) {
             if (std::none_of(unique.begin(), unique.end(),
@@ -120,7 +114,6 @@ std::optional<std::vector<Mcp::GameEntry>> QtMcpHost::ListGames() {
     });
 }
 
-/// Boots the game at `path` on the GUI thread unless one is already running.
 std::string QtMcpHost::BootGame(const std::string& path) {
     return RunOnGuiThread(&window, [&]() -> std::string {
         if (window.emulation_running) {
@@ -131,7 +124,6 @@ std::string QtMcpHost::BootGame(const std::string& path) {
     });
 }
 
-/// Switches docked or handheld mode without the warning box, like the status bar toggle.
 std::string QtMcpHost::SetDocked(bool docked) {
     return RunOnGuiThread(&window, [&]() -> std::string {
         if (!QtCommon::system) {
@@ -141,8 +133,6 @@ std::string QtMcpHost::SetDocked(bool docked) {
         if (was_docked == docked) {
             return {};
         }
-        // MainWindow::OnToggleDockedMode, minus its warning box: handheld can't be used docked,
-        // so player 1 becomes a Pro Controller.
         auto& hid = QtCommon::system->HIDCore();
         auto* player_1 = hid.GetEmulatedController(Core::HID::NpadIdType::Player1);
         auto* handheld = hid.GetEmulatedController(Core::HID::NpadIdType::Handheld);
@@ -160,7 +150,6 @@ std::string QtMcpHost::SetDocked(bool docked) {
     });
 }
 
-/// Applies changed settings to the running system on the GUI thread.
 std::string QtMcpHost::ApplySettings() {
     return RunOnGuiThread(&window, [&]() -> std::string {
         if (window.emulation_running && QtCommon::system) {
@@ -170,7 +159,6 @@ std::string QtMcpHost::ApplySettings() {
     });
 }
 
-/// Runs fn on the TAS engine on the GUI thread, then refreshes the TAS status.
 std::string QtMcpHost::WithTas(bool require_game,
                                std::function<void(InputCommon::TasInput::Tas&)> fn) {
     return RunOnGuiThread(&window, [&]() -> std::string {
@@ -178,7 +166,6 @@ std::string QtMcpHost::WithTas(bool require_game,
             return "no game is running";
         }
         if (window.emulation_running) {
-            // As the TAS hotkeys do: keep TAS input from triggering a system hotkey.
             QtCommon::system->HIDCore()
                 .GetEmulatedController(Core::HID::NpadIdType::Player1)
                 ->ResetSystemButtons();
@@ -189,7 +176,6 @@ std::string QtMcpHost::WithTas(bool require_game,
     });
 }
 
-/// Pauses the running game on the GUI thread.
 std::string QtMcpHost::Pause() {
     return RunOnGuiThread(&window, [&]() -> std::string {
         if (!window.emulation_running) {
@@ -200,7 +186,6 @@ std::string QtMcpHost::Pause() {
     });
 }
 
-/// Resumes the paused game on the GUI thread.
 std::string QtMcpHost::Resume() {
     return RunOnGuiThread(&window, [&]() -> std::string {
         if (!window.emulation_running) {
@@ -211,7 +196,6 @@ std::string QtMcpHost::Resume() {
     });
 }
 
-/// Shuts down the running game on the GUI thread.
 std::string QtMcpHost::Stop() {
     return RunOnGuiThread(&window, [&]() -> std::string {
         if (!window.emulation_running) {
@@ -222,15 +206,13 @@ std::string QtMcpHost::Stop() {
     });
 }
 
-/// Queues stopping the game and closing the main window.
 std::string QtMcpHost::Quit() {
-    // Queued, not blocking: closing destroys the MCP server, which must first finish this reply.
     MainWindow* main_window = &window;
     QMetaObject::invokeMethod(
         main_window,
         [main_window] {
             if (main_window->emulation_running) {
-                main_window->ShutdownGame(); // no confirmation prompt, unlike closing mid-game
+                main_window->ShutdownGame();
             }
             main_window->close();
         },
@@ -238,7 +220,6 @@ std::string QtMcpHost::Quit() {
     return {};
 }
 
-/// Captures a screenshot and encodes it as PNG.
 std::optional<std::vector<u8>> QtMcpHost::CaptureScreenshotPng(u32 max_width,
                                                                std::chrono::milliseconds timeout,
                                                                std::string& error) {
@@ -256,14 +237,12 @@ std::optional<std::vector<u8>> QtMcpHost::CaptureScreenshotPng(u32 max_width,
     return std::vector<u8>(png.begin(), png.end());
 }
 
-/// Captures a screenshot as raw BGRA pixels.
 std::optional<Mcp::Frame> QtMcpHost::CaptureFrame(u32 width, std::chrono::milliseconds timeout,
                                                   std::string& error) {
     const auto image = CaptureImage(width, timeout, error);
     if (!image) {
         return std::nullopt;
     }
-    // Format_RGB32 is 0xffRRGGBB per pixel: B, G, R, A bytes in memory.
     Mcp::Frame frame{.width = static_cast<u32>(image->width()),
                      .height = static_cast<u32>(image->height())};
     frame.bgra.resize(size_t{frame.width} * frame.height * 4);
@@ -274,7 +253,6 @@ std::optional<Mcp::Frame> QtMcpHost::CaptureFrame(u32 width, std::chrono::millis
     return frame;
 }
 
-/// Asks the renderer for a 16:9 screenshot max_width wide and waits up to `timeout` for it.
 std::optional<QImage> QtMcpHost::CaptureImage(u32 max_width, std::chrono::milliseconds timeout,
                                               std::string& error) {
     if (!window.emulation_running || !QtCommon::system || !QtCommon::system->IsPoweredOn()) {
@@ -290,7 +268,6 @@ std::optional<QImage> QtMcpHost::CaptureImage(u32 max_width, std::chrono::millis
     const u32 height = width * 9 / 16;
     const Layout::FramebufferLayout layout = Layout::DefaultFrameLayout(width, height);
 
-    // Shared with the renderer's callback, which may run after we time out.
     struct Capture {
         QImage image;
         std::promise<bool> done;
