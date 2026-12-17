@@ -293,11 +293,11 @@ struct Pool {
     std::vector<SplitRun> split_runs;
     /// The imported host run holding [offset, offset + size), or null when the range is not
     /// entirely inside one run.
-    [[nodiscard]] const SplitRun* FindSplitRun(u64 offset, u64 size) const noexcept {
-        if (size == 0) {
+    [[nodiscard]] const SplitRun* FindSplitRun(u64 offset, u64 range_size) const noexcept {
+        if (range_size == 0) {
             return nullptr;
         }
-        const u64 end = offset + size;
+        const u64 end = offset + range_size;
         if (end < offset) {
             return nullptr;
         }
@@ -310,11 +310,11 @@ struct Pool {
     }
     /// True when a mirror write to [offset, offset + size) is still pending; that range must be
     /// read or written through the mirror rather than the split run's imported alias.
-    [[nodiscard]] bool HasPendingMirrorWrite(u64 offset, u64 size) {
-        if (size == 0) {
+    [[nodiscard]] bool HasPendingMirrorWrite(u64 offset, u64 range_size) {
+        if (range_size == 0) {
             return false;
         }
-        const u64 end = offset + size;
+        const u64 end = offset + range_size;
         if (end < offset) {
             return true;
         }
