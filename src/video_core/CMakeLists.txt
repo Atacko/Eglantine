@@ -558,6 +558,7 @@ if (ENABLE_RESHADE)
             ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledEffects.cmake
             ${BUNDLED_FX_DIR} ${BUNDLED_FX_HEADER}
         DEPENDS ${BUNDLED_FX_FILES}
+            ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledEffects.cmake
     )
 
     set(BUNDLED_PRESET_DIR ${CMAKE_SOURCE_DIR}/dist/post_presets)
@@ -570,6 +571,7 @@ if (ENABLE_RESHADE)
             ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledPresets.cmake
             ${BUNDLED_PRESET_DIR} ${BUNDLED_PRESET_HEADER}
         DEPENDS ${BUNDLED_PRESET_FILES}
+            ${CMAKE_CURRENT_SOURCE_DIR}/post_processing/GenerateBundledPresets.cmake
     )
 
     target_sources(video_core PRIVATE
