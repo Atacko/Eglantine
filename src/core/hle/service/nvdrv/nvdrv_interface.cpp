@@ -15,6 +15,7 @@
 #include "common/scope_exit.h"
 #include "common/string_util.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/debugger/det_log.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_process.h"
@@ -67,7 +68,9 @@ void NVDRV::ServiceError(HLERequestContext& ctx, NvResult result) {
 namespace {
 void ResetOutput(Common::ScratchBuffer<u8>& buffer, std::size_t size) {
     buffer.resize_destructive(size);
-    std::fill_n(buffer.data(), size, u8{0});
+    if (Core::Det::ModeActive()) {
+        std::fill_n(buffer.data(), size, u8{0});
+    }
 }
 
 template <typename... Buffers>

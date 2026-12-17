@@ -183,9 +183,9 @@ With `EDEN_NX2_DETERMINISTIC=1` (and `--singlecore`):
 - What the server writes into the client's output buffers is held with the reply and written to
   guest memory right before the client wakes. Written when the server got there, other guest
   threads could see the data at a host-timed moment.
-- Output buffers start zeroed: an `nvdrv` ioctl or a CMIF out-buffer handler that writes less
-  than the whole buffer used to send host heap bytes to the guest (for `nvdrv` always, for CMIF
-  in deterministic mode).
+- Output buffers start zeroed in deterministic mode: an `nvdrv` ioctl or a CMIF out-buffer
+  handler that writes less than the whole buffer would otherwise send host heap bytes to the
+  guest.
 - A server can ask for more guest time for a reply. The FS storage read pacing (Age of
   Imprisonment 100 MB/s, other Switch 2 titles unpaced, `EDEN_NX2_FS_READ_MBPS`) uses this: a read
   is answered no sooner than the storage is free in guest time, and keeps it busy for
