@@ -4019,7 +4019,6 @@ void MainWindow::OnMenuReportCompatibility() {
 
 
 
-    //         !Settings::values.eden_username.GetValue().empty()) {
 }
 
 void MainWindow::OpenURL(const QUrl& url) {

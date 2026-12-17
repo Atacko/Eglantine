@@ -1,0 +1,21 @@
+---
+title: "ADR 0015: Android R8 retention rules"
+sidebar_label: "0015 Android R8 rules"
+---
+
+# ADR 0015: Android R8 retention rules
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+The Android ProGuard configuration keeps a small set of classes and suppresses
+R8 warnings for libraries whose optional classes are absent.
+
+## Decision
+
+Keep debugging information with `-dontobfuscate` so stack traces stay usable.
+Keep the `ini4j` SPI classes to avoid crashes when using Wini. Suppress R8
+missing-class warnings for optional BouncyCastle, Conscrypt, OpenJSSE and
+JavaBeans classes, and keep SDL app classes and members.

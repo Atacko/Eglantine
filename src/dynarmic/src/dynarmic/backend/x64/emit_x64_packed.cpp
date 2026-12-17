@@ -91,7 +91,6 @@ void EmitX64::EmitPackedAddU16(EmitContext& ctx, IR::Inst* inst) {
             const Xbyak::Xmm tmp_a = ctx.reg_alloc.ScratchXmm(code);
             const Xbyak::Xmm tmp_b = ctx.reg_alloc.ScratchXmm(code);
 
-            // !(b <= a+b) == b > a+b
             code.movdqa(tmp_a, xmm_a);
             code.movdqa(tmp_b, xmm_b);
             code.paddw(tmp_a, code.Const(xword, 0x80008000));

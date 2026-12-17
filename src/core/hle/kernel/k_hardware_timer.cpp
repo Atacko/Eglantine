@@ -30,7 +30,6 @@ void KHardwareTimer::DoTask() {
         KScopedSchedulerLock slk{m_kernel};
         KScopedSpinLock lk(this->GetLock());
 
-        //! Ignore this event if needed.
         if (!this->GetInterruptEnabled()) {
             return;
         }

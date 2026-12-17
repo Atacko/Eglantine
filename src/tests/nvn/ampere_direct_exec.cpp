@@ -454,7 +454,7 @@ TEST_CASE("Direct Ampere GPU execution: logic, bitfield, shifts, predicates, P2R
         IsetpReg(1U, 0U, false, 0U, 7U, 8U, 9U),
         IsetpReg(1U, 0U, false, 0U, 7U, 10U, 10U, 7U, true, 0U),
         IsetpReg(2U, 0U, false, 2U, 7U, 8U, 9U),
-        Plop3(1U, 3U, 0U, 2U, 7U, 0x3cU , 0x0cU /* !a&b */),
+        Plop3(1U, 3U, 0U, 2U, 7U, 0x3cU , 0x0cU ),
         R2P(8, 0x10U, 0U),
         MovImm(23, 0),
         P2R(23, 23, 0x1fU, 0U),

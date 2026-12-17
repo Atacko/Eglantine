@@ -73,7 +73,6 @@ function connect(){
   es.onmessage=m=>row(JSON.parse(m.data));
 }
 document.getElementById('lvl').onchange=connect;connect();
-// Polls stop while the tab is hidden; screens cost the emulator a frame copy, so keep them sparse.
 let polls=0,lastScreen='-';
 async function status(){
   if(document.hidden){setTimeout(status,1000);return;}
@@ -95,7 +94,6 @@ async function status(){
   setTimeout(status,1000);
 }
 status();
-// Debugger, A/B test and reports: shown only when they have something to say.
 const esc=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;');
 function extras(x){
   let h='';

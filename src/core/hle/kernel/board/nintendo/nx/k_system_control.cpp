@@ -155,7 +155,6 @@ size_t KSystemControl::Init::GetAppletPoolSize() {
         case Smc::MemoryArrangement_6GBForAppletDev:
             return 2193_MiB;
         case Smc::MemoryArrangement_8GB:
-            //! Real kernel sets this to 2193_MiB. We are not debugging applets.
             return 562_MiB;
         case Smc::MemoryArrangement_10GB:
             return 562_MiB;

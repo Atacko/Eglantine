@@ -1,0 +1,36 @@
+---
+title: "ADR 0013: Build identity and generated resource paths"
+sidebar_label: "0013 Build metadata"
+---
+
+# ADR 0013: Build identity and generated resource paths
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+The generated `scm_rev` source and RenHDrum path header include non-obvious
+fallback and packaging behaviour that used to be explained in comments inside
+the templates.
+
+## Decision
+
+`BuildDisplayName()` shows the identity supplied by CI: build name, display
+version, and packaging flavour when present. Builds without a supplied display
+version fall back to `build name | build version | compiler id`.
+
+The RenHDrum library path is configured by CMake from the packaging input
+(`-DRENHDRUM_LIBRARY_PATH`, set from `nix/package.nix`) and compiled into the
+generated header. The runtime does not guess the packaged library from the
+loader search path.
+
+The tester-build recipe embedded by `src/frontend_common/CMakeLists.txt` is
+generated from `tools/tester-build/recipe.json` at configure time and is not
+edited by hand.
+
+The Windows resource scripts (`src/yuzu/yuzu.rc`, `src/yuzu_cmd/yuzu.rc`,
+`src/dedicated_room/yuzu_room.rc`) list the application icon first with the
+lowest resource ID, so Windows picks the same icon everywhere it shows the
+executable. The Qt frontend (`src/yuzu/yuzu.rc`) looks its default
+application icon up by the name `IDI_ICON1`, so that name must not change.

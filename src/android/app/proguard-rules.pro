@@ -1,10 +1,8 @@
 # SPDX-FileCopyrightText: 2023 yuzu Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# To get usable stack traces
 -dontobfuscate
 
-# Prevents crashing when using Wini
 -keep class org.ini4j.spi.IniParser
 -keep class org.ini4j.spi.IniBuilder
 -keep class org.ini4j.spi.IniFormatter
@@ -12,7 +10,6 @@
 -keep class org.libsdl.app.** { *; }
 -keepclassmembers class org.libsdl.app.** { *; }
 
-# Suppress warnings for R8
 -dontwarn org.bouncycastle.jsse.BCSSLParameters
 -dontwarn org.bouncycastle.jsse.BCSSLSocket
 -dontwarn org.bouncycastle.jsse.provider.BouncyCastleJsseProvider

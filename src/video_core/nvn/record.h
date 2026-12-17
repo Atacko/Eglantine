@@ -307,7 +307,7 @@ struct DrawIndexedPayload {
 struct DispatchPayload {
     u32 x, y, z;
     u32 pad;
-    u64 indirect; // != 0: group counts read by the GPU at this address
+    u64 indirect;
     u64 caller;
 };
 struct BarrierPayload {
@@ -394,8 +394,8 @@ struct DrawMeshTasksPayload {
     u32 first;
     u32 x, y, z;
     u32 max_draws;
-    u64 indirect;      // != 0: GPU address of the arguments
-    u64 count_address; // != 0: *IndirectCount entries' u32 draw count
+    u64 indirect;
+    u64 count_address;
     u32 stride;
     u32 pad;
 };

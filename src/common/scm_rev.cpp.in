@@ -55,9 +55,6 @@ constexpr const char g_build_auto_update_repo[] = BUILD_AUTO_UPDATE_REPO;
 constexpr const char g_build_release_platform[] = BUILD_RELEASE_PLATFORM;
 constexpr const char g_build_follow_branch[] = BUILD_FOLLOW_BRANCH;
 
-// What the window title and the About dialog show: the identity CI handed this
-// build, plus the packaging flavour when there is one. Falls back to the version
-// composed from the GIT-* files for builds that were given no identity at all.
 std::string BuildDisplayName() {
     if (g_display_version[0] != '\0') {
         std::string name{g_build_name};
@@ -78,4 +75,4 @@ std::string BuildDisplayName() {
     return fallback;
 }
 
-} // namespace Common
+}
