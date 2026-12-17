@@ -2112,11 +2112,13 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     to creation.
   - Disk cache unchanged: shader and pipeline records as on the default path, the boot preload
     compiles them whole, the optimized compiles fill `nvn_pipelines.vkcache`. After the preload,
-    `QueueWarmShaderParts` compiles the library parts of the newest cached shader sets (one
-    record per set, at most `MAX_WARMED_SHADER_SETS`, 4 background jobs on the preload workers;
-    the loading screen does not wait): the sets are made from the cached stages (`FindShaderSetOf`
-    dedupes against run-time sets by shader record ids), so the first run-time pipeline of a known
-    set finds it (`gpl_translations_reused`) and links without compiling shaders. A failed key is
+    `QueueWarmShaderParts`, after a live fast link has opened the warmup gate, compiles the
+    library parts of the newest cached shader sets (one record per set, at most
+    `MAX_WARMED_SHADER_SETS`, 4 background jobs on the preload workers; the loading screen does
+    not wait): the sets are made from the cached stages (`FindShaderSetOf` dedupes against
+    run-time sets by shader record ids), so the first run-time pipeline of a known set finds it
+    (`gpl_translations_reused`) and links without compiling shaders. A warm driver cache that
+    serves live pipelines whole opens no gate, so it does no part warmup. A failed key is
     remembered (`failed_graphics`) and not built again per draw. Counts:
     `[nvn] pipeline libraries: N fast links (M from parts compiled already), ... optimized compiles
     swapped in (... over 50 ms, ... background)`; per pipeline `[nvn] pipeline compile: ... graphics
