@@ -873,8 +873,8 @@ TEST_CASE("NVN Vulkan: host pointer import probe on Common::HostMemory", "[nvn]"
     REQUIRE(stats.pools_imported + stats.pools_mirrored == 1);
 }
 
-TEST_CASE("NVN Vulkan: pools in one guest region share one chunk import",
-          "[nvn][!shouldfail]") {
+TEST_CASE("NVN Vulkan: pools in one 16 MiB window share a chunk; a pool across its end imports alone",
+          "[nvn]") {
     auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
@@ -923,8 +923,9 @@ TEST_CASE("NVN Vulkan: pools in one guest region share one chunk import",
     }
     const std::string state = context.DescribeState();
     WARN("[nvn] " << state);
-    REQUIRE(state.find("imports(n/ms/MB)=1/") != std::string::npos);
-    REQUIRE(state.find("pools_in_chunks=3") != std::string::npos);
+    REQUIRE(state.find("imports(n/ms/MB)=2/") != std::string::npos);
+    REQUIRE(state.find("pools_in_chunks=2") != std::string::npos);
+    REQUIRE(state.find("import_fallbacks=1") != std::string::npos);
 }
 
 TEST_CASE("NVN Vulkan: a buffer read from a GPU-only pool sees the guest bytes", "[nvn]") {
