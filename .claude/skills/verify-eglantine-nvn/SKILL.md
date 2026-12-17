@@ -59,6 +59,17 @@ The configured test build in this checkout sets `BUILD_TESTING=ON` and
 `YUZU_TESTS=OFF`, so the desktop `tests` target is not part of an Android
 package.
 
+## Run with NVN HLE device features
+
+`Vulkan::Device` enables buffer device address only when NVN HLE resolves on.
+A plain run therefore skips the raw-global, pool-mirror and host-import cases.
+Run both modes and report each:
+
+```sh
+./build/bin/tests "[nvn]"
+EDEN_NX2_NVN_HLE=1 ./build/bin/tests "[nvn]"
+```
+
 ## Doctor
 
 Run the read-only doctor before a verification run:

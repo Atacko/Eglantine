@@ -112,6 +112,7 @@ other dynamic state extensions and skip those cases.
 | Item | Status | Detail |
 | --- | --- | --- |
 | Pipeline keys, state, disk cache, GPL, shader refresh | `verified` on the device that ran them; `skipped` without GPL or dynamic state | Only `devices[0]` runs |
+| `GPL: the emulated GPU path ignores nvn_pipeline_library` | `broken` with `EDEN_NX2_NVN_HLE=1` | The env var forces HLE, so the emulated device it builds still gets GPL. The test conflicts with the override, not the product | Build test devices with an explicit HLE option instead of relying on the env var |
 | `nvn_pipeline_log.*` | `gap` | No test reads the pipeline log output |
 
 ## Known gaps

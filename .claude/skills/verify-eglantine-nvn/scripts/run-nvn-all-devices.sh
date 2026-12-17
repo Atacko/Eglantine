@@ -197,11 +197,11 @@ for index in "${devices[@]}"; do
         fi
     fi
 
-    test_summary=$(grep -E '^test cases:|^All tests passed' "$evidence/test.log" 2>/dev/null | tail -1 || true)
+    test_summary=$(grep -aE '^test cases:|^All tests passed' "$evidence/test.log" 2>/dev/null | tail -1 || true)
     skipped=$(printf '%s\n' "$test_summary" |
         sed -n 's/.*| *\([0-9][0-9]*\) skipped.*/\1/p' | tail -1)
     if [[ -z "$skipped" ]]; then
-        skipped=$(grep -c 'SKIPPED' "$evidence/test.log" 2>/dev/null || true)
+        skipped=$(grep -ac 'SKIPPED' "$evidence/test.log" 2>/dev/null || true)
         skipped=${skipped:-0}
     fi
 

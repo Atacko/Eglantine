@@ -71,6 +71,6 @@ status=${PIPESTATUS[0]}
 set -e
 
 printf '%s\n' "$status" > "$evidence/exit-code"
-grep -E 'SKIPPED|SKIP|^test cases:|^All tests passed|^assertions:' "$log" > "$evidence/skips.txt" || true
-printf 'run_dir=%s\nevidence=%s\nstatus=%s\nskips=%s\n' "$run_dir" "$evidence" "$status" "$(grep -c 'SKIP' "$evidence/skips.txt" || true)"
+grep -aE 'SKIPPED|SKIP|^test cases:|^All tests passed|^assertions:' "$log" > "$evidence/skips.txt" || true
+printf 'run_dir=%s\nevidence=%s\nstatus=%s\nskips=%s\n' "$run_dir" "$evidence" "$status" "$(grep -ac 'SKIP' "$evidence/skips.txt" || true)"
 exit "$status"
