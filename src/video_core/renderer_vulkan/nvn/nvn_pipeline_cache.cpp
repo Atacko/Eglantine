@@ -202,6 +202,7 @@ ByteBuffer RuntimeKey(u32 nvn_stage, const Shader::RuntimeInfo& info,
         }
     }
     buf.Add(info.per_primitive_generics.to_ulong());
+    buf.Add(info.mesh_has_task);
     buf.Add(bindings.unified);
     buf.Add(bindings.uniform_buffer);
     buf.Add(bindings.storage_buffer);
@@ -845,11 +846,12 @@ struct PipelineCache::Impl::CachedStage {
 
 Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
     u32 nvn_stage, const Shader::IR::Program& program, const StageOutputs& previous,
-    const TranslationState* translation, bool has_geometry) {
+    const TranslationState* translation, bool has_geometry, bool has_task) {
     Shader::RuntimeInfo info;
     info.previous_stage_stores = previous.stores;
     info.previous_stage_legacy_stores_mapping = previous.legacy;
     info.per_primitive_generics = previous.per_primitive;
+    info.mesh_has_task = program.stage == Shader::Stage::Mesh && has_task;
     if (translation == nullptr) {
         return info;
     }
@@ -1040,7 +1042,8 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         const StageProgram& source = *in.programs[stage];
         Shader::IR::Program& program = programs[stage];
         const Shader::RuntimeInfo runtime_info =
-            MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry);
+            MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry,
+                            !is_compute && in.programs[STAGE_TASK] != nullptr);
         const auto runtime = RuntimeKey(stage, runtime_info, bindings, in.extra_key, mesh_registers);
         if (reuse) {
             std::shared_ptr<const CachedStage> cached;

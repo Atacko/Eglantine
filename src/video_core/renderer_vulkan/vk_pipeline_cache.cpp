@@ -245,6 +245,10 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
                                     const Vulkan::Device& device) {
     Shader::RuntimeInfo info;
     info.nan_safe_min_max = VideoCommon::Nx2Knob::NanSafeMinMaxOn();
+    info.mesh_has_task =
+        std::ranges::any_of(programs, [](const Shader::IR::Program& stage_program) {
+            return stage_program.stage == Shader::Stage::Task;
+        });
     if (previous_program) {
         info.previous_stage_stores = previous_program->info.stores;
         info.previous_stage_legacy_stores_mapping = previous_program->info.legacy_stores_mapping;

@@ -2702,8 +2702,11 @@ void EmitContext::DefineMesh(const IR::Program& program) {
     }
     mesh_info = program.mesh;
     mesh_threads = program.workgroup_size[0];
-    const spv::StorageClass payload_class{as_compute ? spv::StorageClass::Workgroup
-                                                     : spv::StorageClass::TaskPayloadWorkgroupEXT};
+    const bool uses_task_payload{!as_compute &&
+                                 (stage == Stage::Task || runtime_info.mesh_has_task)};
+    const spv::StorageClass payload_class{uses_task_payload
+                                              ? spv::StorageClass::TaskPayloadWorkgroupEXT
+                                              : spv::StorageClass::Workgroup};
     const Id payload_type{TypeArray(U32[1], Const((std::max)(mesh_info.payload_words, 1U)))};
     mesh_payload = DefineVariable(*this, payload_type, std::nullopt, payload_class);
     Name(mesh_payload, "task_payload");
