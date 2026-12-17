@@ -283,6 +283,7 @@ option(ENABLE_WIFI_SCAN "Enable WiFi scanning" OFF)
 cmake_dependent_option(USE_DISCORD_PRESENCE "Enables Discord Rich Presence" OFF "ENABLE_QT" OFF)
 
 option(YUZU_TESTS "Compile tests" "${BUILD_TESTING}")
+cmake_dependent_option(YUZU_QT_UI_TESTS "Compile Qt UI tests" OFF "ENABLE_QT;YUZU_TESTS" OFF)
 
 cmake_dependent_option(YUZU_INSTALL_UDEV_RULES "Install udev rules for gyro access" OFF "LINUX" OFF)
 
@@ -618,6 +619,9 @@ if (ENABLE_QT)
 
 
     set(YUZU_QT_COMPONENTS Core Widgets Charts Concurrent Gui)
+    if (YUZU_QT_UI_TESTS)
+        list(APPEND YUZU_QT_COMPONENTS Test)
+    endif()
     if (LINUX OR FREEBSD)
         list(APPEND YUZU_QT_COMPONENTS DBus)
         set(QT_NO_PRIVATE_MODULE_WARNING ON)

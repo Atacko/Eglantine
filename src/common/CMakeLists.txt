@@ -148,6 +148,8 @@ add_library(
     settings_input.cpp
     settings_input.h
     settings_setting.h
+    settings_restart.cpp
+    settings_restart.h
     vtx_hle_settings.cpp
     vtx_hle_settings.h
     frame_stats.cpp

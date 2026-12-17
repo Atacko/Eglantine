@@ -543,3 +543,28 @@ if (TARGET eglantine_nxformat)
     endif()
 endif()
 create_target_directory_groups(yuzu)
+
+if (YUZU_QT_UI_TESTS)
+    add_executable(qt-ui-tests
+        tests/settings_restart_ui.cpp
+        tests/settings_restart_ui.h
+        configuration/configuration_shared.cpp
+        configuration/configuration_shared.h
+    )
+    target_link_libraries(qt-ui-tests PRIVATE
+        common frontend_common qt_common input_common
+        Qt6::Widgets Qt6::Test)
+    if (UNIX AND NOT APPLE)
+        target_link_libraries(qt-ui-tests PRIVATE Qt6::DBus)
+    endif()
+    add_test(NAME qt-ui-tests COMMAND qt-ui-tests)
+    set_tests_properties(qt-ui-tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    create_target_directory_groups(qt-ui-tests)
+    if (NOT MSVC AND (APPLE OR NOT YUZU_STATIC_BUILD))
+        target_compile_options(qt-ui-tests PRIVATE
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-variable>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-unused-parameter>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-missing-field-initializers>)
+    endif()
+endif()

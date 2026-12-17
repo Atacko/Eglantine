@@ -110,6 +110,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -127,6 +128,8 @@
 #include <QMimeData>
 #include <QPalette>
 #include <QPointer>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QProgressDialog>
 #include <QSaveFile>
 #include <QScreen>
@@ -4047,6 +4050,76 @@ void MainWindow::OnRestartGame() {
     }
 }
 
+void MainWindow::RestartEmulator() {
+    if (close_pending) {
+        return;
+    }
+    OnSaveConfig();
+    if (emulation_running && !ConfirmShutdownGame()) {
+        return;
+    }
+    if (emulation_running) {
+        ShutdownGame();
+    }
+    if (!LaunchRestartedInstance()) {
+        QMessageBox::warning(
+            this, tr("Restart Failed"),
+            tr("Could not start a new Eglantine process. Start Eglantine again after closing this "
+               "window."));
+        return;
+    }
+    restart_pending = true;
+    close();
+}
+
+bool MainWindow::LaunchRestartedInstance() {
+    const QByteArray appimage = qgetenv("APPIMAGE");
+    const QString target = appimage.isEmpty() ? QCoreApplication::applicationFilePath()
+                                              : QString::fromLocal8Bit(appimage);
+    QProcess process;
+#ifdef _WIN32
+    process.setProgram(QStringLiteral("cmd.exe"));
+    process.setArguments(
+        {QStringLiteral("/c"),
+         QStringLiteral("ping -n 2 127.0.0.1 > NUL && start \"\" \"%1\"").arg(target)});
+    return process.startDetached();
+#else
+    auto environment = QProcessEnvironment::systemEnvironment();
+    const auto app_dir = environment.value(QStringLiteral("APPDIR"));
+    if (!app_dir.isEmpty()) {
+        for (const auto& key : environment.keys()) {
+            const auto value = environment.value(key);
+            if (!value.contains(app_dir)) {
+                continue;
+            }
+            QStringList kept;
+            for (const auto& entry : value.split(QLatin1Char(':'))) {
+                if (!entry.contains(app_dir)) {
+                    kept.push_back(entry);
+                }
+            }
+            if (kept.isEmpty()) {
+                environment.remove(key);
+            } else {
+                environment.insert(key, kept.join(QLatin1Char(':')));
+            }
+        }
+    }
+    for (const auto& key : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"}) {
+        environment.remove(QString::fromLatin1(key));
+    }
+    process.setProgram(QStringLiteral("/bin/sh"));
+    process.setArguments(
+        {QStringLiteral("-c"),
+         QStringLiteral("i=0; while kill -0 \"$1\" 2>/dev/null && [ \"$i\" -lt 1500 ]; do "
+                        "sleep 0.2; i=$((i+1)); done; kill -0 \"$1\" 2>/dev/null && exit 0; "
+                        "exec \"$2\""),
+         QStringLiteral("sh"), QString::number(QCoreApplication::applicationPid()), target});
+    process.setProcessEnvironment(environment);
+    return process.startDetached();
+#endif
+}
+
 void MainWindow::OnPauseGame() {
     QtCommon::emu_thread->SetRunning(false);
     play_time_manager->Stop();
@@ -5204,6 +5277,14 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
                 });
             });
 #endif
+    connect(&configure_dialog, &ConfigureDialog::RestartEmulatorRequested, this, [this] {
+        config->SaveAllValues();
+        QTimer::singleShot(0, this, &MainWindow::RestartEmulator);
+    });
+    connect(&configure_dialog, &ConfigureDialog::RestartGameRequested, this, [this] {
+        config->SaveAllValues();
+        QTimer::singleShot(0, this, &MainWindow::OnRestartGame);
+    });
 
     if (select_profiles) {
         configure_dialog.SelectProfilesTab();
@@ -5507,6 +5588,13 @@ void MainWindow::OpenPerGameConfiguration(u64 title_id, const std::string& file_
 
     Settings::SetConfiguringGlobal(false);
     ConfigurePerGame dialog(this, title_id, file_name, vk_device_records, *QtCommon::system);
+    connect(&dialog, &ConfigurePerGame::RestartEmulatorRequested, this, [this] {
+        Settings::RestoreGlobalState(false);
+        config->SaveAllValues();
+        QTimer::singleShot(0, this, &MainWindow::RestartEmulator);
+    });
+    connect(&dialog, &ConfigurePerGame::RestartGameRequested, this,
+            [this] { QTimer::singleShot(0, this, &MainWindow::OnRestartGame); });
     dialog.LoadFromFile(v_file);
 
     const auto result = dialog.exec();
@@ -7027,7 +7115,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
             event->ignore();
             return;
         }
-        const bool confirmed = ConfirmClose();
+        const bool confirmed = restart_pending || ConfirmClose();
         close_confirming = false;
         if (!confirmed || savestate_in_progress) {
             event->ignore();

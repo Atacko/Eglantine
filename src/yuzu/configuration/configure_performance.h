@@ -46,6 +46,7 @@ public:
     [[nodiscard]] bool IsEnabled(const std::string& line) const;
     void SetEnabled(const std::string& line, bool enabled);
     void Apply() const;
+    [[nodiscard]] std::string Fingerprint() const;
     [[nodiscard]] static std::filesystem::path SwitchFilePath();
 
 signals:

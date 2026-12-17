@@ -1,0 +1,89 @@
+---
+sidebar_label: Qt UI verification
+---
+
+# Qt UI verification
+
+Eglantine has an in-process Qt Widgets test target for verifying desktop UI
+journeys without touching the user's configuration. The target is
+`qt-ui-tests`, built only when Qt and tests are enabled and the
+`YUZU_QT_UI_TESTS` option is on. It uses `Qt6::Test` with the offscreen Qt
+platform and links the production Qt/config libraries it needs.
+
+## Build and run
+
+Reconfigure an existing test build or create a new one:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_TESTING=ON -DYUZU_TESTS=ON -DYUZU_QT_UI_TESTS=ON
+ninja -C build -j"$(nproc)" qt-ui-tests
+```
+
+Reuse an existing configured build directory with
+`cmake -S . -B build -DYUZU_QT_UI_TESTS=ON`. Enabling the option requires the
+Qt 6 Test development files (`Qt6TestConfig.cmake`). Normal release and CLI-only
+builds leave the option `OFF` and do not require `Qt6::Test`.
+
+Run the whole target or one focused test function:
+
+```sh
+QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests
+QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests \
+  restartPromptShowsEmulatorRestartAndAccepts
+QT_QPA_PLATFORM=offscreen ./build/bin/qt-ui-tests -functions
+```
+
+`ctest --test-dir build -R qt-ui-tests --output-on-failure` also runs the
+target when `YUZU_QT_UI_TESTS` is enabled.
+
+The test executable creates a temporary directory for the run, sets
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `HOME`, and the working
+directory inside it, then calls `Common::FS::CreateEdenPaths()`. Running the
+target does not read or write `~/.config/eglantine` or
+`~/.local/share/eglantine`.
+
+## What the target covers
+
+`src/yuzu/tests/settings_restart_ui.cpp` compiles the production
+`ConfigurationShared::AskRestart` seam from
+`src/yuzu/configuration/configuration_shared.cpp` and tests the settings
+restart-prompt flow:
+
+- `Settings::CaptureSettings` and `Settings::CompareSettings` classify
+  emulator, game, and live settings.
+- `AskRestart` shows a real modal `QMessageBox` with title `Restart Required`,
+  `Restart Now` on `restartNowButton`, and default/escape `Later` on
+  `restartLaterButton`.
+- The test clicks the real buttons with `QTest::mouseClick`, sends Escape with
+  `QTest::keyClick`, and checks the returned `RestartChoice`.
+- A game-only change does not prompt when no game is running.
+- `QtConfig::SaveAllValues()` persists a changed restart-required setting in
+  the isolated `qt-config.ini` before a restart action.
+
+The verification skill lives at `.claude/skills/verify-eglantine/SKILL.md` with
+helpers in `.claude/skills/verify-eglantine/scripts/` and a feature map in
+`.claude/skills/verify-eglantine/features/`. Set
+`EGLANTINE_UI_EVIDENCE_DIR` to capture `restart-prompt.txt`, prompt screenshots,
+and the saved `qt-config.ini` copy outside the repository.
+
+## Evidence
+
+A useful UI proof records the action, the resulting widget state, and side
+effects. The restart prompt evidence contains dialog object name, title, text,
+button list, default button, clicked button, `game_running`, restart flags, and
+the returned choice. Screenshots come from `QWidget::grab()`. The config side
+effect is checked against the isolated config file. Store evidence in a
+temporary path such as `/tmp/eglantine-ui-run/evidence` and preserve it after
+cleanup.
+
+## Future full-window automation
+
+Full-window driving with Xvfb, AT-SPI, or xdotool is not part of this target.
+Add it as a separate, bounded option only when a journey needs a real window
+that cannot be covered by an in-process Qt Test. Any such runner must isolate
+config and data directories, bound the process lifetime, and stop only
+processes it started.
+
+See [ADR 0019](../adr/0019-qt-ui-test-target) for the decision and
+[Development](../Development) for the general test workflow.

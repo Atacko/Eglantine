@@ -60,6 +60,12 @@ constexpr u8 SpecializationTypeMask = 0xf;
 constexpr u8 SpecializationAttributeMask = 0xf0;
 constexpr u8 SpecializationAttributeOffset = 4;
 
+enum class RestartRequirement : u8 {
+    None,
+    Game,
+    Emulator,
+};
+
 enum Specialization : u8 {
     Default = 0,
     Time = 1,
@@ -78,19 +84,21 @@ class BasicSetting;
 
 class Linkage {
 public:
-    explicit Linkage(u32 initial_count = 0);
+    explicit Linkage(u32 initial_count = 0,
+                     RestartRequirement default_restart = RestartRequirement::Game);
     ~Linkage();
     std::map<Category, std::vector<BasicSetting*>> by_category{};
     std::map<std::string, Settings::BasicSetting*> by_key{};
     std::vector<std::function<void()>> restore_functions{};
     u32 count;
+    RestartRequirement default_restart;
 };
 
 class BasicSetting {
 protected:
     explicit BasicSetting(Linkage& linkage, const std::string& name, Category category_, bool save_,
                           bool runtime_modifiable_, u32 specialization,
-                          BasicSetting* other_setting);
+                          BasicSetting* other_setting, RestartRequirement restart_);
 
 public:
     virtual ~BasicSetting();
@@ -122,6 +130,8 @@ public:
     [[nodiscard]] bool Save() const;
 
     [[nodiscard]] bool RuntimeModifiable() const;
+
+    [[nodiscard]] RestartRequirement Restart() const;
 
     [[nodiscard]] constexpr u32 Id() const {
         return id;
@@ -155,6 +165,7 @@ private:
     const bool save;
     const bool
         runtime_modifiable;
+    const RestartRequirement restart;
     const u32 specialization;
     BasicSetting* const other_setting;
 };

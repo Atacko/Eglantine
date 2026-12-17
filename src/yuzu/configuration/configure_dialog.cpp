@@ -8,6 +8,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <memory>
+#include <utility>
 #include <QScreen>
 #include <QScrollArea>
 #include <QTabWidget>
@@ -94,6 +95,7 @@ ConfigureDialog::ConfigureDialog(QWidget* parent, HotkeyRegistry& registry_,
 
     SetConfiguration();
     PopulateSelectionList();
+    applied_settings = CaptureState();
 
     connect(ui_tab.get(), &ConfigureUi::LanguageChanged, this, &ConfigureDialog::OnLanguageChanged);
     connect(general_tab.get(), &ConfigureGeneral::ExternalContentDirsChanged, this,
@@ -154,6 +156,37 @@ void ConfigureDialog::ApplyConfiguration() {
     applets_tab->ApplyConfiguration();
     system.ApplySettings();
     Settings::LogSettings();
+
+    Settings::SettingsSnapshot current = CaptureState();
+    const Settings::RestartChanges changes = Settings::CompareSettings(applied_settings, current);
+    applied_settings = std::move(current);
+    RequestRestart(changes);
+}
+
+Settings::SettingsSnapshot ConfigureDialog::CaptureState() const {
+    Settings::SettingsSnapshot snapshot =
+        Settings::CaptureSettings({&Settings::values.linkage, &UISettings::values.linkage});
+    Settings::CaptureSettingValue(snapshot, "nx2_switches", performance_state->Fingerprint(),
+                                  Settings::RestartRequirement::Emulator);
+    return snapshot;
+}
+
+void ConfigureDialog::RequestRestart(const Settings::RestartChanges& changes) {
+    if (!changes.RequiresAnyRestart()) {
+        return;
+    }
+    const auto choice =
+        ConfigurationShared::AskRestart(this, changes, system.IsPoweredOn());
+    if (choice == ConfigurationShared::RestartChoice::Emulator) {
+        emit RestartEmulatorRequested();
+    } else if (choice == ConfigurationShared::RestartChoice::Game) {
+        emit RestartGameRequested();
+    } else {
+        return;
+    }
+    if (isVisible()) {
+        reject();
+    }
 }
 
 void ConfigureDialog::changeEvent(QEvent* event) {

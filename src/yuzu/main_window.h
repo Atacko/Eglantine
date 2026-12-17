@@ -458,6 +458,8 @@ private slots:
 
 private:
     void OpenConfigureDialog(bool select_profiles);
+    void RestartEmulator();
+    bool LaunchRestartedInstance();
     bool PrepareNxWrite();
     void RemovePlayTimeData(u64 program_id);
     bool SelectRomFSDumpTarget(const FileSys::ContentProvider&, u64 program_id,
@@ -583,6 +585,7 @@ private:
     bool boot_in_progress = false;
     bool close_pending = false;
     bool close_confirming = false;
+    bool restart_pending = false;
 
     void MaybeStartMcpServer(bool cli_enable, std::optional<u16> cli_port, bool cli_allow_writes);
 #ifdef YUZU_ENABLE_MCP

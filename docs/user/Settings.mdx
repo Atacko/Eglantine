@@ -6,6 +6,12 @@ Settings change over time, so this page focuses on options with practical trade-
 
 First check whether a game works with the default settings. Change options only when needed, and prefer changing one setting at a time so you can identify its effect.
 
+## Restart prompts
+
+Eglantine compares the settings with the last applied values when you press **OK** or **Apply**. If a changed setting takes effect only after a game starts, Eglantine offers to restart the game now or later while a game is running. If a changed setting is read only when Eglantine starts, such as the **Performance > GPU** switches, the driver shader cache options, **Force X11 as Graphics Backend** or the Vulkan startup check, Eglantine offers to restart the emulator now or later. Choosing **Later** keeps the change saved for the next start.
+
+Eglantine saves the configuration before restarting. Stopping a running game for a restart asks for confirmation first, so you can save your progress or cancel. Settings that apply immediately, or changes that return to the previous value before you apply, do not prompt.
+
 ## General
 
 | Setting | What it does |
