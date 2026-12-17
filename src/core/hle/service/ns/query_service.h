@@ -65,4 +65,4 @@ private:
     std::unique_ptr<PlayTime::PlayTimeManager> play_time_manager;
 };
 
-} // namespace Service::NS
+}

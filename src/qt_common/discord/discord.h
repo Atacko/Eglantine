@@ -24,4 +24,4 @@ public:
     void Update() override {}
 };
 
-} // namespace DiscordRPC
+}

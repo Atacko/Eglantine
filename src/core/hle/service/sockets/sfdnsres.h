@@ -34,4 +34,4 @@ public:
     ~DNS_PRIV() override;
 };
 
-} // namespace Service::Sockets
+}

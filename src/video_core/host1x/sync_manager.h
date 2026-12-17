@@ -28,16 +28,12 @@ public:
     explicit SyncptIncrManager(Host1x& host1x);
     ~SyncptIncrManager();
 
-    /// Add syncpoint id and increment all
     void Increment(u32 id);
 
-    /// Returns a handle to increment later
     u32 IncrementWhenDone(u32 class_id, u32 id);
 
-    /// IncrememntAllDone, including handle
     void SignalDone(u32 handle);
 
-    /// Increment all sequential pending increments that are already done.
     void IncrementAllDone();
 
 private:
@@ -48,6 +44,6 @@ private:
     Host1x& host1x;
 };
 
-} // namespace Host1x
+}
 
-} // namespace Tegra
+}

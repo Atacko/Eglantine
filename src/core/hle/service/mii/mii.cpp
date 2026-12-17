@@ -126,7 +126,6 @@ private:
         R_RETURN(manager->UpdateLatest(metadata, *out_char_info, char_info, source_flag));
     }
 
-    // Age, Gender and Race are u8 enums, but the request passes each one as a 32-bit word.
     Result BuildRandom(Out<CharInfo> out_char_info, u32 age, u32 gender, u32 race) {
         LOG_DEBUG(Service_Mii, "called with age={}, gender={}, race={}", age, gender, race);
 
@@ -380,4 +379,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::Mii
+}

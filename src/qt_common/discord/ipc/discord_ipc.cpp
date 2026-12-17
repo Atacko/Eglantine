@@ -87,7 +87,7 @@ nlohmann::json ActivityToJson(const Activity& activity) {
     return result;
 }
 
-} // namespace
+}
 
 Client::Client(std::string application_id_) : application_id{std::move(application_id_)} {
     worker = std::thread{[this] { Run(); }};
@@ -263,7 +263,6 @@ bool Client::FlushPending() {
             action = pending;
             pending = Pending::None;
         } else if (sync_required && active) {
-            // A fresh connection starts without an activity, so restore ours.
             action = Pending::Set;
         }
         sync_required = false;
@@ -287,7 +286,6 @@ bool Client::FlushPending() {
         return true;
     }
 
-    // Keep the update queued for the next connection.
     std::lock_guard lock{mutex};
     if (pending == Pending::None) {
         pending = action;
@@ -402,4 +400,4 @@ void Client::WaitForWork(std::chrono::milliseconds timeout) {
     cv.wait_for(lock, timeout, [this] { return quit || pending != Pending::None; });
 }
 
-} // namespace DiscordRPC::Ipc
+}

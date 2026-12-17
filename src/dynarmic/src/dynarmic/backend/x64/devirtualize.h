@@ -38,7 +38,7 @@ template<typename T, typename P> inline T bit_cast_pointee(const P source_ptr) n
     return reinterpret_cast<T&>(dest);
 }
 
-}  // namespace impl
+}
 
 template<auto mfp>
 ArgCallback DevirtualizeGeneric(mcl::class_type<decltype(mfp)>* this_) {
@@ -54,10 +54,7 @@ ArgCallback DevirtualizeWindows(mcl::class_type<decltype(mfp)>* this_) {
 template<auto mfp>
 ArgCallback DevirtualizeItanium(mcl::class_type<decltype(mfp)>* this_) {
     struct MemberFunctionPointer {
-        /// For a non-virtual function, this is a simple function pointer.
-        /// For a virtual function, it is (1 + virtual table offset in bytes).
         u64 ptr;
-        /// The required adjustment to `this`, prior to the call.
         u64 adj;
     } mfp_struct = std::bit_cast<MemberFunctionPointer>(mfp);
 
@@ -86,5 +83,5 @@ ArgCallback Devirtualize(mcl::class_type<decltype(mfp)>* this_) {
 #endif
 }
 
-}  // namespace Backend::X64
-}  // namespace Dynarmic
+}
+}

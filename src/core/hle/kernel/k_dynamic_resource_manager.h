@@ -58,4 +58,4 @@ class KMemoryBlockSlabManager : public KDynamicResourceManager<KMemoryBlock> {};
 using KBlockInfoSlabHeap = typename KBlockInfoManager::DynamicSlabType;
 using KMemoryBlockSlabHeap = typename KMemoryBlockSlabManager::DynamicSlabType;
 
-} // namespace Kernel
+}

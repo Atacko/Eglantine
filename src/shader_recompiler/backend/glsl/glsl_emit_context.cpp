@@ -248,8 +248,6 @@ void SetupOutPerVertex(EmitContext& ctx, std::string& header) {
 }
 
 void SetupInPerVertex(EmitContext& ctx, std::string& header) {
-    // Currently only required for TessellationControl to adhere to
-    // ARB_separate_shader_objects requirements
     if (ctx.stage != Stage::TessellationControl) {
         return;
     }
@@ -272,7 +270,7 @@ void SetupInPerVertex(EmitContext& ctx, std::string& header) {
     }
     header += "}gl_in[gl_MaxPatchVertices];";
 }
-} // Anonymous namespace
+}
 
 EmitContext::EmitContext(IR::Program& program, Bindings& bindings, const Profile& profile_,
                          const RuntimeInfo& runtime_info_)
@@ -302,9 +300,6 @@ EmitContext::EmitContext(IR::Program& program, Bindings& bindings, const Profile
         stage_name = "gs";
         header += fmt::format("layout({})in;", InputPrimitive(runtime_info.input_topology));
         if (uses_geometry_passthrough) {
-            // Passthru REQUIRES the layout to be defined with a corresponding name, for our sanity
-            // we will just use `gl_in[]`, if you don't the driver will complain with:
-            // 0(56) : error C7593: Builtin block member gl_Position not found in redeclaration of in gl_PerVertex
             header += "layout(passthrough)in gl_PerVertex{vec4 gl_Position;}gl_in[];";
             break;
         } else if (program.is_geometry_passthrough && !profile.support_geometry_shader_passthrough) {
@@ -598,7 +593,6 @@ void EmitContext::DefineHelperFunctions() {
         header += func;
     }
     if (info.stores_indexed_attributes) {
-        // TODO
     }
 }
 
@@ -718,4 +712,4 @@ void EmitContext::DefineConstants() {
     }
 }
 
-} // namespace Shader::Backend::GLSL
+}

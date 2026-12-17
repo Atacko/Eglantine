@@ -71,4 +71,4 @@ bool DownMix6chTo2chCommand::Verify(const AudioRenderer::CommandListProcessor& p
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

@@ -30,4 +30,4 @@ std::string VecToString(Vec vec) {
     return fmt::format("v{}", static_cast<size_t>(vec));
 }
 
-}  // namespace Dynarmic::A64
+}

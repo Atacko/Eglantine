@@ -38,7 +38,7 @@ struct integer_of_size_impl<64> {
     using signed_type = std::make_signed_t<unsigned_type>;
 };
 
-}  // namespace detail
+}
 
 template<size_t size>
 using unsigned_integer_of_size = typename detail::integer_of_size_impl<size>::unsigned_type;
@@ -46,4 +46,4 @@ using unsigned_integer_of_size = typename detail::integer_of_size_impl<size>::un
 template<size_t size>
 using signed_integer_of_size = typename detail::integer_of_size_impl<size>::signed_type;
 
-}  // namespace mcl
+}

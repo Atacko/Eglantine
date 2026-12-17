@@ -26,4 +26,4 @@ void EmitUndefU64(EmitContext& ctx, IR::Inst& inst) {
     ctx.LongAdd("MOV.S64 {}.x,0;", inst);
 }
 
-} // namespace Shader::Backend::GLASM
+}

@@ -52,7 +52,7 @@ namespace {
 OGLProgram MakeProgram(std::string_view source) {
     return CreateProgram(source, GL_COMPUTE_SHADER);
 }
-} // Anonymous namespace
+}
 
 UtilShaders::UtilShaders(ProgramManager& program_manager_)
     : program_manager{program_manager_}, astc_decoder_program(MakeProgram(ASTC_DECODER_COMP)),
@@ -83,7 +83,6 @@ void UtilShaders::ASTCDecode(Image& image, const StagingBufferMap& map,
     glUniform2ui(1, tile_size.width, tile_size.height);
     glUniform1ui(8, VideoCore::Surface::IsPixelFormatSRGB(image.info.format));
 
-    // Ensure buffer data is valid before dispatching
     glFlush();
     for (const SwizzleParameters& swizzle : swizzles) {
         const size_t input_offset = swizzle.buffer_offset + map.offset;
@@ -102,7 +101,6 @@ void UtilShaders::ASTCDecode(Image& image, const StagingBufferMap& map,
         glUniform1ui(6, params.block_height_mask);
         glUniform1ui(7, params.native_tiling);
 
-        // ASTC texture data
         glBindBufferRange(GL_SHADER_STORAGE_BUFFER, BINDING_INPUT_BUFFER, map.buffer, input_offset,
                           image.guest_size_bytes - swizzle.buffer_offset);
         glBindImageTexture(BINDING_OUTPUT_IMAGE, image.StorageHandle(), swizzle.level, GL_TRUE, 0,
@@ -110,9 +108,6 @@ void UtilShaders::ASTCDecode(Image& image, const StagingBufferMap& map,
 
         glDispatchCompute(num_dispatches_x, num_dispatches_y, image.info.resources.layers);
     }
-    // Precautionary barrier to ensure the compute shader is done decoding prior to texture access.
-    // GL_TEXTURE_FETCH_BARRIER_BIT and GL_SHADER_IMAGE_ACCESS_BARRIER_BIT are used in a separate
-    // glMemoryBarrier call by the texture cache runtime
     glMemoryBarrier(GL_UNIFORM_BARRIER_BIT | GL_COMMAND_BARRIER_BIT | GL_PIXEL_BUFFER_BARRIER_BIT |
                     GL_TEXTURE_UPDATE_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT |
                     GL_SHADER_STORAGE_BARRIER_BIT | GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT);
@@ -320,4 +315,4 @@ GLenum StoreFormat(u32 bytes_per_block) {
     return GL_R8UI;
 }
 
-} // namespace OpenGL
+}

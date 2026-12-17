@@ -26,7 +26,7 @@ class SystemClock;
 class SteadyClock;
 class TimeZoneService;
 class ServiceManager;
-} // namespace Service::PSC::Time
+}
 
 namespace Service::Glue::Time {
 class FileTimestampWorker;
@@ -85,4 +85,4 @@ private:
     StandardSteadyClockResource& m_standard_steady_clock_resource;
     TimeZoneBinary& m_time_zone_binary;
 };
-} // namespace Service::Glue::Time
+}

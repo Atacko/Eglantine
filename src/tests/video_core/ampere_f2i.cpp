@@ -83,13 +83,13 @@ bool HasOpcode(const Shader::IR::Program& program, Shader::IR::Opcode op) {
     return false;
 }
 
-} // namespace
+}
 
 TEST_CASE("Ampere F2I round up preserves conversion mode", "[video_core][ampere]") {
     const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
     const Instruction ptr0{{0xff107624, 0x20U << 6, 0x078e00ff, Sched}};
     const Instruction ptr1{{0xff117624, 0x24U << 6, 0x078e00ff, Sched}};
-    const Instruction load_f{{0x00097919, 0, 33U << 8, Sched}}; // S2R R9 (non-constant bits -> float)
+    const Instruction load_f{{0x00097919, 0, 33U << 8, Sched}};
     const Instruction stg{{0x10007386, 6U, 0x0010a900U, Sched}};
 
     for (const bool is_signed : {false, true}) {
@@ -127,7 +127,6 @@ TEST_CASE("Ampere F2I applies abs and neg to constant-buffer sources", "[video_c
     const Instruction ptr1{{0xff117624, 0x24U << 6, 0x078e00ff, Sched}};
     const Instruction stg{{0x10007386, 21U, 0x0010a900U, Sched}};
 
-    // nvdisasm prints bit 62 as |c[..]| and bit 63 as -c[..] (U16 and truncating word forms).
     for (const u32 mode : {0x00212800U, 0x0021f100U}) {
         for (const u32 modifiers : {0U, 1U, 2U, 3U}) {
             const Instruction f2i{

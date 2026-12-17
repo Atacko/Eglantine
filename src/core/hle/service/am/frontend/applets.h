@@ -30,17 +30,17 @@ class PhotoViewerApplet;
 class ProfileSelectApplet;
 class SoftwareKeyboardApplet;
 class WebBrowserApplet;
-} // namespace Core::Frontend
+}
 
 namespace Kernel {
 class KernelCore;
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Service::NFP {
 enum class CabinetMode : u8;
-} // namespace Service::NFP
+}
 
 namespace Service::AM {
 
@@ -148,5 +148,5 @@ private:
     Core::System& system;
 };
 
-} // namespace Frontend
-} // namespace Service::AM
+}
+}

@@ -128,4 +128,4 @@ Result IAudioInManager::OpenAudioInProtocolSpecified(
     R_SUCCEED();
 }
 
-} // namespace Service::Audio
+}

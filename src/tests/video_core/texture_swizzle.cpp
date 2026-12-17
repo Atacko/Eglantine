@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The block-linear swizzle copies whole 16-byte runs when the pixel size allows it. This checks
-// that against a pixel-at-a-time reference, in both directions and with the native GOB twist.
 
 #include <array>
 #include <cstring>
@@ -155,7 +153,6 @@ void IncrPdep(u32& value) {
     value = ((value | ~mask) + swizzled_incr) & mask;
 }
 
-/// The original one-pixel-at-a-time loop: the reference the chunked path must match exactly.
 template <bool TO_LINEAR, u32 BYTES_PER_PIXEL>
 void ReferenceImpl(std::span<u8> output, std::span<const u8> input, u32 width, u32 height,
                    u32 depth, u32 block_height, u32 block_depth, u32 stride,
@@ -196,7 +193,6 @@ void ReferenceImpl(std::span<u8> output, std::span<const u8> input, u32 width, u
     }
 }
 
-/// Mirrors the public wrapper: normalise the pixel size, then run the reference loop.
 template <bool TO_LINEAR>
 void ReferenceSwizzle(std::span<u8> output, std::span<const u8> input, u32 bytes_per_pixel,
                       u32 width, u32 height, u32 depth, u32 block_height, u32 block_depth,
@@ -254,8 +250,6 @@ void CheckShape(const Shape& shape, u32 seed) {
                           shape.bytes_per_pixel;
     const size_t tiled = CalculateSize(true, shape.bytes_per_pixel, shape.width, shape.height,
                                        shape.depth, shape.block_height, shape.block_depth);
-    // CalculateSize does not know about stride_alignment, so a padded row can reach past it, and
-    // the extra room also catches a copy that runs one byte over the end.
     constexpr size_t Slack = size_t{1} << 20;
     const std::vector<u8> tiled_in = RandomBytes(tiled + Slack, seed);
 
@@ -281,7 +275,7 @@ void CheckShape(const Shape& shape, u32 seed) {
     REQUIRE(memcmp(got_tiled.data(), want_tiled.data(), want_tiled.size()) == 0);
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Texture swizzle matches the per-pixel reference", "[video_core][textures]") {
     u32 seed = 0;

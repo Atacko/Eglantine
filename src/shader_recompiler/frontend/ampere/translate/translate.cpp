@@ -10,7 +10,7 @@ namespace Shader::Ampere {
 
 namespace {
 thread_local const std::vector<RegisterTap>* register_taps{};
-} // Anonymous namespace
+}
 
 void SetRegisterTaps(const std::vector<RegisterTap>* taps) {
     register_taps = taps;
@@ -51,9 +51,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         if (index >= code.size()) {
             break;
         }
-        // The low-level renderer works around a missing ground-height map in this shader.
-        // On NVN, zero is also a valid ground and water height. Preserve the game's
-        // saturate((water - ground) * 20) in R4 instead of forcing full waves there.
         if (mkw_zero_depth_fallback && index == (0x2d0U / sizeof(Instruction)) &&
             !env.IsNvnHleProgram()) {
             const IR::U32 both_zero = visitor.ir.BitwiseOr(visitor.R(8U), visitor.R(9U));
@@ -79,16 +76,14 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         const Instruction& insn = code[index];
         const u32 pred_bits = insn.Bits(12, 4);
         if (pred_bits == 15U) {
-            continue; // @!PT: never executes
+            continue;
         }
         if (pred_bits != 7U && CanIfConvertPredicated(insn)) {
             visitor.SetActiveGuard(visitor.EvalGuard(insn));
         }
         const u32 opcode = insn.Bits(0, 12);
         switch (opcode) {
-        // Control flow handled cleanly by Ampere::Flow::CFG
         case 0x947: case 0x944: case 0x950: case 0x949: case 0x958: case 0x95b:
-        // Reconvergence / NOP / geometry exit no-ops
         case 0x918: case 0x945: case 0x941: case 0x942: case 0x948: case 0x348:
         case 0xf55: case 0xf56: case 0x357: case 0x957:
             break;
@@ -96,7 +91,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.EXIT();
             break;
 
-        // Moves, constant loads, special registers
         case 0x202: case 0x802: case 0xa02: case 0xc02:
             visitor.MOV(insn);
             break;
@@ -122,7 +116,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.LEPC(insn, index);
             break;
 
-        // Integer add, LEA, abs, min/max
         case 0x210: case 0x810: case 0xa10: case 0xc10: case 0x290: case 0x890:
             visitor.IADD3(insn);
             break;
@@ -136,7 +129,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.IMNMX(insn);
             break;
 
-        // Integer multiply & dot product
         case 0x224: case 0x424: case 0x624: case 0x824: case 0xa24: case 0xc24: case 0xe24:
         case 0x2a4: case 0x4a4: case 0x8a4:
             visitor.IMAD(insn);
@@ -149,7 +141,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.IDP2A(insn);
             break;
 
-        // Logic & bit manipulation
         case 0x212: case 0x812: case 0xa12: case 0xc12: case 0x292: case 0x892:
             visitor.LOP3(insn);
             break;
@@ -176,7 +167,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.BREV(insn);
             break;
 
-        // Predicate & select
         case 0x20c: case 0x80c: case 0xa0c: case 0xc0c: case 0x28c: case 0x88c:
             visitor.ISETP(insn);
             break;
@@ -199,7 +189,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.CSMTEST(insn);
             break;
 
-        // Warp & uniform
         case 0x806: case 0x886:
             visitor.VOTE(insn);
             break;
@@ -210,7 +199,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.REDUX(insn);
             break;
 
-        // Floating-point ALU & fragment interpolation (Tier 2)
         case 0x223: case 0x423: case 0x623: case 0x823: case 0xa23: case 0xc23: case 0xe23:
             visitor.FFMA(insn);
             break;
@@ -239,7 +227,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.FSETP(insn);
             break;
 
-        // FP16 ALU, scalar/packed conversions, and swizzled FP add
         case 0x304:
             visitor.F2F(insn);
             break;
@@ -303,7 +290,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.I2FP(insn);
             break;
 
-        // Memory, atomics, barriers, attributes, geometry OUT, stage buffers
         case 0x381: case 0x981:
             visitor.LDG(insn);
             break;
@@ -368,7 +354,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.ISBE(insn);
             break;
 
-        // Texture operations (Tier 2)
         case 0xb60: case 0xf60: case 0x361:
             visitor.TEX(insn);
             break;
@@ -388,7 +373,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.TXQ(insn);
             break;
 
-        // Surface and warp operations (Tier 2)
         case 0xb97:
             visitor.SULD(insn);
             break;
@@ -411,7 +395,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.MATCH_ALL(insn);
             break;
 
-        // Tensor / matrix operations (Tier 2)
         case 0x23a:
             visitor.MOVM(insn);
             break;
@@ -430,4 +413,4 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
     }
 }
 
-} // namespace Shader::Ampere
+}

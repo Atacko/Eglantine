@@ -125,4 +125,4 @@ void EmitTensorMulAdd(EmitContext& ctx, IR::Inst& inst, const IR::Value& a, cons
     NotImplemented();
 }
 
-} // namespace Shader::Backend::GLSL
+}

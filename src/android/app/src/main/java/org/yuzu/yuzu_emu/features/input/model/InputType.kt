@@ -3,7 +3,6 @@
 
 package org.yuzu.yuzu_emu.features.input.model
 
-// Must match the corresponding enum in input_common/main.h
 enum class InputType(val int: Int) {
     None(0),
     Button(1),

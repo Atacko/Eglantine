@@ -115,7 +115,6 @@ struct GPU::Impl {
     }
 
     void ReleaseDispatchedChannel(s32 channel) {
-        // Unmaps following close still use the last bound channel's cache state.
         if (channel == bound_channel) {
             closed_bound_channel = channel;
             return;
@@ -134,28 +133,22 @@ struct GPU::Impl {
         }
         if (retired->initialized) {
             renderer->ReadRasterizer()->ReleaseChannel(channel);
-            // Address-space entries and cached renderer objects retain pointers into the channel.
             retired_channels.push_back(std::move(retired));
             LOG_DEBUG(HW_GPU, "Released cache state for GPU channel {}", channel);
         }
     }
 
-    /// Binds a renderer to the GPU.
     void BindRenderer(std::unique_ptr<VideoCore::RendererBase> renderer_) {
         renderer = std::move(renderer_);
         system.Host1x().memory_manager.BindInterface(renderer->ReadRasterizer());
         system.Host1x().gmmu_manager.BindRasterizer(renderer->ReadRasterizer());
     }
 
-    /// Flush all current written commands into the host GPU for execution.
     void FlushCommands() {
         renderer->ReadRasterizer()->FlushCommands();
     }
 
-    /// Synchronizes CPU writes with Host GPU memory.
     void InvalidateGPUCache() {
-        // Runs at every fence (~17k/s), on more than one thread: avoid creating std::function and
-        // taking each manager's locks when no manager has pending writes.
         if (std::ranges::none_of(system.GetGPUDirtyMemoryManager(),
                                  &Core::GPUDirtyMemoryManager::MayHavePending)) {
             return;
@@ -177,13 +170,11 @@ struct GPU::Impl {
         }
     }
 
-    /// Signal the ending of command list.
     void OnCommandListEnd() {
         renderer->ReadRasterizer()->ReleaseFences(false);
         Settings::UpdateGPUAccuracy();
     }
 
-    /// Request a host GPU memory flush from the CPU.
     template <typename Func>
     [[nodiscard]] u64 RequestSyncOperation(Func&& action) {
         std::unique_lock lck{sync_request_mutex};
@@ -193,7 +184,6 @@ struct GPU::Impl {
         return fence;
     }
 
-    /// Obtains current flush request fence id.
     [[nodiscard]] u64 CurrentSyncRequestFence() const {
         return current_sync_fence.load(std::memory_order_relaxed);
     }
@@ -209,10 +199,7 @@ struct GPU::Impl {
         WaitForSyncOperation(fence);
     }
 
-    /// Tick pending requests within the GPU.
     void TickWork() {
-        // Nx2Perf draw_preamble: the flag is set under the mutex with every enqueue and cleared
-        // under it only once the list is empty, so an empty list skips the mutex.
         static const bool fast_check =
             VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::DrawPreamble);
         if (fast_check && !has_sync_requests.load(std::memory_order_acquire)) {
@@ -238,8 +225,6 @@ struct GPU::Impl {
                                 present_ns.load(std::memory_order_relaxed));
     }
 
-    /// Whether the running title keeps GPU tick timestamps (UsesLegacyAmpereTimestamps). Known
-    /// once the application process exists; until then (program id 0) nanoseconds are used.
     [[nodiscard]] bool LegacyTimestamps() const {
         s8 known = legacy_timestamps.load(std::memory_order_relaxed);
         if (known < 0) {
@@ -259,9 +244,6 @@ struct GPU::Impl {
         system.GetPerfStats().EndGameFrame();
     }
 
-    /// Performs any additional setup necessary in order to begin GPU emulation.
-    /// This can be used to launch any necessary threads and register any necessary
-    /// core timing events.
     void Start() {
         Settings::UpdateGPUAccuracy();
         gpu_thread.StartThread(*renderer, renderer->Context(), scheduler);
@@ -274,7 +256,6 @@ struct GPU::Impl {
         sync_cv.notify_all();
     }
 
-    /// Obtain the CPU Context
     void ObtainContext() {
         if (!cpu_context) {
             cpu_context = renderer->GetRenderWindow().CreateSharedContext();
@@ -282,7 +263,6 @@ struct GPU::Impl {
         cpu_context->MakeCurrent();
     }
 
-    /// Release the CPU Context
     void ReleaseContext() {
         cpu_context->DoneCurrent();
     }
@@ -301,8 +281,6 @@ struct GPU::Impl {
     }
 
     void PushGPUEntries(s32 channel, Tegra::CommandList&& entries) {
-        // Yoshi's first movie color pass can read invalid TICs for the textures bound at
-        // cbuf 3 offsets 0x0 and 0x8 when submissions run ahead.
         const bool sync_movie = is_async &&
                                 system.GetApplicationProcessProgramID() == Settings::YoshiProgramId &&
                                 Settings::values.yoshi_sync_movie_submits.GetValue() &&
@@ -310,8 +288,6 @@ struct GPU::Impl {
         gpu_thread.SubmitList(channel, std::move(entries), is_async && !sync_movie);
     }
 
-    // Queued without waiting, also with synchronous GPU: callers hold nx2:gpu locks that the GPU
-    // back thread takes while running the map (flushes write back into sparse regions).
     void RunInOrder(std::function<void()>&& func) {
         gpu_thread.Run(std::move(func), true);
     }
@@ -331,7 +307,7 @@ struct GPU::Impl {
                 std::erase_if(pending_maps, [id](const PendingMap& map) { return map.id == id; });
                 pending_map_count.store(pending_maps.size(), std::memory_order_release);
             },
-            true, true); // not waited for, as in RunInOrder
+            true, true);
     }
 
     bool IsMapPending(GPUVAddr gpu_addr, u64 size) const {
@@ -344,7 +320,6 @@ struct GPU::Impl {
         });
     }
 
-    /// Notify rasterizer that any caches of the specified region should be flushed to Switch memory
     void FlushRegion(DAddr addr, u64 size) {
         gpu_thread.FlushRegion(addr, size, is_async);
     }
@@ -355,8 +330,6 @@ struct GPU::Impl {
             return raster_area;
         }
         raster_area.preemtive = true;
-        // A guest CPU read of GPU-written memory (reactive flushing): count them, they decide
-        // whether buffer data must be copied back at every fence (EDEN_NX2_BUFFER_DOWNLOADS).
         if (static std::atomic<u64> reads{}; (reads.fetch_add(1, std::memory_order_relaxed) & 63) == 0) {
             LOG_INFO(HW_GPU, "CPU read of GPU-written memory [{:#x}, {:#x}) ({} so far)",
                      raster_area.start_address, raster_area.end_address,
@@ -372,7 +345,6 @@ struct GPU::Impl {
         const auto started = readback_stats ? Clock::now() : Clock::time_point{};
         const u64 fence = RequestSyncOperation([this, raster_area]() {
             const auto issuing = readback_stats ? Clock::now() : Clock::time_point{};
-            // Apply collected guest writes before downloading GPU data over guest memory.
             InvalidateGPUCache();
             renderer->ReadRasterizer()->FlushRegion(raster_area.start_address, raster_area.end_address - raster_area.start_address);
             if (readback_stats) {
@@ -396,7 +368,6 @@ struct GPU::Impl {
         return raster_area;
     }
 
-    /// Notify rasterizer that any caches of the specified region should be invalidated
     void InvalidateRegion(DAddr addr, u64 size, bool preserve_gpu_writes) {
         if (preserve_gpu_writes) {
             VideoCore::RasterizerInterface* rasterizer = renderer->ReadRasterizer();
@@ -417,7 +388,6 @@ struct GPU::Impl {
         return renderer->ReadRasterizer()->OnCPUWrite(addr, size);
     }
 
-    /// Notify rasterizer that any caches of the specified region should be flushed and invalidated
     void FlushAndInvalidateRegion(DAddr addr, u64 size) {
         gpu_thread.FlushAndInvalidateRegion(addr, size, is_async);
     }
@@ -487,14 +457,11 @@ struct GPU::Impl {
 
     Core::System& system;
 
-    /// Declared before the renderer so it outlives the renderer's workers that report to it.
     VideoCore::LoadProgressSink load_progress;
     const bool use_nvdec;
 
     s32 new_channel_id{1};
-    /// Shader build notifier
     VideoCore::ShaderNotify shader_notify;
-    /// When true, we are about to shut down emulation session, so terminate outstanding tasks
     std::atomic_bool shutting_down{};
 
     std::array<std::atomic<u32>, Service::Nvidia::MaxSyncPoints> syncpoints{};
@@ -514,7 +481,6 @@ struct GPU::Impl {
     mutable std::atomic<s8> legacy_timestamps{-1};
     u64 last_sync_fence{};
 
-    // Maps queued by MapInOrder and not run yet, by the GPU addresses they change.
     struct PendingMap {
         u64 id;
         GPUVAddr begin;
@@ -544,7 +510,6 @@ struct GPU::Impl {
     std::mutex request_swap_mutex;
     u64 pending_composite_fence{};
 
-    // Destroy the GPU thread, then the renderer, while their channel state is still alive.
     std::unique_ptr<VideoCore::RendererBase> renderer;
     VideoCommon::GPUThread::ThreadManager gpu_thread;
 };
@@ -621,12 +586,10 @@ void GPU::TickWork() {
     impl->TickWork();
 }
 
-/// Gets a mutable reference to the Host1x interface
 Host1x::Host1x& GPU::Host1x() {
     return impl->system.Host1x();
 }
 
-/// Gets an immutable reference to the Host1x interface.
 const Host1x::Host1x& GPU::Host1x() const {
     return impl->system.Host1x();
 }
@@ -776,4 +739,4 @@ void GPU::FlushAndInvalidateRegion(DAddr addr, u64 size) {
     impl->FlushAndInvalidateRegion(addr, size);
 }
 
-} // namespace Tegra
+}

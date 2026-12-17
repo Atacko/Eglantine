@@ -444,10 +444,10 @@ void LoopProcess(Core::System& system) {
 
     server_manager->RegisterNamedService("lr", std::make_shared<LR>(system));
     server_manager->RegisterNamedService("ncm", std::make_shared<NCM>(system));
-    if (1 /* not retail */) {
+    if (1 ) {
         server_manager->RegisterNamedService("ncm:v", std::make_shared<NCM_V>(system));
     }
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::NCM
+}

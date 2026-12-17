@@ -185,4 +185,4 @@ SPL_MANU::SPL_MANU(Core::System& system_, std::shared_ptr<Module> module_)
 
 SPL_MANU::~SPL_MANU() = default;
 
-} // namespace Service::SPL
+}

@@ -13,16 +13,12 @@
 #include <string>
 #include "common/settings.h"
 
-// May be defined on command line by system provided packages (FreeBSD devel/simpleini)
-// but if building from source, it will not be defined, so just do it conditionally.
-// Should probably define on CMake anyways but eh
 #ifndef SI_NO_CONVERSION
 #   define SI_NO_CONVERSION 1
 #endif
 #include <SimpleIni.h>
 #include <boost/algorithm/string/replace.hpp>
 
-// Workaround for conflicting definition in libloaderapi.h caused by SimpleIni
 #undef LoadString
 #undef CreateFile
 #undef DeleteFile
@@ -50,8 +46,6 @@ public:
 
     [[nodiscard]] bool Exists(const std::string& section, const std::string& key) const;
 
-    /// Reads one global setting from <config dir>/<config_name>.ini, for a setting that must
-    /// apply before the config loads. Leaves it unchanged when the file doesn't set it.
     static void ReadGlobalSettingEarly(const std::string& config_name,
                                        Settings::BasicSetting& setting);
 
@@ -68,16 +62,8 @@ protected:
 
     void Reload();
 
-    /**
-     * Derived config classes must implement this so they can reload all platform-specific
-     * values and global ones.
-     */
     virtual void ReloadAllValues() = 0;
 
-    /**
-     * Derived config classes must implement this so they can save all platform-specific
-     * and global values.
-     */
     virtual void SaveAllValues() = 0;
 
     void ReadValues();
@@ -86,7 +72,6 @@ protected:
     void ReadTouchscreenValues();
     void ReadMotionTouchValues();
 
-    // Read functions bases off the respective config section names.
     void ReadAudioValues();
     void ReadControlValues();
     void ReadCoreValues();
@@ -103,7 +88,6 @@ protected:
     void ReadNetworkValues();
     void ReadLibraryAppletValues();
 
-    // Read platform specific sections
     virtual void ReadHidbusValues() = 0;
     virtual void ReadDebugControlValues() = 0;
     virtual void ReadPathValues() = 0;
@@ -118,7 +102,6 @@ protected:
     void SaveTouchscreenValues();
     void SaveMotionTouchValues();
 
-    // Save functions based off the respective config section names.
     void SaveAudioValues();
     void SaveControlValues();
     void SaveCoreValues();
@@ -134,7 +117,6 @@ protected:
     void SaveWebServiceValues();
     void SaveLibraryAppletValues();
 
-    // Save platform specific sections
     virtual void SaveHidbusValues() = 0;
     virtual void SaveDebugControlValues() = 0;
     virtual void SavePathValues() = 0;
@@ -146,12 +128,6 @@ protected:
 
     virtual std::vector<Settings::BasicSetting*>& FindRelevantList(Settings::Category category) = 0;
 
-    /**
-     * Reads a setting from the qt_config.
-     *
-     * @param key The setting's identifier
-     * @param default_value The value to use when the setting is not already present in the config
-     */
     bool ReadBooleanSetting(const std::string& key,
                             std::optional<bool> default_value = std::nullopt);
     s64 ReadIntegerSetting(const std::string& key, std::optional<s64> default_value = std::nullopt);
@@ -162,15 +138,6 @@ protected:
     std::string ReadStringSetting(const std::string& key,
                                   std::optional<std::string> default_value = std::nullopt);
 
-    /**
-     * Writes a setting to the qt_config.
-     *
-     * @param key The setting's idetentifier
-     * @param value Value of the setting
-     * @param default_value Default of the setting if not present in config
-     * @param use_global Specifies if the custom or global config should be in use, for custom
-     * configs
-     */
     void WriteBooleanSetting(const std::string& key, const bool& value,
                              const std::optional<bool>& default_value = std::nullopt,
                              const std::optional<bool>& use_global = std::nullopt);

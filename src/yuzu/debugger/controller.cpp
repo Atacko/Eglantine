@@ -23,7 +23,6 @@ ControllerDialog::ControllerDialog(Core::HID::HIDCore& hid_core_,
     setWindowTitle(tr("Controller P1"));
     resize(500, 350);
     setMinimumSize(500, 350);
-    // Enable the maximize button
     setWindowFlags(windowFlags() | Qt::WindowMaximizeButtonHint);
 
     widget = new PlayerControlPreview(this);
@@ -32,8 +31,6 @@ ControllerDialog::ControllerDialog(Core::HID::HIDCore& hid_core_,
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(widget);
 
-    // Configure focus so that widget is focusable and the dialog automatically forwards focus to
-    // it.
     setFocusProxy(widget);
     widget->setFocusPolicy(Qt::StrongFocus);
     widget->setFocus();
@@ -43,7 +40,6 @@ void ControllerDialog::refreshConfiguration() {
     UnloadController();
     auto* player_1 = hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1);
     auto* handheld = hid_core.GetEmulatedController(Core::HID::NpadIdType::Handheld);
-    // Display the correct controller
     controller = handheld->IsConnected() ? handheld : player_1;
 
     Core::HID::ControllerUpdateCallback engine_callback{
@@ -89,7 +85,6 @@ void ControllerDialog::hideEvent(QHideEvent* ev) {
 }
 
 void ControllerDialog::ControllerUpdate(Core::HID::ControllerTriggerType type) {
-    // TODO(german77): Remove TAS from here
     switch (type) {
     case Core::HID::ControllerTriggerType::Button:
     case Core::HID::ControllerTriggerType::Stick: {

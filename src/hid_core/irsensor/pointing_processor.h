@@ -13,20 +13,15 @@ public:
     explicit PointingProcessor(Core::IrSensor::DeviceFormat& device_format);
     ~PointingProcessor() override;
 
-    // Called when the processor is initialized
     void StartProcessor() override;
 
-    // Called when the processor is suspended
     void SuspendProcessor() override;
 
-    // Called when the processor is stopped
     void StopProcessor() override;
 
-    // Sets config parameters of the camera
     void SetConfig(Core::IrSensor::PackedPointingProcessorConfig config);
 
 private:
-    // This is nn::irsensor::PointingProcessorConfig
     struct PointingProcessorConfig {
         Core::IrSensor::IrsRect window_of_interest;
     };
@@ -58,4 +53,4 @@ private:
     Core::IrSensor::DeviceFormat& device;
 };
 
-} // namespace Service::IRS
+}

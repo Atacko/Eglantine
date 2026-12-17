@@ -17,7 +17,6 @@ using VideoCore::Surface::PixelFormat;
 using Color = std::array<int, 3>;
 using Block = std::array<u8, 64>;
 
-// The bit layouts and modifier tables are defined in the Khronos Data Format Specification.
 constexpr int COLOR_MODIFIER[8][4] = {
     {2, 8, -2, -8},     {5, 17, -5, -17},   {9, 29, -9, -29},     {13, 42, -13, -42},
     {18, 60, -18, -60}, {24, 80, -24, -80}, {33, 106, -33, -106}, {47, 183, -47, -183},
@@ -96,7 +95,6 @@ void DecodeColor(const u8* data, Block& block, bool punchthrough) {
 
     std::array<std::array<Color, 4>, 2> palette;
     if (differential && (second[0] < 0 || second[0] > 31)) {
-        // T mode stores its first red component in two fields.
         first =
             ExpandColor({((data[0] & 24) >> 1) | (data[0] & 3), data[1] >> 4, data[1] & 15}, 4, 4);
         second = ExpandColor({data[2] >> 4, data[2] & 15, data[3] >> 4}, 4, 4);
@@ -104,7 +102,6 @@ void DecodeColor(const u8* data, Block& block, bool punchthrough) {
         palette[0] = {first, OffsetColor(second, distance), second, OffsetColor(second, -distance)};
         palette[1] = palette[0];
     } else if (differential && (second[1] < 0 || second[1] > 31)) {
-        // H mode takes the low bit of the distance index from the color order.
         first = ExpandColor({(data[0] >> 3) & 15, ((data[0] & 7) << 1) | ((data[1] >> 4) & 1),
                              (data[1] & 8) | ((data[1] & 3) << 1) | (data[2] >> 7)},
                             4, 4);
@@ -181,7 +178,7 @@ void DecodeChannel(const u8* data, Block& block, u32 texel_bytes, u32 offset, bo
     }
 }
 
-} // namespace
+}
 
 void DecompressEtc2(std::span<const u8> input, std::span<u8> output, BufferImageCopy& copy,
                     PixelFormat format) {
@@ -235,4 +232,4 @@ void DecompressEtc2(std::span<const u8> input, std::span<u8> output, BufferImage
     copy.buffer_size = slices * texel_slice;
 }
 
-} // namespace VideoCommon
+}

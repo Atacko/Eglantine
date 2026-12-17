@@ -27,4 +27,4 @@ constexpr Result ResultLocalCommunicationIdNotFound{ErrorModule::LDN, 97};
 constexpr Result ResultLocalCommunicationVersionTooLow{ErrorModule::LDN, 113};
 constexpr Result ResultLocalCommunicationVersionTooHigh{ErrorModule::LDN, 114};
 
-} // namespace Service::LDN
+}

@@ -29,5 +29,5 @@ using BlockTranslator = std::function<void(IR::Block* block, u32 begin, u32 end)
                                               ObjectPool<IR::Block>& block_pool, Environment& env,
                                               Flow::CFG& cfg, const HostTranslateInfo& host_info);
 
-} // namespace Maxwell
-} // namespace Shader
+}
+}

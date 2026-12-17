@@ -302,4 +302,4 @@ std::string Jit::Disassemble() const {
     return impl->Disassemble();
 }
 
-}  // namespace Dynarmic::A64
+}

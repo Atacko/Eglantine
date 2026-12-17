@@ -48,12 +48,10 @@ public:
 
     ~KScopedResourceReservation() noexcept {
         if (m_limit && m_value && m_succeeded) {
-            // Resource was not committed, release the reservation.
             m_limit->Release(m_kernel, m_resource, m_value);
         }
     }
 
-    /// Commit the resource reservation, destruction of this object does not release the resource
     void Commit() {
         m_limit = nullptr;
     }
@@ -70,4 +68,4 @@ private:
     bool m_succeeded{};
 };
 
-} // namespace Kernel
+}

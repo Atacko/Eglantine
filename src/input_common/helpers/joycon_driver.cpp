@@ -60,16 +60,13 @@ Common::Input::DriverResult JoyconDriver::InitializeDevice() {
     std::scoped_lock lock{mutex};
     disable_input_thread = true;
 
-    // Reset Counters
     error_counter = 0;
     hidapi_handle->packet_counter = 0;
 
-    // Reset external device status
     starlink_connected = false;
     ring_connected = false;
     amiibo_detected = false;
 
-    // Set HW default configuration
     vibration_enabled = true;
     motion_enabled = true;
     hidbus_enabled = false;
@@ -82,7 +79,6 @@ Common::Input::DriverResult JoyconDriver::InitializeDevice() {
     accelerometer_sensitivity = Joycon::AccelerometerSensitivity::G8;
     accelerometer_performance = Joycon::AccelerometerPerformance::HZ100;
 
-    // Initialize HW Protocols
     calibration_protocol = std::make_unique<CalibrationProtocol>(hidapi_handle);
     generic_protocol = std::make_unique<GenericProtocol>(hidapi_handle);
     irs_protocol = std::make_unique<IrsProtocol>(hidapi_handle);
@@ -90,9 +86,7 @@ Common::Input::DriverResult JoyconDriver::InitializeDevice() {
     ring_protocol = std::make_unique<RingConProtocol>(hidapi_handle);
     rumble_protocol = std::make_unique<RumbleProtocol>(hidapi_handle);
 
-    // Get fixed joycon info
     if (generic_protocol->GetVersionNumber(version) != Common::Input::DriverResult::Success) {
-        // If this command fails the device doesn't accept configuration commands
         input_only_device = true;
     }
 
@@ -100,7 +94,6 @@ Common::Input::DriverResult JoyconDriver::InitializeDevice() {
         generic_protocol->SetLowPowerMode(false);
         generic_protocol->GetColor(color);
         if (handle_device_type == ControllerType::Pro) {
-            // Some 3rd party controllers aren't pro controllers
             generic_protocol->GetControllerType(device_type);
         } else {
             device_type = handle_device_type;
@@ -110,22 +103,17 @@ Common::Input::DriverResult JoyconDriver::InitializeDevice() {
 
     supported_features = GetSupportedFeatures();
 
-    // Get Calibration data
     calibration_protocol->GetLeftJoyStickCalibration(left_stick_calibration);
     calibration_protocol->GetRightJoyStickCalibration(right_stick_calibration);
     calibration_protocol->GetImuCalibration(motion_calibration);
 
-    // Set led status
     generic_protocol->SetLedBlinkPattern(static_cast<u8>(1 + port));
 
-    // Apply HW configuration
     SetPollingMode();
 
-    // Initialize joycon poller
     joycon_poller = std::make_unique<JoyconPoller>(device_type, left_stick_calibration,
                                                    right_stick_calibration, motion_calibration);
 
-    // Start polling for data
     is_connected = true;
     if (!input_thread_running) {
         input_thread =
@@ -141,7 +129,6 @@ void JoyconDriver::InputThread(std::stop_token stop_token) {
     Common::SetCurrentThreadName("JoyconInput");
     input_thread_running = true;
 
-    // Max update rate is 5ms, ensure we are always able to read a bit faster
     constexpr int ThreadDelay = 3;
     std::vector<u8> buffer(MaxBufferSize);
 
@@ -153,8 +140,6 @@ void JoyconDriver::InputThread(std::stop_token stop_token) {
             continue;
         }
 
-        // By disabling the input thread we can ensure custom commands will succeed as no package is
-        // skipped
         if (!disable_input_thread) {
             status = SDL_hid_read_timeout(hidapi_handle->handle, buffer.data(), buffer.size(),
                                           ThreadDelay);
@@ -172,7 +157,6 @@ void JoyconDriver::InputThread(std::stop_token stop_token) {
             last_vibration_result = rumble_protocol->SendVibration(vibration_value);
         }
 
-        // We can't keep up with vibrations. Start skipping.
         while (vibration_queue.Size() > 6) {
             vibration_queue.Pop();
         }
@@ -188,8 +172,6 @@ void JoyconDriver::InputThread(std::stop_token stop_token) {
 void JoyconDriver::OnNewData(std::span<u8> buffer) {
     const auto report_mode = static_cast<ReportMode>(buffer[0]);
 
-    // Packages can be a little bit inconsistent. Average the delta time to provide a smoother
-    // motion experience
     switch (report_mode) {
     case ReportMode::STANDARD_FULL_60HZ:
     case ReportMode::NFC_IR_MODE_60HZ:
@@ -213,7 +195,6 @@ void JoyconDriver::OnNewData(std::span<u8> buffer) {
         .accelerometer_sensitivity = accelerometer_sensitivity,
     };
 
-    // TODO: Remove this when calibration is properly loaded and not calculated
     if (ring_connected && report_mode == ReportMode::STANDARD_FULL_60HZ) {
         InputReportActive data{};
         memcpy(&data, buffer.data(), sizeof(InputReportActive));
@@ -347,12 +328,10 @@ Common::Input::DriverResult JoyconDriver::SetPollingMode() {
         LOG_ERROR(Input, "Error enabling passive mode");
     }
 
-    // Default Mode
     const auto result = generic_protocol->EnableActiveMode();
     if (result != Common::Input::DriverResult::Success) {
         LOG_ERROR(Input, "Error enabling active mode");
     }
-    // Switch calls this function after enabling active mode
     generic_protocol->TriggersElapsed();
 
     return result;
@@ -388,7 +367,6 @@ bool JoyconDriver::IsInputThreadValid() const {
     if (hidapi_handle->handle == nullptr) {
         return false;
     }
-    // Controller is not responding. Terminate connection
     if (error_counter > MaxErrorCount) {
         return false;
     }
@@ -400,11 +378,9 @@ bool JoyconDriver::IsPayloadCorrect(int status, std::span<const u8> buffer) {
         error_counter++;
         return false;
     }
-    // There's no new data
     if (status == 0) {
         return false;
     }
-    // No reply ever starts with zero
     if (buffer[0] == 0x00) {
         error_counter++;
         return false;
@@ -725,4 +701,4 @@ Common::Input::DriverResult JoyconDriver::GetSerialNumber(SDL_hid_device_info* d
     return Common::Input::DriverResult::Success;
 }
 
-} // namespace InputCommon::Joycon
+}

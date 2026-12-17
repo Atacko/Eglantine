@@ -21,6 +21,18 @@ For environment-variable workarounds, set the variable only for a single test la
 | --- | --- |
 | Reported problems include AMD GPU crashes or hangs, freezes during loading or races, stutter/performance drops, and rendering issues such as dark, missing, flickering, or corrupted graphics. Some symptoms are specific to a build, GPU, driver, or scene. | On AMD, if the game crashes, hangs, or has mesh-related rendering problems, try `EDEN_NX2_NO_MESH=1` for one launch. It skips task/mesh draws, so some mesh effects will be missing. For deadlocks/freezes, try **Performance > GPU > Wait for the frame fence on the host** (or `EDEN_NX2_FENCE_WAIT=host`); that control is only offered on AMD. If the symptom is freezes every 10–15 minutes, the semaphore-mirror fix [#979](https://github.com/Eglantine-Community/Eglantine/issues/979), present in builds newer than `daily-20261130`, is the current candidate for them; it is unconditional, with no setting or environment variable involved. For VRAM pressure on 8/12 GB cards, the texture-cache thresholds `EDEN_NX2_TC_EXPECTED_MIB` and `EDEN_NX2_TC_CRITICAL_MIB` have been reported as useful, but increase cautiously: overly high values can make out-of-memory problems worse. On AMD's proprietary Windows driver the fused ASTC transcode produced dark grid/UV-seam corruption ([#969](https://github.com/Eglantine-Community/Eglantine/issues/969)); builds newer than `daily-20261130` skip it automatically on that driver, and `EDEN_NX2_ASTC_FUSED=1` forces it back for testing, with the two-pass path used otherwise. `daily-20261130` itself still uses the fused path. |
 
+On the emulated GPU, **full-screen movies** such as the Mushroom Cup
+intro follow the game's 60 Hz display clock even with the speed limit disabled or
+set above 100%. The game returns to the selected speed after the movie. This
+applies to decoded movies at least 1920 pixels wide. Small menu previews and
+real-time scenes keep the usual pacing.
+
+With the optional 1.9.0 High Refresh add-on and dynamic FPS enabled, the **pause
+menu can miss button presses** above 60 FPS. If this happens,
+enable the standard speed limit at 100% while using the menus. The add-on schedules
+gameplay updates separately from rendering. Disabling it while keeping a raised
+speed limit can speed up the game.
+
 **GPU thread split:** The split stays on for this title. A scheduler ownership fix keeps it from wedging when free-roam content streams; races measured about 39 FPS and Crown City free roam about 20 FPS on an RTX 4060 Laptop (1×, Low accuracy). No setting is needed.
 
 **Recommended settings:** On Vulkan, try **VSync: Mailbox** if races hover around 20 FPS with FIFO. The Mario Kart World recommended-settings preset offers Mailbox, which falls back to FIFO when the display surface does not support it. In a docked Mario Bros. Circuit replay on a Linux RTX 4060 Laptop GPU, the same 780-frame input route ran at 19.3 presents/s with FIFO and 36.9 with Mailbox. If you already applied recommended settings, reapply them or change VSync in the game's graphics properties. Keep mesh draws enabled unless testing the AMD workaround above, and change texture-cache thresholds only when investigating VRAM pressure.

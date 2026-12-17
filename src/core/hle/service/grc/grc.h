@@ -14,4 +14,4 @@ namespace Service::GRC {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::GRC
+}

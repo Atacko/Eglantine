@@ -67,19 +67,19 @@ static bool LoadByteImmediate(TranslatorVisitor& v, Reg n, Reg t, bool P, bool U
     return true;
 }
 
-bool TranslatorVisitor::thumb32_PLD_lit(bool /*U*/, Imm<12> /*imm12*/) {
+bool TranslatorVisitor::thumb32_PLD_lit(bool , Imm<12> ) {
     return PLDHandler(*this, false);
 }
 
-bool TranslatorVisitor::thumb32_PLD_imm8(bool W, Reg /*n*/, Imm<8> /*imm8*/) {
+bool TranslatorVisitor::thumb32_PLD_imm8(bool W, Reg , Imm<8> ) {
     return PLDHandler(*this, W);
 }
 
-bool TranslatorVisitor::thumb32_PLD_imm12(bool W, Reg /*n*/, Imm<12> /*imm12*/) {
+bool TranslatorVisitor::thumb32_PLD_imm12(bool W, Reg , Imm<12> ) {
     return PLDHandler(*this, W);
 }
 
-bool TranslatorVisitor::thumb32_PLD_reg(bool W, Reg /*n*/, Imm<2> /*imm2*/, Reg m) {
+bool TranslatorVisitor::thumb32_PLD_reg(bool W, Reg , Imm<2> , Reg m) {
     if (m == Reg::PC) {
         return UnpredictableInstruction();
     }
@@ -87,19 +87,19 @@ bool TranslatorVisitor::thumb32_PLD_reg(bool W, Reg /*n*/, Imm<2> /*imm2*/, Reg 
     return PLDHandler(*this, W);
 }
 
-bool TranslatorVisitor::thumb32_PLI_lit(bool /*U*/, Imm<12> /*imm12*/) {
+bool TranslatorVisitor::thumb32_PLI_lit(bool , Imm<12> ) {
     return PLIHandler(*this);
 }
 
-bool TranslatorVisitor::thumb32_PLI_imm8(Reg /*n*/, Imm<8> /*imm8*/) {
+bool TranslatorVisitor::thumb32_PLI_imm8(Reg , Imm<8> ) {
     return PLIHandler(*this);
 }
 
-bool TranslatorVisitor::thumb32_PLI_imm12(Reg /*n*/, Imm<12> /*imm12*/) {
+bool TranslatorVisitor::thumb32_PLI_imm12(Reg , Imm<12> ) {
     return PLIHandler(*this);
 }
 
-bool TranslatorVisitor::thumb32_PLI_reg(Reg /*n*/, Imm<2> /*imm2*/, Reg m) {
+bool TranslatorVisitor::thumb32_PLI_reg(Reg , Imm<2> , Reg m) {
     if (m == Reg::PC) {
         return UnpredictableInstruction();
     }
@@ -138,16 +138,11 @@ bool TranslatorVisitor::thumb32_LDRB_reg(Reg n, Reg t, Imm<2> imm2, Reg m) {
 }
 
 bool TranslatorVisitor::thumb32_LDRBT(Reg n, Reg t, Imm<8> imm8) {
-    // TODO: Add an unpredictable instruction path if this
-    //       is executed in hypervisor mode if we ever support
-    //       privileged execution modes.
 
     if (t == Reg::PC) {
         return UnpredictableInstruction();
     }
 
-    // Treat it as a normal LDRB, given we don't support
-    // execution levels other than EL0 currently.
     return thumb32_LDRB_imm8(n, t, true, true, false, imm8);
 }
 
@@ -182,17 +177,12 @@ bool TranslatorVisitor::thumb32_LDRSB_reg(Reg n, Reg t, Imm<2> imm2, Reg m) {
 }
 
 bool TranslatorVisitor::thumb32_LDRSBT(Reg n, Reg t, Imm<8> imm8) {
-    // TODO: Add an unpredictable instruction path if this
-    //       is executed in hypervisor mode if we ever support
-    //       privileged execution modes.
 
     if (t == Reg::PC) {
         return UnpredictableInstruction();
     }
 
-    // Treat it as a normal LDRSB, given we don't support
-    // execution levels other than EL0 currently.
     return thumb32_LDRSB_imm8(n, t, true, true, false, imm8);
 }
 
-}  // namespace Dynarmic::A32
+}

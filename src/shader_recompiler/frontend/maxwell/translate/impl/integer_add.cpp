@@ -21,28 +21,22 @@ void IADD(TranslatorVisitor& v, u64 insn, const IR::U32 op_b, bool neg_a, bool p
     if (x && po) {
         throw NotImplementedException("IADD X+PO");
     }
-    // Operand A is always read from here, negated if needed
     IR::U32 op_a{v.X(iadd.src_a)};
     if (neg_a) {
         op_a = v.ir.INeg(op_a);
     }
-    // Add both operands
     IR::U32 result{v.ir.IAdd(op_a, op_b)};
     if (x) {
         const IR::U32 carry{v.ir.Select(v.ir.GetCFlag(), v.ir.Imm32(1), v.ir.Imm32(0))};
         result = v.ir.IAdd(result, carry);
     }
     if (po) {
-        // .PO adds one to the result
         result = v.ir.IAdd(result, v.ir.Imm32(1));
     }
     if (cc) {
-        // Store flags
-        // TODO: Does this grab the result pre-PO or after?
         if (po) {
             throw NotImplementedException("IADD CC+PO");
         }
-        // TODO: How does CC behave when X is set?
         if (x) {
             throw NotImplementedException("IADD X+CC");
         }
@@ -51,7 +45,6 @@ void IADD(TranslatorVisitor& v, u64 insn, const IR::U32 op_b, bool neg_a, bool p
         v.SetCFlag(v.ir.GetCarryFromOp(result));
         v.SetOFlag(v.ir.GetOverflowFromOp(result));
     }
-    // Store result
     v.X(iadd.dest_reg, result);
 }
 
@@ -72,7 +65,7 @@ void IADD(TranslatorVisitor& v, u64 insn, IR::U32 op_b) {
     }
     IADD(v, insn, op_b, iadd.neg_a != 0, po, iadd.sat != 0, iadd.x != 0, iadd.cc != 0);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::IADD_reg(u64 insn) {
     IADD(*this, insn, GetReg20(insn));
@@ -101,4 +94,4 @@ void TranslatorVisitor::IADD32I(u64 insn) {
     IADD(*this, insn, GetImm32(insn), neg_a, po, iadd32i.sat != 0, iadd32i.x != 0, iadd32i.cc != 0);
 }
 
-} // namespace Shader::Maxwell
+}

@@ -21,25 +21,21 @@ namespace Service::HID {
 static constexpr std::size_t MaxSupportedNpadIdTypes = 10;
 static constexpr std::size_t StyleIndexCount = 7;
 
-// This is nn::hid::NpadJoyHoldType
 enum class NpadJoyHoldType : u64 {
     Vertical = 0,
     Horizontal = 1,
 };
 
-// This is nn::hid::NpadJoyAssignmentMode
 enum class NpadJoyAssignmentMode : u32 {
     Dual = 0,
     Single = 1,
 };
 
-// This is nn::hid::NpadJoyDeviceType
 enum class NpadJoyDeviceType : s64 {
     Left = 0,
     Right = 1,
 };
 
-// This is nn::hid::NpadHandheldActivationMode
 enum class NpadHandheldActivationMode : u64 {
     Dual = 0,
     Single = 1,
@@ -47,12 +43,10 @@ enum class NpadHandheldActivationMode : u64 {
     MaxActivationMode = 3,
 };
 
-// This is nn::hid::system::AppletFooterUiAttributesSet
 struct AppletFooterUiAttributes {
     INSERT_PADDING_BYTES(0x4);
 };
 
-// This is nn::hid::system::AppletFooterUiType
 enum class AppletFooterUiType : u8 {
     None = 0,
     HandheldNone = 1,
@@ -80,14 +74,12 @@ enum class AppletFooterUiType : u8 {
 
 using AppletFooterUiVariant = u8;
 
-// This is "nn::hid::system::AppletDetailedUiType".
 struct AppletDetailedUiType {
     AppletFooterUiVariant ui_variant;
     INSERT_PADDING_BYTES(0x2);
     AppletFooterUiType footer;
 };
 static_assert(sizeof(AppletDetailedUiType) == 0x4, "AppletDetailedUiType is an invalid size");
-// This is nn::hid::NpadCommunicationMode
 enum class NpadCommunicationMode : u64 {
     Mode_5ms = 0,
     Mode_10ms = 1,
@@ -102,7 +94,6 @@ enum class NpadRevision : u32 {
     Revision3 = 3,
 };
 
-// This is nn::hid::detail::ColorAttribute
 enum class ColorAttribute : u32 {
     Ok = 0,
     ReadError = 1,
@@ -110,14 +101,12 @@ enum class ColorAttribute : u32 {
 };
 static_assert(sizeof(ColorAttribute) == 4, "ColorAttribute is an invalid size");
 
-// This is nn::hid::detail::NpadFullKeyColorState
 struct NpadFullKeyColorState {
     ColorAttribute attribute{ColorAttribute::NoController};
     Core::HID::NpadControllerColor fullkey{};
 };
 static_assert(sizeof(NpadFullKeyColorState) == 0xC, "NpadFullKeyColorState is an invalid size");
 
-// This is nn::hid::detail::NpadJoyColorState
 struct NpadJoyColorState {
     ColorAttribute attribute{ColorAttribute::NoController};
     Core::HID::NpadControllerColor left{};
@@ -125,7 +114,6 @@ struct NpadJoyColorState {
 };
 static_assert(sizeof(NpadJoyColorState) == 0x14, "NpadJoyColorState is an invalid size");
 
-// This is nn::hid::NpadAttribute
 struct NpadAttribute {
     union {
         u32 raw{};
@@ -139,24 +127,16 @@ struct NpadAttribute {
 };
 static_assert(sizeof(NpadAttribute) == 4, "NpadAttribute is an invalid size");
 
-// This is nn::hid::NpadFullKeyState
-// This is nn::hid::NpadHandheldState
-// This is nn::hid::NpadJoyDualState
-// This is nn::hid::NpadJoyLeftState
-// This is nn::hid::NpadJoyRightState
-// This is nn::hid::NpadPalmaState
-// This is nn::hid::NpadSystemExtState
 struct NPadGenericState {
     s64_le sampling_number{};
     Core::HID::NpadButtonState npad_buttons{};
     Core::HID::AnalogStickState l_stick{};
     Core::HID::AnalogStickState r_stick{};
     NpadAttribute connection_status{};
-    INSERT_PADDING_BYTES(4); // Reserved
+    INSERT_PADDING_BYTES(4);
 };
 static_assert(sizeof(NPadGenericState) == 0x28, "NPadGenericState is an invalid size");
 
-// This is nn::hid::server::NpadGcTriggerState
 struct NpadGcTriggerState {
     s64 sampling_number{};
     s32 l_analog{};
@@ -164,7 +144,6 @@ struct NpadGcTriggerState {
 };
 static_assert(sizeof(NpadGcTriggerState) == 0x10, "NpadGcTriggerState is an invalid size");
 
-// This is nn::hid::NpadCondition (global controller condition structure)
 struct NpadCondition {
     u32 _00{};
     u32 is_initialized{1};
@@ -175,7 +154,6 @@ static_assert(sizeof(NpadCondition) == 0x10, "NpadCondition is an invalid size")
 
 
 
-// This is nn::hid::NpadSystemProperties
 struct NPadSystemProperties {
     union {
         s64 raw{};
@@ -196,7 +174,6 @@ struct NPadSystemProperties {
 };
 static_assert(sizeof(NPadSystemProperties) == 0x8, "NPadSystemProperties is an invalid size");
 
-// This is nn::hid::NpadSystemButtonProperties
 struct NpadSystemButtonProperties {
     union {
         s32 raw{};
@@ -205,7 +182,6 @@ struct NpadSystemButtonProperties {
 };
 static_assert(sizeof(NpadSystemButtonProperties) == 0x4, "NPadButtonProperties is an invalid size");
 
-// This is nn::hid::system::DeviceType
 struct DeviceType {
     union {
         u32 raw{};
@@ -231,18 +207,16 @@ struct DeviceType {
     };
 };
 
-// This is nn::hid::detail::NfcXcdDeviceHandleStateImpl
 struct NfcXcdDeviceHandleStateImpl {
     u64 handle{};
     bool is_available{};
     bool is_activated{};
-    INSERT_PADDING_BYTES(0x6); // Reserved
+    INSERT_PADDING_BYTES(0x6);
     u64 sampling_number{};
 };
 static_assert(sizeof(NfcXcdDeviceHandleStateImpl) == 0x18,
               "NfcXcdDeviceHandleStateImpl is an invalid size");
 
-// This is nn::hid::NpadLarkType
 enum class NpadLarkType : u32 {
     Invalid,
     H1,
@@ -251,7 +225,6 @@ enum class NpadLarkType : u32 {
     NR,
 };
 
-// This is nn::hid::NpadLuciaType
 enum class NpadLuciaType : u32 {
     Invalid,
     J,
@@ -259,12 +232,10 @@ enum class NpadLuciaType : u32 {
     U,
 };
 
-// This is nn::hid::NpadLagonType
 enum class NpadLagonType : u32 {
     Invalid,
 };
 
-// This is nn::hid::NpadLagerType
 enum class NpadLagerType : u32 {
     Invalid,
     J,
@@ -272,7 +243,6 @@ enum class NpadLagerType : u32 {
     U,
 };
 
-// nn::hidtypes::FeatureType
 struct FeatureType {
     union {
         u64 raw{};
@@ -316,7 +286,6 @@ struct FeatureType {
 };
 static_assert(sizeof(FeatureType) == 8, "FeatureType is an invalid size");
 
-// This is nn::hid::AssignmentStyle
 struct AssignmentStyle {
     union {
         u32 raw{};
@@ -330,7 +299,6 @@ struct AssignmentStyle {
 };
 static_assert(sizeof(AssignmentStyle) == 4, "AssignmentStyle is an invalid size");
 
-// This is nn::hid::server::IAbstractedPad::InternalFlags
 struct InternalFlags {
     union {
         u32 raw{};
@@ -349,7 +317,6 @@ struct InternalFlags {
 };
 static_assert(sizeof(InternalFlags) == 4, "InternalFlags is an invalid size");
 
-/// This is nn::hid::server::IAbstractedPad
 struct IAbstractedPad {
     InternalFlags internal_flags;
     u64 controller_id;
@@ -371,4 +338,4 @@ struct IAbstractedPad {
     Core::HID::EmulatedController* xcd_handle;
     u64 color;
 };
-} // namespace Service::HID
+}

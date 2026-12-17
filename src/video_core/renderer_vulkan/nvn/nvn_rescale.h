@@ -1,20 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The Resolution setting on the NVN replay: the rules that decide which images are drawn at a
-// scaled size and how pixel coordinates follow them. Pure functions and values, no device (tests:
-// src/tests/nvn/rescale.cpp). The recording side is in nvn_rescale.cpp and nvn_exec.cpp; the
-// design is in DESIGN.md ("Resolution setting").
-//
-// Model. A guest storage keeps its guest-sized image (everything the game can observe: sizes,
-// queries, copies to and from memory, readbacks, overlapping textures, uploads). An eligible one
-// also gets a host-only twin, an image of the same format at the scaled size. `State` says which of
-// the two holds the newest pixels. Render passes that draw into scaled targets, the sampled reads
-// of such passes and of compute, and the present read the twin; everything else reads the guest-
-// sized image, which is brought up to date first (a downscale blit) when the twin is newer.
-// The rules mirror the emulated GPU's texture cache (image_info.cpp `rescaleable`,
-// texture_cache.h `RescaleRenderTargets` / `ImageCanRescale`, and the 'blacklist' of storage images
-// a shader writes), with one deliberate difference for depth (see `PassScaled`).
 
 #pragma once
 
@@ -33,7 +19,6 @@
 
 namespace Vulkan::Nvn::Rescale {
 
-/// `up` divided by `denominator * 2^shift`, as held by Settings::ResolutionScalingInfo.
 struct Factor {
     u32 up{1};
     u32 shift{0};
@@ -47,8 +32,6 @@ struct Factor {
     [[nodiscard]] constexpr bool Active() const noexcept {
         return up != Divisor();
     }
-    /// ResolutionScalingInfo::ScaleUp: what the emulated GPU makes of a guest size (never 0 for a
-    /// non-zero size). The scaled image extents and the shader's `Scale` use this same arithmetic.
     [[nodiscard]] constexpr u32 Scale(u32 value) const noexcept {
         if (value == 0) {
             return 0;
@@ -59,15 +42,12 @@ struct Factor {
         }
         return static_cast<u32>(std::clamp(scaled, u64{1}, u64{std::numeric_limits<u32>::max()}));
     }
-    /// The start of a range of pixels (rounds down) and the end of one (rounds up): a scaled range
-    /// covers every pixel the guest range covers, and a non-empty range stays non-empty.
     [[nodiscard]] constexpr s32 ScaleStart(s32 value) const noexcept {
         return ClampOffset(ScaleEdge(value, false));
     }
     [[nodiscard]] constexpr s32 ScaleEnd(s32 value) const noexcept {
         return ClampOffset(ScaleEdge(value, true));
     }
-    /// Rectangles can end beyond the signed range of their starting coordinates.
     [[nodiscard]] constexpr s64 ScaleEdge(s64 value, bool ceil) const noexcept {
         const s64 numerator = value * up;
         if (denominator == 1) {
@@ -86,7 +66,6 @@ struct Factor {
     [[nodiscard]] constexpr float UpFactor() const noexcept {
         return static_cast<float>(up) / static_cast<float>(Divisor());
     }
-    /// The value of the shader's down factor push constant (guest pixels per scaled pixel).
     [[nodiscard]] constexpr float DownFactor() const noexcept {
         return static_cast<float>(Divisor()) / static_cast<float>(up);
     }
@@ -101,11 +80,10 @@ struct Factor {
     return {info.up_scale, info.down_shift, info.down_divisor, info.preserve_guest_dimensions};
 }
 
-/// Which of a guest storage's two images holds the newest pixels.
 enum class State : u8 {
-    Native, ///< the guest-sized image (the twin, if any, is stale or was never written)
-    Scaled, ///< the twin: the guest-sized image is stale
-    Both,   ///< both hold the same pixels (one was made from the other)
+    Native,
+    Scaled,
+    Both,
 };
 
 [[nodiscard]] constexpr bool NativeIsStale(State state) noexcept {
@@ -114,56 +92,48 @@ enum class State : u8 {
 [[nodiscard]] constexpr bool TwinIsCurrent(State state) noexcept {
     return state != State::Native;
 }
-/// What a write does to the pair. A write to one image makes the other stale.
 [[nodiscard]] constexpr State AfterNativeWrite() noexcept {
     return State::Native;
 }
 [[nodiscard]] constexpr State AfterScaledWrite() noexcept {
     return State::Scaled;
 }
-/// A blit made one image from the other: they are equal.
 [[nodiscard]] constexpr State AfterBlit() noexcept {
     return State::Both;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Eligibility
-// ---------------------------------------------------------------------------------------------
 
-/// The emulated GPU's RescaleHeightThreshold (image_info.cpp): a colour image smaller than this is
-/// a lookup table or an effect buffer, not a picture.
 inline constexpr u32 HEIGHT_THRESHOLD = 288;
 
-/// What the rules look at in a storage that is bound as a render target.
 struct Shape {
-    bool two_d{false};      ///< NVN target 2D or 2D array (not 1D/3D/cube/rectangle/buffer)
-    bool linear{false};     ///< pitch-linear storage
-    bool alias{false};      ///< a block-view alias texture (TargetAlias), not the game's texture
+    bool two_d{false};
+    bool linear{false};
+    bool alias{false};
     bool sparse{false};
-    bool transcoded{false}; ///< a decoded stand-in of a compressed format
-    bool color{true};       ///< false: depth and/or stencil
-    bool blit_ok{true};     ///< the device can blit the format (both directions)
+    bool transcoded{false};
+    bool color{true};
+    bool blit_ok{true};
     u32 levels{1};
     u32 samples{1};
     u32 width{0};
     u32 height{0};
-    u32 max_dimension{16384}; ///< the device's image and framebuffer limit
+    u32 max_dimension{16384};
 };
 
 enum class Reason : u8 {
     Eligible,
-    Inactive,     ///< the Resolution setting is 1X
-    NotTwoD,      ///< 1D, 3D, cube, rectangle or buffer
+    Inactive,
+    NotTwoD,
     Linear,
     Alias,
     Sparse,
     Transcoded,
-    Levels,       ///< a mip chain
+    Levels,
     Multisampled,
-    NoBlit,       ///< the device cannot blit the format: the emulated GPU would need a helper pass
-    TooSmall,     ///< a colour image of at most HEIGHT_THRESHOLD rows
-    TooLarge,     ///< the scaled size exceeds the device's limits
-    GuestSize,    ///< a shader cannot recover the original size from the twin's dimensions
+    NoBlit,
+    TooSmall,
+    TooLarge,
+    GuestSize,
 };
 
 [[nodiscard]] constexpr const char* ReasonName(Reason reason) noexcept {
@@ -198,7 +168,6 @@ enum class Reason : u8 {
     return "?";
 }
 
-/// Whether a storage of this shape may be drawn at the scaled size.
 [[nodiscard]] constexpr Reason Classify(const Factor& factor, const Shape& shape) noexcept {
     if (!factor.Active()) {
         return Reason::Inactive;
@@ -241,7 +210,6 @@ enum class Reason : u8 {
     return Reason::Eligible;
 }
 
-/// The native sizes of the colour targets of scaled passes seen so far (the "scene" sizes).
 class SceneSizes {
 public:
     void Add(u32 width, u32 height) {
@@ -261,12 +229,6 @@ private:
     std::set<u64> sizes;
 };
 
-/// Whether a render pass draws at the scaled size. As `RescaleRenderTargets`: every attachment must
-/// be eligible, else the whole pass is native (a scaled image another attachment keeps native is
-/// scaled down for the pass). Depth differs from the emulated GPU, which scales every eligible
-/// depth image (a 4096x4096 shadow map at 2X would be 8192x8192): a depth image is scaled when the
-/// pass also draws a colour target, or when it is as large as a colour target of an earlier scaled
-/// pass (the scene depth of a depth-only pre-pass). A pass with no attachment is native.
 [[nodiscard]] inline bool PassScaled(const Factor& factor, std::span<const Shape> colors,
                                      const Shape* depth, const SceneSizes& scene) {
     if (!factor.Active() || (colors.empty() && depth == nullptr)) {
@@ -288,9 +250,6 @@ private:
     return true;
 }
 
-// ---------------------------------------------------------------------------------------------
-// Pixel coordinates of a scaled pass
-// ---------------------------------------------------------------------------------------------
 
 struct Rect {
     s32 x{};
@@ -300,12 +259,9 @@ struct Rect {
     [[nodiscard]] constexpr bool operator==(const Rect&) const noexcept = default;
 };
 
-/// A rectangle of guest pixels (a scissor, a clear rectangle, the area of a copy) in the scaled
-/// image: every scaled pixel the guest rectangle covers, so adjacent rectangles still tile.
 [[nodiscard]] constexpr Rect ScaleRect(const Factor& factor, const Rect& rect) noexcept {
     const s64 x0 = factor.ScaleEdge(rect.x, false);
     const s64 y0 = factor.ScaleEdge(rect.y, false);
-    // An empty axis stays empty (rounding its end up would give it a pixel).
     const s64 x1 = rect.width == 0 ? x0 : factor.ScaleEdge(s64{rect.x} + rect.width, true);
     const s64 y1 = rect.height == 0 ? y0 : factor.ScaleEdge(s64{rect.y} + rect.height, true);
     const auto extent = [](s64 length) {
@@ -314,7 +270,6 @@ struct Rect {
     return {Factor::ClampOffset(x0), Factor::ClampOffset(y0), extent(x1 - x0), extent(y1 - y0)};
 }
 
-/// The viewport the guest set, in the scaled image (a downscale rounds to whole pixels).
 [[nodiscard]] inline VkViewport ScaleViewport(const Factor& factor, VkViewport viewport) {
     const float scale = factor.UpFactor();
     const auto scale_coordinate = [&](float value) {
@@ -328,16 +283,12 @@ struct Rect {
     viewport.x = scale_coordinate(viewport.x);
     viewport.y = scale_coordinate(viewport.y);
     if (viewport.width > 0.0f) {
-        // Vulkan needs a positive width: a downscale must not round it to zero.
         viewport.width = (std::max)(scale_coordinate(viewport.width), 1.0f);
     }
     viewport.height = scale_coordinate(viewport.height);
     return viewport;
 }
 
-/// A region of a texture-to-texture copy done between two scaled images: offsets scale like
-/// viewport origins, the extent like an image size, so a copy of a whole image covers the whole
-/// scaled image. Clamped to what both scaled images hold.
 struct CopyRegion {
     s32 src_x{};
     s32 src_y{};
@@ -370,18 +321,11 @@ struct CopyRegion {
     return out;
 }
 
-// ---------------------------------------------------------------------------------------------
-// The shader side
-// ---------------------------------------------------------------------------------------------
 
 inline constexpr u32 PUSH_WORDS = Shader::Backend::SPIRV::NUM_TEXTURE_AND_IMAGE_SCALING_WORDS;
 inline constexpr u32 TEXTURE_BITS = Shader::Backend::SPIRV::NUM_TEXTURE_SCALING_WORDS * 32;
 inline constexpr u32 IMAGE_BITS = Shader::Backend::SPIRV::NUM_IMAGE_SCALING_WORDS * 32;
 
-/// The push constant words that tell a shader which of its textures and storage images are the
-/// scaled twins (bit k of the texture words = the k-th texture descriptor of the pipeline in stage
-/// order, `Bindings::texture_scaling_index`; the same for images): the layout of the emulated
-/// GPU's RescalingPushConstant.
 class Words {
 public:
     using Data = std::array<u32, PUSH_WORDS>;
@@ -425,4 +369,4 @@ private:
     Data words{};
 };
 
-} // namespace Vulkan::Nvn::Rescale
+}

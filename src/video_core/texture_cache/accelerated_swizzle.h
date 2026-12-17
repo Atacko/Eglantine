@@ -46,4 +46,4 @@ struct BlockLinearSwizzle3DParams {
 [[nodiscard]] BlockLinearSwizzle3DParams MakeBlockLinearSwizzle3DParams(
     const SwizzleParameters& swizzle, const ImageInfo& info);
 
-} // namespace VideoCommon::Accelerated
+}

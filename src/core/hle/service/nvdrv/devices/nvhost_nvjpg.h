@@ -39,4 +39,4 @@ private:
     NvResult SetNVMAPfd(IoctlSetNvmapFD& params);
 };
 
-} // namespace Service::Nvidia::Devices
+}

@@ -36,4 +36,4 @@ private:
 
 using KScopedLightLock = KScopedLock<KLightLock>;
 
-} // namespace Kernel
+}

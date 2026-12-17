@@ -24,7 +24,6 @@
 
 namespace {
 
-// UsageTracker::Track before the full-page run (Nx2Perf off).
 class OldUsageTracker {
     static constexpr size_t BUFFER_BYTES_PER_BITSHIFT = 6;
     static constexpr size_t BUFFER_PAGE_SHIFT = 6 + BUFFER_BYTES_PER_BITSHIFT;
@@ -93,7 +92,6 @@ private:
 
 class FakeRasterizer {
 public:
-    /// The upload walk hashes hot pages through this; the tests have no guest memory to read.
     template <typename T>
     T* GetPointer(DAddr) {
         return nullptr;
@@ -136,7 +134,7 @@ Ranges DirtyUpload(Tracker& tracker, DAddr addr, u64 size) {
     return ranges;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Nx2Perf draw-binds: deferred barrier survives unrelated draws", "[video_core]") {
     Vulkan::FragmentBarrierState barrier;
@@ -258,7 +256,6 @@ TEST_CASE("Nx2Perf draw-binds: UsageTracker run matches the old Track", "[video_
 TEST_CASE("Nx2Perf draw-binds: clean words", "[video_core]") {
     FakeRasterizer rasterizer;
     auto tracker = std::make_unique<Tracker>(rasterizer);
-    // A new manager is CPU-modified everywhere.
     REQUIRE(DirtyUpload(*tracker, BASE + 100, 3 * WORD) == Ranges{{BASE, 3 * WORD + PAGE}});
     REQUIRE(DirtyUpload(*tracker, BASE, MANAGER) == Ranges{{BASE + 3 * WORD + PAGE, MANAGER - 3 * WORD - PAGE}});
     REQUIRE(tracker->CleanWordsHold(BASE, MANAGER));
@@ -271,14 +268,12 @@ TEST_CASE("Nx2Perf draw-binds: clean words", "[video_core]") {
     REQUIRE(DirtyUpload(*tracker, BASE + 5 * WORD, PAGE).empty());
     REQUIRE(DirtyUpload(*tracker, BASE, MANAGER) == Ranges{{BASE + 5 * WORD + 3 * PAGE, PAGE}});
 
-    // A cached write is Untracked before it is flushed.
     tracker->CachedCpuWrite(BASE + 9 * WORD, 4);
     REQUIRE(tracker->CleanWordsHold(BASE, MANAGER));
     tracker->FlushCachedWrites();
     REQUIRE(tracker->CleanWordsHold(BASE, MANAGER));
     REQUIRE(DirtyUpload(*tracker, BASE + 9 * WORD, WORD) == Ranges{{BASE + 9 * WORD, PAGE}});
 
-    // Unmarking makes a word clean again, as the upload would.
     tracker->MarkRegionAsCpuModified(BASE + 2 * WORD, 2 * PAGE);
     tracker->UnmarkRegionAsCpuModified(BASE + 2 * WORD, PAGE);
     REQUIRE(tracker->CleanWordsHold(BASE, MANAGER));
@@ -286,7 +281,6 @@ TEST_CASE("Nx2Perf draw-binds: clean words", "[video_core]") {
     REQUIRE(tracker->CleanWordsHold(BASE, MANAGER));
     REQUIRE(DirtyUpload(*tracker, BASE, MANAGER).empty());
 
-    // GPU writes leave words clean; a range reaching a missing manager creates it.
     tracker->MarkRegionAsGpuModified(BASE, MANAGER);
     REQUIRE(DirtyUpload(*tracker, BASE + MANAGER - WORD, 2 * WORD) == Ranges{{BASE + MANAGER, WORD}});
     REQUIRE(tracker->CleanWordsHold(BASE, 2 * MANAGER));

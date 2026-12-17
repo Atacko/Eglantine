@@ -19,7 +19,7 @@ namespace Service {
 
 namespace FileSystem {
 class FileSystemController;
-} // namespace FileSystem
+}
 
 namespace NS {
 
@@ -84,6 +84,6 @@ private:
     std::unique_ptr<Impl> impl;
 };
 
-} // namespace NS
+}
 
-} // namespace Service
+}

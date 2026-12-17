@@ -20,13 +20,11 @@ constexpr const char* TextureFrom =
 
 constexpr u64 DEVICE = Rig::Obj(2);
 constexpr u64 BUILDER = Rig::Obj(10);
-constexpr u64 IMAGE = Rig::Obj(40); // 0x1a0 bytes: slots 40 and 41
+constexpr u64 IMAGE = Rig::Obj(40);
 constexpr u64 TEXTURE = Rig::Obj(60);
 constexpr u32 HANDLE = 7;
 constexpr u32 FORMAT_RGBA8 = 0x25;
 
-/// What nx2:gsv answers for HANDLE: a 256x128 image of 0x20000 bytes at the start of the rig's
-/// pool storage plus `offset` (the descriptor's offset word).
 Nx2NativeImageInfo Info(u32 kind, u32 offset) {
     Nx2NativeImageInfo info;
     info.address = Rig::STORAGE;
@@ -40,7 +38,6 @@ Nx2NativeImageInfo Info(u32 kind, u32 offset) {
     return info;
 }
 
-/// Makes the directory answer for HANDLE for the lifetime of the object.
 class ScopedImage {
 public:
     explicit ScopedImage(Nx2NativeImageInfo info_) : info{info_} {
@@ -65,23 +62,23 @@ void WriteBuilder(Rig& rig, u32 handle, u32 format) {
     rig.memory.Put<u32>(BUILDER + 0x10, format);
 }
 
-} // namespace
+}
 
 TEST_CASE("nvn hle native image: the pool is the image's pages and the texture is built over it",
           "[nvn][nativeimage]") {
     Rig rig;
-    const ScopedImage image_source{Info(1, 0x100)}; // the image starts 0x100 bytes into its first page
+    const ScopedImage image_source{Info(1, 0x100)};
     WriteBuilder(rig, HANDLE, FORMAT_RGBA8);
 
     REQUIRE(rig.Call(Initialize, {Rig::I(IMAGE), Rig::I(BUILDER)}) == 1);
     const auto pool = rig.recorder.GetMemoryPool(IMAGE);
     REQUIRE(pool.has_value());
     CHECK(pool->address == Rig::STORAGE);
-    CHECK(pool->size == 0x21000); // 0x100 + 0x20000 rounded up to pages
+    CHECK(pool->size == 0x21000);
     CHECK(rig.memory.Get<u64>(IMAGE + 0x100) == DEVICE);
     CHECK(rig.memory.Get<u32>(IMAGE + 0x108) == FORMAT_RGBA8);
-    CHECK(rig.memory.Get<u64>(IMAGE + 0x110) == 0x100); // storage offset in the pool
-    CHECK(rig.memory.Get<u32>(IMAGE + 0x118) == 1);     // descriptor copy
+    CHECK(rig.memory.Get<u64>(IMAGE + 0x110) == 0x100);
+    CHECK(rig.memory.Get<u32>(IMAGE + 0x118) == 1);
 
     REQUIRE(rig.Call(TextureFrom, {Rig::I(TEXTURE), Rig::I(IMAGE)}) == 1);
     const auto texture = rig.recorder.GetTexture(TEXTURE);
@@ -93,7 +90,6 @@ TEST_CASE("nvn hle native image: the pool is the image's pages and the texture i
     CHECK(texture->levels == 1);
     CHECK(texture->pool_offset == 0x100);
     CHECK(texture->flags == 5);
-    // Layout kind 1: stored order reads as RGBA.
     CHECK(texture->set_swizzle == 1);
     CHECK(texture->swizzle == (2 | (3 << 3) | (4 << 6) | (5 << 9)));
 
@@ -106,12 +102,10 @@ TEST_CASE("nvn hle native image: refusals", "[nvn][nativeimage]") {
     Rig rig;
     WriteBuilder(rig, HANDLE, FORMAT_RGBA8);
 
-    // No session knows the handle.
     CHECK(rig.Call(Initialize, {Rig::I(IMAGE), Rig::I(BUILDER)}) == 0);
     CHECK(!rig.recorder.GetMemoryPool(IMAGE).has_value());
 
     {
-        // A descriptor without a size is not a user image.
         Nx2NativeImageInfo empty = Info(1, 0);
         empty.descriptor[11] = 0;
         const ScopedImage image_source{empty};
@@ -119,7 +113,6 @@ TEST_CASE("nvn hle native image: refusals", "[nvn][nativeimage]") {
     }
 
     {
-        // Layout kind 1 takes RGBA formats only; kind 2 takes 0x99-0x9c and swaps red and blue.
         const ScopedImage image_source{Info(1, 0)};
         WriteBuilder(rig, HANDLE, 0x99);
         REQUIRE(rig.Call(Initialize, {Rig::I(IMAGE), Rig::I(BUILDER)}) == 1);

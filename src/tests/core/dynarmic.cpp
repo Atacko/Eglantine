@@ -23,22 +23,20 @@ TEST_CASE("Dynarmic preserves live scalar and vector values across spills", "[dy
     jit.SetRegisters(regs);
     jit.SetVectors(vectors);
 
-    // Keep more values live than fit in the host registers. A single long block
-    // also exercises collisions in the IR name hints and repeated input operands.
     for (u32 round = 0; round < 4; ++round) {
         for (u32 i = 0; i < regs.size(); ++i) {
             const u32 n = (i + 7) % 31;
             const u32 m = round == 2 ? n : (i + 17) % 31;
             const u32 operands = (m << 16) | (n << 5) | i;
-            env.code_mem.push_back(0x8b000000 | operands); // ADD Xd, Xn, Xm
+            env.code_mem.push_back(0x8b000000 | operands);
             regs[i] = regs[n] + regs[m];
-            env.code_mem.push_back(0x4ee08400 | operands); // ADD Vd.2D, Vn.2D, Vm.2D
+            env.code_mem.push_back(0x4ee08400 | operands);
             for (size_t lane = 0; lane < 2; ++lane) {
                 vectors[i][lane] = vectors[n][lane] + vectors[m][lane];
             }
         }
     }
-    env.code_mem.push_back(0x14000000); // B .
+    env.code_mem.push_back(0x14000000);
     env.ticks_left = env.code_mem.size();
     jit.Run();
     CHECK(jit.GetRegisters() == regs);

@@ -9,14 +9,10 @@
 
 #include "common/logging.h"
 
-// Sometimes we want to try to continue even after hitting an assert.
-// However touching this file yields a global recompilation as this header is included almost
-// everywhere. So let's just move the handling of the failed assert to a single cpp file.
 
 void AssertFailSoftImpl();
 [[noreturn]] void AssertFatalImpl();
 
-// Prevents errors on old GCC... smh...
 #ifdef _MSC_VER
 #define YUZU_NO_INLINE __declspec(noinline)
 #else
@@ -43,7 +39,7 @@ void AssertFailSoftImpl();
 #ifdef _DEBUG
 #define DEBUG_ASSERT(_a_) ASSERT(_a_)
 #define DEBUG_ASSERT_MSG(_a_, ...) ASSERT_MSG(_a_, __VA_ARGS__)
-#else // not debug
+#else
 #define DEBUG_ASSERT(_a_)                                                                          \
     do {                                                                                           \
     } while (0)
@@ -58,12 +54,10 @@ void AssertFailSoftImpl();
 #define UNIMPLEMENTED_IF(cond) ASSERT((!(cond)) && "Unimplemented!")
 #define UNIMPLEMENTED_IF_MSG(cond, ...) ASSERT_MSG(!(cond), __VA_ARGS__)
 
-// If the assert is ignored, execute _b_
 #define ASSERT_OR_EXECUTE_MSG(_a_, _b_, ...)                                                       \
     do {                                                                                           \
         ASSERT_MSG(_a_, __VA_ARGS__);                                                              \
         if (!(_a_)) { _b_ }                                                                        \
     } while (0)
 
-// If the assert is ignored, execute _b_
 #define ASSERT_OR_EXECUTE(_a_, _b_) ASSERT_OR_EXECUTE_MSG(_a_, _b_, "{}", #_a_)

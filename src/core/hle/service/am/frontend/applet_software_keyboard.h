@@ -18,7 +18,7 @@ class System;
 namespace Core::Frontend {
 struct KeyboardInitializeParameters;
 struct InlineAppearParameters;
-} // namespace Core::Frontend
+}
 
 namespace Service::AM::Frontend {
 
@@ -36,96 +36,52 @@ public:
     void Execute() override;
     Result RequestExit() override;
 
-    /**
-     * Submits the input text to the application.
-     * If text checking is enabled, the application will verify the input text.
-     * If use_utf8 is enabled, the input text will be converted to UTF-8 prior to being submitted.
-     * This should only be used by the normal software keyboard.
-     *
-     * @param result SwkbdResult enum
-     * @param submitted_text UTF-16 encoded string
-     * @param confirmed Whether the text has been confirmed after TextCheckResult::Confirm
-     */
     void SubmitTextNormal(SwkbdResult result, std::u16string submitted_text, bool confirmed);
 
-    /**
-     * Submits the input text to the application.
-     * If utf8_mode is enabled, the input text will be converted to UTF-8 prior to being submitted.
-     * This should only be used by the inline software keyboard.
-     *
-     * @param reply_type SwkbdReplyType enum
-     * @param submitted_text UTF-16 encoded string
-     * @param cursor_position The current position of the text cursor
-     */
     void SubmitTextInline(SwkbdReplyType reply_type, std::u16string submitted_text,
                           s32 cursor_position);
 
 private:
-    /// Initializes the normal software keyboard.
     void InitializeForeground();
 
-    /// Initializes the inline software keyboard.
     void InitializePartialForeground(LibraryAppletMode library_applet_mode);
 
-    /// Processes the text check sent by the application.
     void ProcessTextCheck();
 
-    /// Processes the inline software keyboard request command sent by the application.
     void ProcessInlineKeyboardRequest();
 
-    /// Submits the input text and exits the applet.
     void SubmitNormalOutputAndExit(SwkbdResult result, std::u16string submitted_text);
 
-    /// Submits the input text for text checking.
     void SubmitForTextCheck(std::u16string submitted_text);
 
-    /// Sends a reply to the application after processing a request command.
     void SendReply(SwkbdReplyType reply_type);
 
-    /// Changes the inline keyboard state.
     void ChangeState(SwkbdState state);
 
-    /**
-     * Signals the frontend to initialize the normal software keyboard with common parameters.
-     * Note that this does not cause the keyboard to appear.
-     * Use the ShowNormalKeyboard() functions to cause the keyboard to appear.
-     */
     void InitializeFrontendNormalKeyboard();
 
-    /**
-     * Signals the frontend to initialize the inline software keyboard with common parameters.
-     * Note that this does not cause the keyboard to appear.
-     * Use the ShowInlineKeyboard() to cause the keyboard to appear.
-     */
     void InitializeFrontendInlineKeyboard(
         Core::Frontend::KeyboardInitializeParameters initialize_parameters);
 
     void InitializeFrontendInlineKeyboardOld();
     void InitializeFrontendInlineKeyboardNew();
 
-    /// Signals the frontend to show the normal software keyboard.
     void ShowNormalKeyboard();
 
-    /// Signals the frontend to show the text check dialog.
     void ShowTextCheckDialog(SwkbdTextCheckResult text_check_result,
                              std::u16string text_check_message);
 
-    /// Signals the frontend to show the inline software keyboard.
     void ShowInlineKeyboard(Core::Frontend::InlineAppearParameters appear_parameters);
 
     void ShowInlineKeyboardOld();
     void ShowInlineKeyboardNew();
 
-    /// Signals the frontend to hide the inline software keyboard.
     void HideInlineKeyboard();
 
-    /// Signals the frontend that the current inline keyboard text has changed.
     void InlineTextChanged();
 
-    /// Signals both the frontend and application that the software keyboard is exiting.
     void ExitKeyboard();
 
-    // Inline Software Keyboard Requests
 
     void RequestFinalize(std::span<const u8> request_data);
     void RequestSetUserWordInfo(std::span<const u8> request_data);
@@ -138,7 +94,6 @@ private:
     void RequestSetChangedStringV2Flag(std::span<const u8> request_data);
     void RequestSetMovedCursorV2Flag(std::span<const u8> request_data);
 
-    // Inline Software Keyboard Replies
 
     void ReplyFinishedInitialize();
     void ReplyDefault();
@@ -186,4 +141,4 @@ private:
     Result status{ResultSuccess};
 };
 
-} // namespace Service::AM::Frontend
+}

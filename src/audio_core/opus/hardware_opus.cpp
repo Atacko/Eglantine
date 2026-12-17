@@ -39,7 +39,7 @@ static constexpr Result ResultCodeFromLibOpusErrorCode(u64 error_code) {
     UNREACHABLE();
 }
 
-} // namespace
+}
 
 HardwareOpus::HardwareOpus(Core::System& system)
     : HardwareOpus{system.AudioCore().ADSP().OpusDecoder()} {}
@@ -264,4 +264,4 @@ Result HardwareOpus::UnmapMemory(void* buffer, u64 buffer_size) {
     R_SUCCEED();
 }
 
-} // namespace AudioCore::OpusDecoder
+}

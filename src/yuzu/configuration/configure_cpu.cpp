@@ -76,7 +76,6 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
         }
 
         if (setting->Id() == Settings::values.cpu_accuracy.Id()) {
-            // Keep track of cpu_accuracy combobox to display/hide the unsafe settings
             accuracy_layout->addWidget(widget);
             accuracy_combobox = widget->combobox;
         } else if (setting->Id() == Settings::values.cpu_backend.Id()) {
@@ -86,7 +85,6 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
                    setting->Id() == Settings::values.prefer_3d_vcache.Id()) {
             ui->general_layout->addWidget(widget);
         } else {
-            // Presently, all other settings here are unsafe checkboxes
             unsafe_hold.insert({setting->Id(), widget});
         }
     }
@@ -101,7 +99,6 @@ void ConfigureCpu::Setup(const ConfigurationShared::Builder& builder) {
 void ConfigureCpu::UpdateGroup() {
     const u32 accuracy = accuracy_combobox->currentIndex();
     const auto backend = static_cast<Settings::CpuBackend>(backend_combobox->currentData().toUInt());
-    // TODO(crueter): see if this works on NCE
     ui->unsafe_group->setVisible(accuracy == (u32)Settings::CpuAccuracy::Unsafe &&
                                  backend == Settings::CpuBackend::Dynarmic);
 }

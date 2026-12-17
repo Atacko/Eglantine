@@ -8,7 +8,6 @@
 
 namespace Shader::Backend {
 
-// nvn_buffer_used is indexed by the guest slot, not the position in the compact descriptor list.
 [[nodiscard]] inline bool UsesNvnStorageDescriptor(const Info& info,
                                                     const StorageBufferDescriptor& descriptor) {
     constexpr u32 descriptor_size = 0x10;
@@ -23,4 +22,4 @@ namespace Shader::Backend {
     return slot < info.nvn_buffer_used.size() && info.nvn_buffer_used.test(slot);
 }
 
-} // namespace Shader::Backend
+}

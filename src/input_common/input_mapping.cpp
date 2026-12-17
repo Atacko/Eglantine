@@ -63,7 +63,6 @@ void MappingFactory::RegisterButton(const MappingData& data) {
 
     switch (data.type) {
     case EngineInputType::Button:
-        // Workaround for old compatibility
         if (data.engine == "keyboard") {
             new_input.Set("code", data.index);
             break;
@@ -75,7 +74,6 @@ void MappingFactory::RegisterButton(const MappingData& data) {
         new_input.Set("direction", data.hat_name);
         break;
     case EngineInputType::Analog:
-        // Ignore mouse axis when mapping buttons
         if (data.engine == "mouse" && data.index != 4) {
             return;
         }
@@ -100,7 +98,6 @@ void MappingFactory::RegisterStick(const MappingData& data) {
     new_input.Set("port", static_cast<int>(data.pad.port));
     new_input.Set("pad", static_cast<int>(data.pad.pad));
 
-    // If engine is mouse map the mouse position as a joystick
     if (data.engine == "mouse") {
         new_input.Set("axis_x", 0);
         new_input.Set("axis_y", 1);
@@ -145,7 +142,6 @@ void MappingFactory::RegisterMotion(const MappingData& data) {
     new_input.Set("port", static_cast<int>(data.pad.port));
     new_input.Set("pad", static_cast<int>(data.pad.pad));
 
-    // If engine is mouse map it automatically to mouse motion
     if (data.engine == "mouse") {
         new_input.Set("motion", 0);
         new_input.Set("pad", 1);
@@ -190,20 +186,16 @@ void MappingFactory::RegisterMotion(const MappingData& data) {
 }
 
 bool MappingFactory::IsDriverValid(const MappingData& data) const {
-    // Only port 0 can be mapped on the keyboard
     if (data.engine == "keyboard" && data.pad.port != 0) {
         return false;
     }
-    // Only port 0 can be mapped on the mouse
     if (data.engine == "mouse" && data.pad.port != 0) {
         return false;
     }
-    // To prevent mapping with two devices we disable any UDP except motion
     if (!Settings::values.enable_udp_controller && data.engine == "cemuhookudp" &&
         data.type != EngineInputType::Motion) {
         return false;
     }
-    // The following drivers don't need to be mapped
     if (data.engine == "touch_from_button") {
         return false;
     }
@@ -216,4 +208,4 @@ bool MappingFactory::IsDriverValid(const MappingData& data) const {
     return true;
 }
 
-} // namespace InputCommon
+}

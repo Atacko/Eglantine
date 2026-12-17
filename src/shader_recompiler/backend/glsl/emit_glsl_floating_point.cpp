@@ -24,7 +24,7 @@ void Compare(EmitContext& ctx, IR::Inst& inst, std::string_view lhs, std::string
 bool IsPrecise(const IR::Inst& inst) {
     return inst.Flags<IR::FpControl>().no_contraction;
 }
-} // Anonymous namespace
+}
 
 void EmitFPAbs16([[maybe_unused]] EmitContext& ctx, [[maybe_unused]] IR::Inst& inst,
                  [[maybe_unused]] std::string_view value) {
@@ -147,8 +147,6 @@ void EmitFPExp2(EmitContext& ctx, IR::Inst& inst, std::string_view value) {
 }
 
 void EmitFPTanh(EmitContext& ctx, IR::Inst& inst, std::string_view value) {
-    // GLSL's tanh may be computed from e^x and e^-x, which overflow to inf/inf = NaN for large
-    // inputs. MUFU.TANH (and the SPIR-V and GLASM versions) reach +-1 instead; NaN stays NaN.
     ctx.AddF32("{}=abs({})>15.0?sign({}):tanh({});", inst, value, value, value);
 }
 
@@ -200,13 +198,11 @@ void EmitFPClamp16([[maybe_unused]] EmitContext& ctx, [[maybe_unused]] IR::Inst&
 
 void EmitFPClamp32(EmitContext& ctx, IR::Inst& inst, std::string_view value,
                    std::string_view min_value, std::string_view max_value) {
-    // GLSL's clamp does not produce desirable results
     ctx.AddF32("{}=min(max({},float({})),float({}));", inst, value, min_value, max_value);
 }
 
 void EmitFPClamp64(EmitContext& ctx, IR::Inst& inst, std::string_view value,
                    std::string_view min_value, std::string_view max_value) {
-    // GLSL's clamp does not produce desirable results
     ctx.AddF64("{}=min(max({},double({})),double({}));", inst, value, min_value, max_value);
 }
 
@@ -461,4 +457,4 @@ void EmitFPIsNan64(EmitContext& ctx, IR::Inst& inst, std::string_view value) {
     ctx.AddU1("{}=isnan({});", inst, value);
 }
 
-} // namespace Shader::Backend::GLSL
+}

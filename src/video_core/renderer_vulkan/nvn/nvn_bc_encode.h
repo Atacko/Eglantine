@@ -16,80 +16,51 @@
 namespace Vulkan {
 class Device;
 class MemoryAllocator;
-} // namespace Vulkan
+}
 
 namespace Vulkan::Nvn {
 
-/// EDEN_NX2_NVN_BC7_QUALITY: which BC7 modes the encoder tries. 0: modes 4, 5 and 6 (one
-/// subset); 1: also the two-subset modes 1, 3 and 7; 2: also the three-subset modes 0 and 2.
 inline constexpr u32 BC7_QUALITY_MAX = 2;
 inline constexpr u32 BC7_QUALITY_DEFAULT = 1;
 
-/// `EDEN_NX2_NVN_BC7_QUALITY` (`0`..`BC7_QUALITY_MAX`; null or anything else: the default).
 [[nodiscard]] u32 ParseBc7Quality(const char* text);
 
-/// The blocks `bc_encoder.comp` writes (its push constant `mode`; the emulated path uses Bc1 and
-/// Bc3 only).
 enum class BcBlocks : u32 {
-    Bc1 = 0, ///< punch-through for blocks with a texel below alpha 0.5
+    Bc1 = 0,
     Bc3 = 1,
-    Bc4 = 2,       ///< red
-    Bc5 = 3,       ///< red, and alpha as green (a luminance+alpha stand-in's L and A)
-    Bc1Opaque = 4, ///< four-colour mode in every block
+    Bc4 = 2,
+    Bc5 = 3,
+    Bc1Opaque = 4,
 };
 
-/// The encoder blocks of a stand-in of kind `standin` (Bc1, Bc3, Bc4, Bc5; not Bc7). `opaque`:
-/// the texture is known opaque (a smart BC1 stand-in), its BC1 blocks never punch through.
 [[nodiscard]] BcBlocks BcBlocksOf(AstcStandin standin, bool opaque);
 
-/// Compresses RGBA8 texels to BC1, BC3, BC4 or BC5 blocks on the GPU (the emulated path's
-/// `bc_encoder.comp`, the shader its `BcEncoderPass` runs), or to BC7 (`bc7_encoder.comp`, ported
-/// from DirectXTex), for ASTC stand-ins held as BC (`HostFormat::bc_standin`). The replay records
-/// the dispatches into its own command buffers with push descriptors, as `AstcGpuDecoder` does.
 class BcGpuEncoder {
 public:
-    /// Format of the storage views the encoder reads (and the ASTC decoder writes).
-    // Both BC encoders read this intermediate as a layout(rgba8) storage image.
     static constexpr VkFormat SOURCE_FORMAT = VK_FORMAT_R8G8B8A8_UNORM;
 
-    /// True when the device can run the encoder (push descriptors, a storable RGBA8 format) and
-    /// sample and copy into BC1/BC3 images.
     [[nodiscard]] static bool Supported(const Device& device);
 
-    /// True when, beyond Supported, the device can sample and copy into BC7 images and push the
-    /// BC7 encoder's three descriptors.
     [[nodiscard]] static bool SupportsBc7(const Device& device);
 
-    /// True when, beyond Supported, the device can sample and copy into BC4 and BC5 images.
     [[nodiscard]] static bool SupportsBc45(const Device& device);
 
-    /// `bc7`: also build the BC7 pipelines (RecordBc7). `bc_code`: SPIR-V of another build's
-    /// bc_encoder.comp instead of this one's (tests compare their blocks).
     explicit BcGpuEncoder(const Device& device, bool bc7 = false,
                           std::span<const u32> bc_code = {});
     ~BcGpuEncoder();
 
-    /// Records one dispatch into `cmd` (outside a render pass): the first `layers` layers of
-    /// `source` (a 2D array storage view in GENERAL layout), `width` x `height` texels each, become
-    /// `blocks` row-major, layer after layer, from the start of `output` (`output_size` bytes).
-    /// `refine`: refined colour endpoints for the BC1/BC3 colour blocks (the stand-ins of the
-    /// smart selection; never more error per block than without).
     void Record(vk::CommandBuffer cmd, VkImageView source, u32 width, u32 height, u32 layers,
                 BcBlocks blocks, bool refine, VkBuffer output, u64 output_size) const;
 
-    /// Record for BC7 blocks: the passes `quality` asks for (BC7_QUALITY_MAX), the best mode of
-    /// each block kept in `modes` (8 bytes per block, BcScratch::modes) between them.
     void RecordBc7(vk::CommandBuffer cmd, VkImageView source, u32 width, u32 height, u32 layers,
                    u32 quality, VkBuffer modes, u64 modes_size, VkBuffer output,
                    u64 output_size) const;
 
-    /// Decode a partial compressed copy and its unchanged destination neighbors into scratch.
     void RecordCopy(vk::CommandBuffer cmd, VkImageView source, VkImageView destination,
                     VkImageView scratch, std::array<s32, 2> source_origin,
                     std::array<s32, 2> destination_origin, std::array<s32, 2> block_origin,
                     std::array<s32, 2> copy_size, std::array<s32, 2> scratch_size, u32 layers);
 
-    /// Whether the BC7 pipelines were built (RecordBc7 can be used).
     [[nodiscard]] bool HasBc7() const {
         return static_cast<bool>(bc7_pipelines[0]);
     }
@@ -110,17 +81,14 @@ private:
     vk::DescriptorSetLayout bc7_set_layout;
     vk::PipelineLayout bc7_pipeline_layout;
     vk::ShaderModule bc7_module;
-    std::array<vk::Pipeline, 3> bc7_pipelines; ///< by bc7_encoder.comp STAGE
+    std::array<vk::Pipeline, 3> bc7_pipelines;
 };
 
-/// The RGBA8 image a BC stand-in upload decodes (or copies) its texels into before the encoder
-/// reads them, and the buffer the blocks go to before they are copied into the stand-in. One is
-/// reused for every upload; callers keep it alive through the flight that records into it.
 struct BcScratch {
-    vk::Image image;    ///< SOURCE_FORMAT, 1 level, STORAGE | TRANSFER_DST
-    vk::ImageView view; ///< 2D array storage view of every layer
-    vk::Buffer blocks;  ///< device-local, room for the BC3 blocks of the whole image
-    vk::Buffer modes;   ///< device-local, 8 bytes per block for the BC7 passes; null unless BC7
+    vk::Image image;
+    vk::ImageView view;
+    vk::Buffer blocks;
+    vk::Buffer modes;
     u32 width{};
     u32 height{};
     u32 layers{};
@@ -130,44 +98,33 @@ struct BcScratch {
     }
 };
 
-/// GPU time of the BC stand-in uploads of one submission: a timestamp pair around each upload's
-/// chunks (Recorder::RecordBcUpload: the ASTC decode or texel copy and the encode), read once the
-/// submission completed (Context::Impl::CompleteBcTimes).
 struct BcUploadTimes {
-    /// Uploads timed per submission; later ones are counted untimed.
     static constexpr u32 CAPACITY = 128;
     struct Upload {
         u32 width{};
         u32 height{};
         u32 layers{};
         u32 levels{};
-        s32 format{}; ///< NVN format of the ASTC texture
-        u64 bytes{};  ///< compressed bytes copied to the destination
+        s32 format{};
+        u64 bytes{};
         const char* kind{};
     };
-    vk::QueryPool pool;          ///< 2 * CAPACITY timestamps
-    std::vector<Upload> uploads; ///< upload i: queries 2i and 2i + 1
+    vk::QueryPool pool;
+    std::vector<Upload> uploads;
 };
 
-/// Uploads of stand-ins this large or larger get a log line of their own with their GPU time.
 inline constexpr u64 BC_TIMED_LOG_BYTES = u64{16} << 20;
 
-/// Creates a scratch of `width` x `height` x `layers` texels (`bc7`: with `modes`). Throws
-/// vk::Exception.
 [[nodiscard]] std::shared_ptr<BcScratch> MakeBcScratch(const Device& device,
                                                        const MemoryAllocator& allocator, u32 width,
                                                        u32 height, u32 layers, bool bc7 = false);
 
-/// Bytes of the BC blocks of a `width` x `height` x `layers` region (`block_bytes` 8 or 16).
 [[nodiscard]] constexpr u64 BcBlocksSize(u32 width, u32 height, u32 layers, u32 block_bytes) {
     return u64{(width + 3) / 4} * ((height + 3) / 4) * layers * block_bytes;
 }
 
-/// Target upper bound for the RGBA8 texels of a single scratch fill.
 inline constexpr u64 BC_SCRATCH_BUDGET = u64{64} << 20;
 
-/// One scratch fill of a BC stand-in upload: `layers` consecutive layers of one level, written at
-/// (`x`, `y`) of the level.
 struct BcChunk {
     u32 level{};
     u32 first_layer{};
@@ -178,23 +135,16 @@ struct BcChunk {
     u32 y{};
 };
 
-/// Splits `layers` layers of a `width` x `height` region into chunks whose RGBA8 texels fit
-/// BC_SCRATCH_BUDGET (at least one layer each).
 [[nodiscard]] std::vector<BcChunk> SplitBcLayers(u32 level, u32 first_layer, u32 layers, u32 width,
                                                  u32 height, u32 x = 0, u32 y = 0);
 
-/// An upload can also split an oversized layer into horizontal bands. Each band starts on
-/// both a BC block row and a source tile row, and only the last can have a partial row.
 [[nodiscard]] std::vector<BcChunk> SplitBcUpload(u32 level, u32 first_layer, u32 layers, u32 width,
                                                  u32 height, u32 row_alignment);
 
-/// Whether a copy of `width` x `height` texels at (`x`, `y`) of a `level_width` x `level_height`
-/// level of a BC image is block aligned: offsets on 4-texel boundaries, sizes multiples of 4 unless
-/// they reach the level's edge.
 [[nodiscard]] constexpr bool BcRegionAligned(u32 x, u32 y, u32 width, u32 height, u32 level_width,
                                              u32 level_height) {
     return x % 4 == 0 && y % 4 == 0 && (width % 4 == 0 || x + width == level_width) &&
            (height % 4 == 0 || y + height == level_height);
 }
 
-} // namespace Vulkan::Nvn
+}

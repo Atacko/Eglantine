@@ -104,4 +104,4 @@ void EmitIR<IR::Opcode::A32ExclusiveWriteMemory64>(oaknut::CodeGenerator& code, 
     EmitExclusiveWriteMemory<64>(code, ctx, inst);
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

@@ -122,7 +122,6 @@ void LoopProcess(Core::System& system) {
     server_manager->RegisterNamedService("nvmemp", std::make_shared<NVMEMP>(system));
     server_manager->RegisterNamedService("nvgem:c", std::make_shared<NVGEM_C>(system));
     server_manager->RegisterNamedService("nvgem:cd", std::make_shared<NVGEM_CD>(system));
-    // +10.0.0
     if (FirmwareManager::GetFirmwareVersion(system).first.major >= 10) {
         server_manager->RegisterNamedService("nvdbg:d", std::make_shared<NVDBG_D>(system));
     }
@@ -131,9 +130,6 @@ void LoopProcess(Core::System& system) {
 
 Module::Module(Core::System& system)
     : container{system.Host1x()}, service_context{system, "nvdrv"}, events_interface{*this} {
-    // Switch 2 state kept in globals belongs to one emulation session. A game started after another
-    // in the same window inherited the previous game's GPU mappings and queue semaphore regions
-    // (their table filled up, so the new game's GPU waits never completed) and the Switch 2 flags.
     Devices::Nx2GpuMemoryRegistry::Get().Reset();
     Tegra::Nx2ClearSemaphoreRegions();
     Tegra::Nx2ClearSparseRegions();
@@ -205,8 +201,6 @@ NvResult Module::VerifyFD(DeviceFD fd) const {
 DeviceFD Module::Open(const std::string& device_name, NvCore::SessionId session_id) {
     auto it = builders.find(device_name);
     if (it == builders.end() && device_name.starts_with("/dev/nvhost-")) {
-        // Newer nvgpu nodes used by Switch 2 drivers (e.g. /dev/nvhost-tsg-gpu): serve them with
-        // a logged stub instead of failing the open.
         LOG_WARNING(Service_NVDRV, "Opening unknown device {} as a Switch 2 stub", device_name);
         const DeviceFD fd = next_fd++;
         auto device = nx2_stub_builder(fd, device_name);
@@ -318,4 +312,4 @@ NvResult Module::QueryEvent(DeviceFD fd, u32 event_id, Kernel::KEvent*& event) {
     return NvResult::Success;
 }
 
-} // namespace Service::Nvidia
+}

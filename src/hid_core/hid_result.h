@@ -57,11 +57,11 @@ constexpr Result ResultNpadResourceNotInitialized{ErrorModule::HID, 2002};
 
 constexpr Result InvalidPalmaHandle{ErrorModule::HID, 3302};
 
-} // namespace Service::HID
+}
 
 namespace Service::IRS {
 
 constexpr Result InvalidProcessorState{ErrorModule::Irsensor, 78};
 constexpr Result InvalidIrCameraHandle{ErrorModule::Irsensor, 204};
 
-} // namespace Service::IRS
+}

@@ -74,4 +74,4 @@ const FxEffectDesc* FindFxEffect(std::string_view file);
 
 const FxUniformDesc* FindFxUniform(const FxEffectDesc& effect, std::string_view name);
 
-} // namespace VideoCore
+}

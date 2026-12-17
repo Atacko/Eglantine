@@ -35,4 +35,4 @@ private:
     u32 permissions;
 };
 
-} // namespace Service::News
+}

@@ -37,8 +37,6 @@ Loader::ResultStatus ProgramMetadata::Load(VirtualFile file) {
         return Loader::ResultStatus::ErrorBadACIDHeader;
     }
 
-    // Switch 2 ACID blocks have a 0x300-byte signature/key area instead of 0x200, so the
-    // header starts 0x100 bytes later. Offsets inside the header are unchanged.
     if (std::memcmp(acid_header.magic.data(), "ACID", 4) != 0) {
         constexpr std::size_t acid_sig_size_v1 = 0x200;
         constexpr std::size_t acid_sig_size_v2 = 0x300;
@@ -57,9 +55,6 @@ Loader::ResultStatus ProgramMetadata::Load(VirtualFile file) {
         return Loader::ResultStatus::ErrorBadACIHeader;
     }
 
-    // Load acid_file_access per-component instead of the entire struct, since this struct does not
-    // reflect the layout of the real data.
-    // FAC/FAH offsets are relative to the start of the ACID/ACI block, like the KAC offsets.
     std::size_t current_offset = npdm_header.acid_offset + acid_header.fac_offset;
     if (sizeof(FileAccessControl::version) != file->ReadBytes(&acid_file_access.version,
                                                               sizeof(FileAccessControl::version),
@@ -77,7 +72,6 @@ Loader::ResultStatus ProgramMetadata::Load(VirtualFile file) {
         return Loader::ResultStatus::ErrorBadFileAccessControl;
     }
 
-    // Load aci_file_access per-component instead of the entire struct, same as acid_file_access
     current_offset = npdm_header.aci_offset + aci_header.fah_offset;
     if (sizeof(FileAccessHeader::version) != file->ReadBytes(&aci_file_access.version,
                                                              sizeof(FileAccessHeader::version),
@@ -129,17 +123,16 @@ Loader::ResultStatus ProgramMetadata::Reload(VirtualFile file) {
     return this->Load(file);
 }
 
-/*static*/ ProgramMetadata ProgramMetadata::GetDefault() {
-    // Allow use of cores 0~3 and thread priorities 16~63.
+ ProgramMetadata ProgramMetadata::GetDefault() {
     constexpr u32 default_thread_info_capability = 0x30043F7;
 
     ProgramMetadata result;
 
     result.LoadManual(
-        true /*is_64_bit*/, FileSys::ProgramAddressSpaceType::Is39Bit /*address_space*/,
-        0x2c /*main_thread_prio*/, 0 /*main_thread_core*/, 0x100000 /*main_thread_stack_size*/,
-        0 /*title_id*/, 0xFFFFFFFFFFFFFFFF /*filesystem_permissions*/, 0 /*system_resource_size*/,
-        {default_thread_info_capability} /*capabilities*/);
+        true , FileSys::ProgramAddressSpaceType::Is39Bit ,
+        0x2c , 0 , 0x100000 ,
+        0 , 0xFFFFFFFFFFFFFFFF , 0 ,
+        {default_thread_info_capability} );
 
     return result;
 }
@@ -228,7 +221,6 @@ void ProgramMetadata::Print() const {
 
     LOG_DEBUG(Service_FS, " > Address space:       {}\n", address_space);
 
-    // Begin ACID printing (potential perms, signed)
     LOG_DEBUG(Service_FS, "Magic:                  {:.4}", acid_header.magic.data());
     LOG_DEBUG(Service_FS, "Flags:                  {:#02x}", acid_header.flags);
     LOG_DEBUG(Service_FS, " > Is Retail:           {}", acid_header.production_flag ? "YES" : "NO");
@@ -236,9 +228,8 @@ void ProgramMetadata::Print() const {
     LOG_DEBUG(Service_FS, "Title ID Max:           {:#016x}", acid_header.title_id_max);
     LOG_DEBUG(Service_FS, "Filesystem Access:      {:#016x}\n", acid_file_access.permissions);
 
-    // Begin ACI0 printing (actual perms, unsigned)
     LOG_DEBUG(Service_FS, "Magic:                  {:.4}", aci_header.magic.data());
     LOG_DEBUG(Service_FS, "Title ID:               {:#016x}", aci_header.title_id);
     LOG_DEBUG(Service_FS, "Filesystem Access:      {:#016x}\n", aci_file_access.permissions);
 }
-} // namespace FileSys
+}

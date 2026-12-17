@@ -28,11 +28,11 @@ using IdentificationColor = std::array<u8, 4>;
 using ExplainText = std::array<char, 0x81>;
 
 enum class ControllerAppletVersion : u32_le {
-    Version3 = 0x3, // 1.0.0 - 2.3.0
-    Version4 = 0x4, // 3.0.0 - 5.1.0
-    Version5 = 0x5, // 6.0.0 - 7.0.1
-    Version7 = 0x7, // 8.0.0 - 10.2.0
-    Version8 = 0x8, // 11.0.0+
+    Version3 = 0x3,
+    Version4 = 0x4,
+    Version5 = 0x5,
+    Version7 = 0x7,
+    Version8 = 0x8,
     Version9 = 0x9,
 };
 
@@ -82,7 +82,6 @@ struct ControllerSupportArgHeader {
 static_assert(sizeof(ControllerSupportArgHeader) == 0x7,
               "ControllerSupportArgHeader has incorrect size.");
 
-// LibraryAppletVersion 0x3, 0x4, 0x5
 struct ControllerSupportArgOld {
     ControllerSupportArgHeader header{};
     std::array<IdentificationColor, 4> identification_colors{};
@@ -92,7 +91,6 @@ struct ControllerSupportArgOld {
 static_assert(sizeof(ControllerSupportArgOld) == 0x21C,
               "ControllerSupportArgOld has incorrect size.");
 
-// LibraryAppletVersion 0x7, 0x8
 struct ControllerSupportArgNew {
     ControllerSupportArgHeader header{};
     std::array<IdentificationColor, 8> identification_colors{};
@@ -157,4 +155,4 @@ private:
     std::vector<u8> out_data;
 };
 
-} // namespace Service::AM::Frontend
+}

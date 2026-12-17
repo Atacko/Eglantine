@@ -8,7 +8,7 @@
 
 namespace Dynarmic::IR {
 class Block;
-}  // namespace Dynarmic::IR
+}
 
 namespace Dynarmic::Backend::LoongArch64 {
 
@@ -21,4 +21,4 @@ struct EmitContext {
     EmittedBlockInfo& ebi;
 };
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

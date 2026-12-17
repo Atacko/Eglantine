@@ -23,4 +23,4 @@ bool GetForceX11() {
     return QSettings(GuiConfigPath(), QSettings::IniFormat).value("gui_force_x11", false).toBool();
 }
 
-} // namespace GraphicsBackend
+}

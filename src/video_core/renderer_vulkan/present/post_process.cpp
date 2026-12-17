@@ -321,7 +321,7 @@ vk::Pipeline CreateFxPipeline(const Device& device, vk::RenderPass& renderpass,
     });
 }
 
-} // Anonymous namespace
+}
 
 PostProcessChain::PostProcessChain(const Device& device, MemoryAllocator& allocator,
                                    Scheduler& scheduler, size_t image_count, VkExtent2D extent)
@@ -896,4 +896,4 @@ void PostProcessChain::Draw(const Device& device, Scheduler& scheduler, size_t i
     *inout_image_view = current_view;
 }
 
-} // namespace Vulkan
+}

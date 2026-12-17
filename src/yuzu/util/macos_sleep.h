@@ -12,4 +12,4 @@ namespace MacOS {
 u32 PreventSleep();
 void AllowSleep(u32 assertion_id);
 
-} // namespace MacOS
+}

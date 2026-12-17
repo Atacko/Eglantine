@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Static Qt on macOS doesn't use Vulkan
-// Other platforms do, and thus have conflicting VulkanMemoryAllocator symbols
 #include "core/launch_params.h"
 #if defined(QT_STATICPLUGIN) && !defined(__APPLE__)
 #undef VMA_IMPLEMENTATION
@@ -35,7 +33,6 @@
 #include "qt_common/icons.h"
 #include "ui_main.h"
 
-// Other Yuzu stuff //
 #include "debugger/console.h"
 #include "debugger/controller.h"
 
@@ -54,11 +51,11 @@
 #include "yuzu/music_extract_dialog.h"
 #include "yuzu/nup_dialogs.h"
 #include "yuzu/shader_warm_dialog.h"
+#include <QScopedValueRollback>
+#include <QStyleHints>
 #ifdef YUZU_ENABLE_MCP
 #include <atomic>
 #include <thread>
-#include <QScopedValueRollback>
-#include <QStyleHints>
 #ifdef Q_OS_LINUX
 #include <QDBusReply>
 #include <QDBusVariant>
@@ -104,7 +101,6 @@
 #include "yuzu/mcp_host_qt.h"
 #endif
 
-// Qt Stuff //
 #define QT_NO_OPENGL
 
 #include <QAbstractButton>
@@ -141,7 +137,6 @@
 #include "util/macos_sleep.h"
 #endif
 
-// Qt Common //
 #include "qt_common/config/shared_translation.h"
 #include "qt_common/config/uisettings.h"
 
@@ -158,8 +153,6 @@
 
 #include "qt_common/render/emu_thread.h"
 
-// These are wrappers to avoid the calls to CreateDirectory and CreateFile because of the Windows
-// defines.
 static FileSys::VirtualDir VfsFilesystemCreateDirectoryWrapper(const std::string& path,
                                                                FileSys::OpenMode mode) {
     return QtCommon::vfs->CreateDirectory(path, mode);
@@ -170,7 +163,6 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
     return dir->CreateFile(path);
 }
 
-// Frontend //
 #include "frontend_common/play_time_manager.h"
 
 #ifdef ENABLE_UPDATE_CHECKER
@@ -179,7 +171,6 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "yuzu/updater/version_manager_dialog.h"
 #endif
 
-// Common //
 #include "common/fs/fs.h"
 #include "common/logging.h"
 #include "common/memory_detect.h"
@@ -191,7 +182,6 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "common/cpu_features.h"
 #endif
 
-// Core //
 #include "core/frontend/applets/general.h"
 #include "core/frontend/applets/mii_edit.h"
 #include "core/frontend/applets/software_keyboard.h"
@@ -214,12 +204,10 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 
 #include "core/crypto/key_manager.h"
 
-// Input //
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
 #include "input_common/drivers/virtual_amiibo.h"
 
-// Video Core //
 #include "video_core/gpu.h"
 #include "video_core/pipeline_cache_backups.h"
 #include "video_core/renderer_base.h"
@@ -230,11 +218,10 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 
 #include <boost/container/flat_set.hpp>
 
-// Platform stuff //
 #include <boost/container/flat_set.hpp>
 
 #ifdef __APPLE__
-#include <unistd.h> // for chdir
+#include <unistd.h>
 #endif
 
 #ifdef __unix__
@@ -264,18 +251,14 @@ static inline void ApplyWindowsTitleBarDarkMode(HWND hwnd, bool enabled) {
     if (!hwnd)
         return;
     BOOL val = enabled ? TRUE : FALSE;
-    // 20 = Win11/21H2+
     if (SUCCEEDED(DwmSetWindowAttribute(hwnd, 20, &val, sizeof(val))))
         return;
-    // 19 = pre-21H2
     DwmSetWindowAttribute(hwnd, 19, &val, sizeof(val));
 }
 
 static inline void ApplyDarkToTopLevel(QWidget* w, bool on) {
     if (!w || !w->isWindow())
         return;
-    // winId() would make a parentless widget native for good, and once it is reparented into a
-    // dialog its native ancestors leave stale pixels on screen. Windows reach this again on Show.
     ApplyWindowsTitleBarDarkMode(reinterpret_cast<HWND>(w->internalWinId()), on);
 }
 
@@ -305,8 +288,6 @@ struct TitlebarFilter final : QObject {
                 ApplyDarkToTopLevel(w, dark);
                 break;
             case QEvent::Show: {
-                // A dialog's frame may only exist once it is mapped; reapply on the next turn so
-                // its title bar matches the main window as well.
                 ApplyDarkToTopLevel(w, dark);
                 const bool value = dark;
                 QTimer::singleShot(
@@ -324,7 +305,7 @@ struct TitlebarFilter final : QObject {
 static TitlebarFilter* g_filter = nullptr;
 static QMetaObject::Connection g_focusConn;
 
-} // namespace
+}
 
 static void ApplyGlobalDarkTitlebar(bool is_dark) {
     if (!g_filter) {
@@ -376,8 +357,6 @@ Q_IMPORT_PLUGIN(QCocoaIntegrationPlugin)
 #ifdef _WIN32
 #include <windows.h>
 extern "C" {
-// tells Nvidia and AMD drivers to use the dedicated GPU by default on laptops with switchable
-// graphics
 __declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
 __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
@@ -386,17 +365,10 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 constexpr int default_mouse_hide_timeout = 2500;
 constexpr int default_input_update_timeout = 1;
 constexpr int EmuThreadStopTimeoutMs = 10'000;
-// A cooperative stop can still miss a worker stuck in host code. After this long the frontend
-// saves its state and exits instead of touching the QThread again.
 constexpr int EmuThreadAbandonWaitMs = 5'000;
 
 constexpr size_t CopyBufferSize = 1_MiB;
 
-/**
- * "Callouts" are one-time instructional messages shown to the user. In the config settings, there
- * is a bitfield "callout_flags" options, used to track if a message has already been shown to the
- * user. This is 32-bits - if we have more than 32 callouts, we should retire and recycle old ones.
- */
 enum class CalloutFlag : uint32_t {
     DRDDeprecation = 0x2,
 };
@@ -415,10 +387,9 @@ QString GetTranslatedGameIconSize(size_t index) {
     return QCoreApplication::translate("MainWindow", default_game_icon_sizes[index].second);
 }
 
-} // namespace
+}
 
 #ifdef ENABLE_UPDATE_CHECKER
-// Release candidates are part of the Stable (nx2) channel.
 static Settings::UpdateChannel ToSettingsChannel(UpdateChecker::Channel channel) {
     return channel == UpdateChecker::Channel::Daily ? Settings::UpdateChannel::Daily
                                                     : Settings::UpdateChannel::Stable;
@@ -488,14 +459,11 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 #ifdef ENABLE_UPDATE_CHECKER
     connect(&update_watcher, &QFutureWatcher<UpdateChecker::CheckResult>::finished, this,
             &MainWindow::OnEmulatorUpdateAvailable);
-    // A CI build of a branch follows that branch, like a tester build does.
     if (TesterLauncher::IsTesterBuild() || Common::g_build_follow_branch[0] != '\0') {
         tester_monitor =
             std::make_unique<TesterBuildMonitor>([this] { return emulation_running; }, this);
         tester_monitor->Start();
     } else if (const auto build_channel = UpdateChecker::BuildChannel()) {
-        // The first tagged release or daily build to run picks the channel, and it stays until
-        // changed.
         if (UISettings::values.update_channel.GetValue() == Settings::UpdateChannel::Unset) {
             UISettings::values.update_channel.SetValue(ToSettingsChannel(*build_channel));
             config->SaveAllValues();
@@ -506,17 +474,14 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     }
 #endif
 
-    // Setup content providers.
     QtCommon::SetupContentProviders();
 
-    // Gen keys if necessary
     OnCheckFirmwareDecryption(false);
 
 #ifdef __unix__
     OnCheckGraphicsBackend();
 #endif
 
-    // Check for orphaned profiles and reset profile data if necessary
     QtCommon::Content::FixProfiles();
 
     if (Settings::values.use_dev_keys.GetValue()) {
@@ -524,10 +489,8 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     }
     game_list->PopulateAsync(UISettings::values.game_dirs);
 
-    // Set up game list mode checkboxes.
     SetGameListMode(UISettings::values.game_list_mode.GetValue());
 
-    // make sure menubar has the arrow cursor instead of inheriting from this
     ui->menubar->setCursor(QCursor());
     statusBar()->setCursor(QCursor());
 
@@ -557,28 +520,17 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         VkDeviceInfo::PopulateRecords(vk_device_records, this->window()->windowHandle());
     }
 
-    // On macOS, SDL video would pump AppKit events alongside Qt and disrupt native menus.
 #if !defined(_WIN32) && !defined(__APPLE__)
     SDL_InitSubSystem(SDL_INIT_VIDEO);
 
-    // Set a screensaver inhibition reason string. Currently passed to DBus by SDL and visible to
-    // the user through their desktop environment.
-    //: TRANSLATORS: This string is shown to the user to explain why yuzu needs to prevent the
-    //: computer from sleeping
     QByteArray wakelock_reason = tr("Running a game").toUtf8();
     SDL_SetHint(SDL_HINT_SCREENSAVER_INHIBIT_ACTIVITY_NAME, wakelock_reason.data());
 
-    // SDL disables the screen saver by default, and setting the hint
-    // SDL_HINT_VIDEO_ALLOW_SCREENSAVER doesn't seem to work, so we just enable the screen saver
-    // for now.
     SDL_EnableScreenSaver();
 #endif
 
     SetupPrepareForSleep();
 
-    // Some moron added a race condition to the status bar
-    // so now we have to make this completely unnecessary call
-    // to prevent the UI from blowing up.
     UpdateUITheme();
 
     Core::LaunchParams lp{};
@@ -593,16 +545,13 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         lp = Core::ParseLaunchParams(*QtCommon::system, args_cstr.size(), args_cstr.data(), nullptr);
     }
 
-    // Before booting, so the server records the boot.
     MaybeStartMcpServer(lp.mcp_enable, lp.mcp_port, lp.mcp_allow_writes);
 
-    // Override fullscreen setting if gamepath or argument is provided
     if (!lp.filepath.empty() || lp.fullscreen) {
         ui->action_Fullscreen->setChecked(lp.fullscreen);
     }
 
     if (!lp.filepath.empty()) {
-        // Frontend launches must be able to use saved settings without an interactive prompt.
         BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters(),
                  StartGameType::Normal, false);
     } else if (lp.launch_setup) {
@@ -638,7 +587,6 @@ void MainWindow::StartInHomeMenu() {
     }
 }
 
-/// Sets up the MCP menu and status timer, and starts the server if enabled by CLI or setting.
 void MainWindow::MaybeStartMcpServer([[maybe_unused]] bool cli_enable,
                                      [[maybe_unused]] std::optional<u16> cli_port,
                                      [[maybe_unused]] bool cli_allow_writes) {
@@ -646,8 +594,6 @@ void MainWindow::MaybeStartMcpServer([[maybe_unused]] bool cli_enable,
     mcp_cli_port = cli_port;
     mcp_cli_allow_writes = cli_allow_writes;
     SetupMcpMenu();
-    // Always-on indicator (created in InitializeWidgets; the game status labels only update
-    // while a game runs, this one every second).
     connect(&mcp_status_timer, &QTimer::timeout, this, &MainWindow::UpdateMcpStatusLabel);
     mcp_status_timer.start(1000);
     if (cli_enable || Settings::values.enable_mcp_server.GetValue()) {
@@ -658,7 +604,6 @@ void MainWindow::MaybeStartMcpServer([[maybe_unused]] bool cli_enable,
 }
 
 #ifdef YUZU_ENABLE_MCP
-/// Creates the host and server from the settings and starts it, keeping any error for the UI.
 void MainWindow::StartMcpServer() {
     if (mcp_server || mcp_stopping) {
         return;
@@ -689,14 +634,10 @@ void MainWindow::StartMcpServer() {
     mcp_last_error.clear();
 }
 
-/// Stops the server on a helper thread while this thread keeps processing events.
 void MainWindow::StopMcpServer() {
     if (!mcp_server) {
         return;
     }
-    // Stopping waits for in-flight requests, and some of those (pause, boot, TAS...) wait for
-    // this GUI thread: stop on a helper thread and keep handling events until it is done.
-    // The member is cleared here first, so the events handled meanwhile see no server.
     std::unique_ptr<Mcp::Server> stopping = std::move(mcp_server);
     mcp_stopping = true;
     std::atomic<bool> done{false};
@@ -711,14 +652,13 @@ void MainWindow::StopMcpServer() {
     mcp_stopping = false;
 }
 
-/// Applies MCP settings changed in the configuration dialog to the running server.
 void MainWindow::ApplyMcpSettings(bool old_enabled, u16 old_port, const std::string& old_token,
                                   bool old_writes) {
     const bool enabled = Settings::values.enable_mcp_server.GetValue();
     const bool port_changed = Settings::values.mcp_port.GetValue() != old_port;
     const bool token_changed = Settings::values.mcp_token.GetValue() != old_token;
     if (port_changed) {
-        mcp_cli_port.reset(); // the settings page wins over --mcp-port
+        mcp_cli_port.reset();
     }
     if (Settings::values.mcp_allow_writes.GetValue() != old_writes) {
         mcp_cli_allow_writes = false;
@@ -732,8 +672,6 @@ void MainWindow::ApplyMcpSettings(bool old_enabled, u16 old_port, const std::str
         StartMcpServer();
     } else if ((mcp_server || (enabled && !mcp_last_error.empty())) &&
                (port_changed || token_changed)) {
-        // Port and token are fixed while serving: restart with the new ones. Also retries a start
-        // that failed (e.g. port in use) once the port or token was changed.
         StopMcpServer();
         StartMcpServer();
     }
@@ -741,7 +679,6 @@ void MainWindow::ApplyMcpSettings(bool old_enabled, u16 old_port, const std::str
     UpdateMcpStatusLabel();
 }
 
-/// Builds the Tools > MCP Server menu once: enable, writes, routes, dashboard and copy actions.
 void MainWindow::SetupMcpMenu() {
     if (mcp_menu) {
         return;
@@ -767,7 +704,6 @@ void MainWindow::SetupMcpMenu() {
     mcp_writes_action = mcp_menu->addAction(tr("Allow Writes (input, memory, settings)"));
     mcp_writes_action->setCheckable(true);
     connect(mcp_writes_action, &QAction::toggled, this, [this](bool allowed) {
-        // --mcp-allow-writes only sets the starting state: the menu overrides it.
         mcp_cli_allow_writes = false;
         Settings::values.mcp_allow_writes.SetValue(allowed);
         if (mcp_server) {
@@ -809,7 +745,6 @@ void MainWindow::SetupMcpMenu() {
     });
 }
 
-/// Syncs the MCP menu checkboxes and status text with the server state.
 void MainWindow::UpdateMcpMenu() {
     if (!mcp_menu) {
         return;
@@ -832,8 +767,6 @@ void MainWindow::UpdateMcpMenu() {
     UpdateMcpStatusLabel();
 }
 
-/// Rebuilt each time the menu opens. Calls the route tools through Server::CallTool on the GUI
-/// thread, so those tools must not wait on this thread.
 void MainWindow::PopulateMcpRoutesMenu() {
     mcp_routes_menu->clear();
     const auto disabled = [this](const QString& text) {
@@ -869,7 +802,6 @@ void MainWindow::PopulateMcpRoutesMenu() {
         }
         return false;
     };
-    // The server can be stopped while this menu is open.
     const auto call = [this](const std::string& tool, const Mcp::json& args) {
         return mcp_server ? mcp_server->CallTool(tool, args)
                           : Mcp::ToolResult::Error("The MCP server is off.");
@@ -957,12 +889,10 @@ void MainWindow::PopulateMcpRoutesMenu() {
     open_folder();
 }
 
-/// Refreshes the status bar MCP indicator: clients, recording, route and last tool call.
 void MainWindow::UpdateMcpStatusLabel() {
     if (!mcp_status_label) {
         return;
     }
-    // Shown only while the server runs, or when it was turned on but could not start.
     if (!mcp_server) {
         mcp_status_label->setVisible(!mcp_last_error.empty());
         mcp_status_label->setText(tr("MCP failed"));
@@ -992,7 +922,6 @@ void MainWindow::UpdateMcpStatusLabel() {
                      .arg(a.record_frames)
                      .arg(a.record_checkpoints);
     }
-    // A finished route stays visible for 30 s, then the indicator goes back to idle.
     const bool route_recent =
         a.route_state == "running" ||
         std::chrono::steady_clock::now() - a.route_changed < std::chrono::seconds{30};
@@ -1007,7 +936,6 @@ void MainWindow::UpdateMcpStatusLabel() {
         parts << tr("last: %1").arg(QString::fromStdString(a.last_tool));
     }
     mcp_status_label->setText(parts.join(QStringLiteral(" · ")));
-    // Red while recording, accent while an agent is acting, plain when idle.
     mcp_status_label->setStyleSheet(a.recording ? QStringLiteral("color: #e05555;")
                                     : active    ? QStringLiteral("color: #4aa3ff;")
                                                 : QString{});
@@ -1025,20 +953,17 @@ void MainWindow::UpdateMcpStatusLabel() {
         tip += QStringLiteral("\n") + QString::fromStdString(a.route_detail);
     }
     tip += tr("\nDashboard: %1").arg(QString::fromStdString(s.url.substr(0, s.url.size() - 3)));
-    // Tooltips auto-detect rich text; the agent/route/tool names in here come from MCP clients.
     tip.replace(QLatin1Char('<'), QStringLiteral("\u2039"));
     mcp_status_label->setToolTip(tip);
 }
 #endif
 
-/// Cancels pending work, releases the MCP server and frees the render window.
 MainWindow::~MainWindow() {
     if (nup_cancel) {
         nup_cancel->store(true);
     }
     nup_watcher.waitForFinished();
 #ifdef YUZU_ENABLE_MCP
-    // Normally stopped in closeEvent already; this is the fallback.
     mcp_server.reset();
     mcp_host.reset();
 #endif
@@ -1046,7 +971,6 @@ MainWindow::~MainWindow() {
     AllowOSSleep();
 #endif
 
-    // will get automatically deleted otherwise
     if (render_window->parent() == nullptr) {
         delete render_window;
     }
@@ -1099,7 +1023,6 @@ void MainWindow::ControllerSelectorReconfigureControllers(
     controller_applet->setWindowModality(Qt::WindowModal);
     bool is_success = controller_applet->exec() != QDialog::Rejected;
 
-    // Don't forget to apply settings.
     QtCommon::system->HIDCore().DisableAllControllerConfiguration();
     QtCommon::system->ApplySettings();
     config->SaveAllValues();
@@ -1265,7 +1188,6 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
                                        const std::string& additional_args, bool is_local) {
 #ifdef YUZU_USE_QT_WEB_ENGINE
 
-    // Raw input breaks with the web applet, Disable web applets if enabled
     if (Settings::values.disable_web_applet || Settings::values.enable_raw_input) {
         emit WebBrowserClosed(Service::AM::Frontend::WebExitReason::WindowClosed,
                               "http://localhost/");
@@ -1329,7 +1251,6 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
 
     bool exit_check = false;
 
-    // TODO (Morph): Remove this
     QAction* exit_action = new QAction(tr("Disable Web Applet"), this);
     connect(exit_action, &QAction::triggered, this, [this] {
         const auto result = QMessageBox::warning(
@@ -1397,7 +1318,6 @@ void MainWindow::WebBrowserOpenWebPage(const std::string& main_url,
 
 #else
 
-    // Utilize the same fallback as the default web browser applet.
     emit WebBrowserClosed(Service::AM::Frontend::WebExitReason::WindowClosed, "http://localhost/");
 
 #endif
@@ -1412,7 +1332,6 @@ void MainWindow::WebBrowserRequestExit() {
 #endif
 }
 
-/// Creates the render window, game list, loading screen and status bar widgets.
 void MainWindow::InitializeWidgets() {
     render_window = new GRenderWindow(this, input_subsystem);
     render_window->hide();
@@ -1440,9 +1359,7 @@ void MainWindow::InitializeWidgets() {
                                              ui->action_Show_Room, *QtCommon::system);
     multiplayer_state->setVisible(false);
 
-    // Create status bar
     message_label = new QLabel();
-    // Configured separately for left alignment
     message_label->setFrameStyle(QFrame::NoFrame);
     message_label->setContentsMargins(4, 0, 4, 0);
     message_label->setAlignment(Qt::AlignLeft);
@@ -1485,12 +1402,8 @@ void MainWindow::InitializeWidgets() {
     statusBar()->addPermanentWidget(multiplayer_state->GetStatusIcon(), 0);
 
 #ifdef YUZU_ENABLE_MCP
-    // The widgets below are each inserted at 0, so this first one ends up rightmost of the group
-    // (after TAS, volume and the other toggles).
     mcp_status_label = new QLabel();
     mcp_status_label->setObjectName(QStringLiteral("McpStatusLabel"));
-    // Agent names, route names and tool names are client-supplied: never interpret them as rich
-    // text (an <img src="\\host\share"> in a QLabel would be fetched).
     mcp_status_label->setTextFormat(Qt::PlainText);
     mcp_status_label->setFocusPolicy(Qt::NoFocus);
     mcp_status_label->setContentsMargins(4, 0, 4, 0);
@@ -1589,7 +1502,6 @@ void MainWindow::InitializeWidgets() {
     statusBar()->insertPermanentWidget(0, post_shader_status_button);
 #endif
 
-    // setup AA button
     aa_status_button = new QPushButton();
     aa_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     aa_status_button->setFocusPolicy(Qt::NoFocus);
@@ -1618,7 +1530,6 @@ void MainWindow::InitializeWidgets() {
             });
     statusBar()->insertPermanentWidget(0, aa_status_button);
 
-    // Setup Filter button
     filter_status_button = new QPushButton();
     filter_status_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     filter_status_button->setFocusPolicy(Qt::NoFocus);
@@ -1641,7 +1552,6 @@ void MainWindow::InitializeWidgets() {
             });
     statusBar()->insertPermanentWidget(0, filter_status_button);
 
-    // Setup Dock button
     dock_status_button = new QPushButton();
     dock_status_button->setObjectName(QStringLiteral("DockingStatusBarButton"));
     dock_status_button->setFocusPolicy(Qt::NoFocus);
@@ -1665,7 +1575,6 @@ void MainWindow::InitializeWidgets() {
             });
     statusBar()->insertPermanentWidget(0, dock_status_button);
 
-    // Setup Graphics Path button (Emulated GPU / NVN), takes effect at the next game start
     graphics_path_button = new QPushButton();
     graphics_path_button->setObjectName(QStringLiteral("TogglableStatusBarButton"));
     graphics_path_button->setCheckable(true);
@@ -1689,7 +1598,6 @@ void MainWindow::InitializeWidgets() {
             });
     statusBar()->insertPermanentWidget(0, graphics_path_button);
 
-    // Setup GPU Accuracy button
     gpu_accuracy_button = new QPushButton();
     gpu_accuracy_button->setObjectName(QStringLiteral("GPUStatusBarButton"));
     gpu_accuracy_button->setCheckable(true);
@@ -1712,7 +1620,6 @@ void MainWindow::InitializeWidgets() {
             });
     statusBar()->insertPermanentWidget(0, gpu_accuracy_button);
 
-    // Setup Renderer API button
     renderer_status_button = new QPushButton();
     renderer_status_button->setObjectName(QStringLiteral("RendererStatusBarButton"));
     renderer_status_button->setCheckable(true);
@@ -1743,7 +1650,6 @@ void MainWindow::InitializeWidgets() {
             });
     statusBar()->insertPermanentWidget(0, renderer_status_button);
 
-    // Setup Refresh Button
     refresh_button = new QPushButton();
     refresh_button->setIcon(QtCommon::Icons::Get(QStringLiteral("view-refresh")));
     refresh_button->setObjectName(QStringLiteral("RefreshButton"));
@@ -1897,7 +1803,6 @@ void MainWindow::InitializeHotkeys() {
 }
 
 void MainWindow::SetDefaultUIGeometry() {
-    // geometry: 53% of the window contents are in the upper screen half, 47% in the lower half
     const QRect screenRect = QGuiApplication::primaryScreen()->geometry();
 
     const int w = screenRect.width() * 2 / 3;
@@ -1911,7 +1816,6 @@ void MainWindow::SetDefaultUIGeometry() {
 void MainWindow::RestoreUIState() {
     setWindowFlags(windowFlags() & ~Qt::FramelessWindowHint);
     restoreGeometry(UISettings::values.geometry);
-    // Work-around because the games list isn't supposed to be full screen
     if (isFullScreen()) {
         showNormal();
     }
@@ -2048,7 +1952,6 @@ void MainWindow::ConnectWidgetEvents() {
 
     connect(this, &MainWindow::UpdateInstallProgress, this, &MainWindow::IncrementInstallProgress);
 
-    // Software Keyboard Applet
     connect(this, &MainWindow::EmulationStarting, this, &MainWindow::SoftwareKeyboardExit);
     connect(this, &MainWindow::EmulationStopping, this, &MainWindow::SoftwareKeyboardExit);
 
@@ -2059,10 +1962,7 @@ void MainWindow::ConnectWidgetEvents() {
 }
 
 void MainWindow::InitializeMenuIcons() {
-    // Checkable actions keep no icon: Fusion draws a checked action's icon in place of its
-    // check mark, which hides the state.
     const std::initializer_list<std::pair<QAction*, const char*>> icons{
-        // File
         {ui->action_Install_File_NAND, "hard-drive-download"},
         {ui->action_Load_File, "file-input"},
         {ui->action_Load_Folder, "folder-open"},
@@ -2075,20 +1975,17 @@ void MainWindow::InitializeMenuIcons() {
         {ui->action_Mod_Folder, "folder-cog"},
         {ui->action_Log_Folder, "scroll-text"},
         {ui->action_Exit, "log-out"},
-        // Emulation
         {ui->action_Pause, "pause"},
         {ui->action_Stop, "square"},
         {ui->action_Restart, "rotate-ccw"},
         {ui->action_Configure, "settings"},
         {ui->action_Configure_Current_Game, "sliders-vertical"},
-        // View
         {ui->action_Customize_Home_Screen, "customize"},
         {ui->action_Post_Processing_Shaders, "sparkles"},
         {ui->menu_Reset_Window_Size->menuAction(), "scaling"},
         {ui->menu_View_Debugging->menuAction(), "bug"},
         {ui->menu_Game_List_Mode->menuAction(), "layout-list"},
         {ui->menuGame_Icon_Size->menuAction(), "image"},
-        // Tools
         {ui->action_Install_Keys, "key-round"},
         {ui->menuInstall_Firmware->menuAction(), "microchip"},
         {ui->action_Firmware_From_Folder, "folder"},
@@ -2114,13 +2011,11 @@ void MainWindow::InitializeMenuIcons() {
         {ui->action_TAS_Record, "circle-dot"},
         {ui->action_TAS_Reset, "rotate-ccw"},
         {ui->action_Configure_Tas, "settings"},
-        // Multiplayer
         {ui->action_View_Lobby, "globe"},
         {ui->action_Start_Room, "circle-plus"},
         {ui->action_Connect_To_Room, "plug"},
         {ui->action_Show_Room, "users"},
         {ui->action_Leave_Room, "door-open"},
-        // Help
         {ui->action_Open_Mods_Page, "puzzle"},
         {ui->action_Open_UserHandbook, "book-open"},
         {ui->action_Check_For_Updates, "circle-fading-arrow-up"},
@@ -2137,20 +2032,16 @@ void MainWindow::InitializeMenuIcons() {
 void MainWindow::ConnectMenuEvents() {
     const auto connect_menu = [&]<typename Fn>(QAction* action, const Fn& event_fn) {
         connect(action, &QAction::triggered, this, event_fn);
-        // Add actions to this window so that hiding menus in fullscreen won't disable them
         addAction(action);
-        // Add actions to the render window so that they work outside of single window mode
         render_window->addAction(action);
     };
 
-    // File
     connect_menu(ui->action_Load_File, &MainWindow::OnMenuLoadFile);
     connect_menu(ui->action_Load_Folder, &MainWindow::OnMenuLoadFolder);
     connect_menu(ui->action_Install_File_NAND, &MainWindow::OnMenuInstallToNAND);
     connect_menu(ui->action_Exit, &QMainWindow::close);
     connect_menu(ui->action_Load_Amiibo, &MainWindow::OnLoadAmiibo);
 
-    // Emulation
     connect_menu(ui->action_Pause, &MainWindow::OnPauseContinueGame);
     connect_menu(ui->action_Stop, &MainWindow::OnStopGame);
     connect_menu(ui->action_Open_Mods_Page, &MainWindow::OnOpenModsPage);
@@ -2159,7 +2050,6 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Configure, &MainWindow::OnConfigure);
     connect_menu(ui->action_Configure_Current_Game, &MainWindow::OnConfigurePerGame);
 
-    // View
     connect_menu(ui->action_Fullscreen, &MainWindow::ToggleFullscreen);
     connect_menu(ui->action_Fill_Display_In_Fullscreen, [this](bool fill) {
         UISettings::values.fill_display_in_fullscreen = fill;
@@ -2196,7 +2086,6 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Carousel_View, &MainWindow::SetCarouselView);
 
     game_size_actions = new QActionGroup(this);
-    // The bar's slider also reaches the sizes between these, which leave none checked.
     game_size_actions->setExclusionPolicy(QActionGroup::ExclusionPolicy::ExclusiveOptional);
 
     for (size_t i = 0; i < default_game_icon_sizes.size(); i++) {
@@ -2217,7 +2106,6 @@ void MainWindow::ConnectMenuEvents() {
     ui->action_Show_Game_Name->setChecked(UISettings::values.show_game_name.GetValue());
     connect(ui->action_Show_Game_Name, &QAction::triggered, this, &MainWindow::ToggleShowGameName);
 
-    // Multiplayer
     connect(ui->action_View_Lobby, &QAction::triggered, multiplayer_state,
             &MultiplayerState::OnViewLobby);
     connect(ui->action_Start_Room, &QAction::triggered, multiplayer_state,
@@ -2232,7 +2120,6 @@ void MainWindow::ConnectMenuEvents() {
     connect(multiplayer_state, &MultiplayerState::RequestProfileConfiguration, this,
             &MainWindow::OnConfigureProfiles);
 
-    // Tools
     connect_menu(ui->action_Launch_PhotoViewer, [this] {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::PhotoViewer), std::nullopt);
     });
@@ -2245,7 +2132,6 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Launch_QLaunch, [this] {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::QLaunch), std::nullopt);
     });
-    // Tools (cabinet)
     connect_menu(ui->action_Launch_Cabinet_Nickname_Owner, [this] {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Cabinet),
                              {Service::NFP::CabinetMode::StartNicknameAndOwnerSettings});
@@ -2267,13 +2153,11 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Application_Menu, &MainWindow::OnCreateHomeMenuApplicationMenuShortcut);
     connect_menu(ui->action_Capture_Screenshot, &MainWindow::OnCaptureScreenshot);
 
-    // TAS
     connect_menu(ui->action_TAS_Start, &MainWindow::OnTasStartStop);
     connect_menu(ui->action_TAS_Record, &MainWindow::OnTasRecord);
     connect_menu(ui->action_TAS_Reset, &MainWindow::OnTasReset);
     connect_menu(ui->action_Configure_Tas, &MainWindow::OnConfigureTas);
 
-    // Help
     connect_menu(ui->action_Root_Data_Folder, &MainWindow::OnOpenRootDataFolder);
     connect_menu(ui->action_NAND_Folder, &MainWindow::OnOpenNANDFolder);
     connect_menu(ui->action_SDMC_Folder, &MainWindow::OnOpenSDMCFolder);
@@ -2292,7 +2176,6 @@ void MainWindow::ConnectMenuEvents() {
     ui->action_Version_Manager->setVisible(false);
 #endif
 #if defined(ENABLE_UPDATE_CHECKER) && (defined(__linux__) || defined(_WIN32))
-    // In main.ui, so a language change retranslates it; hidden until there is a version to restore.
     auto* restore_action = ui->action_Restore_Previous_Version;
 #ifdef __linux__
     const auto previous_version = [] {
@@ -2399,17 +2282,14 @@ void MainWindow::UpdateMenuState() {
 void MainWindow::SetupPrepareForSleep() {
 #ifdef __unix__
     if (auto bus = QDBusConnection::systemBus(); bus.isConnected()) {
-        // See https://github.com/ConsoleKit2/ConsoleKit2/issues/150
 #ifdef __linux__
         const auto dbus_logind_service = QStringLiteral("org.freedesktop.login1");
         const auto dbus_logind_path = QStringLiteral("/org/freedesktop/login1");
         const auto dbus_logind_manager_if = QStringLiteral("org.freedesktop.login1.Manager");
-        // const auto dbus_logind_session_if = QStringLiteral("org.freedesktop.login1.Session");
 #else
         const auto dbus_logind_service = QStringLiteral("org.freedesktop.ConsoleKit");
         const auto dbus_logind_path = QStringLiteral("/org/freedesktop/ConsoleKit/Manager");
         const auto dbus_logind_manager_if = QStringLiteral("org.freedesktop.ConsoleKit.Manager");
-        // const auto dbus_logind_session_if = QStringLiteral("org.freedesktop.ConsoleKit.Session");
 #endif
         const bool success = bus.connect(dbus_logind_service, dbus_logind_path,
                                          dbus_logind_manager_if, QStringLiteral("PrepareForSleep"),
@@ -2419,7 +2299,7 @@ void MainWindow::SetupPrepareForSleep() {
     } else {
         LOG_WARNING(Frontend, "QDBusConnection system bus is not connected");
     }
-#endif // __unix__
+#endif
 }
 
 void MainWindow::OnPrepareForSleep(bool prepare_sleep) {
@@ -2441,7 +2321,6 @@ void MainWindow::OnPrepareForSleep(bool prepare_sleep) {
 
 #ifdef __unix__
 std::array<int, 3> MainWindow::sig_interrupt_fds{0, 0, 0};
-// Set by a SIGTERM until the GUI thread picks it up.
 static std::atomic<bool> sig_term_pending{};
 
 void MainWindow::SetupSigInterrupts() {
@@ -2454,8 +2333,6 @@ void MainWindow::SetupSigInterrupts() {
     struct sigaction sa;
     sa.sa_handler = &MainWindow::HandleSigInterrupt;
     sigemptyset(&sa.sa_mask);
-    // No SA_RESETHAND: a repeated close request (a declined confirmation) must not fall back to
-    // the default kill. The handler does that itself when the GUI thread is not responding.
     sa.sa_flags = 0;
     sigaction(SIGINT, &sa, nullptr);
     sigaction(SIGTERM, &sa, nullptr);
@@ -2472,14 +2349,11 @@ void MainWindow::HandleSigInterrupt(int sig) {
     }
 
     if (sig_term_pending.exchange(true)) {
-        // The GUI thread never picked up the last one: it is stuck, so let this one kill.
         signal(SIGTERM, SIG_DFL);
         ::raise(SIGTERM);
         return;
     }
 
-    // Calling into Qt directly from a signal handler is not safe,
-    // so wake up a QSocketNotifier with this hacky write call instead.
     char a = 1;
     int ret = write(sig_interrupt_fds[0], &a, sizeof(a));
     (void)ret;
@@ -2497,7 +2371,7 @@ void MainWindow::OnSigInterruptNotifierActivated() {
 
     emit SigInterrupt();
 }
-#endif // __unix__
+#endif
 
 void MainWindow::PreventOSSleep() {
 #ifdef _WIN32
@@ -2525,7 +2399,6 @@ void MainWindow::AllowOSSleep() {
 }
 
 bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params) {
-    // Shutdown previous session if the emu thread is still active...
     if (QtCommon::emu_thread != nullptr)
         ShutdownGame();
 
@@ -2538,26 +2411,24 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         QtCommon::system->GetUserChannel().clear();
 
     QtCommon::system->SetFrontendAppletSet({
-        std::make_unique<QtAmiiboSettings>(*this), // Amiibo Settings
+        std::make_unique<QtAmiiboSettings>(*this),
         (Settings::values.controller_applet_mode.GetValue() == Settings::AppletMode::Disabled)
             ? nullptr
-            : std::make_unique<QtControllerSelector>(*this), // Controller Selector
-        std::make_unique<QtErrorDisplay>(*this),             // Error Display
-        nullptr,                                             // Mii Editor
-        nullptr,                                             // Parental Controls
-        nullptr,                                             // Photo Viewer
-        std::make_unique<QtProfileSelector>(*this),          // Profile Selector
-        std::make_unique<QtSoftwareKeyboard>(*this),         // Software Keyboard
-        std::make_unique<QtWebBrowser>(*this),               // Web Browser
-        nullptr,                                             // Net Connect
+            : std::make_unique<QtControllerSelector>(*this),
+        std::make_unique<QtErrorDisplay>(*this),
+        nullptr,
+        nullptr,
+        nullptr,
+        std::make_unique<QtProfileSelector>(*this),
+        std::make_unique<QtSoftwareKeyboard>(*this),
+        std::make_unique<QtWebBrowser>(*this),
+        nullptr,
     });
 
-    /** firmware check */
 
     if (!QtCommon::Content::CheckGameFirmware(params.program_id))
         return false;
 
-    /** Exec */
     const Core::SystemResultStatus result{
         QtCommon::system->Load(*render_window, filename.toStdString(), params)};
 
@@ -2640,7 +2511,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         return;
     }
     if (shader_warm_dialog && shader_warm_dialog->IsRunning()) {
-        // The builder reads game files through the same system the boot sets up.
         QMessageBox::information(this, tr("Pre-compiling Shaders"),
                                  tr("Games cannot be started while shaders are being "
                                     "pre-compiled. Wait for it to finish or cancel it."));
@@ -2677,10 +2547,9 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     if (params.program_id == 0 ||
         params.program_id > static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)) {
-        StoreRecentFile(filename); // Put the filename on top of the list
+        StoreRecentFile(filename);
     }
 
-    // Save configurations
     UpdateUISettings();
     game_list->SaveInterfaceLayout();
     config->SaveAllValues();
@@ -2698,7 +2567,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     game_input_profile_players.clear();
     if (loader != nullptr && loader->ReadProgramId(title_id) == Loader::ResultStatus::Success &&
         type == StartGameType::Normal) {
-        // Load per game settings
         const auto file_path =
             std::filesystem::path{Common::U16StringFromBuffer(filename.utf16(), filename.size())};
         const auto config_file_name = title_id == 0
@@ -2770,9 +2638,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         }
     }
 
-    // If the user specifies -u (successfully) on the cmd line, don't prompt for a user on first
-    // game startup only. If the user stops emulation and starts a new one, go back to the expected
-    // behavior of asking.
     user_flag_cmd_line = false;
 
     FileSys::VirtualFile prepared_romfs;
@@ -2817,7 +2682,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     QtCommon::system->SetShuttingDown(false);
     game_list->setDisabled(true);
 
-    // Create and start the emulation thread
     emu_thread_abandoned = false;
     QtCommon::emu_thread = std::make_unique<EmuThread>();
     connect(QtCommon::emu_thread.get(), &QThread::finished, this, &MainWindow::OnEmulationStopped,
@@ -2825,7 +2689,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     emit EmulationStarting();
     QtCommon::emu_thread->start();
 
-    // Register an ExecuteProgram callback such that Core can execute a sub-program
     QtCommon::system->RegisterExecuteProgramCallback(
         [this](std::size_t program_index_) { render_window->ExecuteProgram(program_index_); });
 
@@ -2862,7 +2725,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         QtCommon::emu_thread.get(), &EmuThread::ShaderCacheReloadFinished, this,
         [this] { loading_screen->OnLoadComplete(); }, Qt::QueuedConnection);
 
-    // Update the GUI
     UpdateStatusButtons();
     if (ui->action_Single_Window_Mode->isChecked()) {
         game_list->hide();
@@ -2948,7 +2810,6 @@ bool MainWindow::OnShutdownBegin() {
 
     AllowOSSleep();
 
-    // Disable unlimited frame rate and turbo/slow modes
     Settings::values.use_speed_limit.SetValue(true);
     Settings::values.current_speed_mode = Settings::SpeedMode::Standard;
 
@@ -2993,7 +2854,6 @@ bool MainWindow::OnShutdownBegin() {
     connect(&shutdown_timer, &QTimer::timeout, this, &MainWindow::OnEmulationStopTimeExpired,
             Qt::UniqueConnection);
 
-    // Disable everything to prevent anything from being triggered here
     ui->action_Pause->setEnabled(false);
     ui->action_Restart->setEnabled(false);
     ui->action_Stop->setEnabled(false);
@@ -3019,10 +2879,6 @@ void MainWindow::OnEmulationStopTimeExpired() {
 }
 
 void MainWindow::OnEmulationStopTimeout() {
-    // The worker survived the graceful stop and QThread::terminate() cannot be used: it can kill
-    // the thread while it holds Qt's thread mutex, which then deadlocks the next QThread call on
-    // the GUI thread (#1005). Ask the core and GPU to leave their loops instead, then wait on the
-    // worker's own event rather than on QThread.
     if (!QtCommon::emu_thread || !emulation_running || emu_thread_abandoned) {
         return;
     }
@@ -3047,8 +2903,6 @@ void MainWindow::AbandonEmulationThread() {
         return;
     }
 
-    // From here on, do not call any QThread method on this object: terminate() may already have
-    // left its internal mutex poisoned in older builds, and the worker still owns the core.
     emu_thread_abandoned = true;
     LOG_CRITICAL(Frontend, "Emulation thread still running {} ms after a cooperative stop; "
                            "abandoning it",
@@ -3057,8 +2911,6 @@ void MainWindow::AbandonEmulationThread() {
 }
 
 void MainWindow::FinishAbandonedShutdown() {
-    // The worker owns the guest, GPU and system state that the normal teardown releases, so run
-    // only the frontend save here and let the OS reap the worker with the process.
     shutdown_timer.stop();
     emu_terminate_timer.stop();
     status_bar_update_timer.stop();
@@ -3072,7 +2924,6 @@ void MainWindow::FinishAbandonedShutdown() {
         config->SaveAllValues();
     }
 
-    // _Exit skips destructors, so the abandoned QThread is never destroyed or queried.
     if (QtCommon::emu_thread) {
         QtCommon::emu_thread.release();
     }
@@ -3092,8 +2943,6 @@ void MainWindow::OnEmulationStopped() {
         FinishAbandonedShutdown();
         return;
     }
-    // run() sets this once ShutdownMainProcess has returned. Querying QThread::isRunning() is
-    // what blocked the GUI thread when the worker was abandoned, so use the worker's own flag.
     if (!QtCommon::emu_thread || !QtCommon::emu_thread->HasStopped()) {
         return;
     }
@@ -3118,10 +2967,8 @@ void MainWindow::OnEmulationStopped() {
     discord_rpc->Update();
     Common::FeralGamemode::Stop();
 
-    // The emulation is stopped, so closing the window or not does not matter anymore
     disconnect(render_window, &GRenderWindow::Closed, this, &MainWindow::OnStopGame);
 
-    // Update the GUI
     UpdateMenuState();
 
     render_window->hide();
@@ -3140,7 +2987,6 @@ void MainWindow::OnEmulationStopped() {
 
     QtCommon::system->GetFrontendAppletHolder().SetCurrentAppletId(Service::AM::AppletId::None);
 
-    // Enable all controllers
     QtCommon::system->HIDCore().SetSupportedStyleTag({Core::HID::NpadStyleSet::All});
 
     render_window->removeEventFilter(render_window);
@@ -3148,7 +2994,6 @@ void MainWindow::OnEmulationStopped() {
 
     UpdateWindowTitle();
 
-    // Disable status bar updates
     status_bar_update_timer.stop();
     session_timer.invalidate();
     UpdateSessionTimer();
@@ -3168,10 +3013,8 @@ void MainWindow::OnEmulationStopped() {
     const QString stopped_game_path = current_game_path;
     current_game_path.clear();
 
-    // When closing the game, destroy the GLWindow to clear the context after the game is closed
     render_window->ReleaseRenderTarget();
 
-    // Enable game list
     game_list->setEnabled(true);
 
     Settings::RestoreGlobalState(QtCommon::system->IsPoweredOn());
@@ -3194,7 +3037,6 @@ void MainWindow::ShutdownGame() {
         return;
     }
 
-    // TODO(crueter): make this common as well (frontend_common?)
     play_time_manager->Stop();
     OnShutdownBegin();
     if (!QtCommon::emu_thread || emu_thread_abandoned) {
@@ -3203,8 +3045,6 @@ void MainWindow::ShutdownGame() {
     emu_terminate_timer.stop();
     QtCommon::emu_thread->ForceStop();
 
-    // Wait on the worker's event, not on QThread. A stopper stuck in host code would otherwise
-    // turn this into an unbounded wait (#1005).
     if (!QtCommon::emu_thread->WaitForStop(std::chrono::milliseconds(EmuThreadStopTimeoutMs))) {
         LOG_WARNING(Frontend,
                     "Emulation thread still running {} ms after the stop request; requesting a "
@@ -3248,7 +3088,6 @@ void MainWindow::UpdateRecentFiles() {
         actions_recent_files[j]->setVisible(false);
     }
 
-    // Enable the recent files menu if the list isn't empty
     ui->menu_recent_files->setEnabled(num_recent_files != 0);
 }
 
@@ -3259,7 +3098,6 @@ void MainWindow::OnGameListLoadFile(QString game_path, u64 program_id) {
     BootGame(game_path, params);
 }
 
-// TODO(crueter): Common profile selector
 void MainWindow::OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
                                       const std::string& game_path) {
     std::filesystem::path path;
@@ -3282,8 +3120,6 @@ void MainWindow::OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
         }
     }();
 
-    // Some titles (e.g. NX2 games) report no sizes in their NACP yet still create account saves
-    // at runtime, so only use the device layout when it is explicitly declared.
     const bool use_device_save{device_save_size > 0 && user_save_size == 0};
 
     switch (target) {
@@ -3307,8 +3143,6 @@ void MainWindow::OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
 
         path = Common::FS::ConcatPathSafe(save_dir, save_data_path);
 
-        // Only create the folder for games that are known to need it; otherwise an empty
-        // directory would be left behind in the wrong place.
         if ((user_save_size > 0 || device_save_size > 0) && !Common::FS::CreateDirs(path)) {
             LOG_ERROR(Frontend, "Unable to create the directories for save data");
         }
@@ -3400,9 +3234,6 @@ static bool RomFSRawCopy(size_t total_size, size_t& read_size, QProgressDialog& 
     return true;
 }
 
-// TODO(crueter): All this can be transfered to qt_common
-// Aldoe I need to decide re: message boxes for QML
-// translations_common? strings_common? qt_strings? who knows
 void MainWindow::OnGameListRemoveInstalledEntry(u64 program_id,
                                                 QtCommon::Game::InstalledEntryType type) {
     const QString entry_question = [type] {
@@ -3423,7 +3254,6 @@ void MainWindow::OnGameListRemoveInstalledEntry(u64 program_id,
         return;
     }
 
-    // TODO(crueter): move this to QtCommon (populate async?)
     switch (type) {
     case QtCommon::Game::InstalledEntryType::Game:
         QtCommon::Game::RemoveBaseContent(program_id, type);
@@ -3469,12 +3299,10 @@ void MainWindow::OnGameListRemoveFile(u64 program_id, QtCommon::Game::GameListRe
 
     switch (target) {
     case QtCommon::Game::GameListRemoveTarget::VkShaderCache: {
-        // The precache's builds were in the removed driver cache: run it again at the next boot.
         namespace ShaderWarm = VideoCommon::ShaderWarm;
         std::error_code ec;
         std::filesystem::remove(ShaderWarm::WarmMarkerPath(ShaderWarm::ComputeWarmPath(program_id)),
                                 ec);
-        // Caches other builds set aside would otherwise come back at the next boot.
         VideoCommon::RemovePipelineCacheVersionBackups(
             Common::FS::GetVulkanPipelineCacheDir(
                 Common::FS::GetEdenPath(Common::FS::EdenPath::ShaderDir), program_id) /
@@ -3539,7 +3367,6 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
     u64 title_id{};
     FileSys::VirtualFile romfs;
     if (loader->GetFileType() == Loader::FileType::NX) {
-        // An NX archive is never installed: it gives its own RomFS, update applied.
         Loader::AppLoader_NX nx_loader{*QtCommon::system,
                                        QtCommon::vfs->OpenFile(game_path, FileSys::OpenMode::Read),
                                        program_id};
@@ -3615,7 +3442,6 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
 
     const auto full = res == selections.constFirst();
 
-    // The expected required space is the size of the RomFS + 1 GiB
     const auto minimum_free_space = romfs->GetSize() + 0x40000000;
 
     if (full && Common::FS::GetFreeSpaceSize(path) < minimum_free_space) {
@@ -3647,7 +3473,6 @@ void MainWindow::OnGameListDumpRomFS(u64 program_id, const std::string& game_pat
     }
 }
 
-// END
 void MainWindow::OnGameListVerifyIntegrity(const std::string& game_path) {
     QtCommon::Content::VerifyGameContents(game_path);
 }
@@ -3659,14 +3484,12 @@ void MainWindow::OnGameListCopyTID(u64 program_id) {
 
 void MainWindow::OnGameListCreateShortcut(u64 program_id, const std::string& game_path,
                                           const QtCommon::Game::ShortcutTarget target) {
-    // Create shortcu
     std::string arguments = fmt::format("-g \"{:s}\"", game_path);
 
     QtCommon::Game::CreateShortcut(game_path, program_id, "", target, arguments, true);
 }
 
 void MainWindow::OnGameListOpenDirectory(const QString& directory) {
-    // TODO(crueter): QtCommon
     std::filesystem::path fs_path;
     if (directory == QStringLiteral("SDMC")) {
         fs_path =
@@ -3802,12 +3625,10 @@ void MainWindow::OnMenuInstallToNAND() {
         return;
     }
 
-    // Save folder location of the first selected file
     UISettings::values.roms_path = QFileInfo(filenames[0]).path().toStdString();
 
     int remaining = filenames.size();
 
-    // This would only overflow above 2^51 bytes (2.252 PB)
     int total_size = 0;
     for (const QString& file : files) {
         total_size += static_cast<int>(QFile(file).size() / CopyBufferSize);
@@ -3817,10 +3638,10 @@ void MainWindow::OnMenuInstallToNAND() {
         return;
     }
 
-    QStringList new_files{};         // Newly installed files that do not yet exist in the NAND
-    QStringList overwritten_files{}; // Files that overwrote those existing in the NAND
-    QStringList failed_files{};      // Files that failed to install due to errors
-    bool detected_base_install{};    // Whether a base game was attempted to be installed
+    QStringList new_files{};
+    QStringList overwritten_files{};
+    QStringList failed_files{};
+    bool detected_base_install{};
 
     ui->action_Install_File_NAND->setEnabled(false);
 
@@ -3935,7 +3756,6 @@ ContentManager::InstallResult MainWindow::InstallNCA(const QString& filename) {
         return ContentManager::InstallResult::Failure;
     }
 
-    // If index is equal to or past Game, add the jump in TitleType.
     if (index >= 5) {
         index += static_cast<size_t>(FileSys::TitleType::Application) -
                  static_cast<size_t>(FileSys::TitleType::FirmwarePackageB);
@@ -3965,7 +3785,6 @@ void MainWindow::OnMenuRecentFile() {
     if (QFileInfo::exists(filename)) {
         BootGame(filename, ApplicationAppletParameters());
     } else {
-        // Display an error message and remove the file from the list.
         QMessageBox::information(this, tr("File not found"),
                                  tr("File \"%1\" not found").arg(filename));
 
@@ -3995,7 +3814,6 @@ void MainWindow::OnRestartGame() {
     }
 
     if (ConfirmShutdownGame()) {
-        // Make a copy since ShutdownGame edits game_path
         const auto current_game = QString(current_game_path);
         ShutdownGame();
         BootGame(current_game, ApplicationAppletParameters());
@@ -4106,12 +3924,6 @@ void MainWindow::OnExit() {
     ShutdownGame();
 }
 
-// Other programs, such as launchers that edit the controls, can have them applied without a
-// restart. They write the [Controls] keys of the players to change, in the same format as
-// qt-config.ini, to a temporary file in the config folder, then rename it to "reload-controls" so
-// that it is never read half written. Keys left out of the request keep their value. The emulator
-// applies the request, saves it in its configuration and removes the file, which tells the program
-// that it was handled. A request written before the emulator starts is applied when it starts.
 static std::filesystem::path ControlsReloadRequestPath() {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "reload-controls";
 }
@@ -4121,7 +3933,6 @@ static std::filesystem::path ControlsReloadApplyingPath() {
 }
 
 void MainWindow::WatchControlsReloadRequests() {
-    // Left by a run that stopped while applying a request.
     Common::FS::RemoveFile(ControlsReloadApplyingPath());
     controls_reload_watcher = new QFileSystemWatcher(this);
     controls_reload_watcher->addPath(QString::fromStdString(
@@ -4146,13 +3957,10 @@ void MainWindow::OnControlsReloadRequested() {
     if (!Common::FS::Exists(ControlsReloadRequestPath())) {
         return;
     }
-    // While a settings window is open, it owns the controls: try again once it is closed.
     if (QApplication::activeModalWidget() != nullptr) {
         RetryControlsReloadLater();
         return;
     }
-    // Take the request first, so the program that wrote it cannot change or remove it while it
-    // is read. On Windows this fails while that program still has the file open.
     Common::FS::RemoveFile(ControlsReloadApplyingPath());
     if (!Common::FS::RenameFile(ControlsReloadRequestPath(), ControlsReloadApplyingPath())) {
         RetryControlsReloadLater();
@@ -4163,7 +3971,6 @@ void MainWindow::OnControlsReloadRequested() {
         Common::FS::PathToUTF8String(ControlsReloadApplyingPath()), game_input_profile_players);
     Common::FS::RemoveFile(ControlsReloadApplyingPath());
 
-    // As when the configuration is loaded, a handheld player 1 puts the console in handheld mode.
     const bool player_1_handheld = Settings::values.players.GetValue()[0].controller_type ==
                                    Settings::ControllerType::Handheld;
     if (std::find(players.begin(), players.end(), std::size_t{0}) != players.end() &&
@@ -4210,41 +4017,9 @@ void MainWindow::OnMenuReportCompatibility() {
         tr("Function Disabled"),
         tr("Compatibility list reporting is currently disabled. Check back later!"));
 
-    // #if defined(ARCHITECTURE_x86_64) && !defined(__APPLE__)
-    //     const auto& caps = g_cpu_caps;
-    //     const bool has_fma = caps.fma;
-    //     const auto processor_count = std::thread::hardware_concurrency();
-    //     const bool has_4threads = processor_count == 0 || processor_count >= 4;
-    //     const bool has_8gb_ram = Common::GetMemInfo().TotalPhysicalMemory >= 8_GiB;
-    //     const bool has_broken_vulkan = UISettings::values.has_broken_vulkan;
 
-    //     if (!has_fma || !has_4threads || !has_8gb_ram || has_broken_vulkan) {
-    //         QMessageBox::critical(this, tr("Hardware requirements not met"),
-    //                               tr("Your system does not meet the recommended hardware
-    //                               requirements. "
-    //                                  "Compatibility reporting has been disabled."));
-    //         return;
-    //     }
 
-    //     if (!Settings::values.eden_token.GetValue().empty() &&
     //         !Settings::values.eden_username.GetValue().empty()) {
-    //     } else {
-    //         QMessageBox::critical(
-    //             this, tr("Missing yuzu Account"),
-    //             tr("In order to submit a game compatibility test case, you must set up your web
-    //             token "
-    //                "and "
-    //                "username.<br><br/>To link your eden account, go to Emulation &gt;
-    //                Configuration "
-    //                "&gt; "
-    //                "Web."));
-    //     }
-    // #else
-    //     QMessageBox::critical(this, tr("Hardware requirements not met"),
-    //                           tr("Your system does not meet the recommended hardware
-    //                           requirements. "
-    //                              "Compatibility reporting has been disabled."));
-    // #endif
 }
 
 void MainWindow::OpenURL(const QUrl& url) {
@@ -4275,7 +4050,6 @@ void MainWindow::ToggleFullscreen() {
     }
 }
 
-// We're going to return the screen that the given window has the most pixels on
 static QScreen* GuessCurrentScreen(QWidget* window) {
     const QList<QScreen*> screens = QGuiApplication::screens();
     if (screens.isEmpty()) {
@@ -4368,7 +4142,6 @@ void MainWindow::ToggleWindowMode() {
     }
 
     if (ui->action_Single_Window_Mode->isChecked()) {
-        // Render in the main window...
         render_window->BackupGeometry();
         ui->horizontalLayout->addWidget(render_window);
         render_window->setFocusPolicy(Qt::StrongFocus);
@@ -4379,7 +4152,6 @@ void MainWindow::ToggleWindowMode() {
         }
 
     } else {
-        // Render in a separate window...
         ui->horizontalLayout->removeWidget(render_window);
         render_window->setParent(nullptr);
         render_window->setFocusPolicy(Qt::NoFocus);
@@ -4400,8 +4172,6 @@ void MainWindow::ResetWindowSize(u32 width, u32 height) {
                                                            float(height) / width);
     const bool single_window = ui->action_Single_Window_Mode->isChecked();
 
-    // Wayland drops a window out of a compositor-managed fullscreen/maximized state when the
-    // client resizes it. Such a window was not sized by us, so leave it alone.
     QWidget* const target = single_window ? static_cast<QWidget*>(this) : render_window;
     if (target == fullscreen_window || target->isFullScreen() || target->isMaximized()) {
         return;
@@ -4527,8 +4297,6 @@ void MainWindow::SetCarouselView() {
 }
 
 void MainWindow::SetGameIconSize(u32 size) {
-    // Each game list mode keeps its own size; the model holds icons at the largest one, so
-    // nothing needs rescanning.
     UISettings::GameIconSizeSetting(UISettings::values.game_list_mode.GetValue()).SetValue(size);
     SyncIconSizeActions();
     game_list->UpdateIconSizes();
@@ -4587,7 +4355,6 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     connect(&configure_dialog, &ConfigureDialog::ExternalContentDirsChanged, this,
             &MainWindow::OnGameListRefresh);
 #ifdef ENABLE_UPDATE_CHECKER
-    // Opened once the settings are closed and applied, so it never runs on top of them.
     connect(&configure_dialog, &ConfigureDialog::OpenVersionManagerRequested, this,
             [this] { QTimer::singleShot(0, this, &MainWindow::OnVersionManager); });
     connect(&configure_dialog, &ConfigureDialog::LaunchExperimentalBuildRequested, this,
@@ -4609,13 +4376,8 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     const auto result = configure_dialog.exec();
     if (result != QDialog::Accepted && !UISettings::values.configuration_applied &&
         !UISettings::values.reset_to_defaults) {
-        // Runs if the user hit Cancel or closed the window, and did not ever press the Apply button
-        // or `Reset to Defaults` button
         return;
     } else if (result == QDialog::Accepted) {
-        // Only apply new changes if user hit Okay
-        // This is here to avoid applying changes if the user hit Apply, made some changes, then hit
-        // Cancel
         configure_dialog.ApplyConfiguration();
     } else if (UISettings::values.reset_to_defaults) {
         HideFullscreen();
@@ -4632,8 +4394,6 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
             LOG_WARNING(Frontend, "Failed to remove game metadata cache files");
         }
 
-        // Explicitly save the game directories, since reinitializing config does not explicitly do
-        // so.
         QVector<UISettings::GameDir> old_game_dirs = std::move(UISettings::values.game_dirs);
         QVector<u64> old_favorited_ids = std::move(UISettings::values.favorited_ids);
 
@@ -4688,8 +4448,6 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
     config->SaveAllValues();
 
 #ifdef ENABLE_UPDATE_CHECKER
-    // Checked right away, as a switch between daily builds and tagged releases is only offered when
-    // asked for.
     const auto update_channel = UISettings::values.update_channel.GetValue();
     if (update_channel != old_update_channel && update_channel != Settings::UpdateChannel::Unset &&
         UpdateChecker::BuildChannel()) {
@@ -4709,7 +4467,6 @@ void MainWindow::OpenConfigureDialog(bool select_profiles) {
         mouse_hide_timer.start();
     }
 
-    // Restart camera config
     if (emulation_running) {
         render_window->OnFramebufferSizeChanged();
         render_window->FinalizeCamera();
@@ -4743,7 +4500,6 @@ void MainWindow::OnTasStartStop() {
         return;
     }
 
-    // Disable system buttons to prevent TAS from executing a hotkey
     auto* controller =
         QtCommon::system->HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
     controller->ResetSystemButtons();
@@ -4760,7 +4516,6 @@ void MainWindow::OnTasRecord() {
         return;
     }
 
-    // Disable system buttons to prevent TAS from recording a hotkey
     auto* controller =
         QtCommon::system->HIDCore().GetEmulatedController(Core::HID::NpadIdType::Player1);
     controller->ResetSystemButtons();
@@ -4932,7 +4687,6 @@ void MainWindow::OpenPerGameConfiguration(u64 title_id, const std::string& file_
         OnGameListRefresh();
     }
 
-    // Do not cause the global config to write local settings into the config file
     const bool is_powered_on = QtCommon::system->IsPoweredOn();
     Settings::RestoreGlobalState(is_powered_on);
     QtCommon::system->HIDCore().ReloadInputDevices();
@@ -4954,7 +4708,6 @@ void MainWindow::OnLoadAmiibo() {
 
     auto* virtual_amiibo = input_subsystem->GetVirtualAmiibo();
 
-    // Remove amiibo if one is connected
     if (virtual_amiibo->GetCurrentState() == InputCommon::VirtualAmiibo::State::TagNearby) {
         virtual_amiibo->CloseAmiibo();
         QMessageBox::warning(this, tr("Amiibo"), tr("The current amiibo has been removed"));
@@ -4979,7 +4732,6 @@ void MainWindow::OnLoadAmiibo() {
     LoadAmiibo(filename);
 }
 
-// TODO(crueter): does this need to be ported to QML?
 bool MainWindow::question(QWidget* parent, const QString& title, const QString& text,
                           QMessageBox::StandardButtons buttons,
                           QMessageBox::StandardButton defaultButton) {
@@ -5005,7 +4757,6 @@ bool MainWindow::question(QWidget* parent, const QString& title, const QString& 
 void MainWindow::LoadAmiibo(const QString& filename) {
     auto* virtual_amiibo = input_subsystem->GetVirtualAmiibo();
     const QString title = tr("Error loading Amiibo data");
-    // Remove amiibo if one is connected
     if (virtual_amiibo->GetCurrentState() == InputCommon::VirtualAmiibo::State::TagNearby) {
         virtual_amiibo->CloseAmiibo();
         QMessageBox::warning(this, tr("Amiibo"), tr("The current amiibo has been removed"));
@@ -5064,9 +4815,7 @@ void MainWindow::OnInstallFirmwareFromZIP() {
     OnCheckFirmwareDecryption();
 }
 
-// TODO(crueter): QtCommon this: game list populate can be a signal?
 void MainWindow::OnInstallDecryptionKeys() {
-    // Don't do this while emulation is running.
     if (QtCommon::emu_thread != nullptr && QtCommon::emu_thread->IsRunning())
         return;
 
@@ -5090,7 +4839,6 @@ void MainWindow::OnDataDialog() {
     DataDialog dataDialog(this);
     dataDialog.exec();
 
-    // refresh stuff in case it was cleared
     OnGameListRefresh();
 }
 
@@ -5104,8 +4852,6 @@ void MainWindow::OnToggleFilterBar() {
 
 void MainWindow::OnToggleStatusBar() {
     if (fullscreen_window == this) {
-        // Single-window fullscreen starts with the bar hidden whatever the windowed setting says.
-        // Show or hide it here without changing that setting, which HideFullscreen restores.
         const QSignalBlocker blocker{ui->action_Show_Status_Bar};
         ui->action_Show_Status_Bar->setChecked(!ui->action_Show_Status_Bar->isChecked());
         statusBar()->setVisible(!statusBar()->isVisible());
@@ -5150,7 +4896,6 @@ void MainWindow::OnPostProcessingShaders() {
 #endif
 
 void MainWindow::OnGameListRefresh() {
-    // Resets metadata cache and reloads
     QtCommon::Game::ResetMetadata(false);
     game_list->RefreshGameDirectory();
     game_list->RefreshExternalContent();
@@ -5298,8 +5043,6 @@ void MainWindow::OnGameListConvertToNup(const std::string& game_path) {
     }));
 }
 
-/// Opens the pre-compile dialog for the game and starts it, or brings a running one to the front.
-/// Refused while a game runs or while this game is being converted.
 void MainWindow::OnGameListPrepareShaderWarm(u64 program_id, const std::string& game_path) {
     if (shader_warm_dialog) {
         if (shader_warm_dialog->IsRunning()) {
@@ -5320,7 +5063,6 @@ void MainWindow::OnGameListPrepareShaderWarm(u64 program_id, const std::string& 
         return;
     }
     auto path = std::filesystem::path{std::u8string{game_path.begin(), game_path.end()}};
-    // Loose dumps are listed by their exefs folder (FormatGameName); the loader opens its main.
     if (std::error_code ec; std::filesystem::is_directory(path, ec)) {
         path /= "main";
     }
@@ -5330,7 +5072,6 @@ void MainWindow::OnGameListPrepareShaderWarm(u64 program_id, const std::string& 
     shader_warm_dialog->Start();
 }
 
-/// Deletes the game's pre-compiled shaders after a confirmation.
 void MainWindow::OnGameListDeleteShaderWarm(u64 program_id) {
     if (shader_warm_dialog && shader_warm_dialog->IsRunning() &&
         shader_warm_dialog->TitleId() == program_id) {
@@ -5438,8 +5179,6 @@ void MainWindow::OnGameListExtractNup(const std::string& game_path) {
                         this, tr("Extraction Complete"),
                         tr("The NUP was extracted. You can delete the NUP file if you no longer "
                            "need it."));
-                    // Only a new loose dump can appear, so one rescan is enough. The full refresh
-                    // also rescans external content and the firmware on the UI thread.
                     game_list->RefreshGameDirectory();
                     break;
                 case FileSys::Nup::ExtractResult::Cancelled:
@@ -5644,8 +5383,6 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
                 case FileSys::Nup::EditResult::Success:
                     QMessageBox::information(this, tr("Edit Complete"),
                                              tr("The NUP metadata was updated."));
-                    // The cached name and icon are keyed by title, so they must go; the rest is
-                    // one rescan instead of the full refresh.
                     QtCommon::Game::ResetMetadata(false);
                     game_list->RefreshGameDirectory();
                     break;
@@ -5741,7 +5478,6 @@ bool MainWindow::LaunchFirmwareApplet(u64 raw_program_id,
             QtCommon::system->GetFrontendAppletHolder().SetCurrentAppletId(applet_id);
             if (cabinet_mode)
                 QtCommon::system->GetFrontendAppletHolder().SetCabinetMode(*cabinet_mode);
-            // ?
             auto const filename = QString::fromStdString((applet_nca->GetFullPath()));
             UISettings::values.roms_path = QFileInfo(filename).path().toStdString();
             BootGame(filename, LibraryAppletParameters(u64(program_id), applet_id));
@@ -5801,7 +5537,6 @@ void MainWindow::OnCaptureScreenshot() {
 }
 
 #ifdef ENABLE_UPDATE_CHECKER
-// A daily build is rebuilt under the same tag, so skipping one names its commit too.
 static std::string SkippedUpdateKey(const Common::Net::Release& release) {
     if (release.commit.empty() || !UpdateChecker::ParseDailyTag(release.tag)) {
         return release.tag;
@@ -5811,7 +5546,6 @@ static std::string SkippedUpdateKey(const Common::Net::Release& release) {
 
 void MainWindow::CheckForUpdates(bool manual) {
     if (update_check_running) {
-        // Report the check that is already in flight instead of starting another one
         update_check_manual |= manual;
         return;
     }
@@ -5904,8 +5638,6 @@ void MainWindow::OnEmulatorUpdateAvailable() {
         if (UISettings::values.skipped_update.GetValue() == SkippedUpdateKey(release)) {
             return;
         }
-        // Daily builds and tagged releases cannot be ordered, so a switch is as likely a downgrade
-        // and is not offered at every startup.
         if (UpdateChecker::IsChannelSwitch(UpdateChecker::BuildTag(), release.tag)) {
             return;
         }
@@ -5949,7 +5681,6 @@ void MainWindow::OnApplicationChanged(u64 program_id) {
     UpdateWindowTitle(title_name, title_version,
                       QtCommon::system->GPU().Renderer().GetDeviceVendor());
 
-    // Switch to record playtime for the running program
     if (play_time_manager)
         play_time_manager->SetProgramId(program_id);
 }
@@ -6191,7 +5922,6 @@ void MainWindow::UpdateStatusButtons() {
     UpdateVolumeUI();
 }
 
-// TODO(crueter): Use this for game list stuff
 void MainWindow::UpdateUISettings() {
     if (!ui->action_Fullscreen->isChecked()) {
         UISettings::values.geometry = saveGeometry();
@@ -6240,9 +5970,6 @@ void MainWindow::OnMouseActivity() {
 
 void MainWindow::OnCheckFirmwareDecryption(bool prompt) {
     if (!ContentManager::AreKeysPresent() && !prompt) {
-        // At startup only log it: loose ExeFS/RomFS dumps (all Switch 2 games so far) need no
-        // keys, and a modal question blocked every unattended launch. Tools > Install Decryption
-        // Keys still installs them.
         LOG_WARNING(Frontend, "Decryption keys are missing: NCA, NSP and XCI games need them");
     } else if (!ContentManager::AreKeysPresent()) {
         const auto res = QtCommon::Frontend::Warning(
@@ -6452,10 +6179,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     return QMainWindow::eventFilter(watched, event);
 }
 
-/// Confirms closing, waits for emulation to stop, then saves state and shuts down.
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (!close_pending) {
-        // The confirmation runs a nested event loop, where another close request can arrive.
         if (std::exchange(close_confirming, true)) {
             event->ignore();
             return;
@@ -6470,12 +6195,11 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     close_pending = true;
     game_list->SetScanEnabled(false);
     if (shader_warm_dialog && shader_warm_dialog->IsRunning()) {
-        // Joining the build on destruction would freeze the window: stop it, close once it ends.
         event->ignore();
         connect(shader_warm_dialog, &ShaderWarmDialog::BuildFinished, this, &MainWindow::close,
                 static_cast<Qt::ConnectionType>(Qt::QueuedConnection | Qt::UniqueConnection |
                                                 Qt::SingleShotConnection));
-        shader_warm_dialog->close(); // Stops the build (ShaderWarmDialog::reject)
+        shader_warm_dialog->close();
         return;
     }
     if (boot_in_progress) {
@@ -6499,7 +6223,6 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     LOG_INFO(Frontend, "Closing frontend after emulation cleanup");
 
 #ifdef YUZU_ENABLE_MCP
-    // While the event loop still runs: in-flight requests may be waiting for this thread.
     StopMcpServer();
 #endif
 
@@ -6508,11 +6231,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     UISettings::SaveWindowState();
     hotkey_registry.SaveHotkeys();
 
-    // Unload controllers early
     controller_dialog->UnloadController();
     game_list->UnloadController();
 
-    // Shutdown session if the emu thread is active...
     if (QtCommon::emu_thread != nullptr)
         ShutdownGame();
 
@@ -6553,10 +6274,8 @@ bool MainWindow::DropAction(QDropEvent* event) {
     const QString& filename = mime_data->urls().at(0).toLocalFile();
 
     if (emulation_running && QFileInfo(filename).suffix() == QStringLiteral("bin")) {
-        // Amiibo
         LoadAmiibo(filename);
     } else {
-        // Game
         if (ConfirmChangeGame()) {
             BootGame(filename, ApplicationAppletParameters());
         }
@@ -6580,7 +6299,6 @@ bool MainWindow::ConfirmChangeGame() {
     if (QtCommon::emu_thread == nullptr)
         return true;
 
-    // Use custom question to link controller navigation
     return question(
         this, tr("Eglantine"),
         tr("Are you sure you want to stop the emulation? Any unsaved progress will be lost."),
@@ -6607,10 +6325,6 @@ void MainWindow::RequestGameExit() {
 }
 
 #ifdef Q_OS_LINUX
-/// Writes a KDE colour scheme matching `palette` and returns its path. KWin reads the scheme
-/// named by the KDE_COLOR_SCHEME_PATH application property and paints server-side decorations
-/// (the title bar and the window frame) with it, so they follow the in-app theme rather than the
-/// desktop-wide colour scheme.
 static QString WriteKdeDecorationScheme(const UISettings::Theme& theme, const QPalette& palette) {
     const auto color = [](const QColor& value) {
         return QStringLiteral("%1,%2,%3").arg(value.red()).arg(value.green()).arg(value.blue());
@@ -6745,8 +6459,6 @@ static QPalette MakePresetPalette(const UISettings::Theme& theme) {
 }
 
 static void MakeMenuTranslucent(QMenu* menu) {
-    // A top-level QMenu paints its own window background, so a rounded style sheet border leaves
-    // square corners unless the menu window itself is translucent.
     if (!menu->testAttribute(Qt::WA_TranslucentBackground)) {
         menu->setAttribute(Qt::WA_TranslucentBackground);
     }
@@ -6809,8 +6521,6 @@ void MainWindow::UpdateUITheme() {
         rules.replace(QStringLiteral("@check-ink@"),
                       dark_check_ink ? QStringLiteral("dark") : QStringLiteral("light"));
         rules.replace(QStringLiteral("@menu-bar-background@"), window.name());
-        // Eglantine themes fill both accuracy states with their own badge tint; the neutral and
-        // system themes fill FAST with the palette accent and give ACCURATE an accent outline.
         const bool has_badge_tint = theme.gpu_fast_color != 0 && theme.gpu_accurate_color != 0;
         const std::string_view theme_id = theme.id;
         const auto accurate_text = [&theme_id]() -> QString {
@@ -6853,9 +6563,6 @@ void MainWindow::UpdateUITheme() {
         QGuiApplication::platformName().startsWith(QStringLiteral("wayland")) &&
         !qEnvironmentVariable("XDG_CURRENT_DESKTOP")
              .contains(QStringLiteral("KDE"), Qt::CaseInsensitive)) {
-        // Qt Wayland's client decoration reads the application palette when it is created, so
-        // recreate it for every open window, not only the main one. KWin draws server-side
-        // decorations and follows the KDE_COLOR_SCHEME_PATH hint set above instead.
         for (QWidget* top_level : QApplication::topLevelWidgets()) {
             auto* native_window = top_level->windowHandle();
             const auto type = top_level->windowType();
@@ -6968,8 +6675,6 @@ void VolumeButton::wheelEvent(QWheelEvent* event) {
 
     int num_degrees = event->angleDelta().y() / 8;
     int num_steps = (num_degrees / 15) * scroll_multiplier;
-    // Stated in QT docs: Most mouse types work in steps of 15 degrees, in which case the delta
-    // value is a multiple of 120; i.e., 120 units * 1/8 = 15 degrees.
 
     if (num_steps > 0) {
         Settings::values.volume.SetValue(
@@ -6980,7 +6685,7 @@ void VolumeButton::wheelEvent(QWheelEvent* event) {
     }
 
     scroll_multiplier = (std::min)(MaxMultiplier, scroll_multiplier * 2);
-    scroll_timer.start(100); // reset the multiplier if no scroll event occurs within 100 ms
+    scroll_timer.start(100);
 
     emit VolumeChanged();
     event->accept();

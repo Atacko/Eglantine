@@ -22,15 +22,8 @@
 
 namespace Dynarmic::A32 {
 
-/**
- * LocationDescriptor describes the location of a basic block.
- * The location is not solely based on the PC because other flags influence the way
- * instructions should be translated. The CPSR.T flag is most notable since it
- * tells us if the processor is in Thumb or Arm mode.
- */
 class LocationDescriptor {
 public:
-    // Indicates bits that should be preserved within descriptors.
     static constexpr u32 CPSR_MODE_MASK = 0x0600FE20;
     static constexpr u32 FPSCR_MODE_MASK = 0x07F70000;
 
@@ -109,8 +102,6 @@ public:
     }
 
     u64 UniqueHash() const noexcept {
-        // This value MUST BE UNIQUE.
-        // This calculation has to match up with EmitX64::EmitTerminalPopRSBHint
         const u64 pc_u64 = arm_pc;
         const u64 fpscr_u64 = fpscr.Value();
         const u64 t_u64 = cpsr.T() ? 1 : 0;
@@ -126,20 +117,15 @@ public:
     }
 
 private:
-    u32 arm_pc;        ///< Current program counter value.
-    PSR cpsr;          ///< Current program status register.
-    A32::FPSCR fpscr;  ///< Floating point status control register.
+    u32 arm_pc;
+    PSR cpsr;
+    A32::FPSCR fpscr;
     bool single_stepping;
 };
 
-/**
- * Provides a string representation of a LocationDescriptor.
- *
- * @param descriptor The descriptor to get a string representation of
- */
 std::string ToString(const LocationDescriptor& descriptor);
 
-}  // namespace Dynarmic::A32
+}
 
 namespace std {
 template<>
@@ -154,7 +140,7 @@ struct hash<Dynarmic::A32::LocationDescriptor> {
         return std::hash<u64>()(x.UniqueHash());
     }
 };
-}  // namespace std
+}
 
 template<>
 struct fmt::formatter<Dynarmic::A32::LocationDescriptor> : fmt::formatter<std::string> {

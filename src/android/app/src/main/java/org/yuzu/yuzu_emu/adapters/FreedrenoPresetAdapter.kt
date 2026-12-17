@@ -12,9 +12,6 @@ import androidx.recyclerview.widget.RecyclerView
 import org.yuzu.yuzu_emu.utils.FreedrenoPreset
 import org.yuzu.yuzu_emu.databinding.ListItemFreedrenoPresetBinding
 
-/**
- * Adapter for displaying Freedreno preset configurations in a horizontal list.
- */
 class FreedrenoPresetAdapter(
     private val onPresetClicked: (FreedrenoPreset) -> Unit
 ) : ListAdapter<FreedrenoPreset, FreedrenoPresetAdapter.PresetViewHolder>(DiffCallback) {

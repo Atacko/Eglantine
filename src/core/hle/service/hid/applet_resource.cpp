@@ -34,4 +34,4 @@ Result IAppletResource::GetSharedMemoryHandle(
     R_RETURN(result);
 }
 
-} // namespace Service::HID
+}

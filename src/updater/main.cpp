@@ -4,10 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Lichii Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Installs a staged update for Windows. Eglantine copies this program to a temporary folder and starts
-// it before closing, because the running eglantine.exe and its DLLs cannot be replaced.
-//
-// eglantine-updater.exe <process id> <staging folder> <install folder> <program to start>
 
 #include <cstdlib>
 #include <cwchar>
@@ -30,7 +26,7 @@ void Log(const fs::path& install_dir, const std::string& message) {
     std::ofstream{install_dir / ".update-helper.log", std::ios::app} << message << '\n';
 }
 
-} // namespace
+}
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     int argc = 0;
@@ -61,7 +57,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         }
     }
 
-    // Eglantine released the lock when it handed over, so another window may have taken it since.
     const UpdateInstaller::Lock lock{UpdateInstaller::LockPath(program)};
     if (!lock.Held()) {
         Log(install_dir, "Another update holds the lock, the update was not installed");
@@ -72,7 +67,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         return 1;
     }
 
-    // Files an earlier failed install could not put back; Install would refuse, so say why.
     if (UpdateInstaller::HasPendingBackup(install_dir)) {
         Log(install_dir, "Files from an earlier failed update are in .update-backup.tmp, the "
                          "update was not installed");

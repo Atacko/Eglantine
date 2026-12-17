@@ -37,4 +37,4 @@ private:
     std::unique_ptr<OperationEvent> m_operation_event{};
 };
 
-} // namespace Service::PSC::Time
+}

@@ -141,4 +141,4 @@ Result NpadAbstractNfcHandler::GetXcdHandleWithNfc(u64& out_xcd_handle) const {
     return ResultSuccess;
 }
 
-} // namespace Service::HID
+}

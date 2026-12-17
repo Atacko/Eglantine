@@ -64,7 +64,6 @@ const QStringList supported_file_extensions = {
     QStringLiteral("nx"),  QStringLiteral("kip")};
 
 Core::Frontend::WindowSystemType GetWindowSystemType() {
-    // Determine WSI type based on Qt platform.
     QString platform_name = QGuiApplication::platformName();
     if (platform_name == QStringLiteral("windows"))
         return Core::Frontend::WindowSystemType::Windows;
@@ -83,21 +82,18 @@ Core::Frontend::WindowSystemType GetWindowSystemType() {
 
     LOG_CRITICAL(Frontend, "Unknown Qt platform {}!", platform_name.toStdString());
     return Core::Frontend::WindowSystemType::Windows;
-} // namespace Core::Frontend::WindowSystemType
+}
 
 Core::Frontend::EmuWindow::WindowSystemInfo GetWindowSystemInfo(QWindow* window) {
     Core::Frontend::EmuWindow::WindowSystemInfo wsi;
     wsi.type = GetWindowSystemType();
 
 #if defined(WIN32)
-    // Our Win32 Qt external doesn't have the private API.
     wsi.render_surface = reinterpret_cast<void*>(window->winId());
 #elif defined(__APPLE__)
     id layer = reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(
         reinterpret_cast<id>(window->winId()), sel_registerName("layer"));
 
-    // In Qt 6, the layer of the NSView might be a QContainerLayer.
-    // MoltenVK needs a CAMetalLayer. We search for it in sublayers.
     Class metal_layer_class = objc_getClass("CAMetalLayer");
     id metal_layer = nullptr;
 
@@ -147,8 +143,6 @@ const QString tr(const std::string& str) {
 
 static void LogRuntimes() {
 #ifdef _MSC_VER
-    // It is possible that the name of the dll will change.
-    // vcruntime140.dll is for 2015 and onwards
     static constexpr char runtime_dll_name[] = "vcruntime140.dll";
     UINT sz = GetFileVersionInfoSizeA(runtime_dll_name, nullptr);
     bool runtime_version_inspection_worked = false;
@@ -176,8 +170,6 @@ static void LogRuntimes() {
 
 static QString PrettyProductName() {
 #ifdef _WIN32
-    // After Windows 10 Version 2004, Microsoft decided to switch to a different notation: 20H2
-    // With that notation change they changed the registry key used to denote the current version
     QSettings windows_registry(
         QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
         QSettings::NativeFormat);
@@ -219,7 +211,6 @@ void Init(QWidget* root) {
     vfs = std::make_unique<FileSys::RealVfsFilesystem>();
     provider = std::make_unique<FileSys::ManualContentProvider>();
 
-    // initialization stuff
     Common::FS::CreateEdenPaths();
 
     system->Initialize();
@@ -231,8 +222,6 @@ void Init(QWidget* root) {
 
     QtCommon::Meta::RegisterMetaTypes();
 
-    // build version: what CI composed for this build (branch, commit date, sha,
-    // PGO), not the raw sha-prefixed string it used to be
     const auto build_id = std::string(Common::g_build_id);
 
     const auto yuzu_build = Common::BuildDisplayName();
@@ -241,7 +230,6 @@ void Init(QWidget* root) {
     const auto yuzu_build_version = override_build.empty() ? yuzu_build : override_build;
     const auto processor_count = std::thread::hardware_concurrency();
 
-    // info logging
     LOG_INFO(Frontend, "Eglantine Version: {}", yuzu_build_version);
     LogRuntimes();
 #ifdef ARCHITECTURE_x86_64
@@ -277,14 +265,12 @@ void Init(QWidget* root) {
         Common::Windows::GetCurrentTimerResolution());
 #endif
 
-    // Remove cached contents generated during the previous session
     RemoveCachedContents();
 }
 
 std::filesystem::path GetEdenCommand() {
     std::filesystem::path command;
 
-    // TODO: flatpak?
     QString appimage = QString::fromLocal8Bit(getenv("APPIMAGE"));
     if (!appimage.isEmpty()) {
         command = std::filesystem::path{appimage.toStdString()};
@@ -293,7 +279,6 @@ std::filesystem::path GetEdenCommand() {
         command = args[0].toStdString();
     }
 
-    // If relative path, make it an absolute path
     if (command.c_str()[0] == '.') {
         command = Common::FS::GetCurrentDir() / command;
     }
@@ -327,4 +312,4 @@ QPixmap CreateCirclePixmapFromColor(const QColor& color) {
     return circle_pixmap;
 }
 
-} // namespace QtCommon
+}

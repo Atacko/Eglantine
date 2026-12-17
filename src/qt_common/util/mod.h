@@ -11,4 +11,4 @@ QStringList GetModFolders(const QString& root, const QString& fallbackName);
 
 const QString ExtractMod(const QString& path);
 
-} // namespace QtCommon::Mod
+}

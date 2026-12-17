@@ -20,4 +20,4 @@ Friend::Friend(std::shared_ptr<Module> module_, Core::System& system_, const cha
 
 Friend::~Friend() = default;
 
-} // namespace Service::Friend
+}

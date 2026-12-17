@@ -29,9 +29,6 @@ std::vector<Asset> Release::GetPlatformAssets() const {
 }
 
 namespace {
-// Whether `url` is this release's asset for one platform variant. Current releases put the tag in
-// the name (eglantine_v1.0.1_windows-x86_64.zip); older ones had none
-// (eglantine-windows-x86_64.zip). Both match, so an installed build can see newer releases.
 bool IsPlatformAsset(std::string_view url, std::string_view base_download_url,
                      std::string_view platform, std::string_view variant,
                      std::string_view extension) {
@@ -46,7 +43,7 @@ bool IsPlatformAsset(std::string_view url, std::string_view base_download_url,
     return filename.starts_with("eglantine_") &&
            filename.ends_with(fmt::format("_{}{}{}", platform, variant, extension));
 }
-} // namespace
+}
 
 std::vector<Asset> Release::GetPlatformAssets(std::string_view platform,
                                               LinuxPackage package) const {
@@ -82,7 +79,6 @@ std::vector<Asset> Release::GetPlatformAssets(std::string_view platform,
                 continue;
             }
 
-            // Split the download URL into the host and path an httplib client expects.
             const auto filename = it->substr(it->rfind('/') + 1);
             const auto scheme_end = it->find("://");
             const auto path_start =
@@ -110,7 +106,6 @@ static bool IsUnreserved(unsigned char ch) {
            ch == '-' || ch == '_' || ch == '.' || ch == '~';
 }
 
-// Percent-encode a branch name for a URL path, keeping the slashes between its segments.
 static std::string EncodeBranch(const std::string& branch) {
     std::string encoded;
     for (const auto ch : branch) {
@@ -186,7 +181,6 @@ BranchList GetAllBranches(std::size_t max_pages) {
                                                      Common::g_build_auto_update_repo, page));
         list.status = response.status;
         if (!response.body) {
-            // A later page failing still leaves the names read so far.
             list.ok = page > 1;
             return list;
         }
@@ -223,10 +217,9 @@ CommitList GetPullRequestCommits(u64 number) {
     if (!response.body)
         return {.status = response.status};
 
-    // Listed oldest first.
     auto commits = CommitsFromJson(std::string_view{*response.body});
     std::ranges::reverse(commits);
     return {.commits = std::move(commits), .ok = true, .status = response.status};
 }
 
-} // namespace Common::Net
+}

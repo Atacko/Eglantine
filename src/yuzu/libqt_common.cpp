@@ -116,4 +116,4 @@ const QString GetTextInput(const QString& title, const QString& caption,
     return QInputDialog::getText(rootObject, title, caption, QLineEdit::Normal, defaultText);
 }
 
-} // namespace QtCommon::Frontend
+}

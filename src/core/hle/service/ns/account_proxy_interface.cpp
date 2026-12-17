@@ -21,4 +21,4 @@ IAccountProxyInterface::IAccountProxyInterface(Core::System& system_)
 
 IAccountProxyInterface::~IAccountProxyInterface() = default;
 
-} // namespace Service::NS
+}

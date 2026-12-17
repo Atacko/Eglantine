@@ -14,9 +14,8 @@ enum class QueryPropertiesFlags : u32 {
 };
 DECLARE_ENUM_FLAG_OPERATORS(QueryPropertiesFlags)
 
-// This should always be equivalent to maxwell3d Report Semaphore Reports
 enum class QueryType : u32 {
-    Payload = 0, // "None" in docs, but confirmed via hardware to return the payload
+    Payload = 0,
     VerticesGenerated = 1,
     ZPassPixelCount = 2,
     PrimitivesGenerated = 3,
@@ -44,11 +43,9 @@ enum class QueryType : u32 {
     TessellationShaderInvocations = 29,
     TotalStreamingPrimitivesNeededMinusSucceeded = 30,
     TessellationShaderPrimitivesGenerated = 31,
-    // max.
     MaxQueryTypes,
 };
 
-// Comparison modes for Host Conditional Rendering
 enum class ComparisonMode : u32 {
     False = 0,
     True = 1,
@@ -58,7 +55,6 @@ enum class ComparisonMode : u32 {
     MaxComparisonMode,
 };
 
-// Reduction ops.
 enum class ReductionOp : u32 {
     RedAdd = 0,
     RedMin = 1,
@@ -71,4 +67,4 @@ enum class ReductionOp : u32 {
     MaxReductionOp,
 };
 
-} // namespace VideoCommon
+}

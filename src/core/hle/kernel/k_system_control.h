@@ -15,7 +15,7 @@ namespace Kernel {
 
 using Kernel::Board::Nintendo::Nx::KSystemControl;
 
-} // namespace Kernel
+}
 
 #else
 #error "Unknown board for KSystemControl"

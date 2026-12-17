@@ -38,8 +38,6 @@ ImageInfo::ImageInfo(const TICEntry& config) noexcept {
     dma_downloaded = forced_flushed;
     format = PixelFormatFromTextureInfo(config.format, config.r_type, config.g_type, config.b_type,
                                         config.a_type, config.srgb_conversion);
-    // Log the raw TIC once per unknown format, to tell a real unmapped NX2 format from a
-    // zeroed/placeholder descriptor (format 0, all-UNORM).
     if (static_cast<u32>(config.format.Value()) == 0) {
         static std::atomic<bool> logged{};
         if (!logged.exchange(true)) {
@@ -136,7 +134,6 @@ ImageInfo::ImageInfo(const TICEntry& config) noexcept {
         size.height = config.Height();
         size.depth = config.Depth();
         resources.layers = 1;
-        // A few distinct 3D descriptors, raw (to check Switch 2 volume fields).
         static std::vector<std::array<u64, 4>> logged;
         if (logged.size() < 16 && std::find(logged.begin(), logged.end(), config.raw) == logged.end()) {
             logged.push_back(config.raw);
@@ -160,7 +157,6 @@ ImageInfo::ImageInfo(const TICEntry& config) noexcept {
         size.height *= NumSamplesY(config.msaa_mode);
     }
     if (type != ImageType::Linear) {
-        // FIXME: Call this without passing *this
         layer_stride = CalculateLayerStride(*this);
         maybe_unaligned_layer_stride = CalculateLayerSize(*this);
         rescaleable &= (block.depth == 0) && resources.levels == 1;
@@ -278,8 +274,6 @@ ImageInfo::ImageInfo(const Fermi2D::Surface& config) noexcept {
             .height = config.block_height,
             .depth = config.block_depth,
         };
-        // 3D blits with more than once slice are not implemented for now
-        // Render to individual slices
         size = Extent3D{
             .width = config.width,
             .height = config.height,
@@ -332,4 +326,4 @@ ImageInfo::ImageInfo(const Tegra::DMA::ImageOperand& config) noexcept {
     downscaleable = size.height > DownscaleHeightThreshold;
 }
 
-} // namespace VideoCommon
+}

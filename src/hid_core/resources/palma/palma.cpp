@@ -203,7 +203,6 @@ void Palma::ReadPalmaPlayLog() {}
 void Palma::ResetPalmaPlayLog() {}
 
 void Palma::SetIsPalmaAllConnectable(bool is_all_connectable) {
-    // If true controllers are able to be paired
     is_connectable = is_all_connectable;
 }
 
@@ -213,7 +212,6 @@ Result Palma::PairPalma(const PalmaConnectionHandle& handle) {
     if (handle.npad_id != active_handle.npad_id) {
         return InvalidPalmaHandle;
     }
-    // TODO: Do something
     return ResultSuccess;
 }
 
@@ -227,4 +225,4 @@ void Palma::GetPalmaBluetoothAddress() {}
 
 void Palma::SetDisallowedPalmaConnection() {}
 
-} // namespace Service::HID
+}

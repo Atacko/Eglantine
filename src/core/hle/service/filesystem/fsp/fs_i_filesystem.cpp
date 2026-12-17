@@ -212,4 +212,4 @@ Result IFileSystem::GetFileSystemAttribute(Out<FileSys::FileSystemAttribute> out
     R_SUCCEED();
 }
 
-} // namespace Service::FileSystem
+}

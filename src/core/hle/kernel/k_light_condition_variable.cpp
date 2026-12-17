@@ -23,15 +23,12 @@ public:
     {}
 
     virtual void CancelWait(KernelCore& kernel, KThread* waiting_thread, Result wait_result, bool cancel_timer_task) override {
-        // Only process waits if we're allowed to.
         if (ResultTerminationRequested == wait_result && m_allow_terminating_thread) {
             return;
         }
 
-        // Remove the thread from the waiting thread from the light condition variable.
         m_wait_list->erase(m_wait_list->iterator_to(*waiting_thread));
 
-        // Invoke the base cancel wait handler.
         KThreadQueue::CancelWait(kernel, waiting_thread, wait_result, cancel_timer_task);
     }
 
@@ -40,17 +37,15 @@ private:
     bool m_allow_terminating_thread;
 };
 
-} // namespace
+}
 
 void KLightConditionVariable::Wait(KLightLock* lock, s64 timeout, bool allow_terminating_thread) {
-    // Create thread queue.
     KThread* owner = GetCurrentThreadPointer(m_kernel);
     KHardwareTimer* timer{};
 
     ThreadQueueImplForKLightConditionVariable wait_queue(m_kernel, std::addressof(m_wait_list),
                                                          allow_terminating_thread);
 
-    // Sleep the thread.
     {
         KScopedSchedulerLockAndSleep lk(m_kernel, std::addressof(timer), owner, timeout);
 
@@ -61,25 +56,21 @@ void KLightConditionVariable::Wait(KLightLock* lock, s64 timeout, bool allow_ter
 
         lock->Unlock();
 
-        // Add the thread to the queue.
         m_wait_list.push_back(*owner);
 
-        // Begin waiting.
         wait_queue.SetHardwareTimer(timer);
         owner->BeginWait(m_kernel, std::addressof(wait_queue));
     }
 
-    // Re-acquire the lock.
     lock->Lock();
 }
 
 void KLightConditionVariable::Broadcast() {
     KScopedSchedulerLock lk(m_kernel);
 
-    // Signal all threads.
     for (auto it = m_wait_list.begin(); it != m_wait_list.end(); it = m_wait_list.erase(it)) {
         it->EndWait(m_kernel, ResultSuccess);
     }
 }
 
-} // namespace Kernel
+}

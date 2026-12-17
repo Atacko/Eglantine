@@ -13,4 +13,4 @@ void SpinLock::Lock() noexcept {
 void SpinLock::Unlock() noexcept {
 }
 
-}  // namespace Dynarmic
+}

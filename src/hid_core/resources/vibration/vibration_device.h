@@ -19,7 +19,6 @@ enum class DeviceIndex : u8;
 namespace Service::HID {
 class NpadVibration;
 
-/// Handles Npad request from HID interfaces
 class NpadVibrationDevice final : public NpadVibrationBase {
 public:
     explicit NpadVibrationDevice();
@@ -40,4 +39,4 @@ private:
     Core::HID::DeviceIndex device_index{};
 };
 
-} // namespace Service::HID
+}

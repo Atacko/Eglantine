@@ -32,7 +32,6 @@ void AndroidWebBrowser::OpenLocalWebPage(const std::string& local_url, ExtractRO
 }
 
 void AndroidWebBrowser::OpenExternalWebPage(const std::string& external_url, OpenWebPageCallback callback) const {
-    // do a dedicated thread, calling from the this thread crashed CPU fiber.
     Common::Android::RunJNIOnFiber<void>([&](JNIEnv* env) {
         if (env != nullptr && s_native_library_class != nullptr && s_open_external_url != nullptr) {
             const jstring j_url = Common::Android::ToJString(env, external_url);
@@ -47,4 +46,4 @@ void AndroidWebBrowser::OpenExternalWebPage(const std::string& external_url, Ope
     callback(Service::AM::Frontend::WebExitReason::WindowClosed, external_url);
 }
 
-} // namespace Common::Android::WebBrowser
+}

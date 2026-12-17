@@ -162,7 +162,6 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     fun onSettingsReset() {
-        // Delete settings file because the user may have changed values that do not exist in the UI
         if (args.game == null) {
             NativeConfig.unloadGlobalConfig()
             val settingsFile = SettingsFile.getSettingsFile(SettingsFile.FILE_NAME_CONFIG)
@@ -192,8 +191,6 @@ class SettingsActivity : AppCompatActivity() {
         ) { _: View, windowInsets: WindowInsetsCompat ->
             val barInsets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
 
-            // The only situation where we care to have a nav bar shade is when it's at the bottom
-            // of the screen where scrolling list elements can go behind it.
             val mlpNavShade = binding.navigationBarShade.layoutParams as MarginLayoutParams
             mlpNavShade.height = barInsets.bottom
             binding.navigationBarShade.layoutParams = mlpNavShade

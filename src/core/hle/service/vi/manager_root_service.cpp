@@ -38,4 +38,4 @@ Result IManagerRootService::GetDisplayService(
                                           Permission::Manager, policy));
 }
 
-} // namespace Service::VI
+}

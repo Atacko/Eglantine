@@ -40,7 +40,6 @@
 #include "dynarmic/ir/location_descriptor.h"
 #include "dynarmic/ir/opcodes.h"
 
-// Must be declared last for all necessary operator<< to be declared prior to this.
 #include <fmt/format.h>
 #include <fmt/ostream.h>
 
@@ -52,7 +51,6 @@ using namespace Dynarmic;
 bool ShouldTestInst(IR::Block& block) {
     for (const auto& ir_inst : block.instructions) {
         switch (ir_inst.GetOpcode()) {
-        // A32
         case IR::Opcode::A32GetFpscr:
         case IR::Opcode::A32ExceptionRaised:
         case IR::Opcode::A32CallSupervisor:
@@ -63,12 +61,10 @@ bool ShouldTestInst(IR::Block& block) {
         case IR::Opcode::A32CoprocGetTwoWords:
         case IR::Opcode::A32CoprocLoadWords:
         case IR::Opcode::A32CoprocStoreWords:
-        // A64
         case IR::Opcode::A64ExceptionRaised:
         case IR::Opcode::A64CallSupervisor:
         case IR::Opcode::A64DataCacheOperationRaised:
         case IR::Opcode::A64GetCNTPCT:
-        // Unimplemented
         case IR::Opcode::SignedSaturatedAdd8:
         case IR::Opcode::SignedSaturatedAdd16:
         case IR::Opcode::SignedSaturatedAdd32:
@@ -93,14 +89,12 @@ bool ShouldTestInst(IR::Block& block) {
         case IR::Opcode::VectorMinU64:
         case IR::Opcode::VectorMultiply64:
         case IR::Opcode::SM4AccessSubstitutionBox:
-        // Half-prec conversions
         case IR::Opcode::FPHalfToFixedS16:
         case IR::Opcode::FPHalfToFixedS32:
         case IR::Opcode::FPHalfToFixedS64:
         case IR::Opcode::FPHalfToFixedU16:
         case IR::Opcode::FPHalfToFixedU32:
         case IR::Opcode::FPHalfToFixedU64:
-        // Half-precision
         case IR::Opcode::FPAbs16:
         case IR::Opcode::FPMulAdd16:
         case IR::Opcode::FPMulSub16:
@@ -173,30 +167,21 @@ u32 GenRandomArmInst(u32 pc, bool is_last_inst) {
         std::vector<InstructionGenerator> generators;
         std::vector<InstructionGenerator> invalid;
 
-        // List of instructions not to test
         static constexpr std::array do_not_test{
-            // Translating load/stores
             "arm_LDRBT", "arm_LDRBT", "arm_LDRHT", "arm_LDRHT", "arm_LDRSBT", "arm_LDRSBT", "arm_LDRSHT", "arm_LDRSHT", "arm_LDRT", "arm_LDRT",
             "arm_STRBT", "arm_STRBT", "arm_STRHT", "arm_STRHT", "arm_STRT", "arm_STRT",
-            // Exclusive load/stores
             "arm_LDREXB", "arm_LDREXD", "arm_LDREXH", "arm_LDREX", "arm_LDAEXB", "arm_LDAEXD", "arm_LDAEXH", "arm_LDAEX",
             "arm_STREXB", "arm_STREXD", "arm_STREXH", "arm_STREX", "arm_STLEXB", "arm_STLEXD", "arm_STLEXH", "arm_STLEX",
             "arm_SWP", "arm_SWPB",
-            // Elevated load/store multiple instructions.
             "arm_LDM_eret", "arm_LDM_usr",
             "arm_STM_usr",
-            // Coprocessor
             "arm_CDP", "arm_LDC", "arm_MCR", "arm_MCRR", "arm_MRC", "arm_MRRC", "arm_STC",
-            // System
             "arm_CPS", "arm_RFE", "arm_SRS",
-            // Undefined
             "arm_UDF",
-            // FPSCR is inaccurate
             "vfp_VMRS",
-            // Incorrect Unicorn implementations
-            "asimd_VRECPS",         // Unicorn does not fuse the multiply and subtraction, resulting in being off by 1ULP.
-            "asimd_VRSQRTS",        // Unicorn does not fuse the multiply and subtraction, resulting in being off by 1ULP.
-            "vfp_VCVT_from_fixed",  // Unicorn does not do round-to-nearest-even for this instruction correctly.
+            "asimd_VRECPS",
+            "asimd_VRSQRTS",
+            "vfp_VCVT_from_fixed",
         };
 
         for (const auto& [fn, bitstring] : list) {
@@ -250,12 +235,10 @@ std::vector<u16> GenRandomThumbInst(u32 pc, bool is_last_inst, A32::ITState it_s
         std::vector<InstructionGenerator> generators;
         std::vector<InstructionGenerator> invalid;
 
-        // List of instructions not to test
         static constexpr std::array do_not_test{
             "thumb16_BKPT",
             "thumb16_IT",
 
-            // Exclusive load/stores
             "thumb32_LDREX",
             "thumb32_LDREXB",
             "thumb32_LDREXD",
@@ -265,7 +248,6 @@ std::vector<u16> GenRandomThumbInst(u32 pc, bool is_last_inst, A32::ITState it_s
             "thumb32_STREXD",
             "thumb32_STREXH",
 
-            // Coprocessor
             "thumb32_CDP",
             "thumb32_LDC",
             "thumb32_MCR",
@@ -302,7 +284,7 @@ std::vector<u16> GenRandomThumbInst(u32 pc, bool is_last_inst, A32::ITState it_s
             } else if (bitstring.substr(0, 8) == "11110100") {
                 bitstring.replace(0, 8, "11111001");
             } else {
-                UNREACHABLE(); // "Unhandled ASIMD instruction: {} {}", fn, bs);
+                UNREACHABLE();
             }
             if (std::find(do_not_test.begin(), do_not_test.end(), fn) != do_not_test.end()) {
                 invalid.emplace_back(InstructionGenerator{bitstring.c_str()});
@@ -340,9 +322,7 @@ YUZU_NO_INLINE u32 GenRandomA64Inst(u64 pc, bool is_last_inst) {
         std::vector<InstructionGenerator> generators;
         std::vector<InstructionGenerator> invalid;
 
-        // List of instructions not to test
         const std::vector<std::string_view> do_not_test{
-            // Dynarmic and QEMU currently differ on how the exclusive monitor's address range works.
             "STXR",
             "STLXR",
             "STXP",
@@ -351,11 +331,9 @@ YUZU_NO_INLINE u32 GenRandomA64Inst(u64 pc, bool is_last_inst) {
             "LDAXR",
             "LDXP",
             "LDAXP",
-            // Behaviour differs from QEMU
             "MSR_reg",
             "MSR_imm",
             "MRS",
-            // generates F16
             "FCADD_vec",
         };
 
@@ -484,7 +462,6 @@ Dynarmic::A64::UserConfig GetA64UserConfig(A64TestEnv& jit_env, bool noopt) {
     Dynarmic::A64::UserConfig jit_user_config{};
     jit_user_config.callbacks = &jit_env;
     jit_user_config.optimizations = all_safe_optimizations;
-    // The below corresponds to the settings for qemu's aarch64_max_initfn
     jit_user_config.dczid_el0 = 7;
     jit_user_config.ctr_el0 = 0x80038003;
     if (noopt) {
@@ -509,7 +486,7 @@ void RunTestInstance(Dynarmic::A64::Jit& jit,
 
     for (size_t jit_rerun_count = 0; jit_rerun_count < num_jit_reruns; ++jit_rerun_count) {
         jit_env.code_mem = instructions;
-        jit_env.code_mem.emplace_back(0x14000000);  // B .
+        jit_env.code_mem.emplace_back(0x14000000);
         jit_env.code_mem_start_address = start_address;
         jit_env.modified_memory.clear();
 
@@ -586,7 +563,7 @@ void RunTestInstance(Dynarmic::A64::Jit& jit,
     }
 }
 
-}  // Anonymous namespace
+}
 
 void TestThumb(size_t num_instructions, size_t num_iterations, bool noopt, bool show_disas) {
     ThumbTestEnv jit_env{};

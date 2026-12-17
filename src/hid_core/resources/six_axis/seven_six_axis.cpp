@@ -40,7 +40,6 @@ void SevenSixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     const auto motion_status = console->GetMotion();
     last_global_timestamp = core_timing.GetGlobalTimeNs().count();
 
-    // This value increments every time the switch goes to sleep
     next_seven_sixaxis_state.unknown = 1;
     next_seven_sixaxis_state.timestamp = last_global_timestamp - last_saved_timestamp;
     next_seven_sixaxis_state.accel = motion_status.accel;
@@ -65,4 +64,4 @@ void SevenSixAxis::ResetTimestamp() {
     last_saved_timestamp = last_global_timestamp;
 }
 
-} // namespace Service::HID
+}

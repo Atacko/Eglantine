@@ -4,8 +4,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Frame-locked scripted input through the built-in TAS engine (TAS-nx scripts, advanced once per
-// presented frame), plus recording what a human plays so an agent can replay it.
 
 #include <algorithm>
 #include <array>
@@ -33,16 +31,12 @@ namespace {
 using InputCommon::TasInput::Tas;
 using InputCommon::TasInput::TasState;
 
-/// Largest script tas_write_script will write.
 constexpr size_t kMaxScriptBytes = 4 * 1024 * 1024;
 
-/// Button names shared with the input tools; HOME and CAPTURE are left out (the TAS engine
-/// ignores them so scripts can't trigger hotkeys).
 constexpr std::array<std::string_view, 18> kTasButtons{
     "A",     "B",    "X",   "Y",     "LSTICK", "RSTICK", "L",  "R",  "ZL",
     "ZR",    "PLUS", "MINUS", "DLEFT", "DUP",  "DRIGHT", "DDOWN", "SL", "SR"};
 
-/// The TAS button names as a JSON array, for schema enums.
 json TasButtonEnum() {
     json names = json::array();
     for (const auto name : kTasButtons) {
@@ -51,7 +45,6 @@ json TasButtonEnum() {
     return names;
 }
 
-/// Path the TAS engine loads player N's script from (TAS dir/script0-N.txt).
 std::filesystem::path ScriptPath(int player) {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::TASDir) /
            fmt::format("script0-{}.txt", player);
@@ -61,7 +54,6 @@ std::filesystem::path RecordPath() {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::TASDir) / "record.txt";
 }
 
-/// Lowercase name of a TAS engine state.
 const char* StateName(TasState state) {
     switch (state) {
     case TasState::Running:
@@ -74,7 +66,6 @@ const char* StateName(TasState state) {
     return "?";
 }
 
-/// Returns the frontend's TAS driver, or nullptr if there is no host or input subsystem.
 Tas* TasEngine(ToolContext& ctx) {
     if (!ctx.host) {
         return nullptr;
@@ -83,8 +74,6 @@ Tas* TasEngine(ToolContext& ctx) {
     return input ? input->GetTas() : nullptr;
 }
 
-/// Reads the engine's status. Called from the MCP thread: the values are plain integers the
-/// render thread updates once per frame (the Qt status bar reads them the same way).
 json StatusJson(Tas& tas) {
     const auto [state, frame, lengths] = tas.GetStatus();
     json script_lengths = json::array();
@@ -101,8 +90,6 @@ json StatusJson(Tas& tas) {
                      Common::FS::GetEdenPath(Common::FS::EdenPath::TASDir))}};
 }
 
-/// Formats an optional [x, y] stick in -1..1 as a TAS-nx "x;y" axis pair in +-32767 ("0;0" if
-/// null).
 std::string Axis(const json& stick) {
     if (stick.is_null()) {
         return "0;0";
@@ -111,8 +98,6 @@ std::string Axis(const json& stick) {
                        static_cast<int>(stick[1].get<double>() * 32767.0));
 }
 
-/// Expands [{frames, buttons?, left?, right?}] into TAS-nx lines (one per non-neutral frame,
-/// plus the last frame so the script has its full length).
 std::string ExpandSteps(const json& steps, size_t& total_frames) {
     std::string out;
     size_t frame = 0;
@@ -139,7 +124,6 @@ std::string ExpandSteps(const json& steps, size_t& total_frames) {
     return out;
 }
 
-/// tas_status: the engine's StatusJson, or an error if the frontend has no TAS engine.
 ToolResult TasStatus(ToolContext& ctx, const json&) {
     Tas* tas = TasEngine(ctx);
     if (!tas) {
@@ -148,9 +132,6 @@ ToolResult TasStatus(ToolContext& ctx, const json&) {
     return ToolResult::Structured(StatusJson(*tas));
 }
 
-/// tas_write_script: writes player N's script from 'steps' (expanded) or a raw 'script', then
-/// enables TAS and reloads the scripts through the host. Errors if neither argument is given,
-/// the text exceeds kMaxScriptBytes, or the file cannot be written.
 ToolResult TasWriteScript(ToolContext& ctx, const json& args) {
     const int player = args.value("player", 1);
     std::string text;
@@ -174,7 +155,6 @@ ToolResult TasWriteScript(ToolContext& ctx, const json& args) {
     if (Common::FS::WriteStringToFile(path, Common::FS::FileType::TextFile, text) != text.size()) {
         return ToolResult::Error("could not write " + Common::FS::PathToUTF8String(path));
     }
-    // Reload the scripts (applied on the next presented frame; also works with no game running).
     if (ctx.host) {
         ctx.host->WithTas(false, [](Tas& tas) {
             Settings::values.tas_enable.SetValue(true);
@@ -188,8 +168,6 @@ ToolResult TasWriteScript(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// tas_read_script: returns a player's script file or the last recording, cut to max_bytes
-/// (default 64 KiB). A missing file reads as an empty script.
 ToolResult TasReadScript(ToolContext&, const json& args) {
     const std::string which = args.value("which", "1");
     std::filesystem::path path;
@@ -214,13 +192,6 @@ ToolResult TasReadScript(ToolContext&, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/**
- * tas_play: restarts the loaded scripts from frame 0. With wait (the default) it polls the engine
- * every 2 ms until the script stops or wraps, timeout_ms passes or the server stops, taking a
- * screenshot when the script frame reaches each screenshot_at entry.
- * @return Completion, frames played, the screenshots, and warning-or-worse timeline events
- *         pushed since the call started.
- */
 ToolResult TasPlay(ToolContext& ctx, const json& args) {
     using namespace std::chrono;
     Tas* tas = TasEngine(ctx);
@@ -228,7 +199,6 @@ ToolResult TasPlay(ToolContext& ctx, const json& args) {
         return ToolResult::Error("this frontend has no TAS engine");
     }
     const u64 since_seq = ctx.timeline ? ctx.timeline->LastSeq() : 0;
-    // Stop, reload from frame 0, start: the reload happens on the next frame, before playing.
     std::string error = ctx.host->WithTas(true, [](Tas& t) {
         Settings::values.tas_enable.SetValue(true);
         t.Stop();
@@ -282,7 +252,6 @@ ToolResult TasPlay(ToolContext& ctx, const json& args) {
             }
             ++next_checkpoint;
         }
-        // Done once it ran and is stopped again (or wrapped, when looping).
         if (seen_running && (state == TasState::Stopped || frame < last_frame)) {
             completed = true;
             break;
@@ -302,7 +271,7 @@ ToolResult TasPlay(ToolContext& ctx, const json& args) {
     if (ctx.timeline) {
         Timeline::Query q;
         q.since_seq = since_seq;
-        q.min_level = 3; // warning
+        q.min_level = 3;
         q.limit = 40;
         json events = json::array();
         for (const auto& e : ctx.timeline->Read(q).events) {
@@ -317,7 +286,6 @@ ToolResult TasPlay(ToolContext& ctx, const json& args) {
     return result;
 }
 
-/// tas_stop: stops script playback (recording is left alone) and returns the new status.
 ToolResult TasStop(ToolContext& ctx, const json&) {
     if (std::string error = ctx.host->WithTas(false, [](Tas& t) { t.Stop(); }); !error.empty()) {
         return ToolResult::Error(error);
@@ -326,8 +294,6 @@ ToolResult TasStop(ToolContext& ctx, const json&) {
     return ToolResult::Structured(tas ? StatusJson(*tas) : json{{"stopped", true}});
 }
 
-/// tas_record_start: enables TAS and starts recording, or reports success if already recording.
-/// Needs a running game.
 ToolResult TasRecordStart(ToolContext& ctx, const json&) {
     bool recording = false;
     std::string error = ctx.host->WithTas(true, [&](Tas& t) {
@@ -350,8 +316,6 @@ ToolResult TasRecordStart(ToolContext& ctx, const json&) {
                       "Call tas_record_stop to save."}});
 }
 
-/// tas_record_stop: ends recording and saves it to record.txt, and also over player 1's script
-/// when save_as_script is set. Errors if nothing was recording.
 ToolResult TasRecordStop(ToolContext& ctx, const json& args) {
     const bool overwrite = args.value("save_as_script", false);
     size_t frames = 0;
@@ -363,7 +327,7 @@ ToolResult TasRecordStop(ToolContext& ctx, const json& args) {
         }
         was_recording = true;
         frames = frame;
-        t.Record(); // toggles off
+        t.Record();
         t.SaveRecording(overwrite);
     });
     if (!error.empty()) {
@@ -382,8 +346,6 @@ ToolResult TasRecordStop(ToolContext& ctx, const json& args) {
     return ToolResult::Structured(std::move(out));
 }
 
-/// tas_set_options: sets the tas_loop and tas_enable settings directly (no host call) and
-/// returns the previous and new values.
 ToolResult TasSetOptions(ToolContext&, const json& args) {
     json previous{{"loop", Settings::values.tas_loop.GetValue()},
                   {"tas_enabled", Settings::values.tas_enable.GetValue()}};
@@ -411,9 +373,8 @@ json StickProp() {
                 {"description", "[x, y] in -1..1 (up is +y)."}};
 }
 
-} // namespace
+}
 
-/// Registers the TAS script, playback, recording and status tools.
 void RegisterTasTools(ToolRegistry& registry) {
     registry.Add(Tool{
         .name = "tas_status",
@@ -548,4 +509,4 @@ void RegisterTasTools(ToolRegistry& registry) {
     });
 }
 
-} // namespace Mcp
+}

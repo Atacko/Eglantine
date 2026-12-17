@@ -24,18 +24,18 @@
 namespace oaknut {
 struct CodeGenerator;
 struct Label;
-}  // namespace oaknut
+}
 
 namespace Dynarmic::FP {
 class FPCR;
-}  // namespace Dynarmic::FP
+}
 
 namespace Dynarmic::IR {
 class Block;
 class Inst;
 enum class Cond;
 enum class Opcode;
-}  // namespace Dynarmic::IR
+}
 
 namespace Dynarmic::Backend::Arm64 {
 
@@ -115,17 +115,14 @@ struct EmitConfig {
 
     bool hook_isb;
 
-    // System registers
     u64 cntfreq_el0;
     u32 ctr_el0;
     u32 dczid_el0;
     const u64* tpidrro_el0;
     u64* tpidr_el0;
 
-    // Memory
     bool check_halt_on_memory_access;
 
-    // Page table
     u64 page_table_pointer;
     std::size_t page_table_address_space_bits;
     u64 page_table_pointer_mask;
@@ -137,35 +134,28 @@ struct EmitConfig {
     u8 detect_misaligned_access_via_page_table;
     bool only_detect_misalignment_via_page_table_on_page_boundary;
 
-    // Fastmem
     std::optional<u64> fastmem_pointer;
     bool recompile_on_fastmem_failure;
     std::size_t fastmem_address_space_bits;
     bool silently_mirror_fastmem;
 
-    // Timing
     bool wall_clock_cntpct;
     bool enable_cycle_counting;
 
-    // Endianness
     bool always_little_endian;
 
-    // Frontend specific callbacks
     FP::FPCR (*descriptor_to_fpcr)(const IR::LocationDescriptor& descriptor);
     oaknut::Label (*emit_cond)(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Cond cond);
     void (*emit_condition_failed_terminal)(oaknut::CodeGenerator& code, EmitContext& ctx);
     void (*emit_terminal)(oaknut::CodeGenerator& code, EmitContext& ctx);
     void (*emit_check_memory_abort)(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, oaknut::Label& end);
 
-    // State offsets
     std::size_t state_nzcv_offset;
     std::size_t state_fpsr_offset;
     std::size_t state_exclusive_state_offset;
 
-    // A32 specific
     std::array<std::shared_ptr<A32::Coprocessor>, 16> coprocessors{};
 
-    // Debugging
     bool very_verbose_debugging_output;
 };
 
@@ -184,4 +174,4 @@ void EmitA64ConditionFailedTerminal(oaknut::CodeGenerator& code, EmitContext& ct
 void EmitA32CheckMemoryAbort(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, oaknut::Label& end);
 void EmitA64CheckMemoryAbort(oaknut::CodeGenerator& code, EmitContext& ctx, IR::Inst* inst, oaknut::Label& end);
 
-}  // namespace Dynarmic::Backend::Arm64
+}

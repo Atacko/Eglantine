@@ -27,7 +27,6 @@ struct FrameInfo {
 static_assert(ABI_SHADOW_SPACE <= 32);
 
 static FrameInfo CalculateFrameInfo(const size_t num_gprs, const size_t num_xmms, size_t frame_size) noexcept {
-    // We are initially 8 byte aligned because the return value is pushed onto an aligned stack after a call.
     const size_t rsp_alignment = (num_gprs % 2 == 0) ? 8 : 0;
     const size_t total_xmm_size = num_xmms * XMM_SIZE;
     if (frame_size & 0xF) {
@@ -105,7 +104,6 @@ void ABI_PopCallerSaveRegistersAndAdjustStack(BlockOfCode& code, const std::size
     ABI_PopRegistersAndAdjustStack(code, frame_size, ABI_ALL_CALLER_SAVE);
 }
 
-// Windows ABI registers are not in the same allocation algorithm as unix's
 void ABI_PushCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, const HostLoc exception) {
     auto regs = ABI_ALL_CALLER_SAVE;
     regs.reset(size_t(exception));
@@ -118,4 +116,4 @@ void ABI_PopCallerSaveRegistersAndAdjustStackExcept(BlockOfCode& code, const Hos
     ABI_PopRegistersAndAdjustStack(code, 0, regs);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

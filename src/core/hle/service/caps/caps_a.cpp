@@ -193,7 +193,6 @@ Result IAlbumAccessorService::TranslateResult(Result in_result) {
         if ((in_result.GetDescription() >> 0xc < 0x7d) ||
             (in_result.GetDescription() - 1000 < 2000) ||
             (((in_result.GetDescription() - 3000) >> 3) < 0x271)) {
-            // TODO: Translate FS error
             return in_result;
         }
     }
@@ -208,4 +207,4 @@ Result IAlbumAccessorService::GetAlbumAccessResultForDebug(Out<Result> out_resul
     R_SUCCEED();
 }
 
-} // namespace Service::Capture
+}

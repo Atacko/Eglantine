@@ -33,7 +33,7 @@ class RasterizerInterface;
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace Tegra {
 
@@ -47,14 +47,12 @@ public:
                            u64 big_page_bits_ = 16, u64 page_bits_ = 12);
     ~MemoryManager();
 
-    // Switch 2: GPU address of the read-only syncpoint shim (u32 per syncpoint); 0 = none.
     void SetNativeSyncpointShim(GPUVAddr address);
     [[nodiscard]] GPUVAddr GetNativeSyncpointShim() const noexcept {
         return native_syncpoint_shim.load(std::memory_order_acquire);
     }
-    static constexpr u32 NumShimSyncpoints = 192; // Tegra::Host1x::SyncpointManager
+    static constexpr u32 NumShimSyncpoints = 192;
 
-    /// Switch 2 lays out block-linear surfaces with the console's GOB swizzle.
     void EnableNativeTiling() {
         native_tiling = true;
     }
@@ -69,24 +67,26 @@ public:
         return unique_identifier;
     }
 
-    /// Binds a renderer to the memory manager.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 
-    [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const;
+    [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr) const {
+        if (!IsWithinGPUAddressRange(addr)) {
+            return std::nullopt;
+        }
+        const u64 serial = GetMapSerial();
+        return UsesNativeTiling() ? TranslatePage(addr) : CachedAddress(addr, serial);
+    }
 
     [[nodiscard]] std::optional<DAddr> GpuToCpuAddress(GPUVAddr addr, std::size_t size) const;
 
     template <typename T>
     [[nodiscard]] T Read(GPUVAddr addr) const;
 
-    /// One 4 KiB page's host pointer for repeated small reads (ReadU32). Valid only while the
-    /// mappings cannot change, e.g. within one draw's setup on the GPU thread.
     struct ReadPageCache {
         GPUVAddr page{~GPUVAddr{0}};
         const u8* pointer{};
     };
 
-    /// Read<u32>, translating the address's page only when it differs from the cached one.
     [[nodiscard]] u32 ReadU32(GPUVAddr addr, ReadPageCache& cache) const;
 
     template <typename T>
@@ -108,63 +108,26 @@ public:
         return GetPointer<T*>(addr);
     }
 
-    /**
-     * ReadBlock and WriteBlock are full read and write operations over virtual
-     * GPU Memory. It's important to use these when GPU memory may not be continuous
-     * in the Host Memory counterpart. Note: This functions cause Host GPU Memory
-     * Flushes and Invalidations, respectively to each operation.
-     */
     void ReadBlock(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size, VideoCommon::CacheType which = VideoCommon::CacheType::All) const;
     void WriteBlock(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, VideoCommon::CacheType which = VideoCommon::CacheType::All);
     void CopyBlock(GPUVAddr gpu_dest_addr, GPUVAddr gpu_src_addr, std::size_t size, VideoCommon::CacheType which = VideoCommon::CacheType::All);
 
-    /**
-     * ReadBlockUnsafe and WriteBlockUnsafe are special versions of ReadBlock and
-     * WriteBlock respectively. In this versions, no flushing or invalidation is actually
-     * done and their performance is similar to a memcpy. This functions can be used
-     * on either of this 2 scenarios instead of their safe counterpart:
-     * - Memory which is sure to never be represented in the Host GPU.
-     * - Memory Managed by a Cache Manager. Example: Texture Flushing should use
-     * WriteBlockUnsafe instead of WriteBlock since it shouldn't invalidate the texture
-     * being flushed.
-     */
     void ReadBlockUnsafe(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size) const;
     void WriteBlockUnsafe(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size);
 
-    /// Reads `count` consecutive words as Read<u32> would (Switch 2 syncpoint shim included),
-    /// without a translation per word.
     void ReadWordsUnsafe(GPUVAddr gpu_src_addr, u32* dest, std::size_t count) const;
     void WriteBlockCached(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size);
-    /// WriteBlockCached of `count` consecutive words within one device page, in a single write.
     void WriteWordsCached(GPUVAddr gpu_dest_addr, const u32* words, std::size_t count);
 
-    /**
-     * Checks if a gpu region can be simply read with a pointer.
-     */
     [[nodiscard]] bool IsGranularRange(GPUVAddr gpu_addr, std::size_t size) const;
 
-    /**
-     * Checks if a gpu region is mapped by a single range of device addresses.
-     */
     [[nodiscard]] bool IsContinuousRange(GPUVAddr gpu_addr, std::size_t size) const;
 
-    /**
-     * Checks if a gpu region is mapped continuously starting at the exact device address
-     * without rebuilding or consulting the MappingSnapshot cache.
-     */
     [[nodiscard]] bool IsMappedContinuouslyTo(GPUVAddr gpu_addr, DAddr dev_addr,
                                               std::size_t size) const;
 
-    /**
-     * Checks if a gpu region is mapped entirely.
-     */
     [[nodiscard]] bool IsFullyMappedRange(GPUVAddr gpu_addr, std::size_t size) const;
 
-    /**
-     * Returns a vector with all the subranges of device addresses mapped beneath.
-     * if the region is continuous, a single pair will be returned. If it's unmapped, an empty
-     * vector will be returned;
-     */
     boost::container::small_vector<std::pair<GPUVAddr, std::size_t>, 32> GetSubmappedRange(
         GPUVAddr gpu_addr, std::size_t size) const;
 
@@ -173,10 +136,8 @@ public:
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages = true);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
 
-    /// Writes the query reports in the range to guest memory, waiting for pending host results.
     void FlushQueryResults(GPUVAddr gpu_addr, size_t size) const;
 
-    /// Publish cached writes before changing the translation or its device backing.
     void PreserveMapping(GPUVAddr gpu_addr, std::size_t size);
 
     void FlushRegion(GPUVAddr gpu_addr, size_t size,
@@ -190,10 +151,8 @@ public:
 
     size_t MaxContinuousRange(GPUVAddr gpu_addr, size_t size) const;
 
-    /// MaxContinuousRange by walking the page tables (the answer with Nx2Perf off).
     size_t MaxContinuousRangeUncached(GPUVAddr gpu_addr, size_t size) const;
 
-    /// GetSubmappedRange by walking the page tables.
     boost::container::small_vector<std::pair<GPUVAddr, std::size_t>, 32> GetSubmappedRangeUncached(
         GPUVAddr gpu_addr, std::size_t size) const;
 
@@ -210,18 +169,14 @@ public:
         return map_serial.load(std::memory_order_acquire);
     }
 
-    /// GetMemoryLayoutSize from the kind map under its lock (the answer with Nx2Perf off).
     size_t GetMemoryLayoutSizeUncached(GPUVAddr gpu_addr) const;
 
     void FlushCaching();
 
-    /// Leaves the caches' invalidation of a range already written for the next FlushCaching
-    /// (before every draw, dispatch, clear and copy), merged with neighbouring ranges.
     void AccumulateInvalidation(GPUVAddr gpu_addr, std::size_t size) {
         NoteDeferredCodeWrite(gpu_addr, size);
         accumulator.Add(gpu_addr, size);
     }
-    /// Nx2Perf MacroReadWriterSet: an invalidation left for FlushCaching reaches proven code.
     void NoteDeferredCodeWrite(GPUVAddr gpu_addr, std::size_t size) const;
 
     const u8* GetSpan(const GPUVAddr src_addr, const std::size_t size) const;
@@ -231,8 +186,6 @@ private:
     template <typename FuncMapped, typename FuncReserved, typename FuncUnmapped>
     inline void MemoryOperation(GPUVAddr gpu_src_addr, std::size_t size, bool is_big_page, FuncMapped&& func_mapped, FuncReserved&& func_reserved, FuncUnmapped&& func_unmapped) const;
 
-    /// Immutable copy of the device-contiguous runs and the kind map that readers query without
-    /// a lock; each thread swaps its copy when map_serial changes.
     struct MappingSnapshot {
         struct Run {
             GPUVAddr begin;
@@ -243,8 +196,6 @@ private:
         std::vector<std::pair<s64, PTEKind>> kinds;
     };
 
-    /// The segments GetSubmappedRangeImpl walks to, from the snapshot's runs: each run is one
-    /// segment, clipped to the range. Returns false if Bounds opt is off or out of range.
     template <bool is_gpu_address>
     bool SubmappedRangeFromRuns(
         GPUVAddr gpu_addr, std::size_t size,
@@ -252,12 +203,16 @@ private:
             std::pair<std::conditional_t<is_gpu_address, GPUVAddr, DAddr>, std::size_t>, 32>&
             result) const;
 
-    /// Rebuilds the runs through the big pages a page table operation touched.
     void UpdateContinuousRuns(GPUVAddr gpu_addr, size_t size);
     const MappingSnapshot& CurrentSnapshot() const;
 
     void ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std::size_t size, VideoCommon::CacheType which, bool unsafe) const;
-    void WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size, VideoCommon::CacheType which, bool unsafe);
+
+    enum class WriteMode { Safe, Unsafe, Cached };
+
+    template <WriteMode mode>
+    void WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffer, std::size_t size,
+                        VideoCommon::CacheType which = VideoCommon::CacheType::None);
 
     [[nodiscard]] std::size_t PageEntryIndex(GPUVAddr gpu_addr, bool is_big_page) const {
         if (is_big_page) {
@@ -307,7 +262,31 @@ private:
     GPUVAddr PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);
     GPUVAddr BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);
 
-    inline EntryType GetEntry(size_t position, bool is_big_page) const;
+    [[nodiscard]] EntryType GetEntry(size_t position, bool is_big_page) const {
+        const size_t page = position >> (is_big_page ? big_page_bits : page_bits);
+        const u64 word = (is_big_page ? big_entries : entries)[page / 32];
+        return static_cast<EntryType>((word >> (2 * (page % 32))) & 3);
+    }
+
+    [[nodiscard]] std::optional<DAddr> TranslatePage(GPUVAddr addr) const {
+        const bool big = GetEntry(addr, true) == EntryType::Mapped;
+        if (!big && GetEntry(addr, false) != EntryType::Mapped) {
+            return std::nullopt;
+        }
+        const size_t index = PageEntryIndex(addr, big);
+        const DAddr page = big ? big_page_table_dev[index] : page_table[index];
+        const DAddr device_addr =
+            (page << cpu_page_bits) + (addr & (big ? big_page_mask : page_mask));
+        if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
+            ReportInvalidAddress(addr, device_addr);
+            return std::nullopt;
+        }
+        return device_addr;
+    }
+
+    static void ReportInvalidAddress(GPUVAddr gpu_addr, DAddr device_addr);
+    [[nodiscard]] std::optional<DAddr> CachedAddress(GPUVAddr gpu_addr, u64 serial) const;
+
     inline void SetEntry(size_t position, EntryType entry, bool is_big_page);
 
     Common::MultiLevelPageTable<u32> page_table;
@@ -320,15 +299,12 @@ private:
 
     bool native_tiling{};
     mutable std::mutex guard;
-    /// Bumped after each page table change; readers keep their MappingSnapshot until then.
     std::atomic<u64> map_serial{};
 
     struct ContinuousRun {
         GPUVAddr end;
         DAddr device_addr;
     };
-    /// Maximal GPU ranges, keyed by their start, that are mapped to one device range: what
-    /// MaxContinuousRangeUncached walks to. Kept only with Nx2Perf on.
     std::map<GPUVAddr, ContinuousRun> continuous_runs;
     mutable std::shared_ptr<const MappingSnapshot> snapshot;
     mutable u64 snapshot_serial{};
@@ -344,4 +320,4 @@ private:
     Common::ScratchBuffer<u8> tmp_buffer;
 };
 
-} // namespace Tegra
+}

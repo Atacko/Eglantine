@@ -41,7 +41,6 @@ void InitializeOutputVaryings(EmitContext& ctx) {
                 if (element + info.num_components < 4) {
                     ctx.Add("{}=vec{}(0);", varying_name, info.num_components);
                 } else {
-                    // last element is the w component, must be initialized to 1
                     const auto zeros{info.num_components == 3 ? "0,0," : "0,"};
                     ctx.Add("{}=vec{}({}1);", varying_name, info.num_components, zeros);
                 }
@@ -56,7 +55,7 @@ void InitializeOutputVaryings(EmitContext& ctx) {
         }
     }
 }
-} // Anonymous namespace
+}
 
 void EmitPhi(EmitContext& ctx, IR::Inst& phi) {
     const size_t num_args{phi.NumArgs()};
@@ -64,7 +63,6 @@ void EmitPhi(EmitContext& ctx, IR::Inst& phi) {
         ctx.var_alloc.Consume(phi.Arg(i));
     }
     if (!phi.Definition<Id>().is_valid) {
-        // The phi node wasn't forward defined
         ctx.var_alloc.PhiDefine(phi, phi.Type());
     }
 }
@@ -79,7 +77,6 @@ void EmitPhiMove(EmitContext& ctx, const IR::Value& phi_value, const IR::Value& 
     IR::Inst& phi{*phi_value.InstRecursive()};
     const auto phi_type{phi.Type()};
     if (!phi.Definition<Id>().is_valid) {
-        // The phi node wasn't forward defined
         ctx.var_alloc.PhiDefine(phi, phi_type);
     }
     const auto phi_reg{ctx.var_alloc.Consume(IR::Value{&phi})};
@@ -107,4 +104,4 @@ void EmitEndPrimitive(EmitContext& ctx, const IR::Value& stream) {
     ctx.Add("EndStreamPrimitive(int({}));", ctx.var_alloc.Consume(stream));
 }
 
-} // namespace Shader::Backend::GLSL
+}

@@ -45,4 +45,4 @@ private:
     std::shared_ptr<HidFirmwareSettings> firmware_settings;
 };
 
-} // namespace Service::HID
+}

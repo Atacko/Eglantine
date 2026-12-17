@@ -10,12 +10,6 @@
 
 namespace VideoCore {
 
-/// Where a disk cache that loads after the frontend's own load call reports its progress. The
-/// rasterizer's LoadDiskResources drives the loading screen before the guest runs; the NVN
-/// pipeline cache opens when the guest names its title, so its preload reports here instead, with
-/// the same stages and counts (Prepare, Build value/total, Complete). The frontend sets the
-/// callback for the session (it forwards to the loading screen); nothing is reported while none is
-/// set. Thread safe: workers report, the frontend sets and clears.
 class LoadProgressSink {
 public:
     void Set(DiskResourceLoadCallback callback) {
@@ -40,4 +34,4 @@ private:
     DiskResourceLoadCallback target;
 };
 
-} // namespace VideoCore
+}

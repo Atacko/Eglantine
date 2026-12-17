@@ -179,25 +179,18 @@ struct StorageBufferDescriptor {
     u32 cbuf_offset;
     u32 count;
     bool is_written;
-    /// When set, the buffer pointer is read from memory at this offset from the constant buffer
-    /// pointer, which is bound as its own descriptor.
     u32 indirect_offset{~0U};
-    /// VTX-HLE: a global atomic reaches the buffer.
     bool is_atomic_target{};
 
     auto operator<=>(const StorageBufferDescriptor&) const = default;
 };
 
-/// `cbuf_index` of the storage buffer descriptor that carries the raw global memory address table
-/// (HostTranslateInfo::nvn_raw_global_table_ssbo): not a guest storage buffer, bound by the host.
 inline constexpr u32 RAW_GLOBAL_TABLE_CBUF{0xffffffffU};
 
 [[nodiscard]] constexpr bool IsRawGlobalTable(const StorageBufferDescriptor& desc) noexcept {
     return desc.cbuf_index == RAW_GLOBAL_TABLE_CBUF;
 }
 
-/// The bit of `Info::global_atomics` of a GlobalAtomic* opcode: its position after
-/// GlobalAtomicIAdd32 in the opcode list.
 [[nodiscard]] constexpr u64 GlobalAtomicBit(IR::Opcode opcode) noexcept {
     return u64{1} << (static_cast<u32>(opcode) - static_cast<u32>(IR::Opcode::GlobalAtomicIAdd32));
 }
@@ -215,8 +208,6 @@ struct TextureBufferDescriptor {
     u32 secondary_shift_left;
     u32 count;
     u32 size_shift;
-    /// Index in Info::handle_programs when the handle is computed at draw time (read from a
-    /// storage buffer), ~0 when it is the constant buffer word.
     u32 handle_program{~0U};
 
     auto operator<=>(const TextureBufferDescriptor&) const = default;
@@ -232,8 +223,6 @@ struct ImageBufferDescriptor {
     u32 cbuf_offset;
     u32 count;
     u32 size_shift;
-    /// Index in Info::handle_programs when the handle is computed at draw time (read from a
-    /// storage buffer), ~0 when it is the constant buffer word.
     u32 handle_program{~0U};
 
     auto operator<=>(const ImageBufferDescriptor&) const = default;
@@ -254,21 +243,14 @@ struct TextureDescriptor {
     u32 secondary_shift_left;
     u32 count;
     u32 size_shift;
-    /// Index in Info::handle_programs when the handle is computed at draw time (read from a
-    /// storage buffer), ~0 when it is the constant buffer word above.
     u32 handle_program{~0U};
-    /// The shader reads the handle at run time (bindless_table.h): the descriptor names the
-    /// type's table of the replay's bindless set, not a texture of this draw.
     bool bindless{};
-    /// Bytes between the handles of an array's elements when nonzero, instead of
-    /// 1 << size_shift (a set-bit indexed table, see ConstBufferAddr::element_stride).
     u32 element_stride{};
 
     auto operator<=>(const TextureDescriptor&) const = default;
 };
 using TextureDescriptors = boost::container::small_vector<TextureDescriptor, 12>;
 
-/// Byte offset of element `index` of a descriptor array from its cbuf_offset.
 template <typename Descriptor>
 [[nodiscard]] constexpr u32 DescriptorElementOffset(const Descriptor& desc, u32 index) {
     if constexpr (requires { desc.element_stride; }) {
@@ -289,29 +271,22 @@ struct ImageDescriptor {
     u32 cbuf_offset;
     u32 count;
     u32 size_shift;
-    /// Index in Info::handle_programs when the handle is computed at draw time (read from a
-    /// storage buffer), ~0 when it is the constant buffer word.
     u32 handle_program{~0U};
 
     auto operator<=>(const ImageDescriptor&) const = default;
 };
 using ImageDescriptors = boost::container::small_vector<ImageDescriptor, 4>;
 
-/// Switch 2 (NVN) task and mesh programs: the sizes their mesh registers set and, for mesh
-/// programs, the attribute (IR::Attribute index) held by each 128-byte line of a 32-element group
-/// in the emulated stage buffer: per-vertex lines from the program's output map, per-primitive
-/// lines from the pass-through geometry header bound with it, in attribute order.
 struct MeshInfo {
-    u32 payload_words{}; ///< Task output region / mesh input region, in 32-bit words
+    u32 payload_words{};
     u32 max_vertices{};
     u32 max_primitives{};
-    u32 topology{}; ///< SET_MESH_SHADER_A output topology (0 = points, 1 = lines, 4 = triangles)
+    u32 topology{};
     boost::container::static_vector<u32, 136> vertex_lines;
     boost::container::static_vector<u32, 136> primitive_lines;
 
     bool operator==(const MeshInfo&) const = default;
 
-    /// Vertex indices per primitive, which is also its byte count in the map region.
     [[nodiscard]] u32 PrimitiveVertices() const noexcept {
         return topology == 0 ? 1 : topology == 1 ? 2 : 3;
     }
@@ -320,13 +295,11 @@ struct MeshInfo {
 struct Info {
     static constexpr size_t MAX_INDIRECT_CBUFS{14};
     static constexpr size_t MAX_CBUFS{18};
-    /// Stages can bind up to MAX_SSBOS storage buffers; EDEN_NX2_WIDE_COMPUTE_SSBOS=0 restores the
-    /// old limit of MAX_GRAPHICS_SSBOS.
     static constexpr size_t MAX_SSBOS{64};
     static constexpr size_t MAX_GRAPHICS_SSBOS{32};
 
-    bool is_task{}; ///< Switch 2 task program (Stage::Task)
-    bool is_mesh{}; ///< Switch 2 mesh program (Stage::Mesh)
+    bool is_task{};
+    bool is_mesh{};
     bool uses_workgroup_id{};
     bool uses_local_invocation_id{};
     bool uses_invocation_id{};
@@ -348,7 +321,6 @@ struct Info {
     bool loads_indexed_attributes{};
 
     std::array<bool, 8> stores_frag_color{};
-    /// Components (bit 0 = R ... bit 3 = A) of each render target the fragment shader writes
     std::array<u8, 8> frag_color_components{};
     bool stores_sample_mask{};
     bool stores_frag_depth{};
@@ -377,7 +349,6 @@ struct Info {
     bool uses_sparse_residency{};
     bool uses_demote_to_helper_invocation{};
     bool uses_subgroup_vote{};
-    /// Set when a barrier in conditional control flow was dropped, see ConditionalBarrierPass.
     bool removed_conditional_barrier{};
     bool uses_subgroup_mask{};
     bool uses_fswzadd{};
@@ -402,36 +373,17 @@ struct Info {
     bool uses_global_memory{};
     bool requires_coherent_global_memory{};
     bool requires_coherent_image_memory{};
-    /// Set by the SPIR-V backend when HMMA runs on cooperative matrices, which need full subgroups
     bool uses_cooperative_matrix{};
-    /// Native global accesses whose pointer is chosen at run time: every storage buffer descriptor
-    /// is a candidate and its bound length (not an NVN size word) limits the range.
     bool native_global_bounds{};
-    /// VTX-HLE: the program was translated with HostTranslateInfo::nvn_raw_global_memory.
     bool nvn_raw_global_memory{};
-    /// VTX-HLE: untracked (raw) global memory instructions survive the storage buffer pass.
-    /// `stores_raw_global_memory`: at least one of them writes. Only collected when
-    /// `nvn_raw_global_memory` is set.
     bool uses_raw_global_memory{};
     bool stores_raw_global_memory{};
-    /// The GlobalAtomic* opcodes (GlobalAtomicBit) in the program: with raw global memory the
-    /// backend defines one address-to-memory atomic function for each.
     u64 global_atomics{};
-    /// The raw global memory address table is the storage buffer `raw_global_table_index` (the last
-    /// descriptor), see HostTranslateInfo::nvn_raw_global_table_ssbo. Otherwise it is read from the
-    /// driver bank (c0).
     bool raw_global_table_ssbo{};
     u32 raw_global_table_index{};
-    /// Misses of the raw global memory table (either place) are recorded in the coverage ring
-    /// (HostTranslateInfo::raw_coverage), tagged with `raw_coverage_program` (the program hash the
-    /// pipeline cache sets before emission).
     bool raw_coverage{};
     u64 raw_coverage_program{};
-    /// The raw global memory translation reuses the invocation's last table entry
-    /// (HostTranslateInfo::raw_global_last_hit).
     bool raw_global_last_hit{};
-    /// Raw stores also write through to mirror targets in the driver bank table
-    /// (HostTranslateInfo::raw_global_store_alias).
     bool raw_global_store_alias{};
     bool uses_atomic_image_u32{};
     bool uses_shadow_lod{};
@@ -445,10 +397,6 @@ struct Info {
 
     u32 constant_buffer_mask{};
     std::array<u32, MAX_CBUFS> constant_buffer_used_sizes{};
-    /// First byte of the driver bank (c0) buffer descriptor table and its entry count (16 for the
-    /// fixed per-stage tables). `nvn_buffer_used` has one bit per entry. `nvn_buffer_window` is set
-    /// for VTX-HLE's NVN2 compute programs, whose per-shader table is described by
-    /// Environment::NvnComputeBufferWindow(); entries are then found by cbuf_offset, not by index.
     static constexpr u32 LEGACY_NVN_BUFFERS{16};
     static constexpr size_t MAX_NVN_BUFFERS{64};
     u32 nvn_buffer_base{};
@@ -467,12 +415,9 @@ struct Info {
     TextureBufferDescriptors texture_buffer_descriptors;
     ImageBufferDescriptors image_buffer_descriptors;
     TextureDescriptors texture_descriptors;
-    /// Texture handles the shader reads from storage buffers, as programs over constant buffer
-    /// and storage buffer words (see EvaluateHandleProgram), evaluated for each draw.
     std::vector<std::vector<u32>> handle_programs;
     ImageDescriptors image_descriptors;
 
-    /// True when the shader only runs correctly if a subgroup spans a whole guest warp.
     [[nodiscard]] bool UsesWarpOps() const noexcept {
         return removed_conditional_barrier || uses_subgroup_vote || uses_subgroup_invocation_id ||
                uses_subgroup_shuffles || uses_subgroup_mask || uses_quad_shuffles ||
@@ -491,24 +436,20 @@ u32 NumDescriptors(const Descriptors& descriptors) {
     return num;
 }
 
-/// Operations of a handle program, a stack machine over 32-bit words. Operands follow the
-/// operation code in the program; values are popped right operand first.
 enum class HandleOp : u32 {
-    Immediate,     ///< value
-    Cbuf,          ///< index, offset: the constant buffer word
-    CbufDynamic,   ///< index: the word at the popped byte offset
-    Storage,       ///< binding: the storage buffer word at the popped byte offset
+    Immediate,
+    Cbuf,
+    CbufDynamic,
+    Storage,
     Add, Sub, Mul, And, Or, Xor, Shl, Shr, Sar, Neg, Not,
     UMin, UMax, SMin, SMax,
     SLt, SLe, SGt, SGe, ULt, ULe, UGt, UGe, Eq, Ne,
     LAnd, LOr, LXor, LNot,
-    Select, ///< condition, true value, false value
-    Tee,    ///< slot: keeps the top value in the slot (shared subexpressions)
-    Load,   ///< slot: the value kept there
+    Select,
+    Tee,
+    Load,
 };
 
-/// Runs a handle program; read_cbuf(index, offset) and read_storage(binding, offset) return the
-/// words it reads. Returns nothing for a malformed program.
 template <typename ReadCbuf, typename ReadStorage>
 std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& read_cbuf,
                                          ReadStorage&& read_storage) {
@@ -597,4 +538,4 @@ std::optional<u32> EvaluateHandleProgram(std::span<const u32> code, ReadCbuf&& r
     return stack[0];
 }
 
-} // namespace Shader
+}

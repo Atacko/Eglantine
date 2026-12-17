@@ -37,4 +37,4 @@ bool PerformanceCommand::Verify(const AudioRenderer::CommandListProcessor& proce
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

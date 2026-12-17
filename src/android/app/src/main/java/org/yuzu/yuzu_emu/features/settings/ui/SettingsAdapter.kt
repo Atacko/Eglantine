@@ -190,7 +190,6 @@ class SettingsAdapter(
     fun onDateTimeClick(item: DateTimeSetting, position: Int) {
         val storedTime = item.getValue() * 1000
 
-        // Helper to extract hour and minute from epoch time
         val calendar: Calendar = Calendar.getInstance()
         calendar.timeInMillis = storedTime
         calendar.timeZone = TimeZone.getTimeZone("UTC")
@@ -250,7 +249,6 @@ class SettingsAdapter(
     }
 
     fun onSubmenuClick(item: SubmenuSetting) {
-        // Check if this is the Freedreno Settings submenu
         if (item.menuKey == Settings.MenuTag.SECTION_FREEDRENO) {
             fragment.view?.findNavController()?.navigate(
                 R.id.action_settingsFragment_to_freedrenoSettingsFragment
@@ -482,9 +480,7 @@ class SettingsAdapter(
             position
         ).show(fragment.childFragmentManager, SettingsDialogFragment.TAG)
 
-        // reset language if detected
         if (item.setting.key == "app_language") {
-            // recreate page apply language change instantly
             fragment.requireActivity().recreate()
 
             settingsViewModel.setShouldRecreateForLanguageChange(true)

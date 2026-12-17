@@ -14,7 +14,7 @@ object PowerStateUtils {
     @JvmStatic
     fun getBatteryInfo(context: Context?): IntArray {
         if (context == null) {
-            return intArrayOf(0, 0, 0) // Percentage, IsCharging, HasBattery
+            return intArrayOf(0, 0, 0)
         }
 
         val results = intArrayOf(100, 0, 1)

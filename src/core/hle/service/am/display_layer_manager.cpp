@@ -45,7 +45,6 @@ void DisplayLayerManager::Finalize() {
         return;
     }
 
-    // Clean up managed layers.
     for (const auto& layer : m_managed_display_layers) {
         m_manager_display_service->DestroyManagedLayer(layer);
     }
@@ -54,7 +53,6 @@ void DisplayLayerManager::Finalize() {
         m_manager_display_service->DestroyManagedLayer(layer);
     }
 
-    // Clean up shared layers.
     if (m_buffer_sharing_enabled) {
         m_manager_display_service->DestroySharedLayerSession(m_process);
     }
@@ -66,8 +64,6 @@ void DisplayLayerManager::Finalize() {
 Result DisplayLayerManager::CreateManagedDisplayLayer(u64* out_layer_id) {
     R_UNLESS(m_manager_display_service != nullptr, VI::ResultOperationFailed);
 
-    // TODO(Subv): Find out how AM determines the display to use, for now just
-    // create the layer in the Default display.
     u64 display_id;
     R_TRY(m_display_service->OpenDisplay(&display_id, VI::DisplayName{"Default"}));
     R_TRY(m_manager_display_service->CreateManagedLayer(
@@ -96,35 +92,24 @@ Result DisplayLayerManager::CreateManagedDisplaySeparableLayer(u64* out_layer_id
                                                                u64* out_recording_layer_id) {
     R_UNLESS(m_manager_display_service != nullptr, VI::ResultOperationFailed);
 
-    // TODO(Subv): Find out how AM determines the display to use, for now just
-    // create the layer in the Default display.
-    // This calls nn::vi::CreateRecordingLayer() which creates another layer.
-    // Currently we do not support more than 1 layer per display, output 1 layer id for now.
-    // Outputting 1 layer id instead of the expected 2 has not been observed to cause any adverse
-    // side effects.
     *out_recording_layer_id = 0;
     R_RETURN(this->CreateManagedDisplayLayer(out_layer_id));
 }
 
 Result DisplayLayerManager::IsSystemBufferSharingEnabled() {
-    // Succeed if already enabled.
     R_SUCCEED_IF(m_buffer_sharing_enabled);
 
-    // Ensure we can access shared layers.
     R_UNLESS(m_manager_display_service != nullptr, VI::ResultOperationFailed);
     R_UNLESS(m_applet_id != AppletId::Application, VI::ResultPermissionDenied);
 
-    // Create the shared layer.
     u64 display_id;
     R_TRY(m_display_service->OpenDisplay(&display_id, VI::DisplayName{"Default"}));
     R_TRY(m_manager_display_service->CreateSharedLayerSession(m_process, &m_system_shared_buffer_id,
                                                               &m_system_shared_layer_id, display_id,
                                                               m_blending_enabled));
 
-    // We succeeded, so set up remaining state.
     m_buffer_sharing_enabled = true;
 
-    // Ensure the overlay layer is visible
     m_manager_display_service->SetLayerVisibility(m_visible, m_system_shared_layer_id);
     (void)m_manager_display_service->SetLayerBlending(m_blending_enabled, m_system_shared_layer_id);
     s32 initial_z = Foreground;
@@ -235,4 +220,4 @@ Result DisplayLayerManager::ClearAppletCaptureBuffer(s32 fbshare_layer_index, u3
         fbshare_layer_index, color));
 }
 
-} // namespace Service::AM
+}

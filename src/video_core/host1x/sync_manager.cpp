@@ -46,5 +46,5 @@ void SyncptIncrManager::IncrementAllDone() {
     increments.erase(increments.begin(), increments.begin() + done_count);
 }
 
-} // namespace Host1x
-} // namespace Tegra
+}
+}

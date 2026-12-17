@@ -33,4 +33,4 @@ constexpr Layout::FramebufferLayout Layout{
     .is_srgb = false,
 };
 
-} // namespace VideoCore::Capture
+}

@@ -55,7 +55,6 @@ void A32AddressSpace::ClearCache() {
 void A32AddressSpace::EmitPrelude() {
     prelude_info.run_code = GetCursorPtr<PreludeInfo::RunCodeFuncType>();
 
-    // Save all GPRs except sp (r3) and tp (r2)
     la_addi_d(&cb.as, LA_SP, LA_SP, -64 * 8);
     for (u32 i = 1; i < 32; i++) {
         if (i == LA_SP || i == LA_TP)
@@ -63,14 +62,12 @@ void A32AddressSpace::EmitPrelude() {
         la_st_d(&cb.as, static_cast<la_gpr_t>(i), LA_SP, static_cast<int32_t>(i * 8));
     }
 
-    // Set up reserved registers and jump to block entry
-    la_move(&cb.as, Xstate, LA_A1);  // Xstate = state ptr
-    la_move(&cb.as, Xhalt, LA_A2);   // Xhalt  = halt reason ptr
-    la_jr(&cb.as, LA_A0);            // jump to block_entry
+    la_move(&cb.as, Xstate, LA_A1);
+    la_move(&cb.as, Xhalt, LA_A2);
+    la_jr(&cb.as, LA_A0);
 
     prelude_info.return_from_run_code = GetCursorPtr<CodePtr>();
 
-    // Restore all GPRs except sp and tp
     for (u32 i = 1; i < 32; i++) {
         if (i == LA_SP || i == LA_TP)
             continue;
@@ -120,4 +117,4 @@ void A32AddressSpace::Link(EmittedBlockInfo& block_info) {
     }
 }
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

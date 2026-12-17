@@ -9,4 +9,4 @@ namespace FileSys::SystemArchive {
 
 VirtualDir MiiModel();
 
-} // namespace FileSys::SystemArchive
+}

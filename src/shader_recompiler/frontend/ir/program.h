@@ -35,4 +35,4 @@ struct Program {
 
 [[nodiscard]] std::string DumpProgram(const Program& program);
 
-} // namespace Shader::IR
+}

@@ -60,7 +60,6 @@ void FXAA::CreateShaders(const Device& device) {
 }
 
 void FXAA::CreateDescriptorPool(const Device& device) {
-    // 2 descriptors, 1 descriptor set per image
     m_descriptor_pool = CreateWrappedDescriptorPool(device, 2 * m_image_count, m_image_count);
 }
 
@@ -124,6 +123,7 @@ void FXAA::Draw(const Device& device, Scheduler& scheduler, size_t image_index, 
     const VkPipeline pipeline{*m_pipeline};
     const VkPipelineLayout layout{*m_pipeline_layout};
     const VkExtent2D extent{m_extent};
+    const VkExtent2D area{m_area.width != 0 ? m_area : m_extent};
 
     UploadImages(device, scheduler);
     UpdateDescriptorSets(device, *inout_image_view, image_index);
@@ -132,7 +132,7 @@ void FXAA::Draw(const Device& device, Scheduler& scheduler, size_t image_index, 
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         TransitionImageLayout(cmdbuf, input_image, VK_IMAGE_LAYOUT_GENERAL);
         TransitionImageLayout(cmdbuf, output_image, VK_IMAGE_LAYOUT_GENERAL);
-        BeginRenderPass(cmdbuf, renderpass, framebuffer, extent);
+        BeginRenderPass(cmdbuf, renderpass, framebuffer, extent, area);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, descriptor_set, {});
         cmdbuf.Draw(3, 1, 0, 0);
@@ -144,4 +144,4 @@ void FXAA::Draw(const Device& device, Scheduler& scheduler, size_t image_index, 
     *inout_image_view = *image.image_view;
 }
 
-} // namespace Vulkan
+}

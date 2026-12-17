@@ -1775,4 +1775,4 @@ CommonColor GetGlassColorFromVer3(u32 color) {
     return static_cast<CommonColor>(Ver3GlassColorTable[color]);
 }
 
-} // namespace Service::Mii::RawData
+}

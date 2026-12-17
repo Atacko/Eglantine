@@ -28,4 +28,4 @@ Result IPmService::GetPmModule(Out<SharedPointer<IPmModule>> out_module) {
     R_SUCCEED();
 }
 
-} // namespace Service::PSC
+}

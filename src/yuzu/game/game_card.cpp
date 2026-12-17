@@ -17,14 +17,10 @@ GameCard::GameCard(QObject* parent) : QStyledItemDelegate{parent} {
 namespace {
 
 constexpr int MaxTitleLines = 2;
-/// How far the icon's drop shadow extends past the icon on each side.
 constexpr int ShadowSpread = 6;
 
-} // namespace
+}
 
-/// The platform border for a game icon, scaled to `size` logical pixels and loaded once per
-/// process. Scaling a 1024x1024 pixmap on every card paint is far too slow to scroll at 60 fps,
-/// so the result is cached per size and device pixel ratio.
 QPixmap GameCard::PlatformBorderPixmap(bool is_switch2, int size, qreal dpr) {
     const QString key = QStringLiteral("eglantine-border-%1-%2-%3")
                             .arg(is_switch2 ? QStringLiteral("switch2") : QStringLiteral("switch1"))
@@ -50,7 +46,6 @@ QPixmap GameCard::PlatformBorderPixmap(bool is_switch2, int size, qreal dpr) {
 }
 
 QPixmap GameCard::CartridgePixmap(int height_px, qreal dpr) {
-    // Quantized to 32-pixel buckets so a live slide hits the cache instead of re-rendering.
     const int bucket = std::max(32, (std::max(1, height_px) + 31) / 32 * 32);
     const QString key =
         QStringLiteral("eglantine-cartridge-%1-%2").arg(bucket).arg(dpr);
@@ -67,8 +62,6 @@ QPixmap GameCard::CartridgePixmap(int height_px, qreal dpr) {
     if (image.isNull()) {
         return {};
     }
-    // Kept at raw device pixels: callers scale it to the exact card rect themselves, which
-    // keeps the bucket quantization out of the draw path at any device pixel ratio.
     cartridge = QPixmap::fromImage(image);
     QPixmapCache::insert(key, cartridge);
     return cartridge;
@@ -95,7 +88,6 @@ void GameCard::DrawCoverCropped(QPainter& painter, const QPixmap& pixmap,
     if (pixmap.isNull() || target.isEmpty()) {
         return;
     }
-    // Center-crop to the target's aspect: the source region keeps the target's proportions.
     const qreal scale =
         std::max(target.width() / pixmap.width(), target.height() / pixmap.height());
     const qreal src_w = target.width() / scale;
@@ -107,9 +99,6 @@ void GameCard::DrawCoverCropped(QPainter& painter, const QPixmap& pixmap,
 
 namespace {
 
-/// The soft drop shadow drawn under a game icon: six stacked translucent rounded rects, rendered
-/// once per icon size and device pixel ratio. Drawing them per card per frame costs about as much
-/// as the whole rest of the card, which is enough to drop scrolling below 60 fps.
 QPixmap GetIconShadow(const QSize& icon_size, qreal dpr) {
     constexpr int ShadowShift = 3;
 
@@ -146,7 +135,6 @@ QPixmap GetIconShadow(const QSize& icon_size, qreal dpr) {
     return shadow;
 }
 
-/// Wraps `text` into at most `max_lines` centred lines, eliding the last one if it overflows.
 void DrawTitle(QPainter* painter, const QRect& rect, const QString& text, const QFont& font,
                int max_lines) {
     const QFontMetrics metrics(font);
@@ -183,7 +171,7 @@ void DrawTitle(QPainter* painter, const QRect& rect, const QString& text, const 
     }
 }
 
-} // namespace
+}
 
 void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
                      const QModelIndex& index) const {
@@ -203,7 +191,6 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
     const bool selected = option.state & QStyle::State_Selected;
     const bool hovered = option.state & QStyle::State_MouseOver;
 
-    // No card frame: only hover and selection get a soft backdrop.
     if (selected || hovered) {
         QColor backdrop = palette.highlight().color();
         backdrop.setAlpha(selected ? 110 : 45);
@@ -222,8 +209,6 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
 
         if (UISettings::values.game_icon_borders.GetValue() &&
             UISettings::values.game_cartridge_kind.GetValue() == 1) {
-            // The cartridge frame is portrait and replaces the square icon block: the game
-            // art sits in its label area, cover-cropped, and the frame goes on top.
             const int cart_w = qRound(icon_size * CartridgeAspect);
             iconRect = {cardRect.left() + (cardRect.width() - cart_w) / 2,
                         cardRect.top() + cardMargin - 1, cart_w, static_cast<int>(icon_size)};
@@ -237,8 +222,6 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
                 painter->drawPixmap(iconRect.topLeft() - QPoint(ShadowSpread, ShadowSpread),
                                     shadow);
 
-                // The frame goes down first: its label area carries the label design, and
-                // the game art sits on top of it, cover-cropped.
                 painter->drawPixmap(iconRect, frame);
 
                 const QRectF label = CartridgeLabelRect(QRectF(iconRect));
@@ -259,7 +242,6 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
 
             painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-            // Soft drop shadow, pre-rendered: darkest under the icon's centre.
             const QPixmap shadow = GetIconShadow(iconRect.size(), dpr);
             painter->drawPixmap(iconRect.topLeft() - QPoint(ShadowSpread, ShadowSpread), shadow);
 
@@ -270,7 +252,6 @@ void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
             painter->drawPixmap(iconRect, icon_pixmap);
             painter->restore();
 
-            // The platform border sits on top of the icon; its centre is transparent.
             if (UISettings::values.game_icon_borders.GetValue()) {
                 const QPixmap border = GameCard::PlatformBorderPixmap(
                     index.data(GameListItemPath::Switch2Role).toBool(), iconRect.width(), dpr);
@@ -326,19 +307,14 @@ QRect GameCard::getCardRect(const QStyleOptionViewItem& option, const QModelInde
     int card_left, card_top, card_height;
 
     if (m_columns >= 1) {
-        // grid mode
 
         card_left = option.rect.left() + (cell_width - card_width) / 2 + cardMargin / 2;
 
-        // fill cell vertically
         card_top = option.rect.top() + cardMargin;
         card_height = option.rect.height() - cardMargin - 1;
     } else {
-        // carousel mode
         card_left = option.rect.left() + cardMargin + 4;
 
-        // the delegate itself takes up the full height, but the card itself
-        // gets centered
         const int content_height = m_contentSize.height() - cardMargin;
         const int cell_height = option.rect.height();
 

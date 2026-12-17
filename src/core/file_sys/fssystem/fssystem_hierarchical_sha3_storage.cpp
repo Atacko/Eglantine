@@ -54,4 +54,4 @@ size_t HierarchicalSha3Storage::Read(u8* buffer, size_t size, size_t offset) con
     return m_base_storage->Read(buffer, size, offset);
 }
 
-} // namespace FileSys
+}

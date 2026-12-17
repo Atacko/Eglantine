@@ -38,8 +38,7 @@ bool IsAmiiboValid(const EncryptedNTAG215File& ntag_file) {
     LOG_DEBUG(Service_NFP, "tag_CFG0=0x{0:x}", ntag_file.CFG0);
     LOG_DEBUG(Service_NFP, "tag_CFG1=0x{0:x}", ntag_file.CFG1);
 
-    // Validate UUID
-    constexpr u8 CT = 0x88; // As defined in `ISO / IEC 14443 - 3`
+    constexpr u8 CT = 0x88;
     if ((CT ^ ntag_file.uuid.part1[0] ^ ntag_file.uuid.part1[1] ^ ntag_file.uuid.part1[2]) !=
         ntag_file.uuid.crc_check1) {
         return false;
@@ -49,7 +48,6 @@ bool IsAmiiboValid(const EncryptedNTAG215File& ntag_file) {
         return false;
     }
 
-    // Check against all know constants on an amiibo binary
     if (ntag_file.static_lock != 0xE00F) {
         return false;
     }
@@ -160,13 +158,10 @@ std::vector<u8> GenerateInternalKey(const InternalKey& key, const HashSeed& seed
     const std::size_t string_size = key.type_string.size();
     std::vector<u8> output(string_size + seedPart1Len);
 
-    // Copy whole type string
     memccpy(output.data(), key.type_string.data(), '\0', string_size);
 
-    // Append (16 - magic_length) from the input seed
     memcpy(output.data() + string_size, &seed, seedPart1Len);
 
-    // Append all bytes from magicBytes
     output.insert(output.end(), key.magic_bytes.begin(),
                   key.magic_bytes.begin() + key.magic_length);
 
@@ -185,13 +180,11 @@ std::vector<u8> GenerateInternalKey(const InternalKey& key, const HashSeed& seed
 
 void CryptoInit(CryptoCtx& ctx, EVP_MAC_CTX* hmac_ctx, const HmacKey& hmac_key,
                 std::span<const u8> seed) {
-    // Initialize context
     ctx.used = false;
     ctx.counter = 0;
     ctx.buffer_size = sizeof(ctx.counter) + seed.size();
     memcpy(ctx.buffer.data() + sizeof(u16), seed.data(), seed.size());
 
-    // Initialize HMAC context
     OSSL_PARAM params[2];
     params[0] = OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, (char*)"SHA256", 0);
     params[1] = OSSL_PARAM_construct_end();
@@ -200,19 +193,16 @@ void CryptoInit(CryptoCtx& ctx, EVP_MAC_CTX* hmac_ctx, const HmacKey& hmac_key,
 }
 
 void CryptoStep(CryptoCtx& ctx, EVP_MAC_CTX* hmac_ctx, DrgbOutput& output) {
-    // If used at least once, reinitialize the HMAC
     if (ctx.used) {
         EVP_MAC_init(hmac_ctx, nullptr, 0, nullptr);
     }
 
     ctx.used = true;
 
-    // Store counter in big endian, and increment it
     ctx.buffer[0] = static_cast<u8>(ctx.counter >> 8);
     ctx.buffer[1] = static_cast<u8>(ctx.counter >> 0);
     ctx.counter++;
 
-    // Do HMAC magic
     size_t out_len = 0;
     EVP_MAC_update(hmac_ctx, reinterpret_cast<const unsigned char*>(ctx.buffer.data()),
                    ctx.buffer_size);
@@ -222,24 +212,20 @@ void CryptoStep(CryptoCtx& ctx, EVP_MAC_CTX* hmac_ctx, DrgbOutput& output) {
 DerivedKeys GenerateKey(const InternalKey& key, const NTAG215File& data) {
     const auto seed = GetSeed(data);
 
-    // Generate internal seed
     const std::vector<u8> internal_key = GenerateInternalKey(key, seed);
 
-    // Initialize context
     CryptoCtx ctx{};
     EVP_MAC* mac = EVP_MAC_fetch(nullptr, "HMAC", nullptr);
     EVP_MAC_CTX* hmac_ctx = EVP_MAC_CTX_new(mac);
 
     CryptoInit(ctx, hmac_ctx, key.hmac_key, internal_key);
 
-    // Generate derived keys
     DerivedKeys derived_keys{};
     std::array<DrgbOutput, 2> temp{};
     CryptoStep(ctx, hmac_ctx, temp[0]);
     CryptoStep(ctx, hmac_ctx, temp[1]);
     memcpy(&derived_keys, temp.data(), sizeof(DerivedKeys));
 
-    // Cleanup context
     EVP_MAC_CTX_free(hmac_ctx);
     EVP_MAC_free(mac);
 
@@ -260,7 +246,6 @@ void Cipher(const DerivedKeys& keys, const NTAG215File& in_data, NTAG215File& ou
 
     EVP_CIPHER_CTX_free(ctx);
 
-    // Copy the rest of the data directly
     out_data.uid = in_data.uid;
     out_data.uid_crc_check2 = in_data.uid_crc_check2;
     out_data.internal_number = in_data.internal_number;
@@ -315,15 +300,12 @@ bool DecodeAmiibo(const EncryptedNTAG215File& encrypted_tag_data, NTAG215File& t
         return false;
     }
 
-    // Generate keys
     NTAG215File encoded_data = NfcDataToEncodedData(encrypted_tag_data);
     const auto data_keys = GenerateKey(unfixed_info, encoded_data);
     const auto tag_keys = GenerateKey(locked_secret, encoded_data);
 
-    // Decrypt
     Cipher(data_keys, encoded_data, tag_data);
 
-    // Regenerate tag HMAC. Note: order matters, data HMAC depends on tag HMAC!
     constexpr std::size_t input_length = DYNAMIC_LOCK_START - UUID_START;
     size_t out_len = 0;
     EVP_Q_mac(nullptr, "HMAC", nullptr, "SHA256", nullptr,
@@ -331,7 +313,6 @@ bool DecodeAmiibo(const EncryptedNTAG215File& encrypted_tag_data, NTAG215File& t
               reinterpret_cast<const unsigned char*>(&tag_data.uid), input_length,
               reinterpret_cast<unsigned char*>(&tag_data.hmac_tag), sizeof(tag_data.hmac_tag), &out_len);
 
-    // Regenerate data HMAC
     constexpr std::size_t input_length2 = DYNAMIC_LOCK_START - WRITE_COUNTER_START;
     EVP_Q_mac(nullptr, "HMAC", nullptr, "SHA256", nullptr,
               data_keys.hmac_key.data(), sizeof(HmacKey),
@@ -359,14 +340,12 @@ bool EncodeAmiibo(const NTAG215File& tag_data, EncryptedNTAG215File& encrypted_t
         return false;
     }
 
-    // Generate keys
     const auto data_keys = GenerateKey(unfixed_info, tag_data);
     const auto tag_keys = GenerateKey(locked_secret, tag_data);
 
     NTAG215File encoded_tag_data{};
     size_t out_len = 0;
 
-    // Generate tag HMAC
     constexpr std::size_t input_length = DYNAMIC_LOCK_START - UUID_START;
     constexpr std::size_t input_length2 = HMAC_TAG_START - WRITE_COUNTER_START;
     EVP_Q_mac(nullptr, "HMAC", nullptr, "SHA256", nullptr,
@@ -374,31 +353,26 @@ bool EncodeAmiibo(const NTAG215File& tag_data, EncryptedNTAG215File& encrypted_t
               reinterpret_cast<const unsigned char*>(&tag_data.uid), input_length,
               reinterpret_cast<unsigned char*>(&encoded_tag_data.hmac_tag), sizeof(encoded_tag_data.hmac_tag), &out_len);
 
-    // Init OpenSSL HMAC context
     EVP_MAC* mac = EVP_MAC_fetch(nullptr, "HMAC", nullptr);
     EVP_MAC_CTX* ctx = EVP_MAC_CTX_new(mac);
     OSSL_PARAM params[2];
     params[0] = OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, (char*)"SHA256", 0);
     params[1] = OSSL_PARAM_construct_end();
 
-    // Generate data HMAC
     EVP_MAC_init(ctx, data_keys.hmac_key.data(), sizeof(HmacKey), params);
-    EVP_MAC_update(ctx, reinterpret_cast<const unsigned char*>(&tag_data.write_counter), input_length2); // data
-    EVP_MAC_update(ctx, reinterpret_cast<unsigned char*>(&encoded_tag_data.hmac_tag), sizeof(HashData)); // tag hmax
+    EVP_MAC_update(ctx, reinterpret_cast<const unsigned char*>(&tag_data.write_counter), input_length2);
+    EVP_MAC_update(ctx, reinterpret_cast<unsigned char*>(&encoded_tag_data.hmac_tag), sizeof(HashData));
     EVP_MAC_update(ctx, reinterpret_cast<const unsigned char*>(&tag_data.uid), input_length);
     EVP_MAC_final(ctx, reinterpret_cast<unsigned char*>(&encoded_tag_data.hmac_data), &out_len, sizeof(encoded_tag_data.hmac_data));
 
-    // HMAC cleanup
     EVP_MAC_CTX_free(ctx);
     EVP_MAC_free(mac);
 
-    // Encrypt
     Cipher(data_keys, tag_data, encoded_tag_data);
 
-    // Convert back to hardware
     encrypted_tag_data = EncodedDataToNfcData(encoded_tag_data);
 
     return true;
 }
 
-} // namespace Service::NFP::AmiiboCrypto
+}

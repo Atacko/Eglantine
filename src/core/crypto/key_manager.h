@@ -111,29 +111,10 @@ struct Ticket {
     [[nodiscard]] const TicketData& GetData() const;
     [[nodiscard]] u64 GetSize() const;
 
-    /**
-     * Synthesizes a common ticket given a title key and rights ID.
-     *
-     * @param title_key Title key to store in the ticket.
-     * @param rights_id Rights ID the ticket is for.
-     * @return The synthesized common ticket.
-     */
     static Ticket SynthesizeCommon(Key128 title_key, const std::array<u8, 0x10>& rights_id);
 
-    /**
-     * Reads a ticket from a file.
-     *
-     * @param file File to read the ticket from.
-     * @return The read ticket. If the ticket data is invalid, Ticket::IsValid() will be false.
-     */
     static Ticket Read(const FileSys::VirtualFile& file);
 
-    /**
-     * Reads a ticket from a memory buffer.
-     *
-     * @param raw_data Buffer to read the ticket from.
-     * @return The read ticket. If the ticket data is invalid, Ticket::IsValid() will be false.
-     */
     static Ticket Read(std::span<const u8> raw_data);
 };
 
@@ -168,30 +149,30 @@ enum class KeyCategory : u8 {
 };
 
 enum class S256KeyType : u64 {
-    SDKey,        // f1=SDKeyType
-    Header,       //
-    SDKeySource,  // f1=SDKeyType
-    HeaderSource, //
+    SDKey,
+    Header,
+    SDKeySource,
+    HeaderSource,
 };
 
 enum class S128KeyType : u64 {
-    Master,        // f1=crypto revision
-    Package1,      // f1=crypto revision
-    Package2,      // f1=crypto revision
-    Titlekek,      // f1=crypto revision
-    ETicketRSAKek, //
-    KeyArea,       // f1=crypto revision f2=type {app, ocean, system}
-    SDSeed,        //
-    Titlekey,      // f1=rights id LSB f2=rights id MSB
-    Source,        // f1=source type, f2= sub id
-    Keyblob,       // f1=crypto revision
-    KeyblobMAC,    // f1=crypto revision
-    TSEC,          //
-    SecureBoot,    //
-    BIS,           // f1=partition (0-3), f2=type {crypt, tweak}
-    HeaderKek,     //
-    SDKek,         //
-    RSAKek,        //
+    Master,
+    Package1,
+    Package2,
+    Titlekek,
+    ETicketRSAKek,
+    KeyArea,
+    SDSeed,
+    Titlekey,
+    Source,
+    Keyblob,
+    KeyblobMAC,
+    TSEC,
+    SecureBoot,
+    BIS,
+    HeaderKek,
+    SDKek,
+    RSAKek,
 };
 
 enum class KeyAreaKeyType : u8 {
@@ -201,19 +182,19 @@ enum class KeyAreaKeyType : u8 {
 };
 
 enum class SourceKeyType : u8 {
-    SDKek,                //
-    AESKekGeneration,     //
-    AESKeyGeneration,     //
-    RSAOaepKekGeneration, //
-    Master,               //
-    Keyblob,              // f2=crypto revision
-    KeyAreaKey,           // f2=KeyAreaKeyType
-    Titlekek,             //
-    Package2,             //
-    HeaderKek,            //
-    KeyblobMAC,           //
-    ETicketKek,           //
-    ETicketKekek,         //
+    SDKek,
+    AESKekGeneration,
+    AESKeyGeneration,
+    RSAOaepKekGeneration,
+    Master,
+    Keyblob,
+    KeyAreaKey,
+    Titlekek,
+    Package2,
+    HeaderKek,
+    KeyblobMAC,
+    ETicketKek,
+    ETicketKekek,
 };
 
 enum class SDKeyType : u8 {
@@ -246,7 +227,6 @@ struct KeyIndex {
     }
 };
 
-// boost flat_map requires operator< for O(log(n)) lookups.
 template <typename KeyType>
 bool operator<(const KeyIndex<KeyType>& lhs, const KeyIndex<KeyType>& rhs) {
     return std::tie(lhs.type, lhs.field1, lhs.field2) < std::tie(rhs.type, rhs.field1, rhs.field2);
@@ -278,8 +258,6 @@ public:
 
     static bool KeyFileExists(bool title);
 
-    // Call before using the sd seed to attempt to derive it if it doesn't exist. Needs system
-    // save 8*43 and the private file to exist.
     void DeriveSDSeedLazy();
 
     bool BaseDeriveNecessary() const;
@@ -304,7 +282,6 @@ private:
     std::map<KeyIndex<S128KeyType>, Key128> s128_keys;
     std::map<KeyIndex<S256KeyType>, Key256> s256_keys;
 
-    // Map from rights ID to ticket
     std::map<u128, Ticket> common_tickets;
     std::map<u128, Ticket> personal_tickets;
     bool ticket_databases_loaded = false;
@@ -328,7 +305,6 @@ private:
     void SetKeyWrapped(S128KeyType id, Key128 key, u64 field1 = 0, u64 field2 = 0);
     void SetKeyWrapped(S256KeyType id, Key256 key, u64 field1 = 0, u64 field2 = 0);
 
-    /// Parses the title key section of a ticket.
     std::optional<Key128> ParseTicketTitleKey(const Ticket& ticket);
 };
 
@@ -343,4 +319,4 @@ Loader::ResultStatus DeriveSDKeys(std::array<Key256, 2>& sd_keys, KeyManager& ke
 
 std::vector<Ticket> GetTicketblob(const Common::FS::IOFile& ticket_save);
 
-} // namespace Core::Crypto
+}

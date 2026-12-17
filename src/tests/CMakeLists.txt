@@ -13,6 +13,7 @@ add_executable(tests
     audio_core/output_underrun.cpp
     common/test_shader_cache_isolation.cpp
     core/nx2_frame_interval.cpp
+    core/vfs_vector.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp
@@ -250,7 +251,6 @@ target_compile_definitions(tests PRIVATE
 
 add_test(NAME tests COMMAND tests)
 
-# needed for vma
 if(NOT MSVC)
     target_compile_options(tests PRIVATE
         $<$<COMPILE_LANGUAGE:C,CXX>:-Wno-conversion>

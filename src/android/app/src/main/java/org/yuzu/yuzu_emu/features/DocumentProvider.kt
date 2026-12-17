@@ -52,9 +52,6 @@ class DocumentProvider : DocumentsProvider() {
         return true
     }
 
-    /**
-     * @return The [File] that corresponds to the document ID supplied by [getDocumentId]
-     */
     private fun getFile(documentId: String): File {
         if (documentId.startsWith(ROOT_ID)) {
             val file = baseDirectory.resolve(documentId.drop(ROOT_ID.length + 1))
@@ -69,9 +66,6 @@ class DocumentProvider : DocumentsProvider() {
         }
     }
 
-    /**
-     * @return A unique ID for the provided [File]
-     */
     private fun getDocumentId(file: File): String {
         return "$ROOT_ID/${file.toRelativeString(baseDirectory)}"
     }
@@ -106,14 +100,11 @@ class DocumentProvider : DocumentsProvider() {
         return documentId?.startsWith(parentDocumentId!!) ?: false
     }
 
-    /**
-     * @return A new [File] with a unique name based off the supplied [name], not conflicting with any existing file
-     */
     private fun File.resolveWithoutConflict(name: String): File {
         var file = resolve(name)
         if (file.exists()) {
             var noConflictId =
-                1 // Makes sure two files don't have the same name by adding a number to the end
+                1
             val extension = name.substringAfterLast('.')
             val baseName = name.substringBeforeLast('.')
             while (file.exists())

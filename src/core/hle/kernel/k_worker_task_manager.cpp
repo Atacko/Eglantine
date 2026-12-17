@@ -36,9 +36,8 @@ void KWorkerTaskManager::AddTask(KernelCore& kernel, WorkerType type, KWorkerTas
 void KWorkerTaskManager::AddTask(KernelCore& kernel, KWorkerTask* task) {
     KScopedSchedulerLock sl(kernel);
     m_waiting_thread.QueueWork([&kernel, task]() {
-        // Do the task.
         task->DoWorkerTask(kernel);
     });
 }
 
-} // namespace Kernel
+}

@@ -14,4 +14,4 @@ namespace Service::LDN {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::LDN
+}

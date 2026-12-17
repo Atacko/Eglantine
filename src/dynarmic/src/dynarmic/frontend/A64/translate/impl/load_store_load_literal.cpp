@@ -45,11 +45,8 @@ bool TranslatorVisitor::LDRSW_lit(Imm<19> imm19, Reg Rt) {
     return true;
 }
 
-bool TranslatorVisitor::PRFM_lit(Imm<19> /*imm19*/, Imm<5> /*prfop*/) {
-    // s64 offset = concatenate(imm19, Imm<2>{0}).SignExtend<s64>();
-    // u64 address = ir.PC() + offset;
-    // Prefetch(address, prfop);
+bool TranslatorVisitor::PRFM_lit(Imm<19> , Imm<5> ) {
     return true;
 }
 
-}  // namespace Dynarmic::A64
+}

@@ -22,4 +22,4 @@ void EmitLogicalNot(EmitContext& ctx, IR::Inst& inst, ScalarS32 value) {
     ctx.Add("SEQ.S {},{},0;", inst, value);
 }
 
-} // namespace Shader::Backend::GLASM
+}

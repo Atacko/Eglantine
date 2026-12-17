@@ -80,7 +80,7 @@ private:
     int m_value;
 };
 
-} // namespace impl
+}
 
 template <typename... Args>
     requires(sizeof...(Args) > 0)
@@ -109,4 +109,4 @@ inline impl::NotBoolButInt TryWaitAny(Kernel::KernelCore& kernel, Args&&... args
     return impl::WaitAnyImpl(kernel, &MultiWait::TryWaitAny, std::forward<Args>(args)...).second;
 }
 
-} // namespace Service
+}

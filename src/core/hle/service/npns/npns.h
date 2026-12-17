@@ -14,4 +14,4 @@ namespace Service::NPNS {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::NPNS
+}

@@ -63,17 +63,12 @@ static constexpr auto NATIVE_GOB_UNIT_OFFSETS = MakeGobUnitOffsets(true);
 template <bool TO_LINEAR, u32 BYTES_PER_PIXEL, bool NATIVE_MASKS = false>
 void SwizzleImpl(std::span<u8> output, std::span<const u8> input, u32 width, u32 height, u32 depth,
                  u32 block_height, u32 block_depth, u32 stride, bool native_tiling) {
-    // Native GOBs exchange bits 5 and 6; deposit them directly instead of swapping each element.
     static constexpr u32 x_bits = NativeGobOffset(SWIZZLE_X_BITS, NATIVE_MASKS);
     static constexpr u32 y_bits = NativeGobOffset(SWIZZLE_Y_BITS, NATIVE_MASKS);
-    // The origin of the transformation can be configured here, leave it as zero as the current API
-    // doesn't expose it.
     static constexpr u32 origin_x = 0;
     static constexpr u32 origin_y = 0;
     static constexpr u32 origin_z = 0;
 
-    // We can configure here a custom pitch
-    // As it's not exposed 'width * BYTES_PER_PIXEL' will be the expected pitch.
     const u32 pitch = width * BYTES_PER_PIXEL;
 
     const u32 gobs_in_x = Common::DivCeilLog2(stride, GOB_SIZE_X_SHIFT);
@@ -85,17 +80,12 @@ void SwizzleImpl(std::span<u8> output, std::span<const u8> input, u32 width, u32
     const u32 block_depth_mask = (1U << block_depth) - 1;
     const u32 x_shift = GOB_SIZE_SHIFT + block_height + block_depth;
 
-    // Both swizzle masks and the native GOB twist only touch bits 4 and up of the byte offset, so
-    // a 16-byte run that starts on a 16-byte boundary in one layout stays one 16-byte run in the
-    // other. Copy whole chunks instead of one pixel at a time: a 4-bytes-per-pixel tile drops from
-    // four offset computations and four 4-byte copies to one of each per 16 bytes.
     constexpr u32 CHUNK_BYTES = 16;
     constexpr bool CAN_CHUNK = BYTES_PER_PIXEL <= CHUNK_BYTES && CHUNK_BYTES % BYTES_PER_PIXEL == 0;
     constexpr u32 CHUNK_COLUMNS = CAN_CHUNK ? CHUNK_BYTES / BYTES_PER_PIXEL : 1;
 
     if constexpr (TO_LINEAR && CAN_CHUNK) {
         if ((pitch & 15U) == 0) {
-            // Walk the block-linear output GOB by GOB so each 512-byte GOB is filled contiguously.
             const auto& unit_offsets =
                 (NATIVE_MASKS || native_tiling) ? NATIVE_GOB_UNIT_OFFSETS : LEGACY_GOB_UNIT_OFFSETS;
             const u32 total_units = pitch >> 4;
@@ -164,8 +154,6 @@ void SwizzleImpl(std::span<u8> output, std::span<const u8> input, u32 width, u32
                     u8* const dst = &output[TO_LINEAR ? swizzled_offset : unswizzled_offset];
                     const u8* const src = &input[TO_LINEAR ? unswizzled_offset : swizzled_offset];
                     std::memcpy(dst, src, CHUNK_BYTES);
-                    // The same advance CHUNK_COLUMNS pixel steps make: the masked add carries
-                    // through the permuted bits like the per-pixel increments do.
                     incrpdep<x_bits, CHUNK_BYTES>(swizzled_x);
                 }
             }
@@ -195,8 +183,6 @@ void SwizzleSubrectImpl(std::span<u8> output, std::span<const u8> input, u32 wid
                         u32 depth, u32 origin_x, u32 origin_y, u32 extent_x, u32 num_lines,
                         u32 block_height, u32 block_depth, u32 pitch_linear, bool native_tiling,
                         u32 base_offset, bool reverse_linear_rows, u32 origin_z) {
-    // We can configure here a custom pitch
-    // As it's not exposed 'width * BYTES_PER_PIXEL' will be the expected pitch.
     const u32 pitch = pitch_linear;
     const u32 stride = Common::AlignUpLog2(width * BYTES_PER_PIXEL, GOB_SIZE_X_SHIFT);
 
@@ -295,7 +281,7 @@ void Swizzle(std::span<u8> output, std::span<const u8> input, u32 bytes_per_pixe
     }
 }
 
-} // Anonymous namespace
+}
 
 void UnswizzleTexture(std::span<u8> output, std::span<const u8> input, u32 bytes_per_pixel,
                       u32 width, u32 height, u32 depth, u32 block_height, u32 block_depth,
@@ -397,4 +383,4 @@ u64 GetGOBOffset(u32 width, u32 height, u32 dst_x, u32 dst_y, u32 block_height,
     return base + (relative_y / GOB_SIZE_Y) * GOB_SIZE;
 }
 
-} // namespace Tegra::Texture
+}

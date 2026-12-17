@@ -11,14 +11,6 @@
 #include "audio_core/renderer/upsampler/upsampler_info.h"
 
 namespace AudioCore::Renderer {
-/**
- * Upsampling impl. Input must be 8K, 16K or 32K, output is 48K.
- *
- * @param output              - Output buffer.
- * @param input               - Input buffer.
- * @param target_sample_count - Number of samples for output.
- * @param state               - Upsampler state, updated each call.
- */
 static void SrcProcessFrame(std::span<s32> output, std::span<const s32> input,
                             const u32 target_sample_count, const u32 source_sample_count,
                             UpsamplerState* state) {
@@ -66,7 +58,6 @@ static void SrcProcessFrame(std::span<s32> output, std::span<const s32> input,
 
         default:
             LOG_ERROR(Service_Audio, "Invalid upsampling source count {}!", source_sample_count);
-            // This continues anyway, but let's assume 160 for sanity
             state->window_size = WindowSize;
             state->ratio = 1.5f;
             state->history.fill(0);
@@ -122,7 +113,6 @@ static void SrcProcessFrame(std::span<s32> output, std::span<const s32> input,
     };
 
     switch (state->ratio.to_int_floor()) {
-    // 40 -> 240
     case 6:
         for (u32 write_index = 0; write_index < target_sample_count; write_index++) {
             switch (state->sample_index) {
@@ -155,7 +145,6 @@ static void SrcProcessFrame(std::span<s32> output, std::span<const s32> input,
         }
         break;
 
-    // 80 -> 240
     case 3:
         for (u32 write_index = 0; write_index < target_sample_count; write_index++) {
             switch (state->sample_index) {
@@ -176,7 +165,6 @@ static void SrcProcessFrame(std::span<s32> output, std::span<const s32> input,
         }
         break;
 
-    // 160 -> 240
     default:
         for (u32 write_index = 0; write_index < target_sample_count; write_index++) {
             switch (state->sample_index) {
@@ -241,4 +229,4 @@ bool UpsampleCommand::Verify(const AudioRenderer::CommandListProcessor& processo
     return true;
 }
 
-} // namespace AudioCore::Renderer
+}

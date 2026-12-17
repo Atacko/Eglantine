@@ -137,4 +137,4 @@ private:
     bool m_images_ready{};
 };
 
-} // namespace Vulkan
+}

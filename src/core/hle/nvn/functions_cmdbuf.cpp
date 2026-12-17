@@ -9,17 +9,11 @@
 #include "core/hle/nvn/hle_call.h"
 #include "video_core/nvn/record.h"
 
-// Command buffer family, everything except the render-state binds (functions_cmdbuf_bind.cpp):
-// lifecycle and memory, transfers and clears, synchronization and reports, draws and dispatches,
-// push constants, transform feedback, and the hints that have no host effect. Every body decodes
-// its arguments in prototype order (nvn_protos.h; the NVN2 additions from the nxnative bodies) and
-// hands them to the Recorder; nothing here allocates, locks or logs on the hot path.
 namespace Core::NvnHle::Hle {
 namespace {
 
 namespace VC = VideoCommon::Nvn;
 
-/// Logs `text` once per boot (the handler's own flag).
 #define NVN_LOG_ONCE(flag, ...)                                                                  \
     do {                                                                                         \
         static Common::BootCounter flag;                                                         \
@@ -28,11 +22,10 @@ namespace VC = VideoCommon::Nvn;
         }                                                                                        \
     } while (false)
 
-// ---- Lifecycle and memory ---------------------------------------------------------------------
 
 void nvnCommandBufferInitialize(Call& c) {
     const u64 cmd = c.args.NextPointer();
-    static_cast<void>(c.args.NextPointer()); // device
+    static_cast<void>(c.args.NextPointer());
     c.ret.SetBool(c.rec.CommandBufferInitialize(cmd));
 }
 
@@ -68,7 +61,7 @@ void nvnCommandBufferAddCommandMemory(Call& c) {
 
 void nvnCommandBufferAddControlMemory(Call& c) {
     const u64 cmd = c.args.NextPointer();
-    static_cast<void>(c.args.NextPointer()); // memory: the host records no control commands
+    static_cast<void>(c.args.NextPointer());
     c.rec.AddControlMemory(cmd, c.args.NextU64());
 }
 
@@ -88,15 +81,6 @@ void nvnCommandBufferGetControlMemorySize(Call& c) {
     c.ret.SetU64(c.rec.GetControlMemorySize(c.args.NextPointer()));
 }
 
-/// SDK (3.2.0 sdk+0x5c4510, 1.0.0 sdk+0x59f2a0): control cursor - control base, i.e. the control
-/// entries the recording wrote (16 bytes at BeginRecording, 8 at EndRecording, 0x18/0x20 per
-/// pushbuffer chunk, 16 per SignalEvent/dispatch/scratch-memory entry...), a function of the
-/// SDK's pushbuffer chunking the host does not have. The host writes no control memory: 0, which
-/// is the closest answer that keeps DK's decisions. DK (1.0.0 main 0x30319c and its inlined
-/// copies) uses it only to advance its control-memory ring (the next AddControlMemory address,
-/// ignored by the host; a ring that never fills takes the same branches as one that does not
-/// overflow on hardware) and in `command used != 0 || control used != 0`, where command used is
-/// never 0 after EndRecording on the host.
 void nvnCommandBufferGetControlMemoryUsed(Call& c) {
     static_cast<void>(c.args.NextPointer());
     c.ret.SetU64(0);
@@ -118,16 +102,13 @@ void nvnCommandBufferIsRecording(Call& c) {
     c.ret.SetBool(c.rec.IsRecording(c.args.NextPointer()));
 }
 
-/// CallCommands and CopyCommands: the replay layer treats the two alike (nxnative).
 void nvnCommandBufferCallCommands(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const s32 count = c.args.NextS32();
     c.rec.CallCommands(cmd, count, c.args.NextPointer());
 }
 
-// ---- Transfers and clears -----------------------------------------------------------------------
 
-/// nvnCommandBufferClearTexture (float values).
 void nvnCommandBufferClearTexture(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u64 texture = c.args.NextPointer();
@@ -137,7 +118,6 @@ void nvnCommandBufferClearTexture(Call& c) {
     c.rec.ClearTexture(cmd, texture, view, region, values, c.args.NextU32(), false);
 }
 
-/// nvnCommandBufferClearTexturei / ClearTextureui: the values are copied as raw 32-bit words.
 void nvnCommandBufferClearTextureInteger(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u64 texture = c.args.NextPointer();
@@ -192,19 +172,14 @@ void nvnCommandBufferCopyTextureToTexture(Call& c) {
                                c.args.NextU32());
 }
 
-/// Multisample resolve of whole textures; the tiled variants resolve the same way on a GPU that
-/// has no tiled cache.
 void nvnCommandBufferDownsample(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u64 src = c.args.NextPointer();
     c.rec.Downsample(cmd, src, c.args.NextPointer());
 }
 
-constexpr u32 CopyFlagResolve = 0x40000000; // nxnative DM_COPY_RESOLVE
+constexpr u32 CopyFlagResolve = 0x40000000;
 
-/// With views, the resolve is a texture copy with the resolve flag. The Recorder reads the two
-/// whole-texture regions from guest memory, so they are placed on the caller's stack below sp,
-/// which is dead while the call runs (nxnative: the regions are the textures' own extents).
 void nvnCommandBufferDownsampleTextureView(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u64 src = c.args.NextPointer();
@@ -250,19 +225,15 @@ void nvnCommandBufferGetCopyImageStride(Call& c) {
     c.ret.SetU64(static_cast<u64>(c.rec.GetCopyImageStride(c.args.NextPointer())));
 }
 
-/// (cmd, buffer address, buffer size, offset, size, data); the data is copied at record time.
-/// SDK (3.2.0 sdk+0x608ee0, 1.0.0 sdk+0x5e7280): offset and size are 32-bit and the load is
-/// size / 4 whole words, so a size below 4 loads nothing and a 1-3 byte remainder is dropped.
 void nvnCommandBufferUpdateUniformBuffer(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u64 address = c.args.NextU64();
-    static_cast<void>(c.args.NextU64()); // buffer size: the SDK selects the buffer with it
+    static_cast<void>(c.args.NextU64());
     const u32 offset = static_cast<u32>(c.args.NextU64());
     const u32 size = static_cast<u32>(c.args.NextU64()) & ~3U;
     c.rec.UpdateUniformBuffer(cmd, address, offset, size, c.args.NextPointer());
 }
 
-// ---- Synchronization and reports ----------------------------------------------------------------
 
 void nvnCommandBufferFenceSync(Call& c) {
     const u64 cmd = c.args.NextPointer();
@@ -276,7 +247,6 @@ void nvnCommandBufferWaitSync(Call& c) {
     c.rec.WaitSync(cmd, c.args.NextPointer());
 }
 
-/// (cmd, event, NVNeventSignalMode, NVNeventSignalLocation, flags, value)
 void nvnCommandBufferSignalEvent(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u64 event = c.args.NextPointer();
@@ -286,10 +256,6 @@ void nvnCommandBufferSignalEvent(Call& c) {
     c.rec.SignalEvent(cmd, event, mode, location, flags, c.args.NextU32());
 }
 
-/// (cmd, event, NVNeventWaitMode, value). SDK (3.2.0 sdk+0x5df7e0, 1.0.0 sdk+0x5bb6d0): a GPU
-/// semaphore acquire on the event's memory, so a queue may wait for a signal another queue submits
-/// later. The Recorder records it; the replay stalls the queue's stream there until a signal
-/// satisfies it.
 void nvnCommandBufferWaitEvent(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u64 event = c.args.NextPointer();
@@ -319,7 +285,6 @@ void nvnCommandBufferBarrier(Call& c) {
     c.rec.Barrier(cmd, c.args.NextU32());
 }
 
-// ---- Draws and dispatches -----------------------------------------------------------------------
 
 void nvnCommandBufferDrawArrays(Call& c) {
     const u64 cmd = c.args.NextPointer();
@@ -329,7 +294,6 @@ void nvnCommandBufferDrawArrays(Call& c) {
     c.rec.DrawArrays(cmd, mode, first, count, 1, 0);
 }
 
-/// (cmd, mode, first, count, base instance, instance count)
 void nvnCommandBufferDrawArraysInstanced(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u32 mode = c.args.NextU32();
@@ -363,7 +327,6 @@ void nvnCommandBufferDrawElementsBaseVertex(Call& c) {
     c.rec.DrawElements(cmd, mode, index_type, count, indices, c.args.NextS32(), 0, 1);
 }
 
-/// (cmd, mode, index type, count, index address, base vertex, base instance, instance count)
 void nvnCommandBufferDrawElementsInstanced(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u32 mode = c.args.NextU32();
@@ -385,7 +348,6 @@ void nvnCommandBufferDrawElementsIndirect(Call& c) {
     c.rec.DrawElementsIndirect(cmd, mode, index_type, indices, c.args.NextU64());
 }
 
-/// (cmd, mode, indirect, count address, max draws, stride)
 void nvnCommandBufferMultiDrawArraysIndirectCount(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u32 mode = c.args.NextU32();
@@ -397,7 +359,6 @@ void nvnCommandBufferMultiDrawArraysIndirectCount(Call& c) {
                                        max_draws < 0 ? 0 : static_cast<u32>(max_draws), stride);
 }
 
-/// (cmd, mode, index type, index address, indirect, count address, max draws, stride)
 void nvnCommandBufferMultiDrawElementsIndirectCount(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u32 mode = c.args.NextU32();
@@ -419,7 +380,6 @@ void nvnCommandBufferDrawTexture(Call& c) {
     c.rec.DrawTexture(cmd, handle, dst, c.args.NextPointer());
 }
 
-/// The thunk returns to the game, so lr is the call site (recorded for diagnostics).
 void nvnCommandBufferDispatchCompute(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u32 x = c.args.NextU32();
@@ -433,16 +393,9 @@ void nvnCommandBufferDispatchComputeIndirect(Call& c) {
     c.rec.DispatchComputeIndirect(cmd, c.args.NextU64(), c.ctx.lr);
 }
 
-// ---- Task/mesh draws (NVN2; no prototypes in the tables) -----------------------------------------
-// The driver (3.2.0 sdk+0x681470..0x681cb0) hands each entry to an MME macro: the direct entries'
-// arguments go in the pushbuffer, the indirect ones have the GPU fetch {count, first} (1D, 8 bytes)
-// or {x, y, z} (3D, 12 bytes) at the address. The multi entries (helper sdk+0x680e20) emit nothing
-// for a draw count <= 0 and use the argument size as the stride when the stride is <= 0; the
-// *Count ones have the GPU fetch one u32 draw count.
 constexpr u32 MESH_TASKS_1D_ARGS_BYTES = 8;
 constexpr u32 MESH_TASKS_3D_ARGS_BYTES = 12;
 
-/// (cmd, int first, int count)
 void nvnCommandBufferDrawMeshTasks(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u32 first = c.args.NextU32();
@@ -450,7 +403,6 @@ void nvnCommandBufferDrawMeshTasks(Call& c) {
     c.rec.DrawMeshTasks(cmd, 1, first, count, 1, 1);
 }
 
-/// (cmd, int x, int y, int z)
 void nvnCommandBufferDrawMeshTasks3D(Call& c) {
     const u64 cmd = c.args.NextPointer();
     const u32 x = c.args.NextU32();
@@ -459,13 +411,11 @@ void nvnCommandBufferDrawMeshTasks3D(Call& c) {
     c.rec.DrawMeshTasks(cmd, 3, 0, x, y, z);
 }
 
-/// (cmd, NVNbufferAddress indirect)
 void nvnCommandBufferDrawMeshTasksIndirect(Call& c) {
     const u64 cmd = c.args.NextPointer();
     c.rec.DrawMeshTasksIndirect(cmd, 1, c.args.NextU64(), 0, 1, 0);
 }
 
-/// (cmd, NVNbufferAddress indirect)
 void nvnCommandBufferDrawMeshTasks3DIndirect(Call& c) {
     const u64 cmd = c.args.NextPointer();
     c.rec.DrawMeshTasksIndirect(cmd, 3, c.args.NextU64(), 0, 1, 0);
@@ -486,13 +436,7 @@ void MultiDrawMeshTasksImpl(Call& c) {
                                 stride > 0 ? static_cast<u32>(stride) : args_bytes);
 }
 
-// ---- Push constants -------------------------------------------------------------------------------
 
-/// NVN2: (cmd, block, byte offset, size, data), all 32-bit. SDK graphics 3.2.0 sdk+0x5f6fe0 /
-/// 1.0.0 sdk+0x5d34b0, compute sdk+0x5f74a0 / sdk+0x5d3a30: a size above 255 pushes 256 bytes, a
-/// size below 4 pushes nothing, only whole words are pushed; the graphics offset is a byte
-/// (offset & 0xFF), the compute offset whole words. The Recorder copies the data and keeps the
-/// block word (DK passes 0).
 template <bool Compute>
 void PushConstants(Call& c) {
     const u64 cmd = c.args.NextPointer();
@@ -518,7 +462,6 @@ void nvnCommandBufferPushComputeConstants(Call& c) {
     PushConstants<true>(c);
 }
 
-// ---- Transform feedback ---------------------------------------------------------------------------
 
 void nvnCommandBufferBindTransformFeedbackBuffer(Call& c) {
     const u64 cmd = c.args.NextPointer();
@@ -532,7 +475,6 @@ void nvnCommandBufferBindTransformFeedbackBuffers(Call& c) {
     const s32 first = c.args.NextS32();
     const s32 count = c.args.NextS32();
     const u64 ranges = c.args.NextPointer();
-    // NVN has 4 transform feedback buffers; a range outside them is a bad argument: bind nothing.
     constexpr s64 TransformFeedbackSlots = 4;
     if (first < 0 || count < 0 || s64{first} + s64{count} > TransformFeedbackSlots) {
         return;
@@ -543,7 +485,6 @@ void nvnCommandBufferBindTransformFeedbackBuffers(Call& c) {
     }
 }
 
-/// what: 0 begin, 1 end, 2 pause, 3 resume (record.h TransformFeedbackStatePayload).
 template <u32 What>
 void TransformFeedbackState(Call& c) {
     const u64 cmd = c.args.NextPointer();
@@ -556,18 +497,7 @@ void nvnCommandBufferDrawTransformFeedback(Call& c) {
     c.rec.DrawTransformFeedback(cmd, mode, c.args.NextU64());
 }
 
-// ---- Hints with no host effect --------------------------------------------------------------------
 
-/// Debug labels, groups, markers and checkpoints; ZCull data, tiled cache and color compression
-/// hints, shader scratch memory, discard hints, workload priorities, the stencil cull criteria
-/// and the command-memory callback enables: nothing to record (nxnative "g_nops" and its empty
-/// bodies; discarded targets stay valid, which is correct). The SDK bodies DK reaches only
-/// program hardware: SetShaderScratchMemory (3.2.0 sdk+0x5c5fe0, 1.0.0 sdk+0x5a0de0) a control
-/// entry with the scratch GPU address (the host gives shaders their own scratch),
-/// SetStencilCullCriteria (sdk+0x60aee0 / sdk+0x5e9270) the ZCull stencil test, SetTiledCache*
-/// (sdk+0x608250/0x608320, sdk+0x5e65c0/0x5e6690; the tile-size clamp is 2^15 in 3.2.0, 2^14 in
-/// 1.0.0) the binner, Set{Command,Control}MemoryCallbackEnabled (sdk+0x5c41d0/0x5c43c0,
-/// sdk+0x59ef60) a flag read only when memory runs out, and the host never invokes the callback.
 void NoOp(Call& c) {
     static_cast<void>(c);
 }
@@ -593,7 +523,7 @@ void nvnCommandBufferSetSubpixelPrecisionBias(Call& c) {
     static_cast<void>(c);
 }
 
-} // namespace
+}
 
 void RegisterCommandBufferFunctions(Registry& registry) {
     NVN_HLE(registry, nvnCommandBufferInitialize);
@@ -723,4 +653,4 @@ void RegisterCommandBufferFunctions(Registry& registry) {
     }
 }
 
-} // namespace Core::NvnHle::Hle
+}

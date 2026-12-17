@@ -8,10 +8,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.network.DefaultDisplayNames
 
-/**
- * Asks a player whose nickname is still one the emulator ships as a default to change it before
- * joining or hosting a room.
- */
 object DefaultNicknameDialog {
     fun confirm(
         activity: Activity,

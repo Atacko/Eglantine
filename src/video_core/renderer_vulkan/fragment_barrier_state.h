@@ -26,4 +26,4 @@ private:
     bool pending{};
 };
 
-} // namespace Vulkan
+}

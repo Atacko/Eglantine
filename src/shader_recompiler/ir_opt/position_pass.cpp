@@ -20,7 +20,7 @@ struct PositionInst {
     IR::Attribute attr;
 };
 using PositionInstVector = boost::container::small_vector<PositionInst, 24>;
-} // Anonymous namespace
+}
 
 void PositionPass(Environment& env, IR::Program& program) {
     if (env.ShaderStage() != Stage::VertexB || env.ReadViewportTransformState()) {
@@ -77,20 +77,10 @@ void PositionPass(Environment& env, IR::Program& program) {
         }
     }
 }
-// Switch 2 fullscreen blit vertex shaders read a parameter block from constant bank 24 (lowered to
-// bank 17, which games never bind) that the console provides itself. For a blit covering the whole
-// render target it holds: texel size (0x0/0x4, again at 0x10/0x14), size (0x8/0xc), a UV scale of
-// 1 (0x18/0x1c), the UV clamp rectangle 0,0..1,1 (0x30-0x3c, read by the fragment shader), a zero
-// dither bias (0x40-0x48) and the integer source rectangle 0,0..W-1,H-1 (0x50-0x5c).
 void BlitConstantsPass(Environment& env, IR::Program& program) {
     if (env.ShaderStage() != Stage::VertexB && env.ShaderStage() != Stage::Fragment) {
         return;
     }
-    // Bank 24 is root table 0, which games may load themselves (3D methods 0x504/0x508; the buffer
-    // cache binds it as bank 17): Fire Emblem: Fortune's Weave keeps its material push constants
-    // there. A shader reading bank 17 outside the blit block reads such a table and keeps its reads,
-    // as does one reading only words the blit block leaves zero (an unbound bank reads zero anyway;
-    // the game's enemy health gauges read only 0x40 of their table).
     const auto in_blit_block = [](u32 offset) {
         return offset < 0x20 || (offset >= 0x30 && offset < 0x4c) || (offset >= 0x50 && offset < 0x60);
     };
@@ -174,4 +164,4 @@ void BlitConstantsPass(Environment& env, IR::Program& program) {
     }
 }
 
-} // namespace Shader::Optimization
+}

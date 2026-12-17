@@ -7,11 +7,9 @@ namespace Kernel::Svc {
 
 void KernelDebug(Core::System& system, KernelDebugType kernel_debug_type, u64 arg0, u64 arg1,
                  u64 arg2) {
-    // Intentionally do nothing, as this does nothing in released kernel binaries.
 }
 
 void ChangeKernelTraceState(Core::System& system, KernelTraceState trace_state) {
-    // Intentionally do nothing, as this does nothing in released kernel binaries.
 }
 
 void KernelDebug64(Core::System& system, KernelDebugType kern_debug_type, uint64_t arg0,
@@ -32,4 +30,4 @@ void ChangeKernelTraceState64From32(Core::System& system, KernelTraceState kern_
     ChangeKernelTraceState(system, kern_trace_state);
 }
 
-} // namespace Kernel::Svc
+}

@@ -17,7 +17,6 @@ namespace QtCommon::FS {
 void LinkRyujinx(std::filesystem::path& from, std::filesystem::path& to) {
     std::error_code ec;
 
-    // "ignore" errors--if the dir fails to be deleted, error handling later will handle it
     fs::remove_all(to, ec);
 
     if (Common::FS::CreateSymlink(from, to)) {
@@ -59,7 +58,6 @@ bool CheckUnlink(const fs::path& eden_dir, const fs::path& ryu_dir) {
     linked.make_preferred();
     orig.make_preferred();
 
-    // On Windows, recursive removal would delete the junction's target.
     std::error_code error;
     fs::remove(linked, error);
     if (error) {
@@ -107,8 +105,6 @@ const fs::path GetRyujinxSavePath(const fs::path& path_hint, const u64& program_
 
             ryu_path = selected_path;
 
-            // In case the user selects the actual ryujinx installation dir INSTEAD OF
-            // the portable dir
             if (Common::FS::Exists(ryu_path / "portable")) {
                 ryu_path = ryu_path / "portable";
             }
@@ -146,4 +142,4 @@ const fs::path GetRyujinxSavePath(const fs::path& path_hint, const u64& program_
     return fs::path{};
 }
 
-} // namespace QtCommon::FS
+}

@@ -78,8 +78,7 @@ Result IDeliveryCacheFileService::GetDigest(Out<BcatDigest> out_digest) {
 
     R_UNLESS(current_file != nullptr, ResultNoOpenEntry);
 
-    //*out_digest = DigestFile(current_file);
     R_SUCCEED();
 }
 
-} // namespace Service::BCAT
+}

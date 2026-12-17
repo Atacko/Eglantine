@@ -31,7 +31,6 @@ constexpr u64 PAGE = Core::DEVICE_PAGESIZE;
 
 class RecordingTracker {
 public:
-    /// The upload walk hashes hot pages through this; the tests have no guest memory to read.
     template <typename T>
     T* GetPointer(DAddr) {
         return nullptr;
@@ -50,7 +49,6 @@ public:
 
 using Manager = VideoCommon::WordManager<RecordingTracker, 16, 4ULL << 20>;
 
-// WordManager::ApplyCollectedRanges' merge before Nx2Perf.
 Runs OldWordCoalesce(Runs ranges) {
     std::sort(ranges.begin(), ranges.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     Runs coalesced;
@@ -69,7 +67,6 @@ Runs OldWordCoalesce(Runs ranges) {
     return coalesced;
 }
 
-// DeviceMemoryManager::UpdatePagesCachedBatch's sort and merge before Nx2Perf.
 Runs OldBatchCoalesce(const Runs& ranges) {
     Runs tmp(ranges.begin(), ranges.end());
     std::sort(tmp.begin(), tmp.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -96,7 +93,6 @@ bool Separated(const Runs& runs) {
            }) == runs.end();
 }
 
-// What CollectChangedRanges gathers over a few words: page runs of random masks, in word order.
 Runs RandomCollected(std::mt19937_64& rng, VAddr base) {
     Manager::CollectedRanges ranges;
     const size_t words = 1 + rng() % 6;
@@ -131,7 +127,7 @@ Runs RandomCollected(std::mt19937_64& rng, VAddr base) {
     return Runs(ranges.begin(), ranges.end());
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Nx2Perf texture-writes: switches can be disabled independently", "[video_core]") {
     using namespace VideoCommon::Nx2Perf;
@@ -165,7 +161,6 @@ TEST_CASE("Nx2Perf texture-writes: in-place tracker merge matches the old copy",
         REQUIRE(recorder.batches.size() == 1);
         REQUIRE(recorder.batches.front().first == old);
         REQUIRE(recorder.batches.front().second == delta);
-        // The device manager takes these as they are: its old sort and merge leave them alone.
         REQUIRE(Separated(old));
         REQUIRE(OldBatchCoalesce(old) == old);
     }

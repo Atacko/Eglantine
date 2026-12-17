@@ -20,4 +20,4 @@ void PageTable::Resize(std::size_t address_space_width_in_bits, std::size_t page
     current_page_bits = page_bits;
 }
 
-} // namespace Common
+}

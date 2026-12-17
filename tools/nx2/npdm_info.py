@@ -2,7 +2,6 @@
 
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Print the META header and kernel capabilities of a main.npdm (read only).
 import struct
 import sys
 
@@ -33,7 +32,7 @@ svcs = set()
 for (cap,) in struct.iter_unpack("<I", kc):
     if cap == 0xFFFFFFFF:
         continue
-    t = (~cap & (cap + 1)).bit_length() - 1  # number of trailing ones
+    t = (~cap & (cap + 1)).bit_length() - 1
     if t == 3:
         lo, hi = cap >> 4 & 0x3F, cap >> 10 & 0x3F
         cl, ch = cap >> 16 & 0xFF, cap >> 24

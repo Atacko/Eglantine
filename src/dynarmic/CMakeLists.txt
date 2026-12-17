@@ -14,8 +14,6 @@ set(dynarmic_VERSION ${dynarmic_VERSION_MAJOR}.${dynarmic_VERSION_MINOR}.${dynar
 
 project(dynarmic LANGUAGES C CXX ASM VERSION ${dynarmic_VERSION})
 
-# Determine if we're built as a subproject (using add_subdirectory)
-# or if this is the master project.
 set(MASTER_PROJECT OFF)
 if (CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
   set(MASTER_PROJECT ON)
@@ -25,7 +23,6 @@ if (MASTER_PROJECT)
     include(CTest)
 endif()
 
-# Dynarmic project options
 option(DYNARMIC_ENABLE_CPU_FEATURE_DETECTION "Turning this off causes dynarmic to assume the host CPU doesn't support anything later than SSE3" ON)
 
 if (OPENBSD OR DRAGONFLY OR NETBSD)
@@ -42,45 +39,39 @@ CMAKE_DEPENDENT_OPTION(DYNARMIC_USE_LLVM "Support disassembly of jitted x86_64 c
 option(DYNARMIC_INSTALL "Install dynarmic headers and CMake files" OFF)
 option(DYNARMIC_USE_BUNDLED_EXTERNALS "Use all bundled externals (useful when e.g. cross-compiling)" OFF)
 
-# Set hard requirements for C++
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Disable in-source builds
-# set(CMAKE_DISABLE_SOURCE_CHANGES ON)
-# set(CMAKE_DISABLE_IN_SOURCE_BUILD ON)
 if ("${CMAKE_SOURCE_DIR}" STREQUAL "${CMAKE_BINARY_DIR}")
     message(SEND_ERROR "In-source builds are not allowed.")
 endif()
 
-# Add the module directory to the list of paths
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMakeModules")
 
-# Compiler flags
 if (MSVC)
     set(DYNARMIC_CXX_FLAGS
         /experimental:external
         /external:W0
         /external:anglebrackets
         /W4
-        /w44263 # Non-virtual member function hides base class virtual function
-        /w44265 # Class has virtual functions, but destructor is not virtual
-        /w44456 # Declaration of 'var' hides previous local declaration
-        /w44457 # Declaration of 'var' hides function parameter
-        /w44458 # Declaration of 'var' hides class member
-        /w44459 # Declaration of 'var' hides global definition
-        /w44946 # Reinterpret-cast between related types
-        /wd4592 # Symbol will be dynamically initialized (implementation limitation)
-        /permissive- # Stricter C++ standards conformance
+        /w44263
+        /w44265
+        /w44456
+        /w44457
+        /w44458
+        /w44459
+        /w44946
+        /wd4592
+        /permissive-
         /MP
         /Zo
         /EHsc
-        /Zc:externConstexpr # Allows external linkage for variables declared "extern constexpr", as the standard permits.
-        /Zc:inline          # Omits inline functions from object-file output.
-        /Zc:throwingNew     # Assumes new (without std::nothrow) never returns null.
-        /volatile:iso       # Use strict standard-abiding volatile semantics
-        /bigobj             # Increase number of sections in .obj files
+        /Zc:externConstexpr
+        /Zc:inline
+        /Zc:throwingNew
+        /volatile:iso
+        /bigobj
         /DNOMINMAX
         /GR-
     )
@@ -98,22 +89,13 @@ else()
         -pedantic
         -Wno-missing-braces
         -fno-rtti
-        #-fno-exceptions
     )
     if (CXX_GCC)
-        # GCC produces bogus -Warray-bounds warnings from xbyak headers for code paths that are not
-        # actually reachable.  Specifically, it happens in cases where some code casts an Operand&
-        # to Address& after first checking isMEM(), and that code is inlined in a situation where
-        # GCC knows that the variable is actually a Reg64.  isMEM() will never return true for a
-        # Reg64, but GCC doesn't know that.
         list(APPEND DYNARMIC_CXX_FLAGS -Wno-array-bounds)
         list(APPEND DYNARMIC_CXX_FLAGS -Wstack-usage=16384)
     endif()
     if (CXX_CLANG)
-        # Bracket depth determines maximum size of a fold expression in Clang since 9c9974c3ccb6.
-        # And this in turns limits the size of a std::array.
         list(APPEND DYNARMIC_CXX_FLAGS -fbracket-depth=1024)
-        # Clang mistakenly blames CMake for using unused arguments during compilation
         list(APPEND DYNARMIC_CXX_FLAGS -Wno-unused-command-line-argument)
     endif()
 endif()
@@ -152,15 +134,11 @@ if (DYNARMIC_TESTS)
     endif()
 endif()
 
-# Dynarmic project files
 add_subdirectory(src/dynarmic)
 if (DYNARMIC_TESTS)
     add_subdirectory(tests)
 endif()
 
-#
-# Install
-#
 if (DYNARMIC_INSTALL)
     include(GNUInstallDirs)
     include(CMakePackageConfigHelpers)

@@ -38,7 +38,7 @@ public:
     }
     void Dump(u64, u64) override {}
 };
-} // namespace
+}
 
 TEST_CASE("Global address tracking stops at a memory load", "[shader_recompiler][global_memory]") {
     using namespace Shader;

@@ -216,7 +216,6 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
                                         val next = curr + delta
                                         spinboxBinding.editValue.setText(next.toString())
                                         updateValidity(next)
-                                        // accelerate
                                         delay = (delay * accelerationFactor).toLong().coerceAtLeast(minDelay)
                                         handler.postDelayed(this, delay)
                                     }
@@ -390,7 +389,6 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
 
                 if (scSetting.setting.key == "app_language") {
                     settingsViewModel.setShouldRecreateForLanguageChange(true)
-                    // recreate page apply language change instantly
                     requireActivity().recreate()
                 }
             }

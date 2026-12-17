@@ -21,8 +21,6 @@
 
 namespace Service::PlayReport {
 
-// What Switch 2 titles get back when they save a report (command 10500): their SDK waits on its
-// completion event and reads its result.
 class IAsyncContext final : public ServiceFramework<IAsyncContext> {
 public:
     explicit IAsyncContext(Core::System& system_)
@@ -60,8 +58,6 @@ private:
         rb.Push(ResultSuccess);
     }
 
-    // Commands 2 and 3 (HasDone and GetResult in the account service's context; the order in
-    // prepo's is not known): success, and done for a caller that reads a flag.
     void Done(HLERequestContext& ctx) {
         LOG_DEBUG(Service_PREPO, "called");
         IPC::ResponseBuilder rb{ctx, 3};
@@ -186,10 +182,6 @@ private:
         rb.Push(system_session_id);
     }
 
-    // Called by Switch 2 titles (Ocarina of Time 0400486024DEC000) when they save a report: a
-    // process id, a transfer memory with the report and an X buffer in, an IAsyncContext out
-    // (without it the title read a garbage object id, asked it for its completion event and its
-    // report thread aborted). Nothing is sent, so the context is complete from the start.
     void Unknown10500(HLERequestContext& ctx) {
         LOG_DEBUG(Service_PREPO, "(STUBBED) called");
 
@@ -235,7 +227,6 @@ private:
         rb.Push(ResultSuccess);
     }
 
-    // (21.0.0+) buffers: [0x9 (X), 0x5 (A)], inbytes: 0x10
     void SaveSystemReport(HLERequestContext& ctx) {
         IPC::RequestParser rp{ctx};
         const auto field0 = rp.PopRaw<u64>();
@@ -255,11 +246,9 @@ private:
         rb.Push(ResultSuccess);
     }
 
-    // (21.0.0+) buffers: [0x9 (X), 0x5 (A)], inbytes: 0x20
     void SaveSystemReportWithUser(HLERequestContext& ctx) {
         IPC::RequestParser rp{ctx};
 
-        // 21.0.0+: field0 (u64), user_id (u128), title_id (u64)
         const auto field0 = rp.PopRaw<u64>();
         const auto user_id = rp.PopRaw<u128>();
         const auto title_id = rp.PopRaw<u64>();
@@ -299,4 +288,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::PlayReport
+}

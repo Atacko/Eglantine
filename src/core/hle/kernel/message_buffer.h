@@ -32,7 +32,6 @@ public:
             std::array<u32, 2> raw;
 
             struct {
-                // Define fields for the first header word.
                 union {
                     BitField<0, 16, u16> tag;
                     BitField<16, 4, u32> pointer_count;
@@ -41,7 +40,6 @@ public:
                     BitField<28, 4, u32> exchange_count;
                 };
 
-                // Define fields for the second header word.
                 union {
                     BitField<0, 10, u32> raw_count;
                     BitField<10, 4, ReceiveListCountType> receive_list_count;
@@ -136,7 +134,6 @@ public:
         union {
             std::array<u32, 1> raw;
 
-            // Define fields for the header word.
             BitField<0, 1, u32> has_process_id;
             BitField<1, 4, u32> copy_handle_count;
             BitField<5, 4, u32> move_handle_count;
@@ -228,11 +225,9 @@ public:
             std::array<u32, 3> raw;
 
             struct {
-                // Define fields for the first two words.
                 u32 size_low;
                 u32 address_low;
 
-                // Define fields for the packed descriptor word.
                 union {
                     BitField<0, 2, Attribute> attributes;
                     BitField<2, 3, u32> address_high;
@@ -303,7 +298,6 @@ public:
             std::array<u32, 2> raw;
 
             struct {
-                // Define fields for the packed descriptor word.
                 union {
                     BitField<0, 4, u32> index;
                     BitField<4, 2, u32> reserved0;
@@ -313,7 +307,6 @@ public:
                     BitField<16, 16, u32> size;
                 };
 
-                // Define fields for the second word.
                 u32 address_low;
             };
         } m_data;
@@ -372,10 +365,8 @@ public:
             std::array<u32, 2> raw;
 
             struct {
-                // Define fields for the first word.
                 u32 address_low;
 
-                // Define fields for the packed descriptor word.
                 union {
                     BitField<0, 7, u32> address_high;
                     BitField<7, 9, u32> reserved;
@@ -432,23 +423,18 @@ public:
     }
 
     void Get(s32 index, u32* dst, size_t count) const {
-        // Ensure that this doesn't get re-ordered.
         std::atomic_thread_fence(std::memory_order_seq_cst);
 
-        // Get the words.
         static_assert(sizeof(*dst) == sizeof(*m_buffer));
 
         memcpy(dst, m_buffer + index, count * sizeof(*dst));
     }
 
     s32 Set(s32 index, u32* src, size_t count) const {
-        // Ensure that this doesn't get re-ordered.
         std::atomic_thread_fence(std::memory_order_seq_cst);
 
-        // Set the words.
         memcpy(m_buffer + index, src, count * sizeof(*src));
 
-        // Ensure that this doesn't get re-ordered.
         std::atomic_thread_fence(std::memory_order_seq_cst);
 
         return static_cast<s32>(index + count);
@@ -585,10 +571,8 @@ public:
 
     static constexpr size_t GetMessageBufferSize(const MessageHeader& hdr,
                                                  const SpecialHeader& spc) {
-        // Get the size of the plain message.
         size_t msg_size = GetReceiveListIndex(hdr, spc) * sizeof(u32);
 
-        // Add the size of the receive list.
         const auto count = hdr.GetReceiveListCount();
         switch (count) {
         case MessageHeader::ReceiveListCountType_None:
@@ -609,4 +593,4 @@ public:
     }
 };
 
-} // namespace Kernel
+}

@@ -54,4 +54,4 @@ struct AbstractSyntaxNode {
 };
 using AbstractSyntaxList = std::vector<AbstractSyntaxNode>;
 
-} // namespace Shader::IR
+}

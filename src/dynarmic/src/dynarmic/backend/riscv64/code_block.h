@@ -41,4 +41,4 @@ protected:
     u8* mem = nullptr;
     size_t memsize = 0;
 };
-}  // namespace Dynarmic::Backend::RV64
+}

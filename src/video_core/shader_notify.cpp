@@ -31,4 +31,4 @@ int ShaderNotify::ShadersBuilding() noexcept {
     return now_building - report_base;
 }
 
-} // namespace VideoCore
+}

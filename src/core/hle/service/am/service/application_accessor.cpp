@@ -159,4 +159,4 @@ Result IApplicationAccessor::ReportApplicationExitTimeout() {
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

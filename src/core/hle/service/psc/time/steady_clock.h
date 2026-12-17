@@ -40,4 +40,4 @@ private:
     bool m_can_write_uninitialized_clock;
 };
 
-} // namespace Service::PSC::Time
+}

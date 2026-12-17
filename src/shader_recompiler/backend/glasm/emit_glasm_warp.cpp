@@ -167,4 +167,4 @@ void EmitDPdyCoarse(EmitContext& ctx, IR::Inst& inst, ScalarF32 p) {
     }
 }
 
-} // namespace Shader::Backend::GLASM
+}

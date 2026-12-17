@@ -62,7 +62,6 @@ void A32AddressSpace::EmitPrelude() {
     using namespace biscuit;
     prelude_info.run_code = GetCursorPtr<PreludeInfo::RunCodeFuncType>();
 
-    // TODO: Minimize this.
     as.ADDI(sp, sp, -(64 * 8 + static_cast<int32_t>(sizeof(StackLayout))));
     for (u32 i = 1; i < 32; i += 1) {
         if (GPR{i} == sp || GPR{i} == tp)
@@ -133,4 +132,4 @@ void A32AddressSpace::Link(EmittedBlockInfo& block_info) {
     }
 }
 
-}  // namespace Dynarmic::Backend::RV64
+}

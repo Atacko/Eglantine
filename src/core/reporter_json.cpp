@@ -176,7 +176,7 @@ json GetHLERequestContextData(Service::HLERequestContext& ctx, Core::Memory::Mem
     return out;
 }
 
-} // Anonymous namespace
+}
 
 namespace Core {
 
@@ -368,4 +368,4 @@ void Reporter::SaveUserReport() const try {
     LOG_ERROR(Core, "Could not write report (SaveUserReport): {}", error.what());
 }
 
-} // namespace Core
+}

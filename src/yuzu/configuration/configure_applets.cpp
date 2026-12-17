@@ -57,7 +57,6 @@ void ConfigureApplets::Setup(const ConfigurationShared::Builder& builder) {
             continue;
         }
 
-        // Untested applets
         if (setting->Id() == Settings::values.data_erase_applet_mode.Id() ||
             setting->Id() == Settings::values.net_connect_applet_mode.Id() ||
             setting->Id() == Settings::values.shop_applet_mode.Id() ||

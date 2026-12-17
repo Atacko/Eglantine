@@ -172,7 +172,7 @@ bool SyncLocked(Session session, SessionState& state) {
     return true;
 }
 
-} // Anonymous namespace
+}
 
 bool IsSessionSupported(Session session) {
     const Api& api = Resolve();
@@ -290,7 +290,7 @@ void Shutdown() {
     }
 }
 
-} // namespace Common::ADPF
+}
 
 #else
 
@@ -312,6 +312,6 @@ void ReportFrameInterval() {}
 
 void Shutdown() {}
 
-} // namespace Common::ADPF
+}
 
 #endif

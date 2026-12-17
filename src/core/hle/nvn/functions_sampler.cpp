@@ -11,8 +11,6 @@
 #include "core/hle/nvn/hle_call.h"
 #include "video_core/nvn/sink.h"
 
-// Sampler family: NVNsamplerBuilder (kept in place, nxnative `samp_builder_t`) and NVNsampler
-// (host state in the Recorder, tagged at +0).
 namespace Core::NvnHle::Hle {
 namespace {
 
@@ -20,8 +18,6 @@ using ::VideoCommon::Nvn::SamplerDesc;
 
 enum class BorderType : u32 { Float, Signed, Unsigned };
 
-/// nxnative `samp_par`: the sampler parameters, shared by the builder and the sampler object. All
-/// enum values are below 256; `reduction` takes the padding byte.
 struct GuestSamplerParams {
     u8 min_filter;
     u8 mag_filter;
@@ -39,7 +35,6 @@ struct GuestSamplerParams {
 };
 static_assert(sizeof(GuestSamplerParams) == 40);
 
-/// `samp_builder_t` and the extra sampler fields within the opaque NVN builder.
 struct GuestSamplerBuilder {
     u64 device;
     GuestSamplerParams params;
@@ -50,18 +45,17 @@ static_assert(sizeof(GuestSamplerBuilder) == 0x38);
 
 constexpr u64 SbDevice = offsetof(GuestSamplerBuilder, device);
 constexpr u64 SbParams = offsetof(GuestSamplerBuilder, params);
-constexpr u64 SbFilters = SbParams + offsetof(GuestSamplerParams, min_filter); // min, mag
-constexpr u64 SbWrap = SbParams + offsetof(GuestSamplerParams, wrap_s);        // s, t, r
-constexpr u64 SbCompare = SbParams + offsetof(GuestSamplerParams, compare_mode); // mode, func
+constexpr u64 SbFilters = SbParams + offsetof(GuestSamplerParams, min_filter);
+constexpr u64 SbWrap = SbParams + offsetof(GuestSamplerParams, wrap_s);
+constexpr u64 SbCompare = SbParams + offsetof(GuestSamplerParams, compare_mode);
 constexpr u64 SbReduction = SbParams + offsetof(GuestSamplerParams, reduction);
-constexpr u64 SbLodClamp = SbParams + offsetof(GuestSamplerParams, lod_min); // min, max
+constexpr u64 SbLodClamp = SbParams + offsetof(GuestSamplerParams, lod_min);
 constexpr u64 SbLodBias = SbParams + offsetof(GuestSamplerParams, lod_bias);
 constexpr u64 SbAnisotropy = SbParams + offsetof(GuestSamplerParams, max_anisotropy);
 constexpr u64 SbBorder = SbParams + offsetof(GuestSamplerParams, border);
 constexpr u64 SbLodSnap = offsetof(GuestSamplerBuilder, lod_snap);
 constexpr u64 SbBorderType = offsetof(GuestSamplerBuilder, border_type);
 
-// NVN enum values the defaults use (nvn.h).
 constexpr u8 MIN_FILTER_LINEAR = 1;
 constexpr u8 MAG_FILTER_LINEAR = 1;
 constexpr u8 WRAP_MODE_REPEAT = 1;
@@ -100,12 +94,7 @@ SamplerDesc ToDesc(const GuestSamplerBuilder& builder) {
     return desc;
 }
 
-// ---- Builder: setters -----------------------------------------------------------------------------
 
-/// SDK (3.2.0 sdk+0x5ea460, 1.0.0 sdk+0x5c6220, identical; read back through the SDK builder
-/// getters sdk+0x5ea5e0..0x5ea730): min and mag LINEAR (no mipmapping), wrap REPEAT on s/t/r,
-/// compare mode NONE with func LESS, reduction AVERAGE, LOD clamp [0, 1000], LOD bias 0, max
-/// anisotropy 1, border color 0, LOD snap 0; the device is kept.
 void nvnSamplerBuilderSetDefaults(Call& c) {
     const u64 builder = c.args.NextPointer();
     GuestSamplerBuilder defaults;
@@ -199,10 +188,8 @@ void nvnSamplerBuilderSetLodSnap(Call& c) {
     c.Store<f32>(builder + SbLodSnap, c.args.NextF32());
 }
 
-// ---- Builder: getters -----------------------------------------------------------------------------
 
 void nvnSamplerBuilderGetDevice(Call& c) {
-    // No prototype in the nxnative header: the device pointer set with SetDevice.
     c.ret.SetU64(c.Load<u64>(c.args.NextPointer() + SbDevice));
 }
 
@@ -229,7 +216,6 @@ void nvnSamplerBuilderGetWrapMode(Call& c) {
     }
 }
 
-/// Bayonetta 3 reads the clamp back while building its samplers.
 void nvnSamplerBuilderGetLodClamp(Call& c) {
     const u64 builder = c.args.NextPointer();
     const u64 lo = c.args.NextPointer();
@@ -278,7 +264,6 @@ void nvnSamplerBuilderGetLodSnap(Call& c) {
     c.ret.SetF32(c.Load<f32>(c.args.NextPointer() + SbLodSnap));
 }
 
-// ---- Sampler objects ------------------------------------------------------------------------------
 
 void nvnSamplerInitialize(Call& c) {
     const u64 sampler = c.args.NextPointer();
@@ -305,8 +290,6 @@ void nvnSamplerSetDebugLabel(Call& c) {
     static_cast<void>(c.args.NextPointer());
 }
 
-// The getters read the Recorder's copy; a sampler that was never initialized, or was finalized,
-// answers zeros.
 
 void nvnSamplerGetMinMagFilter(Call& c) {
     const auto desc = c.rec.GetSampler(c.args.NextPointer());
@@ -380,7 +363,6 @@ void nvnSamplerGetDebugID(Call& c) {
     c.ret.SetU64(0);
 }
 
-/// Whether two samplers have the same state (games use it to deduplicate sampler pool entries).
 void nvnSamplerCompare(Call& c) {
     const auto a = c.rec.GetSampler(c.args.NextPointer());
     const auto b = c.rec.GetSampler(c.args.NextPointer());
@@ -398,7 +380,7 @@ void nvnSamplerCompare(Call& c) {
                   std::memcmp(a->border, b->border, sizeof(a->border)) == 0);
 }
 
-} // namespace
+}
 
 void RegisterSamplerFunctions(Registry& registry) {
     NVN_HLE(registry, nvnSamplerBuilderSetDevice);
@@ -444,4 +426,4 @@ void RegisterSamplerFunctions(Registry& registry) {
     NVN_HLE(registry, nvnSamplerGetDebugID);
 }
 
-} // namespace Core::NvnHle::Hle
+}

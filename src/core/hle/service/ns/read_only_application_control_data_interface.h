@@ -47,4 +47,4 @@ public:
         u64 application_id);
 };
 
-} // namespace Service::NS
+}

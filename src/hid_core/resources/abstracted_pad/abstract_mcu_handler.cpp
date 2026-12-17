@@ -110,4 +110,4 @@ Result NpadAbstractMcuHandler::SetMcuState(bool is_enabled, u32 mcu_index) {
     return ResultSuccess;
 }
 
-} // namespace Service::HID
+}

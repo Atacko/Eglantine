@@ -34,4 +34,4 @@ public:
     ~BGTC_SC() override;
 };
 
-} // namespace Service::Glue
+}

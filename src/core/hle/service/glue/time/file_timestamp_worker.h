@@ -13,7 +13,7 @@
 namespace Service::PSC::Time {
 class SystemClock;
 class TimeZoneService;
-} // namespace Service::PSC::Time
+}
 
 namespace Service::Glue::Time {
 
@@ -28,4 +28,4 @@ public:
     bool m_initialized{};
 };
 
-} // namespace Service::Glue::Time
+}

@@ -43,4 +43,4 @@ s64 TickBasedSteadyClockCore::GetInternalOffsetImpl() const {
 
 void TickBasedSteadyClockCore::SetInternalOffsetImpl(s64 offset) {}
 
-} // namespace Service::PSC::Time
+}

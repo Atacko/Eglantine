@@ -20,4 +20,4 @@ bool NcaPatchInfo::HasAesCtrExTable() const {
     return this->aes_ctr_ex_size != 0;
 }
 
-} // namespace FileSys
+}

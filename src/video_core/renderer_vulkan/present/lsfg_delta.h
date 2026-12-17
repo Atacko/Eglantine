@@ -60,4 +60,4 @@ private:
     LsfgImage out_image2;
 };
 
-} // namespace Vulkan
+}

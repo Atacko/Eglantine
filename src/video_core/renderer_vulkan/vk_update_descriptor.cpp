@@ -60,4 +60,4 @@ void UpdateDescriptorQueue::AcquireOverflow(Scheduler& scheduler, size_t reserve
     upload_start = payload_cursor;
 }
 
-} // namespace Vulkan
+}

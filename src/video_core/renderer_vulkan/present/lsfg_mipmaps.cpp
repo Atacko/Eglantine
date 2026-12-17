@@ -23,7 +23,7 @@ constexpr u32 DISPATCH_TILE_SHIFT = 6;
     return (size + (1u << DISPATCH_TILE_SHIFT) - 1) >> DISPATCH_TILE_SHIFT;
 }
 
-} // Anonymous namespace
+}
 
 LsfgMipmaps::LsfgMipmaps(const Device& device, MemoryAllocator& memory_allocator,
                          const LsfgShaders& shaders, LsfgResources& resources,
@@ -78,4 +78,4 @@ void LsfgMipmaps::Dispatch(vk::CommandBuffer cmdbuf, u64 frame_count) {
     cmdbuf.Dispatch(GroupCount(flow_extent.width), GroupCount(flow_extent.height), 1);
 }
 
-} // namespace Vulkan
+}

@@ -18,19 +18,16 @@
 
 namespace Common::Net {
 
-/// Path of the host's CA bundle, or empty when SSL_CERT_FILE/SSL_CERT_DIR is set (OpenSSL then
-/// handles it) or no known bundle exists. OpenSSL's compiled-in default path is the build
-/// machine's layout, which is wrong on other distros, and on macOS points into Homebrew.
 inline std::string FindSystemCaBundle() {
 #if !defined(_WIN32)
     if (std::getenv("SSL_CERT_FILE") != nullptr || std::getenv("SSL_CERT_DIR") != nullptr) {
         return {};
     }
     constexpr std::array candidates{
-        "/etc/ssl/certs/ca-certificates.crt",     // Debian, Ubuntu, Arch, SteamOS, Gentoo
-        "/etc/pki/tls/certs/ca-bundle.crt",       // Fedora, RHEL
-        "/etc/ssl/ca-bundle.pem",                 // openSUSE
-        "/etc/ssl/cert.pem",                      // Alpine, BSD, macOS
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/ssl/cert.pem",
         "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
         "/etc/ca-certificates/extracted/tls-ca-bundle.pem",
     };
@@ -45,13 +42,9 @@ inline std::string FindSystemCaBundle() {
 }
 
 #ifdef YUZU_BUNDLED_OPENSSL
-/// The built-in CA bundle written to the cache folder, or empty when that fails. httplib hands a
-/// CA file on to the client it makes for a redirect to another host, but not a store loaded from
-/// memory.
 std::string BundledCaFile();
 #endif
 
-/// Trust the host's CA bundle, else the built-in one when this build has it.
 template <typename Client>
 void ConfigureCaStore(Client& client) {
     static const std::string system_bundle = FindSystemCaBundle();
@@ -69,4 +62,4 @@ void ConfigureCaStore(Client& client) {
 #endif
 }
 
-} // namespace Common::Net
+}

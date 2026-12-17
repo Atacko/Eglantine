@@ -16,22 +16,18 @@ public:
     explicit KScopedSchedulerLockAndSleep(KernelCore& kernel, KHardwareTimer** out_timer,
                                           KThread* thread, s64 timeout_tick)
         : m_kernel(kernel), m_timeout_tick(timeout_tick), m_thread(thread), m_timer() {
-        // Lock the scheduler.
         kernel.GlobalSchedulerContext().m_scheduler_lock.Lock();
 
-        // Set our timer only if the time is positive.
         m_timer = (timeout_tick > 0) ? std::addressof(kernel.HardwareTimer()) : nullptr;
 
         *out_timer = m_timer;
     }
 
     ~KScopedSchedulerLockAndSleep() {
-        // Register the sleep.
         if (m_timeout_tick > 0) {
             m_timer->RegisterAbsoluteTask(m_thread, m_timeout_tick);
         }
 
-        // Unlock the scheduler.
         m_kernel.GlobalSchedulerContext().m_scheduler_lock.Unlock();
     }
 
@@ -46,4 +42,4 @@ private:
     KHardwareTimer* m_timer{};
 };
 
-} // namespace Kernel
+}

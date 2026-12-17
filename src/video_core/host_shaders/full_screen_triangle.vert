@@ -9,7 +9,7 @@
 #define END_PUSH_CONSTANTS };
 #define UNIFORM(n)
 #define FLIPY 1
-#else // ^^^ Vulkan ^^^ // vvv OpenGL vvv
+#else
 #define VERTEX_ID gl_VertexID
 #define BEGIN_PUSH_CONSTANTS
 #define END_PUSH_CONSTANTS

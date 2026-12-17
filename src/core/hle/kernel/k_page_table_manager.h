@@ -52,4 +52,4 @@ private:
     KPageTableSlabHeap* m_pt_heap{};
 };
 
-} // namespace Kernel
+}

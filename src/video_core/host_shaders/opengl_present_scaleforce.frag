@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2020 BreadFish64
 // SPDX-License-Identifier: MIT
 
-// Adapted from https://github.com/BreadFish64/ScaleFish/tree/master/scaleforce
 
 //! #version 460
 
@@ -35,7 +34,6 @@ layout (binding = 0) uniform sampler2D input_texture;
 const bool ignore_alpha = true;
 
 lfloat ColorDist1(lvec4 a, lvec4 b) {
-    // https://en.wikipedia.org/wiki/YCbCr#ITU-R_BT.2020_conversion
     const lvec3 K = lvec3(0.2627, 0.6780, 0.0593);
     const lfloat scaleB = lfloat(0.5) / (lfloat(1.0) - K.b);
     const lfloat scaleR = lfloat(0.5) / (lfloat(1.0) - K.r);
@@ -74,7 +72,6 @@ vec4 Scaleforce(sampler2D tex, vec2 tex_coord) {
     lvec4 offset_tl = ColorDist(cc, tl, tc, tr, cr);
     lvec4 offset_br = ColorDist(cc, br, bc, bl, cl);
 
-    // Calculate how different cc is from the texels around it
     const lfloat plus_weight = lfloat(1.5);
     const lfloat cross_weight = lfloat(1.5);
     lfloat total_dist = dot(offset_tl + offset_br, lvec4(cross_weight, plus_weight, cross_weight, plus_weight));
@@ -82,13 +79,9 @@ vec4 Scaleforce(sampler2D tex, vec2 tex_coord) {
     if (total_dist == lfloat(0.0)) {
         return cc;
     } else {
-        // Add together all the distances with direction taken into account
         lvec4 tmp = offset_tl - offset_br;
         lvec2 total_offset = tmp.wy * plus_weight + (tmp.zz + lvec2(-tmp.x, tmp.x)) * cross_weight;
 
-        // When the image has thin points, they tend to split apart.
-        // This is because the texels all around are different and total_offset reaches into clear areas.
-        // This works pretty well to keep the offset in bounds for these cases.
         lfloat clamp_val = length(total_offset) / total_dist;
         vec2 final_offset = vec2(clamp(total_offset, -clamp_val, clamp_val)) / textureSize(tex, 0);
 

@@ -41,4 +41,4 @@ inline bool FilterMatches(const QString& filter, const QStandardItem* item) {
     return item && FilterMatches(filter, item->index());
 }
 
-} // namespace Yuzu
+}

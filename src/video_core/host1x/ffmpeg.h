@@ -45,7 +45,6 @@ class HardwareContext;
 class DecoderContext;
 class DeinterlaceFilter;
 
-// Wraps an AVPacket, a container for compressed bitstream data.
 class Packet {
 public:
     YUZU_NON_COPYABLE(Packet);
@@ -62,7 +61,6 @@ private:
     AVPacket* m_packet{};
 };
 
-// Wraps an AVFrame, a container for audio and video stream data.
 class Frame {
 public:
     YUZU_NON_COPYABLE(Frame);
@@ -127,7 +125,6 @@ private:
     AVFrame* m_frame{};
 };
 
-// Wraps an AVCodec, a type containing information about a codec.
 class Decoder {
 public:
     YUZU_NON_COPYABLE(Decoder);
@@ -146,7 +143,6 @@ private:
     const AVCodec* m_codec{};
 };
 
-// Wraps AVBufferRef for an accelerated decoder.
 class HardwareContext {
 public:
     YUZU_NON_COPYABLE(HardwareContext);
@@ -169,7 +165,6 @@ private:
     AVBufferRef* m_gpu_decoder{};
 };
 
-// Wraps an AVCodecContext.
 class DecoderContext {
 public:
     YUZU_NON_COPYABLE(DecoderContext);
@@ -250,4 +245,4 @@ private:
     std::queue<FrameOffsets> m_pending_offsets;
 };
 
-} // namespace FFmpeg
+}

@@ -23,7 +23,6 @@
 
 namespace {
 
-// Larger stills are downscaled on load; the background never needs more than a 4K screen.
 constexpr int MaxStillDimension = 3840;
 
 const QStringList& VideoSuffixes() {
@@ -48,8 +47,6 @@ QImage ReadStill(const QString& path, const QSize& bound) {
     return reader.read();
 }
 
-/// The soft backdrop blur for banners: three box passes each way approximate a Gaussian closely
-/// enough for a background wash, and run only once, when a banner enters the cache.
 void BlurImage(QImage& image, int radius) {
     if (image.isNull() || radius < 1 || image.width() < 3 || image.height() < 3) {
         return;
@@ -113,7 +110,7 @@ void BlurImage(QImage& image, int radius) {
     }
 }
 
-} // namespace
+}
 
 HomeBackground::HomeBackground(QObject* parent) : QObject{parent} {}
 
@@ -154,7 +151,6 @@ QImage HomeBackground::LoadThumbnail(const QString& path, const QSize& size) {
     if (IsVideo(path)) {
         return {};
     }
-    // Decode just large enough to cover twice the cell, so the crop stays sharp on HiDPI.
     QImageReader reader(path);
     reader.setAutoTransform(true);
     const QSize source = reader.size();
@@ -187,8 +183,6 @@ QPixmap HomeBackground::ScaledHero(u64 program_id, const QSize& target, qreal dp
     if (!info.isFile()) {
         return {};
     }
-    // The file's stamp is part of the key: saving or removing a banner changes the pixels
-    // without changing the id, and a stale entry would keep the old image on screen.
     const QString key = QStringLiteral("eglantine-hero-backdrop-%1-%2x%3-%4-%5")
                             .arg(program_id)
                             .arg(target.width())
@@ -204,7 +198,6 @@ QPixmap HomeBackground::ScaledHero(u64 program_id, const QSize& target, qreal dp
     if (!full.isValid() || full.isEmpty()) {
         return {};
     }
-    // Decode and blur at half resolution: the blur hides it, and the cache stays small.
     const QSize physical(qRound(target.width() * dpr / 2.0), qRound(target.height() * dpr / 2.0));
     if (physical.isEmpty()) {
         return {};
@@ -220,9 +213,6 @@ QPixmap HomeBackground::ScaledHero(u64 program_id, const QSize& target, qreal dp
     const int top = std::max(0, (image.height() - physical.height()) / 2);
     image = image.copy(left, top, physical.width(), physical.height());
     BlurImage(image, std::max(2, qRound(6 * dpr)));
-    // Stretch back to the full physical size once, so every frame is an exact 1:1 blit. The
-    // stretch is done here rather than with a sub-1 device pixel ratio, which paint paths are
-    // free to ignore.
     const QSize full_physical(qRound(target.width() * dpr), qRound(target.height() * dpr));
     image = image.scaled(full_physical, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     QPixmap out = QPixmap::fromImage(image);
@@ -238,7 +228,6 @@ QColor HomeBackground::ColorFromString(const QString& name) {
 
 bool HomeBackground::SetSource(const QString& path) {
     if (kind != Kind::Picture) {
-        // Selecting a picture switches back to it, even when that picture is already loaded.
         kind = Kind::Picture;
         UpdatePlayback();
         emit FrameChanged();
@@ -263,7 +252,6 @@ bool HomeBackground::SetSource(const QString& path) {
         sink = new QVideoSink(this);
         player->setVideoSink(sink);
         player->setLoops(QMediaPlayer::Infinite);
-        // No QAudioOutput is attached, so the video plays muted.
         connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame& video) {
             QImage image = video.toImage();
             if (!image.isNull()) {
@@ -320,7 +308,6 @@ void HomeBackground::SetActive(bool active_) {
 }
 
 void HomeBackground::UpdatePlayback() {
-    // A fill replaces the picture on screen, so its playback pauses until it shows again.
     const bool playing = active && kind == Kind::Picture;
     if (movie) {
         if (!playing) {

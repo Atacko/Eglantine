@@ -14,4 +14,4 @@ namespace Service::EUPLD {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::EUPLD
+}

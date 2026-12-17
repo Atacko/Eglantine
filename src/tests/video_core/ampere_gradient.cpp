@@ -91,10 +91,9 @@ bool HasOpcode(const Shader::IR::Program& program, Shader::IR::Opcode op) {
     return false;
 }
 
-} // namespace
+}
 
 TEST_CASE("Ampere surface reductions preserve 3D coordinates", "[video_core][ampere]") {
-    // Star Fox: atomic unsigned add of R3 to the 3D image at c[0][0x88], xyz in R0-R2.
     Instruction sured{{0x0000759f, 0xa0002203, 0x0010e000, 0x0011e600}};
     for (const u32 dimension : {3U, 5U}) {
         sured.words[1] = (sured.words[1] & 0x1fffffffU) | (dimension << 29);
@@ -108,10 +107,10 @@ TEST_CASE("Ampere surface reductions preserve 3D coordinates", "[video_core][amp
             dimension == 3U ? Shader::TextureType::Color3D : Shader::TextureType::ColorArray2D);
         CHECK(HasOpcode(program, Shader::IR::Opcode::ImageAtomicIAdd32));
     }
-    sured.words[0] = 0xfd00759f; // R253-R255 would cross into the zero register in 3D
+    sured.words[0] = 0xfd00759f;
     REQUIRE_FALSE(static_cast<bool>(AnalyzeProgram(std::array{sured, EXIT})));
 
-    sured.words[0] = 0x0a00859f; // xyz in R10-R12, guarded by !P0
+    sured.words[0] = 0x0a00859f;
     {
         IrPools pools;
         REQUIRE(HasOpcode(
@@ -127,7 +126,7 @@ TEST_CASE("Ampere surface reductions preserve 3D coordinates", "[video_core][amp
             Shader::IR::Opcode::ImageAtomicOr32));
     }
 
-    sured.words[2] = 0x0010e000 | (3U << 23); // unimplemented atomic operation must still be rejected
+    sured.words[2] = 0x0010e000 | (3U << 23);
     REQUIRE_FALSE(static_cast<bool>(AnalyzeProgram(std::array{sured, EXIT})));
 }
 
@@ -145,7 +144,7 @@ TEST_CASE("Ampere surface atomic add returns the old 3D texel value", "[video_co
     CHECK(HasOpcode(program, Shader::IR::Opcode::ImageAtomicIAdd32));
     CHECK(HasOpcode(program, Shader::IR::Opcode::WriteStorage32));
 
-    atomic.words[2] &= ~(7U << 17); // writing a fault predicate is not yet supported
+    atomic.words[2] &= ~(7U << 17);
     REQUIRE_FALSE(static_cast<bool>(AnalyzeProgram(std::array{atomic, EXIT})));
 }
 
@@ -153,7 +152,6 @@ TEST_CASE("Ampere gradient textures accept uniform array handles", "[video_core]
     const Instruction ptr0{{0xff207624, 0x20U << 6, 0x078e00ff, Sched}};
     const Instruction ptr1{{0xff217624, 0x24U << 6, 0x078e00ff, Sched}};
     const Instruction uldc4{{0x00047ab9, 0x00800800, 0x00000800, Sched}};
-    // Star Fox's material shader: uniform handle UR4, coordinates R20, derivatives R16.
     Instruction txd{{0x14127f6c, 0xa0000410, 0x081e0f10, 0x001f4200}};
     const Instruction stg{{0x20007386, 18U, 0x0010a900U, Sched}};
 
@@ -165,7 +163,7 @@ TEST_CASE("Ampere gradient textures accept uniform array handles", "[video_core]
     const auto program = TranslateDirect(pools, code, Shader::TextureType::ColorArray2D);
     CHECK(HasOpcode(program, Shader::IR::Opcode::ImageGradient));
 
-    txd = {{0x18320f6c, 0xa000041c, 0x0c1e0f34, 0x00414200}}; // @P0 guarded, UR12 handle
+    txd = {{0x18320f6c, 0xa000041c, 0x0c1e0f34, 0x00414200}};
     const Instruction uldc12{{0x000c7ab9, 0x00800800, 0x00000800, Sched}};
     const Instruction lane{{0x00017919, 0, 0U << 8, Sched}};
     const Instruction p0{{0x0100780c, 0, 0x03f02070, Sched}};
@@ -176,7 +174,7 @@ TEST_CASE("Ampere gradient textures accept uniform array handles", "[video_core]
         Shader::TextureType::ColorArray2D);
     CHECK(HasOpcode(guarded, Shader::IR::Opcode::ImageGradient));
 
-    txd.words[1] = 0xa0004020; // invalid uniform handle
+    txd.words[1] = 0xa0004020;
     REQUIRE_FALSE(static_cast<bool>(AnalyzeProgram(std::array{txd, EXIT})));
 }
 
@@ -241,7 +239,7 @@ TEST_CASE("Ampere uniform multiply accepts an immediate addend", "[video_core][a
     const Instruction ptr0{{0xff107624, 0x20U << 6, 0x078e00ff, Sched}};
     const Instruction ptr1{{0xff117624, 0x24U << 6, 0x078e00ff, Sched}};
     const Instruction s2r{{0x00017919, 0, 33U << 8, Sched}};
-    const Instruction r2ur{{0x010573c2, 0, 0x000e0000, Sched}}; // UR5 = R1
+    const Instruction r2ur{{0x010573c2, 0, 0x000e0000, Sched}};
     const Instruction uimad{{0x040474a4, 0x00000003, 0x0f8e0205, 0x000fe200}};
     const Instruction copy{{0x00087c02, 4U, 0x08000f00U, Sched}};
     const Instruction stg{{0x10007386, 8U, 0x0010a900U, Sched}};
@@ -258,9 +256,9 @@ TEST_CASE("Ampere dual predicate LUTs translate natively and preserve their guar
     const Instruction s2r{{0x00017919, 0, 0U << 8, Sched}};
     const Instruction p0{{0x0100780c, 0, 0x03f02070, Sched}};
     const Instruction p1{{0x0100780c, 1, 0x03f02070 | (1U << 17), Sched}};
-    const Instruction sel0{{0x00047807, 1, 0x00000000U, Sched}};       // SEL R4, R0, 1, P0
-    const Instruction sel1{{0x00057807, 2, 0x00800000U, Sched}};       // SEL R5, R0, 2, P1
-    const Instruction add{{0x04047210, 5, 0x07ffe0ff, Sched}};         // IADD3 R4, R4, R5, RZ
+    const Instruction sel0{{0x00047807, 1, 0x00000000U, Sched}};
+    const Instruction sel1{{0x00057807, 2, 0x00800000U, Sched}};
+    const Instruction add{{0x04047210, 5, 0x07ffe0ff, Sched}};
     const Instruction stg{{0x10007386, 4U, 0x0010a900U, Sched}};
     for (const u32 guard : {0U, 7U, 8U}) {
         const Instruction plop3{{0x00c8081c | (guard << 12), 0, 0x0010f010, 0x000fc400}};

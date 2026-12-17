@@ -8,7 +8,6 @@
 
 namespace Common {
 
-// Forward declare implementation class for Node.
 namespace impl {
 
 class IntrusiveListImpl;
@@ -33,13 +32,11 @@ public:
 
 private:
     constexpr void LinkPrev(IntrusiveListNode* node) {
-        // We can't link an already linked node.
         ASSERT(!node->IsLinked());
         this->SplicePrev(node, node);
     }
 
     constexpr void SplicePrev(IntrusiveListNode* first, IntrusiveListNode* last) {
-        // Splice a range into the list.
         auto last_prev = last->m_prev;
         first->m_prev = m_prev;
         last_prev->m_next = this;
@@ -48,13 +45,11 @@ private:
     }
 
     constexpr void LinkNext(IntrusiveListNode* node) {
-        // We can't link an already linked node.
         ASSERT(!node->IsLinked());
         return this->SpliceNext(node, node);
     }
 
     constexpr void SpliceNext(IntrusiveListNode* first, IntrusiveListNode* last) {
-        // Splice a range into the list.
         auto last_prev = last->m_prev;
         first->m_prev = this;
         last_prev->m_next = m_next;
@@ -67,7 +62,6 @@ private:
     }
 
     constexpr void Unlink(IntrusiveListNode* last) {
-        // Unlink a node from a next node.
         auto last_prev = last->m_prev;
         m_prev->m_next = last;
         last->m_prev = m_prev;
@@ -91,7 +85,6 @@ private:
         return m_next;
     }
 };
-// DEPRECATED: static_assert(std::is_literal_type<IntrusiveListNode>::value);
 
 namespace impl {
 
@@ -180,7 +173,6 @@ public:
 public:
     constexpr IntrusiveListImpl() : m_root_node() {}
 
-    // Iterator accessors.
     constexpr iterator begin() {
         return iterator(m_root_node.GetNext());
     }
@@ -198,18 +190,15 @@ public:
     }
 
     constexpr iterator iterator_to(reference v) {
-        // Only allow iterator_to for values in lists.
         ASSERT(v.IsLinked());
         return iterator(std::addressof(v));
     }
 
     constexpr const_iterator iterator_to(const_reference v) const {
-        // Only allow iterator_to for values in lists.
         ASSERT(v.IsLinked());
         return const_iterator(std::addressof(v));
     }
 
-    // Content management.
     constexpr bool empty() const {
         return !m_root_node.IsLinked();
     }
@@ -298,7 +287,7 @@ private:
     }
 };
 
-} // namespace impl
+}
 
 template <class T, class Traits>
 class IntrusiveList {
@@ -410,7 +399,6 @@ private:
 public:
     constexpr IntrusiveList() : m_impl() {}
 
-    // Iterator accessors.
     constexpr iterator begin() {
         return iterator(m_impl.begin());
     }
@@ -467,7 +455,6 @@ public:
         return const_iterator(m_impl.iterator_to(GetNode(v)));
     }
 
-    // Content management.
     constexpr bool empty() const {
         return m_impl.empty();
     }
@@ -628,4 +615,4 @@ private:
     }
 };
 
-} // namespace Common
+}

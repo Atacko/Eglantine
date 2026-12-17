@@ -52,5 +52,5 @@ private:
     WindowSystem& m_window_system;
 };
 
-} // namespace AM
-} // namespace Service
+}
+}

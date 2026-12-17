@@ -11,4 +11,4 @@ namespace VideoCommon {
 
 template class VideoCommon::ChannelSetupCaches<VideoCommon::BufferCacheChannelInfo>;
 
-} // namespace VideoCommon
+}

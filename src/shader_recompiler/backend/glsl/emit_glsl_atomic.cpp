@@ -42,7 +42,7 @@ void SsboCasFunctionF32(EmitContext& ctx, IR::Inst& inst, const IR::Value& bindi
     ctx.Add(cas_loop, ssbo, ret, ssbo, function, ssbo, value, ret);
     ctx.AddF32("{}=utof({});", inst, ret);
 }
-} // Anonymous namespace
+}
 
 void EmitSharedAtomicIAdd32(EmitContext& ctx, IR::Inst& inst, std::string_view pointer_offset,
                             std::string_view value) {
@@ -573,4 +573,4 @@ void EmitGlobalAtomicMaxF16x2(EmitContext&) {
 void EmitGlobalAtomicMaxF32x2(EmitContext&) {
     throw NotImplementedException("GLSL Instruction");
 }
-} // namespace Shader::Backend::GLSL
+}

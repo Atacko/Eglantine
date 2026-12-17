@@ -45,7 +45,6 @@ object Settings {
     const val PREF_MEMORY_WARNING_SHOWN = "MemoryWarningShown"
     const val SECTION_STATS_OVERLAY = "Stats Overlay"
 
-    // Deprecated input overlay preference keys
     const val PREF_CONTROL_SCALE = "controlScale"
     const val PREF_CONTROL_OPACITY = "controlOpacity"
     const val PREF_TOUCH_ENABLED = "isTouchEnabled"
@@ -91,7 +90,6 @@ object Settings {
         PREF_BUTTON_STICK_R
     )
 
-    // Deprecated layout preference keys
     const val PREF_LANDSCAPE_SUFFIX = "_Landscape"
     const val PREF_PORTRAIT_SUFFIX = "_Portrait"
     const val PREF_FOLDABLE_SUFFIX = "_Foldable"
@@ -101,7 +99,6 @@ object Settings {
         PREF_FOLDABLE_SUFFIX
     )
 
-    // Deprecated theme preference keys
     const val PREF_THEME = "Theme"
     const val PREF_THEME_MODE = "ThemeMode"
     const val PREF_BLACK_BACKGROUNDS = "BlackBackgrounds"

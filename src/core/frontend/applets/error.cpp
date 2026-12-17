@@ -36,4 +36,4 @@ void DefaultErrorApplet::ShowCustomErrorText(Result error, std::string main_text
     LOG_CRITICAL(Service_Fatal, "    Detail Text: {}", detail_text);
 }
 
-} // namespace Core::Frontend
+}

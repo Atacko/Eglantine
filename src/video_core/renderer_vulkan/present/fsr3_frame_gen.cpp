@@ -19,7 +19,6 @@ namespace Vulkan {
 
 namespace {
 
-// ΓöÇΓöÇ Precise pipeline barriers ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
 
 VkImageMemoryBarrier MakeBarrier(VkImage image, VkAccessFlags src_access,
                                  VkAccessFlags dst_access, VkImageLayout old_layout,
@@ -52,9 +51,6 @@ void DiscardForComputeWrite(vk::CommandBuffer cmdbuf, VkImage image) {
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, {}, {}, barrier);
 }
 
-// ΓöÇΓöÇ Batched dual-copy ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
-// Copy one source image into TWO destinations with only 3 barrier calls
-// instead of 6 (avoiding redundant source transitions).
 void CopyImageToTwo(vk::CommandBuffer cmdbuf, VkImage source,
                     VkImage dest_a, VkImage dest_b, VkExtent2D extent) {
     const VkImageCopy region{
@@ -65,7 +61,6 @@ void CopyImageToTwo(vk::CommandBuffer cmdbuf, VkImage source,
         .extent = {extent.width, extent.height, 1},
     };
 
-    // 1. Transition source ΓåÆ TRANSFER_SRC, both dests ΓåÆ TRANSFER_DST (batched)
     const std::array before{
         MakeBarrier(source, VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
                                 VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -81,13 +76,11 @@ void CopyImageToTwo(vk::CommandBuffer cmdbuf, VkImage source,
                                VK_PIPELINE_STAGE_TRANSFER_BIT,
                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, {}, {}, before);
 
-    // 2. Copy source ΓåÆ dest_a, then source ΓåÆ dest_b (source stays TRANSFER_SRC)
     cmdbuf.CopyImage(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dest_a,
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
     cmdbuf.CopyImage(source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dest_b,
                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
 
-    // 3. Transition all three back to GENERAL (batched)
     const std::array after{
         MakeBarrier(source, VK_ACCESS_TRANSFER_READ_BIT,
                     VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
@@ -142,7 +135,7 @@ void CopyImageToImage(vk::CommandBuffer cmdbuf, VkImage source, VkImage destinat
                            0, {}, {}, after);
 }
 
-} // anonymous namespace
+}
 
 struct FlowPushConstants {
     float inv_render_w;
@@ -181,7 +174,6 @@ void Fsr3FrameGen::CreateResources(const Device& device) {
     m_history_image = CreateWrappedImage(m_allocator, m_extent, m_format);
     m_history_view = CreateWrappedImageView(device, m_history_image, m_format);
 
-    // Current-frame copy for interpolation shader
     m_current_image = m_allocator.CreateImage(VkImageCreateInfo{
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_2D,
@@ -198,7 +190,6 @@ void Fsr3FrameGen::CreateResources(const Device& device) {
     });
     m_current_view = CreateWrappedImageView(device, m_current_image, m_format);
 
-    // Half-resolution motion vector image
     m_motion_image = CreateWrappedImage(m_allocator, m_flow_extent, VK_FORMAT_R16G16_SFLOAT);
     m_motion_view = CreateWrappedImageView(device, m_motion_image, VK_FORMAT_R16G16_SFLOAT);
 
@@ -220,7 +211,6 @@ void Fsr3FrameGen::CreateShaders(const Device& device) {
 }
 
 void Fsr3FrameGen::CreatePipelines(const Device& device) {
-    // ΓöÇΓöÇ Optical Flow Pipeline ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
     const std::array flow_bindings{
         VkDescriptorSetLayoutBinding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         VkDescriptorSetLayoutBinding{1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
@@ -258,7 +248,6 @@ void Fsr3FrameGen::CreatePipelines(const Device& device) {
         .layout = *m_flow_pipe_layout,
     });
 
-    // ΓöÇΓöÇ Frame Interpolation Pipeline ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
     const std::array interp_bindings{
         VkDescriptorSetLayoutBinding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         VkDescriptorSetLayoutBinding{1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
@@ -297,14 +286,12 @@ void Fsr3FrameGen::CreatePipelines(const Device& device) {
         .layout = *m_interp_pipe_layout,
     });
 
-    // Allocate descriptor sets
     m_flow_desc_sets = CreateWrappedDescriptorSets(m_desc_pool, {*m_flow_desc_layout});
 }
 
 void Fsr3FrameGen::Process(const Device& device, Scheduler& scheduler, VkImage current_frame,
                            VkImageView, u64 frame_count) {
     if (!m_has_history) {
-        // First frame: populate history and current-frame copy via batched dual-copy
         scheduler.Record([this, current_frame](vk::CommandBuffer cmdbuf) {
             CopyImageToTwo(cmdbuf, current_frame, *m_history_image, *m_current_image, m_extent);
             DiscardForComputeWrite(cmdbuf, *m_motion_image);
@@ -314,13 +301,11 @@ void Fsr3FrameGen::Process(const Device& device, Scheduler& scheduler, VkImage c
         return;
     }
 
-    // ΓöÇΓöÇ Duplicate-frame detection ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
     if (frame_count == m_last_frame_count) {
         return;
     }
     m_last_frame_count = frame_count;
 
-    // ΓöÇΓöÇ Descriptor caching ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
     if (!m_flow_descriptors_initialized) {
         std::vector<VkDescriptorImageInfo> image_infos;
         image_infos.reserve(4);
@@ -345,7 +330,6 @@ void Fsr3FrameGen::Process(const Device& device, Scheduler& scheduler, VkImage c
         m_flow_descriptors_initialized = true;
     }
 
-    // Dispatch Optical Flow at half resolution
     const u32 flow_w = m_flow_extent.width;
     const u32 flow_h = m_flow_extent.height;
     const FlowPushConstants constants{
@@ -387,7 +371,6 @@ void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage 
         return;
     }
 
-    // ΓöÇΓöÇ Descriptor caching for interpolation ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
     if (!m_interp_pool) {
         m_interp_pool.emplace(device, scheduler);
         m_interp_allocator = m_interp_pool->Allocator(device, scheduler, *m_interp_desc_layout,
@@ -416,7 +399,6 @@ void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage 
     });
     device.GetLogical().UpdateDescriptorSets(updates, {});
 
-    // Interpolation dispatches at full resolution
     const u32 out_w = m_extent.width;
     const u32 out_h = m_extent.height;
     const InterpPushConstants constants{
@@ -438,4 +420,4 @@ void Fsr3FrameGen::Generate(const Device& device, Scheduler& scheduler, VkImage 
     });
 }
 
-} // namespace Vulkan
+}

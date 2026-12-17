@@ -16,7 +16,7 @@
 namespace Kernel {
 class KPageGroup;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Service::android {
 class BufferQueueProducer;
@@ -80,7 +80,6 @@ public:
 private:
     const SharedBufferSession* FindSessionByLayerIdLocked(u64 layer_id) const;
 
-    /// Converts a pool slot index, which is what the guest works in, back to the buffer queues slot index
     Result GetProducerSlotLocked(s32* out_producer_slot, u64 layer_id, s64 pool_slot) const;
 
     u64 m_next_buffer_id = 1;
@@ -104,4 +103,4 @@ struct SharedBufferSession {
     u32 presentation_slot_base = 0;
 };
 
-} // namespace Service::VI
+}

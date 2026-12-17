@@ -31,11 +31,9 @@ namespace {
 
 namespace VCN = VideoCommon::Nvn;
 
-// NVNblendFunc values (nvn_enums.inc).
 constexpr u32 BLEND_SRC1_COLOR = 0x10;
 constexpr u32 BLEND_ONE_MINUS_SRC1_ALPHA = 0x13;
 
-// NVNformat values the vertex tables use (nvn_enums.inc).
 enum VertexNvnFormat : u32 {
     F_R8 = 0x01,
     F_R8SN,
@@ -123,8 +121,8 @@ enum class Kind : u8 { None, Float, UInt, SInt, UScaled, SScaled };
 struct VertexEntry {
     Kind kind{Kind::None};
     VkFormat format{
-        VK_FORMAT_UNDEFINED}; ///< the format (scaled formats: the scaled one or UNDEFINED)
-    VkFormat integer{VK_FORMAT_UNDEFINED}; ///< scaled formats: the raw integer equivalent
+        VK_FORMAT_UNDEFINED};
+    VkFormat integer{VK_FORMAT_UNDEFINED};
 };
 
 constexpr VertexEntry Plain(Kind kind, VkFormat format) {
@@ -367,7 +365,6 @@ VkBlendOp ToBlendOp(u32 equation, bool& known) {
     }
 }
 
-/// NVN depth/stencil/alpha funcs: NEVER=1 .. ALWAYS=8, in VkCompareOp order.
 VkCompareOp ToCompareOp(u32 func) {
     if (func < 1 || func > 8) {
         return VK_COMPARE_OP_ALWAYS;
@@ -375,7 +372,6 @@ VkCompareOp ToCompareOp(u32 func) {
     return static_cast<VkCompareOp>(func - 1);
 }
 
-/// NVNstencilOp KEEP=1 .. DECR_WRAP=8, in VkStencilOp order.
 VkStencilOp ToStencilOp(u32 op) {
     if (op < 1 || op > 8) {
         return VK_STENCIL_OP_KEEP;
@@ -390,7 +386,7 @@ VkPrimitiveTopology ToVkTopology(u32 topology) {
     case 1:
         return VK_PRIMITIVE_TOPOLOGY_LINE_LIST;
     case 2:
-        return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP; // LINE_LOOP: the replay closes the loop
+        return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
     case 3:
         return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP;
     case 4:
@@ -400,11 +396,11 @@ VkPrimitiveTopology ToVkTopology(u32 topology) {
     case 6:
         return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
     case 7:
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; // QUADS: converted by the replay
+        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     case 8:
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; // QUAD_STRIP: converted by the replay
+        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     case 9:
-        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN; // POLYGON
+        return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN;
     case 10:
         return VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY;
     case 11:
@@ -480,7 +476,7 @@ bool IsIntegerColorFormat(VkFormat format, bool& is_signed) {
     }
 }
 
-} // Anonymous namespace
+}
 
 bool FormatHasDepth(VkFormat format) {
     switch (format) {
@@ -530,7 +526,7 @@ Shader::InputTopology ToInputTopology(u32 nvn_topology) {
     case 12:
     case 13:
         return Shader::InputTopology::TrianglesAdjacency;
-    default: // triangles, strips, fans, quads, polygon, patches
+    default:
         return Shader::InputTopology::Triangles;
     }
 }
@@ -552,7 +548,7 @@ std::optional<Shader::CompareFunction> ToAlphaTestFunction(u32 nvn_alpha_func) {
     case 7:
         return Shader::CompareFunction::GreaterThanEqual;
     default:
-        return std::nullopt; // ALWAYS (8) and invalid values: no alpha test
+        return std::nullopt;
     }
 }
 
@@ -594,14 +590,14 @@ TranslationState MakeTranslationState(const GraphicsFixedState& key_state,
 
 DynamicFixedState MakeDynamicFixedState(const GraphicsFixedState& state) {
     DynamicFixedState out;
-    u32 offset_bit = 4; // NVNpolygonOffsetEnable::FILL
+    u32 offset_bit = 4;
     switch (VCN::PolygonState::PolygonMode(state.polygon)) {
     case 0:
-        offset_bit = 1; // POINT
+        offset_bit = 1;
         out.polygon_mode = VK_POLYGON_MODE_POINT;
         break;
     case 1:
-        offset_bit = 2; // LINE
+        offset_bit = 2;
         out.polygon_mode = VK_POLYGON_MODE_LINE;
         break;
     default:
@@ -633,9 +629,6 @@ DynamicFixedState MakeDynamicFixedState(const GraphicsFixedState& state) {
 
     const u64 ds = state.depth_stencil;
     using DS = VCN::DepthStencilState;
-    // EDEN_NX2_NVN_DEPTH_PROBE=1|2 (experiment): an EQUAL draw tests LESS_OR_EQUAL (1) or
-    // GREATER_OR_EQUAL (2) and writes depth, so a dump of the depth target after the pass shows how
-    // far the draw's depth is from what the pre-pass stored.
     const u32 probe = Debug::Get().depth_probe;
     const bool probing = probe != 0 && DS::DepthTestEnable(ds) != 0 && DS::DepthFunc(ds) == 3;
     out.depth_test_enable = DS::DepthTestEnable(ds) != 0 && !Debug::Get().no_depth;
@@ -798,12 +791,10 @@ VertexFormatInfo ResolveVertexFormat(bool must_emulate_scaled_formats, u32 nvn_f
     }
     info.format = entry.integer;
     if (!must_emulate_scaled_formats) {
-        // The shader expects a float input but the device cannot supply a scaled format.
         info.type =
             unsigned_kind ? Shader::AttributeType::UnsignedInt : Shader::AttributeType::SignedInt;
         info.scaled_without_support = true;
     } else {
-        // The recompiler converts the raw integer itself.
         info.type = unsigned_kind ? Shader::AttributeType::UnsignedScaled
                                   : Shader::AttributeType::SignedScaled;
     }
@@ -850,7 +841,7 @@ void BuildVertexInput(const Device& device, const GraphicsFixedState& layout, u3
         const u32 word = layout.attributes[location];
         const u32 nvn_format = VCN::VertexAttribState::Format(word);
         if (nvn_format == 0) {
-            continue; // unused: the shader reads an undefined value, as on hardware
+            continue;
         }
         const VertexFormatInfo format = ResolveVertexFormat(device, nvn_format);
         if (format.format == VK_FORMAT_UNDEFINED) {
@@ -885,8 +876,6 @@ void BuildVertexInput(const Device& device, const GraphicsFixedState& layout, u3
         if ((out.used_streams & (1u << stream)) == 0) {
             continue;
         }
-        // NVN: divisor 0 = per vertex, otherwise per instance advancing every `divisor`
-        // instances (the extension's binding divisor is 1 for vertex rate).
         const u32 divisor = layout.stream_divisor[stream];
         out.bindings[out.binding_count++] = {
             .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT,
@@ -899,8 +888,6 @@ void BuildVertexInput(const Device& device, const GraphicsFixedState& layout, u3
     }
 }
 
-/// Raw (untracked) global memory goes through buffer device addresses: the SPIR-V needs int64
-/// and the 64-bit and 32-bit views of the driver bank (descriptor aliasing).
 static bool RawGlobalMemorySupported(const Device& device) {
     static const bool disabled = std::getenv("EDEN_NX2_NVN_NO_RAW_GLOBAL") != nullptr;
     const bool supported = !disabled && device.IsBufferDeviceAddressSupported() &&
@@ -1032,8 +1019,6 @@ Shader::Profile MakeProfile(const Device& device) {
             driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY &&
             device.GetDriverVersion() < VK_MAKE_VERSION(512, 672, 0),
         .has_broken_spirv_subgroup_shuffle = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
-        // Fragment shuffles are expanded into broadcasts on devices that run subgroup operations in
-        // the fragment stage and have the ballot feature but not the shuffle one.
         .has_broken_spirv_fragment_shuffle =
             (subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
             device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_BALLOT_BIT) &&
@@ -1085,8 +1070,6 @@ Shader::HostTranslateInfo MakeHostInfo(const Device& device, const Shader::Profi
              Common::DiagRequest::TrySwitchEnabled("TRY_STORAGE_RAW_WRITE_THROUGH")),
         .compute_storage64 = std::getenv("EDEN_NX2_TRY_COMPUTE_STORAGE64") != nullptr &&
                              std::getenv("EDEN_NX2_TRY_COMPUTE_STORAGE64")[0] == '1',
-        // The recompiler's rescaling pass runs only while the Resolution setting scales
-        // (nvn_rescale.h): the replay pushes the words and the down factor it reads.
         .skip_rescaling_pass = !Settings::values.resolution_info.active,
     };
     host_info.ApplyDescriptorLimitPolicy();
@@ -1111,10 +1094,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
     const bool dynamic_alpha_to_coverage =
         params.dynamic_alpha_to_coverage && device.SupportsDynamicState3AlphaToCoverageEnable();
 
-    // --- vertex input --------------------------------------------------------------------
-    // Dynamic: no bindings or attributes here, the replay sets the layout per draw with
-    // vkCmdSetVertexInputEXT (the key holds no layout). Static: the layout of the key. A task/mesh
-    // pipeline has neither vertex input nor input assembly (VK_EXT_mesh_shader).
     const bool dynamic_vertex_input =
         !params.mesh && params.vertex_input == VertexInputMode::Dynamic;
     if (!dynamic_vertex_input && !params.mesh) {
@@ -1150,7 +1129,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .vertexAttributeDescriptionCount = static_cast<u32>(out.vertex_attributes.size()),
         .pVertexAttributeDescriptions = out.vertex_attributes.data(),
     };
-    // VK_EXT_vertex_attribute_divisor is one of the device's mandatory extensions.
     out.divisor = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT,
         .pNext = nullptr,
@@ -1161,7 +1139,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         out.vertex_input.pNext = &out.divisor;
     }
 
-    // --- input assembly / tessellation ---------------------------------------------------
     VkPrimitiveTopology topology = ToVkTopology(state.topology);
     if (topology == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM) {
         issues.push_back(fmt::format("topology: unknown NVNdrawPrimitive {}", state.topology));
@@ -1202,7 +1179,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .patchControlPoints = dynamic_patch_control_points ? 1u : patch_points,
     };
 
-    // --- viewport -------------------------------------------------------------------------
     out.depth_clip_control = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT,
         .pNext = nullptr,
@@ -1221,10 +1197,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         out.viewport.pNext = &out.depth_clip_control;
     }
 
-    // --- rasterization --------------------------------------------------------------------
-    // With dynamic fixed state the cull mode, front face and depth bias enable (plus EDS3/EDS2
-    // polygon mode, depth clamp, and provoking vertex when supported) are set per draw (the
-    // create-info values are ignored): canonical values keep the library keys equal.
     out.rasterization = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
         .pNext = nullptr,
@@ -1241,8 +1213,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .depthBiasSlopeFactor = 0.0f,
         .lineWidth = 1.0f,
     };
-    // NVN draws flat-interpolated outputs from the last vertex unless the game asks for the first
-    // (GraphicsFixedState::provoking_first); Vulkan's default is the first.
     const bool first_vertex = state.provoking_first != 0;
     out.provoking_vertex = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT,
@@ -1261,10 +1231,7 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         }
     }
 
-    // --- multisample ----------------------------------------------------------------------
     const VkSampleCountFlagBits samples = ToSampleCount(targets.samples);
-    // Dither only shapes the alpha-to-coverage mask (on by default in NVN; Vulkan leaves the mask
-    // pattern to the implementation).
     if (VCN::MultisampleState::CoverageModulationMode(ms) != 0 ||
         VCN::MultisampleState::CoverageToColorEnable(ms) ||
         VCN::MultisampleState::SampleLocationsEnable(ms) ||
@@ -1292,9 +1259,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .alphaToOneEnable = VK_FALSE,
     };
 
-    // --- depth / stencil ------------------------------------------------------------------
-    // With dynamic fixed state the tests, writes, compare and stencil operations are set per
-    // draw: the create info holds the defaults.
     const DynamicFixedState depth = dynamic_fixed ? DynamicFixedState{} : fixed;
     const auto stencil_face = [](const DynamicFixedState::StencilFace& face) {
         return VkStencilOpState{
@@ -1322,7 +1286,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .maxDepthBounds = 1.0f,
     };
 
-    // --- color blend ----------------------------------------------------------------------
     u32 attachment_count = 0;
     for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
         if (targets.color[slot] != VK_FORMAT_UNDEFINED) {
@@ -1343,11 +1306,10 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         for (u32 slot = 0; slot < attachment_count; ++slot) {
             VkPipelineColorBlendAttachmentState attachment{};
             if (targets.color[slot] == VK_FORMAT_UNDEFINED) {
-                out.blend_attachments.push_back(attachment); // unused slot: write mask 0
+                out.blend_attachments.push_back(attachment);
                 continue;
             }
             attachment.colorWriteMask = VCN::ChannelMaskState::Channels(state.channel_mask, slot);
-            // NVN's r/g/b/a nibble bits are VkColorComponentFlagBits' R/G/B/A bits.
             const u64 blend = state.blend[slot];
             bool is_signed{};
             const bool integer_target =
@@ -1396,7 +1358,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         .pNext = nullptr,
         .flags = 0,
         .logicOpEnable = !dynamic_blend && logic_op_enabled ? VK_TRUE : VK_FALSE,
-        // NVNlogicOp and VkLogicOp share their numbering (CLEAR=0 ... SET=15).
         .logicOp = dynamic_blend
                        ? VK_LOGIC_OP_COPY
                        : static_cast<VkLogicOp>(VCN::ColorState::LogicOp(state.color)),
@@ -1411,8 +1372,6 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         VK_DYNAMIC_STATE_BLEND_CONSTANTS,    VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
         VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE,
     };
-    // Strides and divisors come from the vertex input binding descriptions of
-    // vkCmdSetVertexInputEXT; VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE is not used.
     if (dynamic_vertex_input) {
         out.dynamic_states.push_back(VK_DYNAMIC_STATE_VERTEX_INPUT_EXT);
     }
@@ -1496,18 +1455,9 @@ vk::Pipeline CreateGraphicsPipeline(const Device& device, VkPipelineCache cache,
 }
 
 TranslationSwitches CurrentTranslationSwitches() {
-    // Each reader below is the code that consumes the switch while translating; keep the
-    // interpretation identical (shader_recompiler/backend/spirv,
-    // frontend/ampere/instruction.h). The settings are read live there, the EDEN_NX2_* ones
-    // once per process: both are the process-wide value when a cache opens. Settings that only
-    // change what is presented (HDR, upscaler, anti-aliasing, scaling filter, frame generation) or
-    // how big the output is (resolution: the HLE never rescales) are not read by the translation
-    // and are no input.
     TranslationSwitches switches;
     switches.loop_safety_checks_disabled =
         Settings::values.disable_shader_loop_safety_checks.GetValue();
-    // Only while scaling: the rescaled SPIR-V bakes the factors in; at 1X the translation skips the
-    // pass.
     const auto& scaling = Settings::values.resolution_info;
     switches.resolution_scaling_active = scaling.active;
     if (scaling.active) {
@@ -1549,9 +1499,6 @@ TranslationSwitches CurrentTranslationSwitches() {
     return switches;
 }
 u64 TrySwitchesHash() {
-    // Only distinguish live overrides from the configured defaults. The default-on atomics
-    // already participate in the profile hash; adding their default values here would invalidate
-    // every existing pipeline-cache record before a runtime toggle is requested.
     return u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_RAWGLOBAL_FAST")} |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_DIRECT_UNUSED_ATOMICS")}
             << 1) |
@@ -1563,10 +1510,6 @@ u64 TrySwitchesHash() {
 }
 
 u64 HashTranslationSwitches(const TranslationSwitches& switches) {
-    // The raw coverage, raw global fast and mirror write-through fields are only in the text when
-    // on: the files without them stay valid. The resolution setting is in the text only while it
-    // scales (the NVN translation skips the rescaling pass at 1X,
-    // HostTranslateInfo::skip_rescaling_pass).
     const std::string text = fmt::format(
         "loop_off={} denorm_preserve={} nan={} undef_zero={} tensor={}/{}{}{}{}",
         switches.loop_safety_checks_disabled, switches.fp32_denorm_preserve,
@@ -1591,7 +1534,6 @@ u64 HashTranslationSwitches(const TranslationSwitches& switches) {
             key += fmt::format(" divisor={}", switches.resolution_down_divisor);
         }
     }
-    // Only in the text for the titles whose tensor programs are lowered: other keys stay valid.
     if (switches.tensor_lowering != 0) {
         key += fmt::format(" tensor_lowering={}", static_cast<int>(switches.tensor_lowering));
     }
@@ -1607,4 +1549,4 @@ u64 HashTranslationSwitches(const TranslationSwitches& switches) {
     return Common::CityHash64(key.data(), key.size());
 }
 
-} // namespace Vulkan::Nvn
+}

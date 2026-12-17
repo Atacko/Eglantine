@@ -43,7 +43,7 @@ void GetApplicationPidGeneric(Kernel::KernelCore& kernel, HLERequestContext& ctx
     rb.Push(process.IsNull() ? NO_PROCESS_FOUND_PID : process->GetProcessId());
 }
 
-} // Anonymous namespace
+}
 
 class BootMode final : public ServiceFramework<BootMode> {
 public:
@@ -125,8 +125,6 @@ private:
     }
 
     void AtmosphereGetProcessInfo(HLERequestContext& ctx) {
-        // https://github.com/Atmosphere-NX/Atmosphere/blob/master/stratosphere/pm/source/impl/pm_process_manager.cpp#L614
-        // This implementation is incomplete; only a handle to the process is returned.
         IPC::RequestParser rp{ctx};
         const auto pid = rp.PopRaw<u64>();
 
@@ -252,11 +250,11 @@ private:
 void LoopProcess(Core::System& system) {
     auto server_manager = std::make_unique<ServerManager>(system);
 
-    server_manager->RegisterNamedService("pm:bm", std::make_shared<BootMode>(system), 4); // Nx = 4, Ams = 8
+    server_manager->RegisterNamedService("pm:bm", std::make_shared<BootMode>(system), 4);
     server_manager->RegisterNamedService("pm:dmnt", std::make_shared<DebugMonitor>(system), 16);
-    server_manager->RegisterNamedService("pm:shell", std::make_shared<Shell>(system), 3); //Nx = 3, AMS = 8
-    server_manager->RegisterNamedService("pm:info", std::make_shared<Info>(system), 25); //48-(4+16+3)
+    server_manager->RegisterNamedService("pm:shell", std::make_shared<Shell>(system), 3);
+    server_manager->RegisterNamedService("pm:info", std::make_shared<Info>(system), 25);
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::PM
+}

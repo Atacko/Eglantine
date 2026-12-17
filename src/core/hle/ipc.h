@@ -13,15 +13,12 @@
 
 namespace IPC {
 
-/// Size of the command buffer area, in 32-bit words.
 constexpr std::size_t COMMAND_BUFFER_LENGTH = 0x100 / sizeof(u32);
 
-/// Must match bitfields
 constexpr std::size_t MAX_BUFFER_DESCRIPTORS = 16;
 constexpr std::size_t MAX_INCOMING_MOVE_HANDLERS = 16;
 constexpr std::size_t MAX_INCOMING_COPY_HANDLERS = 16;
 
-/// Doesn't need to match bitfields but usually not big enough
 constexpr std::size_t MAX_OUTGOING_COPY_OBJECTS = 16;
 constexpr std::size_t MAX_OUTGOING_MOVE_OBJECTS = 16;
 constexpr std::size_t MAX_OUTGOING_DOMAIN_OBJECTS = 16;
@@ -45,7 +42,7 @@ enum class CommandType : u32 {
     RequestWithContext = 6,
     ControlWithContext = 7,
     TIPC_Close = 15,
-    TIPC_CommandRegion = 16, // Start of TIPC commands, this is an offset.
+    TIPC_CommandRegion = 16,
 };
 
 struct CommandHeader {
@@ -184,13 +181,11 @@ struct DomainMessageHeader {
     };
 
     union {
-        // Used when responding to an IPC request, Server -> Client.
         struct {
             u32_le num_objects;
             INSERT_PADDING_WORDS_NOINIT(3);
         };
 
-        // Used when performing an IPC request, Client -> Server.
         struct {
             union {
                 BitField<0, 8, CommandType> command;
@@ -206,4 +201,4 @@ struct DomainMessageHeader {
 };
 static_assert(sizeof(DomainMessageHeader) == 16, "DomainMessageHeader size is incorrect");
 
-} // namespace IPC
+}

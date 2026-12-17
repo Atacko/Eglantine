@@ -35,4 +35,4 @@ private:
 void RefreshFromHost();
 u8 QualityToBars(u8 quality);
 
-} // namespace Network
+}

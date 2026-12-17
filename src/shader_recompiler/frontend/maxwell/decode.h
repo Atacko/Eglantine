@@ -10,4 +10,4 @@ namespace Shader::Maxwell {
 
 [[nodiscard]] Opcode Decode(u64 insn);
 
-} // namespace Shader::Maxwell
+}

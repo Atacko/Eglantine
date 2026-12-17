@@ -88,7 +88,7 @@ s64 NowSeconds() {
     return std::time(nullptr);
 }
 
-} // namespace
+}
 
 void SaveLaunchTimestamp(u64 title_id) {
     std::scoped_lock lk{g_mutex};
@@ -105,7 +105,6 @@ s64 GetLaunchTimestamp(u64 title_id) {
     if (it != g_cache.end()) {
         return it->second;
     }
-    // we need a timestamp, i decided on 01/01/2026 00:00
     return 1767225600;
 }
 
@@ -119,4 +118,4 @@ u64 GetLaunchCount(u64 title_id) {
     return 0;
 }
 
-} // namespace Core::LaunchTimestampCache
+}

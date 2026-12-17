@@ -20,17 +20,6 @@ namespace Vulkan {
 class Device;
 class Scheduler;
 
-/// AMD FidelityFX Super Resolution 3 (FSR 3) Frame Generation pipeline.
-/// Uses compute-based optical flow and bilateral frame interpolation
-/// to synthesize intermediate frames without requiring engine motion vectors.
-///
-/// Optimizations:
-///  - Quarter-resolution optical flow (16├ù fewer compute invocations)
-///  - Shared-memory tile caching in both shaders
-///  - Early-out for static pixels (skip diamond search)
-///  - Duplicate-frame detection (skip optical flow entirely)
-///  - Precise pipeline barriers instead of full-pipeline TransitionImageLayout
-///  - Descriptor-write caching (only update when image views change)
 class Fsr3FrameGen {
 public:
     explicit Fsr3FrameGen(const Device& device, MemoryAllocator& memory_allocator,
@@ -54,7 +43,7 @@ private:
 
     MemoryAllocator& m_allocator;
     VkExtent2D m_extent;
-    VkExtent2D m_flow_extent;   // half-res for optical flow
+    VkExtent2D m_flow_extent;
     VkFormat m_format;
 
     vk::Sampler m_linear_sampler;
@@ -74,25 +63,22 @@ private:
     std::optional<DescriptorPool> m_interp_pool;
     DescriptorAllocator m_interp_allocator;
 
-    // History and motion vector images
     vk::Image m_history_image;
     vk::ImageView m_history_view;
 
     vk::Image m_motion_image;
     vk::ImageView m_motion_view;
 
-    // Store the last current-frame view for descriptor caching
     vk::Image m_current_image;
     vk::ImageView m_current_view;
 
     bool m_initialized{};
     bool m_has_history{};
 
-    // Duplicate-frame detection: skip optical flow when the frame hasn't changed
     u64 m_last_frame_count{};
     bool m_flow_valid{};
 
     bool m_flow_descriptors_initialized{};
 };
 
-} // namespace Vulkan
+}

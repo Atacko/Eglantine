@@ -24,4 +24,4 @@ u32 GenericPatchElement(Patch patch) {
     return (static_cast<u32>(patch) - static_cast<u32>(Patch::Component0)) % 4;
 }
 
-} // namespace Shader::IR
+}

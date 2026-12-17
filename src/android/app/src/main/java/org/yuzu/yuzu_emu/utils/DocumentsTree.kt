@@ -78,10 +78,6 @@ class DocumentsTree {
         return parent.children[filename]
     }
 
-    /**
-     * Construct current level directory tree
-     * @param parent parent node of this level
-     */
     private fun structTree(parent: DocumentsNode) {
         val documents = FileUtil.listFiles(parent.uri!!)
         for (document in documents) {

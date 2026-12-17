@@ -27,13 +27,11 @@ struct GameDetailsInfo {
 struct GameAddOn {
     QString name;
     QString version;
-    /// Entry used in Settings::values.disabled_addons when this add-on is off.
     QString key;
     bool is_update = false;
     bool enabled = true;
 };
 
-/// Details that need disk access, loaded off the UI thread after the panel opens.
 struct GameDetailsExtras {
     u64 program_id = 0;
     QString path;

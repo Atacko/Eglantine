@@ -23,7 +23,7 @@ enum class AccType {
     IC,
     DCZVA,
     AT,
-    SWAP,  // TODO: Remove
+    SWAP,
 };
 
-}  // namespace Dynarmic::IR
+}

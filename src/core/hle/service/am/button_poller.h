@@ -20,7 +20,7 @@ class EmulatedController;
 }
 
 class System;
-} // namespace Core
+}
 
 namespace Service::AM {
 
@@ -46,4 +46,4 @@ private:
     bool m_power_button_long_sent : 1 = false;
 };
 
-} // namespace Service::AM
+}

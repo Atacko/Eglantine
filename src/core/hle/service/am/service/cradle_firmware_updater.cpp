@@ -52,4 +52,4 @@ Result ICradleFirmwareUpdater::GetCradleDeviceInfoChangeEvent(
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

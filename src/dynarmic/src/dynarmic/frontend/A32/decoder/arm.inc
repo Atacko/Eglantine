@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
-// DO NOT REORDER
 
 INST(arm_CLREX, "CLREX", "11110101011111111111000000011111")
 INST(arm_SETEND, "SETEND", "1111000100000001000000e000000000")

@@ -25,7 +25,7 @@ class KProcess;
 namespace Core::Timing {
 class CoreTiming;
 struct EventType;
-} // namespace Core::Timing
+}
 
 namespace Core::Memory {
 
@@ -53,8 +53,6 @@ private:
     mutable u64 cached_process_id{};
 };
 
-// Intermediary class that parses a text file or other disk format for storing cheats into a
-// CheatList object, that can be used for execution.
 class CheatParser {
 public:
     virtual ~CheatParser();
@@ -62,7 +60,6 @@ public:
     [[nodiscard]] virtual std::vector<CheatEntry> Parse(std::string_view data) const = 0;
 };
 
-// CheatParser implementation that parses text files
 class TextCheatParser final : public CheatParser {
 public:
     ~TextCheatParser() override;
@@ -70,7 +67,6 @@ public:
     [[nodiscard]] std::vector<CheatEntry> Parse(std::string_view data) const override;
 };
 
-// Class that encapsulates a CheatList and manages its interaction with memory and CoreTiming
 class CheatEngine final {
 public:
     CheatEngine(System& system_, std::vector<CheatEntry> cheats_,
@@ -96,4 +92,4 @@ private:
     Core::System& system;
 };
 
-} // namespace Core::Memory
+}

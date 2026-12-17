@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <cstring>
 
-// Before any Vulkan header: those pull in Xlib, whose Success macro breaks nvdata.h.
 #include "video_core/renderer_vulkan/vk_dlss_network_probe.h"
 
 #include "video_core/host_shaders/dlss_network_probe_comp_spv.h"
@@ -83,13 +82,10 @@ constexpr DescriptorBankInfo BANK_INFO{
     .score = 3,
 };
 
-/// A block's output brightness may differ from its input's by this share of the input (plus a
-/// floor for dark blocks) before it counts as mismatched. Working networks stay below 0.5 in every
-/// block of Fortune's Weave's title and Kunlun Base; frozen ones exceed it in 6-10% of the blocks.
 constexpr f32 MISMATCH = 0.5f;
 constexpr f32 DARK_FLOOR = 0.01f;
 
-} // Anonymous namespace
+}
 
 DlssNetworkProbe::DlssNetworkProbe(const Device& device_, Scheduler& scheduler_,
                                    DescriptorPool& descriptor_pool,
@@ -152,7 +148,6 @@ std::optional<VideoCore::GameDlssProbe> DlssNetworkProbe::Probe(VkImageView inpu
     descriptor_queue.AddBuffer(*results, SLOT_SIZE * next, SLOT_SIZE);
     const void* const descriptor_data{descriptor_queue.UpdateData()};
     scheduler.Record([this, descriptor_data](vk::CommandBuffer cmdbuf) {
-        // The network's last pass and the game's draws wrote the images.
         const VkMemoryBarrier read_images{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -202,4 +197,4 @@ VideoCore::GameDlssProbe DlssNetworkProbe::Read(u32 slot) const {
     return probe;
 }
 
-} // namespace Vulkan
+}

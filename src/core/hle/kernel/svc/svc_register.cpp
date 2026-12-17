@@ -24,4 +24,4 @@ Result ReadWriteRegister64From32(Core::System& system, uint32_t* out_value, uint
     R_RETURN(ReadWriteRegister(system, out_value, address, mask, value));
 }
 
-} // namespace Kernel::Svc
+}

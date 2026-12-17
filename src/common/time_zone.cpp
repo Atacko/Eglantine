@@ -16,7 +16,6 @@
 
 namespace Common::TimeZone {
 
-// Time zone strings
 constexpr std::array timezones{
     "GMT",       "GMT",       "CET", "CST6CDT", "Cuba",    "EET",    "Egypt",     "Eire",
     "EST",       "EST5EDT",   "GB",  "GB-Eire", "GMT",     "GMT+0",  "GMT-0",     "GMT0",
@@ -34,15 +33,14 @@ std::string GetDefaultTimeZone() {
     return "GMT";
 }
 
-// Results are not comparable to seconds since Epoch
 static std::time_t TmSpecToSeconds(const struct std::tm& spec) {
-    const int year = spec.tm_year - 1; // Years up to now
+    const int year = spec.tm_year - 1;
     const int leap_years = year / 4 - year / 100;
     std::time_t cumulative = spec.tm_year;
-    cumulative = cumulative * 365 + leap_years + spec.tm_yday; // Years to days
-    cumulative = cumulative * 24 + spec.tm_hour;               // Days to hours
-    cumulative = cumulative * 60 + spec.tm_min;                // Hours to minutes
-    cumulative = cumulative * 60 + spec.tm_sec;                // Minutes to seconds
+    cumulative = cumulative * 365 + leap_years + spec.tm_yday;
+    cumulative = cumulative * 24 + spec.tm_hour;
+    cumulative = cumulative * 60 + spec.tm_min;
+    cumulative = cumulative * 60 + spec.tm_sec;
     return cumulative;
 }
 
@@ -51,7 +49,6 @@ std::chrono::seconds GetCurrentOffsetSeconds() {
     const std::tm local{*std::localtime(&t)};
     const std::tm gmt{*std::gmtime(&t)};
 
-    // gmt_seconds is a different offset than time(nullptr)
     const auto gmt_seconds = TmSpecToSeconds(gmt);
     const auto local_seconds = TmSpecToSeconds(local);
     const auto seconds_offset = local_seconds - gmt_seconds;
@@ -59,7 +56,6 @@ std::chrono::seconds GetCurrentOffsetSeconds() {
     return std::chrono::seconds{seconds_offset};
 }
 
-// Key is [Hours * 100 + Minutes], multiplied by 100 if DST
 const static std::map<s64, const char*> off_timezones = {
     {530, "Asia/Calcutta"},          {930, "Australia/Darwin"},     {845, "Australia/Eucla"},
     {103000, "Australia/Adelaide"},  {1030, "Australia/Lord_Howe"}, {630, "Indian/Cocos"},
@@ -90,8 +86,6 @@ std::string FindSystemTimeZone() {
         LOG_ERROR(Common, "Time zone {} not handled, defaulting to hour offset.", tz_index);
     }
 
-    // For some reason the Etc/GMT times are reversed. GMT+6 contains -21600 as its offset,
-    // -6 hours instead of +6 hours, so these signs are purposefully reversed to fix it.
     std::string postfix{""};
     if (hours > 0) {
         postfix = fmt::format("-{:d}", std::abs(hours));
@@ -102,4 +96,4 @@ std::string FindSystemTimeZone() {
     return fmt::format("Etc/GMT{:s}", postfix);
 }
 
-} // namespace Common::TimeZone
+}

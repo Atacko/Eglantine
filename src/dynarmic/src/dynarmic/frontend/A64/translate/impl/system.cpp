@@ -13,28 +13,16 @@
 
 namespace Dynarmic::A64 {
 
-// Register encodings used by MRS and MSR.
-// Order of fields: op0, CRn, op1, op2, CRm.
 enum class SystemRegisterEncoding : u32 {
-    // Counter-timer Frequency register
     CNTFRQ_EL0 = 0b11'1110'011'000'0000,
-    // Counter-timer Physical Count register
     CNTPCT_EL0 = 0b11'1110'011'001'0000,
-    // Counter-timer Virtual Count register
     CNTVCT_EL0 = 0b11'1110'011'010'0000,
-    // Cache Type Register
     CTR_EL0 = 0b11'0000'011'001'0000,
-    // Data Cache Zero ID register
     DCZID_EL0 = 0b11'0000'011'111'0000,
-    // Floating-point Control Register
     FPCR = 0b11'0100'011'000'0100,
-    // Floating-point Status Register
     FPSR = 0b11'0100'011'001'0100,
-    // NZCV, Condition Flags
     NZCV = 0b11'0100'011'000'0010,
-    // Read/Write Software Thread ID Register
     TPIDR_EL0 = 0b11'1101'011'010'0000,
-    // Read-Only Software Thread ID Register
     TPIDRRO_EL0 = 0b11'1101'011'011'0000,
 };
 
@@ -81,12 +69,12 @@ bool TranslatorVisitor::SEVL() {
     return RaiseException(Exception::SendEventLocal);
 }
 
-bool TranslatorVisitor::CLREX(Imm<4> /*CRm*/) {
+bool TranslatorVisitor::CLREX(Imm<4> ) {
     ir.ClearExclusive();
     return true;
 }
 
-bool TranslatorVisitor::DSB(Imm<4> /*CRm*/) {
+bool TranslatorVisitor::DSB(Imm<4> ) {
     ir.DataSynchronizationBarrier();
     return true;
 }
@@ -104,7 +92,7 @@ bool TranslatorVisitor::DMB(Imm<4> CRm) {
     return true;
 }
 
-bool TranslatorVisitor::ISB(Imm<4> /*CRm*/) {
+bool TranslatorVisitor::ISB(Imm<4> ) {
     ir.InstructionSynchronizationBarrier();
     ir.SetPC(ir.Imm64(ir.current_location->PC() + 4));
     ir.SetTerm(IR::Term::ReturnToDispatch{});
@@ -142,8 +130,6 @@ bool TranslatorVisitor::MRS(Imm<1> o0, Imm<3> op1, Imm<4> CRn, Imm<4> CRm, Imm<3
         return true;
     case SystemRegisterEncoding::CNTPCT_EL0:
     case SystemRegisterEncoding::CNTVCT_EL0:
-        // The emulated virtual counter has a zero offset from the physical counter.
-        // HACK: Ensure that this is the first instruction in the block it's emitted in, so the cycle count is most up-to-date.
         if (!ir.block.instructions.empty() && !options.wall_clock_cntpct) {
             ir.block.CycleCount()--;
             ir.SetTerm(IR::Term::LinkBlock{*ir.current_location});
@@ -176,4 +162,4 @@ bool TranslatorVisitor::MRS(Imm<1> o0, Imm<3> op1, Imm<4> CRn, Imm<4> CRm, Imm<3
     return UnallocatedEncoding();
 }
 
-}  // namespace Dynarmic::A64
+}

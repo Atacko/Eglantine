@@ -28,7 +28,6 @@ using namespace Texture;
 
 Fermi2D::Fermi2D(MemoryManager& memory_manager_) : memory_manager{memory_manager_} {
     sw_blitter = std::make_unique<Blitter::SoftwareBlitEngine>(memory_manager);
-    // Nvidia's OpenGL driver seems to assume these values
     regs.src.depth = 1;
     regs.dst.depth = 1;
 
@@ -97,10 +96,6 @@ void Fermi2D::Blit() {
     const auto& args = regs.pixels_from_memory;
     constexpr s64 null_derivative = 1ULL << 32;
     Surface src = regs.src;
-    // The byte size below drives both the delegation decision and the pitch alignment arithmetic,
-    // and the software blitter copies rows using it. Guessing four bytes for an undecodable
-    // format makes a pitch linear copy read past the end of the source, so refuse the blit
-    // instead of guessing.
     const auto src_pixel_format = VideoCore::Surface::TryPixelFormatFromRenderTargetFormat(src.format);
     if (!src_pixel_format) {
         static std::mutex mutex;
@@ -163,4 +158,4 @@ void Fermi2D::Blit() {
     }
 }
 
-} // namespace Tegra::Engines
+}

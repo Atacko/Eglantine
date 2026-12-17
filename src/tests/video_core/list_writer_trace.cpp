@@ -24,7 +24,7 @@ void Capture(Trace& trace, uintptr_t key, u64 previous, std::span<const u8> byte
     trace.FreezeCopy(key, previous + 1);
     trace.CompleteCopy(key, bytes);
 }
-} // namespace
+}
 
 TEST_CASE("List writer trace distinguishes changed command bytes from other page changes",
           "[list_writer_trace]") {

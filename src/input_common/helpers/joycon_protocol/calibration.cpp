@@ -27,12 +27,10 @@ Common::Input::DriverResult CalibrationProtocol::GetLeftJoyStickCalibration(
         result = HasUserCalibration(SpiAddress::USER_LEFT_MAGIC, has_user_calibration);
     }
 
-    // Read User defined calibration
     if (result == Common::Input::DriverResult::Success && has_user_calibration) {
         result = ReadSPI(SpiAddress::USER_LEFT_DATA, spi_calibration);
     }
 
-    // Read Factory calibration
     if (result == Common::Input::DriverResult::Success && !has_user_calibration) {
         result = ReadSPI(SpiAddress::FACT_LEFT_DATA, spi_calibration);
     }
@@ -46,7 +44,6 @@ Common::Input::DriverResult CalibrationProtocol::GetLeftJoyStickCalibration(
         calibration.y.max = GetYAxisCalibrationValue(spi_calibration.max);
     }
 
-    // Set a valid default calibration if data is missing
     ValidateCalibration(calibration);
 
     return result;
@@ -64,12 +61,10 @@ Common::Input::DriverResult CalibrationProtocol::GetRightJoyStickCalibration(
         result = HasUserCalibration(SpiAddress::USER_RIGHT_MAGIC, has_user_calibration);
     }
 
-    // Read User defined calibration
     if (result == Common::Input::DriverResult::Success && has_user_calibration) {
         result = ReadSPI(SpiAddress::USER_RIGHT_DATA, spi_calibration);
     }
 
-    // Read Factory calibration
     if (result == Common::Input::DriverResult::Success && !has_user_calibration) {
         result = ReadSPI(SpiAddress::FACT_RIGHT_DATA, spi_calibration);
     }
@@ -83,7 +78,6 @@ Common::Input::DriverResult CalibrationProtocol::GetRightJoyStickCalibration(
         calibration.y.max = GetYAxisCalibrationValue(spi_calibration.max);
     }
 
-    // Set a valid default calibration if data is missing
     ValidateCalibration(calibration);
 
     return result;
@@ -100,12 +94,10 @@ Common::Input::DriverResult CalibrationProtocol::GetImuCalibration(MotionCalibra
         result = HasUserCalibration(SpiAddress::USER_IMU_MAGIC, has_user_calibration);
     }
 
-    // Read User defined calibration
     if (result == Common::Input::DriverResult::Success && has_user_calibration) {
         result = ReadSPI(SpiAddress::USER_IMU_DATA, spi_calibration);
     }
 
-    // Read Factory calibration
     if (result == Common::Input::DriverResult::Success && !has_user_calibration) {
         result = ReadSPI(SpiAddress::FACT_IMU_DATA, spi_calibration);
     }
@@ -137,7 +129,6 @@ Common::Input::DriverResult CalibrationProtocol::GetRingCalibration(RingCalibrat
                                                                     s16 current_value) {
     constexpr s16 DefaultRingRange{800};
 
-    // TODO: Get default calibration form ring itself
     if (ring_data_max == 0 && ring_data_min == 0) {
         ring_data_max = current_value + DefaultRingRange;
         ring_data_min = current_value - DefaultRingRange;
@@ -221,4 +212,4 @@ s16 CalibrationProtocol::ValidateValue(s16 value, s16 default_value) const {
     return value;
 }
 
-} // namespace InputCommon::Joycon
+}

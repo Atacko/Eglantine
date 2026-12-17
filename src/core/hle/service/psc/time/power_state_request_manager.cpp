@@ -50,4 +50,4 @@ bool PowerStateRequestManager::GetAndClearPowerStateRequest(u32& out_priority) {
     return had_request;
 }
 
-} // namespace Service::PSC::Time
+}

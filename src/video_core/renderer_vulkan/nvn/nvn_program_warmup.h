@@ -17,9 +17,6 @@
 
 namespace Vulkan::Nvn::Detail {
 
-/// The guest often creates a program seconds before it records the first draw.
-/// Learn common render states from this title's shader interfaces. The result
-/// is only a hint for warming Vulkan libraries, never a pipeline lookup key.
 class ProgramWarmup {
 public:
     using Stages = std::array<StageProgram, STAGE_COUNT>;
@@ -51,8 +48,6 @@ private:
     static constexpr size_t MAX_CHOICES = 8;
     static constexpr size_t SCAN_LIMIT = 64;
 
-    // Keep the fragment output mask in both keys. A depth-only pass and a colour
-    // pass can use identical meshes and still need completely different libraries.
     template <size_t N>
     struct Interface {
         std::array<u8, N> inputs;
@@ -95,4 +90,4 @@ private:
     std::deque<Candidate> pending;
 };
 
-} // namespace Vulkan::Nvn::Detail
+}

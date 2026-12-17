@@ -124,48 +124,36 @@ public:
     Inst& operator=(Inst&&) = delete;
     Inst(Inst&&) = delete;
 
-    /// Get the number of uses this instruction has.
     [[nodiscard]] int UseCount() const noexcept {
         return use_count;
     }
 
-    /// Determines whether this instruction has uses or not.
     [[nodiscard]] bool HasUses() const noexcept {
         return use_count > 0;
     }
 
-    /// Get the opcode this microinstruction represents.
     [[nodiscard]] IR::Opcode GetOpcode() const noexcept {
         return op;
     }
 
-    /// Determines if there is a pseudo-operation associated with this instruction.
     [[nodiscard]] bool HasAssociatedPseudoOperation() const noexcept {
         return associated_insts != nullptr;
     }
 
-    /// Determines whether or not this instruction may have side effects.
     [[nodiscard]] bool MayHaveSideEffects() const noexcept;
 
-    /// Determines whether or not this instruction is a pseudo-instruction.
-    /// Pseudo-instructions depend on their parent instructions for their semantics.
     [[nodiscard]] bool IsPseudoInstruction() const noexcept;
 
-    /// Determines if all arguments of this instruction are immediates.
     [[nodiscard]] bool AreAllArgsImmediates() const;
 
-    /// Gets a pseudo-operation associated with this instruction
     [[nodiscard]] Inst* GetAssociatedPseudoOperation(IR::Opcode opcode);
 
-    /// Get the type this instruction returns.
     [[nodiscard]] IR::Type Type() const;
 
-    /// Get the number of arguments this instruction has.
     [[nodiscard]] size_t NumArgs() const {
         return op == IR::Opcode::Phi ? phi_args.size() : NumArgsOf(op);
     }
 
-    /// Get the value of a given argument index.
     [[nodiscard]] Value Arg(size_t index) const noexcept {
         if (op == IR::Opcode::Phi) {
             return phi_args[index].second;
@@ -174,15 +162,11 @@ public:
         }
     }
 
-    /// Set the value of a given argument index.
     void SetArg(size_t index, Value value);
 
-    /// Get a pointer to the block of a phi argument.
     [[nodiscard]] Block* PhiBlock(size_t index) const;
-    /// Add phi operand to a phi instruction.
     void AddPhiOperand(Block* predecessor, const Value& value);
 
-    /// Orders the Phi arguments from farthest away to nearest.
     void OrderPhiArgs();
 
     void Invalidate();
@@ -206,26 +190,20 @@ public:
         std::memcpy(&flags, &value, sizeof(value));
     }
 
-    /// Intrusively store the host definition of this instruction.
     template <typename DefinitionType>
     void SetDefinition(DefinitionType def) {
         definition = std::bit_cast<u32>(def);
     }
 
-    /// Return the intrusively stored host definition of this instruction.
     template <typename DefinitionType>
     [[nodiscard]] DefinitionType Definition() const noexcept {
         return std::bit_cast<DefinitionType>(definition);
     }
 
-    /// Destructively remove one reference count from the instruction
-    /// Useful for register allocation
     void DestructiveRemoveUsage() {
         --use_count;
     }
 
-    /// Destructively add usages to the instruction
-    /// Useful for register allocation
     void DestructiveAddUsage(int count) {
         use_count += count;
     }
@@ -407,4 +385,4 @@ inline f64 Value::F64() const {
     return inst.GetOpcode() == Opcode::Phi;
 }
 
-} // namespace Shader::IR
+}

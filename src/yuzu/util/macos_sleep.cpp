@@ -25,4 +25,4 @@ void AllowSleep(u32 assertion_id) {
     IOPMAssertionRelease(assertion_id);
 }
 
-} // namespace MacOS
+}

@@ -17,8 +17,6 @@
 
 namespace Kernel {
 
-// NOTE: Nintendo's implementation does not have the "is_secure_resource" field, and instead uses
-// virtual IsSecureResource().
 
 class KSystemResource : public KAutoObject {
     KERNEL_AUTOOBJECT_TRAITS(KSystemResource, KAutoObject);
@@ -92,7 +90,6 @@ class KSecureSystemResource final
 public:
     explicit KSecureSystemResource(KernelCore& kernel)
         : KAutoObjectWithSlabHeap<KSecureSystemResource, KSystemResource>(kernel) {
-        // Mark ourselves as being a secure resource.
         this->SetSecureResource();
     }
 
@@ -137,4 +134,4 @@ private:
     size_t m_resource_size{};
 };
 
-} // namespace Kernel
+}

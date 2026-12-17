@@ -28,8 +28,6 @@ using Shader::Backend::SPIRV::COOPERATIVE_HMMA_TEST_LANE_WORDS;
 constexpr u32 LANES = GuestWarpSize;
 constexpr u32 BUFFER_WORDS = LANES * COOPERATIVE_HMMA_TEST_LANE_WORDS;
 
-/// The half-precision encoding of a small integer. Products and sums of the test's integers stay
-/// exact in half precision, so the results compare bit for bit, without any rounding involved.
 u16 IntegerToHalf(s32 value) {
     if (value == 0) {
         return 0;
@@ -52,7 +50,6 @@ struct Matrices {
 };
 
 Matrices MakeMatrices() {
-    // Every element differs from most others, so that any misplaced element changes the results.
     u32 state = 0x2545f491;
     const auto next = [&state] {
         state = state * 1664525U + 1013904223U;
@@ -86,8 +83,6 @@ Matrices MakeMatrices() {
     return m;
 }
 
-/// Writes one lane's guest registers, in the layout of mma.m16n8k16: with g = lane / 4 and
-/// t = lane % 4, a lane holds rows g and g + 8 of A, C and D, and column g of B.
 void WriteLane(const Matrices& m, u32 lane, std::span<u32> words) {
     const size_t g = lane >> 2;
     const size_t t = lane & 3;
@@ -106,7 +101,6 @@ void WriteLane(const Matrices& m, u32 lane, std::span<u32> words) {
 
 bool SameHalf(u32 got, s32 expected) {
     const u32 want = IntegerToHalf(expected);
-    // A sum that cancels to zero may have either sign.
     return got == want || (expected == 0 && (got & 0x7fff) == 0);
 }
 
@@ -243,8 +237,6 @@ bool RunTest(const Device& device) {
     };
     logical.UpdateDescriptorSets(write, {});
 
-    // Its own submission: this runs while the renderer is being built, before the scheduler can
-    // flush (it needs the query cache) and before anything else submits to the queue.
     const vk::CommandPool command_pool = logical.CreateCommandPool(VkCommandPoolCreateInfo{
         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
         .pNext = nullptr,
@@ -305,7 +297,7 @@ bool RunTest(const Device& device) {
     return true;
 }
 
-} // Anonymous namespace
+}
 
 bool TestCooperativeHmma(const Device& device) {
     try {
@@ -319,4 +311,4 @@ bool TestCooperativeHmma(const Device& device) {
     }
 }
 
-} // namespace Vulkan
+}

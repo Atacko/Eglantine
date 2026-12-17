@@ -23,7 +23,6 @@ public:
     MultiWaitHolder* WaitAny(Kernel::KernelCore& kernel);
     MultiWaitHolder* TryWaitAny(Kernel::KernelCore& kernel);
     MultiWaitHolder* TimedWaitAny(Kernel::KernelCore& kernel, s64 timeout_ns);
-    // TODO: SdkReplyAndReceive?
 
     void MoveAll(MultiWait* other);
 
@@ -36,4 +35,4 @@ private:
     ListType m_wait_list{};
 };
 
-} // namespace Service
+}

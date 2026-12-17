@@ -40,7 +40,6 @@ struct GuestContext {
     ArmNce* parent{};
 };
 
-// Verify assembly offsets.
 static_assert(offsetof(GuestContext, sp) == GuestContextSp);
 static_assert(offsetof(GuestContext, host_ctx) == GuestContextHostContext);
 static_assert(offsetof(HostContext, host_sp) == HostContextSpTpidrEl0);
@@ -49,4 +48,4 @@ static_assert(offsetof(HostContext, host_tpidr_el0) == HostContextTpidrEl0);
 static_assert(offsetof(HostContext, host_saved_regs) == HostContextRegs);
 static_assert(offsetof(HostContext, host_saved_vregs) == HostContextVregs);
 
-} // namespace Core
+}

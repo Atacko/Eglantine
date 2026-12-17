@@ -17,11 +17,11 @@ class Inst;
 class LocationDescriptor;
 enum class Cond;
 enum class Opcode;
-}  // namespace Dynarmic::IR
+}
 
 namespace Dynarmic::A32 {
 class Coprocessor;
-}  // namespace Dynarmic::A32
+}
 
 namespace Dynarmic::Backend::LoongArch64 {
 
@@ -52,4 +52,4 @@ void EmitIR(lagoon_assembler_t& as, EmitContext& ctx, IR::Inst* inst);
 
 EmittedBlockInfo EmitLoongArch64(lagoon_assembler_t& as, IR::Block block, const EmitConfig& emit_conf);
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

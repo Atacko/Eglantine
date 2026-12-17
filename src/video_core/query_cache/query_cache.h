@@ -307,11 +307,9 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
              ? !Settings::IsGPULevelHigh()
              : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) &&
         is_fence;
-    // Fits beside query_location and is_synced: the capture stays within the SBO limit below.
     const u16 settle_slot = static_cast<u16>(Tegra::Nx2AsyncReportSlot(cpu_addr));
     auto operation_fn = [this, query_base = query, pointer, query_location, is_synced,
                          settle_slot] {
-        // Whatever path this takes, the slot's result write is done when it returns.
         struct Settle {
             u16 slot;
             ~Settle() {
@@ -546,10 +544,8 @@ bool QueryCacheBase<Traits>::AccelerateHostConditionalRendering() {
     }
 }
 
-// Async downloads
 template <typename Traits>
 void QueryCacheBase<Traits>::CommitAsyncFlushes() {
-    // Make sure to have the results synced in Host.
     NotifyWFI();
 
     u64 mask{};
@@ -639,7 +635,6 @@ void QueryCacheBase<Traits>::PopAsyncFlushes() {
     }
 }
 
-// Invalidation
 
 template <typename Traits>
 void QueryCacheBase<Traits>::InvalidateQuery(QueryCacheBase<Traits>::QueryLocation location) {
@@ -782,4 +777,4 @@ void QueryCacheBase<Traits>::RequestGuestHostSync() {
     impl->rasterizer.ReleaseFences();
 }
 
-} // namespace VideoCommon
+}

@@ -136,7 +136,7 @@ Id BroadcastLane(EmitContext& ctx, Id value, u32 lane) {
     }
     return result;
 }
-} // Anonymous namespace
+}
 
 Id EmitLaneId(EmitContext& ctx) {
     if ((ctx.stage == Stage::Task || ctx.stage == Stage::Mesh) &&
@@ -383,4 +383,4 @@ Id EmitDPdyCoarse(EmitContext& ctx, Id op_a) {
     return ctx.OpDPdyCoarse(ctx.F32[1], op_a);
 }
 
-} // namespace Shader::Backend::SPIRV
+}

@@ -34,7 +34,6 @@ namespace Network {
 class SocketBase;
 class Socket;
 
-/// Error code for network functions
 enum class Errno {
     SUCCESS,
     BADF,
@@ -76,10 +75,8 @@ enum class GetAddrInfoError {
     OTHER,
 };
 
-/// Cross-platform poll fd structure
 
 enum class PollEvents : u16 {
-    // Using Pascal case because IN is a macro on Windows.
     In = 1 << 0,
     Pri = 1 << 1,
     Out = 1 << 2,
@@ -107,8 +104,6 @@ public:
 
 void CancelPendingSocketOperations();
 void RestartSocketOperations();
-/// Whether socket operations are cancelled, as on emulation shutdown. Waits that no host socket
-/// operation wakes, such as deferred bsd requests, check this to end.
 bool SocketOperationsCancelled();
 
 #ifdef _WIN32
@@ -124,18 +119,13 @@ constexpr IPv4Address TranslateIPv4(in_addr addr) {
 }
 #endif
 
-/// @brief Returns host's IPv4 address
-/// @return human ordered IPv4 address (e.g. 192.168.0.1) as an array
 std::optional<IPv4Address> GetHostIPv4Address();
 
-/// @brief Returns the fake IPv4 address of the joined room, the emulated network while in a room
-/// @return nullopt outside a room and while still joining it
 std::optional<IPv4Address> GetRoomIPv4Address();
 
 std::string IPv4AddressToString(IPv4Address ip_addr);
 u32 IPv4AddressToInteger(IPv4Address ip_addr);
 
-// named to avoid name collision with Windows macro
 std::variant<std::vector<AddrInfo>, GetAddrInfoError> GetAddressInfo(const std::string& host, const std::optional<std::string>& service);
 
-} // namespace Network
+}

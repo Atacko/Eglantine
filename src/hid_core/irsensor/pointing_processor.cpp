@@ -23,4 +23,4 @@ void PointingProcessor::SetConfig(Core::IrSensor::PackedPointingProcessorConfig 
     current_config.window_of_interest = config.window_of_interest;
 }
 
-} // namespace Service::IRS
+}

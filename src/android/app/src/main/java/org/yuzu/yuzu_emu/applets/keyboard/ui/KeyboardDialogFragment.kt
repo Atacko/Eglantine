@@ -24,13 +24,11 @@ class KeyboardDialogFragment : DialogFragment() {
         binding = DialogEditTextBinding.inflate(layoutInflater)
         config = requireArguments().serializable(CONFIG)!!
 
-        // Set up the input
         binding.editText.hint = config.initial_text
         binding.editText.isSingleLine = !config.enable_return_button
         binding.editText.filters =
             arrayOf<InputFilter>(InputFilter.LengthFilter(config.max_text_length))
 
-        // Handle input type
         var inputType: Int
         when (config.type) {
             SoftwareKeyboard.SwkbdType.Normal.ordinal,

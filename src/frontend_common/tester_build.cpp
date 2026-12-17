@@ -166,7 +166,7 @@ bool SamePath(const fs::path& a, const fs::path& b) {
            });
 }
 
-} // namespace
+}
 
 std::string Source::ToString() const {
     return kind == Kind::Branch ? "branch:" + branch : "pr:" + std::to_string(pr);
@@ -371,7 +371,6 @@ bool MoveRoot(const Layout& from, const Layout& to, State& state, std::error_cod
         ec = std::make_error_code(std::errc::invalid_argument);
         return false;
     }
-    // The build folder's cache names its own path; the lock belongs to the builder.
     const auto skipped = [&](const fs::path& entry) {
         return SamePath(entry, from.build) || entry.filename() == "builder.lock";
     };
@@ -488,7 +487,7 @@ const char* ConfigureKey(Platform platform) {
     }
     return "linux";
 }
-} // namespace
+}
 
 namespace {
 
@@ -502,7 +501,6 @@ bool IsName(std::string_view text, bool allow_extra) {
     });
 }
 
-// Package names and winget ids.
 bool IsPackageName(std::string_view text) {
     return IsName(text, true);
 }
@@ -523,7 +521,6 @@ bool IsConfigureFlag(std::string_view text) {
     return (text.starts_with("-D") || text.starts_with("-G")) && !HasControlCharacter(text);
 }
 
-// Digits and dots, as vswhere takes them.
 bool IsVersion(std::string_view text) {
     return !text.empty() && text.size() <= 20 && IsDigit(text.front()) &&
            std::ranges::all_of(text, [](char c) { return IsDigit(c) || c == '.'; });
@@ -535,7 +532,6 @@ bool IsSha256(std::string_view text) {
     });
 }
 
-// Missing is fine and gives nothing; anything but an array of strings that pass `valid` is not.
 bool ReadList(const json& object, const char* key, bool (*valid)(std::string_view),
               std::vector<std::string>& out) {
     const auto it = object.find(key);
@@ -563,7 +559,6 @@ bool ReadString(const json& object, const char* key, std::string& out) {
     return true;
 }
 
-// A path inside an archive: relative, without "..", and empty is the archive root.
 bool IsArchivePath(std::string_view text) {
     if (HasControlCharacter(text) || text.starts_with('/') || text.starts_with('\\') ||
         text.find(':') != std::string_view::npos) {
@@ -690,7 +685,7 @@ bool ParseLinuxPackages(const json& root, std::map<PackageManager, PackageList>&
     return true;
 }
 
-} // namespace
+}
 
 std::optional<Recipe> ParseRecipe(std::string_view text, Platform platform) {
     const auto root = json::parse(text, nullptr, false);
@@ -766,7 +761,6 @@ fs::path FindProgram(std::string_view name, std::string_view path_env) {
         for (const auto& candidate : names) {
             const auto file = PathFromUtf8(dir) / PathFromUtf8(candidate);
             std::error_code ec;
-            // symlink_status: status fails on an app execution alias such as winget.
             if (fs::is_regular_file(file, ec) ||
                 fs::is_regular_file(fs::symlink_status(file, ec))) {
                 return file;
@@ -1163,7 +1157,6 @@ bool CompilerChanged(const fs::path& configured, const fs::path& wanted) {
     if (configured.empty() || wanted.empty()) {
         return false;
     }
-    // CMake stores forward slashes; Windows paths compare without regard to case.
     const auto normal = [](const fs::path& path) {
         auto text = PathToUtf8(path.lexically_normal());
         std::ranges::replace(text, '\\', '/');
@@ -1206,7 +1199,6 @@ bool WriteStamp(const Layout& layout, const Source& source, std::string_view sha
         ec = std::make_error_code(std::errc::io_error);
         return false;
     }
-    // A stale release stamp would make the build report itself as a release.
     fs::remove(layout.src / "GIT-RELEASE", ec);
     return !ec;
 }
@@ -1220,7 +1212,6 @@ std::vector<Step> BuildSteps(const BuildRequest& request) {
                                           "-G",
                                           "Ninja",
                                           "-DCMAKE_MAKE_PROGRAM=" + PathToUtf8(request.tools.ninja)};
-    // The recipe cannot pick the generator, the make program or the repository updates come from.
     for (const auto& flag : request.recipe.configure) {
         if (!flag.starts_with("-G") && !flag.starts_with("-DEGLANTINE_UPDATE_REPO") &&
             !flag.starts_with("-DEGLANTINE_RELEASE_PLATFORM") &&
@@ -1400,7 +1391,7 @@ s64 NowSeconds() {
         .count();
 }
 
-} // namespace
+}
 
 bool WriteInstallInfo(const fs::path& install_dir, const Source& source, std::string_view sha,
                       s64 built_at, bool version_manager, std::error_code& ec) {
@@ -1456,9 +1447,6 @@ InstallInfo ReadInstallInfo(const fs::path& install_dir, const State& state) {
         std::error_code ec;
         const auto written = fs::last_write_time(InstalledExe(install_dir), ec);
         if (!ec) {
-            // Apple Clang's libc++ has no std::chrono::clock_cast: map the file clock onto
-            // the system clock from the two "now"s (the gap between them is far below
-            // the seconds precision this timestamp needs).
             const auto sys_written =
                 std::chrono::system_clock::now() + (written - fs::file_time_type::clock::now());
             info.built_at = std::chrono::duration_cast<std::chrono::seconds>(
@@ -1470,7 +1458,6 @@ InstallInfo ReadInstallInfo(const fs::path& install_dir, const State& state) {
 }
 
 bool HasVersionManager(const fs::path& exe) {
-    // The class name is in the Qt meta object of every build that has the dialog.
     constexpr std::string_view marker = "VersionManagerDialog";
     std::ifstream stream{exe, std::ios::binary};
     std::string buffer(std::size_t{1} << 20, '\0');
@@ -1481,7 +1468,6 @@ bool HasVersionManager(const fs::path& exe) {
         if (std::string_view{buffer.data(), size}.find(marker) != std::string_view::npos) {
             return true;
         }
-        // Keep the tail, in case the marker straddles two reads.
         kept = std::min(size, marker.size() - 1);
         std::memmove(buffer.data(), buffer.data() + size - kept, kept);
     }
@@ -1658,7 +1644,6 @@ LaunchAction DecideLaunch(const State& state, bool self_is_tester, bool release_
     if (!state.source || self_is_tester || release_flag) {
         return LaunchAction::RunRelease;
     }
-    // Without an install, this exe stands in for the build of its own commit.
     const bool self_is_build = !install_exists && self_commit && !self_commit->empty();
     if (!state.start_tester && !self_is_build) {
         return LaunchAction::RunRelease;
@@ -1709,4 +1694,4 @@ bool RemoveAll(const Layout& layout, std::error_code& ec) {
     return !ec;
 }
 
-} // namespace TesterBuild
+}

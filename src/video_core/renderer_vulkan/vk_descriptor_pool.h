@@ -30,15 +30,15 @@ struct DescriptorBank;
 struct DescriptorBankInfo {
     [[nodiscard]] bool IsSuperset(const DescriptorBankInfo& subset) const noexcept;
 
-    u32 uniform_buffers{}; ///< Number of uniform buffer descriptors
-    u32 storage_buffers{}; ///< Number of storage buffer descriptors
-    u32 texture_buffers{}; ///< Number of texture buffer descriptors
-    u32 image_buffers{};   ///< Number of image buffer descriptors
-    u32 textures{};        ///< Number of texture descriptors
-    u32 images{};          ///< Number of image descriptors
-    u32 sampled_images{};  ///< Number of sampled image descriptors (without a sampler)
-    u32 samplers{};        ///< Number of sampler descriptors
-    s32 score{};           ///< Number of descriptors in total
+    u32 uniform_buffers{};
+    u32 storage_buffers{};
+    u32 texture_buffers{};
+    u32 image_buffers{};
+    u32 textures{};
+    u32 images{};
+    u32 sampled_images{};
+    u32 samplers{};
+    s32 score{};
 };
 
 class DescriptorAllocator final : public ResourcePool {
@@ -71,9 +71,6 @@ private:
     std::vector<vk::DescriptorSets> sets;
 };
 
-/// Descriptor set and pipeline layouts shared by every pipeline with the same bindings. They live
-/// until the device goes; pipelines only hold their handles (one layout per pipeline cost ~28 KiB
-/// of driver memory each, with ~90% duplicates in Ocarina of Time).
 class ComputePipelineLayoutCache {
 public:
     struct Entry {
@@ -81,9 +78,6 @@ public:
         vk::PipelineLayout pipeline;
     };
 
-    /// Everything layout creation reads that can differ between pipelines on one device: the set
-    /// flags, the stages and size of the push constant range (from compute, mesh and mesh
-    /// emulation) and each binding. Bindings never carry immutable samplers.
     static std::vector<u32> MakeKey(bool use_push_descriptor, bool use_descriptor_buffer,
                                     bool is_compute, bool uses_mesh, bool mesh_emulation,
                                     std::span<const VkDescriptorSetLayoutBinding> bindings) {
@@ -144,4 +138,4 @@ private:
     std::vector<std::unique_ptr<DescriptorBank>> banks;
 };
 
-} // namespace Vulkan
+}

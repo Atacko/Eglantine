@@ -38,4 +38,4 @@ void ControllerBase::SetAppletResource(std::shared_ptr<AppletResource> resource,
     shared_mutex = resource_mutex;
 }
 
-} // namespace Service::HID
+}

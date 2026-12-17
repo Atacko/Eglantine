@@ -91,4 +91,4 @@ private:
     AccelerateDMA m_accelerate_dma;
 };
 
-} // namespace Null
+}

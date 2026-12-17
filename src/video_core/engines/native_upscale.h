@@ -50,4 +50,4 @@ std::optional<std::pair<u32, u32>> FindNativeUpscaleSlots(
     return std::nullopt;
 }
 
-} // namespace Tegra::Engines
+}

@@ -22,17 +22,13 @@ template class Setting<u32>;
 template class Setting<u8, true>;
 template class Setting<u8>;
 template class Setting<unsigned long long>;
-} // namespace Settings
+}
 #endif
 
 namespace FS = Common::FS;
 
 namespace UISettings {
 
-// This shouldn't have anything except static initializers (no functions). So
-// QKeySequence(...).toString() is NOT ALLOWED HERE.
-// This must be in alphabetical order according to action name as it must have the same order as
-// UISetting::values.shortcuts, which is alphabetically ordered.
 // clang-format off
 const std::array<Shortcut, 32> default_hotkeys{{
     {QStringLiteral(QT_TRANSLATE_NOOP("Hotkeys", "Audio Mute/Unmute")).toStdString(),          QStringLiteral(QT_TRANSLATE_NOOP("Hotkeys", "Main Window")).toStdString(), {std::string("Ctrl+M"),  std::string("Home+Dpad_Right"), Qt::WindowShortcut, false}},
@@ -108,7 +104,6 @@ u32 CalculateWidth(u32 height, Settings::AspectRatio ratio) {
         return height * 16 / 10;
     case Settings::AspectRatio::R16_9:
     case Settings::AspectRatio::Stretch:
-        // TODO: Move this function wherever appropriate to implement Stretched aspect
         break;
     }
     return height * 16 / 9;
@@ -156,7 +151,6 @@ void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig) {
     const auto window_state_config_loc =
         FS::PathToUTF8String(FS::GetEdenPath(FS::EdenPath::ConfigDir) / "window_state.ini");
 
-    // Migrate window state from old location
     if (!FS::Exists(window_state_config_loc) && qtConfig->Exists("UI", "UILayout\\geometry")) {
         const auto config_loc =
             FS::PathToUTF8String(FS::GetEdenPath(FS::EdenPath::ConfigDir) / "qt-config.ini");
@@ -187,4 +181,4 @@ void RestoreWindowState(std::unique_ptr<QtConfig>& qtConfig) {
     values.game_properties_size = config.value(QStringLiteral("gamePropertiesSize")).toSize();
 }
 
-} // namespace UISettings
+}

@@ -32,7 +32,6 @@ public:
         }
         Chunk& root{chunks.front()};
         if (root.used_objects == root.num_objects) {
-            // Root chunk has been filled, squash allocations into it
             const size_t total_objects{root.num_objects + new_chunk_size * (chunks.size() - 1)};
             chunks.clear();
             chunks.emplace_back(total_objects);
@@ -78,9 +77,6 @@ private:
             Release();
         }
 
-        // Destroys the objects themselves: Storage's destructor is empty on purpose (the union
-        // also holds unused slots), so destroying the Storage elements would skip T's
-        // destructor and leak what the objects own (e.g. an IR::Inst's phi operand list).
         void Release() {
             for (size_t index = 0; index < used_objects; ++index) {
                 std::destroy_at(&storage[index].object);
@@ -111,4 +107,4 @@ private:
     size_t new_chunk_size{};
 };
 
-} // namespace Shader
+}

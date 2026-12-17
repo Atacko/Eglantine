@@ -43,4 +43,4 @@ private:
     u32 probe_failures{};
 };
 
-} // namespace Vulkan
+}

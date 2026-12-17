@@ -44,4 +44,4 @@ private:
     size_t memsize = 0;
 };
 
-}  // namespace Dynarmic::Backend::LoongArch64
+}

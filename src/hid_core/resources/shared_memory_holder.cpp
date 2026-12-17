@@ -47,4 +47,4 @@ SharedMemoryFormat* SharedMemoryHolder::GetAddress() {
 Kernel::KSharedMemory* SharedMemoryHolder::GetHandle() {
     return shared_memory;
 }
-} // namespace Service::HID
+}

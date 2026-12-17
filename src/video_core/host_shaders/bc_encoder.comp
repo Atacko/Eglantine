@@ -1,15 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Compresses one level of an RGBA8 image (the ASTC decoder's output) to BC1 or BC3, one 4x4 block
-// per invocation, so re-compressed ASTC never round-trips through the CPU. Colour endpoints are
-// the block's bounding box, oriented along the colours' covariance and inset by 1/16; each texel
-// takes the nearest palette entry. Values are encoded as stored (sRGB data stays sRGB, like the
-// CPU path).
-//
-// The VTX-HLE ASTC stand-ins (nvn_bc_encode.h) also ask for BC4 (red), BC5 (red and alpha into
-// red and green), BC1 that never uses the punch-through mode, and refined colour endpoints. The
-// emulated path's modes 0 and 1 without REFINE encode as they always did.
 
 #version 460 core
 #extension GL_GOOGLE_include_directive : require
@@ -29,11 +20,10 @@ layout (push_constant) uniform PushConstants {
     uint blocks_y;
     uint width;
     uint height;
-    uint mode; // MODE_* in the low bits, REFINE
-    uint out_offset; // in 8-byte units
+    uint mode;
+    uint out_offset;
 };
 
-/* the block's texels, and the accessor bcn_encode.glsl's encoders take them through */
 vec4 texels[16];
 
 vec4 Texel(int i) {
@@ -52,7 +42,6 @@ void main() {
     bool any_transparent = false;
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 4; ++x) {
-            // Edge blocks repeat the last row/column so padding doesn't widen the endpoints.
             const ivec2 coord = min(base + ivec2(x, y), last);
             texels[y * 4 + x] = imageLoad(source, ivec3(coord, int(id.z)));
             any_transparent = any_transparent || texels[y * 4 + x].a < 0.5;
@@ -61,10 +50,9 @@ void main() {
     const uint block = (id.z * blocks_y + id.y) * blocks_x + id.x;
     const uint kind = mode & MODE_MASK;
     const bool refine = SPEC_REFINE != 0u && (mode & REFINE) != 0u;
-    // The texels inside the level: the refined fit measures its error on them alone.
     const uvec2 inside = uvec2(clamp(ivec2(width, height) - base, ivec2(0), ivec2(4)));
     const uint row = (1u << inside.x) - 1u;
-    const uint real = row * (((1u << (4u * inside.y)) - 1u) / 15u); // the row in each nibble
+    const uint real = row * (((1u << (4u * inside.y)) - 1u) / 15u);
     if (kind == MODE_BC3) {
         blocks[out_offset + block * 2u] = EncodeAlpha();
         blocks[out_offset + block * 2u + 1u] =

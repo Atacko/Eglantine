@@ -39,4 +39,4 @@ private:
     T& m_lock;
 };
 
-} // namespace Kernel
+}

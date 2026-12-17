@@ -29,7 +29,6 @@ struct ColorProperties {
     INSERT_PADDING_BYTES(0x4);
 };
 
-/// Handles Npad request from HID interfaces
 class NpadAbstractPropertiesHandler final {
 public:
     explicit NpadAbstractPropertiesHandler(Kernel::KernelCore& kernel_);
@@ -91,4 +90,4 @@ private:
     ColorProperties right_color{};
     Kernel::KernelCore& kernel;
 };
-} // namespace Service::HID
+}

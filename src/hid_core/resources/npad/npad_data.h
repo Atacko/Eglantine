@@ -29,7 +29,6 @@ struct NpadStatus {
 };
 static_assert(sizeof(NpadStatus) == 4, "NpadStatus is an invalid size");
 
-/// Handles Npad request from HID interfaces
 class NPadData final {
 public:
     explicit NPadData();
@@ -85,4 +84,4 @@ private:
     std::array<bool, MaxSupportedNpadIdTypes> is_unintended_home_button_input_protection{};
 };
 
-} // namespace Service::HID
+}

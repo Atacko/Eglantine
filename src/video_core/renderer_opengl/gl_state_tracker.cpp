@@ -204,7 +204,7 @@ void SetupDirtyMisc(Tables& tables) {
     table[OFF(gl_cull_face)] = CullTest;
 }
 
-} // Anonymous namespace
+}
 
 void StateTracker::SetupTables(Tegra::Control::ChannelState& channel_state) {
     auto& tables{channel_state.payload->maxwell_3d.dirty.tables};
@@ -243,4 +243,4 @@ void StateTracker::InvalidateState() {
 
 StateTracker::StateTracker() : flags{&default_flags} {}
 
-} // namespace OpenGL
+}

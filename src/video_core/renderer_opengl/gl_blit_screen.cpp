@@ -32,7 +32,6 @@ BlitScreen::~BlitScreen() = default;
 
 void BlitScreen::DrawScreen(std::span<const Tegra::FramebufferConfig> framebuffers,
                             const Layout::FramebufferLayout& layout, bool invert_y) {
-    // TODO: Signal state tracker about these changes
     state_tracker.NotifyScreenDrawVertexArray();
     state_tracker.NotifyPolygonModes();
     state_tracker.NotifyViewport0();
@@ -73,8 +72,6 @@ void BlitScreen::DrawScreen(std::span<const Tegra::FramebufferConfig> framebuffe
     CreateWindowAdapt();
     window_adapt->DrawToFramebuffer(program_manager, layers, framebuffers, layout, invert_y);
 
-    // TODO
-    // program_manager.RestoreGuestPipeline();
 }
 
 void BlitScreen::CreateWindowAdapt() {
@@ -128,4 +125,4 @@ void BlitScreen::CreateWindowAdapt() {
     }
 }
 
-} // namespace OpenGL
+}

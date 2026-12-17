@@ -10,7 +10,6 @@
 #include <QPainter>
 #include <QPushButton>
 
-// TODO: Move this to a .ui def
 ProfileAvatarDialog::ProfileAvatarDialog(QWidget* parent)
     : QDialog{parent}, avatar_list{new QListWidget(this)}, bg_color_button{new QPushButton(this)} {
     auto* main_layout = new QVBoxLayout(this);
@@ -66,7 +65,6 @@ QPixmap ProfileAvatarDialog::CreateAvatar(const QPixmap& avatar) {
     QPixmap output(avatar.size());
     output.fill(avatar_bg_color);
 
-    // Scale the image and fill it black to become our shadow
     QPixmap shadow_pixmap = avatar.transformed(QTransform::fromScale(1.04, 1.04));
     QPainter shadow_painter(&shadow_pixmap);
     shadow_painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
@@ -104,8 +102,6 @@ void ProfileAvatarDialog::LoadImages(const QVector<QPixmap>& avatar_images) {
     }
     RefreshAvatars();
 
-    // Determine window size now that avatars are loaded into the grid
-    // There is probably a better way to handle this that I'm unaware of
     const auto* style = avatar_list->style();
 
     const int icon_size = avatar_list->iconSize().width();
@@ -119,7 +115,6 @@ void ProfileAvatarDialog::LoadImages(const QVector<QPixmap>& avatar_images) {
     const int vertical_margin = style->pixelMetric(QStyle::PM_LayoutTopMargin) +
                                 style->pixelMetric(QStyle::PM_LayoutBottomMargin);
 
-    // Set default list size so that it is 6 icons wide and 4.5 tall
     const int columns = 6;
     const double rows = 4.5;
     const int total_width = icon_full_size * columns + horizontal_margin;

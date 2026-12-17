@@ -48,4 +48,4 @@ struct ImageViewBase {
     u64 modification_tick = 0;
 };
 
-} // namespace VideoCommon
+}

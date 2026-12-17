@@ -63,4 +63,4 @@ IFactorySettingsServer::IFactorySettingsServer(Core::System& system_)
 
 IFactorySettingsServer::~IFactorySettingsServer() = default;
 
-} // namespace Service::Set
+}

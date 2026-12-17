@@ -273,4 +273,4 @@ void EmitIR<IR::Opcode::UnsignedSaturatedSub64>(oaknut::CodeGenerator& code, Emi
     UNREACHABLE();
 }
 
-}  // namespace Dynarmic::Backend::Arm64
+}

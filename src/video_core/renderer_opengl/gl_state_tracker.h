@@ -18,7 +18,7 @@ namespace Tegra {
 namespace Control {
 struct ChannelState;
 }
-} // namespace Tegra
+}
 
 namespace OpenGL {
 
@@ -84,7 +84,7 @@ enum : u8 {
 };
 static_assert(Last <= (std::numeric_limits<u8>::max)());
 
-} // namespace Dirty
+}
 
 class StateTracker {
 public:
@@ -119,7 +119,6 @@ public:
         if (new_y_negate == y_negate) {
             return;
         }
-        // Y_NEGATE is mapped to gl_FrontMaterial.ambient.a
         y_negate = new_y_negate;
         const std::array ambient{0.0f, 0.0f, 0.0f, y_negate ? -1.0f : 1.0f};
         glMaterialfv(GL_FRONT, GL_AMBIENT, ambient.data());
@@ -235,4 +234,4 @@ private:
     bool y_negate = false;
 };
 
-} // namespace OpenGL
+}

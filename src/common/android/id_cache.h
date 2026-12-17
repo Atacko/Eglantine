@@ -14,13 +14,6 @@ namespace Common::Android {
 void Initialize(JavaVM* vm, JNIEnv *env);
 JNIEnv* GetEnvForThread();
 
-/**
- * Starts a new thread to run JNI. Intended to be used when you must run JNI from a fiber.
- * @tparam T Typename of the return value for the work param
- * @param work Lambda that runs JNI code. This function will take care of attaching this thread to
- * the JVM
- * @return The result from the work lambda param
- */
 template <typename T = void>
 T RunJNIOnFiber(const std::function<T(JNIEnv*)>& work) {
     std::future<T> j_result = std::async(std::launch::async, [&] {
@@ -118,4 +111,4 @@ jmethodID GetAddNetPlayMessage();
 jmethodID ClearChat();
 
 
-} // namespace Common::Android
+}

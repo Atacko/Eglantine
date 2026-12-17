@@ -23,7 +23,6 @@ void ClearBit(std::vector<u64>& bits, u64 index) {
     bits[index >> 6] &= ~(u64{1} << (index & 63));
 }
 
-/// Bits [first, last) of word `word`, for a scan over [first, last) bit indices.
 u64 WordMask(u64 word, u64 first, u64 last) {
     const u64 word_first = word << 6;
     const u64 lo = first > word_first ? first - word_first : 0;
@@ -32,7 +31,7 @@ u64 WordMask(u64 word, u64 first, u64 last) {
     return upper & ~((u64{1} << lo) - 1);
 }
 
-} // Anonymous namespace
+}
 
 PageTrackerState::~PageTrackerState() = default;
 
@@ -140,7 +139,6 @@ PageClaim PageTrackerState::ClaimOf(u64 page, bool& tracked) const {
 }
 
 void PageTrackerState::RebuildOwnerBlockEnds(size_t first) noexcept {
-    // Insertion reserves room before changing the owners. Removal only shrinks the index.
     owner_block_ends.resize((owners.size() + OwnerBlockSize - 1) / OwnerBlockSize);
     for (size_t block = first / OwnerBlockSize; block < owner_block_ends.size(); ++block) {
         const size_t begin = block * OwnerBlockSize;
@@ -149,8 +147,6 @@ void PageTrackerState::RebuildOwnerBlockEnds(size_t first) noexcept {
         for (size_t i = begin; i < end; ++i) {
             max_end = (std::max)(max_end, owners[i]->page_end);
         }
-        // The prefix can stop the search. The local maximum skips interior blocks even when one
-        // large owner in an earlier block still overlaps the query.
         const u64 prior_end = block != 0 ? owner_block_ends[block - 1].prefix_max_end : 0;
         owner_block_ends[block] = {max_end, (std::max)(max_end, prior_end)};
     }
@@ -169,8 +165,6 @@ u64 PageTrackerState::Register(u64 page_begin, u64 page_end, bool armed) {
     owner->armed.assign(words, armed ? ~u64{0} : 0);
     owner->dirty.assign(words, 0);
     owner->device.assign(words, 0);
-    // The device's state of each page: another owner's copy, or the page type, which only the
-    // device memory manager sets on pages nobody tracks.
     for (u64 page = page_begin; page != page_end; ++page) {
         bool tracked;
         const PageClaim prior = ClaimOf(page, tracked);
@@ -188,7 +182,6 @@ u64 PageTrackerState::Register(u64 page_begin, u64 page_end, bool armed) {
         owner_block_ends.size() == owner_block_ends.capacity()) {
         owner_block_ends.reserve(owner_block_ends.size() * 2 + 1);
     }
-    // Complete the allocating operations before publishing the owner in the sorted index.
     if (owners.size() == owners.capacity()) {
         const size_t size = owners.size();
         const size_t doubled = size + (std::min)(size, owners.max_size() - size);
@@ -322,7 +315,7 @@ void ScanDirtyPages(OwnerPtr owner, u64 page_begin, u64 page_end,
     }
 }
 
-} // namespace
+}
 
 void PageTrackerState::CollectDirty(u64 id, u64 page_begin, u64 page_end,
                                     std::vector<std::pair<u64, u64>>& runs) {
@@ -341,8 +334,6 @@ void PageTrackerState::PeekDirty(u64 id, u64 page_begin, u64 page_end,
 
 void PageTrackerState::CollectDirtyAndDisarm(u64 id, u64 page_begin, u64 page_end,
                                              std::vector<std::pair<u64, u64>>& runs) {
-    // Every dirty page was armed=1 & dirty=1 (write claim false) and becomes armed=0 & dirty=0
-    // (write claim still false), so ClaimOf(page) is unchanged and zero host protections change.
     ScanDirtyPages(Find(id), page_begin, page_end, runs, DirtyScanMode::CollectAndDisarm,
                    [](u64) {});
 }
@@ -436,7 +427,6 @@ bool PageTrackerState::CollectAccessHits(u64 page_begin, u64 page_end,
     bool tracked = false;
     bool device = false;
     ForEachOwner(page_begin, page_end, [&](const Owner& owner) {
-        // A single-page access can test the device bit while collecting access traps.
         if (single) {
             tracked = true;
             device |= TestBit(owner.device, page_begin - owner.page_begin);
@@ -465,8 +455,6 @@ bool PageTrackerState::CollectAccessHits(u64 page_begin, u64 page_end,
         return NeedsDevicePath(page_begin, page_end);
     }
     if (tracked && !device && hits.empty()) {
-        // A new owner inherits the device bit and has no access traps. Only arming a trap,
-        // adding a device claim or dropping the last owner can invalidate this result.
         access_cache[page_begin % access_cache.size()].store(page_begin + 1,
                                                             std::memory_order_release);
     }
@@ -506,8 +494,6 @@ bool PageTrackerState::OnWrite(u64 page_begin, u64 page_end) {
     for (u64 page = page_begin; page != page_end; ++page) {
         bool tracked = false;
         bool changed = false;
-        // After this write every armed owner is dirty, so no write trap remains.
-        // Collect the device and access claims on the same walk over the owners.
         PageClaim claim{};
         ForEachOwner(page, page + 1, [&](Owner& owner) {
             tracked = true;
@@ -545,7 +531,6 @@ bool PageTrackerState::NeedsDevicePath(u64 page_begin, u64 page_end) const {
 
 void PageTrackerState::SetDeviceCached(u64 page_begin, u64 page_end, bool cached) {
     RunEmitter emitter{sink};
-    // Large device ranges cross few tracked pages: untracked stretches go out as one run.
     TrackedSpans(page_begin, page_end);
     u64 cursor = page_begin;
     for (const auto& [span_begin, span_end] : spans) {
@@ -591,4 +576,4 @@ void PageTrackerState::OnRemap(u64 page_begin, u64 page_end, bool mapped) {
     }
 }
 
-} // namespace Core::Memory
+}

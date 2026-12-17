@@ -42,17 +42,11 @@ struct ChannelState {
     struct Payload {
         explicit Payload(Core::System& system, MemoryManager& memory_manager, ChannelState& channel_state);
 
-        /// 3D engine
         Engines::Maxwell3D maxwell_3d;
-        /// 2D engine
         Engines::Fermi2D fermi_2d;
-        /// Compute engine
         Engines::KeplerCompute kepler_compute;
-        /// DMA engine
         Engines::MaxwellDMA maxwell_dma;
-        /// Inline memory engine
         Engines::KeplerMemory kepler_memory;
-        /// NV01 Timer
         Engines::Nv01Timer nv01_timer;
         DmaPusher dma_pusher;
     };
@@ -65,6 +59,6 @@ struct ChannelState {
     bool closing = false;
 };
 
-} // namespace Control
+}
 
-} // namespace Tegra
+}

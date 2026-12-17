@@ -31,7 +31,6 @@ using namespace Common::Literals;
 namespace OpenGL {
 namespace {
 
-// TODO: Needs to explicitly enable ARB_TESSELLATION_SHADER for GL_MAX_TESS_CONTROL_UNIFORM_BLOCKS
 constexpr std::array LIMIT_UBOS = {
     GL_MAX_VERTEX_UNIFORM_BLOCKS,          GL_MAX_TESS_CONTROL_UNIFORM_BLOCKS,
     GL_MAX_TESS_EVALUATION_UNIFORM_BLOCKS, GL_MAX_GEOMETRY_UNIFORM_BLOCKS,
@@ -53,9 +52,6 @@ bool TestProgram(const GLchar* glsl) {
     return link_status == GL_TRUE;
 }
 
-/// @brief Query OpenGL extensions
-/// DO NOT use string_view, the driver can immediately free up the extension name and such
-/// do NOT under ANY circumstances use string_view, make a copy, it's required
 std::vector<std::string> GetExtensions() {
     GLint num_extensions;
     glGetIntegerv(GL_NUM_EXTENSIONS, &num_extensions);
@@ -68,7 +64,6 @@ std::vector<std::string> GetExtensions() {
     return extensions;
 }
 
-/// @brief Find extension in set of extensions (string)
 bool HasExtension(std::span<const std::string> extensions, std::string_view extension) {
     return std::ranges::find(extensions, std::string{extension}) != extensions.end();
 }
@@ -119,16 +114,11 @@ bool IsASTCSupported() {
 }
 
 static bool HasSlowSoftwareAstc(std::string_view vendor_name, std::string_view renderer) {
-// ifdef for Unix reduces string comparisons for non-Windows drivers, and Intel
 #ifdef __unix__
-    // Sorted vaguely by how likely a vendor is to appear
     if (vendor_name == "AMD") {
-        // RadeonSI
         return true;
     }
     if (vendor_name == "Intel") {
-        // Must be inside Unix ifdef as the Windows driver uses the same vendor string
-        // iris, crocus
         const bool is_intel_dg = (renderer.find("DG") != std::string_view::npos);
         return is_intel_dg;
     }
@@ -136,20 +126,16 @@ static bool HasSlowSoftwareAstc(std::string_view vendor_name, std::string_view r
         return true;
     }
     if (vendor_name == "X.Org") {
-        // R600
         return true;
     }
 #endif
     if (vendor_name == "Collabora Ltd") {
-        // Zink
         return true;
     }
     if (vendor_name == "Microsoft Corporation") {
-        // d3d12
         return true;
     }
     if (vendor_name == "Mesa/X.org") {
-        // llvmpipe, softpipe, virgl
         return true;
     }
     return false;
@@ -160,7 +146,7 @@ static bool HasSlowSoftwareAstc(std::string_view vendor_name, std::string_view r
     return nsight || HasExtension(extensions, "GL_EXT_debug_tool") ||
            Settings::values.renderer_debug.GetValue();
 }
-} // Anonymous namespace
+}
 
 Device::Device(Core::Frontend::EmuWindow& emu_window) {
     if (!GLAD_GL_VERSION_4_6) {
@@ -203,7 +189,6 @@ Device::Device(Core::Frontend::EmuWindow& emu_window) {
     max_uniform_buffers = BuildMaxUniformBuffers();
     uniform_buffer_alignment = GetInteger<size_t>(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT);
     shader_storage_alignment = GetInteger<size_t>(GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT);
-    // A 64-bit query: drivers report sizes past 2 GiB. GL guarantees at least 2^27.
     GLint64 max_storage_block_size{};
     glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &max_storage_block_size);
     max_shader_storage_block_size =
@@ -239,8 +224,6 @@ Device::Device(Core::Frontend::EmuWindow& emu_window) {
     need_fastmath_off = is_nvidia;
     can_report_memory = GLAD_GL_NVX_gpu_memory_info;
 
-    // At the moment of writing this, only Nvidia's driver optimizes BufferSubData on exclusive
-    // uniform buffers as "push constants"
     has_fast_buffer_sub_data = is_nvidia && !disable_fast_buffer_sub_data;
 
     auto const shader_backend = Settings::values.renderer_backend.GetValue();
@@ -262,8 +245,6 @@ Device::Device(Core::Frontend::EmuWindow& emu_window) {
     has_lmem_perf_bug = is_nvidia;
 
     strict_context_required = emu_window.StrictContextRequired();
-    // Blocks Intel OpenGL drivers on Windows from using asynchronous shader compilation.
-    // Blocks EGL on Wayland from using asynchronous shader compilation.
     const bool blacklist_async_shaders = (is_intel && !is_linux) || strict_context_required;
     use_asynchronous_shaders =
         Settings::values.use_asynchronous_shaders.GetValue() && !blacklist_async_shaders;
@@ -288,8 +269,6 @@ std::string Device::GetVendorName() const {
         return "AMD";
     }
     if (vendor_name == "Intel") {
-        // For Mesa, `Intel` is an overloaded vendor string that could mean crocus or iris.
-        // Simply return `INTEL` for those as well as the Windows driver.
         return "Intel";
     }
     if (vendor_name == "Intel Open Source Technology Center") {
@@ -299,8 +278,6 @@ std::string Device::GetVendorName() const {
         return "i915";
     }
     if (vendor_name == "Mesa/X.org") {
-        // This vendor string is overloaded between llvmpipe, softpipe, and virgl, so just return
-        // MESA instead of one of those driver names.
         return "Mesa";
     }
     if (vendor_name == "AMD") {
@@ -322,9 +299,6 @@ std::string Device::GetVendorName() const {
         return "D3D12";
     }
     if (vendor_name == "NVIDIA") {
-        // Mesa's tegra driver reports `NVIDIA`. Only present in this list because the default
-        // strategy would have returned `NVIDIA` here for this driver, the same result as the
-        // proprietary driver.
         return "Tegra";
     }
     return vendor_name;
@@ -358,4 +332,4 @@ u64 Device::GetCurrentDedicatedVideoMemory() const {
     return static_cast<u64>(cur_avail_mem_kb) * 1_KiB;
 }
 
-} // namespace OpenGL
+}

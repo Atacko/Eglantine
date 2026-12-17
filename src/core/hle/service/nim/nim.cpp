@@ -117,7 +117,6 @@ private:
                 error_code.store(1);
             } else {
                 std::scoped_lock lock{data_mutex};
-                // Dummy JSON response, else it fails...
                 const std::string dummy_response = "{}";
                 download_data.assign(dummy_response.begin(), dummy_response.end());
                 error_code.store(0);
@@ -279,8 +278,8 @@ public:
             {88, nullptr, "RequestAssignELicenses"},
             {89, nullptr, "RequestExtendELicenses"},
             {90, nullptr, "RequestSyncELicenses"},
-            {91, nullptr, "Unknown91"}, //6.0.0-14.1.2
-            {92, nullptr, "Unknown92"}, //21.0.0+
+            {91, nullptr, "Unknown91"},
+            {92, nullptr, "Unknown92"},
             {93, nullptr, "RequestReportActiveELicenses"},
             {94, nullptr, "RequestReportActiveELicensesPassively"},
             {95, nullptr, "RequestRegisterDynamicRightsNotificationToken"},
@@ -333,85 +332,85 @@ public:
             {142, nullptr, "RequestCheckSafeSystemVersion"},
             {143, nullptr, "RequestApplicationIcon"},
             {144, nullptr, "RequestDownloadIdbeIconFile"},
-            {147, nullptr, "Unknown147"}, //18.0.0+
-            {148, nullptr, "Unknown148"}, //18.0.0+
-            {150, nullptr, "Unknown150"}, //19.0.0+
-            {151, nullptr, "Unknown151"}, //20.0.0+
-            {152, nullptr, "Unknown152"}, //20.0.0+
-            {153, nullptr, "Unknown153"}, //20.0.0+
-            {154, nullptr, "Unknown154"}, //20.0.0+
-            {155, nullptr, "Unknown155"}, //20.0.0+
-            {156, nullptr, "Unknown156"}, //20.0.0+
-            {157, nullptr, "Unknown157"}, //20.0.0+
-            {158, nullptr, "Unknown158"}, //20.0.0+
-            {159, nullptr, "Unknown159"}, //20.0.0+
-            {160, nullptr, "Unknown160"}, //20.0.0+
-            {161, nullptr, "Unknown161"}, //20.0.0+
-            {162, nullptr, "Unknown162"}, //20.0.0+
-            {163, nullptr, "Unknown163"}, //20.0.0+
-            {164, nullptr, "Unknown164"}, //20.0.0+
-            {165, nullptr, "Unknown165"}, //20.0.0+
-            {166, nullptr, "Unknown166"}, //20.0.0+
-            {167, nullptr, "Unknown167"}, //20.0.0+
-            {168, nullptr, "Unknown168"}, //20.0.0+
-            {169, nullptr, "Unknown169"}, //20.0.0+
-            {170, nullptr, "Unknown170"}, //20.0.0+
-            {171, nullptr, "Unknown171"}, //20.0.0+
-            {172, nullptr, "Unknown172"}, //20.0.0+
-            {173, nullptr, "Unknown173"}, //20.0.0+
-            {174, nullptr, "Unknown174"}, //20.0.0+
-            {175, nullptr, "Unknown175"}, //20.0.0+
-            {176, nullptr, "Unknown176"}, //20.0.0+
-            {177, nullptr, "Unknown177"}, //20.0.0+
-            {2000, nullptr, "Unknown2000"}, //20.0.0+
-            {2001, nullptr, "Unknown2001"}, //20.0.0+
-            {2002, nullptr, "Unknown2002"}, //20.0.0+
-            {2003, nullptr, "Unknown2003"}, //20.0.0+
-            {2004, nullptr, "Unknown2004"}, //20.0.0+
-            {2007, nullptr, "Unknown2007"}, //20.0.0+
-            {2011, nullptr, "Unknown2011"}, //20.0.0+
-            {2012, nullptr, "Unknown2012"}, //20.0.0+
-            {2013, nullptr, "Unknown2013"}, //20.0.0+
-            {2014, nullptr, "Unknown2014"}, //20.0.0+
-            {2015, nullptr, "Unknown2015"}, //20.0.0+
-            {2016, nullptr, "Unknown2016"}, //20.0.0+
-            {2017, nullptr, "Unknown2017"}, //20.0.0+
-            {2018, nullptr, "Unknown2018"}, //20.0.0+
-            {2019, nullptr, "Unknown2019"}, //20.0.0+
-            {2020, nullptr, "Unknown2020"}, //20.0.0+
-            {2021, nullptr, "Unknown2021"}, //20.0.0+
-            {2022, nullptr, "Unknown2022"}, //20.0.0+
-            {2023, nullptr, "Unknown2023"}, //20.0.0+
-            {2024, nullptr, "Unknown2024"}, //20.0.0+
-            {2025, nullptr, "Unknown2025"}, //20.0.0+
-            {2026, nullptr, "Unknown2026"}, //20.0.0+
-            {2027, nullptr, "Unknown2027"}, //20.0.0+
-            {2028, nullptr, "Unknown2028"}, //20.0.0+
-            {2029, nullptr, "Unknown2029"}, //20.0.0+
-            {2030, nullptr, "Unknown2030"}, //20.0.0+
-            {2031, nullptr, "Unknown2031"}, //20.0.0+
-            {2032, nullptr, "Unknown2032"}, //20.0.0+
-            {2033, nullptr, "Unknown2033"}, //20.0.0+
-            {2034, nullptr, "Unknown2034"}, //20.0.0+
-            {2035, nullptr, "Unknown2035"}, //20.0.0+
-            {2036, nullptr, "Unknown2036"}, //20.0.0+
-            {2037, nullptr, "Unknown2037"}, //20.0.0+
-            {2038, nullptr, "Unknown2038"}, //20.0.0+
-            {2039, nullptr, "Unknown2039"}, //20.0.0+
-            {2040, nullptr, "Unknown2040"}, //20.0.0+
-            {2041, nullptr, "Unknown2041"}, //20.0.0+
-            {2042, nullptr, "Unknown2042"}, //20.0.0+
-            {2043, nullptr, "Unknown2043"}, //20.0.0+
-            {2044, nullptr, "Unknown2044"}, //20.0.0+
-            {2045, nullptr, "Unknown2045"}, //20.0.0+
-            {2046, nullptr, "Unknown2046"}, //20.0.0+
-            {2047, nullptr, "Unknown2047"}, //20.0.0+
-            {2048, nullptr, "Unknown2048"}, //20.0.0+
-            {2049, nullptr, "Unknown2049"}, //20.0.0+
-            {2050, nullptr, "Unknown2050"}, //20.0.0+
-            {2051, nullptr, "Unknown2051"}, //20.0.0+
-            {3000, nullptr, "RequestLatestApplicationIcon"}, //17.0.0+
-            {3001, nullptr, "RequestDownloadIdbeLatestIconFile"}, //17.0.0+
+            {147, nullptr, "Unknown147"},
+            {148, nullptr, "Unknown148"},
+            {150, nullptr, "Unknown150"},
+            {151, nullptr, "Unknown151"},
+            {152, nullptr, "Unknown152"},
+            {153, nullptr, "Unknown153"},
+            {154, nullptr, "Unknown154"},
+            {155, nullptr, "Unknown155"},
+            {156, nullptr, "Unknown156"},
+            {157, nullptr, "Unknown157"},
+            {158, nullptr, "Unknown158"},
+            {159, nullptr, "Unknown159"},
+            {160, nullptr, "Unknown160"},
+            {161, nullptr, "Unknown161"},
+            {162, nullptr, "Unknown162"},
+            {163, nullptr, "Unknown163"},
+            {164, nullptr, "Unknown164"},
+            {165, nullptr, "Unknown165"},
+            {166, nullptr, "Unknown166"},
+            {167, nullptr, "Unknown167"},
+            {168, nullptr, "Unknown168"},
+            {169, nullptr, "Unknown169"},
+            {170, nullptr, "Unknown170"},
+            {171, nullptr, "Unknown171"},
+            {172, nullptr, "Unknown172"},
+            {173, nullptr, "Unknown173"},
+            {174, nullptr, "Unknown174"},
+            {175, nullptr, "Unknown175"},
+            {176, nullptr, "Unknown176"},
+            {177, nullptr, "Unknown177"},
+            {2000, nullptr, "Unknown2000"},
+            {2001, nullptr, "Unknown2001"},
+            {2002, nullptr, "Unknown2002"},
+            {2003, nullptr, "Unknown2003"},
+            {2004, nullptr, "Unknown2004"},
+            {2007, nullptr, "Unknown2007"},
+            {2011, nullptr, "Unknown2011"},
+            {2012, nullptr, "Unknown2012"},
+            {2013, nullptr, "Unknown2013"},
+            {2014, nullptr, "Unknown2014"},
+            {2015, nullptr, "Unknown2015"},
+            {2016, nullptr, "Unknown2016"},
+            {2017, nullptr, "Unknown2017"},
+            {2018, nullptr, "Unknown2018"},
+            {2019, nullptr, "Unknown2019"},
+            {2020, nullptr, "Unknown2020"},
+            {2021, nullptr, "Unknown2021"},
+            {2022, nullptr, "Unknown2022"},
+            {2023, nullptr, "Unknown2023"},
+            {2024, nullptr, "Unknown2024"},
+            {2025, nullptr, "Unknown2025"},
+            {2026, nullptr, "Unknown2026"},
+            {2027, nullptr, "Unknown2027"},
+            {2028, nullptr, "Unknown2028"},
+            {2029, nullptr, "Unknown2029"},
+            {2030, nullptr, "Unknown2030"},
+            {2031, nullptr, "Unknown2031"},
+            {2032, nullptr, "Unknown2032"},
+            {2033, nullptr, "Unknown2033"},
+            {2034, nullptr, "Unknown2034"},
+            {2035, nullptr, "Unknown2035"},
+            {2036, nullptr, "Unknown2036"},
+            {2037, nullptr, "Unknown2037"},
+            {2038, nullptr, "Unknown2038"},
+            {2039, nullptr, "Unknown2039"},
+            {2040, nullptr, "Unknown2040"},
+            {2041, nullptr, "Unknown2041"},
+            {2042, nullptr, "Unknown2042"},
+            {2043, nullptr, "Unknown2043"},
+            {2044, nullptr, "Unknown2044"},
+            {2045, nullptr, "Unknown2045"},
+            {2046, nullptr, "Unknown2046"},
+            {2047, nullptr, "Unknown2047"},
+            {2048, nullptr, "Unknown2048"},
+            {2049, nullptr, "Unknown2049"},
+            {2050, nullptr, "Unknown2050"},
+            {2051, nullptr, "Unknown2051"},
+            {3000, nullptr, "RequestLatestApplicationIcon"},
+            {3001, nullptr, "RequestDownloadIdbeLatestIconFile"},
         };
         // clang-format on
 
@@ -429,7 +428,7 @@ public:
             {2, nullptr, "ClearDebugResponse"},
             {3, nullptr, "RegisterDebugResponse"},
             {4, &NIM_ECA::IsLargeResourceAvailable, "IsLargeResourceAvailable"},
-            {5, &NIM_ECA::CreateServerInterface2, "CreateServerInterface2"} // 17.0.0+
+            {5, &NIM_ECA::CreateServerInterface2, "CreateServerInterface2"}
         };
         // clang-format on
 
@@ -532,7 +531,6 @@ public:
 
 private:
     void StartTask(HLERequestContext& ctx) {
-        // No need to connect to the internet, just finish the task straight away.
         LOG_DEBUG(Service_NIM, "called");
         finished_event->Signal(system.Kernel());
         IPC::ResponseBuilder rb{ctx, 2};
@@ -566,7 +564,7 @@ private:
 
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
-        rb.PushRaw<u32>(0); // We instantly process the request
+        rb.PushRaw<u32>(0);
     }
 
     void GetServerTime(HLERequestContext& ctx) {
@@ -608,7 +606,6 @@ private:
         rb.PushIpcInterface<IEnsureNetworkClockAvailabilityService>(ctx, system);
     }
 
-    // TODO(ogniK): Do we need these?
     void SuspendAutonomicTimeCorrection(HLERequestContext& ctx) {
         LOG_WARNING(Service_NIM, "(STUBBED) called");
 
@@ -648,4 +645,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::NIM
+}

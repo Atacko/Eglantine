@@ -39,4 +39,4 @@ Result IDownloadTaskInterface::DisableAutoCommit() {
     R_SUCCEED();
 }
 
-} // namespace Service::NS
+}

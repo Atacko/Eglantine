@@ -65,4 +65,4 @@ private:
     void PushArgument(const void* data, size_t size);
 };
 
-} // namespace Service::JIT
+}

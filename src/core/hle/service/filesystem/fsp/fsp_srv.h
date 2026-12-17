@@ -19,7 +19,7 @@ class Reporter;
 namespace FileSys {
 class ContentProvider;
 class FileSystemBackend;
-} // namespace FileSys
+}
 
 namespace Service::FileSystem {
 
@@ -128,4 +128,4 @@ private:
     std::shared_ptr<RomFsController> romfs_controller;
 };
 
-} // namespace Service::FileSystem
+}

@@ -52,14 +52,12 @@ VirtualFile VfsFilesystem::CopyFile(std::string_view old_path_, std::string_view
     const auto old_path = Common::FS::SanitizePath(old_path_);
     const auto new_path = Common::FS::SanitizePath(new_path_);
 
-    // VfsDirectory impls are only required to implement copy across the current directory.
     if (Common::FS::GetParentPath(old_path) == Common::FS::GetParentPath(new_path)) {
         if (!root->Copy(Common::FS::GetFilename(old_path), Common::FS::GetFilename(new_path)))
             return nullptr;
         return OpenFile(new_path, OpenMode::ReadWrite);
     }
 
-    // Do it using RawCopy. Non-default impls are encouraged to optimize this.
     const auto old_file = OpenFile(old_path, OpenMode::Read);
     if (old_file == nullptr)
         return nullptr;
@@ -78,7 +76,6 @@ VirtualFile VfsFilesystem::MoveFile(std::string_view old_path, std::string_view 
     const auto sanitized_old_path = Common::FS::SanitizePath(old_path);
     const auto sanitized_new_path = Common::FS::SanitizePath(new_path);
 
-    // Again, non-default impls are highly encouraged to provide a more optimized version of this.
     auto out = CopyFile(sanitized_old_path, sanitized_new_path);
     if (out == nullptr)
         return nullptr;
@@ -109,7 +106,6 @@ VirtualDir VfsFilesystem::CopyDirectory(std::string_view old_path_, std::string_
     const auto old_path = Common::FS::SanitizePath(old_path_);
     const auto new_path = Common::FS::SanitizePath(new_path_);
 
-    // Non-default impls are highly encouraged to provide a more optimized version of this.
     auto old_dir = OpenDirectory(old_path, OpenMode::Read);
     if (old_dir == nullptr)
         return nullptr;
@@ -140,7 +136,6 @@ VirtualDir VfsFilesystem::MoveDirectory(std::string_view old_path, std::string_v
     const auto sanitized_old_path = Common::FS::SanitizePath(old_path);
     const auto sanitized_new_path = Common::FS::SanitizePath(new_path);
 
-    // Non-default impls are highly encouraged to provide a more optimized version of this.
     auto out = CopyDirectory(sanitized_old_path, sanitized_new_path);
     if (out == nullptr)
         return nullptr;
@@ -238,8 +233,6 @@ VirtualFile VfsDirectory::GetFileAbsolute(std::string_view path) const {
 VirtualDir VfsDirectory::GetDirectoryRelative(std::string_view path) const {
     auto vec = Common::FS::SplitPathComponents(path);
     if (vec.empty()) {
-        // TODO(DarkLordZach): Return this directory if path is '/' or similar. Can't currently
-        // because of const-ness
         return nullptr;
     }
 
@@ -551,4 +544,4 @@ VirtualDir GetOrCreateDirectoryRelative(const VirtualDir& rel, std::string_view 
         return rel->CreateDirectoryRelative(path);
     return res;
 }
-} // namespace FileSys
+}

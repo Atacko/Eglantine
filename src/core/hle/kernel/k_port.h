@@ -72,4 +72,4 @@ private:
     bool m_is_light{};
 };
 
-} // namespace Kernel
+}

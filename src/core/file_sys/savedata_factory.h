@@ -26,7 +26,6 @@ constexpr const char* GetSaveDataSizeFileName() {
 
 using ProgramId = u64;
 
-/// File system interface to the SaveData archive
 class SaveDataFactory {
 public:
     explicit SaveDataFactory(Core::System& system_, ProgramId program_id_,
@@ -56,4 +55,4 @@ private:
     bool auto_create{true};
 };
 
-} // namespace FileSys
+}

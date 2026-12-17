@@ -128,7 +128,7 @@ private:
     QColor color;
 };
 
-} // namespace
+}
 
 QIcon Get(const QString& name) {
     return Get(name, {});
@@ -145,4 +145,4 @@ QPixmap Pixmap(const QString& name, int size, const QColor& color) {
     return pixmap;
 }
 
-} // namespace QtCommon::Icons
+}

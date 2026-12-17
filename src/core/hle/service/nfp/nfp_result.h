@@ -27,4 +27,4 @@ constexpr Result ResultApplicationAreaExist(ErrorModule::NFP, 168);
 constexpr Result ResultNotAnAmiibo(ErrorModule::NFP, 178);
 constexpr Result ResultUnableToAccessBackupFile(ErrorModule::NFP, 200);
 
-} // namespace Service::NFP
+}

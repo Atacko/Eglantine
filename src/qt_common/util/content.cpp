@@ -39,14 +39,12 @@ bool CheckGameFirmware(u64 program_id) {
 }
 
 void InstallFirmware(const QString& location, bool recursive) {
-    // Initialize a progress dialog.
     auto progress =
         QtCommon::Frontend::newProgressDialog(tr("Installing Firmware..."), tr("Cancel"), 0, 100);
     progress->show();
 
     QGuiApplication::processEvents();
 
-    // Declare progress callback.
     auto callback = [&](size_t total_size, size_t processed_size) {
         QGuiApplication::processEvents();
         progress->setValue(static_cast<int>((processed_size * 100) / total_size));
@@ -64,8 +62,6 @@ void InstallFirmware(const QString& location, bool recursive) {
 
     LOG_INFO(Frontend, "Installing firmware from {}", location.toStdString());
 
-    // Check for a reasonable number of .nca files (don't hardcode them, just see if there's some in
-    // there.)
     const std::filesystem::path firmware_source_path{location.toStdU16String()};
     if (!Common::FS::IsDir(firmware_source_path)) {
         return;
@@ -98,7 +94,6 @@ void InstallFirmware(const QString& location, bool recursive) {
         return;
     }
 
-    // Locate and erase the content of nand/system/Content/registered/*.nca, if any.
     auto sysnand_content_vdir = system->GetFileSystemController().GetSystemNANDContentDirectory();
     if (sysnand_content_vdir->IsWritable() &&
         !sysnand_content_vdir->CleanSubdirectoryRecursive("registered")) {
@@ -145,7 +140,6 @@ void InstallFirmware(const QString& location, bool recursive) {
         return;
     }
 
-    // Re-scan VFS for the newly placed firmware files.
     system->GetFileSystemController().CreateFactories(*vfs);
 
     auto VerifyFirmwareCallback = [&](size_t total_size, size_t processed_size) {
@@ -192,7 +186,6 @@ QString UnzipFirmwareToTmp(const QString& location) {
 
     QFile zip(location);
 
-    // TODO(crueter): use QtCompress
     QStringList result = JlCompress::extractDir(&zip, qCacheDir);
     if (result.isEmpty()) {
         return QString();
@@ -201,7 +194,6 @@ QString UnzipFirmwareToTmp(const QString& location) {
     return qCacheDir;
 }
 
-// Content //
 void VerifyGameContents(const std::string& game_path) {
     auto progress =
         QtCommon::Frontend::newProgressDialog(tr("Verifying integrity..."), tr("Cancel"), 0, 100);
@@ -258,14 +250,12 @@ void InstallKeys() {
 }
 
 void VerifyInstalledContents() {
-    // Initialize a progress dialog.
     auto progress =
         QtCommon::Frontend::newProgressDialog(tr("Verifying integrity..."), tr("Cancel"), 0, 100);
     progress->show();
 
     QGuiApplication::processEvents();
 
-    // Declare progress callback.
     auto QtProgressCallback = [&](size_t total_size, size_t processed_size) {
         QGuiApplication::processEvents();
         progress->setValue(static_cast<int>((processed_size * 100) / total_size));
@@ -290,23 +280,15 @@ void VerifyInstalledContents() {
 }
 
 void FixProfiles() {
-    // Reset user save files after config is initialized and migration is done.
-    // Doing it at init time causes profiles to read from the wrong place entirely if NAND dir is
-    // not default
-    // TODO: better solution
     system->GetProfileManager().ResetUserSaveFile();
     std::vector<std::string> orphaned = system->GetProfileManager().FindOrphanedProfiles();
     std::vector<std::string> good = system->GetProfileManager().FindGoodProfiles();
 
-    // no orphaned dirs--all good :)
     if (orphaned.empty())
         return;
 
-    // otherwise, let the user know
     QString qorphaned;
 
-    // max. of 8 orphaned profiles is fair, I think
-    // 36 = 32 (UUID) + 4 (<br>)
     qorphaned.reserve(8 * 36);
 
     for (const std::string& s : orphaned) {
@@ -315,8 +297,6 @@ void FixProfiles() {
 
     QString qgood;
 
-    // max. of 8 good profiles is fair, I think
-    // 36 = 32 (UUID) + 4 (<br>)
     qgood.reserve(8 * 36);
 
     for (const std::string& s : good) {
@@ -445,7 +425,6 @@ void ImportDataDir(FrontendCommon::DataManager::DataDir data_dir, const std::str
     progress->setTitle(tr("Importing"));
     progress->show();
 
-    // to prevent GUI mangling we have to run this in a thread as well
     QFuture<bool> delete_future = QtConcurrent::run([=]() {
         FrontendCommon::DataManager::ClearDir(data_dir, user_id);
         return !progress->wasCanceled();
@@ -473,7 +452,6 @@ void ImportDataDir(FrontendCommon::DataManager::DataDir data_dir, const std::str
         QObject::connect(watcher, &QFutureWatcher<bool>::finished, rootObject, [=]() {
             progress->close();
 
-            // this sucks
             if (watcher->result()) {
                 Information(tr("Imported Successfully"), tr("Data was imported successfully."));
             } else if (progress->wasCanceled()) {
@@ -528,8 +506,6 @@ void InstallFirmwareZip() {
 
     const QString qCacheDir = QtCommon::Content::UnzipFirmwareToTmp(firmware_zip_location);
 
-    // In this case, it has to be done recursively, since sometimes people
-    // will pack it into a subdirectory after dumping
     if (!qCacheDir.isEmpty()) {
         QtCommon::Content::InstallFirmware(qCacheDir, true);
         std::error_code ec;
@@ -548,7 +524,6 @@ void InstallFirmwareZip() {
 }
 
 void configureFilesystemProvider(const std::string& filepath) {
-    // Ensure all NCAs are registered before launching the game
     const auto file = QtCommon::vfs->OpenFile(filepath, FileSys::OpenMode::Read);
     if (!file) {
         return;
@@ -584,4 +559,4 @@ void configureFilesystemProvider(const std::string& filepath) {
     }
 }
 
-} // namespace QtCommon::Content
+}

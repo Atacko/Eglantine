@@ -39,8 +39,6 @@ void CountDir(const FileSys::VirtualDir& dir, u64& files, u64& bytes) {
     }
 }
 
-// Archive member names are labels, not paths. Reject anything that is not exactly one
-// relative filename component so a crafted archive cannot escape the output directory.
 std::optional<fs::path> CheckedName(const std::string& name) {
     if (name.empty() || name == "." || name == ".." ||
         name.find_first_of("/\\:") != std::string::npos || name.find('\0') != std::string::npos) {
@@ -62,8 +60,6 @@ std::string ToHex(std::span<const u8> data) {
     return out;
 }
 
-// Writes one package under `dest`, hashing each file as it is written so a damaged extent
-// fails the extraction instead of leaving a file that only looks complete.
 ExtractResult WritePackage(NupContainer& nup, size_t package_index, const fs::path& dest,
                            const fs::path& out_dir, PackProgress& progress,
                            const std::function<void(const PackProgress&)>& progress_cb,
@@ -172,7 +168,7 @@ ExtractResult WritePackage(NupContainer& nup, size_t package_index, const fs::pa
     return result;
 }
 
-} // namespace
+}
 
 std::filesystem::path DefaultExtractPath(const std::filesystem::path& archive) {
     auto parent = archive.parent_path();
@@ -260,7 +256,6 @@ ExtractResult ExtractNup(const std::filesystem::path& archive, const std::filesy
 
     const bool bare =
         packages.size() == 1 && packages[0].kind == FileSys::NupContainer::PackageKind::Base;
-    // Programs other than the one that starts go to programs/<program ID>/ (SPEC §3.1.3).
     const bool multi_program = nup.GetProgramIds().size() > 1;
     const auto launch = nup.FindLaunchProgram();
     const auto program_dir = [&](u64 title_id) {
@@ -282,7 +277,6 @@ ExtractResult ExtractNup(const std::filesystem::path& archive, const std::filesy
         } else if (package.kind == FileSys::NupContainer::PackageKind::Update) {
             dest = program_dir(package.title_id) / "updates" / std::to_string(package.version);
         } else {
-            // Named by version, which packing reads back from the folder name.
             dest = out_dir / "dlc" / fmt::format("{:016X}", package.title_id) /
                    std::to_string(package.version);
         }
@@ -308,4 +302,4 @@ ExtractResult ExtractNup(const std::filesystem::path& archive, const std::filesy
     return ExtractResult::Success;
 }
 
-} // namespace FileSys::Nup
+}

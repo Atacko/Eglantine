@@ -26,7 +26,6 @@ bool FPCompareEQ(FPT lhs, FPT rhs, FPCR fpcr, FPSR& fpsr) {
             FPProcessException(FPExc::InvalidOp, fpcr, fpsr);
         }
 
-        // Comparisons against NaN are never equal.
         return false;
     }
 
@@ -37,4 +36,4 @@ template bool FPCompareEQ<u16>(u16 lhs, u16 rhs, FPCR fpcr, FPSR& fpsr);
 template bool FPCompareEQ<u32>(u32 lhs, u32 rhs, FPCR fpcr, FPSR& fpsr);
 template bool FPCompareEQ<u64>(u64 lhs, u64 rhs, FPCR fpcr, FPSR& fpsr);
 
-}  // namespace Dynarmic::FP
+}

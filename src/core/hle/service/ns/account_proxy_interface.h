@@ -16,4 +16,4 @@ public:
     ~IAccountProxyInterface() override;
 };
 
-} // namespace Service::NS
+}

@@ -14,7 +14,6 @@ namespace AudioCore {
 AudioCore::AudioCore(Core::System& system) {
     audio_manager.emplace();
     CreateSinks();
-    // Must be created after the sinks
     adsp.emplace(system, *output_sink);
 }
 
@@ -51,4 +50,4 @@ ADSP::ADSP& AudioCore::ADSP() {
     return *adsp;
 }
 
-} // namespace AudioCore
+}

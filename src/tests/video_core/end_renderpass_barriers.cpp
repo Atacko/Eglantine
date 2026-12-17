@@ -27,7 +27,7 @@ VkImageSubresourceRange MakeRange(VkImageAspectFlags aspect) {
         .layerCount = 1,
     };
 }
-} // namespace
+}
 
 TEST_CASE("EndRenderPass barriers handle empty attachment list", "[vulkan][end_renderpass_barriers]") {
     std::array<VkImage, 9> images{};

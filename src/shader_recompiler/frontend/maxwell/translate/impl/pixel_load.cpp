@@ -15,7 +15,7 @@ enum class Mode : u64 {
     CentroidOffset,
     MyIndex,
 };
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::PIXLD(u64 insn) {
     union {
@@ -42,4 +42,4 @@ void TranslatorVisitor::PIXLD(u64 insn) {
     }
 }
 
-} // namespace Shader::Maxwell
+}

@@ -22,7 +22,6 @@ using FileSys::SystemArchive::SharedFontData::FONT_KOREAN;
 using FileSys::SystemArchive::SharedFontData::FONT_NINTENDO_EXTENDED;
 using FileSys::SystemArchive::SharedFontData::FONT_STANDARD;
 
-// The controller button icons the standard font of this repository has and FONT_KOREAN lacks.
 constexpr std::array<std::uint32_t, 24> BUTTON_GLYPHS{
     0xE0A0, 0xE0A1, 0xE0A2, 0xE0A3, 0xE0A4, 0xE0A5, 0xE0A6, 0xE0A7, 0xE0A8, 0xE0A9, 0xE0B3, 0xE0B4,
     0xE0E0, 0xE0E1, 0xE0E2, 0xE0E3, 0xE0E4, 0xE0E5, 0xE0E6, 0xE0E7, 0xE0E8, 0xE0E9, 0xE0EF, 0xE0F0,
@@ -36,7 +35,6 @@ std::uint32_t Be32(std::span<const std::uint8_t> data, std::size_t offset) {
     return (std::uint32_t{Be16(data, offset)} << 16) | Be16(data, offset + 2);
 }
 
-/// The tables of a font by tag, for the checks below.
 std::map<std::string, std::span<const std::uint8_t>> Tables(std::span<const std::uint8_t> font) {
     std::map<std::string, std::span<const std::uint8_t>> tables;
     const std::size_t count = Be16(font, 4);
@@ -52,13 +50,12 @@ std::uint16_t NumGlyphs(std::span<const std::uint8_t> font) {
     return Be16(Tables(font).at("maxp"), 4);
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("MergeGlyphs adds the missing glyphs", "[core][font]") {
     const auto merged = Service::NS::MergeGlyphs(FONT_KOREAN, FONT_STANDARD, BUTTON_GLYPHS);
     REQUIRE_FALSE(merged.empty());
 
-    // A TrueType font whose table checksums and whole-file checksum are valid.
     REQUIRE(Be32(merged, 0) == 0x00010000);
     std::uint32_t sum = 0;
     for (std::size_t i = 0; i + 4 <= merged.size(); i += 4) {
@@ -66,11 +63,9 @@ TEST_CASE("MergeGlyphs adds the missing glyphs", "[core][font]") {
     }
     CHECK(sum == 0xb1b0afba);
 
-    // One glyph per added icon, and a long glyph index (loca) now that the glyph table grew.
     CHECK(NumGlyphs(merged) == NumGlyphs(FONT_KOREAN) + BUTTON_GLYPHS.size());
     CHECK(Be16(Tables(merged).at("head"), 50) == 1);
 
-    // The character map now has every icon, so there is nothing left to add.
     CHECK(Service::NS::MergeGlyphs(merged, FONT_STANDARD, BUTTON_GLYPHS).empty());
 }
 
@@ -80,7 +75,6 @@ TEST_CASE("MergeGlyphs keeps every original glyph", "[core][font]") {
     const auto original = Tables(FONT_KOREAN);
     const auto result = Tables(merged);
 
-    // Every outline of the original font is at the same place in the merged glyph table.
     const bool long_loca = Be16(original.at("head"), 50) != 0;
     const auto offset = [&](std::span<const std::uint8_t> loca, bool is_long, std::size_t glyph) {
         return is_long ? Be32(loca, glyph * 4) : std::size_t{Be16(loca, glyph * 2)} * 2;
@@ -100,13 +94,10 @@ TEST_CASE("MergeGlyphs keeps every original glyph", "[core][font]") {
 }
 
 TEST_CASE("MergeGlyphs refuses what it cannot merge", "[core][font]") {
-    // A font that already has the icons: nothing to add.
     CHECK(Service::NS::MergeGlyphs(FONT_STANDARD, FONT_STANDARD, BUTTON_GLYPHS).empty());
 
-    // Different units per em (2048 against 1024): the glyphs would need scaling.
     CHECK(Service::NS::MergeGlyphs(FONT_KOREAN, FONT_NINTENDO_EXTENDED, BUTTON_GLYPHS).empty());
 
-    // No codepoints, a codepoint the donor lacks, and data that is not a font.
     CHECK(Service::NS::MergeGlyphs(FONT_KOREAN, FONT_STANDARD, {}).empty());
     constexpr std::array<std::uint32_t, 1> missing{0xE0FF};
     CHECK(Service::NS::MergeGlyphs(FONT_KOREAN, FONT_STANDARD, missing).empty());

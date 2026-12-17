@@ -13,7 +13,6 @@
 namespace QtCommon::Meta {
 
 void RegisterMetaTypes() {
-    // Register integral and floating point types
     qRegisterMetaType<u8>("u8");
     qRegisterMetaType<u16>("u16");
     qRegisterMetaType<u32>("u32");
@@ -26,7 +25,6 @@ void RegisterMetaTypes() {
     qRegisterMetaType<f32>("f32");
     qRegisterMetaType<f64>("f64");
 
-    // Register string types
     qRegisterMetaType<std::string>("std::string");
     qRegisterMetaType<std::wstring>("std::wstring");
     qRegisterMetaType<std::u8string>("std::u8string");
@@ -38,21 +36,16 @@ void RegisterMetaTypes() {
     qRegisterMetaType<std::u16string_view>("std::u16string_view");
     qRegisterMetaType<std::u32string_view>("std::u32string_view");
 
-    // Register applet types
 
-    // Cabinet Applet
     qRegisterMetaType<Core::Frontend::CabinetParameters>("Core::Frontend::CabinetParameters");
     qRegisterMetaType<std::shared_ptr<Service::NFC::NfcDevice>>(
         "std::shared_ptr<Service::NFC::NfcDevice>");
 
-    // Controller Applet
     qRegisterMetaType<Core::Frontend::ControllerParameters>("Core::Frontend::ControllerParameters");
 
-    // Profile Select Applet
     qRegisterMetaType<Core::Frontend::ProfileSelectParameters>(
         "Core::Frontend::ProfileSelectParameters");
 
-    // Software Keyboard Applet
     qRegisterMetaType<Core::Frontend::KeyboardInitializeParameters>(
         "Core::Frontend::KeyboardInitializeParameters");
     qRegisterMetaType<Core::Frontend::InlineAppearParameters>(
@@ -64,11 +57,9 @@ void RegisterMetaTypes() {
     qRegisterMetaType<Service::AM::Frontend::SwkbdReplyType>(
         "Service::AM::Frontend::SwkbdReplyType");
 
-    // Web Browser Applet
     qRegisterMetaType<Service::AM::Frontend::WebExitReason>("Service::AM::Frontend::WebExitReason");
 
-    // Register loader types
     qRegisterMetaType<Core::SystemResultStatus>("Core::SystemResultStatus");
 }
 
-} // namespace QtCommon::Meta
+}

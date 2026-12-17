@@ -120,4 +120,4 @@ Result IServiceGetterInterface::GetDocumentInterface(
     R_SUCCEED();
 }
 
-} // namespace Service::NS
+}

@@ -13,7 +13,6 @@ class EmulatedController;
 namespace Service::HID {
 class NpadVibration;
 
-/// Handles Npad request from HID interfaces
 class NpadVibrationBase {
 public:
     explicit NpadVibrationBase();
@@ -30,4 +29,4 @@ protected:
     bool is_mounted{};
     NpadVibration* vibration_handler{nullptr};
 };
-} // namespace Service::HID
+}

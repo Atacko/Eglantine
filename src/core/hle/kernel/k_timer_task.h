@@ -31,14 +31,10 @@ public:
         return m_time;
     }
 
-    // NOTE: This is virtual in Nintendo's kernel. Prior to 13.0.0, KWaitObject was also a
-    // TimerTask; this is no longer the case. Since this is now KThread exclusive, we have
-    // devirtualized (see inline declaration for this inside k_thread.h).
     void OnTimer(KernelCore& kernel);
 
 private:
-    // Absolute time in nanoseconds
     s64 m_time{};
 };
 
-} // namespace Kernel
+}

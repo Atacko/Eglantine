@@ -20,4 +20,4 @@ private:
     bool is_capturing{false};
 };
 
-} // namespace Tools
+}

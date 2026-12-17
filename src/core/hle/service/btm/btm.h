@@ -14,4 +14,4 @@ namespace Service::BTM {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::BTM
+}

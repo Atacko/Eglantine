@@ -113,12 +113,11 @@ QString GetTranslatedPerfOverlayItemName(PerfOverlayItem item) {
     }
     return {};
 }
-} // Anonymous namespace
+}
 
 namespace {
 constexpr int PerfOverlayGripWidth = 18;
 
-/// Leaves a left gutter with a six-dot grip before the checkbox.
 class PerfOverlayItemDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -130,7 +129,6 @@ public:
         QStyleOptionViewItem opt = option;
         initStyleOption(&opt, index);
 
-        // Paint the row background/selection across the grip gutter too.
         QStyle* const style = opt.widget ? opt.widget->style() : QApplication::style();
         style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter, opt.widget);
 
@@ -158,7 +156,7 @@ public:
         painter->restore();
     }
 };
-} // namespace
+}
 
 int PerfOverlayItemList::DropRow(const QPoint& pos) const {
     for (int row = 0; row < count(); ++row) {
@@ -190,8 +188,6 @@ void PerfOverlayItemList::mouseReleaseEvent(QMouseEvent* event) {
         const QPoint pos = event->position().toPoint();
         const QModelIndex index = indexAt(pos);
         if (index.isValid()) {
-            // The view still looks for the check indicator at the original left edge, which is
-            // now the grip gutter: ignore releases there so a grip click doesn't toggle.
             const QRect row = visualRect(index);
             if (pos.x() >= row.left() && pos.x() < row.left() + PerfOverlayGripWidth) {
                 event->accept();
@@ -235,8 +231,6 @@ void PerfOverlayItemList::startDrag(Qt::DropActions supported_actions) {
         return;
     }
 
-    // Run the drag ourselves: the base class removes the dragged rows after a move, which
-    // duplicates the removal dropEvent already does.
     QMimeData* const mime_data = model()->mimeData({model()->index(drag_source_row, 0)});
     if (mime_data == nullptr) {
         drag_source_row = -1;
@@ -293,8 +287,6 @@ void PerfOverlayItemList::dropEvent(QDropEvent* event) {
     drop_row = -1;
     viewport()->update();
 
-    // Move the row ourselves: letting the base view insert and then delete the source makes a
-    // row dropped onto the first item vanish.
     if (event->source() == this && drag_source_row >= 0) {
         int target = DropRow(event->position().toPoint());
         const int source = drag_source_row;
@@ -380,7 +372,6 @@ ConfigureUi::ConfigureUi(Core::System& system_, QWidget* parent)
 
     SetConfiguration();
 
-    // Force game list reload if any of the relevant settings are changed.
     connect(ui->show_add_ons, &QCheckBox::STATE_CHANGED, this, &ConfigureUi::RequestGameListUpdate);
     connect(ui->show_size, &QCheckBox::STATE_CHANGED, this, &ConfigureUi::RequestGameListUpdate);
     connect(ui->show_types, &QCheckBox::STATE_CHANGED, this, &ConfigureUi::RequestGameListUpdate);
@@ -394,13 +385,11 @@ ConfigureUi::ConfigureUi(Core::System& system_, QWidget* parent)
     connect(ui->row_2_text_combobox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             &ConfigureUi::RequestGameListUpdate);
 
-    // Update text ComboBoxes after user interaction.
     connect(ui->row_1_text_combobox, QOverload<int>::of(&QComboBox::activated),
             [this] { ConfigureUi::UpdateSecondRowComboBox(); });
     connect(ui->row_2_text_combobox, QOverload<int>::of(&QComboBox::activated),
             [this] { ConfigureUi::UpdateFirstRowComboBox(); });
 
-    // Set screenshot path to user specification.
     connect(ui->screenshot_path_button, &QToolButton::pressed, this, [this] {
         auto dir =
             QFileDialog::getExistingDirectory(this, tr("Select Screenshots Path..."),
@@ -556,9 +545,6 @@ void ConfigureUi::InitializeLanguageComboBox() {
         }
     }
 
-    // Unlike other configuration changes, interface language changes need to be reflected on the
-    // interface immediately. This is done by passing a signal to the main window, and then
-    // retranslating when passing back.
     connect(ui->language_combobox, qOverload<int>(&QComboBox::currentIndexChanged), this,
             &ConfigureUi::OnLanguageChanged);
 }
@@ -602,7 +588,7 @@ void ConfigureUi::UpdateFirstRowComboBox(bool init) {
 
     ui->row_1_text_combobox->setCurrentIndex(ui->row_1_text_combobox->findData(currentIndex));
 
-    ui->row_1_text_combobox->removeItem(4); // None
+    ui->row_1_text_combobox->removeItem(4);
     ui->row_1_text_combobox->removeItem(
         ui->row_1_text_combobox->findData(ui->row_2_text_combobox->currentData()));
 }

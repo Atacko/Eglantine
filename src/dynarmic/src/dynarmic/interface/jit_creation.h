@@ -10,8 +10,7 @@
 
 namespace Dynarmic {
 
-// Use an empty output. A failed initialization leaves it empty and logs the cause.
 [[nodiscard]] bool TryCreateJit(const A32::UserConfig& config, std::optional<A32::Jit>& output);
 [[nodiscard]] bool TryCreateJit(const A64::UserConfig& config, std::optional<A64::Jit>& output);
 
-} // namespace Dynarmic
+}

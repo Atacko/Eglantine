@@ -14,7 +14,7 @@
 
 namespace Service::NFC {
 class NfcDevice;
-} // namespace Service::NFC
+}
 
 namespace Core::Frontend {
 
@@ -41,4 +41,4 @@ public:
                            std::shared_ptr<Service::NFC::NfcDevice> nfp_device) const override;
 };
 
-} // namespace Core::Frontend
+}

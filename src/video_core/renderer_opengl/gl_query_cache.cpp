@@ -33,7 +33,7 @@ constexpr GLenum GetTarget(VideoCore::QueryType type) {
     return 0;
 }
 
-} // Anonymous namespace
+}
 
 QueryCache::QueryCache(RasterizerOpenGL& rasterizer_,
                        Tegra::MaxwellDeviceMemoryManager& device_memory_)
@@ -78,9 +78,6 @@ HostCounter::~HostCounter() {
 
 void HostCounter::EndQuery() {
     if (!cache.AnyCommandQueued()) {
-        // There are chances a query waited on without commands (glDraw, glClear, glDispatch). Not
-        // having any of these causes a lock. glFlush is considered a command, so we can safely wait
-        // for this. Insert to the OpenGL command stream a flush.
         glFlush();
     }
     glEndQuery(GetTarget(type));
@@ -109,9 +106,6 @@ CachedQuery& CachedQuery::operator=(CachedQuery&& rhs) noexcept {
 }
 
 u64 CachedQuery::Flush([[maybe_unused]] bool async) {
-    // Waiting for a query while another query of the same target is enabled locks Nvidia's driver.
-    // To avoid this disable and re-enable keeping the dependency stream.
-    // But we only have to do this if we have pending waits to be done.
     auto& stream = cache->Stream(type);
     const bool slice_counter = WaitPending() && stream.IsEnabled();
     if (slice_counter) {
@@ -127,4 +121,4 @@ u64 CachedQuery::Flush([[maybe_unused]] bool async) {
     return result;
 }
 
-} // namespace OpenGL
+}

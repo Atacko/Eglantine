@@ -48,7 +48,6 @@ void MaxwellDMA::ConsumeSinkImpl(Core::System& system) {
 
 void MaxwellDMA::CallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call) {
     if (method >= NUM_REGS) {
-        // Ampere copy (Switch 2) can use methods past this register file; don't write past it.
         LOG_DEBUG(HW_GPU, "Ignoring MaxwellDMA method {:#x} past the register file", method);
         return;
     }
@@ -68,7 +67,6 @@ void MaxwellDMA::CallMultiMethod(Core::System& system, u32 method, const u32* ba
 
 void MaxwellDMA::Launch() {
     LOG_TRACE(Render_OpenGL, "DMA copy {:#x} -> {:#x}", static_cast<GPUVAddr>(regs.offset_in), GPUVAddr(regs.offset_out));
-    // EDEN_NX2_TRACE_DST=<hex>: also log copies writing within 32 MiB above that GPU address.
     static const u64 trace_destination = [] {
         const char* value = std::getenv("EDEN_NX2_TRACE_DST");
         return value != nullptr ? std::strtoull(value, nullptr, 16) : 0ULL;
@@ -95,7 +93,6 @@ void MaxwellDMA::Launch() {
         }
     }
 
-    // TODO(Subv): Perform more research and implement all features of this engine.
     const LaunchDMA& launch = regs.launch_dma;
     ASSERT(launch.interrupt_type == LaunchDMA::InterruptType::NONE);
 
@@ -104,7 +101,6 @@ void MaxwellDMA::Launch() {
         const bool is_dst_pitch = launch.dst_memory_layout == LaunchDMA::MemoryLayout::PITCH;
         memory_manager.FlushCaching();
         if (!is_src_pitch && !is_dst_pitch) {
-            // If both the source and the destination are in block layout, assert.
             CopyBlockLinearToBlockLinear();
             ReleaseSemaphore();
             return;
@@ -135,7 +131,6 @@ void MaxwellDMA::Launch() {
             }
         }
     } else {
-        // TODO: allow multisized components.
         auto& accelerate = rasterizer->AccessAccelerateDMA();
         const bool is_const_a_dst = regs.remap_const.dst_x == RemapConst::Swizzle::CONST_A;
         if (regs.launch_dma.remap_enable != 0 && is_const_a_dst) {
@@ -221,7 +216,6 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
     copy_info.length_x = regs.line_length_in;
     copy_info.length_y = regs.line_count;
     auto& accelerate = rasterizer->AccessAccelerateDMA();
-    // The accelerated copy writes, traps and tracks one run of device memory.
     const bool contiguous_dst = memory_manager.IsContinuousRange(
         dst_operand.address, size_t{dst_operand.pitch} * dst_operand.height);
     if (!reverse_rows && regs.src_params.layer == 0 && contiguous_dst &&
@@ -231,7 +225,6 @@ void MaxwellDMA::CopyBlockLinearToPitch() {
 
     UNIMPLEMENTED_IF(regs.src_params.block_size.width != 0);
 
-    // Deswizzle the input and copy it over.
     const DMA::Parameters& src_params = regs.src_params;
 
     const bool is_remapping = regs.launch_dma.remap_enable != 0;
@@ -361,7 +354,6 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
     Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
         tmp_write_buffer(memory_manager, dst_addr, dst_size, &write_buffer);
 
-    //  If the input is linear and the output is tiled, swizzle the input and copy it over.
     SwizzleSubrect(tmp_write_buffer, tmp_read_buffer, bytes_per_pixel, width, height, depth,
                    x_offset, dst_params.origin.y, x_elements, regs.line_count, block_height,
                    block_depth, src_operand.pitch, memory_manager.UsesNativeTiling(), 0,
@@ -373,7 +365,6 @@ void MaxwellDMA::CopyBlockLinearToBlockLinear() {
 
     const bool is_remapping = regs.launch_dma.remap_enable != 0;
 
-    // Deswizzle the input and copy it over.
     const DMA::Parameters& src = regs.src_params;
     const DMA::Parameters& dst = regs.dst_params;
 
@@ -450,4 +441,4 @@ void MaxwellDMA::ReleaseSemaphore() {
     }
 }
 
-} // namespace Tegra::Engines
+}

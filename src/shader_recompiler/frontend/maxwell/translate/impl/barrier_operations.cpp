@@ -10,14 +10,13 @@
 
 namespace Shader::Maxwell {
 namespace {
-// Seems to be in CUDA terminology.
 enum class LocalScope : u64 {
     CTA,
     GL,
     SYS,
     VC,
 };
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::MEMBAR(u64 inst) {
     union {
@@ -33,7 +32,6 @@ void TranslatorVisitor::MEMBAR(u64 inst) {
 }
 
 void TranslatorVisitor::DEPBAR(u64) {
-    // DEPBAR is a no-op
 }
 
 void TranslatorVisitor::BAR(u64 insn) {
@@ -89,4 +87,4 @@ void TranslatorVisitor::BAR(u64 insn) {
     ir.Barrier();
 }
 
-} // namespace Shader::Maxwell
+}

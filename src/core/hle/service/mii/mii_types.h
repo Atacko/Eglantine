@@ -50,7 +50,7 @@ enum class Age : u8 {
     Young,
     Normal,
     Old,
-    All, // Default
+    All,
 
     Max = All,
 };
@@ -58,7 +58,7 @@ enum class Age : u8 {
 enum class Gender : u8 {
     Male,
     Female,
-    All, // Default
+    All,
 
     Max = Female,
 };
@@ -67,13 +67,13 @@ enum class Race : u8 {
     Black,
     White,
     Asian,
-    All, // Default
+    All,
 
     Max = All,
 };
 
 enum class HairType : u8 {
-    NormalLong, // Default
+    NormalLong,
     NormalShort,
     NormalMedium,
     NormalExtraLong,
@@ -210,27 +210,26 @@ enum class HairType : u8 {
 };
 
 enum class MoleType : u8 {
-    None, // Default
+    None,
     OneDot,
 
     Max = OneDot,
 };
 
 enum class HairFlip : u8 {
-    Left, // Default
+    Left,
     Right,
 
     Max = Right,
 };
 
 enum class CommonColor : u8 {
-    // For simplicity common colors aren't listed
     Max = 99,
     Count = 100,
 };
 
 enum class FavoriteColor : u8 {
-    Red, // Default
+    Red,
     Orange,
     Yellow,
     LimeGreen,
@@ -247,7 +246,7 @@ enum class FavoriteColor : u8 {
 };
 
 enum class EyeType : u8 {
-    Normal, // Default
+    Normal,
     NormalLash,
     WhiteLash,
     WhiteNoBottom,
@@ -312,7 +311,7 @@ enum class EyeType : u8 {
 };
 
 enum class MouthType : u8 {
-    Neutral, // Default
+    Neutral,
     NeutralLips,
     Smile,
     SmileStroke,
@@ -353,7 +352,7 @@ enum class MouthType : u8 {
 };
 
 enum class FontRegion : u8 {
-    Standard, // Default
+    Standard,
     China,
     Korea,
     Taiwan,
@@ -362,7 +361,7 @@ enum class FontRegion : u8 {
 };
 
 enum class FacelineType : u8 {
-    Sharp, // Default
+    Sharp,
     Rounded,
     SharpRounded,
     SharpRoundedSmall,
@@ -379,7 +378,7 @@ enum class FacelineType : u8 {
 };
 
 enum class FacelineColor : u8 {
-    Beige, // Default
+    Beige,
     WarmBeige,
     Natural,
     Honey,
@@ -395,7 +394,7 @@ enum class FacelineColor : u8 {
 };
 
 enum class FacelineWrinkle : u8 {
-    None, // Default
+    None,
     TearTroughs,
     FacialPain,
     Cheeks,
@@ -412,7 +411,7 @@ enum class FacelineWrinkle : u8 {
 };
 
 enum class FacelineMake : u8 {
-    None, // Default
+    None,
     CheekPorcelain,
     CheekNatural,
     EyeShadowBlue,
@@ -429,7 +428,7 @@ enum class FacelineMake : u8 {
 };
 
 enum class EyebrowType : u8 {
-    FlatAngledLarge, // Default
+    FlatAngledLarge,
     LowArchRoundedThin,
     SoftAngledLarge,
     MediumArchRoundedThin,
@@ -458,7 +457,7 @@ enum class EyebrowType : u8 {
 };
 
 enum class NoseType : u8 {
-    Normal, // Default
+    Normal,
     Rounded,
     Dot,
     Arrow,
@@ -610,7 +609,6 @@ enum class ValidationResult : u32 {
 struct Nickname {
     std::array<char16_t, MaxNameSize> data{};
 
-    // Checks for null or dirty strings
     bool IsValid() const {
         if (data[0] == 0) {
             return false;
@@ -692,4 +690,4 @@ struct DatabaseSessionMetadata {
     }
 };
 
-} // namespace Service::Mii
+}

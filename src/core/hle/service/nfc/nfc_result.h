@@ -34,4 +34,4 @@ constexpr Result ResultInvalidTagType(ErrorModule::NFC, 178);
 constexpr Result ResultBackupPathAlreadyExist(ErrorModule::NFC, 216);
 constexpr Result ResultMifareError288(ErrorModule::NFC, 288);
 
-} // namespace Service::NFC
+}

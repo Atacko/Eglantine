@@ -63,7 +63,7 @@ enum class FlowTest : u64 {
     }
 }
 
-} // namespace Shader::IR
+}
 
 template <>
 struct fmt::formatter<Shader::IR::FlowTest> {

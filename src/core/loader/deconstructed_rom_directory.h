@@ -22,30 +22,15 @@ class System;
 
 namespace Loader {
 
-/**
- * This class loads a "deconstructed ROM directory", which are the typical format we see for Switch
- * game dumps. The path should be a "main" NSO, which must be in a directory that contains the other
- * standard ExeFS NSOs (e.g. rtld, sdk, etc.). It will automatically find and load these.
- * Furthermore, it will look for the first .romfs file (optionally) and use this for the RomFS.
- */
 class AppLoader_DeconstructedRomDirectory final : public AppLoader {
 public:
     enum class ExeFSPatching { None, ModsOnly, UpdatesAndMods };
 
     explicit AppLoader_DeconstructedRomDirectory(
         FileSys::VirtualFile main_file, ExeFSPatching patching_ = ExeFSPatching::None);
-    // Overload to accept exefs directory. Must contain 'main' and 'main.npdm'
     explicit AppLoader_DeconstructedRomDirectory(
         FileSys::VirtualDir directory, ExeFSPatching patching_ = ExeFSPatching::None);
 
-    /**
-     * Identifies whether or not the given file is a deconstructed ROM directory.
-     *
-     * @param dir_file The file to verify.
-     *
-     * @return FileType::DeconstructedRomDirectory, or FileType::Error
-     *         if the file is not a deconstructed ROM directory.
-     */
     static FileType IdentifyType(const FileSys::VirtualFile& dir_file);
 
     FileType GetFileType() const override {
@@ -67,27 +52,25 @@ public:
     ResultStatus ReadNSOModules(Modules& out_modules) override;
 
 private:
-    /// The loose RomFS next to the ExeFS, found (and built) on first use.
     const FileSys::VirtualFile& LooseRomFS();
 
     FileSys::ProgramMetadata metadata;
     FileSys::VirtualFile romfs;
-    FileSys::VirtualDir romfs_exefs_dir; ///< Where LooseRomFS looks
+    FileSys::VirtualDir romfs_exefs_dir;
     bool romfs_resolved{};
     FileSys::VirtualDir dir;
 
     std::vector<u8> icon_data;
     std::string name;
-    std::optional<FileSys::NACP> control; ///< control.nacp next to the dump, if it has one
-    std::string romfs_version;            ///< "1.8.0" from the RomFS's Product.180 tables, if any
+    std::optional<FileSys::NACP> control;
+    std::string romfs_version;
     u64 title_id{};
     ExeFSPatching patching;
 
-    FileSys::VirtualDir dump_root; ///< The game folder, for its dlc/
-    /// Programs of a multi-program dump (program/<index>/ folders) and their romfs/
+    FileSys::VirtualDir dump_root;
     std::vector<std::pair<u64, FileSys::VirtualDir>> dump_programs;
 
     Modules modules;
 };
 
-} // namespace Loader
+}

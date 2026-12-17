@@ -56,14 +56,14 @@ enum class ShiftType {
     LSL,
     LSR,
     ASR,
-    ROR  ///< RRX falls under this too
+    ROR
 };
 
 enum class SignExtendRotation {
-    ROR_0,   ///< ROR #0 or omitted
-    ROR_8,   ///< ROR #8
-    ROR_16,  ///< ROR #16
-    ROR_24   ///< ROR #24
+    ROR_0,
+    ROR_8,
+    ROR_16,
+    ROR_24
 };
 
 const char* CondToString(Cond cond, bool explicit_al = false);
@@ -136,7 +136,7 @@ inline ExtReg ToVector(bool Q, size_t base, bool bit) {
     return Q ? ToExtRegQ(base, bit) : ToExtRegD(base, bit);
 }
 
-}  // namespace Dynarmic::A32
+}
 
 template<>
 struct fmt::formatter<Dynarmic::A32::Reg> : fmt::formatter<const char*> {

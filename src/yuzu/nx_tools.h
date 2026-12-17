@@ -17,16 +17,10 @@ class QWidget;
 
 #ifdef EGLANTINE_NXFORMAT_DYNAMIC
 namespace NxFormatDynamic {
-/// Loads nxformat.dll once; false, with the reason in error, when it is missing or unusable.
 bool Load(std::string& error);
-} // namespace NxFormatDynamic
+}
 #endif
 
-/// NX archive tools of the game list, run in the process with nxformat:
-/// conversion to NX of an NSP, XCI, NUP or loose dump folder, and in-place editing of an
-/// NX archive (add an update folder, an NSP or an XCI; remove an update or DLC).
-/// NSP and XCI are decrypted by the emulator while nxformat reads them: nxformat never sees
-/// keys or encrypted bytes, and nothing decrypted is written to disk.
 class NxTools : public QObject {
     Q_OBJECT
 
@@ -34,27 +28,21 @@ public:
     NxTools(FileSys::VirtualFilesystem vfs, QWidget* parent, std::function<bool()> prepare_write);
     ~NxTools() override;
 
-    /// True when ConvertToNx accepts this game list entry.
     static bool CanConvert(const std::string& game_path);
-    /// True when the path is an NX archive.
     static bool IsNxArchive(const std::string& game_path);
 
     void ConvertToNx(const std::string& game_path);
     void ExtractNx(const std::string& archive_path);
     void AddToNx(const std::string& archive_path);
     void RemoveFromNx(const std::string& archive_path);
-    /// Sets the title, publisher and icon the game list shows, in place.
     void EditNxMetadata(const std::string& archive_path);
 
 signals:
-    /// A conversion or an edit started (true) or ended (false).
     void RunningChanged(bool running);
-    /// An archive was created or changed: the game list must be refreshed.
     void ArchivesChanged();
     void ArchiveWriteFinished();
 
 private:
-    /// True when the NX tools can run: nxformat is linked, or its DLL loaded.
     bool Loaded() const;
     struct Job;
     void Start(std::shared_ptr<Job> job);

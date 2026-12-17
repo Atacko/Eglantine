@@ -137,10 +137,6 @@ u32 SplitterContext::UpdateInfo(const u8* input, u32 offset, const u32 splitter_
 
 u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
     for (u32 i = 0; i < count; i++) {
-        // Version selection based on feature flags:
-        // - REV12: integer biquad params (Version2a)
-        // - REV15: float coeff/biquad v2b
-        // - older: no biquad fields
         if (!splitter_biquad_param_supported) {
             const auto* data_header =
                 reinterpret_cast<const SplitterDestinationData::InParameter*>(input + offset);
@@ -159,7 +155,6 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
             splitter_destinations[data_header->id].Update(modified_params);
             offset += sizeof(SplitterDestinationData::InParameter);
         } else if (!splitter_float_coeff_supported) {
-            // Version 2a: struct contains legacy fixed-point biquad filter fields (REV12+)
             const auto* data_header_v2a =
                 reinterpret_cast<const SplitterDestinationData::InParameterVersion2a*>(input +
                                                                                        offset);
@@ -171,7 +166,6 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
                 continue;
             }
 
-            // Map common fields to the base format
             SplitterDestinationData::InParameter mapped{};
             mapped.magic = data_header_v2a->magic;
             mapped.id = data_header_v2a->id;
@@ -184,13 +178,11 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
             auto& destination = splitter_destinations[data_header_v2a->id];
             destination.Update(mapped);
 
-            // Convert legacy fixed-point biquad params into float representation
             auto biquad_filters = destination.GetBiquadFilters();
             for (size_t filter_idx = 0; filter_idx < MaxBiquadFilters; filter_idx++) {
                 const auto& legacy = data_header_v2a->biquad_filters[filter_idx];
                 auto& out = biquad_filters[filter_idx];
                 out.enabled = legacy.enabled;
-                // s16 fixed-point scale: use Q14 like voices (b and a are s16, 1.0 ~= 1<<14)
                 constexpr float scale = 1.0f / static_cast<float>(1 << 14);
                 out.numerator[0] = static_cast<float>(legacy.b[0]) * scale;
                 out.numerator[1] = static_cast<float>(legacy.b[1]) * scale;
@@ -201,7 +193,6 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
 
             offset += static_cast<u32>(sizeof(SplitterDestinationData::InParameterVersion2a));
         } else {
-            // Version 2b: struct contains extra biquad filter fields with float coeffs
             const auto* data_header_v2b =
                 reinterpret_cast<const SplitterDestinationData::InParameterVersion2b*>(input +
                                                                                        offset);
@@ -213,7 +204,6 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
                 continue;
             }
 
-            // Map common fields to the old format
             SplitterDestinationData::InParameter mapped{};
             mapped.magic = data_header_v2b->magic;
             mapped.id = data_header_v2b->id;
@@ -223,11 +213,9 @@ u32 SplitterContext::UpdateData(const u8* input, u32 offset, const u32 count) {
             mapped.reset_prev_volume =
                 splitter_prev_volume_reset_supported ? data_header_v2b->reset_prev_volume : false;
 
-            // Store biquad filters from V2b (REV15+)
             auto& destination = splitter_destinations[data_header_v2b->id];
             destination.Update(mapped);
 
-            // Copy biquad filter parameters
             auto biquad_filters = destination.GetBiquadFilters();
             for (size_t filter_idx = 0; filter_idx < MaxBiquadFilters; filter_idx++) {
                 biquad_filters[filter_idx] = data_header_v2b->biquad_filters[filter_idx];
@@ -302,4 +290,4 @@ u64 SplitterContext::CalcWorkBufferSize(const BehaviorInfo& behavior,
     return size;
 }
 
-} // namespace AudioCore::Renderer
+}

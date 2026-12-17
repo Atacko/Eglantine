@@ -53,7 +53,7 @@ void SHR(TranslatorVisitor& v, u64 insn, const IR::U32& shift) {
     }
     v.X(shr.dest_reg, result);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::SHR_reg(u64 insn) {
     SHR(*this, insn, GetReg20(insn));
@@ -66,4 +66,4 @@ void TranslatorVisitor::SHR_cbuf(u64 insn) {
 void TranslatorVisitor::SHR_imm(u64 insn) {
     SHR(*this, insn, GetImm20(insn));
 }
-} // namespace Shader::Maxwell
+}

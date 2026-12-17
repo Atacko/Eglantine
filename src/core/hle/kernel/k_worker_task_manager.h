@@ -29,4 +29,4 @@ private:
     Common::ThreadWorker m_waiting_thread;
 };
 
-} // namespace Kernel
+}

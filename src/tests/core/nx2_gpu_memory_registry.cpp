@@ -21,7 +21,6 @@ TEST_CASE("NX2 sparse aliases cover the entire tile backing", "[nx2_memory]") {
         registry.ReleaseBacking(base + 0x1000, 0x1000);
     };
 
-    // A small tile fits the most recent mapping; a tile crossing its end must use the outer one.
     CHECK(registry.DeviceAddressOf(base + 0x1800, 0x100) == device + 0x10800);
     CHECK(registry.DeviceAddressOf(base + 0x1800, 0x1000) == device + 0x1800);
     CHECK(registry.DeviceAddressOf(base, 0x4000) == device);
@@ -87,7 +86,6 @@ TEST_CASE("NX2 destroyed memory gets fresh backing when its address is reused", 
     CHECK_FALSE(registry.DeviceAddressOf(address, size));
     REQUIRE(operations == std::vector<char>{'m', 'u', 'r'});
 
-    // The old physical pages can now be ordinary actor data; this registration needs a new map.
     registry.Register(address, size);
     CHECK(bound_device != old_device);
     CHECK(registry.DeviceAddressOf(address, size) == bound_device);

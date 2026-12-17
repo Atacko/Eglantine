@@ -141,7 +141,7 @@ static_assert(sizeof(ConnectOption) == 0x4, "ConnectOption is an invalid size");
 
 struct NodeLatestUpdate {
     NodeStateChange state_change;
-    INSERT_PADDING_BYTES(0x7); // Unknown
+    INSERT_PADDING_BYTES(0x7);
 };
 static_assert(sizeof(NodeLatestUpdate) == 0x8, "NodeLatestUpdate is an invalid size");
 
@@ -155,9 +155,9 @@ static_assert(sizeof(SessionId) == 0x10, "SessionId is an invalid size");
 
 struct IntentId {
     u64 local_communication_id;
-    INSERT_PADDING_BYTES_NOINIT(0x2); // Reserved
+    INSERT_PADDING_BYTES_NOINIT(0x2);
     u16 scene_id;
-    INSERT_PADDING_BYTES_NOINIT(0x4); // Reserved
+    INSERT_PADDING_BYTES_NOINIT(0x4);
 };
 static_assert(sizeof(IntentId) == 0x10, "IntentId is an invalid size");
 
@@ -238,9 +238,9 @@ struct NodeInfo {
     s8 node_id;
     u8 is_connected;
     std::array<u8, UserNameBytesMax + 1> user_name;
-    INSERT_PADDING_BYTES_NOINIT(0x1); // Reserved
+    INSERT_PADDING_BYTES_NOINIT(0x1);
     s16 local_communication_version;
-    INSERT_PADDING_BYTES_NOINIT(0x10); // Reserved
+    INSERT_PADDING_BYTES_NOINIT(0x10);
 };
 static_assert(sizeof(NodeInfo) == 0x40, "NodeInfo is an invalid size");
 
@@ -249,14 +249,14 @@ struct LdnNetworkInfo {
     SecurityMode security_mode;
     AcceptPolicy station_accept_policy;
     u8 has_action_frame;
-    INSERT_PADDING_BYTES_NOINIT(0x2); // Padding
+    INSERT_PADDING_BYTES_NOINIT(0x2);
     u8 node_count_max;
     u8 node_count;
     std::array<NodeInfo, NodeCountMax> nodes;
-    INSERT_PADDING_BYTES_NOINIT(0x2); // Reserved
+    INSERT_PADDING_BYTES_NOINIT(0x2);
     u16 advertise_data_size;
     std::array<u8, AdvertiseDataSizeMax> advertise_data;
-    INSERT_PADDING_BYTES_NOINIT(0x8C); // Reserved
+    INSERT_PADDING_BYTES_NOINIT(0x8C);
     u64 random_authentication_id;
 };
 static_assert(sizeof(LdnNetworkInfo) == 0x430, "LdnNetworkInfo is an invalid size");
@@ -278,7 +278,7 @@ static_assert(sizeof(SecurityConfig) == 0x44, "SecurityConfig is an invalid size
 
 struct UserConfig {
     std::array<u8, UserNameBytesMax + 1> user_name;
-    INSERT_PADDING_BYTES(0xF); // Reserved
+    INSERT_PADDING_BYTES(0xF);
 };
 static_assert(sizeof(UserConfig) == 0x30, "UserConfig is an invalid size");
 
@@ -294,7 +294,7 @@ static_assert(sizeof(ConnectRequest) == 0x4FC, "ConnectRequest is an invalid siz
 #pragma pack(pop)
 
 struct SecurityParameter {
-    std::array<u8, 0x10> data; // Data, used with the same key derivation as SecurityConfig
+    std::array<u8, 0x10> data;
     SessionId session_id;
 };
 static_assert(sizeof(SecurityParameter) == 0x20, "SecurityParameter is an invalid size");
@@ -303,16 +303,16 @@ struct NetworkConfig {
     IntentId intent_id;
     WifiChannel channel;
     u8 node_count_max;
-    INSERT_PADDING_BYTES(0x1); // Reserved
+    INSERT_PADDING_BYTES(0x1);
     u16 local_communication_version;
-    INSERT_PADDING_BYTES(0xA); // Reserved
+    INSERT_PADDING_BYTES(0xA);
 };
 static_assert(sizeof(NetworkConfig) == 0x20, "NetworkConfig is an invalid size");
 
 struct AddressEntry {
     Ipv4Address ipv4_address;
     MacAddress mac_address;
-    INSERT_PADDING_BYTES(0x2); // Reserved
+    INSERT_PADDING_BYTES(0x2);
 };
 static_assert(sizeof(AddressEntry) == 0xC, "AddressEntry is an invalid size");
 
@@ -353,4 +353,4 @@ struct ConnectNetworkData {
 };
 static_assert(sizeof(ConnectNetworkData) == 0x7c, "ConnectNetworkData is an invalid size");
 
-} // namespace Service::LDN
+}

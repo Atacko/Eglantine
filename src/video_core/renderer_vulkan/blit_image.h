@@ -96,9 +96,6 @@ public:
                      const Extent3D& src_size, u32 blend_attachment, VkCompareOp alpha_compare,
                      f32 alpha_reference, const std::array<f32, 4>& blend_constants);
 
-    /// Temporal upscale (temporal_upscale.frag) into dst_framebuffer: the jittered input colour,
-    /// accumulated with the history image reprojected along the motion vectors. The result is also
-    /// stored to next_history (a storage image of the output's size).
     void TemporalUpscale(const Framebuffer* dst_framebuffer, const ImageView& input_color,
                          const ImageView& motion_vectors, VkImageView history,
                          VkImageView next_history, const Region2D& dst_region,
@@ -107,8 +104,6 @@ public:
                          f32 kernel_scale, f32 clip_width, f32 clip_motion,
                          f32 kernel_motion);
 
-    /// RCAS (temporal_sharpen.frag) of source into dst_framebuffer; sharpness in stops as
-    /// FsrRcasCon takes it (0 is the strongest).
     void TemporalSharpen(const Framebuffer* dst_framebuffer, VkImageView source,
                          const Region2D& dst_region, f32 sharpness);
 
@@ -338,4 +333,4 @@ private:
     vk::Pipeline convert_s8d24_to_abgr8_pipeline;
 };
 
-} // namespace Vulkan
+}

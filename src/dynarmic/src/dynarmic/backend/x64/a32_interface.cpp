@@ -80,7 +80,6 @@ struct Jit::Impl {
             return HaltReason::CodeGenerationFailure;
         }
         const CodePtr current_code_ptr = [this] {
-            // RSB optimization
             const u32 new_rsb_ptr = (jit_state.rsb_ptr - 1) & A32JitState::RSB_PTR_MASK;
             if (jit_state.GetUniqueHash() == jit_state.rsb_location_descriptors[new_rsb_ptr]) {
                 jit_state.rsb_ptr = new_rsb_ptr;
@@ -200,7 +199,6 @@ private:
     }
 
     void MarkCodeGenerationFailure(int error) {
-        // A failed emission can have partially patched the code cache.
         code_generation_failed = true;
         LOG_CRITICAL(Core_ARM, "Dynarmic A32 code generation failed at PC {:#x}: {}",
                      jit_state.Reg[15], Xbyak::ConvertErrorToString(error));
@@ -235,7 +233,6 @@ private:
             return nullptr;
         }
 
-        // LocationDescriptor ctor() does important ops (like tflags) do not skip
         auto const arch_descriptor = A32::LocationDescriptor{descriptor};
         ir_block.Reset(arch_descriptor);
         A32::Translate(ir_block, arch_descriptor, conf.callbacks, {conf.arch_version, conf.define_unpredictable_behaviour, conf.hook_hint_instructions});
@@ -277,11 +274,9 @@ private:
     BlockOfCode block_of_code;
     A32EmitX64 emitter;
     Optimization::PolyfillOptions polyfill_options;
-    // Keep it here in order to not mess with initializer lists
     const A32::UserConfig conf;
     Jit* jit_interface;
 
-    // Requests made during execution to invalidate the cache are queued up here.
     bool invalidate_entire_cache = false;
     bool code_generation_failed = false;
     boost::icl::interval_set<u32> invalid_cache_ranges;
@@ -361,4 +356,4 @@ std::string Jit::Disassemble() const {
     return impl->Disassemble();
 }
 
-}  // namespace Dynarmic::A32
+}

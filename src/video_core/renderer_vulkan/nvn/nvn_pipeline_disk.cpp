@@ -91,6 +91,9 @@ public:
         return value;
     }
     void Raw(void* out, size_t size) {
+        if (size == 0) {
+            return;
+        }
         if (!ok || size > Remaining()) {
             ok = false;
             std::memset(out, 0, size);
@@ -128,7 +131,6 @@ public:
         Raw(out.data(), size_t{count} * sizeof(u32));
         return ok;
     }
-    /// An enum stored as u32 that must not exceed `last`.
     template <typename E>
     E Enum(u32 last) {
         const u32 value = U32();
@@ -178,9 +180,6 @@ void WriteLayout(Writer& w, const VC::DescriptorLayout& layout) {
     w.U32(layout.binding_count);
     w.U8(layout.uses_rescaling_uniform ? 1 : 0);
     w.U8(layout.uses_render_area ? 1 : 0);
-    // 4: raw_stores_written_through (records from before it read 0: the stores are not).
-    // 8: requires_guest_warp (records from before it read 0).
-    // 32: bindless_types_mask word follows.
     w.U8((layout.uses_raw_global_memory ? 1 : 0) | (layout.stores_raw_global_memory ? 2 : 0) |
          (layout.raw_stores_written_through ? 4 : 0) | (layout.requires_guest_warp ? 8 : 0) |
          (layout.uses_bindless_table ? 16 : 0) | (layout.bindless_types_mask != 0 ? 32 : 0));
@@ -233,7 +232,6 @@ bool ReadLayout(Reader& r, VC::DescriptorLayout& out) {
     }
     out.unsupported_count = r.U32();
     const u32 count = r.U32();
-    // Every binding takes at least 78 bytes: a count the input cannot hold is garbage.
     if (!r.Ok() || count > MAX_BINDINGS || size_t{count} * 78 > r.Remaining()) {
         return false;
     }
@@ -241,7 +239,6 @@ bool ReadLayout(Reader& r, VC::DescriptorLayout& out) {
     for (u32 i = 0; i < count && r.Ok(); ++i) {
         VC::DescriptorBinding b;
         b.binding = r.U32();
-        // DescriptorKind values are VkDescriptorType numbers: 1, 3, 4, 5, 6, 7.
         const u32 kind = r.U32();
         if (kind != 1 && (kind < 3 || kind > 7)) {
             return false;
@@ -305,7 +302,6 @@ bool ReadQueries(Reader& r, std::vector<TextureQuery>& out, size_t limit = MAX_Q
         q.record.storage_image = r.U8() != 0;
         q.info.type = r.Enum<Shader::TextureType>(
             static_cast<u32>(Shader::TextureType::Color2DRect));
-        // D32_FLOAT_S8_UINT is the last enumerator of TexturePixelFormat.
         q.info.format = r.Enum<Shader::TexturePixelFormat>(
             static_cast<u32>(Shader::TexturePixelFormat::D32_FLOAT_S8_UINT));
         q.info.is_integer = r.U8() != 0;
@@ -420,7 +416,6 @@ bool DecodeGraphics(std::span<const u8> payload, GraphicsPipelineRecord& out) {
     out.targets = ReadTargets(r);
     out.push_constant_size = r.U32();
     out.viewport_count = r.U32();
-    // A graphics pipeline has a vertex program or (task/mesh pipeline) a mesh program.
     return r.Ok() && r.AtEnd() && out.viewport_count >= 1 && out.viewport_count <= MAX_VIEWPORTS &&
            (!out.shaders[0].IsZero() || !out.shaders[STAGE_MESH].IsZero());
 }
@@ -471,7 +466,6 @@ struct ParsedHeader {
     size_t size{};
 };
 
-/// False when the bytes are not a header (magic, truncation, checksum).
 bool ParseHeader(std::span<const u8> bytes, ParsedHeader& out, std::string& reason) {
     Reader r{bytes};
     std::array<char, 8> magic{};
@@ -502,7 +496,7 @@ bool ParseHeader(std::span<const u8> bytes, ParsedHeader& out, std::string& reas
     return true;
 }
 
-} // Anonymous namespace
+}
 
 u32 Crc32(std::span<const u8> data, u32 crc) {
     crc = ~crc;
@@ -544,7 +538,7 @@ void CanonicalizeState(GraphicsFixedState& s, VertexInputMode mode) {
     s.provoking_first = s.provoking_first != 0 ? 1 : 0;
     s.pad1 = 0;
     s.primitive_restart = s.primitive_restart != 0 ? 1 : 0;
-    s.restart_index = 0; // never read by pipeline creation (the draw supplies the index type)
+    s.restart_index = 0;
     s.depth_clamp = s.depth_clamp != 0 ? 1 : 0;
     s.rasterizer_discard = s.rasterizer_discard != 0 ? 1 : 0;
     s.depth_mode = s.depth_mode != 0 ? 1 : 0;
@@ -553,8 +547,6 @@ void CanonicalizeState(GraphicsFixedState& s, VertexInputMode mode) {
         s.alpha_ref_bits = 0;
     }
 
-    // Words of state objects live in guest memory: bits no field covers are whatever the guest
-    // left there. They differ between draws and launches, so they must not be part of the key.
     s.polygon &= static_cast<u32>(
         Mask(N::PolygonState::OffsetEnables_SHIFT + N::PolygonState::OffsetEnables_WIDTH));
     s.color &=
@@ -570,8 +562,6 @@ void CanonicalizeState(GraphicsFixedState& s, VertexInputMode mode) {
                             N::DepthStencilState::BackDepthPassOp_WIDTH;
         s.depth_stencil &= ~(Mask(END - FIRST) << FIRST);
     }
-    // Blend words: the target index is the slot, only blending targets read the functions, and
-    // the advanced-blend fields above the mode are not consulted.
     constexpr u32 BLEND_FIRST = N::BlendState::TargetIndex_WIDTH;
     constexpr u32 BLEND_END = N::BlendState::AdvancedMode_SHIFT + N::BlendState::AdvancedMode_WIDTH;
     for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
@@ -582,7 +572,6 @@ void CanonicalizeState(GraphicsFixedState& s, VertexInputMode mode) {
             blend &= Mask(BLEND_END - BLEND_FIRST) << BLEND_FIRST;
         }
     }
-    // Multisample bytes: only the fields the pipeline reads, as 0/1; the rest is zero.
     using MS = N::MultisampleState;
     const std::array<u8, 16> source = s.multisample;
     s.multisample.fill(0);
@@ -592,13 +581,10 @@ void CanonicalizeState(GraphicsFixedState& s, VertexInputMode mode) {
           MS::OFFSET_SAMPLE_LOCATIONS_ENABLE, MS::OFFSET_COVERAGE_TRUNCATION_ENABLE}) {
         s.multisample[offset] = source[offset] != 0 ? 1 : 0;
     }
-    // Dither only shapes the alpha-to-coverage mask (NVN sets it by default).
     if (s.multisample[MS::OFFSET_ALPHA_TO_COVERAGE] == 0) {
         s.multisample[MS::OFFSET_ALPHA_TO_COVERAGE_DITHER] = 0;
     }
     if (mode == VertexInputMode::Dynamic) {
-        // The layout is not part of the key: the shader-visible type class per location is all
-        // that remains (values the decoder cannot produce are Disabled).
         s.attributes.fill(0);
         s.stream_stride.fill(0);
         s.stream_divisor.fill(0);
@@ -608,8 +594,6 @@ void CanonicalizeState(GraphicsFixedState& s, VertexInputMode mode) {
         }
         return;
     }
-    // Static: an attribute with format 0 is unused; a stream no used attribute points at is
-    // unread; the type classes are derived from the words (not part of this form).
     s.vertex_types.fill(0);
     u32 streams_used = 0;
     for (u32& word : s.attributes) {
@@ -803,10 +787,10 @@ LoadResult Parse(std::span<const u8> bytes, const Header& expected, Contents& co
                 break;
             }
             default:
-                break; // a record type this build does not know: skipped, its frame was valid
+                break;
             }
         } catch (const std::exception&) {
-            decoded = false; // allocation failure on a garbage size: the record is malformed
+            decoded = false;
         }
         if (!decoded) {
             result.reason = "malformed record payload (record " + std::to_string(result.records) +
@@ -827,7 +811,7 @@ LoadResult LoadFile(const std::filesystem::path& path, const Header& expected,
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
     if (error || size == 0) {
-        return result; // Missing
+        return result;
     }
     if (size > (std::numeric_limits<u32>::max)() * size_t{4}) {
         result.status = LoadStatus::Rejected;
@@ -924,8 +908,6 @@ std::string MakeTranslationKey(const TranslationInputs& inputs) {
 }
 
 std::string FileNameForKey(std::string_view key) {
-    // The header holds the whole key and stays the authority; the file name only has to tell
-    // keys apart. 64 bits of CityHash: a collision costs a rejected file, never wrong SPIR-V.
     return fmt::format("{}.k{:0{}x}.bin", FILE_STEM, Common::CityHash64(key.data(), key.size()),
                        KEY_TAG_DIGITS);
 }
@@ -935,13 +917,11 @@ void PruneCacheFiles(const std::filesystem::path& directory,
     namespace fs = std::filesystem;
     std::error_code error;
     const std::string stem{FILE_STEM};
-    // Bump the file in use so a build that is still being run is not the oldest entry.
     fs::last_write_time(keep_path, fs::file_time_type::clock::now(), error);
     std::vector<std::pair<fs::file_time_type, fs::path>> files;
     for (fs::directory_iterator it{directory, error}, end; !error && it != end;
          it.increment(error)) {
         const std::string name = it->path().filename().string();
-        // `<stem>.bin` (legacy) or `<stem>.k<key>.bin`; not `<stem>_backup.bin` and the like.
         const bool is_cache = name.size() >= stem.size() + 4 && name.starts_with(stem) &&
                               name[stem.size()] == '.' && name.ends_with(".bin") &&
                               it->path() != keep_path;
@@ -963,7 +943,7 @@ void PruneCacheFiles(const std::filesystem::path& directory,
     }
 }
 
-} // namespace Vulkan::Nvn::Disk
+}
 
 namespace Vulkan::Nvn::Discovery {
 namespace {
@@ -1074,7 +1054,7 @@ bool Decode(std::span<const u8> bytes, Inputs& out) {
     return Disk::ReadQueries(reader, out.queries, MAX_QUERIES) && reader.AtEnd() && Validate(out);
 }
 
-} // Anonymous namespace
+}
 
 bool HasIdentity(u64 title, const BuildId& build) {
     return title != 0 && std::ranges::any_of(build, [](u8 value) { return value != 0; });
@@ -1273,4 +1253,4 @@ bool SaveFramed(const std::filesystem::path& path, u64 title, const BuildId& bui
     return Disk::WriteFileAtomic(path, bytes);
 }
 
-} // namespace Vulkan::Nvn::Discovery
+}

@@ -3,5 +3,4 @@
 
 #pragma once
 
-// TODO
 namespace QtCommon::Applets {}

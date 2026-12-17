@@ -39,4 +39,4 @@ protected:
     Kernel::KEvent* completion_event;
 };
 
-} // namespace Service::Account
+}

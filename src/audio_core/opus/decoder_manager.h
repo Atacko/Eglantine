@@ -37,4 +37,4 @@ private:
     std::array<u32, MaxChannels> required_workbuffer_sizes{};
 };
 
-} // namespace AudioCore::OpusDecoder
+}

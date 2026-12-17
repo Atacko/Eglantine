@@ -17,7 +17,7 @@ using Entry = Common::PageTable::PageEntryData;
 
 const std::size_t EntriesPerHostPage = Common::HostPageSize / sizeof(Entry);
 
-} // namespace
+}
 
 TEST_CASE("Page table block ids do not wrap", "[common]") {
     REQUIRE(Entry::BlockIdForMapping(0) == 0);
@@ -52,10 +52,6 @@ TEST_CASE("SparseLargeVector zeroes every entry of a region", "[common]") {
     }
 }
 
-// A thread that loaded an entry before an unmap may still store to it afterwards, as
-// RasterizerMarkRegionCached does when the GPU uncaches memory the guest is unmapping.
-// That store must land in memory the vector still tracks, so the page stays writable and
-// the next unmap clears it.
 TEST_CASE("SparseLargeVector keeps zeroed pages writable for in-flight stores", "[common]") {
     Common::SparseLargeVector<Entry> entries(EntriesPerHostPage * 2);
     const std::size_t index = EntriesPerHostPage + 3;

@@ -20,24 +20,19 @@ constexpr u32 MaskUnknown{0};
 
 constexpr u32 MaxMaskAnalysisDepth{8};
 
-// negation maps -1 -> 1, 0 -> 0 and 1 -> -1: swap the -1 and 1 bits, keep 0
 inline u32 NegateMask(u32 values) {
     return (values & MaskCanBeZero) | ((values & MaskCanBeMinusOne) << 2) |
            ((values & MaskCanBeOne) >> 2);
 }
 
-// x + 1 with x != 1: -1 becomes 0, 0 becomes 1
 inline u32 AddOneToMask(u32 values) {
     return values << 1;
 }
 
-// x - 1 with x != -1: 0 becomes -1, 1 becomes 0
 inline u32 SubtractOneFromMask(u32 values) {
     return values >> 1;
 }
 
-/// Return the possible values in {-1, 0, 1}, or MaskUnknown if any operand
-/// or result could leave that domain. Bound recursion through nested merges.
 inline u32 MaskValues(const IR::Value& value, u32 depth = 0) {
     const IR::Value resolved{value.Resolve()};
     if (resolved.IsImmediate()) {
@@ -71,8 +66,6 @@ inline u32 MaskValues(const IR::Value& value, u32 depth = 0) {
         return NegateMask(MaskValues(inst->Arg(0), depth + 1));
     case IR::Opcode::IAdd32:
     case IR::Opcode::ISub32: {
-        // Treat subtraction as addition of the negated right operand. Only
-        // equal nonzero signs can escape the mask domain (to -2 or 2).
         const u32 lhs = MaskValues(inst->Arg(0), depth + 1);
         if (lhs == MaskUnknown) {
             return MaskUnknown;
@@ -109,4 +102,4 @@ inline u32 MaskValues(const IR::Value& value, u32 depth = 0) {
     }
 }
 
-} // namespace Shader::Optimization
+}

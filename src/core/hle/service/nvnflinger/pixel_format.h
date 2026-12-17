@@ -25,4 +25,4 @@ enum class PixelFormat : u32 {
     Rgba1010102 = 43,
 };
 
-} // namespace Service::android
+}

@@ -46,7 +46,6 @@ struct NpadState {
     NpadRevision npad_revision;
 };
 
-/// Handles Npad request from HID interfaces
 class NPadResource final {
 public:
     explicit NPadResource(Kernel::KernelCore& kernel, KernelHelpers::ServiceContext& context);
@@ -121,4 +120,4 @@ private:
     NpadJoyHoldType default_hold_type{};
     s32 ref_counter{};
 };
-} // namespace Service::HID
+}

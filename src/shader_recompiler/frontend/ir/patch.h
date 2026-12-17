@@ -143,4 +143,4 @@ static_assert(static_cast<u64>(Patch::Component119) == 125);
 
 [[nodiscard]] u32 GenericPatchElement(Patch patch);
 
-} // namespace Shader::IR
+}

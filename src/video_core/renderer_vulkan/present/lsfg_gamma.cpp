@@ -22,7 +22,7 @@ constexpr u32 DISPATCH_TILE_SHIFT = 3;
     return (size + (1u << DISPATCH_TILE_SHIFT) - 1) >> DISPATCH_TILE_SHIFT;
 }
 
-} // Anonymous namespace
+}
 
 LsfgGamma::LsfgGamma(const Device& device, MemoryAllocator& memory_allocator,
                      const LsfgShaders& shaders, LsfgResources& resources,
@@ -182,4 +182,4 @@ void LsfgGamma::Dispatch(vk::CommandBuffer cmdbuf, u64 frame_count, size_t slot)
     cmdbuf.Dispatch(groups_x, groups_y, 1);
 }
 
-} // namespace Vulkan
+}

@@ -39,7 +39,7 @@ bool ScalarSaturatingDoublingMultiplyLong(TranslatorVisitor& v, Imm<2> size, Vec
     v.V(128, Vd, result);
     return true;
 }
-}  // Anonymous namespace
+}
 
 bool TranslatorVisitor::SQDMLAL_vec_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
     return ScalarSaturatingDoublingMultiplyLong(*this, size, Vm, Vn, Vd, ScalarDoublingMultiplyLongBehavior::Accumulate);
@@ -53,4 +53,4 @@ bool TranslatorVisitor::SQDMULL_vec_1(Imm<2> size, Vec Vm, Vec Vn, Vec Vd) {
     return ScalarSaturatingDoublingMultiplyLong(*this, size, Vm, Vn, Vd, ScalarDoublingMultiplyLongBehavior::None);
 }
 
-}  // namespace Dynarmic::A64
+}

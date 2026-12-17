@@ -13,9 +13,6 @@ class QLineEdit;
 class QPushButton;
 class QTreeWidget;
 
-// The Experimental Builds and Actions groups of the Updates settings: where the builds of branches
-// and pull requests are kept, which are installed, launching or deleting one, and deleting them
-// all. Building them is left to the version manager.
 class ExperimentalBuildsPanel : public QWidget {
     Q_OBJECT
 
@@ -25,12 +22,10 @@ public:
 
 signals:
     void OpenVersionManagerRequested();
-    // The user confirmed launching the install in `install_dir`; Eglantine has to close for it.
     void LaunchRequested(const QString& install_dir);
 
 private:
     void Browse();
-    // Uses `folder` from now on, after moving or deleting what the current folder holds.
     void ChangeFolder(const QString& folder);
     void Refresh();
     void DeleteBuilds();
@@ -49,6 +44,5 @@ private:
     QPushButton* m_open;
     QPushButton* m_delete;
     QFutureWatcher<quint64> m_size_watcher;
-    // In list order.
     std::vector<TesterBuild::InstallInfo> m_installs;
 };

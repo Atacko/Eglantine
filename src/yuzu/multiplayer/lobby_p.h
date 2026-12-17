@@ -220,8 +220,6 @@ public:
             } else if (members.size() > 0 && members.size() < (max_players - 1)) {
                 return QBrush(room_has_players_color);
             }
-            // FIXME: How to return a value that tells Qt not to modify the
-            // text color from the default (as if Qt::ForegroundRole wasn't overridden)?
             return QBrush(nullptr);
         }
         default:
@@ -230,16 +228,12 @@ public:
     }
 
     bool operator<(const QStandardItem& other) const override {
-        // sort by rooms that have the most players
         int left_members = data(MemberListRole).toList().size();
         int right_members = other.data(MemberListRole).toList().size();
         return left_members < right_members;
     }
 };
 
-/**
- * Member information for when a lobby is expanded in the UI
- */
 class LobbyItemExpandedMemberList : public LobbyItem {
 public:
     static const int MemberListRole = Qt::UserRole + 1;

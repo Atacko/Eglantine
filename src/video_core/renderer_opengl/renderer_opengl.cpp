@@ -88,7 +88,7 @@ void APIENTRY DebugHandler(GLenum source, GLenum type, GLuint id, GLenum severit
         break;
     }
 }
-} // Anonymous namespace
+}
 
 RendererOpenGL::RendererOpenGL(Core::Frontend::EmuWindow& emu_window_,
                                Tegra::MaxwellDeviceMemoryManager& device_memory_, Tegra::GPU& gpu_,
@@ -104,18 +104,15 @@ RendererOpenGL::RendererOpenGL(Core::Frontend::EmuWindow& emu_window_,
     }
     AddTelemetryFields();
 
-    // Initialize default attributes to match hardware's disabled attributes
     GLint max_attribs{};
     glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &max_attribs);
     for (GLint attrib = 0; attrib < max_attribs; ++attrib) {
         glVertexAttrib4f(attrib, 0.0f, 0.0f, 0.0f, 1.0f);
     }
-    // Enable seamless cubemaps when per texture parameters are not available
     if (!GLAD_GL_ARB_seamless_cubemap_per_texture && !GLAD_GL_AMD_seamless_cubemap_per_texture) {
         glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
     }
 
-    // Enable unified vertex attributes when the driver supports it
     if (device.HasVertexBufferUnifiedMemory()) {
         glEnableClientState(GL_VERTEX_ATTRIB_ARRAY_UNIFIED_NV);
         glEnableClientState(GL_ELEMENT_ARRAY_UNIFIED_NV);
@@ -171,7 +168,6 @@ void RendererOpenGL::RenderToBuffer(std::span<const Tegra::FramebufferConfig> fr
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &old_read_fb);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_draw_fb);
 
-    // Draw the current frame to the screenshot framebuffer
     screenshot_framebuffer.Create();
     glBindFramebuffer(GL_FRAMEBUFFER, screenshot_framebuffer.handle);
 
@@ -266,4 +262,4 @@ std::vector<u8> RendererOpenGL::GetAppletCaptureBuffer() {
     return out;
 }
 
-} // namespace OpenGL
+}

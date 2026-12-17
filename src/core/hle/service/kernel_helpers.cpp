@@ -23,10 +23,9 @@
 namespace Service::KernelHelpers {
 
 namespace {
-// Event names for the debugger's handle listing.
 std::mutex event_names_mutex;
 std::unordered_map<const Kernel::KEvent*, std::string> event_names;
-} // namespace
+}
 
 ServiceContext::ServiceContext(Core::System& system_, std::string name_)
     : kernel(system_.Kernel())
@@ -35,11 +34,9 @@ ServiceContext::ServiceContext(Core::System& system_, std::string name_)
         return;
     }
 
-    // Create the process.
     process = Kernel::KProcess::Create(kernel);
     ASSERT(R_SUCCEEDED(process->Initialize(kernel, Kernel::Svc::CreateProcessParameter{}, kernel.GetSystemResourceLimit(), false)));
 
-    // Register the process.
     Kernel::KProcess::Register(kernel, process);
     process_created = true;
 }
@@ -54,7 +51,7 @@ ServiceContext::~ServiceContext() {
 namespace {
 std::mutex debug_names_mutex;
 std::unordered_map<const Kernel::KReadableEvent*, std::string> debug_names;
-} // Anonymous namespace
+}
 
 std::string DebugEventName(const Kernel::KReadableEvent* event) {
     std::scoped_lock lk{debug_names_mutex};
@@ -63,7 +60,6 @@ std::string DebugEventName(const Kernel::KReadableEvent* event) {
 }
 
 Kernel::KEvent* ServiceContext::CreateEvent(std::string&& name) {
-    // Reserve a new event from the process resource limit
     Kernel::KScopedResourceReservation event_reservation(kernel, process,
                                                          Kernel::LimitableResource::EventCountMax);
     if (!event_reservation.Succeeded()) {
@@ -71,20 +67,16 @@ Kernel::KEvent* ServiceContext::CreateEvent(std::string&& name) {
         return {};
     }
 
-    // Create a new event.
     auto* event = Kernel::KEvent::Create(kernel);
     if (!event) {
         LOG_CRITICAL(Service, "Unable to create event!");
         return {};
     }
 
-    // Initialize the event.
     event->Initialize(kernel, process);
 
-    // Commit the thread reservation.
     event_reservation.Commit();
 
-    // Register the event.
     Kernel::KEvent::Register(kernel, event);
 
     {
@@ -119,4 +111,4 @@ std::string ServiceContext::GetEventName(const Kernel::KEvent* event) {
     return it == event_names.end() ? std::string{} : it->second;
 }
 
-} // namespace Service::KernelHelpers
+}

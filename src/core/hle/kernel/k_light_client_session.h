@@ -21,7 +21,6 @@ public:
     ~KLightClientSession();
 
     void Initialize(KLightSession* parent) {
-        // Set member variables.
         m_parent = parent;
     }
 
@@ -39,4 +38,4 @@ private:
     KLightSession* m_parent;
 };
 
-} // namespace Kernel
+}

@@ -28,3 +28,13 @@ If you know what you are doing, you can try 'git commit --no-verify' to bypass t
 EOF
     exit 1
 fi
+
+# Enforce the comment ban and keep the ratchet baseline in sync.
+if ! python3 -I tools/comment-lint.py --check; then
+    cat<<EOF
+Error: comments changed outside the ratchet baseline (see docs/adr/0001-code-comments-are-banned.mdx).
+Delete the comment or record a decision in docs/adr, then run
+'python3 -I tools/comment-lint.py --update' to lower the baseline.
+EOF
+    exit 1
+fi

@@ -40,8 +40,7 @@ private:
     OGLProgram frag;
     OGLBuffer vertex_buffer;
 
-    // GPU address of the vertex buffer
     GLuint64EXT vertex_buffer_address = 0;
 };
 
-} // namespace OpenGL
+}

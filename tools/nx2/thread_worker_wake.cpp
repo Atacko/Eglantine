@@ -3,19 +3,6 @@
 
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Drives Common::ThreadWorker::WaitForRequests through the interleaving where its waiter has
-// checked the predicate under the queue mutex but is not yet asleep. Built and run in its own
-// process by thread_worker_wake.py; Linux with a dynamically linked glibc only.
-//
-// The waiter is held at that point (inside pthread_cond_wait, before the real call) until every
-// worker has taken its last step: notify_all returned, or it is trying to take the queue mutex.
-// Then the waiter is let into the real wait. It returns only if that last step still wakes it.
-//
-// The main thread's waits for each handshake have deadlines. The held waiter and the worker tasks
-// spin until the main thread releases them, so if the harness stalls there, the runner's 60 s
-// process timeout ends it.
-//
-// Exit codes: 0 the waiter returned, 1 it never woke, 2 harness failure, 77 not supported.
 
 #include <atomic>
 #include <chrono>
@@ -37,7 +24,7 @@ void SetCurrentThreadToPerformanceCores() {}
 void SetCurrentThreadToEfficiencyCores() {}
 void SetCurrentThreadToBackgroundWork() {}
 void SetCurrentThreadToAllCores() {}
-} // namespace Common
+}
 
 namespace {
 
@@ -100,7 +87,7 @@ bool WaitUntil(Predicate&& predicate, std::chrono::seconds timeout) {
     _exit(code);
 }
 
-} // Anonymous namespace
+}
 
 extern "C" int pthread_cond_wait(pthread_cond_t* cond, pthread_mutex_t* mutex) {
     if (is_waiter && !waiter_held) {
@@ -139,7 +126,6 @@ int main(int argc, char** argv) {
     }
 
     auto* const worker = new Common::ThreadWorker(NumWorkers, "WakeRepro");
-    // Cancelling leaves queued tasks behind, so only the stopped-worker count can end the wait.
     const size_t num_tasks = cancel ? NumWorkers + 2 : NumWorkers;
     for (size_t i = 0; i < num_tasks; ++i) {
         worker->QueueWork([] {

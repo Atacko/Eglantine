@@ -118,8 +118,6 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
 
 ConfigurePerGame::~ConfigurePerGame() {
     UISettings::values.game_properties_size = size();
-    // Deleting the tab pages makes the tab widget switch tabs; don't run the handler on a
-    // half-destroyed dialog.
     ui->tabWidget->blockSignals(true);
 }
 
@@ -169,7 +167,6 @@ void ConfigurePerGame::ApplyRecommendedSettings(const std::set<std::string>& key
     if (preset == nullptr || keys.empty() || system.IsPoweredOn()) {
         return;
     }
-    // Keep the edits made in the other tabs, then rebuild them to show the new values.
     ApplySettingTabs();
     Settings::SetRecommendedSettings(Settings::values, *preset, false, &keys);
 
@@ -225,8 +222,6 @@ void ConfigurePerGame::HandleApplyButtonClicked() {
 
 void ConfigurePerGame::LoadFromFile(FileSys::VirtualFile file_) {
     file = std::move(file_);
-    // Which graphics path the game gets decides what the Graphics pages grey out: VTX-HLE only
-    // exists for Switch 2 programs, and a running game keeps the path it started on.
     ConfigurationShared::VtxHleGrey& vtx_hle = builder->VtxHle();
     vtx_hle.SetSwitch2Program(Loader::IsSwitch2Program(file, title_id, 0));
     vtx_hle.SetTargetIsRunningGame(system.IsPoweredOn() &&

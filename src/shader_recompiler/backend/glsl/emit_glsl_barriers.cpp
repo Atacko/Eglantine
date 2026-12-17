@@ -16,4 +16,4 @@ void EmitWorkgroupMemoryBarrier(EmitContext& ctx) {
 void EmitDeviceMemoryBarrier(EmitContext& ctx) {
     ctx.Add("memoryBarrier();");
 }
-} // namespace Shader::Backend::GLSL
+}

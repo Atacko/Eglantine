@@ -109,8 +109,6 @@ bool NpdmIsSwitch2(const FileSys::VirtualFile& npdm) {
            metadata.IsSwitch2();
 }
 
-// The platform of a NUP, as the emulator decides it at boot: the NPDM of the newest update
-// with an ExeFS, else of the base.
 bool NupIsSwitch2(const FileSys::VirtualFile& file) {
     if (!FileSys::NupContainer::IsNupFile(file)) {
         return false;
@@ -131,7 +129,6 @@ bool NupIsSwitch2(const FileSys::VirtualFile& file) {
     return NpdmIsSwitch2(exefs != nullptr ? exefs->GetFile("main.npdm") : nullptr);
 }
 
-// The platform of a loose dump: the NPDM of the base, or of the first update.
 bool DumpIsSwitch2(const FileSys::VirtualFilesystem& vfs, const std::filesystem::path& root) {
     std::vector<std::filesystem::path> candidates{root / "exefs" / "main.npdm",
                                                   root / "base" / "exefs" / "main.npdm"};
@@ -152,7 +149,6 @@ const char* PlatformArgument(bool switch2) {
     return switch2 ? "switch2" : "switch1";
 }
 
-// Reads one decrypted package for nxformat. Calls for one source are serialized.
 int ReadSource(void* user, uint64_t offset, void* buffer, size_t size) {
     const auto& file = *static_cast<FileSys::VirtualFile*>(user);
     if (offset > file->GetSize() || size > file->GetSize() - offset) {
@@ -162,7 +158,6 @@ int ReadSource(void* user, uint64_t offset, void* buffer, size_t size) {
                                                                                                 : 1;
 }
 
-// The update version written in an update folder name: "196608", "v196608" or "[v196608]".
 std::optional<u32> VersionFromName(const QString& name) {
     bool ok = false;
     const auto plain = name.toUInt(&ok);
@@ -181,7 +176,6 @@ std::optional<u32> VersionFromName(const QString& name) {
     return std::nullopt;
 }
 
-// The title ID written in a package name, as in "Game [0100ABCD12340000][v0].nsp".
 std::optional<u64> NameTitleId(const std::filesystem::path& path) {
     static const QRegularExpression pattern(QStringLiteral("\\[([0-9A-Fa-f]{16})\\]"));
     const auto match = pattern.match(ToQString(path.filename()));
@@ -193,7 +187,6 @@ std::optional<u64> NameTitleId(const std::filesystem::path& path) {
     return ok ? std::optional<u64>{id} : std::nullopt;
 }
 
-// The title IDs a package holds, read from its content metadata.
 std::vector<u64> PackageTitleIds(const FileSys::VirtualFile& file, const std::string& path) {
     std::vector<u64> ids;
     if (file == nullptr) {
@@ -213,7 +206,6 @@ std::vector<u64> PackageTitleIds(const FileSys::VirtualFile& file, const std::st
     return ids;
 }
 
-// The title IDs of a package: from its name when written there, else from its contents.
 std::vector<u64> TitleIdsOf(const FileSys::VirtualFilesystem& vfs,
                             const std::filesystem::path& path) {
     if (const auto id = NameTitleId(path)) {
@@ -223,7 +215,6 @@ std::vector<u64> TitleIdsOf(const FileSys::VirtualFilesystem& vfs,
     return PackageTitleIds(vfs->OpenFile(utf8, FileSys::OpenMode::Read), utf8);
 }
 
-// Updates and DLC of the same game found next to a Switch 1 package, sorted by name.
 std::vector<std::filesystem::path> RelatedPackages(const FileSys::VirtualFilesystem& vfs,
                                                    const std::filesystem::path& package) {
     std::vector<std::filesystem::path> related;
@@ -240,7 +231,6 @@ std::vector<std::filesystem::path> RelatedPackages(const FileSys::VirtualFilesys
         if (path == package || !(HasExtension(utf8, ".nsp") || HasExtension(utf8, ".xci"))) {
             continue;
         }
-        // A name with another game's ID is skipped without opening the file.
         const auto named = NameTitleId(path);
         if (named &&
             std::find(bases.begin(), bases.end(), FileSys::GetBaseTitleID(*named)) == bases.end()) {
@@ -251,7 +241,6 @@ std::vector<std::filesystem::path> RelatedPackages(const FileSys::VirtualFilesys
             return std::find(bases.begin(), bases.end(), FileSys::GetBaseTitleID(id)) !=
                    bases.end();
         });
-        // Another copy of the same base is not an update or a DLC.
         const bool other_base = std::all_of(ids.begin(), ids.end(), [&](u64 id) {
             return std::find(own.begin(), own.end(), id) != own.end();
         });
@@ -272,7 +261,6 @@ struct Snapshot {
     QString name;
 };
 
-// Shows a picture with a square selection: click or drag to move it.
 class CropArea final : public QWidget {
 public:
     CropArea(const QImage& image_, QWidget* parent) : QWidget(parent), image{image_} {
@@ -284,7 +272,6 @@ public:
         setCursor(Qt::SizeAllCursor);
     }
 
-    // 100: the whole short side; 400: a quarter of it.
     void SetZoom(int percent) {
         side = std::min(image.width(), image.height()) * 100.0 / percent;
         Clamp();
@@ -324,7 +311,6 @@ protected:
         Clamp();
     }
     void mouseReleaseEvent(QMouseEvent* event) override {
-        // A simple click centers the square on the point.
         if (event->position() == pressed) {
             center = event->position() / scale;
             Clamp();
@@ -346,7 +332,6 @@ private:
     QPointF pressed;
 };
 
-// The square part of the picture to keep.
 std::optional<QRect> ChooseCrop(const QImage& image, QWidget* parent) {
     QDialog dialog(parent);
     dialog.setWindowTitle(QObject::tr("Crop Icon"));
@@ -373,7 +358,6 @@ std::optional<QRect> ChooseCrop(const QImage& image, QWidget* parent) {
     return area->Selection();
 }
 
-// The selected square as a size x size JPEG, like a console icon.
 QByteArray EncodeIcon(const QImage& source, const QRect& crop, int size) {
     const QImage scaled =
         source.copy(crop).scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
@@ -391,7 +375,7 @@ QByteArray EncodeIcon(const QImage& source, const QRect& crop, int size) {
     return bytes;
 }
 
-} // namespace
+}
 
 struct NxTools::Job {
     ~Job() {
@@ -405,10 +389,8 @@ struct NxTools::Job {
     QString display_name;
     QPixmap icon;
     QString done_message;
-    // Converted games or dumps the user may send to the Recycle Bin at the end.
     std::vector<std::filesystem::path> originals;
     std::vector<std::string> args;
-    // Decrypted views read by nxformat; they live until the run has returned.
     std::vector<std::unique_ptr<FileSys::VirtualFile>> files;
     std::vector<nxformat_source*> sources;
     nxformat_cancel* cancel = nxformat_cancel_new();
@@ -417,16 +399,13 @@ struct NxTools::Job {
     std::atomic<u64> total{0};
     std::atomic<u64> written{0};
     QElapsedTimer clock;
-    // When nxformat started counting bytes (ms on `clock`), and the smoothed time left.
     qint64 counting_since = -1;
     double seconds_left = -1;
     std::mutex lines_mutex;
     QStringList added;
     QStringList skipped;
     QStringList warnings;
-    // The new icon given to set-metadata, removed when the job ends.
     std::unique_ptr<QTemporaryFile> icon_file;
-    // An import manifest and its receipt for pack-tree, removed when the job ends.
     std::unique_ptr<QTemporaryDir> manifest_dir;
 
     bool WritesArchive() const {
@@ -435,8 +414,6 @@ struct NxTools::Job {
                command == "set-metadata";
     }
 
-    // nxformat 1.0.1 fails pack and add when the rebuild recipe cannot be kept (1.0.0 only
-    // warned). Such a failure can be run again without the recipe.
     bool CanRetryWithoutRecipe(const QString& error) const {
         if (args.empty() || (args[0] != "pack" && args[0] != "add") ||
             std::ranges::find(args, std::string{"--no-recipe"}) != args.end()) {
@@ -446,19 +423,16 @@ struct NxTools::Job {
                error.contains(QStringLiteral("rebuild"), Qt::CaseInsensitive);
     }
 
-    // Runs the same command again, without the recipe. The decrypted sources stay open.
     void PrepareRetryWithoutRecipe() {
         args.emplace_back("--no-recipe");
         total = 0;
         written = 0;
         counting_since = -1;
         seconds_left = -1;
-        // `added` is kept: what the failed run committed stays in the archive.
         std::scoped_lock lock{lines_mutex};
         skipped.clear();
     }
 
-    // Closes the packages nxformat read, so the original can be moved.
     void ReleaseSources() {
         for (auto* source : sources) {
             nxformat_source_free(source);
@@ -467,14 +441,10 @@ struct NxTools::Job {
         files.clear();
     }
 
-    // Adds an NSP or XCI to the command, decrypted on the fly. Returns why it cannot be,
-    // empty on success.
     QString AddPackage(const FileSys::VirtualFilesystem& filesystem,
                        const std::filesystem::path& path) {
         const auto file = filesystem->OpenFile(ToUtf8(path), FileSys::OpenMode::Read);
         std::string error = "file not found";
-        // An XCI goes in as a whole decrypted gamecard image, so nxformat keeps the firmware of
-        // its update partition. Other packages go in as a decrypted NSP.
         std::string gamecard_error;
         auto decrypted =
             file != nullptr ? FileSys::OpenDecryptedGamecard(file, gamecard_error) : nullptr;
@@ -511,8 +481,6 @@ QString CannotDecrypt(const std::filesystem::path& path, const QString& error) {
         .arg(ToQString(path.filename()), error);
 }
 
-// Lists an archive with "contents", one tab-split line at a time. Returns the error, empty on
-// success.
 QString ListContents(const std::string& archive,
                      const std::function<void(const QStringList&)>& on_line) {
     QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -535,7 +503,7 @@ QString ListContents(const std::string& archive,
     return error[0] != '\0' ? QString::fromUtf8(error) : QStringLiteral("unknown error");
 }
 
-} // namespace
+}
 
 NxTools::NxTools(FileSys::VirtualFilesystem vfs_, QWidget* parent,
                  std::function<bool()> prepare_write_)
@@ -592,7 +560,6 @@ void NxTools::ExtractNx(const std::string& archive_path) {
     }
     auto job = std::make_shared<Job>();
     job->title = tr("Extracting NX");
-    // extract exports every snapshot on both platforms and keeps a compact restoration recipe.
     job->args = {"extract", archive_path, ToUtf8(chosen), "--frontend"};
     job->done_message = tr("The NX archive was extracted to:\n%1").arg(chosen);
     Start(std::move(job));
@@ -633,7 +600,6 @@ void NxTools::ConvertToNx(const std::string& game_path) {
 
     switch (kind) {
     case Kind::Package: {
-        // Switch 1 NSP or XCI: decrypted on the fly, as a DNSP view of the package.
         job->args = {"pack"};
         if (const auto error = job->AddPackage(vfs, source); !error.isEmpty()) {
             QMessageBox::warning(parent_widget, title, CannotDecrypt(source, error));
@@ -641,7 +607,6 @@ void NxTools::ConvertToNx(const std::string& game_path) {
         }
         job->originals.push_back(source);
 
-        // Updates and DLC of the same game next to it go into the same archive.
         const auto related = RelatedPackages(vfs, source);
         if (!related.empty()) {
             QDialog dialog(parent_widget);
@@ -690,8 +655,6 @@ void NxTools::ConvertToNx(const std::string& game_path) {
         break;
     }
     case Kind::Dump: {
-        // Layouts nxformat does not recognise by itself (program/<index>/ folders, add-ons with
-        // their own updates) are described to it in an import manifest.
         std::string manifest_error;
         const auto manifest =
             FrontendCommon::NxArchive::TreeImportManifest(source, manifest_error);
@@ -773,7 +736,6 @@ void NxTools::AddToNx(const std::string& archive_path) {
     auto* folder_button = choice.addButton(tr("Update Folder..."), QMessageBox::AcceptRole);
     auto* file_button = choice.addButton(tr("NSP or XCI Files..."), QMessageBox::AcceptRole);
     if (switch2) {
-        // Native Switch 1 packages only; a Switch 2 game takes extracted update folders.
         file_button->setVisible(false);
     }
     choice.exec();
@@ -792,7 +754,6 @@ void NxTools::AddToNx(const std::string& archive_path) {
         job->args = {
             "add-tree",   archive_path, ToUtf8(folder), "--platform", PlatformArgument(switch2),
             "--frontend", "--no-trail"};
-        // A folder that holds exefs/ itself is one update; its version comes from the name.
         if (QFileInfo(folder + QStringLiteral("/exefs")).isDir()) {
             auto version = VersionFromName(QFileInfo(folder).fileName());
             if (!version) {
@@ -908,7 +869,6 @@ void NxTools::EditNxMetadata(const std::string& archive_path) {
     }
     const QString title = tr("Edit NX Metadata");
 
-    // The application ID, from the archive's own listing.
     QString application_id;
     auto error = ListContents(archive_path, [&](const QStringList& fields) {
         if (application_id.isEmpty() && fields.size() >= 2 && fields[0] == QStringLiteral("@APP")) {
@@ -924,7 +884,6 @@ void NxTools::EditNxMetadata(const std::string& archive_path) {
         return;
     }
 
-    // What the game list shows now.
     std::string current_title;
     std::string current_publisher;
     std::vector<u8> current_icon;
@@ -942,7 +901,6 @@ void NxTools::EditNxMetadata(const std::string& archive_path) {
     dialog.setWindowTitle(title);
     auto* layout = new QVBoxLayout(&dialog);
     auto* form = new QFormLayout;
-    // Start from the name the game list shows: the title, or the file name without one.
     const QString shown_title =
         current_title.empty() ? QFileInfo(QString::fromStdString(archive_path)).completeBaseName()
                               : QString::fromStdString(current_title);
@@ -952,7 +910,6 @@ void NxTools::EditNxMetadata(const std::string& archive_path) {
     form->addRow(tr("Title:"), name_edit);
     form->addRow(tr("Publisher:"), publisher_edit);
 
-    // Drop an image on the icon or click it, as when converting to NUP.
     auto* icon_preview = new IconDropZone(128, &dialog);
     QPixmap shown;
     if (shown.loadFromData(current_icon.data(), static_cast<uint>(current_icon.size()))) {
@@ -972,7 +929,6 @@ void NxTools::EditNxMetadata(const std::string& archive_path) {
     icon_row->addWidget(icon_preview, 0, Qt::AlignTop);
     icon_row->addLayout(icon_buttons);
     QByteArray new_icon;
-    // The chosen picture and the square kept from it, encoded at the chosen size.
     QImage source;
     QRect crop;
     const auto encode = [&] {
@@ -1101,8 +1057,6 @@ void NxTools::Start(std::shared_ptr<Job> job) {
         if (!progress) {
             return;
         }
-        // nxformat counts the bytes it reads, not the checks it makes before and after:
-        // those steps are shown as preparing and finishing, with the time elapsed.
         const auto total = job->total.load();
         const auto done = std::min(job->written.load(), total);
         const qint64 now = job->clock.elapsed();
@@ -1115,7 +1069,6 @@ void NxTools::Start(std::shared_ptr<Job> job) {
             if (job->counting_since < 0) {
                 job->counting_since = now;
             }
-            // Time left: measured from the first counted byte, smoothed so it does not jump.
             const double fraction = static_cast<double>(done) / static_cast<double>(total);
             const double counting = (now - job->counting_since) / 1000.0;
             if (fraction >= 0.01 && counting >= 5.0) {
@@ -1179,7 +1132,6 @@ void NxTools::Start(std::shared_ptr<Job> job) {
                     std::scoped_lock lock{j.lines_mutex};
                     auto entry = fields[1] + QLatin1Char(' ') + fields[2].toUpper() +
                                  QStringLiteral(" v") + fields[3];
-                    // A retry finds what the failed run added: it is listed as added.
                     if (!j.added.contains(entry)) {
                         j.skipped.push_back(std::move(entry));
                     }
@@ -1276,8 +1228,6 @@ void NxTools::Finished(std::shared_ptr<Job> job, int code, QString error) {
         emit ArchiveWriteFinished();
     }
 
-    // add keeps the content it committed before a failure or a cancel, also across a retry:
-    // report it and refresh.
     const bool changed = !job->added.isEmpty();
     const QString kept =
         changed
@@ -1315,13 +1265,10 @@ void NxTools::Finished(std::shared_ptr<Job> job, int code, QString error) {
         if (changed) {
             QMessageBox::information(parent_widget, job->title, tr("Cancelled.") + kept);
         } else if (job->args.front() == "extract") {
-            // The target did not exist before. nxformat removes it when the cancel stops the
-            // file extraction, and keeps it when the cancel comes later (restoration recipe).
             std::error_code ec;
             const bool kept_files = std::filesystem::exists(ToPath(job->args[2]), ec);
             QString text;
             if (ec) {
-                // A failed check is not a confirmed absence.
                 text = tr("Cancelled. Could not check whether the partial extraction was "
                           "removed:\n%1")
                            .arg(ToQString(ToPath(job->args[2])));
@@ -1347,7 +1294,6 @@ void NxTools::Finished(std::shared_ptr<Job> job, int code, QString error) {
                     kept,
                 QMessageBox::Retry | QMessageBox::Cancel, QMessageBox::Retry);
             if (answer == QMessageBox::Retry) {
-                // The retry refreshes the archives when it ends.
                 job->PrepareRetryWithoutRecipe();
                 Start(std::move(job));
                 break;

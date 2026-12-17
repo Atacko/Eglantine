@@ -390,6 +390,20 @@ The guest memory stays the CPU truth.
   guest flush with `flush_tracked` keeps the trust (the CPU's stores are in the tracker), as for
   the pool mirrors' audit below ("Guest flushes of mirrored pools"). OoT's Castle Town hashed
   ~30,500 unchanged pages (~125 MB, ~10 ms of the replay thread) per present without it.
+- **Split-imported pools** (`ImportSplitRuns`: CPU pools whose guest storage is several host
+  runs, each imported with `VK_EXT_external_memory_host`) keep a device-local mirror for the
+  whole pool, but a buffer range that lies entirely inside one run is bound to that run's
+  imported `VkBuffer` instead (`DrawContext::ResolveBuffer`, `BufferRef::direct_imported`):
+  descriptors, vertex/index/indirect buffers and inline updates read and write guest memory
+  there, and the draw plan skips their mirror uploads and completion readbacks
+  (`HostNoteDirectPoolWrite`). Ranges crossing a run boundary stay on the mirror; the mirror's
+  pages for a direct write are invalidated so a later mirror use re-reads them. A range with an
+  unfinished mirror write in the flight stays on the mirror instead of using the alias, and
+  mirror uploads of a split pool copy from the imported runs on the GPU timeline rather than
+  CPU staging, so mixed direct and mirror uses observe the same bytes. This removes
+  the per-frame round trip of large compute storage buffers (Kirby Air Riders writes a 64 MiB
+  buffer in a 64 MiB+4 KiB two-run pool every frame) while keeping raw-global memory on the
+  same imported runs.
 - **After** an op that writes a range (copy destination, clear), the range is recorded as
   GPU-dirty and, at the end of the submission, copied into a download buffer.
 - **At completion** the completion thread copies the download buffer into the guest bytes (host

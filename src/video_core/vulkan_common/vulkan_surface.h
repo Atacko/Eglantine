@@ -8,7 +8,6 @@
 
 namespace Vulkan {
 
-/// Updates surface only on success.
 [[nodiscard]] VkResult TryCreateSurface(
     const vk::Instance& instance, const Core::Frontend::EmuWindow::WindowSystemInfo& window_info,
     vk::SurfaceKHR& surface);
@@ -20,4 +19,4 @@ namespace Vulkan {
     return surface;
 }
 
-} // namespace Vulkan
+}

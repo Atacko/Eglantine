@@ -15,7 +15,7 @@
 
 namespace Core::HID {
 class EmulatedController;
-} // namespace Core::HID
+}
 
 namespace Service::IRS {
 
@@ -25,14 +25,12 @@ public:
     ~IRS() override;
 
 private:
-    // This is nn::irsensor::detail::AruidFormat
     struct AruidFormat {
         u64 sensor_aruid;
         u64 sensor_aruid_status;
     };
     static_assert(sizeof(AruidFormat) == 0x10, "AruidFormat is an invalid size");
 
-    // This is nn::irsensor::detail::StatusManager
     struct StatusManager {
         std::array<Core::IrSensor::DeviceFormat, 9> device;
         std::array<AruidFormat, 5> aruid;
@@ -168,4 +166,4 @@ public:
     ~IRS_SYS() override;
 };
 
-} // namespace Service::IRS
+}

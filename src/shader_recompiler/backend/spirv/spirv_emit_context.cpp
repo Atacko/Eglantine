@@ -189,10 +189,6 @@ void DefineGenericOutput(EmitContext& ctx, size_t index, std::optional<u32> invo
         if (xfb_varying) {
             ctx.Decorate(id, spv::Decoration::XfbBuffer, xfb_varying->buffer);
             ctx.Decorate(id, spv::Decoration::XfbStride, xfb_varying->stride);
-            // A varying that starts inside a vector is emitted as its own variable with a Component
-            // decoration, so its byte offset is the vector's offset plus the components it skips.
-            // Without this the split piece writes over the first component of the vector and the
-            // guest reads values it never wrote (Ocarina of Time stalls waiting on the fence).
             ctx.Decorate(id, spv::Decoration::Offset,
                          xfb_varying->offset + static_cast<u32>(element) * 4U);
             if (ctx.stage == Stage::Geometry && xfb_varying->stream != 0) {
@@ -389,8 +385,6 @@ Id CasFunction(EmitContext& ctx, Operation operation, Id value_type) {
     return func;
 }
 
-// A/B gate: with EGLANTINE_CAS_RETRY_FIX=0 each retry reloads the word instead of reusing the
-// compare-exchange result.
 bool CasRetryFix() {
     static const bool enabled{Common::EnvGate("EGLANTINE_CAS_RETRY_FIX")};
     return enabled;
@@ -416,8 +410,6 @@ Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_p
     const Id op_b{ctx.OpFunctionParameter(value_type)};
     const Id base{is_shared ? ctx.shared_memory_u32 : ctx.OpFunctionParameter(array_pointer)};
     ctx.AddLabel();
-    // Each attempt expects the word the previous compare-exchange returned. A plain reload can
-    // keep returning a stale copy (AMD), and the invocations that lost would never match again.
     const Id expected_var{ctx.AddLocalVariable(
         ctx.TypePointer(spv::StorageClass::Function, ctx.U32[1]), spv::StorageClass::Function)};
     const Id word_pointer{is_struct ? ctx.OpAccessChain(element_pointer, base, zero, index)
@@ -430,7 +422,6 @@ Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_p
     ctx.OpBranch(continue_block);
 
     ctx.AddLabel(continue_block);
-    // The word holds a u32, an f32, an f16x2, or an f32x2 packed as two halves.
     const bool packed_half{value_type.value == ctx.F32[2].value};
     const bool is_u32{value_type.value == ctx.U32[1].value};
     const auto from_word{[&](Id word) {
@@ -456,16 +447,7 @@ Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_p
     return func;
 }
 
-// VTX-HLE raw global memory (DefineRawGlobalMemoryFunctions): the compare-exchange loop and
-// the atomics on the word a guest address resolves to.
 
-/// The compare-exchange loop of CasLoop on the word `word_pointer()` yields (called before the
-/// loop). Leaves the module in `merge_block` and returns the value the word held before the
-/// update. The word is read once; each further attempt expects the word the previous
-/// compare-exchange returned, kept in `expected_var` (a Function U32 variable, declared in the
-/// entry block of the function): a reload can keep returning a stale copy (AMD), and the
-/// invocations that lost would never match again. `load_alignment` is the byte alignment of the
-/// plain load (PhysicalStorageBuffer pointers require it), 0 for none.
 template <typename WordPointer>
 Id CasLoopBody(EmitContext& ctx, Id cas_func, Id op_b, Id value_type, Id expected_var,
                spv::Scope scope, Id loop_header, Id continue_block, Id merge_block,
@@ -484,7 +466,6 @@ Id CasLoopBody(EmitContext& ctx, Id cas_func, Id op_b, Id value_type, Id expecte
     ctx.OpBranch(continue_block);
 
     ctx.AddLabel(continue_block);
-    // The word holds a u32, an f32, an f16x2, or an f32x2 packed as two halves.
     const bool packed_half{value_type.value == ctx.F32[2].value};
     const bool is_u32{value_type.value == ctx.U32[1].value};
     const auto from_word{[&](Id word) {
@@ -508,29 +489,20 @@ Id CasLoopBody(EmitContext& ctx, Id cas_func, Id op_b, Id value_type, Id expecte
     return from_word(atomic_res);
 }
 
-/// A Function-storage U32 variable for CasLoopBody; declare it right after the function's first
-/// label (OpVariable belongs to the entry block).
 Id CasExpectedVariable(EmitContext& ctx) {
     return ctx.AddLocalVariable(ctx.TypePointer(spv::StorageClass::Function, ctx.U32[1]),
                                 spv::StorageClass::Function);
 }
 
-/// What a GlobalAtomic* opcode does to the word its address resolves to.
 struct GlobalAtomicSpec {
-    Id value_type;  // the operand
-    Id result_type; // the value of the instruction: the word before the update
-    Id word_type;   // the type of the word in memory: U32 or U64
-    /// A SPIR-V atomic on the word, or null for an operation that is a compare-exchange loop.
+    Id value_type;
+    Id result_type;
+    Id word_type;
     Id (Sirit::Module::*atomic)(Id, Id, Id, Id, Id){};
-    Id cas_func{}; // the arithmetic of the compare-exchange loop
+    Id cas_func{};
     enum class Result { Plain, F16x2Bits, F32x2Packed } result{Result::Plain};
 };
 
-/// The definition of a GlobalAtomic* opcode, or nothing when the host cannot do it: a 64-bit
-/// atomic needs shaderBufferInt64Atomics (and, on the storage buffer fallback, a 64-bit view of the
-/// buffers); the two 32-bit halves forms (GlobalAtomic*32x2) only exist for hosts without int64,
-/// which have no global memory at all. Defines the arithmetic function of a compare-exchange loop,
-/// so it has to be called between function definitions.
 std::optional<GlobalAtomicSpec> GlobalAtomicSpecOf(EmitContext& ctx, IR::Opcode opcode, bool raw) {
     using Result = GlobalAtomicSpec::Result;
     const auto direct{[&](Id type, Id (Sirit::Module::*atomic)(Id, Id, Id, Id, Id)) {
@@ -609,10 +581,6 @@ std::optional<GlobalAtomicSpec> GlobalAtomicSpecOf(EmitContext& ctx, IR::Opcode 
     }
 }
 
-/// The atomic of `spec` on the word `pointer` points to (a StorageBuffer or PhysicalStorageBuffer
-/// pointer, whose plain loads need `load_alignment`). Returns the instruction's value.
-/// `expected_var` is the CasExpectedVariable of the enclosing function for a compare-exchange loop
-/// (spec.atomic null), unused otherwise.
 Id EmitGlobalAtomicOnWord(EmitContext& ctx, const GlobalAtomicSpec& spec, Id pointer, Id value,
                           u32 load_alignment, Id expected_var) {
     constexpr spv::Scope scope{spv::Scope::Device};
@@ -656,17 +624,6 @@ Id DescType(EmitContext& ctx, Id sampled_type, Id pointer_type, u32 count) {
         return pointer_type;
     }
 }
-// The global memory helpers are kept as calls (DontInline) and route with one switch. Inlined at
-// each of their calls, a program with ~30 candidate buffers took NVIDIA's compiler 2.4 s
-// (Ocarina's foliage compute programs; 0.6 s as calls), and Ocarina's market ran at ~45 instead
-// of ~58 FPS on an RTX 4070 SUPER. Task and mesh programs keep them inlined: NVIDIA mixes up the
-// results of consecutive calls there (valid SPIR-V; also with a single return). In Ocarina's tree
-// task program the first of two loads returned 0, so every tree cell drew its 256-record cap (a
-// wall of trees in Hyrule Field); in the Forest Temple ladder's mesh program an add on the first of
-// two vector loads got the second load's component, the probe-grid cell went out of range and the
-// ladder was lit black. Inlined, the mesh pipelines compile slower (1-2.5 s each on NVIDIA, 102 s
-// against 42 s for Ocarina's 1,068 task/mesh pipelines). EDEN_NX2_LEAN_SSBO=0/1 forces
-// inlined/calls for every stage.
 bool LeanGlobalMemory(Stage stage) {
     static const char* const forced = std::getenv("EDEN_NX2_LEAN_SSBO");
     if (forced != nullptr) {
@@ -674,7 +631,7 @@ bool LeanGlobalMemory(Stage stage) {
     }
     return stage != Stage::Task && stage != Stage::Mesh;
 }
-} // Anonymous namespace
+}
 
 void VectorTypes::Define(Sirit::Module& sirit_ctx, Id base_type, std::string_view name) {
     defs[0] = sirit_ctx.Name(base_type, name);
@@ -730,8 +687,6 @@ Id EmitContext::Def(const IR::Value& value) {
     }
     switch (value.Type()) {
     case IR::Type::Void:
-        // Void instructions are used for optional arguments (e.g. texture offsets)
-        // They are not meant to be used in the SPIR-V module
         return Id{};
     case IR::Type::U1:
         return value.U1() ? true_value : false_value;
@@ -822,7 +777,6 @@ void EmitContext::DefineLocalMemory(const IR::Program& program) {
     }
     const u32 num_elements{Common::DivCeil(program.local_memory_size, 4U)};
     const Id element_type{TypeStruct(U32[1])};
-    // One spare element takes the accesses whose runtime offset is out of bounds.
     const Id type{TypeArray(element_type, Const(num_elements + 1))};
     const Id pointer{TypePointer(spv::StorageClass::Private, type)};
     local_memory = AddGlobalVariable(pointer, spv::StorageClass::Private);
@@ -1126,8 +1080,6 @@ void EmitContext::DefineAttributeMemAccess(const Info& info) {
 }
 
 void EmitContext::DefineWriteStorageCasLoopFunction(const Info& info) {
-    // Must match the conditions in EmitWriteStorage{U,S}{8,16}: the CAS loop is also used when
-    // storage buffer 8/16-bit access or descriptor aliasing is unavailable (e.g. Qualcomm).
     const bool direct_int8{profile.support_int8 && profile.support_storage_buffer_8bit &&
                            profile.support_descriptor_aliasing};
     const bool direct_int16{profile.support_int16 && profile.support_storage_buffer_16bit &&
@@ -1147,7 +1099,6 @@ void EmitContext::DefineWriteStorageCasLoopFunction(const Info& info) {
     const Id bit_count{OpFunctionParameter(U32[1])};
 
     AddLabel();
-    // Each attempt expects the word the previous compare-exchange returned (see CasLoop).
     const Id expected_var{
         AddLocalVariable(TypePointer(spv::StorageClass::Function, U32[1]), spv::StorageClass::Function)};
     OpStore(expected_var, OpLoad(U32[1], pointer));
@@ -1247,8 +1198,6 @@ void EmitContext::ReturnGlobalLoad(Id output, Id value) {
 
 void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     raw_global_memory = true;
-    // VTX-HLE's raw path uses a table search instead of the candidate-buffer switch. Keep its
-    // translation and access helpers as calls too, so each access does not duplicate the search.
     const spv::FunctionControlMask helper_control{LeanGlobalMemory(stage)
                                                       ? spv::FunctionControlMask::DontInline
                                                       : spv::FunctionControlMask::MaskNone};
@@ -1256,14 +1205,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     const Id zero64{Constant(U64, u64{0})};
     const Id one{Const(1u)};
 
-    // translate(guest address) -> device address, 0 when no table entry contains the address.
-    // The table is an array of {guest base, device base, size} (u64 each), sorted by guest base
-    // and never overlapping, so the entry for an address is found by a binary search (the last
-    // entry whose base is <= the address); any number of ranges fit. With
-    // Info::raw_global_table_ssbo it is read from the last storage buffer of the program (u32
-    // words: the entry count at word 0, the entries from RAW_GLOBAL_TABLE_SSBO_ENTRIES_WORD).
-    // Otherwise the driver bank (c0) holds a u32 entry count at RAW_GLOBAL_TABLE_OFFSET and the
-    // device address of the table at RAW_GLOBAL_TABLE_ADDRESS_OFFSET.
     const bool table_in_ssbo{info.raw_global_table_ssbo};
     const Id translate_type{TypeFunction(U64, U64)};
     const Id translate{OpFunction(U64, helper_control, translate_type)};
@@ -1272,11 +1213,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     const Id index_pointer_type{TypePointer(spv::StorageClass::Function, U32[1])};
     const Id low_var{AddLocalVariable(index_pointer_type, spv::StorageClass::Function, zero)};
     const Id high_var{AddLocalVariable(index_pointer_type, spv::StorageClass::Function, zero)};
-    // Info::raw_global_last_hit (EDEN_NX2_TRY_RAWGLOBAL_FAST): the invocation's last candidate
-    // entry {guest base, device base, size} in Private variables (size 0: none yet). An address
-    // inside it maps without the search. Same result as the search: the entries never overlap,
-    // so the entry containing an address is the last one whose base is <= it, and the table does
-    // not change while the program runs (reference: VideoCommon::TranslateRawGlobalAddressLastHit).
     std::array<Id, 3> last_hit{};
     if (info.raw_global_last_hit) {
         const Id private_u64{TypePointer(spv::StorageClass::Private, U64)};
@@ -1314,7 +1250,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     OpStore(high_var, count);
     const Id entry_pointer_type{TypePointer(spv::StorageClass::PhysicalStorageBuffer, U64)};
     constexpr u32 ENTRY_ALIGNMENT{8};
-    // The u64 at byte `offset` of entry `index`.
     const auto load_entry{[&](Id index, u32 offset) -> Id {
         if (table_in_ssbo) {
             constexpr u32 ENTRY_WORDS{Profile::RAW_GLOBAL_TABLE_ENTRY_SIZE / 4};
@@ -1362,7 +1297,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     OpBranch(header_label);
 
     AddLabel(merge_label);
-    // `found` entries have a base <= address; the last one is the candidate.
     const Id found{OpLoad(U32[1], low_var)};
     const Id has_candidate{OpINotEqual(U1, found, zero)};
     const Id candidate_label{OpLabel()};
@@ -1376,7 +1310,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     const Id device_base{load_entry(last, 8)};
     const Id range_size{load_entry(last, 16)};
     if (info.raw_global_last_hit) {
-        // Any entry of the table is a valid cache, also one that does not contain the address.
         OpStore(last_hit[0], guest_base);
         OpStore(last_hit[1], device_base);
         OpStore(last_hit[2], range_size);
@@ -1389,11 +1322,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     OpReturnValue(zero64);
     OpFunctionEnd();
 
-    // Info::raw_global_store_alias: alias(guest address) -> the device address of the same byte in
-    // an eligible mirror alias target, or 0 when none holds it. The driver bank carries the table
-    // (Profile::RAW_GLOBAL_ALIAS_*); entries share the raw table's layout and search. A raw store
-    // writes there after the raw-table target, so a read-only mirror stays current or a storage
-    // mirror's imported guest backing receives the write too.
     Id alias{};
     if (info.raw_global_store_alias) {
         alias = OpFunction(U64, helper_control, translate_type);
@@ -1413,7 +1341,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         const Id alias_table{bank_u64(Profile::RAW_GLOBAL_ALIAS_ADDRESS_OFFSET)};
         const Id bounds_low{bank_u64(Profile::RAW_GLOBAL_ALIAS_LOW_OFFSET)};
         const Id bounds_high{bank_u64(Profile::RAW_GLOBAL_ALIAS_HIGH_OFFSET)};
-        // Most stores land outside every mirror: one compare, no search.
         const Id inside{OpULessThan(U1, OpISub(U64, alias_address, bounds_low),
                                     OpISub(U64, bounds_high, bounds_low))};
         const Id outside_label{OpLabel()};
@@ -1466,7 +1393,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         const Id alias_found{OpLoad(U32[1], alias_low_var)};
         const Id alias_candidate_label{OpLabel()};
         const Id alias_none_label{OpLabel()};
-        // The condition first: OpSelectionMerge must directly precede the branch.
         const Id alias_has_candidate{OpINotEqual(U1, alias_found, zero)};
         OpSelectionMerge(alias_none_label, spv::SelectionControlMask::MaskNone);
         OpBranchConditional(alias_has_candidate, alias_candidate_label, alias_none_label);
@@ -1482,7 +1408,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         OpReturnValue(zero64);
         OpFunctionEnd();
     }
-    // Inside a store's mapped branch: write to the alias target when one covers `guest_address`.
     const auto write_through{[&](Id guest_address, const auto& store) {
         if (!Sirit::ValidId(alias)) {
             return;
@@ -1499,12 +1424,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         AddLabel(mirror_end_label);
     }};
 
-    // Raw coverage diagnostic (Info::raw_coverage, raw_coverage_layout.h): report(guest address,
-    // op) appends {address, program hash, op | stage << 8, present} to the miss ring whose device
-    // address is in the table header (the table storage buffer's words, or c0 next to the table
-    // address; nothing when it is 0). Once the ring is full a miss only reads the counter: an
-    // atomic per miss on one word (hundreds of millions per window in a pointer-chasing loop)
-    // would stall the GPU.
     Id report_miss{};
     if (info.raw_coverage) {
         namespace Cov = RawCoverage;
@@ -1514,7 +1433,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         const Id miss_address{OpFunctionParameter(U64)};
         const Id miss_op{OpFunctionParameter(U32[1])};
         AddLabel();
-        // 1 while this miss may take a record (a null miss only below NULL_RECORDS).
         const Id take_var{AddLocalVariable(index_pointer_type, spv::StorageClass::Function, one)};
         Id ring{};
         if (table_in_ssbo) {
@@ -1549,7 +1467,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
             word_pointer_type,
             OpIAdd(U64, ring, Constant(U64, u64{Cov::RING_COUNTER_WORD * sizeof(u32)})))};
         const Id device_scope{Const(static_cast<u32>(spv::Scope::Device))};
-        // Null misses: a load of their own counter, an add only while below the cap.
         const Id is_null{
             OpULessThan(U1, miss_address, Constant(U64, u64{Cov::NULL_ADDRESS_LIMIT}))};
         OpSelectionMerge(null_end_label, spv::SelectionControlMask::MaskNone);
@@ -1630,8 +1547,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         }
     }};
 
-    // Accesses: translate, then go through a PhysicalStorageBuffer64 pointer. Accesses outside
-    // every entry are dropped (loads return 0), as with robust buffer access.
     constexpr u32 ALIGNMENT{4};
     const auto define_load{[&](Id type, RawCoverage::Op op) {
         const Id pointer_type{TypePointer(spv::StorageClass::PhysicalStorageBuffer, type)};
@@ -1705,7 +1620,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         const Id value{OpFunctionParameter(spec->value_type)};
         AddLabel();
         const Id expected_var{spec->atomic ? Id{} : CasExpectedVariable(*this)};
-        // The mirror's word takes its own compare-exchange loop (declared in the entry block).
         const Id mirror_expected_var{
             (spec->atomic || !Sirit::ValidId(alias)) ? Id{} : CasExpectedVariable(*this)};
         const Id device{OpFunctionCall(U64, translate, addr)};
@@ -1719,9 +1633,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
             TypePointer(spv::StorageClass::PhysicalStorageBuffer, spec->word_type), device)};
         const Id before{
             EmitGlobalAtomicOnWord(*this, *spec, pointer, value, ALIGNMENT, expected_var)};
-        // Info::raw_global_store_alias: the same operation on the alias target's word, so read-only
-        // mirrors stay current and storage mirror writes also reach imported guest memory. The
-        // value returned by the instruction remains the result from the raw-table target.
         write_through(addr, [&](Id mirror) {
             const Id mirror_pointer{OpConvertUToPtr(
                 TypePointer(spv::StorageClass::PhysicalStorageBuffer, spec->word_type), mirror)};
@@ -1736,8 +1647,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
         raw_global_atomic_funcs[index] = func;
     }
 
-    // 8 and 16 bit stores replace the field inside the containing aligned word with a
-    // compare-exchange loop, so neighbouring invocations cannot lose each other's bytes.
     raw_global_subword_write_func = OpFunction(void_id, helper_control,
                                                TypeFunction(void_id, U64, U32[1], U32[1], U32[1]));
     const Id word_addr{OpFunctionParameter(U64)};
@@ -1748,7 +1657,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     const Id word_device{OpFunctionCall(U64, translate, word_addr)};
     const Id store_label{OpLabel()};
     const Id store_end_label{OpLabel()};
-    // With the coverage diagnostic a miss goes through its own block to report.
     const Id miss_label{Sirit::ValidId(report_miss) ? OpLabel() : store_end_label};
     const Id mapped{OpINotEqual(U1, word_device, zero64)};
     OpSelectionMerge(store_end_label, spv::SelectionControlMask::MaskNone);
@@ -1773,8 +1681,6 @@ void EmitContext::DefineRawGlobalMemoryFunctions(const Info& info) {
     AddLabel(loop_continue);
     OpBranch(loop_header);
     AddLabel(loop_merge);
-    // The mirror's word takes the same field (the other fields stay what the mirror holds, which
-    // is what the guest word holds while the page is valid).
     write_through(word_addr, [&](Id mirror) {
         const Id mirror_pointer{OpConvertUToPtr(u32_pointer_type, mirror)};
         const Id mirror_header{OpLabel()};
@@ -1845,7 +1751,6 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             if (ssbo.indirect_offset == ~0U) {
                 return OpBitwiseAnd(U64, OpBitcast(U64, words), Constant(U64, ssbo_align_mask));
             }
-            // The pointer is read through the buffer bound for the constant buffer pointer.
             const auto holder{std::ranges::find_if(
                 info.storage_buffers_descriptors, [&ssbo](const auto& desc) {
                     return desc.cbuf_index == ssbo.cbuf_index &&
@@ -1884,8 +1789,6 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
             AddLabel(else_label);
         }};
         if (info.native_global_bounds) {
-            // Native pointers carry no NVN size word. The address belongs to the candidate buffer
-            // whose base is the closest one at or below it (bounds come from the binding).
             std::vector<Id> bases(num_buffers);
             Id best_index{Const(~0U)};
             Id best_distance{Constant(U64, ~u64{0})};
@@ -1943,8 +1846,6 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
     const auto define_load{[&](DefPtr ssbo_member, Id element_pointer, Id type, u32 shift) {
         const auto [func_id, addr, output] = BeginGlobalLoad(type, load_control);
         if (shift > 2 && SsboAlignFixEnabled() && profile.min_ssbo_alignment < (1U << shift)) {
-            // Bindings are only aligned to min_ssbo_alignment, so read the words of the buffer
-            // found for the address instead of a vector view that could start before the access.
             const u32 count = 1U << (shift - 2);
             define_body(&StorageDefinitions::U32, addr, storage_types.U32.element, 2,
                         [&](Id, Id ssbo_id, Id word_index) {
@@ -2017,8 +1918,6 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
     std::tie(load_global_func_u32x4, write_global_func_u32x4) =
         define(&StorageDefinitions::U32x4, storage_types.U32x4, U32[4], sizeof(u32[4]));
 
-    // Atomics the storage buffer pass could not track: the same routing, with the operation on
-    // the routed word (INC, DEC and F32 add through their storage buffer CAS loops).
     using enum GlobalAtomic;
     const auto kind_of = [](IR::Opcode opcode) -> std::optional<GlobalAtomic> {
         switch (opcode) {
@@ -2103,7 +2002,6 @@ void EmitContext::DefineGlobalMemoryFunctions(const IR::Program& program) {
                                                               zero, zero,
                                                               value, comparator));
                     });
-        // No buffer matched: report success so a guest CAS retry loop cannot spin forever.
         OpReturnValue(comparator);
         OpFunctionEnd();
     }
@@ -2481,8 +2379,6 @@ void EmitContext::DefineTextures(const Info& info, u32& binding, u32& scaling_in
         const Id image_type{ImageType(*this, desc)};
         const Id sampled_type{TypeSampledImage(image_type)};
         if (desc.bindless) {
-            // The replay's table of this type, in its own set (bindless_table.h): the descriptors
-            // of the draw (set 0) do not number it.
             if (!bindless_samplers.value) {
                 bindless_sampler_type = TypeSampler();
                 const Id array_type{
@@ -2744,11 +2640,9 @@ void EmitContext::DefineInputs(const IR::Program& program) {
                                 input_type == AttributeType::UnsignedInt;
         if (runtime_info.per_primitive_generics.test(index)) {
             if (runtime_info.mesh_as_compute) {
-                // Mesh emulation outputs per-primitive attributes per vertex in a vertex shader.
                 Decorate(id, spv::Decoration::Flat);
                 continue;
             }
-            // Written per primitive by a mesh program: constant over the primitive.
             AddExtension("SPV_EXT_mesh_shader");
             AddCapability(spv::Capability::MeshShadingEXT);
             Decorate(id, spv::Decoration::PerPrimitiveEXT);
@@ -2801,7 +2695,6 @@ void EmitContext::DefineMesh(const IR::Program& program) {
     if (stage != Stage::Task && stage != Stage::Mesh) {
         return;
     }
-    // Mesh emulation: a compute shader with the same workgroup memory, writing a storage buffer.
     const bool as_compute{runtime_info.mesh_as_compute};
     if (!as_compute) {
         AddExtension("SPV_EXT_mesh_shader");
@@ -2809,8 +2702,6 @@ void EmitContext::DefineMesh(const IR::Program& program) {
     }
     mesh_info = program.mesh;
     mesh_threads = program.workgroup_size[0];
-    // The task's output region, which its mesh workgroups read as their input region. In the
-    // emulation it is plain workgroup memory, copied through the task payload buffer.
     const spv::StorageClass payload_class{as_compute ? spv::StorageClass::Workgroup
                                                      : spv::StorageClass::TaskPayloadWorkgroupEXT};
     const Id payload_type{TypeArray(U32[1], Const((std::max)(mesh_info.payload_words, 1U)))};
@@ -2820,8 +2711,6 @@ void EmitContext::DefineMesh(const IR::Program& program) {
     if (stage == Stage::Task) {
         return;
     }
-    // Output attribute region: groups of 32 vertices, then groups of 32 primitives, one 32-word
-    // line per attribute. The map region keeps one map byte per word.
     const u32 vertex_lines{static_cast<u32>(mesh_info.vertex_lines.size())};
     const u32 primitive_lines{static_cast<u32>(mesh_info.primitive_lines.size())};
     mesh_primitive_base = Common::DivCeil(mesh_info.max_vertices, 32U) * vertex_lines * 32;
@@ -2841,7 +2730,7 @@ void EmitContext::DefineMesh(const IR::Program& program) {
     Name(mesh_primitive_count, "isbe_primitive_count");
 
     if (as_compute) {
-        return; // the output buffer: DefineMeshEmulationOutput, after the storage buffers
+        return;
     }
 
     const Id vertex_count{Const(mesh_info.max_vertices)};
@@ -2918,7 +2807,7 @@ void EmitContext::DefineMesh(const IR::Program& program) {
             }
             return {point_size, ~0U, true};
         default:
-            return {}; // per-primitive values in vertex lines have no vertex output
+            return {};
         }
     };
     for (const u32 line : mesh_info.vertex_lines) {
@@ -2933,10 +2822,6 @@ void EmitContext::DefineMeshEmulationOutput() {
     if ((stage != Stage::Mesh && stage != Stage::Task) || !runtime_info.mesh_as_compute) {
         return;
     }
-    // u32 arrays: the output MeshEpilogue writes each workgroup's block to
-    // (EmitMeshEmulationVertex) and the task payload, offset and argument buffers (RuntimeInfo).
-    // Sirit shares identical types, so reuse the u32 storage buffer type when the program's own
-    // storage buffers declared it: decorating it again would be invalid SPIR-V.
     AddExtension("SPV_KHR_storage_buffer_storage_class");
     Id struct_pointer{storage_types.U32.array};
     if (!Sirit::ValidId(struct_pointer)) {
@@ -2984,7 +2869,7 @@ void EmitContext::DefineMeshEmulationOutput() {
 void EmitContext::DefineOutputs(const IR::Program& program) {
     const Info& info{program.info};
     if (stage == Stage::Task || stage == Stage::Mesh) {
-        return; // DefineMesh
+        return;
     }
     const std::optional<u32> invocations{program.invocations};
     if (runtime_info.convert_depth_mode || info.stores.AnyComponent(IR::Attribute::PositionX) ||
@@ -3093,7 +2978,6 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
             }
             const Id type{GetAttributeType(*this, runtime_info.color_output_types[index])};
             frag_color[index] = DefineOutput(*this, type, std::nullopt);
-            // Correct mapping for dual-source blending
             if (runtime_info.dual_source_blend && index <= 1) {
                 Decorate(frag_color[index], spv::Decoration::Location, 0u);
                 Decorate(frag_color[index], spv::Decoration::Index, index);
@@ -3118,4 +3002,4 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
     }
 }
 
-} // namespace Shader::Backend::SPIRV
+}

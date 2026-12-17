@@ -52,14 +52,14 @@ struct MODHeader {
     u32_le bss_end_offset;
     u32_le eh_frame_hdr_start_offset;
     u32_le eh_frame_hdr_end_offset;
-    u32_le module_offset; // Offset to runtime-generated module object. typically equal to .bss base
+    u32_le module_offset;
 };
 static_assert(sizeof(MODHeader) == 0x1c, "MODHeader has incorrect size.");
 
 constexpr u32 PageAlignSize(u32 size) {
     return static_cast<u32>((size + Core::Memory::YUZU_PAGEMASK) & ~Core::Memory::YUZU_PAGEMASK);
 }
-} // Anonymous namespace
+}
 
 bool NSOHeader::IsSegmentCompressed(size_t segment_num) const {
     ASSERT_MSG(segment_num < 3, "Invalid segment {}", segment_num);
@@ -92,7 +92,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
     if (nso_header.segments.empty())
         return std::nullopt;
 
-    // Allocate some space at the beginning if we are patching in PreText mode.
     const size_t module_start = [&]() -> size_t {
 #ifdef HAS_NCE
         if (patches && load_into_process) {
@@ -108,7 +107,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
     }();
 
     auto const last_segment_it = &nso_header.segments[nso_header.segments.size() - 1];
-    // Build program image directly in codeset memory :)
     Kernel::CodeSet codeset;
     codeset.memory.resize(module_start + last_segment_it->location + last_segment_it->size);
     {
@@ -134,10 +132,8 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
             }
             const u8* segment_data = compressed_data.data();
             if (size == 0) {
-                // Empty segment, nothing to decompress.
             } else if (nso_header.IsSegmentCompressed(i)) {
                 if (nso_header.IsZBICCompressed()) {
-                    // ZBIC compression
                     const int r = Common::Compression::DecompressDataZBIC(
                         std::span<u8>{decompressed_size}.first(size),
                         std::span<const u8>{compressed_data}.first(compressed_size)
@@ -146,7 +142,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
                         return corrupt(i, "failed ZBIC decompression");
                     }
                 } else {
-                    // LZ4 compression
                     int r = Common::Compression::DecompressDataLZ4(
                         decompressed_size.data(),
                         size,
@@ -207,7 +202,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         codeset.segments[i].size = PageAlignSize(codeset.segments[i].size);
     }
 
-    // Apply patches if necessary
     const auto name = nso_file.GetName();
     if (pm && (pm->HasNSOPatch(nso_header.build_id, name) || Settings::values.dump_nso)) {
         std::span<u8> patchable_section(codeset.memory.data() + module_start, codeset.memory.size() - module_start);
@@ -221,8 +215,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         std::copy(pi_header.begin() + sizeof(NSOHeader), pi_header.end(), patchable_section.data());
     }
 
-    // Star Fox output pacing for the tested build. The engine's explicit-rate path
-    // updates its render delta as well; simulation timing and the guest clock stay unchanged.
     if (name == "main" && process.GetProgramId() == Common::GameIds::StarFoxProgramId) {
         constexpr u32 Fps = 60;
         constexpr size_t Offset = 0xB444ADC;
@@ -237,9 +229,9 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
             std::memcmp(codeset.memory.data() + module_start + Offset, Original.data(),
                         sizeof(Original)) == 0) {
             constexpr std::array<u32, 3> replacement{
-                0x52800019U | (Fps << 5), // mov w25, #60
-                0x1E2E1000,              // fmov s0, #1.0
-                0x14000035};             // b main+0xB444BB8 (explicit output-rate path)
+                0x52800019U | (Fps << 5),
+                0x1E2E1000,
+                0x14000035};
             std::memcpy(codeset.memory.data() + module_start + Offset, replacement.data(),
                         sizeof(replacement));
             LOG_INFO(Loader, "Star Fox output interval: {} FPS; guest clock unchanged", Fps);
@@ -249,9 +241,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         }
     }
 
-    // Mario Kart World selects a 1- or 2-vblank frame mode in its main loop. Force its native
-    // 30 FPS mode, or let it choose dynamically using the whole frame time (CPU + GPU wait).
-    // Match the instruction sequence instead of relying on a title-version-specific address.
     const bool mkw_main = name == "main" &&
                           process.GetProgramId() == Settings::MarioKartWorldProgramId;
     const bool mkw_30 = Settings::values.mkw_30fps.GetValue();
@@ -266,9 +255,9 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         mkw_vtx_pacing ? !mkw_30 : Settings::values.mkw_dynamic_fps.GetValue();
     bool mkw_dynamic_fps_patch_applied = false;
     if (mkw_main && (mkw_dynamic || mkw_30)) {
-        constexpr u32 ModeLoadInsn = 0xB9421268; // ldr w8, [x19, #0x210]
+        constexpr u32 ModeLoadInsn = 0xB9421268;
         const u32 mode = mkw_dynamic ? 0U : 2U;
-        const u32 mode_instruction = 0x52800008U | (mode << 5); // mov w8, #mode
+        const u32 mode_instruction = 0x52800008U | (mode << 5);
         const auto& text = nso_header.segments[0];
         u8* const code = codeset.memory.data() + module_start + text.location;
         const size_t count = text.size / sizeof(u32);
@@ -280,13 +269,13 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         size_t mode_site = 0;
         size_t mode_matches = 0;
         for (size_t i = 2; i + 8 < count; ++i) {
-            if (word(i) != ModeLoadInsn || word(i - 2) != 0x6B01013F || // cmp w9, w1
-                (word(i - 1) & 0xFF00001F) != 0x54000001 ||             // b.ne
-                (word(i + 1) & 0xFF00001F) != 0x35000008) {             // cbnz w8
+            if (word(i) != ModeLoadInsn || word(i - 2) != 0x6B01013F ||
+                (word(i - 1) & 0xFF00001F) != 0x54000001 ||
+                (word(i + 1) & 0xFF00001F) != 0x35000008) {
                 continue;
             }
             for (size_t j = i + 2; j < i + 8; ++j) {
-                if (word(j) == 0x52A84E08) { // mov w8, #60.0f
+                if (word(j) == 0x52A84E08) {
                     mode_site = i;
                     ++mode_matches;
                     break;
@@ -298,7 +287,7 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         size_t frame_time_matches = 0;
         if (mode_matches == 1 && mkw_dynamic) {
             for (size_t i = mode_site + 1; i < mode_site + 32 && i < count; ++i) {
-                if ((word(i) & 0xFFFFFFE0) == 0xF9409660) { // ldr xN, [x19, #0x128]
+                if ((word(i) & 0xFFFFFFE0) == 0xF9409660) {
                     frame_time_site = i;
                     ++frame_time_matches;
                 }
@@ -324,11 +313,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         }
     }
 
-    // Hyrule Warriors' frame interval (nx2_frame_interval.h). Its only copy into the global is
-    //   adrp x9, got; ...; ldr x9, [x9, #got]; ...; adrp x8, global; add x8, x8, #global;
-    //   ldr w19, [x9]; str w19, [x8]
-    // Nothing is patched; the present path writes both words with hyrule_dynamic_fps or
-    // hyrule_30fps.
     u64 frame_interval_offset = 0;
     u64 frame_interval_source_offset = 0;
     if (name == "main" &&
@@ -353,7 +337,7 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         };
         size_t matches = 0;
         for (u64 pc = text.location + 32; pc + 8 <= text.location + text.size; pc += 4) {
-            if (word(pc) != 0xB9400133 || word(pc + 4) != 0xB9000113) { // ldr w19, [x9]; str w19, [x8]
+            if (word(pc) != 0xB9400133 || word(pc + 4) != 0xB9000113) {
                 continue;
             }
             const u32 adrp_global = word(pc - 8);
@@ -369,7 +353,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
             const u64 got = adrp_page(pc - 32, adrp_got) + ((ldr_got >> 10) & 0xFFF) * 8;
             frame_interval_source_offset = 0;
             if (fits(got, sizeof(u64))) {
-                // Not relocated yet: the entry still holds the module-relative address.
                 std::memcpy(&frame_interval_source_offset, image + got, sizeof(u64));
             }
         }
@@ -384,23 +367,17 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
     }
 
 #ifdef HAS_NCE
-    // If we are computing the process code layout and using nce backend, patch.
     const auto& code = codeset.CodeSegment();
     auto* patch = patches ? &patches->operator[](patch_index) : nullptr;
     if (patch && !load_into_process) {
-        //Set module ID using build_id from the NSO header
         patch->SetModuleID(nso_header.build_id);
-        // Patch SVCs and MRS calls in the guest code
         while (!patch->PatchText(codeset.memory, code)) {
             patch = &patches->emplace_back();
-            patch->SetModuleID(nso_header.build_id);  // In case the patcher is changed for big modules, the new patcher should also have the build_id
+            patch->SetModuleID(nso_header.build_id);
         }
     } else if (patch) {
-        // Relocate code patch and copy to the program image.
-        // Save size before RelocateAndCopy (which may resize)
         const size_t size_before_relocate = codeset.memory.size();
         if (patch->RelocateAndCopy(load_base, code, codeset.memory, &process.GetPostHandlers())) {
-            // Update patch section.
             auto& patch_segment = codeset.PatchSegment();
             auto& post_patch_segment = codeset.PostPatchSegment();
             const auto patch_mode = patch->GetPatchMode();
@@ -408,7 +385,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
                 patch_segment.addr = 0;
                 patch_segment.size = static_cast<u32>(patch->GetSectionSize());
             } else if (patch_mode == Core::NCE::PatchMode::Split) {
-                // For Split-mode, we are using pre-patch buffer at start, post-patch buffer at end
                 patch_segment.addr = 0;
                 patch_segment.size = static_cast<u32>(patch->GetPreSectionSize());
                 post_patch_segment.addr = size_before_relocate;
@@ -419,12 +395,10 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
             }
         }
 
-        // Refresh image_size to take account the patch section if it was added by RelocateAndCopy
         image_size = static_cast<u32>(codeset.memory.size());
     }
 #endif
 
-    // Reserve the thunk region in both passes so the process code layout stays consistent.
     u32 nvn_region_offset = 0;
     const auto nvn_config = Core::NvnHle::ConfigFromEnvironment();
     std::optional<Core::NvnHle::StandaloneBootstrap> standalone_nvn;
@@ -449,12 +423,8 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         }
     }
 
-    // If we aren't actually loading (i.e. just computing the process code layout), we are done
     if (!load_into_process) {
 #ifdef HAS_NCE
-        // Ok, so for Split mode, we need to account for pre-patch and post-patch space
-        // which will be added during RelocateAndCopy in the second pass. Where it crashed
-        // in Android Studio at PreText. May be a better way. Works for now.
         if (patch && patch->GetPatchMode() == Core::NCE::PatchMode::Split) {
             return load_base + patch->GetPreSectionSize() + image_size + patch->GetSectionSize();
         } else if (patch && patch->GetPatchMode() == Core::NCE::PatchMode::PreText) {
@@ -466,9 +436,7 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         return load_base + image_size;
     }
 
-    // Apply cheats if they exist and the program has a valid title ID
     if (pm) {
-        // TODO(Maufeat): Check if there is a better way to check
         if (name == "main")
             system.SetApplicationProcessBuildID(nso_header.build_id);
 
@@ -478,29 +446,17 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         }
     }
 
-    // Load codeset for current process
     LOG_INFO(Loader, "Module {} loaded at {:#x} (size {:#x})", nso_file.GetName(), load_base, image_size);
     if (nvn_region_offset != 0) {
-        // The region joins the data segment (RW) instead of getting RX/RW blocks of its own: the
-        // guest rtld walks the process memory block by block and would take a separate RX block
-        // for another module (its MOD0 offset read at +4 hits our slot code). Dynarmic does not
-        // enforce execute permission, so the slots run fine from RW pages.
         codeset.memory.resize(image_size);
         codeset.DataSegment().size += Core::NvnHle::Thunk::RegionBytes;
-        // Library applets that run as real processes load their own sdk module with the same
-        // layout, but only the application process is hooked: a second PrepareSdk would reset
-        // the bridge under the running game.
         if (process.IsApplication()) {
-            // The graphics path is chosen per game: the process-wide bridge takes it from the
-            // setting (EDEN_NX2_NVN_HLE overrides) before it hooks this game's SDK. The HLE bodies
-            // must exist before PrepareSdk: it reads the nv:: hook bodies.
             const Settings::NvnHleChoice choice = Settings::ResolveNvnHle();
             LOG_INFO(Loader, "[nvn] graphics path: {} ({})",
                      choice.hle ? "VTX-HLE (NVN)" : "emulated GPU", Settings::NvnHleReasonText(choice.reason));
             Core::NvnHle::Bridge::Instance().SetHle(choice.hle);
             if (choice.hle) {
                 Core::NvnHle::Hle::RegisterAll(Core::NvnHle::Bridge::Instance());
-                // VTX-HLE's pool mirrors track guest writes; turned on before the game runs.
                 process.GetMemory().EnablePageTracker();
             }
             Core::NvnHle::Bridge::Instance().PrepareSdk(
@@ -509,7 +465,6 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         }
     }
     if (name == "sdk" && nvn_region_offset == 0 && process.IsApplication()) {
-        // Nothing hooks this game's NVN: it runs on the emulated GPU. Say why once per boot.
         const Settings::NvnHleChoice choice = Settings::ResolveNvnHle();
         LOG_INFO(Loader, "[nvn] graphics path: emulated GPU ({})",
                  choice.hle ? "the NVN bridge is not available with this CPU backend"
@@ -547,7 +502,6 @@ AppLoader_NSO::LoadResult AppLoader_NSO::Load(Kernel::KProcess& process, Core::S
 
     modules.clear();
 
-    // Load module
     const VAddr base_address = GetInteger(process.GetEntryPoint());
     ResultStatus module_status = ResultStatus::ErrorLoadingNSO;
     if (!LoadModule(process, system, *file, base_address, true, true, {}, nullptr, -1,
@@ -568,4 +522,4 @@ ResultStatus AppLoader_NSO::ReadNSOModules(Modules& out_modules) {
     return ResultStatus::Success;
 }
 
-} // namespace Loader
+}

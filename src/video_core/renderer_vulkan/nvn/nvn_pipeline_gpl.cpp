@@ -1,28 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// VK_EXT_graphics_pipeline_library path of the NVN pipeline cache (nvn_pipeline_library setting,
-// PipelineCacheOptions::graphics_pipeline_library).
-//
-// A draw whose pipeline is not cached gets one built in these steps (on an async worker when
-// asynchronous shaders are on and the draw may be skipped: it waits for it like a default-path
-// draw; on the replay thread otherwise):
-//   1. translated stages: reused from an earlier pipeline with the same programs and the same
-//      TranslationState (what the translation reads of the state) whose texture answers still
-//      hold (ShaderSet), else translated now (one translation per key at a time, TranslationHold);
-//   2. the four library parts (GraphicsPipelineLibraryCache): vertex input and fragment output
-//      parts per state, pre-rasterization and fragment shader parts per module and layout (with the
-//      DynamicFixedState states dynamic they do not depend on cull, depth or stencil state);
-//      parts not compiled yet are compiled side by side on `part_workers`; they are the cost of a
-//      "fast link" (a shader part is a full shader compile), the link itself is cheap;
-//   3. a fast link of the parts (no link-time optimization);
-//   4. the same pipeline compiled whole on the background `optimize_workers`, published in
-//      GraphicsPipeline::optimized_handle: draws recorded from then on bind it.
-// Programs are lowered when the game creates them (PrepareProgram), not at their first draw.
-//
-// The disk format is common to both paths. A cold preload with deferred optimization links the
-// cached stages directly. A warm driver cache can return the whole pipelines cheaply, so in that
-// case we also warm parts of the most recent shader sets in the background.
 
 #include <bit>
 #include <chrono>
@@ -60,7 +38,7 @@ bool AllowLiveGplOptimization(u64 title_id, const Device& device) {
     }();
     return enabled;
 }
-} // namespace
+}
 
 bool PipelineCache::Impl::ShaderSet::QueriesMatch(const TextureOracle& oracle) const {
     for (const StageArtifact& stage : translated.stages) {
@@ -148,7 +126,6 @@ void PipelineCache::Impl::CreateShaderSetObjects(
                     shader_modules.emplace(hash, shared);
                 }
             }
-            // Other modules can be created in parallel. A driver failure permits a retry.
             std::call_once(shared->created, [&] {
                 shared->module = device.GetLogical().CreateShaderModule({
                     .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -200,7 +177,6 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                         .pSpecializationInfo = nullptr,
                     });
                 }
-                // The state issues were noted when the fast-linked pipeline was described.
                 std::vector<std::string> issues;
                 GraphicsPipelineDescription description;
                 DescribeGraphicsPipeline(
@@ -224,13 +200,11 @@ void PipelineCache::Impl::QueueOptimize(std::shared_ptr<GraphicsPipeline> pipeli
                     description, issues);
                 pipeline->optimized =
                     device.GetLogical().CreateGraphicsPipeline(description.ci, *vk_cache);
-                // Draws recorded from now on bind the whole compile (GraphicsPipeline::Handle).
                 pipeline->optimized_handle.store(*pipeline->optimized,
                                                  std::memory_order_release);
                 ++stat_gpl_optimized;
                 ++new_since_vk_write;
             } catch (const std::exception& e) {
-                // The fast-linked pipeline stays in use: it draws the same.
                 ++stat_gpl_optimize_failed;
                 NoteIssue(fmt::format("pipeline: optimized compile of a fast-linked pipeline "
                                       "failed (the fast-linked one stays): {}",
@@ -265,8 +239,6 @@ void PipelineCache::Impl::ObserveProgram(const GraphicsRequest& request) {
 }
 
 void PipelineCache::Impl::QueueProgramWarmup() {
-    // At most one speculative job on the existing background worker. Do not
-    // compete with the preload or add to a burst of live compilations.
     if (!optimize_workers || !options.prefetch_graphics || !loader_done.load() ||
         live_recipe_compiles.load() || stopping.load()) {
         return;
@@ -324,9 +296,6 @@ void PipelineCache::Impl::WarmProgram(const ProgramWarmup::Work& work) {
     input.programs[STAGE_VERTEX] = &work.vertex;
     input.programs[STAGE_FRAGMENT] = &work.fragment;
 
-    // No guest memory access. A real draw can reuse a stage only after it checks
-    // the runtime state and all texture queries. Never publish a shader set,
-    // executable, discovery record or failure for a guess.
     auto set = std::make_shared<ShaderSet>();
     if (!Translate(input, set->translated) || stopping.load()) {
         return;
@@ -396,8 +365,6 @@ void PipelineCache::Impl::PrepareProgram(const std::array<StageProgram, STAGE_CO
         std::scoped_lock lock{gpl_mutex};
         program_warmup.Enqueue(stages, owner);
     }
-    // Large startup bursts can contain thousands of programs, including variants
-    // of the same stages. Keep only a short queue and leave excess work to demand.
     constexpr size_t MAX_STAGES = 128;
     constexpr size_t MAX_BYTES = 8U << 20;
     size_t bytes = 0;
@@ -512,9 +479,6 @@ void PipelineCache::Impl::WarmShaderParts(
 void PipelineCache::Impl::QueueWarmShaderParts(
     const std::vector<Disk::GraphicsPipelineRecord>& records,
     const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders) {
-    // Compiling shader parts is the whole cost of a "fast link" (a shader part is a full shader
-    // compile). The newest sets, one record each, in a few background jobs so the game keeps its
-    // CPU: at most WARM_JOBS threads work on it at a time.
     constexpr size_t WARM_JOBS = 4;
     struct Item {
         Disk::GraphicsPipelineRecord record;
@@ -535,7 +499,7 @@ void PipelineCache::Impl::QueueWarmShaderParts(
             }
             const auto found = shaders.find(it->shaders[stage]);
             if (found == shaders.end() || found->second.record->stage != stage) {
-                complete = false; // PreloadGraphics noted it
+                complete = false;
                 break;
             }
             item.artifacts[stage] = found->second;
@@ -553,7 +517,7 @@ void PipelineCache::Impl::QueueWarmShaderParts(
         item.key.Finalize();
         identity.append(reinterpret_cast<const char*>(&item.key.hash), sizeof(item.key.hash));
         if (!seen.insert(std::move(identity)).second) {
-            continue; // another record of the same shader set: its shader parts are the same
+            continue;
         }
         jobs[count % WARM_JOBS].push_back(std::move(item));
         ++count;
@@ -587,4 +551,4 @@ void PipelineCache::Impl::QueueWarmShaderParts(
     }
 }
 
-} // namespace Vulkan::Nvn
+}

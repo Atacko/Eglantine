@@ -20,4 +20,4 @@ public:
     ~IPowerStateInterface() override;
 };
 
-} // namespace Service::OMM
+}

@@ -88,8 +88,6 @@ public:
     }
 };
 
-// MFInterface has an unique interface but it's identical to NfcInterface so we can keep the code
-// simpler
 using MFInterface = NfcInterface;
 class MFIUser final : public MFInterface {
 public:
@@ -232,4 +230,4 @@ void LoopProcess(Core::System& system) {
     ServerManager::RunServer(std::move(server_manager));
 }
 
-} // namespace Service::NFC
+}

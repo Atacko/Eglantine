@@ -41,7 +41,6 @@ struct ApplicationRecord {
 };
 static_assert(sizeof(ApplicationRecord) == 0x18, "ApplicationRecord has incorrect size.");
 
-/// ApplicationDownloadState
 struct ApplicationDownloadState {
     u64 downloaded_size;
     u64 total_size;
@@ -64,15 +63,12 @@ struct ApplicationRightsOnClient {
 static_assert(sizeof(ApplicationRightsOnClient) == 0x20,
               "ApplicationRightsOnClient has incorrect size.");
 
-/// NsPromotionInfo
 struct PromotionInfo {
-    u64 start_timestamp; ///< POSIX timestamp for the promotion start.
-    u64 end_timestamp;   ///< POSIX timestamp for the promotion end.
-    s64 remaining_time;  ///< Remaining time until the promotion ends, in nanoseconds
-                         ///< ({end_timestamp - current_time} converted to nanoseconds).
+    u64 start_timestamp;
+    u64 end_timestamp;
+    s64 remaining_time;
     INSERT_PADDING_BYTES_NOINIT(0x4);
-    u8 flags; ///< Flags. Bit0: whether the PromotionInfo is valid (including bit1). Bit1 clear:
-              ///< remaining_time is set.
+    u8 flags;
     INSERT_PADDING_BYTES_NOINIT(0x3);
 };
 static_assert(sizeof(PromotionInfo) == 0x20, "PromotionInfo has incorrect size.");
@@ -183,4 +179,4 @@ struct LogoPath {
 };
 static_assert(std::is_trivially_copyable_v<LogoPath>, "LogoPath must be trivially copyable.");
 
-} // namespace Service::NS
+}

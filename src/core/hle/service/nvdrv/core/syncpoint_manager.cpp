@@ -12,9 +12,6 @@ SyncpointManager::SyncpointManager(Tegra::Host1x::Host1x& host1x_) : host1x{host
     constexpr u32 VBlank0SyncpointId{26};
     constexpr u32 VBlank1SyncpointId{27};
 
-    // Reserve both vblank syncpoints as client managed as they use Continuous Mode
-    // Refer to section 14.3.5.3 of the TRM for more information on Continuous Mode
-    // https://github.com/Jetson-TX1-AndroidTV/android_kernel_jetson_tx1_hdmi_primary/blob/8f74a72394efb871cb3f886a3de2998cd7ff2990/drivers/gpu/host1x/drm/dc.c#L660
     ReserveSyncpoint(VBlank0SyncpointId, true);
     ReserveSyncpoint(VBlank1SyncpointId, true);
 
@@ -75,8 +72,6 @@ bool SyncpointManager::HasSyncpointExpired(u32 id, u32 threshold) const {
         return false;
     }
 
-    // If the interface manages counters then we don't keep track of the maximum value as it handles
-    // sanity checking the values then
     if (syncpoint.interface_managed) {
         return static_cast<s32>(syncpoint.counter_min - threshold) >= 0;
     } else {
@@ -132,4 +127,4 @@ NvFence SyncpointManager::GetSyncpointFence(u32 id) {
     };
 }
 
-} // namespace Service::Nvidia::NvCore
+}

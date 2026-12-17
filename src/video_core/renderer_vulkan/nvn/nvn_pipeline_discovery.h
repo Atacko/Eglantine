@@ -41,7 +41,6 @@ struct Program {
     std::vector<u8> code;
 };
 
-/// One observed program tuple and pass, or one observed dispatch.
 struct Inputs {
     std::array<Program, STAGE_COUNT> programs;
     GraphicsFixedState state{};
@@ -52,7 +51,6 @@ struct Inputs {
 };
 
 struct ReadSnapshot {
-    /// A previously observed record boundary to reopen, or zero to read the current prefix.
     size_t limit{};
     u64 fingerprint{};
 };
@@ -72,4 +70,4 @@ struct ReadSnapshot {
 [[nodiscard]] bool SaveFramed(const std::filesystem::path& path, u64 title, const BuildId& build,
                               std::span<const std::vector<u8>> frames);
 
-} // namespace Vulkan::Nvn::Discovery
+}

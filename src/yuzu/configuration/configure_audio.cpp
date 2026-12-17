@@ -76,7 +76,6 @@ void ConfigureAudio::Setup(const ConfigurationShared::Builder& builder) {
                    Settings::values.sink_id.GetValue(true);
         };
         if (setting->Id() == Settings::values.sink_id.Id()) {
-            // TODO (lat9nq): Let the system manage sink_id
             sink_combo_box = widget->combobox;
             InitializeAudioSinkComboBox();
 
@@ -114,8 +113,6 @@ void ConfigureAudio::Setup(const ConfigurationShared::Builder& builder) {
                         });
             }
         } else if (setting->Id() == Settings::values.audio_output_device_id.Id()) {
-            // Keep track of output (and input) device comboboxes to populate them with system
-            // devices, which are determined at run time
             output_device_combo_box = widget->combobox;
 
             if (!Settings::IsConfiguringGlobal()) {
@@ -176,7 +173,6 @@ void ConfigureAudio::Setup(const ConfigurationShared::Builder& builder) {
 void ConfigureAudio::SetConfiguration() {
     SetOutputSinkFromSinkID();
 
-    // The device list cannot be pre-populated (nor listed) until the output sink is known.
     UpdateAudioDevices(sink_combo_box->currentIndex());
 
     SetOutputDevicesFromDeviceID();

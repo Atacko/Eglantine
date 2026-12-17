@@ -1,9 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Write-back of GPU results held in device-local copies (nvn_write_back.h): the word-diff merge on
-// the CPU and on the GPU (SKIP without a device), including CPU writes made after the snapshot that
-// must survive.
 
 #include <algorithm>
 #include <array>
@@ -66,7 +63,6 @@ std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
     }
 }
 
-/// 4-byte aligned storage, so offsets into it have the alignment phase the test chooses.
 struct Bytes {
     explicit Bytes(size_t size) : words((size + 3) / 4, 0) {}
     u8* data() {
@@ -75,7 +71,7 @@ struct Bytes {
     std::vector<u32> words;
 };
 
-} // Anonymous namespace
+}
 
 TEST_CASE("NVN write-back merge: only changed words reach guest memory", "[nvn]") {
     Bytes guest(64);
@@ -86,10 +82,10 @@ TEST_CASE("NVN write-back merge: only changed words reach guest memory", "[nvn]"
     }
     guest.words = snapshot.words;
     result.words = snapshot.words;
-    result.words[2] = 0xAAAA0002; // the GPU changed it
+    result.words[2] = 0xAAAA0002;
     result.words[9] = 0xAAAA0009;
-    guest.words[5] = 0xC0DE0005;  // the CPU wrote it after the snapshot; the GPU did not touch it
-    guest.words[9] = 0xC0DE0009;  // both wrote it: the GPU's value wins, as with a copy
+    guest.words[5] = 0xC0DE0005;
+    guest.words[9] = 0xC0DE0009;
     const u64 written = MergeChangedWords(std::span<u8>{guest.data(), 64},
                                           std::span<const u8>{snapshot.data(), 64},
                                           std::span<const u8>{result.data(), 64});
@@ -105,10 +101,9 @@ TEST_CASE("NVN write-back merge: only changed words reach guest memory", "[nvn]"
 TEST_CASE("NVN storage shadow: CPU write during a live shadow survives write-back", "[nvn]") {
     std::array<u32, 8> guest{0x1000, 0x1001, 0x1002, 0x1003, 0x1004, 0x1005, 0x1006, 0x1007};
     std::array<u32, 8> shadow = guest;
-    shadow[1] = 0xAAAA0001; // GPU result outside the CPU-written word.
+    shadow[1] = 0xAAAA0001;
     shadow[6] = 0xAAAA0006;
 
-    // NotifyCpuWriteNow refreshes the overlap in a live shadow before its whole-range write-back.
     guest[4] = 0xC0DE0004;
     shadow[4] = guest[4];
     guest = shadow;
@@ -116,8 +111,6 @@ TEST_CASE("NVN storage shadow: CPU write during a live shadow survives write-bac
     CHECK(guest[4] == 0xC0DE0004);
     CHECK(guest[6] == 0xAAAA0006);
 
-    // A mirror entry uses a word-diff merge: refresh both its result and snapshot so the CPU
-    // update is not mistaken for a GPU change, while unrelated GPU-changed words still merge.
     Bytes mirror_guest(32);
     Bytes snapshot(32);
     Bytes result(32);
@@ -140,8 +133,6 @@ TEST_CASE("NVN storage shadow: CPU write during a live shadow survives write-bac
 }
 
 TEST_CASE("NVN write-back merge: unaligned ends go byte by byte, whole words stay whole", "[nvn]") {
-    // The range is bytes [1, 11) of word-aligned storage: bytes 1-3 and 8-10 are the partial first
-    // and last words, bytes 4-7 one whole word.
     Bytes guest(12);
     Bytes snapshot(12);
     Bytes result(12);
@@ -150,14 +141,14 @@ TEST_CASE("NVN write-back merge: unaligned ends go byte by byte, whole words sta
     }
     std::memcpy(guest.data(), snapshot.data(), 12);
     std::memcpy(result.data(), snapshot.data(), 12);
-    result.data()[0] = 0xF0;  // outside the range: never written
-    result.data()[2] = 0xA2;  // GPU byte in the partial first word
-    guest.data()[3] = 0xC3;   // CPU byte in the same word: survives (byte granular there)
-    result.data()[4] = 0xA4;  // GPU byte in the whole word ...
-    guest.data()[5] = 0xC5;   // ... and a CPU byte in it: the word is stored whole
-    result.data()[10] = 0xAA; // GPU byte in the partial last word
-    guest.data()[9] = 0xC9;   // CPU byte there: survives
-    result.data()[11] = 0xFB; // outside the range
+    result.data()[0] = 0xF0;
+    result.data()[2] = 0xA2;
+    guest.data()[3] = 0xC3;
+    result.data()[4] = 0xA4;
+    guest.data()[5] = 0xC5;
+    result.data()[10] = 0xAA;
+    guest.data()[9] = 0xC9;
+    result.data()[11] = 0xFB;
     const u64 written = MergeChangedWords(std::span<u8>{guest.data() + 1, 10},
                                           std::span<const u8>{snapshot.data() + 1, 10},
                                           std::span<const u8>{result.data() + 1, 10});
@@ -177,14 +168,12 @@ TEST_CASE("NVN write-back merge: a CPU writing during the merge keeps its words"
     Bytes result(WORDS * 4);
     for (u32 i = 0; i < WORDS; ++i) {
         snapshot.words[i] = i;
-        // The GPU changed every even word; the odd ones belong to the CPU.
         result.words[i] = (i % 2 == 0) ? 0x80000000u | i : i;
     }
     guest.words = snapshot.words;
     std::atomic<bool> stop{false};
     std::atomic<u32> last{0};
     std::thread cpu{[&] {
-        // A new particle record every iteration, into odd words the GPU does not touch.
         u32 value = 1;
         while (!stop.load(std::memory_order_relaxed)) {
             for (u32 i = 1; i < WORDS; i += 2 * 97) {
@@ -194,7 +183,6 @@ TEST_CASE("NVN write-back merge: a CPU writing during the merge keeps its words"
             ++value;
         }
     }};
-    // Merge until the CPU has written its words many times over while merges ran.
     for (int round = 0; round < 50 || last.load(std::memory_order_acquire) < 1000; ++round) {
         MergeChangedWords(std::span<u8>{guest.data(), WORDS * 4},
                           std::span<const u8>{snapshot.data(), WORDS * 4},
@@ -227,7 +215,6 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
     }
 
     constexpr u64 BUFFER_SIZE = 64 * 1024;
-    // Offsets equal modulo 4 but not aligned to anything else; the range ends in a partial word.
     constexpr u64 GUEST_OFF = 0x101;
     constexpr u64 RESULT_OFF = 0x2005;
     constexpr u64 SNAPSHOT_OFF = 0x109;
@@ -246,8 +233,6 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
     for (u32& word : result.words) {
         word = static_cast<u32>(random());
     }
-    // In the range: the guest starts as the snapshot, the result too, then each side changes its
-    // own words (and some both).
     std::memcpy(guest.data() + GUEST_OFF, snapshot.data() + SNAPSHOT_OFF, SIZE);
     std::memcpy(result.data() + RESULT_OFF, snapshot.data() + SNAPSHOT_OFF, SIZE);
     std::vector<u64> gpu_words;
@@ -267,16 +252,12 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
             }
         }
     }
-    // The partial first word (3 bytes in the range): one GPU byte inside, one GPU byte outside
-    // (another binding's), one CPU byte inside. The partial last word: one GPU byte inside, one
-    // outside.
     result.data()[RESULT_OFF] ^= 0x5A;
     result.data()[RESULT_OFF - 1] ^= 0x5A;
     guest.data()[GUEST_OFF + 1] ^= 0x33;
     result.data()[RESULT_OFF + SIZE - 1] ^= 0x5A;
     result.data()[RESULT_OFF + SIZE] ^= 0x5A;
 
-    // What the CPU merge makes of it.
     Bytes expected(BUFFER_SIZE);
     expected.words = guest.words;
     MergeChangedWords(std::span<u8>{expected.data() + GUEST_OFF, SIZE},
@@ -310,7 +291,6 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
         WriteBackMerge merge;
         REQUIRE(merge.Init(device));
         REQUIRE(merge.Ready());
-        // Diagnostic counters of EDEN_NX2_NVN_WB_MONITOR: slot 1 counts the main range's changes.
         vk::Buffer stats_buffer = allocator.CreateBuffer(
             VkBufferCreateInfo{
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -327,10 +307,6 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
         stats_buffer.Flush();
         merge.SetStats(*stats_buffer);
 
-        // Every mode of the merge must leave the same guest bytes: the plain one and line mode with
-        // units of 8 and 32 words (a unit with two or more changed words is stored whole, the
-        // others' words as the guest holds them).
-        // A range without `lines` (a page the guest touched) is merged exactly in every mode.
         struct Mode {
             u32 unit;
             bool range_lines;
@@ -362,7 +338,6 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
             const std::array<MergeRange, 3> ranges{{
                 {*result_buffer, RESULT_OFF, *snapshot_buffer, SNAPSHOT_OFF, *guest_buffer, GUEST_OFF,
                  SIZE, 1, range_lines},
-                // Offsets of different phases cannot be merged word by word: refused, nothing written.
                 {*result_buffer, RESULT_OFF + 1, *snapshot_buffer, SNAPSHOT_OFF, *guest_buffer, 0x9000,
                  0x100},
                 {*result_buffer, 0, *snapshot_buffer, 0, *guest_buffer, 0xA000, 0},
@@ -409,8 +384,6 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
                 }
             }
             CHECK(wrong == 0);
-            // And what that means: the GPU's words arrived, the CPU's words survived, the bytes
-            // outside the range (and the refused range) were not touched.
             for (const u64 at : gpu_words) {
                 CHECK(std::memcmp(actual + GUEST_OFF + at, result.data() + RESULT_OFF + at, 4) == 0);
             }
@@ -423,14 +396,11 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
             CHECK(actual[GUEST_OFF + SIZE - 1] == result.data()[RESULT_OFF + SIZE - 1]);
             CHECK(actual[GUEST_OFF + SIZE] == guest.data()[GUEST_OFF + SIZE]);
             CHECK(std::memcmp(actual + 0x9000, guest.data() + 0x9000, 0x100) == 0);
-            // The counters: words the GPU changed (a partial first/last word counts when a byte
-            // inside the range changed) and the 256-word groups (from the range's first word) that
-            // hold one.
             u32 expected_words = 0;
             u32 expected_groups = 0;
             const u64 first_word = GUEST_OFF / 4;
             const u64 last_word = (GUEST_OFF + SIZE + 3) / 4;
-            const u64 unit_words = unit == 0 ? 8 : unit; // the counters count units in every mode
+            const u64 unit_words = unit == 0 ? 8 : unit;
             std::vector<bool> group_dirty((last_word - first_word + 2 * unit_words) / unit_words, false);
             for (u64 word = first_word; word < last_word; ++word) {
                 bool changed = false;
@@ -459,10 +429,6 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
     vmaDestroyAllocator(vma);
 }
 
-// Hidden benchmark ("tests.exe [.write-back-bench]"): what a merge of 16 MiB costs on the GPU for
-// different change patterns, into host-cached memory (what an imported guest pool is) and into
-// device-local memory. Tells whether the merge is bound by scanning the two inputs or by the stores
-// that cross PCIe (VTX-HLE's OoT spends ~4 ms per frame in merges that change ~2.5 MiB).
 TEST_CASE("NVN write-back merge: bench", "[.write-back-bench]") {
     using namespace Vulkan;
     auto vulkan = MakeHeadlessVulkan();
@@ -501,8 +467,6 @@ TEST_CASE("NVN write-back merge: bench", "[.write-back-bench]") {
     make("none", [](u32) { return false; });
     make("sparse 5% words", [&](u32) { return random() % 100 < 5; });
     {
-        // Measured on OoT: ~half of the 1 KiB groups with a change hold changed words in half of
-        // their words. Here: 25% of the groups, half of their words at random.
         std::vector<bool> dirty(WORDS / 256);
         for (size_t i = 0; i < dirty.size(); ++i) {
             dirty[i] = random() % 4 == 0;
@@ -580,8 +544,6 @@ TEST_CASE("NVN write-back merge: bench", "[.write-back-bench]") {
             staging.Flush();
             run([&](vk::CommandBuffer cmd) {
                 cmd.CopyBuffer(*staging, *destination, VkBufferCopy{0, 0, SIZE});
-                // The fence only makes the copy available to the host: make it visible to the
-                // merge's compute reads in the later submissions.
                 const VkMemoryBarrier copied{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,

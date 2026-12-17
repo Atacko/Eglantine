@@ -36,4 +36,4 @@ private:
     std::size_t next_read_index = 0;
 };
 
-} // namespace Service::BCAT
+}

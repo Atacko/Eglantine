@@ -8,7 +8,7 @@
 #include "core/hle/service/psc/time/steady_clock.h"
 #ifdef _MSC_VER
 #pragma warning(push)
-#pragma warning(disable : 4701) // Potentially uninitialized local variable 'result' used
+#pragma warning(disable : 4701)
 #endif
 
 #include <boost/crc.hpp>
@@ -89,7 +89,6 @@ void NfcDevice::NpadUpdate(Core::HID::ControllerTriggerType type) {
         return;
     }
 
-    // Ensure nfc mode is always active
     if (npad_device->GetPollingMode(Core::HID::EmulatedDeviceIndex::RightIndex) ==
         Common::Input::PollingMode::Active) {
         npad_device->SetPollingMode(Core::HID::EmulatedDeviceIndex::RightIndex,
@@ -159,14 +158,12 @@ bool NfcDevice::LoadAmiiboData() {
     is_plain_amiibo = NFP::AmiiboCrypto::IsAmiiboValid(tag_data);
     is_write_protected = false;
 
-    // Fallback for plain amiibos
     if (is_plain_amiibo) {
         LOG_INFO(Service_NFP, "Using plain amiibo");
         encrypted_tag_data = NFP::AmiiboCrypto::EncodedDataToNfcData(tag_data);
         return true;
     }
 
-    // Fallback for encrypted amiibos without keys
     if (!NFP::AmiiboCrypto::IsKeyAvailable()) {
         LOG_INFO(Service_NFC, "Loading amiibo without keys");
         memcpy(&encrypted_tag_data, data.data(), sizeof(NFP::EncryptedNTAG215File));
@@ -281,7 +278,6 @@ Result NfcDevice::GetTagInfo(NFP::TagInfo& tag_info) const {
 
     tag_info = real_tag_info;
 
-    // Generate random UUID to bypass amiibo load limits
     if (real_tag_info.tag_type == TagType::Type2 && Settings::values.random_amiibo_id) {
         Common::TinyMT rng{};
         rng.Initialize(static_cast<u32>(GetCurrentPosixTime()));
@@ -401,7 +397,6 @@ Result NfcDevice::WriteMifare(std::span<const MifareWriteBlockParameter> paramet
 
 Result NfcDevice::SendCommandByPassThrough(const s64& timeout, std::span<const u8> command_data,
                                            std::span<u8> out_data) {
-    // Not implemented
     return ResultSuccess;
 }
 
@@ -427,7 +422,6 @@ Result NfcDevice::Mount(NFP::ModelType model_type, NFP::MountTarget mount_target
         return ResultInvalidTagType;
     }
 
-    // The loaded amiibo is not encrypted
     if (is_plain_amiibo) {
         std::vector<u8> data(sizeof(NFP::NTAG215File));
         memcpy(data.data(), &tag_data, sizeof(tag_data));
@@ -472,7 +466,6 @@ Result NfcDevice::Unmount() {
         return ResultWrongDeviceState;
     }
 
-    // Save data before unloading the amiibo
     if (is_data_moddified) {
         Flush();
     }
@@ -597,12 +590,10 @@ Result NfcDevice::Restore() {
     NFP::NTAG215File temporary_tag_data{};
     NFP::EncryptedNTAG215File temporary_encrypted_tag_data{};
 
-    // Fallback for encrypted amiibos without keys
     if (is_write_protected) {
         return ResultWriteAmiiboFailed;
     }
 
-    // Fallback for plain amiibos
     if (is_plain_amiibo) {
         LOG_INFO(Service_NFP, "Restoring backup of plain amiibo");
         memcpy(&temporary_tag_data, data.data(), sizeof(NFP::EncryptedNTAG215File));
@@ -626,7 +617,6 @@ Result NfcDevice::Restore() {
         }
     }
 
-    // Restore mii data in case is corrupted by previous instances of yuzu
     if (tag_data.settings.settings.amiibo_initialized && !tag_data.owner_mii.IsValid()) {
         LOG_ERROR(Service_NFP, "Regenerating mii data");
         Mii::StoreData new_mii{};
@@ -637,7 +627,6 @@ Result NfcDevice::Restore() {
         tag_data.mii_extension.SetFromStoreData(new_mii);
     }
 
-    // Overwrite tag contents with backup and mount the tag
     tag_data = temporary_tag_data;
     encrypted_tag_data = temporary_encrypted_tag_data;
     device_state = DeviceState::TagMounted;
@@ -663,7 +652,6 @@ Result NfcDevice::GetCommonInfo(NFP::CommonInfo& common_info) const {
 
     const auto& settings = tag_data.settings;
 
-    // TODO: Validate this data
     common_info = {
         .last_write_date = settings.write_date.GetWriteDate(),
         .write_counter = tag_data.application_write_counter,
@@ -719,7 +707,6 @@ Result NfcDevice::GetRegisterInfo(NFP::RegisterInfo& register_info) const {
 
     const auto& settings = tag_data.settings;
 
-    // TODO: Validate this data
     register_info = {
         .mii_char_info = char_info,
         .creation_date = settings.init_date.GetWriteDate(),
@@ -752,7 +739,6 @@ Result NfcDevice::GetRegisterInfoPrivate(NFP::RegisterInfoPrivate& register_info
     const auto& settings = tag_data.settings;
     tag_data.owner_mii.BuildToStoreData(store_data);
 
-    // TODO: Validate and complete this data
     register_info = {
         .mii_store_data = store_data,
         .creation_date = settings.init_date.GetWriteDate(),
@@ -790,7 +776,6 @@ Result NfcDevice::GetAdminInfo(NFP::AdminInfo& admin_info) const {
         app_area_version = static_cast<NFP::AppAreaVersion>(
             application_id >> NFP::application_id_version_offset & 0xf);
 
-        // Restore application id to original value
         if (application_id >> 0x38 != 0) {
             const u8 application_byte = tag_data.application_id_byte & 0xf;
             application_id =
@@ -801,7 +786,6 @@ Result NfcDevice::GetAdminInfo(NFP::AdminInfo& admin_info) const {
         application_area_id = tag_data.application_area_id;
     }
 
-    // TODO: Validate this data
     admin_info = {
         .application_id = application_id,
         .application_area_id = application_area_id,
@@ -889,7 +873,6 @@ Result NfcDevice::Format() {
         result = Mount(NFP::ModelType::Amiibo, NFP::MountTarget::All);
     }
 
-    // We are formatting all data. Corruption is not an issue.
     if (result.IsError() &&
         (result != ResultCorruptedData && result != ResultCorruptedDataWithBackup)) {
         return result;
@@ -1018,7 +1001,6 @@ Result NfcDevice::SetApplicationArea(std::span<const u8> data) {
     Common::TinyMT rng{};
     rng.Initialize(static_cast<u32>(GetCurrentPosixTime()));
     std::memcpy(tag_data.application_area.data(), data.data(), data.size());
-    // Fill remaining data with random numbers
     rng.GenerateRandomBytes(tag_data.application_area.data() + data.size(),
                             sizeof(NFP::ApplicationArea) - data.size());
 
@@ -1075,7 +1057,6 @@ Result NfcDevice::RecreateApplicationArea(u32 access_id, std::span<const u8> dat
     Common::TinyMT rng{};
     rng.Initialize(static_cast<u32>(GetCurrentPosixTime()));
     std::memcpy(tag_data.application_area.data(), data.data(), data.size());
-    // Fill remaining data with random numbers
     rng.GenerateRandomBytes(tag_data.application_area.data() + data.size(),
                             sizeof(NFP::ApplicationArea) - data.size());
 
@@ -1256,7 +1237,6 @@ Result NfcDevice::BreakTag(NFP::BreakType break_type) {
         return ResultWrongDeviceState;
     }
 
-    // TODO: Complete this implementation
 
     return FlushWithBreak(break_type);
 }
@@ -1367,7 +1347,6 @@ Result NfcDevice::WriteNtf(std::span<const u8> data) {
         return ResultWrongDeviceState;
     }
 
-    // Not implemented
 
     return ResultSuccess;
 }
@@ -1376,12 +1355,10 @@ NFP::AmiiboName NfcDevice::GetAmiiboName(const NFP::AmiiboSettings& settings) co
     std::array<char16_t, NFP::amiibo_name_length> settings_amiibo_name{};
     NFP::AmiiboName amiibo_name{};
 
-    // Convert from big endian to little endian
     for (std::size_t i = 0; i < NFP::amiibo_name_length; i++) {
         settings_amiibo_name[i] = static_cast<u16>(settings.amiibo_name[i]);
     }
 
-    // Convert from utf16 to utf8
     const auto amiibo_name_utf8 = Common::UTF16ToUTF8(settings_amiibo_name.data());
     memcpy(amiibo_name.data(), amiibo_name_utf8.data(), amiibo_name_utf8.size());
 
@@ -1392,12 +1369,10 @@ void NfcDevice::SetAmiiboName(NFP::AmiiboSettings& settings,
                               const NFP::AmiiboName& amiibo_name) const {
     std::array<char16_t, NFP::amiibo_name_length> settings_amiibo_name{};
 
-    // Convert from utf8 to utf16
     const auto amiibo_name_utf16 = Common::UTF8ToUTF16(amiibo_name.data());
     memcpy(settings_amiibo_name.data(), amiibo_name_utf16.data(),
            amiibo_name_utf16.size() * sizeof(char16_t));
 
-    // Convert from little endian to big endian
     for (std::size_t i = 0; i < NFP::amiibo_name_length; i++) {
         settings.amiibo_name[i] = static_cast<u16_be>(settings_amiibo_name[i]);
     }
@@ -1452,7 +1427,6 @@ void NfcDevice::UpdateSettingsCrc() {
         settings.crc_counter++;
     }
 
-    // TODO: this reads data from a global, find what it is
     std::array<u8, 8> unknown_input{};
     boost::crc_32_type crc;
     crc.process_bytes(&unknown_input, sizeof(unknown_input));
@@ -1491,25 +1465,21 @@ void NfcDevice::BuildAmiiboWithoutKeys(NFP::NTAG215File& stubbed_tag_data,
 
     stubbed_tag_data = NFP::AmiiboCrypto::NfcDataToEncodedData(encrypted_file);
 
-    // Common info
     stubbed_tag_data.write_counter = 0;
     stubbed_tag_data.amiibo_version = 0;
     settings.write_date = GetAmiiboDate(GetCurrentPosixTime());
 
-    // Register info
     SetAmiiboName(settings, {'y', 'u', 'z', 'u', 'A', 'm', 'i', 'i', 'b', 'o'});
     settings.settings.font_region.Assign(0);
     settings.init_date = GetAmiiboDate(GetCurrentPosixTime());
     store_data.BuildBase(Mii::Gender::Male);
     stubbed_tag_data.owner_mii.BuildFromStoreData(store_data);
 
-    // Admin info
     settings.settings.amiibo_initialized.Assign(1);
     settings.settings.appdata_initialized.Assign(0);
 }
 
 u64 NfcDevice::GetHandle() const {
-    // Generate a handle based of the npad id
     return static_cast<u64>(npad_id);
 }
 
@@ -1518,9 +1488,8 @@ DeviceState NfcDevice::GetCurrentState() const {
 }
 
 Result NfcDevice::GetNpadId(Core::HID::NpadIdType& out_npad_id) const {
-    // TODO: This should get the npad id from nn::hid::system::GetXcdHandleForNpadWithNfc
     out_npad_id = npad_id;
     return ResultSuccess;
 }
 
-} // namespace Service::NFC
+}

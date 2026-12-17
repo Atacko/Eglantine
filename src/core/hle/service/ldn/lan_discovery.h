@@ -137,10 +137,9 @@ protected:
     State state{State::None};
     DisconnectReason disconnect_reason{DisconnectReason::None};
 
-    // TODO (flTobi): Should this be an std::set?
     std::vector<Ipv4Address> connected_clients;
     std::optional<Ipv4Address> host_ip;
 
     LanEventFunc lan_event;
 };
-} // namespace Service::LDN
+}

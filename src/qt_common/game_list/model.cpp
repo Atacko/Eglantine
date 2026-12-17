@@ -170,16 +170,12 @@ void GameListModel::StopWorker() {
         return;
     }
 
-    // The worker may still be inside ProcessEvents further up the stack (a nested event loop
-    // can trigger a repopulate), so stop it now but defer freeing it to the event loop.
     current_worker->disconnect();
     current_worker->Stop();
     current_worker.release()->deleteLater();
 }
 
 void GameListModel::Repopulate() {
-    // CreateFactories replaces the content providers a running game reads from. Stopping
-    // emulation repopulates the list anyway, so skip watcher-driven reloads until then.
     if (!scan_enabled || QtCommon::system->IsPoweredOn()) {
         LOG_INFO(Frontend, "Emulation is running, deferring game list reload.");
         return;

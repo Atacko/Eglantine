@@ -16,8 +16,6 @@ namespace Vulkan {
 
 class MemoryAllocator;
 
-/// Motion vectors from the camera alone (host_shaders/camera_motion_vectors.comp), for games that
-/// give an upscaler none: render-pixel offsets to the previous frame, RG16F in the GENERAL layout.
 class CameraMotionPass final : public ComputePass {
 public:
     static constexpr VkFormat FORMAT = VK_FORMAT_R16G16_SFLOAT;
@@ -28,9 +26,6 @@ public:
                               MemoryAllocator& memory_allocator);
     ~CameraMotionPass();
 
-    /// Records the motion of every pixel of a depth image (a depth-only view in the GENERAL
-    /// layout) of the given size; reprojection is a column-major matrix from (pixel x, pixel y,
-    /// device depth, 1) to the previous frame's pixel.
     void Record(VkImageView depth, VkExtent2D size, const std::array<f32, 16>& reprojection);
 
     [[nodiscard]] VkImage Image() const noexcept {
@@ -52,4 +47,4 @@ private:
     VkExtent2D extent{};
 };
 
-} // namespace Vulkan
+}

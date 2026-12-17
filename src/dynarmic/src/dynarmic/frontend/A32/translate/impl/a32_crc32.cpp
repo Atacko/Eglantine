@@ -7,29 +7,6 @@
 
 namespace Dynarmic::A32 {
 
-// It's considered constrained UNPREDICTABLE behavior if either
-// CRC32 instruction variant is executed with a condition code
-// that is *not* 0xE (Always execute). ARM defines one of the following
-// as being a requirement in this case. Either:
-//
-// 1. The instruction is undefined.
-// 2. The instruction executes as a NOP.
-// 3. The instruction executes unconditionally.
-// 4. The instruction executes conditionally.
-//
-// It's also considered constrained UNPREDICTABLE behavior if
-// either CRC32 instruction variant is executed with a size specifier
-// of 64-bit (sz -> 0b11)
-//
-// In this case, either:
-//
-// 1. The instruction is undefined
-// 2. The instruction executes as a NOP.
-// 3. The instruction executes with the additional decode: size = 32.
-//
-// In both cases, we treat as unpredictable, to allow
-// library users to provide their own intended behavior
-// in the unpredictable exception handler.
 
 namespace {
 enum class CRCType {
@@ -80,16 +57,14 @@ bool CRC32Variant(TranslatorVisitor& v, Cond cond, Imm<2> sz, Reg n, Reg d, Reg 
     v.ir.SetRegister(d, result);
     return true;
 }
-}  // Anonymous namespace
+}
 
-// CRC32{B,H,W}{<q>} <Rd>, <Rn>, <Rm>
 bool TranslatorVisitor::arm_CRC32(Cond cond, Imm<2> sz, Reg n, Reg d, Reg m) {
     return CRC32Variant(*this, cond, sz, n, d, m, CRCType::ISO);
 }
 
-// CRC32C{B,H,W}{<q>} <Rd>, <Rn>, <Rm>
 bool TranslatorVisitor::arm_CRC32C(Cond cond, Imm<2> sz, Reg n, Reg d, Reg m) {
     return CRC32Variant(*this, cond, sz, n, d, m, CRCType::Castagnoli);
 }
 
-}  // namespace Dynarmic::A32
+}

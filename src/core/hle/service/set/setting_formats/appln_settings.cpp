@@ -16,4 +16,4 @@ ApplnSettings DefaultApplnSettings() {
     return settings;
 }
 
-} // namespace Service::Set
+}

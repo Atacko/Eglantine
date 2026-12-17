@@ -15,7 +15,7 @@ enum class Opcode {
 
 const char* NameOf(Opcode opcode);
 
-} // namespace Shader::Maxwell
+}
 
 template <>
 struct fmt::formatter<Shader::Maxwell::Opcode> {

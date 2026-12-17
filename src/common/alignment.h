@@ -117,4 +117,4 @@ public:
     }
 };
 
-} // namespace Common
+}

@@ -12,7 +12,6 @@
 #include "common/common_types.h"
 #include <common/polyfill_thread.h>
 
-// TODO(crueter): Extract this into frontend_common
 namespace Service::Account {
 class ProfileManager;
 }
@@ -53,4 +52,4 @@ private:
 };
 
 
-} // namespace PlayTime
+}

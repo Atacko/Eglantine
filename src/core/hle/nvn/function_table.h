@@ -8,8 +8,6 @@
 
 namespace Core::NvnHle {
 
-/// NVN function names indexed by function id (the line index of nxnative's names.txt), taken from
-/// video_core/nvn/nvn_functions.inc.
 [[nodiscard]] std::span<const std::string_view> FunctionNames();
 
-} // namespace Core::NvnHle
+}

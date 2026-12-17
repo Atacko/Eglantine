@@ -23,7 +23,6 @@ void ConvertDepthMode(EmitContext& ctx) {
     ctx.OpStore(ctx.output_position, vector);
 }
 
-// The fragment stage divides these by w again (FragCoord.w), see EmitGetAttribute.
 void ScaleScreenLinearGenerics(EmitContext& ctx) {
     const auto& generics{ctx.runtime_info.screen_linear_generics};
     if (generics.none() || !Sirit::ValidId(ctx.output_position)) {
@@ -123,11 +122,10 @@ void AlphaTest(EmitContext& ctx) {
     ctx.OpKill();
     ctx.AddLabel(true_label);
 }
-} // Anonymous namespace
+}
 
 void EmitPrologue(EmitContext& ctx) {
     if (ctx.stage == Stage::Fragment && ctx.runtime_info.dual_source_blend) {
-        // Initialize dual-source blending outputs - prevents MoltenVK crash.
         const Id zero{ctx.Const(0.0f)};
         const Id one{ctx.Const(1.0f)};
         const Id default_color{ctx.ConstantComposite(ctx.F32[4], zero, zero, zero, one)};
@@ -193,7 +191,6 @@ void EmitEmitVertex(EmitContext& ctx, const IR::Value& stream) {
     if (ctx.runtime_info.convert_depth_mode && !ctx.profile.support_native_ndc) {
         ConvertDepthMode(ctx);
     }
-    // Stream 0 is the plain EmitVertex, which needs no GeometryStreams capability.
     if (stream.IsImmediate() && stream.U32() == 0) {
         ctx.OpEmitVertex();
     } else if (!ctx.profile.support_geometry_streams) {
@@ -204,12 +201,10 @@ void EmitEmitVertex(EmitContext& ctx, const IR::Value& stream) {
         LOG_WARNING(Shader_SPIRV, "Stream is not immediate");
         ctx.OpEmitStreamVertex(ctx.u32_zero_value);
     }
-    // Restore fixed pipeline point size after emitting the vertex
     SetFixedPipelinePointSize(ctx);
 }
 
 void EmitEndPrimitive(EmitContext& ctx, const IR::Value& stream) {
-    // Stream 0 is the plain EndPrimitive, which needs no GeometryStreams capability.
     if (stream.IsImmediate() && stream.U32() == 0) {
         ctx.OpEndPrimitive();
     } else if (!ctx.profile.support_geometry_streams) {
@@ -222,4 +217,4 @@ void EmitEndPrimitive(EmitContext& ctx, const IR::Value& stream) {
     }
 }
 
-} // namespace Shader::Backend::SPIRV
+}

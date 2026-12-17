@@ -29,4 +29,4 @@ inline std::optional<std::size_t> ParseScarletNxJitBudget(const char* option) {
     return budget;
 }
 
-} // namespace Core
+}

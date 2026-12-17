@@ -44,7 +44,6 @@ class ScarletNxProcess {
 public:
     using Function = ScarletNxDispatchCache::Function;
 
-    // DeviceMemory reserves 39 bits of address space for the fastmem arena.
     static constexpr u64 ArenaSize = 1ULL << 39;
 
     ScarletNxProcess(System& system, Kernel::KProcess& process);
@@ -96,7 +95,6 @@ private:
     std::unordered_map<u64, std::vector<Module>> m_windows;
     std::vector<snx_recompiled*> m_retired_modules;
     std::unordered_set<u64> m_failed_entries;
-    // Invalidation publishes an odd generation before mutation and the next even one afterward.
     std::atomic<u64> m_code_generation{};
 
     System& m_system;
@@ -106,7 +104,6 @@ private:
     snx_recompiler* m_recompiler{};
     std::unique_ptr<ScarletNxProfile> m_profile;
 
-    // One compilation at a time, without blocking dispatch or invalidation.
     std::mutex m_compile_mutex;
     std::mutex m_mutex;
 };
@@ -150,8 +147,6 @@ struct ScarletNxFault {
     }
 };
 
-/// A fastmem fault on a rasterizer-cached page can request one retry at the same host instruction.
-/// Unhandled faults abandon the guest stack and yield to the scheduler.
 struct ScarletNxFaultScope {
 #ifdef _WIN32
     void (*abort_guest)(void*){};
@@ -173,7 +168,6 @@ struct ScarletNxFaultScope {
 void InstallScarletNxFaultHandler();
 void SetScarletNxFaultScope(ScarletNxFaultScope* scope);
 
-/// CNTPCT_EL0 of the emulated system.
 u64 ScarletNxTicks();
 
-} // namespace Core
+}

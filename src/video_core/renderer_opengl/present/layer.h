@@ -36,7 +36,6 @@ struct FramebufferTextureInfo;
 class ProgramManager;
 class RasterizerOpenGL;
 
-/// Structure used for storing information about the textures for the Switch screen
 struct TextureInfo {
     OGLTexture resource;
     GLsizei width;
@@ -61,7 +60,6 @@ public:
                          const Layout::FramebufferLayout& layout, bool invert_y);
 
 private:
-    /// Loads framebuffer from emulated memory into the active OpenGL texture.
     FramebufferTextureInfo LoadFBToScreenInfo(const Tegra::FramebufferConfig& framebuffer);
     FramebufferTextureInfo PrepareRenderTarget(const Tegra::FramebufferConfig& framebuffer);
     void ConfigureFramebufferTexture(const Tegra::FramebufferConfig& framebuffer);
@@ -74,14 +72,12 @@ private:
     Tegra::MaxwellDeviceMemoryManager& device_memory;
     const PresentFilters& filters;
 
-    /// OpenGL framebuffer data
     std::vector<u8> gl_framebuffer_data;
 
-    /// Display information for Switch screen
     TextureInfo framebuffer_texture;
 
     std::optional<FSR> fsr;
     std::variant<std::monostate, FXAA, SMAA> anti_alias;
 };
 
-} // namespace OpenGL
+}

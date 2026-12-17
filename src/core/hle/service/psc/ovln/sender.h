@@ -21,4 +21,4 @@ private:
     Result Send(const OverlayNotification& notification, MessageFlags flags);
 };
 
-} // namespace Service::PSC
+}

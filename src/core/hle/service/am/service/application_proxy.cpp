@@ -39,8 +39,6 @@ IApplicationProxy::IApplicationProxy(Core::System& system_, std::shared_ptr<Appl
         {10, D<&IApplicationProxy::GetProcessWindingController>, "GetProcessWindingController"},
         {11, D<&IApplicationProxy::GetLibraryAppletCreator>, "GetLibraryAppletCreator"},
         {20, D<&IApplicationProxy::GetApplicationFunctions>, "GetApplicationFunctions"},
-        // Switch 2-only getters; see nx2_stub_interface.h. Switchbrew leaves 40 and 60 unnamed:
-        // their names follow the interfaces they return.
         {40, D<&IApplicationProxy::GetPerformanceFunctions>, "GetPerformanceFunctions"},
         {50, &IApplicationProxy::GetNx2Interface, "Nx2Getter50"},
         {60, D<&IApplicationProxy::GetGraphicsScalingParametersFunctions>, "GetGraphicsScalingParametersFunctions"},
@@ -138,4 +136,4 @@ Result IApplicationProxy::GetApplicationFunctions(
     R_SUCCEED();
 }
 
-} // namespace Service::AM
+}

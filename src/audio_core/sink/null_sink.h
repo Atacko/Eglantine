@@ -15,7 +15,7 @@
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace AudioCore::Sink {
 class NullSinkStreamImpl final : public SinkStream {
@@ -29,9 +29,6 @@ public:
     }
 };
 
-/**
- * A no-op sink for when no audio out is wanted.
- */
 class NullSink final : public Sink {
 public:
     explicit NullSink(std::string_view) {}
@@ -63,4 +60,4 @@ private:
     SinkStreamPtr null_sink{};
 };
 
-} // namespace AudioCore::Sink
+}

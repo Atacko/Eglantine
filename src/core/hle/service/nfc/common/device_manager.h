@@ -30,7 +30,6 @@ public:
     explicit DeviceManager(Core::System& system_, KernelHelpers::ServiceContext& service_context_);
     ~DeviceManager();
 
-    // Nfc device manager
     Result Initialize();
     Result Finalize();
     Result ListDevices(std::vector<u64>& nfp_devices, std::size_t max_allowed_devices,
@@ -51,7 +50,6 @@ public:
     Result SendCommandByPassThrough(u64 device_handle, const s64& timeout,
                                     std::span<const u8> command_data, std::span<u8> out_data);
 
-    // Nfp device manager
     Result Mount(u64 device_handle, NFP::ModelType model_type, NFP::MountTarget mount_target);
     Result Unmount(u64 device_handle);
     Result OpenApplicationArea(u64 device_handle, u32 access_id);
@@ -108,4 +106,4 @@ private:
     std::shared_ptr<Service::Set::ISystemSettingsServer> m_set_sys;
 };
 
-} // namespace Service::NFC
+}

@@ -16,7 +16,7 @@
 
 namespace Core {
 class System;
-} // namespace Core
+}
 
 namespace AudioCore::ADSP::OpusDecoder {
 
@@ -49,9 +49,6 @@ enum Message : u32 {
     DecodeInterleavedForMultiStreamOK = 50,
 };
 
-/**
- * The AudioRenderer application running on the ADSP.
- */
 class OpusDecoder {
 public:
     explicit OpusDecoder(Core::System& system);
@@ -73,29 +70,16 @@ public:
     }
 
 private:
-    /**
-     * Initializing thread, launched at audio_core boot to avoid blocking the main emu boot thread.
-     */
     void Init(std::stop_token stop_token);
-    /**
-     * Main OpusDecoder thread, responsible for processing the incoming Opus packets.
-     */
     void Main(std::stop_token stop_token);
 
-    /// Core system
     Core::System& system;
-    /// Mailbox to communicate messages with the host, drives the main thread
     Mailbox mailbox;
-    // Both Opus services use this mailbox. Hold the lock from writing a request
-    // through reading its reply.
     std::mutex request_mutex;
     SharedMemory shared_memory;
-    /// Init thread
     std::jthread init_thread{};
-    /// Main thread
     std::jthread main_thread{};
-    /// The current state
     bool running{};
 };
 
-} // namespace AudioCore::ADSP::OpusDecoder
+}

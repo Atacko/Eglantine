@@ -20,7 +20,7 @@ std::vector<u64> CoreMasks() {
     }
     return cores;
 }
-} // namespace
+}
 
 TEST_CASE("CPU layout preserves complete cores and partitions allowed processors", "[cpu_layout]") {
     const auto cores = CoreMasks();

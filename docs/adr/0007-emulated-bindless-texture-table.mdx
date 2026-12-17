@@ -1,0 +1,26 @@
+---
+title: "ADR 0007: Emulated bindless texture table"
+sidebar_label: "0007 Bindless texture table"
+---
+
+# ADR 0007: Emulated bindless texture table
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+On the emulated GPU path, Switch 2 shaders can depth-compare a texture whose
+handle is read at run time from a light record. The handle is not known when the
+pipeline is created.
+
+## Decision
+
+Resolve such handles through a bindless table built from the guest's texture and
+sampler pools, in `renderer_vulkan/vk_bindless_table.h`. Entry `id` is the image
+view of the texture registered at pool slot `id`, using the view description the
+game supplied, and the sampler entry is the sampler registered at that slot.
+Pool slot zero represents no texture.
+
+The table is enabled by default and disabled with `EDEN_NX2_BINDLESS_TABLE=0`.
+It is valid at the same program lifetime as `ResolveNvnHle`.

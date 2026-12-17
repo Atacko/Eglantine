@@ -30,11 +30,7 @@ private:
     float m_library_applet_volume{MaxAllowedVolume};
     float m_transparent_volume_rate{MinAllowedVolume};
 
-    // Volume transition fade time in nanoseconds.
-    // e.g. If the main applet volume was 0% and was changed to 50%
-    //      with a fade of 50ns, then over the course of 50ns,
-    //      the volume will gradually fade up to 50%
     std::chrono::nanoseconds m_fade_time_ns{0};
 };
 
-} // namespace Service::AM
+}

@@ -2,11 +2,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 seedds (nxnative)
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
-//
-// The NVN type definitions, enumerations and the procedure-name table are derived from the MIT-licensed
-// nvn.h by h1k421 (reconstructed from Darksiders II DWARF information) as carried in
-// https://github.com/seedds/nxnative (dm/gfx/nvn/include/nvn.h, names.txt, nvn_protos.h).
-// See LICENSES/MIT.txt.
 
 #pragma once
 
@@ -17,24 +12,9 @@
 
 #include "common/common_types.h"
 
-// Guest-visible NVN types. Nothing here is behaviour: it is the layout contract the HLE reads and writes.
-//
-// Objects the game allocates are opaque blobs of the SDK's size. For objects the recorder manages (device,
-// queue, memory pool, buffer, texture, sampler, command buffer, ...) the HLE never reinterprets them as host
-// records; it stores a 16-byte tag at offset 0 (see the NVN2 HLE contract) and keeps host state elsewhere.
-// Builders, the state objects (NVNblendState, NVNcolorState, NVNchannelMaskState, NVNmultisampleState,
-// NVNpolygonState, NVNdepthStencilState, NVNvertexAttribState, NVNvertexStreamState) and texture views
-// carry no tag: they are used in place in their packed layouts.
-//
-// Layout status of every type is in `LayoutTable` below. "Verified" means a documented layout that shipping
-// games read or write directly and that nxnative's tests exercise; it does NOT mean it was measured on
-// Donkey Kong Bananza (NVN2, SDK 20.5.19). Nothing has been measured there yet [UNVERIFIED for NVN2].
 
 namespace VideoCommon::Nvn {
 
-// ------------------------------------------------------------------------------------------------
-// Scalars and handles
-// ------------------------------------------------------------------------------------------------
 
 using NVNboolean = u8;
 using NVNtextureHandle = u64;
@@ -45,20 +25,12 @@ using NVNtextureAddress = u64;
 using NVNdebugDomainId = s32;
 using NVNstorageClass = s32;
 
-// Device info items: nvn.h stops at 0x61. The game's own NVN2 `DeviceGetInteger` switch handles 0 to 0xA9
-// (Donkey Kong Bananza sdk+0x5d9960); items 0x62-0xA9 are unnamed here [UNVERIFIED for NVN2].
 inline constexpr s32 kDeviceInfoLastNvn1 = 0x61;
 inline constexpr s32 kDeviceInfoLastNvn2 = 0xA9;
 
-// ------------------------------------------------------------------------------------------------
-// Enumerations (generated from nvn.h by tools/gen_nvn_functions.py)
-// ------------------------------------------------------------------------------------------------
 
 #include "video_core/nvn/nvn_enums.inc"
 
-// ------------------------------------------------------------------------------------------------
-// Plain structs: the layout is the public ABI. Guest pointers are u64 (the guest is AArch64).
-// ------------------------------------------------------------------------------------------------
 
 struct NVNrectangle {
     s32 x;
@@ -83,7 +55,7 @@ struct NVNcopyRegion {
 
 struct NVNshaderData {
     NVNbufferAddress data;
-    u64 control; // guest pointer to the control section
+    u64 control;
 };
 
 struct NVNcounterData {
@@ -99,7 +71,6 @@ struct NVNseparateSamplerHandle {
     u64 value;
 };
 
-// nvnCommandBufferDrawTexture: a rectangle in the render target (pixels) or in the texture (texels).
 struct NVNdrawTextureRegion {
     float x0;
     float y0;
@@ -108,22 +79,19 @@ struct NVNdrawTextureRegion {
 };
 
 struct NVNtextureSparseTileLayout {
-    s32 numTiledLevels; // levels laid out in whole 64 KB tiles; the rest are the mip tail
+    s32 numTiledLevels;
     s32 tileWidth;
     s32 tileHeight;
     s32 tileDepth;
     std::array<u8, 16> reserved;
 };
 
-// Byte 0: log2 block height in the low nibble, log2 block depth in the high nibble.
 struct NVNpackagedTextureLayout {
     std::array<u8, 8> layout;
 };
 
-// nvnMemoryPoolMapVirtual request. nvn.h declares it `char dummy[1]`; the real record is 0x28 bytes
-// (nxnative hle_nvn.c `map_req`, asserted there and exercised by Monster Hunter Rise and SMBW).
 struct NVNmappingRequest {
-    u64 physicalPool; // guest pointer to the physical NVNmemoryPool
+    u64 physicalPool;
     s64 physicalOffset;
     s64 virtualOffset;
     u64 size;
@@ -131,27 +99,16 @@ struct NVNmappingRequest {
     u32 pad;
 };
 
-// nvnQueueGetError output. nvn.h declares it `char dummy[1]` as a placeholder; the real layout is not known.
-// Intentionally an incomplete type so nobody takes sizeof of the placeholder or writes through it blindly.
 struct NVNqueueErrorInfo;
 
-// ------------------------------------------------------------------------------------------------
-// Opaque objects
-// ------------------------------------------------------------------------------------------------
 
 enum class LayoutStatus : u32 {
-    // Documented layout that games use directly; nxnative asserts it. Not measured on NVN2.
     Verified,
-    // Size / offsets carried over from the NVN 1 headers (nvn.h). [UNVERIFIED for NVN2].
     Nvn1CarryOver,
-    // Newer SDKs allocate a smaller object than nvn.h says: host records must fit `min_known_size`.
     ContradictedByNewerSdk,
-    // The layout is not known (NVNqueueErrorInfo).
     Unknown,
 };
 
-// X(type, size, min_known_size, status, note)
-//   size: the size nvn.h reserves. min_known_size: the smallest allocation any SDK is known to use.
 #define NVN_OPAQUE_OBJECTS(X)                                                                          \
     X(NVNdevice, 0x3000, 0x3000, Nvn1CarryOver, "")                                                    \
     X(NVNdeviceBuilder, 0x40, 0x40, Nvn1CarryOver, "")                                                 \
@@ -189,8 +146,6 @@ enum class LayoutStatus : u32 {
     X(NVNvertexStreamState, 0x8, 0x8, Nvn1CarryOver, "")                                               \
     X(NVNmultisampleState, 0x18, 0x18, Nvn1CarryOver, "")
 
-// Opaque objects are byte blobs. Alignment is 8 where the size allows it (the 4-byte state objects keep 4)
-// so `sizeof` equals the SDK size.
 #define NVN_DECLARE_OPAQUE(type, size, min_size, status, note)                                        \
     struct type {                                                                                      \
         alignas((size) >= 8 ? 8 : (size)) std::array<u8, (size)> reserved;                             \
@@ -199,11 +154,10 @@ enum class LayoutStatus : u32 {
 NVN_OPAQUE_OBJECTS(NVN_DECLARE_OPAQUE)
 #undef NVN_DECLARE_OPAQUE
 
-// Guest-written fields. The HLE must READ these at every use and never write them.
 struct NVNbufferGuestFields {
     std::array<u8, 0x18> head;
-    u64 offset; // +0x18: offset of the buffer in its pool, written by guest ring allocators
-    u64 size;   // +0x20: size of the buffer, written by guest ring allocators
+    u64 offset;
+    u64 size;
     std::array<u8, 0x8> tail;
 };
 inline constexpr u32 kBufferOffsetFieldOffset = 0x18;
@@ -211,14 +165,11 @@ inline constexpr u32 kBufferSizeFieldOffset = 0x20;
 
 struct NVNcommandBufferGuestFields {
     std::array<u8, 0x10> head;
-    u8 guest_byte; // +0x10: written by inlined SDK code after AddCommandMemory; belongs to the guest
+    u8 guest_byte;
     std::array<u8, 0xA0 - 0x11> tail;
 };
 inline constexpr u32 kCommandBufferGuestByteOffset = 0x10;
 
-// ------------------------------------------------------------------------------------------------
-// Layout status table
-// ------------------------------------------------------------------------------------------------
 
 struct LayoutEntry {
     std::string_view name;
@@ -271,10 +222,6 @@ inline constexpr auto LayoutTable = std::to_array<LayoutEntry>({
     return nullptr;
 }
 
-// ------------------------------------------------------------------------------------------------
-// Procedure table. ID = 0-based line index in nxnative dm/gfx/nvn/names.txt.
-// `nvnBootstrapLoader` is not in the table: it is the one symbol the game imports, and it resolves these.
-// ------------------------------------------------------------------------------------------------
 
 enum class FunctionId : u32 {
 #define NVN_FUNCTION(id, name, has_signature) name = id,
@@ -295,10 +242,6 @@ inline constexpr auto FunctionTable = std::to_array<FunctionInfo>({
 });
 inline constexpr size_t NumFunctions = FunctionTable.size();
 
-// C spelling of a function's prototype with the nxnative header bugs corrected (see gen_nvn_functions.py).
-// Only functions whose prototype exists in nxnative have one (`has_signature`); the rest (about 257, the
-// newer interfaces: ray tracing, DLSS, ProgramBuilder, HDR metadata, push constants, deferred binds, ...)
-// are known by name only.
 struct SignatureInfo {
     u32 id;
     std::string_view name;
@@ -312,7 +255,6 @@ inline constexpr auto SignatureTable = std::to_array<SignatureInfo>({
 #undef NVN_SIGNATURE
 });
 
-// Linear lookup: fine for setup paths; callers on hot paths keep their own hash map.
 [[nodiscard]] constexpr std::optional<u32> FindFunctionId(std::string_view name) {
     for (const FunctionInfo& info : FunctionTable) {
         if (info.name == name) {
@@ -326,7 +268,6 @@ inline constexpr auto SignatureTable = std::to_array<SignatureInfo>({
     return id < FunctionTable.size() ? FunctionTable[id].name : std::string_view{};
 }
 
-// Ids are ascending in SignatureTable.
 [[nodiscard]] constexpr const SignatureInfo* FindSignature(u32 id) {
     size_t lo = 0;
     size_t hi = SignatureTable.size();
@@ -341,9 +282,6 @@ inline constexpr auto SignatureTable = std::to_array<SignatureInfo>({
     return lo < SignatureTable.size() && SignatureTable[lo].id == id ? &SignatureTable[lo] : nullptr;
 }
 
-// ------------------------------------------------------------------------------------------------
-// Static checks
-// ------------------------------------------------------------------------------------------------
 
 #define NVN_CHECK_OPAQUE(type, size, min_size, status, note)                                          \
     static_assert(sizeof(type) == (size), #type " size differs from nvn.h");                           \
@@ -372,11 +310,9 @@ static_assert(offsetof(NVNbufferGuestFields, size) == kBufferSizeFieldOffset);
 static_assert(sizeof(NVNcommandBufferGuestFields) == SizeOfNVNcommandBuffer);
 static_assert(offsetof(NVNcommandBufferGuestFields, guest_byte) == kCommandBufferGuestByteOffset);
 
-// Every tagged (non-builder) object must hold the 16-byte HLE tag at offset 0; the smallest known allocation
-// that gets one is NVNtexture at 0x80. The 0x10-byte NVNtextureView is a value type and is never tagged.
 static_assert(SizeOfNVNtexture >= 16 && SizeOfNVNsync >= 16 && SizeOfNVNsamplerPool >= 16);
 
 static_assert(NumFunctions == 734, "names.txt has 734 names");
 static_assert(static_cast<u32>(FunctionId::nvnDeviceBuilderSetDefaults) == 0);
 
-} // namespace VideoCommon::Nvn
+}

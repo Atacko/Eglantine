@@ -91,4 +91,4 @@ PadIdentifier VirtualGamepad::GetIdentifier(std::size_t player_index) const {
     };
 }
 
-} // namespace InputCommon
+}

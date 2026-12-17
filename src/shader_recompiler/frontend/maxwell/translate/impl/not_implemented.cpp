@@ -39,7 +39,6 @@ void TranslatorVisitor::BRK(u64) {
 }
 
 void TranslatorVisitor::CAL(u64) {
-    // CAL is a no-op
 }
 
 void TranslatorVisitor::CCTL(u64) {
@@ -123,7 +122,6 @@ void TranslatorVisitor::JMP(u64) {
 }
 
 void TranslatorVisitor::KIL(u64) {
-    // KIL is a no-op
 }
 
 void TranslatorVisitor::LD(u64) {
@@ -139,15 +137,12 @@ void TranslatorVisitor::LONGJMP(u64) {
 }
 
 void TranslatorVisitor::NOP(u64) {
-    // NOP is a no-op
 }
 
 void TranslatorVisitor::PBK(u64) {
-    // PBK is a no-op
 }
 
 void TranslatorVisitor::PCNT(u64) {
-    // PCNT is a no-op
 }
 
 void TranslatorVisitor::PEXIT(u64) {
@@ -159,7 +154,6 @@ void TranslatorVisitor::PLONGJMP(u64) {
 }
 
 void TranslatorVisitor::PRET(u64) {
-    // The CFG records the return target.
 }
 
 void TranslatorVisitor::PRMT_reg(u64) {
@@ -207,7 +201,6 @@ void TranslatorVisitor::SETLMEMBASE(u64) {
 }
 
 void TranslatorVisitor::SSY(u64) {
-    // SSY is a no-op
 }
 
 void TranslatorVisitor::ST(u64) {
@@ -253,4 +246,4 @@ void TranslatorVisitor::VSHR(u64) {
     ThrowNotImplemented(Opcode::VSHR);
 }
 
-} // namespace Shader::Maxwell
+}

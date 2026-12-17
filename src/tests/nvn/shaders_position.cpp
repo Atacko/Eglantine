@@ -1,11 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The vertex position must come out of two different shaders bit for bit alike (a depth pre-pass
-// followed by EQUAL depth tests): `Profile::position_invariant` decorates the position output
-// Invariant, and the math that feeds it is NoContraction (guest FMUL/FADD/FFMA already are;
-// `Profile::position_precise` adds the operations the recompiler makes up). Both the NVN and the
-// legacy GPU profile set them; mesh programs (OoT's foliage pre-pass and forward draws) included.
 
 #include <algorithm>
 #include <array>
@@ -52,13 +47,10 @@ public:
         start_address = 0;
         is_proprietary_driver = true;
         if (stage == Shader::Stage::Mesh) {
-            // SET_MESH_SHADER_A: topology (4 = triangles), 128 vertices, 64 primitives;
-            // SET_MESH_SHADER_B: 32 threads; SET_MESH_INIT_SHADER: two 128-byte payload lines. The
-            // SPH's system output map names position XYZW as the per-vertex outputs.
             mesh_registers = {0x80800 | mesh_topology, 0x2000000, 0x802020};
             sph.vtg.omap_systemb.raw = 0xf0;
         }
-        code.push_back(0); // scheduling word of the first group
+        code.push_back(0);
         for (const u64 instruction : program) {
             if ((code.size() * sizeof(u64)) % 32 == 0) {
                 code.push_back(0);
@@ -124,8 +116,6 @@ std::vector<u32> EmitWords(const Shader::Profile& profile, std::span<const u64> 
     return words;
 }
 
-/// What a mesh module declares about its output primitives: the OpExecutionMode output mode and
-/// the BuiltIn decorations of its index array and PointSize.
 struct MeshOutput {
     std::vector<u32> modes;
     std::vector<u32> builtins;
@@ -147,7 +137,7 @@ MeshOutput ScanMeshOutput(std::span<const u32> words) {
         const u32 count = words[i] >> 16;
         const u32 opcode = words[i] & 0xffff;
         if (count == 0 || count > words.size() - i) {
-            result.malformed = true; // truncated: its operands are not there
+            result.malformed = true;
             break;
         }
         if (opcode == OpExecutionMode && count >= 3) {
@@ -160,12 +150,9 @@ MeshOutput ScanMeshOutput(std::span<const u32> words) {
     return result;
 }
 
-} // namespace
+}
 
 TEST_CASE("Shaders: mesh programs output points, lines or triangles", "[nvn][shaders][mesh]") {
-    // SET_MESH_SHADER_A bits 3:0 = output topology: 0 points, 1 lines, 4 triangles. OoT's garden
-    // hedges use point mesh programs (0x00040200); they were rejected ("Mesh output topology 0"),
-    // so every one of their draws was dropped.
     constexpr u32 ModeOutputPoints = 27;
     constexpr u32 ModeOutputLinesEXT = 5269;
     constexpr u32 ModeOutputTrianglesEXT = 5298;
@@ -183,7 +170,6 @@ TEST_CASE("Shaders: mesh programs output points, lines or triangles", "[nvn][sha
     CHECK_FALSE(points.malformed);
     CHECK(points.HasMode(ModeOutputPoints));
     CHECK(points.HasBuiltIn(BuiltInPrimitivePointIndicesEXT));
-    // Vulkan needs a size per point vertex: the fixed state one is written.
     CHECK(points.HasBuiltIn(BuiltInPointSize));
     CHECK_FALSE(points.HasBuiltIn(BuiltInPrimitiveTriangleIndicesEXT));
 
@@ -199,6 +185,5 @@ TEST_CASE("Shaders: mesh programs output points, lines or triangles", "[nvn][sha
     CHECK(triangles.HasBuiltIn(BuiltInPrimitiveTriangleIndicesEXT));
     CHECK_FALSE(triangles.HasMode(ModeOutputPoints));
 
-    // Other topology codes stay a visible rejection.
     CHECK_THROWS(EmitWords(profile, program, Shader::Stage::Mesh, 2));
 }

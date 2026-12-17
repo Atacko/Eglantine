@@ -57,4 +57,4 @@ void EmitX64::EmitSM4AccessSubstitutionBox(EmitContext& ctx, IR::Inst* inst) {
     ctx.reg_alloc.DefineValue(code, inst, index);
 }
 
-}  // namespace Dynarmic::Backend::X64
+}

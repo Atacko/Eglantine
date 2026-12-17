@@ -18,7 +18,6 @@
 namespace Vulkan::DriverBuildReport {
 namespace {
 
-// Over this, the driver compiled the pipeline instead of taking it from its cache.
 constexpr std::chrono::milliseconds CompiledThreshold{10};
 
 thread_local bool precache_thread{};
@@ -57,7 +56,6 @@ struct Totals {
     }
 
     void Log(const char* what) const {
-        // Over the threshold: compiled, not from the driver's cache.
         LOG_INFO(Render_Vulkan, "Driver pipeline builds {}: {}; {}{}", what,
                  graphics.Format("graphics"), compute.Format("compute"),
                  precache.count != 0 ? "; shader precache: " + precache.Format("compute")
@@ -70,7 +68,7 @@ Totals window;
 Totals summary;
 std::chrono::steady_clock::time_point window_start{std::chrono::steady_clock::now()};
 
-} // Anonymous namespace
+}
 
 PrecacheScope::PrecacheScope() {
     precache_thread = true;
@@ -105,4 +103,4 @@ void LogSummary(const char* when) {
     summary = {};
 }
 
-} // namespace Vulkan::DriverBuildReport
+}

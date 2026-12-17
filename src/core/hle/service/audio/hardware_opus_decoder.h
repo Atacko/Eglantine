@@ -63,4 +63,4 @@ private:
     Common::ScratchBuffer<u8> output_data;
 };
 
-} // namespace Service::Audio
+}

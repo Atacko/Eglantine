@@ -26,11 +26,8 @@ constexpr Result ResultNotSupported{ErrorModule::HIPC, 1};
 constexpr Result ResultSessionClosed{ErrorModule::HIPC, 301};
 
 struct ResponseBuilder {
-    /// Flags used for customizing the behavior of ResponseBuilder
     enum class Flags : u32 {
         None = 0,
-        /// Uses move handles to move objects in the response, even when in a domain. This is
-        /// required when PushMoveObjects is used.
         AlwaysMoveHandles = 1,
     };
 
@@ -45,8 +42,6 @@ struct ResponseBuilder {
         IPC::CommandHeader header{};
         auto const mgr = ctx.GetManager().get();
 
-        // The entire size of the raw data section in u32 units, including the 16 bytes of mandatory
-        // padding.
         u32 raw_data_size = ctx.write_size = ctx.IsTipc() ? normal_params_size - 1 : normal_params_size;
         u32 num_handles_to_move{};
         u32 num_domain_objects{};
@@ -107,7 +102,6 @@ struct ResponseBuilder {
         if (set_to_null) std::memset(cmdbuf + index, 0, size_in_words * sizeof(u32));
         index += size_in_words;
     }
-    /// @brief Aligns the current position forward to a 16-byte boundary, padding with zeros.
     inline void AlignWithPadding() { if (index & 3) Skip(u32(4 - (index & 3)), true); }
     inline u32 GetCurrentOffset() const { return index; }
     inline void SetCurrentOffset(u32 offset) { index = offset; }
@@ -155,19 +149,12 @@ struct ResponseBuilder {
     template <typename First, typename... Other>
     void Push(const First& first_value, const Other&... other_values);
 
-    /// @brief Helper function for pushing strongly-typed enumeration values.
-    /// @tparam Enum The enumeration type to be pushed
-    /// @param value The value to push.
-    /// @note The underlying size of the enumeration type is the size of the data that gets pushed.
-    /// e.g. "enum class SomeEnum : u16" will push a u16-sized amount of data.
     template <typename Enum> inline void PushEnum(Enum value) {
         static_assert(std::is_enum_v<Enum>, "T must be an enum type within a PushEnum call.");
         static_assert(!std::is_convertible_v<Enum, int>, "enum type in PushEnum must be a strongly typed enum.");
         Push(static_cast<std::underlying_type_t<Enum>>(value));
     }
 
-    /// @brief Copies the content of the given trivially copyable class to the buffer as a normal param
-    /// @note: The input class must be correctly packed/padded to fit hardware layout.
     template <typename T> void PushRaw(const T& value);
     template <typename... O> void PushMoveObjects(Service::HLERequestContext& ctx, O*... pointers);
     template <typename... O> void PushMoveObjects(Service::HLERequestContext& ctx, O&... pointers);
@@ -178,11 +165,10 @@ struct ResponseBuilder {
     u32 index = 0;
     u32 normal_params_size{};
     u32 num_handles_to_copy{};
-    u32 num_objects_to_move{}; ///< Domain objects or move handles, context dependent
+    u32 num_objects_to_move{};
     u32 data_payload_index{};
 };
 
-/// Push ///
 
 inline void ResponseBuilder::PushImpl(s32 value) {
     cmdbuf[index++] = value;
@@ -196,11 +182,10 @@ template <typename T>
 void ResponseBuilder::PushRaw(const T& value) {
     static_assert(std::is_trivially_copyable_v<T>, "It's undefined behavior to use memcpy with non-trivially copyable objects");
     std::memcpy(cmdbuf + index, &value, sizeof(T));
-    index += (sizeof(T) + 3) / 4; // round up to word length
+    index += (sizeof(T) + 3) / 4;
 }
 
 inline void ResponseBuilder::PushImpl(Result value) {
-    // Result codes are actually 64-bit in the IPC buffer, but only the high part is discarded.
     Push(value.raw);
     Push<u32>(0);
 }
@@ -290,12 +275,10 @@ struct RequestParser {
     inline explicit RequestParser(Service::HLERequestContext& ctx)
         : cmdbuf(ctx.CommandBuffer())
     {
-        // TIPC does not have data payload offset
         if (!ctx.IsTipc()) {
             ASSERT_MSG(ctx.GetDataPayloadOffset(), "context is incomplete");
             Skip(ctx.GetDataPayloadOffset(), false);
         }
-        // Skip the u64 command id, it's already stored in the context
         static constexpr u32 CommandIdSize = 2;
         Skip(CommandIdSize, false);
     }
@@ -304,7 +287,6 @@ struct RequestParser {
         if (set_to_null) std::memset(cmdbuf + index, 0, size_in_words * sizeof(u32));
         index += size_in_words;
     }
-    /// @brief Aligns the current position forward to a 16-byte boundary, padding with zeros.
     inline void AlignWithPadding() { if (index & 3) Skip(u32(4 - (index & 3)), true); }
     inline u32 GetCurrentOffset() const { return index; }
     inline void SetCurrentOffset(u32 offset) { index = offset; }
@@ -320,12 +302,8 @@ struct RequestParser {
         return T(Pop<std::underlying_type_t<T>>());
     }
 
-    /// @brief Reads the next normal parameters as a struct, by copying it
-    /// @note: The output class must be correctly packed/padded to fit hardware layout.
     template <typename T> void PopRaw(T& value);
 
-    /// @brief Reads the next normal parameters as a struct, by copying it into a new value
-    /// @note: The output class must be correctly packed/padded to fit hardware layout.
     template <typename T> T PopRaw();
 
     template <class T> [[nodiscard]] std::weak_ptr<T> PopIpcInterface(Service::HLERequestContext& ctx) {
@@ -338,7 +316,6 @@ struct RequestParser {
     u32 index = 0;
 };
 
-/// Pop ///
 
 template <>
 inline u32 RequestParser::Pop() {
@@ -350,7 +327,6 @@ inline s32 RequestParser::Pop() {
     return s32(Pop<u32>());
 }
 
-// Ignore the -Wclass-memaccess warning on memcpy for non-trivially default constructible objects.
 #if defined(__GNUC__) && !defined(__clang__) && !defined(__INTEL_COMPILER)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wclass-memaccess"
@@ -359,7 +335,7 @@ template <typename T>
 void RequestParser::PopRaw(T& value) {
     static_assert(std::is_trivially_copyable_v<T>, "It's undefined behavior to use memcpy with non-trivially copyable objects");
     std::memcpy(&value, cmdbuf + index, sizeof(T));
-    index += (sizeof(T) + 3) / 4; // round up to word length
+    index += (sizeof(T) + 3) / 4;
 }
 #if defined(__GNUC__) && !defined(__clang__) && !defined(__INTEL_COMPILER)
 #pragma GCC diagnostic pop
@@ -441,4 +417,4 @@ void RequestParser::Pop(First& first_value, Other&... other_values) {
     Pop(other_values...);
 }
 
-} // namespace IPC
+}

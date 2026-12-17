@@ -19,7 +19,7 @@ class ISystemSettingsServer;
 namespace Service::PSC::Time {
 class StaticService;
 class SystemClock;
-} // namespace Service::PSC::Time
+}
 
 namespace Service::Glue::Time {
 class FileTimestampWorker;
@@ -72,4 +72,4 @@ private:
     Service::PSC::Time::SystemClockContext m_report_ephemeral_clock_context{};
 };
 
-} // namespace Service::Glue::Time
+}

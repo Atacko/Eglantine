@@ -45,4 +45,4 @@ void ConditionalBarrierPass(IR::Program& program) {
     ASSERT(conditional_control_flow_count == 0);
 }
 
-} // namespace Shader::Optimization
+}

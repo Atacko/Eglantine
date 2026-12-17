@@ -29,8 +29,6 @@ void FFMA(TranslatorVisitor& v, u64 insn, const IR::F32& src_b, const IR::F32& s
     };
     IR::F32 value{v.ir.FPFma(op_a, op_b, op_c, fp_control)};
     if (fmz_mode == FmzMode::FMZ && !sat) {
-        // Do not implement FMZ if SAT is enabled, as it does the logic for us.
-        // On D3D9 mode, anything * 0 is zero, even NAN and infinity
         const IR::F32 zero{v.ir.Imm32(0.0f)};
         const IR::U1 zero_a{v.ir.FPEqual(op_a, zero)};
         const IR::U1 zero_b{v.ir.FPEqual(op_b, zero)};
@@ -57,7 +55,7 @@ void FFMA(TranslatorVisitor& v, u64 insn, const IR::F32& src_b, const IR::F32& s
     FFMA(v, insn, src_b, src_c, false, ffma.neg_b != 0, ffma.neg_c != 0, ffma.sat != 0,
          ffma.cc != 0, ffma.fmz_mode, ffma.fp_rounding);
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::FFMA_reg(u64 insn) {
     FFMA(*this, insn, GetFloatReg20(insn), GetFloatReg39(insn));
@@ -78,7 +76,7 @@ void TranslatorVisitor::FFMA_imm(u64 insn) {
 void TranslatorVisitor::FFMA32I(u64 insn) {
     union {
         u64 raw;
-        BitField<0, 8, IR::Reg> src_c; // FFMA32I mirrors the destination and addition register
+        BitField<0, 8, IR::Reg> src_c;
         BitField<52, 1, u64> cc;
         BitField<53, 2, FmzMode> fmz_mode;
         BitField<55, 1, u64> sat;
@@ -90,4 +88,4 @@ void TranslatorVisitor::FFMA32I(u64 insn) {
          ffma32i.neg_c != 0, ffma32i.sat != 0, ffma32i.cc != 0, ffma32i.fmz_mode, FpRounding::RN);
 }
 
-} // namespace Shader::Maxwell
+}

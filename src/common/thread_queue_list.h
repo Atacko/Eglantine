@@ -11,20 +11,15 @@ namespace Common {
 
 template <class T, unsigned int N>
 struct ThreadQueueList {
-    // TODO(yuriks): If performance proves to be a problem, the std::deques can be replaced with
-    //               (dynamically resizable) circular buffers to remove their overhead when
-    //               inserting and popping.
 
     using Priority = unsigned int;
 
-    // Number of priority levels. (Valid levels are [0..NUM_QUEUES).)
     static constexpr Priority NUM_QUEUES = N;
 
     ThreadQueueList() {
         first = nullptr;
     }
 
-    // Only for debugging, returns priority level.
     [[nodiscard]] Priority contains(const T& uid) const {
         for (Priority i = 0; i < NUM_QUEUES; ++i) {
             const Queue& cur = queues[i];
@@ -142,13 +137,10 @@ struct ThreadQueueList {
 
 private:
     struct Queue {
-        // Points to the next active priority, skipping over ones that have never been used.
         Queue* next_nonempty = UnlinkedTag();
-        // Double-ended queue of threads in this priority level
         std::deque<T> data;
     };
 
-    /// Special tag used to mark priority levels that have never been used.
     static Queue* UnlinkedTag() {
         return reinterpret_cast<Queue*>(1);
     }
@@ -168,10 +160,8 @@ private:
         first = cur;
     }
 
-    // The first queue that's ever been used.
     Queue* first;
-    // The priority level queues of thread ids.
     std::array<Queue, NUM_QUEUES> queues;
 };
 
-} // namespace Common
+}

@@ -106,14 +106,12 @@ FirmwareManager::InstallKeys(std::string location, std::string extension) {
     }
 #endif
 
-    // Reinitialize the key manager
     Core::Crypto::KeyManager::Instance().ReloadKeys();
 
     if (ContentManager::AreKeysPresent()) {
         return Success;
     }
 
-    // Let the frontend handle everything else
     return ErrorFailedInit;
 }
 

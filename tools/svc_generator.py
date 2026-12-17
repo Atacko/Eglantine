@@ -7,10 +7,6 @@
 # SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-# Raw SVC definitions from the kernel.
-#
-# Avoid modifying the prototypes; see below for how to customize generation
-# for a given typename.
 SVCS = [
      [0x01, "Result SetHeapSize(Address* out_address, Size size);"],
      [0x02, "Result SetMemoryPermission(Address address, Size size, MemoryPermission perm);"],
@@ -142,7 +138,6 @@ SVCS = [
      [0x91, "Result UnmapInsecureMemory(Address address, Size size);"],
 ]
 
-# These use a custom ABI, and therefore require custom wrappers
 SKIP_WRAPPERS = {
     0x20: "SendSyncRequestLight",
     0x42: "ReplyAndReceiveLight",
@@ -155,7 +150,6 @@ BIT_64 = 1
 REG_SIZES = [4, 8]
 SUFFIX_NAMES = ["64From32", "64"]
 TYPE_SIZES = {
-    # SVC types
     "ArbitrationType": 4,
     "BreakReason": 4,
     "CodeMemoryOperation": 4,
@@ -179,7 +173,6 @@ TYPE_SIZES = {
     "SystemInfoType": 4,
     "ThreadActivity": 4,
 
-    # Arch-specific types
     "ilp32::LastThreadContext": 16,
     "ilp32::PhysicalMemoryInfo": 16,
     "ilp32::SecureMonitorArguments": 32,
@@ -187,7 +180,6 @@ TYPE_SIZES = {
     "lp64::PhysicalMemoryInfo": 24,
     "lp64::SecureMonitorArguments": 64,
 
-    # Generic types
     "bool": 1,
     "int32_t": 4,
     "int64_t": 8,
@@ -198,7 +190,6 @@ TYPE_SIZES = {
 
 TYPE_REPLACEMENTS = {
     "Address": ["uint32_t", "uint64_t"],
-    # Preserve the AArch32 register layout while retaining the native 64-bit value.
     "AddressArbiterValue": ["int32_t", "int64_t"],
     "LastThreadContext": ["ilp32::LastThreadContext", "lp64::LastThreadContext"],
     "PhysicalAddress": ["uint64_t", "uint64_t"],
@@ -208,8 +199,6 @@ TYPE_REPLACEMENTS = {
     "ThreadFunc": ["uint32_t", "uint64_t"],
 }
 
-# Statically verify that the hardcoded sizes match the intended
-# sizes in C++.
 def emit_size_check():
     lines = []
 
@@ -220,7 +209,6 @@ def emit_size_check():
     return f"\n{lines}"
 
 
-# Replaces a type with an arch-specific one, if it exists.
 def substitute_type(name, bitness):
     if name in TYPE_REPLACEMENTS:
         return TYPE_REPLACEMENTS[name][bitness]
@@ -237,7 +225,6 @@ class Argument:
         self.is_address = is_address
 
 
-# Parses C-style string declarations for SVCs.
 def parse_declaration(declaration, bitness):
     return_type, rest = declaration.split(" ", 1)
     func_name, rest = rest.split("(", 1)
@@ -251,14 +238,10 @@ def parse_declaration(declaration, bitness):
         for arg_name in arg_names.split(", "):
             type_name, var_name = arg_name.replace("*", "").split(" ", 1)
 
-            # All outputs must contain out_ in the name.
             is_output = var_name == "out" or var_name.find("out_") != -1
 
-            # User-pointer outputs are not written to registers.
             is_outptr = is_output and arg_name.find("*") == -1
 
-            # Special handling is performed for output addresses to avoid awkwardness
-            # in conversion for the 32-bit equivalents.
             is_address = is_output and not is_outptr and \
                 type_name in ["Address", "Size"]
             type_name = substitute_type(type_name, bitness)
@@ -278,15 +261,11 @@ class RegisterAllocator:
         self.byte_size = byte_size
         self.parameter_count = parameter_count
 
-    # Mark the given register as allocated, for use in layout
-    # calculation if the NGRN exceeds the ABI parameter count.
     def allocate(self, i):
         assert i not in self.registers, f"Register R{i} already allocated"
         self.registers[i] = True
         return i
 
-    # Calculate the next available location for a register;
-    # the NGRN has exceeded the ABI parameter count.
     def allocate_first_free(self):
         for i in range(0, self.num_regs):
             if i in self.registers:
@@ -297,17 +276,12 @@ class RegisterAllocator:
 
         assert False, "No registers available"
 
-    # Add a single register at the given NGRN.
-    # If the index exceeds the ABI parameter count, try to find a
-    # location to add it. Returns the output location and increment.
     def add_single(self, ngrn):
         if ngrn >= self.parameter_count:
             return (self.allocate_first_free(), 0)
         else:
             return (self.allocate(ngrn), 1)
 
-    # Add registers at the given NGRN for a data type of
-    # the given size. Returns the output locations and increment.
     def add(self, ngrn, data_size, align=True):
         if data_size <= self.byte_size:
             r, i = self.add_single(ngrn)
@@ -327,15 +301,11 @@ class RegisterAllocator:
 
 def reg_alloc(bitness):
     if bitness == 0:
-        # aapcs32: 4 4-byte registers
         return RegisterAllocator(8, 4, 4)
     elif bitness == 1:
-        # aapcs64: 8 8-byte registers
         return RegisterAllocator(8, 8, 8)
 
 
-# Converts a parsed SVC declaration into register lists for
-# the return value, outputs, and inputs.
 def get_registers(parse_result, bitness):
     output_alloc = reg_alloc(bitness)
     input_alloc = reg_alloc(bitness)
@@ -348,7 +318,6 @@ def get_registers(parse_result, bitness):
     input_ngrn = 0
     output_ngrn = 0
 
-    # Run the input calculation.
     for arg in arguments:
         if arg.is_output and not arg.is_outptr:
             input_ngrn += 1
@@ -359,14 +328,12 @@ def get_registers(parse_result, bitness):
         input_reads.append([arg.type_name, arg.var_name, regs])
         input_ngrn += increment
 
-    # Include the return value if this SVC returns a value.
     if return_type != "void":
         regs, increment = output_alloc.add(
             output_ngrn, TYPE_SIZES[return_type], align=False)
         return_write.append([return_type, regs])
         output_ngrn += increment
 
-    # Run the output calculation.
     for arg in arguments:
         if not arg.is_output or arg.is_outptr:
             continue
@@ -380,7 +347,6 @@ def get_registers(parse_result, bitness):
     return (return_write, output_writes, input_reads)
 
 
-# Collects possibly multiple source registers into the named C++ value.
 def emit_gather(sources, name, type_name, reg_size):
     get_fn = f"GetArg{reg_size*8}"
 
@@ -400,8 +366,6 @@ def emit_gather(sources, name, type_name, reg_size):
     return lines
 
 
-# Produces one or more statements which assign the named C++ value
-# into possibly multiple registers.
 def emit_scatter(destinations, name, reg_size):
     set_fn = f"SetArg{reg_size*8}"
     reg_type = f"uint{reg_size*8}_t"
@@ -431,7 +395,6 @@ def emit_lines(lines, indent='    '):
     return f"\n{output_lines}"
 
 
-# Emit a C++ function to wrap a guest SVC.
 def emit_wrapper(wrapped_fn, suffix, register_info, arguments, byte_size):
     return_write, output_writes, input_reads = register_info
     lines = [
@@ -441,7 +404,6 @@ def emit_wrapper(wrapped_fn, suffix, register_info, arguments, byte_size):
     for input_type, var_name, sources in input_reads:
         lines += emit_gather(sources, var_name, input_type, byte_size)
 
-    # Build the call.
     call_arguments = ["system"]
     for arg in arguments:
         if arg.is_output and not arg.is_outptr:
@@ -449,7 +411,6 @@ def emit_wrapper(wrapped_fn, suffix, register_info, arguments, byte_size):
         else:
             call_arguments.append(arg.var_name)
 
-    # Get everything ready.
     for output_type, var_name, _, is_address in output_writes:
         output_type = "uint64_t" if is_address else output_type
         lines.append(f"{output_type} {var_name}{{}};")
@@ -461,13 +422,11 @@ def emit_wrapper(wrapped_fn, suffix, register_info, arguments, byte_size):
     line += f"{wrapped_fn}{suffix}({', '.join(call_arguments)});"
     lines.append(line)
 
-    # Write back the return value and outputs.
     for _, destinations in return_write:
         lines += emit_scatter(destinations, "ret", byte_size)
     for _, var_name, destinations, _ in output_writes:
         lines += emit_scatter(destinations, var_name, byte_size)
 
-    # Finish.
     return emit_lines(lines) + "\n}"
 
 

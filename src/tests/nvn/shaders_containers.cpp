@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
-// Synthetic, game-free tests of the NVN2 shader container extractor (nvn_shader_containers.h):
-// SARC / BNSH / BAHS / NDSR / sead / NSO / zstd containers are built in memory and scanned.
 
 #include <algorithm>
 #include <array>
@@ -37,7 +35,6 @@ void Wr32(Blob& b, size_t off, u32 v) {
     std::memcpy(b.data() + off, &v, sizeof(v));
 }
 
-/// A shader with a valid control section; `seed` makes the code (and so the key) unique.
 BahsEntry MakeShader(u32 stage, u32 seed) {
     const u32 code_size = 0x200 + 0x20 * (seed % 5);
     return {MakeControl(stage, code_size, 0x180), MakeCode(code_size, seed)};
@@ -68,7 +65,6 @@ bool HasFailure(const ScanOutput& out, const std::string& reason_prefix) {
     });
 }
 
-/// Every extracted shader is internally consistent and every failure is a container failure.
 void CheckInvariants(const ScanOutput& out) {
     for (const ExtractedShader& s : out.shaders) {
         REQUIRE(s.control.size() >= ControlKeyBytes);
@@ -97,7 +93,6 @@ Blob Sarc(const Members& members, bool be = false) {
     return MakeSarc(members, be);
 }
 
-/// A minimal NSO: 0x100-byte header and three segments, each optionally LZ4 compressed.
 Blob MakeNso(const std::array<Blob, 3>& segments, const std::array<bool, 3>& compress) {
     Blob nso(0x100);
     std::memcpy(nso.data(), "NSO0", 4);
@@ -119,10 +114,8 @@ Blob MakeNso(const std::array<Blob, 3>& segments, const std::array<bool, 3>& com
     return nso;
 }
 
-/// `size` junk bytes with `inner` embedded at `at`.
 Blob Embed(size_t size, size_t at, const Blob& inner, u32 seed) {
     Blob data = MakeCode(std::max(size, at + inner.size() + 0x40), seed);
-    // Keep the junk free of accidental magics.
     std::replace(data.begin(), data.end(), u8{'B'}, u8{'b'});
     std::copy(inner.begin(), inner.end(), data.begin() + static_cast<std::ptrdiff_t>(at));
     return data;
@@ -134,7 +127,6 @@ struct Corpus {
     Blob data;
 };
 
-/// Valid containers of every kind (and nested/compressed forms), used for the robustness sweeps.
 std::vector<Corpus> BuildCorpus() {
     const BahsEntry vs = MakeShader(0, 101);
     const BahsEntry ps = MakeShader(1, 102);
@@ -168,7 +160,7 @@ std::vector<Corpus> BuildCorpus() {
     };
 }
 
-} // namespace
+}
 
 TEST_CASE("NVN containers: SHA-256 known answers", "[nvn]") {
     const auto hex = [](std::string_view text) {
@@ -176,7 +168,6 @@ TEST_CASE("NVN containers: SHA-256 known answers", "[nvn]") {
     };
     REQUIRE(hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     REQUIRE(hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    // 56 bytes: the padding spills into a second block.
     REQUIRE(hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
 }
@@ -197,18 +188,15 @@ TEST_CASE("NVN containers: control builder and shader key", "[nvn]") {
     const std::string key = ShaderKey(control, code);
     REQUIRE(key.size() == 32);
 
-    // The key is the SHA-256 prefix over control[0..0x48) with +0x30 zeroed, then the code.
     Blob expected_input(control.begin(), control.begin() + 0x48);
     Wr32(expected_input, 0x30, 0);
     expected_input.insert(expected_input.end(), code.begin(), code.end());
     REQUIRE(key == Sha256Hex(expected_input).substr(0, 32));
 
-    // The own-length word and bytes after 0x48 do not take part in the key.
     Blob other = control;
     Wr32(other, 0x30, 0);
     other[0x50] ^= 0xff;
     REQUIRE(ShaderKey(other, code) == key);
-    // Everything else in the first 0x48 bytes does.
     other = control;
     Wr32(other, 0x38, 0x2b0);
     REQUIRE(ShaderKey(other, code) != key);
@@ -226,7 +214,7 @@ TEST_CASE("NVN containers: BNSH with two variations", "[nvn]") {
     const std::array<BnshVariation, 3> variations{
         BnshVariation{ToStage(0, vs), ToStage(4, ps0)},
         BnshVariation{ToStage(0, vs), ToStage(3, gs), ToStage(4, ps1)},
-        BnshVariation{}, // no program
+        BnshVariation{},
     };
     const Blob bnsh = MakeBnsh(variations);
     REQUIRE(std::memcmp(bnsh.data(), "BNSH\0\0\0\0", 8) == 0);
@@ -235,7 +223,7 @@ TEST_CASE("NVN containers: BNSH with two variations", "[nvn]") {
     CheckInvariants(out);
     REQUIRE(out.failures.empty());
     REQUIRE(out.shaders.size() == 4);
-    REQUIRE(out.duplicates == 1); // variation 1 shares the vertex shader
+    REQUIRE(out.duplicates == 1);
 
     const ExtractedShader* s = FindByCode(out, vs.code);
     REQUIRE(s != nullptr);
@@ -267,7 +255,6 @@ TEST_CASE("NVN containers: BNSH is found anywhere in a file", "[nvn]") {
     file.insert(file.end(), one.begin(), one.end());
     const Blob pad = Embed(0x217, 0, {}, 6);
     file.insert(file.end(), pad.begin(), pad.end());
-    // The second BNSH is not aligned and is followed by junk containing a bare 'BNSH' tag.
     const Blob two = MakeBnsh(second);
     file.insert(file.end(), two.begin(), two.end());
     const char tail[] = "BNSH\0\0\0\0 not a program";
@@ -350,7 +337,6 @@ TEST_CASE("NVN containers: zstd frames", "[nvn]") {
     }
 
     SECTION("larger than one streaming buffer") {
-        // Several hundred KiB of padding around the BNSH: exercises growing the output buffer.
         Blob big = MakeCode(600 * 1024, 77);
         std::replace(big.begin(), big.end(), u8{'B'}, u8{'b'});
         big.insert(big.end(), bnsh_a.begin(), bnsh_a.end());
@@ -363,8 +349,6 @@ TEST_CASE("NVN containers: zstd frames", "[nvn]") {
     }
 
     SECTION("a frame naming a dictionary") {
-        // magic, frame header descriptor (1-byte dictionary id, no single-segment), window
-        // descriptor, dictionary id 7, then an empty last raw block.
         const Blob frame{0x28, 0xb5, 0x2f, 0xfd, 0x01, 0x00, 0x07, 0x01, 0x00, 0x00};
         const ScanOutput out = Scan(frame, "dict.zs");
         REQUIRE(out.shaders.empty());
@@ -396,12 +380,10 @@ TEST_CASE("NVN containers: BAHS entries", "[nvn]") {
     const BahsEntry vs = MakeShader(0, 41);
     const BahsEntry ps = MakeShader(1, 42);
     const BahsEntry cs = MakeShader(5, 43);
-    // BAHS controls store 0 at +0x30 (the BNSH ones store their own length).
     std::array<BahsEntry, 3> entries{vs, ps, cs};
     for (BahsEntry& e : entries) {
         Wr32(e.control, 0x30, 0);
     }
-    // An entry that is not an NVN2 control section (version 1) is a stray, not a failure.
     BahsEntry legacy = MakeShader(0, 44);
     Wr32(legacy.control, 4, 1);
     const std::array<BahsEntry, 4> with_legacy{entries[0], legacy, entries[1], entries[2]};
@@ -431,7 +413,7 @@ TEST_CASE("NVN containers: BAHS entries", "[nvn]") {
         REQUIRE(both.duplicates == 1);
         const ExtractedShader* first = FindByCode(both, vs.code);
         REQUIRE(first != nullptr);
-        CHECK(first->kind == "bnsh"); // first occurrence wins
+        CHECK(first->kind == "bnsh");
         CHECK(Rd32(first->control, 0x30) == 0xd8);
     }
 
@@ -448,7 +430,6 @@ TEST_CASE("NVN containers: NDSR records", "[nvn]") {
     const BahsEntry vs = MakeShader(0, 51);
     const BahsEntry ps = MakeShader(1, 52);
     const BahsEntry cs = MakeShader(5, 53);
-    // A record whose control is not an NVN2 control section holds constant data.
     const BahsEntry constants{MakeCode(0x40, 1), MakeCode(0x40, 2)};
     const std::array<BahsEntry, 4> records{vs, ps, constants, cs};
     const Blob ndsr = MakeNdsr(records);
@@ -468,7 +449,7 @@ TEST_CASE("NVN containers: NDSR records", "[nvn]") {
 
     SECTION("code offset outside the file") {
         Blob bad = ndsr;
-        Wr32(bad, 0x10 + 8, 0x7ffffff0); // first record's code offset
+        Wr32(bad, 0x10 + 8, 0x7ffffff0);
         const ScanOutput broken = Scan(bad);
         CHECK(HasFailure(broken, "container:ndsr-code-out-of-bounds"));
         CHECK(broken.shaders.size() == 2);
@@ -516,7 +497,6 @@ TEST_CASE("NVN containers: NSO segments", "[nvn]") {
     const std::array<BnshVariation, 1> va{BnshVariation{ToStage(0, a)}};
     const std::array<BnshVariation, 1> vb{BnshVariation{ToStage(4, b)}};
 
-    // The BNSH sits in the data segment (compressed) and another in the rodata segment (raw).
     const Blob nso = MakeNso({Blob(0x200, 0x90), Embed(0x1000, 0x300, MakeBnsh(vb), 3),
                               Embed(0x2000, 0x500, MakeBnsh(va), 4)},
                              {true, false, true});
@@ -553,7 +533,6 @@ TEST_CASE("NVN containers: NSO segments", "[nvn]") {
         CHECK(HasFailure(cut, "container:nso-segment-out-of-bounds"));
 
         Blob corrupt = nso;
-        // Make the compressed data segment claim a larger decompressed size.
         Wr32(corrupt, 0x38, Rd32(corrupt, 0x38) + 0x100);
         const ScanOutput lz4 = Scan(corrupt);
         CheckInvariants(lz4);
@@ -607,7 +586,7 @@ TEST_CASE("NVN containers: invalid shaders and damaged tables are reported", "[n
         CHECK(HasFailure(table, "container:bnsh-variation-table-out-of-bounds"));
 
         Blob far_program = bnsh;
-        std::memset(far_program.data() + 0x100 + 0x10, 0xff, 8); // variation 0 program pointer
+        std::memset(far_program.data() + 0x100 + 0x10, 0xff, 8);
         const ScanOutput program = Scan(far_program);
         CheckInvariants(program);
         CHECK(program.shaders.size() == 1);
@@ -624,7 +603,6 @@ TEST_CASE("NVN containers: invalid shaders and damaged tables are reported", "[n
 
     SECTION("SARC with a member outside the data") {
         Blob sarc = Sarc({{"a.bnsh", MakeCode(64, 1)}});
-        // The only node: end offset beyond the file.
         Wr32(sarc, 0x14 + 12 + 12, 0x7ffffff0);
         const ScanOutput out = Scan(sarc, "bad.sarc");
         CHECK(out.shaders.empty());
@@ -637,7 +615,7 @@ TEST_CASE("NVN containers: invalid shaders and damaged tables are reported", "[n
         bom[6] = 0x12;
         CHECK(HasFailure(Scan(bom), "container:sarc-bad-bom"));
         Blob layout = sarc;
-        Wr32(layout, 0xc, 0x20); // data offset inside the node table
+        Wr32(layout, 0xc, 0x20);
         CHECK(HasFailure(Scan(layout), "container:sarc-bad-layout"));
         Blob sfat = sarc;
         sfat[0x14] = 'X';
@@ -669,7 +647,6 @@ TEST_CASE("NVN containers: invalid shaders and damaged tables are reported", "[n
 TEST_CASE("NVN containers: truncated and corrupt inputs never crash", "[nvn]") {
     const std::vector<Corpus> corpus = BuildCorpus();
 
-    // Every corpus entry is valid and yields shaders.
     for (const Corpus& c : corpus) {
         CAPTURE(c.name);
         const ScanOutput out = Scan(c.data, c.label);
@@ -681,7 +658,6 @@ TEST_CASE("NVN containers: truncated and corrupt inputs never crash", "[nvn]") {
     SECTION("every prefix") {
         for (const Corpus& c : corpus) {
             CAPTURE(c.name);
-            // All short prefixes, then a stride that keeps the sweep bounded for larger files.
             const size_t stride = std::max<size_t>(1, c.data.size() / 700);
             for (size_t keep = 0; keep < c.data.size(); keep += keep < 0x180 ? 1 : stride) {
                 const ScanOutput out = Scan(Blob(c.data.begin(), c.data.begin() + static_cast<std::ptrdiff_t>(keep)),
@@ -705,7 +681,6 @@ TEST_CASE("NVN containers: truncated and corrupt inputs never crash", "[nvn]") {
                 Blob damaged = c.data;
                 const u32 hits = 1 + next() % 4;
                 for (u32 h = 0; h < hits; ++h) {
-                    // Half the damage lands in the first 0x200 bytes (headers, tables).
                     const size_t limit = (next() & 1) ? std::min<size_t>(damaged.size(), 0x200)
                                                       : damaged.size();
                     damaged[next() % limit] = static_cast<u8>(next());
@@ -763,11 +738,9 @@ TEST_CASE("NVN containers: ScanFile and ScanRoot", "[nvn]") {
     write("romfs/Effect/fx.esetb.byml.zs", ZstdCompress(MakeBnsh(v_effect)));
     write("exefs/main", MakeNso({Blob(0x100, 1), Blob(0x100, 2), Embed(0x1000, 0x80, MakeBnsh(v_main), 1)},
                                 {true, true, true}));
-    // Not scanned: texture payloads, plain text, a file called main outside exefs.
     write("romfs/Tex/t.bntx.zs", ZstdCompress(MakeBnsh(v_skipped)));
     write("romfs/readme.txt", MakeBnsh(v_skipped));
     write("romfs/other/main", MakeBnsh(v_else));
-    // Scanned but broken: reported against its path.
     Blob broken = ZstdCompress(MakeBnsh(v_skipped));
     broken.resize(broken.size() / 2);
     write("romfs/bad.zs", broken);
@@ -776,8 +749,6 @@ TEST_CASE("NVN containers: ScanFile and ScanRoot", "[nvn]") {
     ScanRoot(root, out);
     CheckInvariants(out);
 
-    // bfsha(1) + agl sharcb(2) + agl ndsr(2, duplicates of the BAHS ones) + sead(2) + effect(1)
-    // + main(1) = 7 unique shaders
     CHECK(out.shaders.size() == 7);
     CHECK(out.duplicates == 2);
     for (const BahsEntry* s : {&bfsha_vs, &agl_ps, &agl_cs, &sead_vs, &sead_ps, &main_vs, &effect}) {
@@ -823,4 +794,4 @@ TEST_CASE("NVN containers: ScanFile and ScanRoot", "[nvn]") {
     }
 }
 
-} // namespace VideoCommon::Nvn::Containers
+}

@@ -14,4 +14,4 @@ namespace Service::Migration {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::Migration
+}

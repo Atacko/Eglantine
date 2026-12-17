@@ -29,7 +29,6 @@ class QPushButton;
 class QRadioButton;
 class QToolButton;
 
-// Square preview that accepts an image dropped on it or chosen with a click.
 class IconDropZone : public QWidget {
     Q_OBJECT
 public:
@@ -56,7 +55,6 @@ private:
     bool hovered = false;
 };
 
-// Asks for the metadata a NUP is written with and for the conversion options.
 class NupMetadataDialog : public QDialog {
     Q_OBJECT
 public:
@@ -64,10 +62,8 @@ public:
                       u64 needed_bytes, u64 available_bytes, QWidget* parent = nullptr);
     ~NupMetadataDialog() override;
 
-    // Empty fields keep what the dump supplies.
     FileSys::Nup::Metadata Metadata() const;
     bool DeleteSources() const;
-    // What the summary shows: the name entered and the icon that will be stored.
     QString DisplayName() const;
     QPixmap CurrentIcon() const;
 
@@ -97,7 +93,6 @@ private:
     QCheckBox* low_storage;
 };
 
-// Edits the default-language metadata of an existing NUP in place.
 class NupEditDialog : public QDialog {
     Q_OBJECT
 public:
@@ -134,8 +129,6 @@ private:
     std::vector<std::pair<std::string, QLineEdit*>> localized_edits;
 };
 
-// Shown while a conversion runs. The bar spans the dialog; the labels show what is being
-// converted, how much is done and a rough time remaining.
 class NupProgressDialog : public QDialog {
     Q_OBJECT
 public:
@@ -145,7 +138,6 @@ public:
     void SetProgress(const FileSys::Nup::PackProgress& progress);
     void SetByteProgress(u64 done, u64 total, const QString& timing);
     void SetCancelling();
-    // Closes the dialog without treating it as a cancel request.
     void Finish();
 
 signals:

@@ -9,7 +9,7 @@
 namespace Core::HID {
 class HIDCore;
 class EmulatedController;
-} // namespace Core::HID
+}
 
 namespace Core::Timing {
 class CoreTiming;
@@ -21,17 +21,14 @@ public:
     explicit DebugPad(Core::HID::HIDCore& hid_core_);
     ~DebugPad() override;
 
-    // Called when the controller is initialized
     void OnInit() override;
 
-    // When the controller is released
     void OnRelease() override;
 
-    // When the controller is requesting an update for the shared memory
     void OnUpdate(const Core::Timing::CoreTiming& core_timing) override;
 
 private:
     DebugPadState next_state{};
     Core::HID::EmulatedController* controller = nullptr;
 };
-} // namespace Service::HID
+}

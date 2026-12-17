@@ -14,7 +14,7 @@
 #include "core/internal_network/sockets.h"
 
 TEST_CASE("Network::Errors", "[core]") {
-    Network::NetworkInstance network_instance; // initialize network
+    Network::NetworkInstance network_instance;
 
     Network::Socket socks[2];
     for (Network::Socket& sock : socks) {
@@ -25,7 +25,7 @@ TEST_CASE("Network::Errors", "[core]") {
     Network::SockAddrIn addr{
         Network::Domain::INET,
         {127, 0, 0, 1},
-        1, // hopefully nobody running this test has something listening on port 1
+        1,
     };
     REQUIRE(socks[0].Connect(addr) == Network::Errno::CONNREFUSED);
 

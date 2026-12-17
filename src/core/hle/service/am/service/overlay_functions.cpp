@@ -137,4 +137,4 @@ namespace Service::AM {
         LOG_DEBUG(Service_AM, "called");
         R_SUCCEED();
     }
-} // namespace Service::AM
+}

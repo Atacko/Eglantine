@@ -12,20 +12,10 @@
 
 namespace Vulkan::Nvn {
 
-/// Which submission last wrote which guest byte ranges, until that submission completes. The
-/// replay thread notes a write when it records the command that makes it (the write-back of a
-/// mirror entry, a shadow copy, a copy into a pool, a mirror pool's readback); a guest thread asks
-/// for the newest submission that has not completed yet and writes a range (EDEN_NX2_TRY_
-/// INVALIDATE_WRITEBACK: nvnMemoryPoolInvalidateMappedRange waits for it, so the CPU reads what
-/// the GPU wrote). Addresses are guest virtual addresses, so one log serves every pool. Thread safe.
 class GpuWriteLog {
 public:
-    /// A log that kept this many entries first drops the completed ones, then merges the entries
-    /// of one submission into their hull (only ever a longer wait, never a missed one).
     static constexpr size_t PRUNE_AT = 64;
 
-    /// Submission `seq` writes [begin, end). `completed_seq` is the newest completed submission
-    /// (entries up to it are not needed any more).
     void Note(u64 begin, u64 end, u64 seq, u64 completed_seq) {
         if (end <= begin) {
             return;
@@ -45,8 +35,6 @@ public:
         }
     }
 
-    /// The newest submission <= `max_seq` and > `completed_seq` that writes a byte of
-    /// [begin, end); 0 when there is none.
     [[nodiscard]] u64 Latest(u64 begin, u64 end, u64 max_seq, u64 completed_seq) const {
         if (end <= begin) {
             return 0;
@@ -79,7 +67,6 @@ private:
         if (entries.size() < PRUNE_AT) {
             return;
         }
-        // Still too many unfinished writes: one hull per submission.
         std::vector<Entry> merged;
         for (const Entry& entry : entries) {
             const auto it = std::ranges::find_if(
@@ -98,4 +85,4 @@ private:
     std::vector<Entry> entries;
 };
 
-} // namespace Vulkan::Nvn
+}

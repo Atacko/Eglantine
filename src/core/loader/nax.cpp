@@ -22,7 +22,7 @@ FileType IdentifyTypeImpl(const FileSys::NAX& nax) {
 
     return FileType::NAX;
 }
-} // Anonymous namespace
+}
 
 AppLoader_NAX::AppLoader_NAX(FileSys::VirtualFile file_)
     : AppLoader(file_), nax(std::make_unique<FileSys::NAX>(file_)),
@@ -92,4 +92,4 @@ ResultStatus AppLoader_NAX::ReadNSOModules(Modules& modules) {
     return nca_loader->ReadNSOModules(modules);
 }
 
-} // namespace Loader
+}

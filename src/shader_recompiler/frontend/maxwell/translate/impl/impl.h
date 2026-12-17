@@ -119,4 +119,4 @@ private:
     std::span<const Ampere::NativeRegisterRemap> active;
 };
 
-} // namespace Shader::Maxwell
+}

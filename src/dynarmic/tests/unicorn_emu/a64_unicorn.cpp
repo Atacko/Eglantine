@@ -167,13 +167,12 @@ void A64Unicorn::InterruptHook(uc_engine* uc, u32 int_number, void* user_data) {
     auto* this_ = static_cast<A64Unicorn*>(user_data);
 
     u32 esr = 0;
-    //CHECKED(uc_reg_read(uc, UC_ARM64_REG_ESR_EL0, &esr));
 
     auto ec = esr >> 26;
     auto iss = esr & 0xFFFFFF;
 
     switch (ec) {
-    case 0x15:  // SVC
+    case 0x15:
         this_->testenv.CallSVC(iss);
         break;
     default:
@@ -182,11 +181,10 @@ void A64Unicorn::InterruptHook(uc_engine* uc, u32 int_number, void* user_data) {
     }
 }
 
-bool A64Unicorn::UnmappedMemoryHook(uc_engine* uc, uc_mem_type /*type*/, u64 start_address, int size, u64 /*value*/, void* user_data) {
+bool A64Unicorn::UnmappedMemoryHook(uc_engine* uc, uc_mem_type , u64 start_address, int size, u64 , void* user_data) {
     auto* this_ = static_cast<A64Unicorn*>(user_data);
 
     const auto generate_page = [&](u64 base_address) {
-        // printf("generate_page(%" PRIx64 ")\n", base_address);
 
         const u32 permissions = [&]() -> u32 {
             if (base_address < this_->testenv.code_mem.size() * 4)
@@ -201,7 +199,7 @@ bool A64Unicorn::UnmappedMemoryHook(uc_engine* uc, uc_mem_type /*type*/, u64 sta
 
         uc_err err = uc_mem_map_ptr(uc, base_address, page->data.size(), permissions, page->data.data());
         if (err == UC_ERR_MAP)
-            return;  // page already exists
+            return;
         CHECKED(err);
 
         this_->pages.emplace_back(std::move(page));
@@ -209,8 +207,8 @@ bool A64Unicorn::UnmappedMemoryHook(uc_engine* uc, uc_mem_type /*type*/, u64 sta
 
     const auto is_in_range = [](u64 addr, u64 start, u64 end) {
         if (start <= end)
-            return addr >= start && addr <= end;  // fffff[tttttt]fffff
-        return addr >= start || addr <= end;      // ttttt]ffffff[ttttt
+            return addr >= start && addr <= end;
+        return addr >= start || addr <= end;
     };
 
     const u64 start_address_page = start_address & ~u64(0xFFF);
@@ -225,7 +223,7 @@ bool A64Unicorn::UnmappedMemoryHook(uc_engine* uc, uc_mem_type /*type*/, u64 sta
     return true;
 }
 
-bool A64Unicorn::MemoryWriteHook(uc_engine* /*uc*/, uc_mem_type /*type*/, u64 start_address, int size, u64 value, void* user_data) {
+bool A64Unicorn::MemoryWriteHook(uc_engine* , uc_mem_type , u64 start_address, int size, u64 value, void* user_data) {
     auto* this_ = static_cast<A64Unicorn*>(user_data);
     this_->testenv.MemoryWrite(start_address, value, size);
     return true;

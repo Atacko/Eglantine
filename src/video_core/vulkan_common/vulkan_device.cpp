@@ -117,7 +117,7 @@ constexpr std::array B10G11R11_UFLOAT_PACK32{
     VK_FORMAT_UNDEFINED,
 };
 
-} // namespace Alternatives
+}
 
 template <typename T>
 void SetNext(void**& next, T& data) {
@@ -330,7 +330,6 @@ VkFormatFeatureFlags GetFormatFeatures(VkFormatProperties properties, FormatType
 
 #if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
 void OverrideBcnFormats(::Common::unordered_map<VkFormat, VkFormatProperties>& format_properties) {
-    // These properties are extracted from Adreno driver 512.687.0
     constexpr VkFormatFeatureFlags tiling_features{VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                                    VK_FORMAT_FEATURE_BLIT_SRC_BIT |
                                                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
@@ -420,7 +419,7 @@ std::filesystem::path StaticPipelineCacheFilename() {
     return shader_dir / "vulkan_static_pipelines.bin";
 }
 
-} // Anonymous namespace
+}
 
 void Device::RemoveExtension(bool& extension, const std::string& extension_name) {
     extension = false;
@@ -437,14 +436,11 @@ void Device::RemoveExtensionIfUnsuitable(bool is_suitable, const std::string& ex
 template <typename Feature>
 void Device::RemoveExtensionFeature(bool& extension, Feature& feature,
                                     const std::string& extension_name) {
-    // Unload extension.
     this->RemoveExtension(extension, extension_name);
 
-    // Save sType and pNext for chain.
     VkStructureType sType = feature.sType;
     void* pNext = feature.pNext;
 
-    // Clear feature struct and restore chain.
     feature = {};
     feature.sType = sType;
     feature.pNext = pNext;
@@ -463,7 +459,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
                const vk::InstanceDispatch& dld_)
     : instance{instance_}, dld{dld_}, physical{physical_},
     format_properties(GetFormatProperties(physical)) {
-    // Get suitability and device properties.
     const bool is_suitable = GetSuitability(surface != VkSurfaceKHR{});
 
     const VkDriverId driver_id = properties.driver.driverID;
@@ -490,8 +485,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     SetupFamilies(surface);
     const auto queue_cis = GetDeviceQueueCreateInfos();
 
-    // GetSuitability has already configured the linked list of features for us.
-    // Reuse it here.
     const void* first_next = &features2;
 
     VkDeviceDiagnosticsConfigCreateInfoNV diagnostics_nv{};
@@ -549,7 +542,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
                                VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_EXTENSION_NAME);
 
 #if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
-        // BCn patching only safe on Android 9+ (API 28+). Older versions crash on driver load.
         const auto major = (properties.properties.driverVersion >> 24) << 2;
         const auto minor = (properties.properties.driverVersion >> 12) & 0xFFFU;
         const auto vendor = properties.properties.vendorID;
@@ -600,7 +592,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
             features.shader_float16_int8.shaderFloat16 = false;
         }
 
-        // Use hardware depth/stencil blits instead when available
         if (!extensions.shader_stencil_export) {
             LOG_INFO(Render_Vulkan,
                      "NVIDIA: VK_EXT_shader_stencil_export not supported, using hardware blits "
@@ -619,22 +610,16 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     }
 
     sets_per_pool = 64;
-    // AMD GCN4 and older are told apart by their lack of float16, read before float16 is turned
-    // off for newer AMD drivers below: checked after that, every AMD GPU looked like GCN4 and lost
-    // VK_EXT_sampler_filter_minmax (an RDNA3 Radeon 780M logged it).
     const bool amd_gcn4_or_older = is_amd && !features.shader_float16_int8.shaderFloat16;
     if (is_amd_driver) {
-        // AMD drivers need a higher amount of Sets per Pool in certain circumstances like in XC2.
         sets_per_pool = 96;
 
-        // Disable VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT on AMD GCN4 and lower as it is broken.
         if (amd_gcn4_or_older) {
             LOG_WARNING(Render_Vulkan,
                         "AMD GCN4 and earlier have broken VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT");
             has_broken_cube_compatibility = true;
         }
 
-        // AMD drivers (2026+) have broken float16 math on DKCR
         if (features.shader_float16_int8.shaderFloat16) {
             LOG_WARNING(Render_Vulkan,
                         "AMD drivers (2026+) have broken float16 math");
@@ -643,7 +628,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     }
 
     if (extensions.sampler_filter_minmax && is_amd) {
-        // Disable ext_sampler_filter_minmax on AMD GCN4 and lower as it is broken.
         if (amd_gcn4_or_older) {
             LOG_WARNING(Render_Vulkan,
                         "AMD GCN4 and earlier have broken VK_EXT_sampler_filter_minmax");
@@ -653,7 +637,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     }
 
     if (features.shader_float16_int8.shaderFloat16 && is_intel_windows) {
-        // Intel's compiler crashes when using fp16 on Astral Chain, disable it for the time being.
         LOG_WARNING(Render_Vulkan, "Intel has broken float16 math");
         features.shader_float16_int8.shaderFloat16 = false;
     }
@@ -692,7 +675,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     const auto dyna_state = Settings::values.dyna_state.GetValue();
     switch (dyna_state) {
     case Settings::ExtendedDynamicState::Disabled:
-        // Level 0: Disable all extended dynamic state extensions
         RemoveExtensionFeature(extensions.extended_dynamic_state, features.extended_dynamic_state,
                               VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
         RemoveExtensionFeature(extensions.extended_dynamic_state2, features.extended_dynamic_state2,
@@ -703,7 +685,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         clear_ds3_flags();
         break;
     case Settings::ExtendedDynamicState::EDS1:
-        // Level 1: Enable EDS1, disable EDS2 and EDS3
         RemoveExtensionFeature(extensions.extended_dynamic_state2, features.extended_dynamic_state2,
                               VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME);
         RemoveExtensionFeature(extensions.extended_dynamic_state3, features.extended_dynamic_state3,
@@ -712,8 +693,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         clear_ds3_flags();
         break;
     case Settings::ExtendedDynamicState::EDS2:
-        // Level 2: Enable EDS1 + EDS2; keep EDS3 when VTX-HLE + GPL runs so PreRasterization parts
-        // stay shared across polygon mode / depth clamp / provoking vertex changes.
         if (!(Settings::ResolveNvnHle().hle && Settings::values.nvn_pipeline_library.GetValue())) {
             RemoveExtensionFeature(extensions.extended_dynamic_state3,
                                    features.extended_dynamic_state3,
@@ -723,17 +702,13 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         break;
     case Settings::ExtendedDynamicState::EDS3:
     default:
-        // Level 3: Enable all (EDS1 + EDS2 + EDS3)
         break;
     }
 
-    // VK_EXT_vertex_input_dynamic_state. VTX-HLE's replay uses it whenever the device has it (its
-    // pipelines then carry no vertex layout), so the setting does not switch it off there.
     if (!Settings::values.vertex_input_dynamic_state.GetValue() && !Settings::ResolveNvnHle().hle) {
         RemoveExtensionFeature(extensions.vertex_input_dynamic_state, features.vertex_input_dynamic_state, VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);
     }
 
-    // Descriptors feature list
     {
         auto& descriptor_indexing = features.descriptor_indexing;
         descriptor_indexing.shaderInputAttachmentArrayDynamicIndexing = false;
@@ -743,9 +718,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         descriptor_indexing.shaderStorageBufferArrayNonUniformIndexing = false;
         descriptor_indexing.shaderInputAttachmentArrayNonUniformIndexing = false;
         descriptor_indexing.descriptorBindingUniformBufferUpdateAfterBind = false;
-        // The bindless texture tables (VTX-HLE's and the emulated path's) are updated while
-        // earlier frames may still be in flight (bindless_table.h); nothing else uses the
-        // update-after-bind bits.
         const bool bindless_table =
             Settings::ResolveNvnHle().hle || Settings::EmulatedBindlessTable();
         descriptor_indexing.descriptorBindingSampledImageUpdateAfterBind =
@@ -760,20 +732,14 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
         descriptor_indexing.runtimeDescriptorArray = false;
     }
 
-    // VK_EXT_descriptor_buffer requires VK_KHR_buffer_device_address
     if (extensions.descriptor_buffer && !features.buffer_device_address.bufferDeviceAddress) {
         LOG_WARNING(Render_Vulkan, "Descriptor buffer needs buffer device address, disabling.");
         RemoveExtensionFeature(extensions.descriptor_buffer, features.descriptor_buffer,
                                VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
     }
-    // VTX-HLE reads and writes guest memory through buffer device addresses (raw global memory).
-    // Core since Vulkan 1.2: the extension table only sets the flag for older instances. The flag
-    // also makes the allocator allocate with VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT.
     const bool nvn_hle_device_address =
         Settings::ResolveNvnHle().hle && features.buffer_device_address.bufferDeviceAddress;
 #ifdef EGLANTINE_STREAMLINE
-    // NVIDIA's DLSS needs buffer device addresses: keep the feature enabled for
-    // it, but leave Eglantine's own buffers as they are without descriptor buffers.
     const bool dlss_wants_device_address =
         streamline_extensions && features.buffer_device_address.bufferDeviceAddress;
 #endif
@@ -790,17 +756,12 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
                                VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
     }
 
-    // The float16 workarounds above keep shaders from doing float16 arithmetic. Cooperative
-    // matrices only pass 16-bit floats to the tensor cores and back, so they keep the device
-    // feature, which no other shader then uses.
     float16_math = features.shader_float16_int8.shaderFloat16;
     if (extensions.cooperative_matrix) {
         features.shader_float16_int8.shaderFloat16 = VK_TRUE;
         LOG_INFO(Render_Vulkan, "VK_KHR_cooperative_matrix enabled for guest tensor operations");
     }
 
-    // Enable float16 on the device when the GPU has it, so host-only shaders (frame generation)
-    // may use it; guest shaders keep following the workaround above (IsFloat16Supported).
     if (host_float16_supported) {
         features.shader_float16_int8.shaderFloat16 = VK_TRUE;
     }
@@ -830,7 +791,6 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     owns_static_pipeline_cache = surface != VkSurfaceKHR{};
     LoadStaticPipelineCache();
 
-    // Initialize GPU logging if enabled
     InitializeGPULogging();
 }
 
@@ -847,7 +807,6 @@ VmaAllocator Device::CreateAllocator(bool externally_synchronized) const {
     if (extensions.buffer_device_address) {
         flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
     }
-    // EDEN_NX2_VRAM_LIMIT_MIB: VMA fails allocations past the limit, like a smaller card.
     std::array<VkDeviceSize, VK_MAX_MEMORY_HEAPS> heap_size_limits;
     heap_size_limits.fill(VK_WHOLE_SIZE);
     if (heap_size_limit != 0) {
@@ -862,13 +821,6 @@ VmaAllocator Device::CreateAllocator(bool externally_synchronized) const {
             .flags = flags,
             .physicalDevice = physical,
             .device = *logical,
-            // 16 MiB blocks on discrete GPUs too: with 256 MiB ones, Switch 2 titles' mix of
-            // texture sizes left ~38% of the image blocks empty (2 GB of an 8 GB card in title
-            // 1), which the texture cache counted as used and kept evicting textures for. With
-            // 64 MiB ones textures created and deleted by the thousand still left ~1.7 GB of holes
-            // after ten minutes, with 32 MiB ones ~0.5 GB: a block drains only once all of its
-            // images are gone, and fewer per block drain sooner. VMA gives allocations over half a
-            // block (8 MiB) their own memory, which goes back to the driver when they are freed.
             .preferredLargeHeapBlockSize = 16u * 1024u * 1024u,
             .pAllocationCallbacks = nullptr,
             .pDeviceMemoryCallbacks = nullptr,
@@ -982,10 +934,9 @@ void Device::LoadStaticPipelineCache() {
     try {
         create(data.size(), data.empty() ? nullptr : data.data());
     } catch (const vk::Exception& e) {
-        LOG_WARNING(Render_Vulkan,
-                    "Driver rejected static pipeline cache {} ({}), deleting and creating empty cache",
-                    Common::FS::PathToUTF8String(filename), e.what());
-        Common::FS::RemoveFile(filename);
+        const bool removed = Common::FS::RemoveFile(filename);
+        LOG_WARNING(Render_Vulkan, "Vulkan static pipeline cache rejected ({}); {}. Retrying empty",
+                    e.what(), removed ? "discarded cache" : "failed to discard cache");
         create(0, nullptr);
     }
 }
@@ -1026,7 +977,6 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
     if (IsFormatSupported(wanted_format, wanted_usage, format_type)) {
         return wanted_format;
     }
-    // The wanted format is not supported by hardware, search for alternatives
     const VkFormat* alternatives = GetFormatAlternatives(wanted_format);
     if (alternatives == nullptr) {
         LOG_ERROR(Render_Vulkan,
@@ -1047,7 +997,6 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
         return alternative;
     }
 
-    // No alternatives found, panic
     LOG_ERROR(Render_Vulkan,
               "Format={} with usage={} and type={} is not supported by the host hardware and "
               "doesn't support any of the alternatives",
@@ -1058,7 +1007,6 @@ VkFormat Device::GetSupportedFormat(VkFormat wanted_format, VkFormatFeatureFlags
 void Device::ReportLoss() const {
     LOG_CRITICAL(Render_Vulkan, "Device loss occurred!");
 
-    // Wait for the log to flush and for Nsight Aftermath to dump the results
     std::this_thread::sleep_for(std::chrono::seconds{15});
 }
 
@@ -1158,32 +1106,24 @@ bool Device::MustEmulateBGR565() const {
 }
 
 bool Device::GetSuitability(bool requires_swapchain) {
-    // Assume we will be suitable.
     bool suitable = true;
 
-    // Configure properties.
     VkPhysicalDeviceVulkan12Features features_1_2{};
     VkPhysicalDeviceVulkan13Features features_1_3{};
 
-    // Configure properties.
     properties.properties = physical.GetProperties();
 
-    // Set instance version.
     instance_version = properties.properties.apiVersion;
 
-    // Minimum of API version 1.1 is required. (This is well-supported.)
     ASSERT(instance_version >= VK_API_VERSION_1_1);
 
-    // Get available extensions.
     auto extension_properties = physical.EnumerateDeviceExtensionProperties();
 
-    // Get the set of supported extensions.
     supported_extensions.clear();
     for (const VkExtensionProperties& property : extension_properties) {
         supported_extensions.insert(property.extensionName);
     }
 
-    // Generate list of extensions to load.
     loaded_extensions.clear();
 
 #define EXTENSION(prefix, macro_name, var_name)                                                    \
@@ -1208,14 +1148,10 @@ bool Device::GetSuitability(bool requires_swapchain) {
     FOR_EACH_VK_EXTENSION(EXTENSION);
 
     if (!requires_swapchain) {
-        // Headless instances do not enable the VK_KHR_surface dependency.
         RemoveExtension(extensions.swapchain_mutable_format, VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME);
         RemoveExtension(extensions.swapchain, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     }
 
-    // VK_EXT_external_memory_host serves VTX-HLE only (it imports the game's memory pools): the
-    // emulated GPU creates exactly the device it always did. With a pre-1.1 instance its
-    // dependency VK_KHR_external_memory is not core and has to be enabled as well.
     if (!Settings::ResolveNvnHle().hle) {
         loaded_extensions.erase(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
         extensions.external_memory_host = false;
@@ -1246,10 +1182,8 @@ bool Device::GetSuitability(bool requires_swapchain) {
     }
 
 #ifdef EGLANTINE_STREAMLINE
-    // The extensions NVIDIA's DLSS asks for, where the device has them all.
     if (Streamline::WantsDevice()) {
         const std::vector<std::string> wanted = Streamline::DeviceExtensions();
-        // Streamline may ask for no extensions at all.
         const bool all = std::ranges::all_of(
             wanted, [&](const std::string& name) { return supported_extensions.contains(name); });
         std::string names;
@@ -1268,7 +1202,6 @@ bool Device::GetSuitability(bool requires_swapchain) {
 #undef FEATURE_EXTENSION
 #undef EXTENSION
 
-// Some extensions are mandatory. Check those.
 #define CHECK_EXTENSION(extension_name)                                                            \
     if (!loaded_extensions.contains(extension_name)) {                                             \
             LOG_ERROR(Render_Vulkan, "Missing required extension {}", extension_name);                 \
@@ -1294,13 +1227,10 @@ bool Device::GetSuitability(bool requires_swapchain) {
 #undef LOG_EXTENSION
 #undef CHECK_EXTENSION
 
-    // Generate the linked list of features to test.
     features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
 
-    // Set next pointer.
     void** next = &features2.pNext;
 
-    // Vulkan 1.2 and 1.3 features
     if (instance_version >= VK_API_VERSION_1_2) {
         features_1_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
         features_1_3.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
@@ -1310,9 +1240,6 @@ bool Device::GetSuitability(bool requires_swapchain) {
         *next = &features_1_2;
     }
 
-// Test all features we know about. If the feature is not available in core at our
-// current API version, and was not enabled by an extension, skip testing the feature.
-// We set the structure sType explicitly here as it is zeroed by the constructor.
 #define FEATURE(prefix, struct_name, macro_name, var_name)                                         \
     features.var_name.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_##macro_name##_FEATURES;           \
         SetNext(next, features.var_name);
@@ -1340,13 +1267,10 @@ bool Device::GetSuitability(bool requires_swapchain) {
 #undef EXT_FEATURE
 #undef FEATURE
 
-    // Perform the feature test.
     physical.GetFeatures2(features2);
 
-    // Base Vulkan 1.0 features are always valid regardless of instance version.
     features.features = features2.features;
 
-// Some features are mandatory. Check those.
 #define CHECK_FEATURE(feature, name)                                                               \
     if (!features.feature.name) {                                                                  \
         if (IsMoltenVK() && (strcmp(#name, "geometryShader") == 0 ||                               \
@@ -1365,7 +1289,6 @@ bool Device::GetSuitability(bool requires_swapchain) {
             LOG_INFO(Render_Vulkan, "Device doesn't support feature {}", #name);                       \
     }
 
-// Optional features are enabled silently without any logging
 #define OPTIONAL_FEATURE(feature, name) (void)features.feature.name;
 
     FOR_EACH_VK_OPTIONAL_FEATURE(OPTIONAL_FEATURE);
@@ -1376,21 +1299,16 @@ bool Device::GetSuitability(bool requires_swapchain) {
 #undef LOG_FEATURE
 #undef CHECK_FEATURE
 
-    // Generate linked list of properties.
     properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
 
-    // Set next pointer.
     next = &properties2.pNext;
 
-    // Get driver info.
     properties.driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
     SetNext(next, properties.driver);
 
-    // Retrieve subgroup properties.
     properties.subgroup_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
     SetNext(next, properties.subgroup_properties);
 
-    // Retrieve relevant extension properties.
     if (extensions.shader_float_controls) {
         properties.float_controls.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES;
@@ -1456,16 +1374,12 @@ bool Device::GetSuitability(bool requires_swapchain) {
         SetNext(next, properties.cooperative_matrix);
     }
 
-    // Perform the property fetch.
     physical.GetProperties2(properties2);
 
-    // Store base properties
     properties.properties = properties2.properties;
 
-    // Unload extensions if feature support is insufficient.
     RemoveUnsuitableExtensions();
 
-    // Check limits.
     struct Limit {
         u32 minimum;
         u32 value;
@@ -1487,17 +1401,11 @@ bool Device::GetSuitability(bool requires_swapchain) {
         }
     }
 
-    // VK_DYNAMIC_STATE
 
-    // Driver detection variables for workarounds in GetSuitability
     const VkDriverId driver_id = properties.driver.driverID;
 
-    // VK_EXT_extended_dynamic_state2 below this will appear drivers that need workarounds.
 
-    // VK_EXT_extended_dynamic_state3 below this will appear drivers that need workarounds.
 
-    // Samsung: Broken extendedDynamicState3ColorBlendEquation
-    // Disable blend equation dynamic state, force static pipeline state
     if (extensions.extended_dynamic_state3 &&
         (driver_id == VK_DRIVER_ID_SAMSUNG_PROPRIETARY)) {
         LOG_WARNING(Render_Vulkan,
@@ -1506,9 +1414,6 @@ bool Device::GetSuitability(bool requires_swapchain) {
         features.extended_dynamic_state3.extendedDynamicState3ColorBlendEquation = false;
     }
 
-    // Intel Windows < 27.20.100.0: Broken VertexInputDynamicState
-    // Same for NVIDIA Proprietary < 580.119.02 (10-8-8-6 encoding)
-    // Disable VertexInputDynamicState on old Intel Windows drivers
     if (extensions.vertex_input_dynamic_state) {
         const u32 version = (properties.properties.driverVersion << 3) >> 3;
         const u32 nv_major = properties.properties.driverVersion >> 22;
@@ -1537,22 +1442,18 @@ bool Device::GetSuitability(bool requires_swapchain) {
         features.extended_dynamic_state3.extendedDynamicState3LogicOpEnable = false;
     }
 
-    // Return whether we were suitable.
     return suitable;
 }
 
 void Device::RemoveUnsuitableExtensions() {
-    // The extension alone does not enable conditional draws or their pipeline stage.
     extensions.conditional_rendering = features.conditional_rendering.conditionalRendering;
     RemoveExtensionFeatureIfUnsuitable(extensions.conditional_rendering, features.conditional_rendering,
                                        VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME);
 
-    // VK_EXT_color_write_enable
     extensions.color_write_enable = features.color_write_enable.colorWriteEnable;
     RemoveExtensionFeatureIfUnsuitable(extensions.color_write_enable, features.color_write_enable,
                                        VK_EXT_COLOR_WRITE_ENABLE_EXTENSION_NAME);
 
-    // VK_EXT_custom_border_color
     if (extensions.custom_border_color) {
         extensions.custom_border_color =
             features.custom_border_color.customBorderColors &&
@@ -1561,7 +1462,6 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.custom_border_color, features.custom_border_color,
                                        VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
 
-    // VK_EXT_border_color_swizzle
     if (extensions.border_color_swizzle) {
         extensions.border_color_swizzle =
             extensions.custom_border_color && features.border_color_swizzle.borderColorSwizzle;
@@ -1570,7 +1470,6 @@ void Device::RemoveUnsuitableExtensions() {
                                        features.border_color_swizzle,
                                        VK_EXT_BORDER_COLOR_SWIZZLE_EXTENSION_NAME);
 
-    // VK_EXT_depth_bias_control
     extensions.depth_bias_control =
         features.depth_bias_control.depthBiasControl &&
         features.depth_bias_control.leastRepresentableValueForceUnormRepresentation;
@@ -1581,25 +1480,20 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.depth_clamp_control, features.depth_clamp_control,
                                        VK_EXT_DEPTH_CLAMP_CONTROL_EXTENSION_NAME);
 
-    // VK_EXT_depth_clip_control
     extensions.depth_clip_control = features.depth_clip_control.depthClipControl;
     RemoveExtensionFeatureIfUnsuitable(extensions.depth_clip_control, features.depth_clip_control,
                                        VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME);
 
-    // VK_EXT_descriptor_buffer (EDEN_NX2_NO_DESCRIPTOR_BUFFER=1 falls back to descriptor sets, for A/B
-    // tests of GPU faults)
     extensions.descriptor_buffer = features.descriptor_buffer.descriptorBuffer &&
                                    std::getenv("EDEN_NX2_NO_DESCRIPTOR_BUFFER") == nullptr;
     RemoveExtensionFeatureIfUnsuitable(extensions.descriptor_buffer, features.descriptor_buffer,
                                        VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
 
-    // VK_EXT_extended_dynamic_state
     extensions.extended_dynamic_state = features.extended_dynamic_state.extendedDynamicState;
     RemoveExtensionFeatureIfUnsuitable(extensions.extended_dynamic_state,
                                        features.extended_dynamic_state,
                                        VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
 
-    // VK_EXT_extended_dynamic_state2
     extensions.extended_dynamic_state2 = features.extended_dynamic_state2.extendedDynamicState2;
     RemoveExtensionFeatureIfUnsuitable(extensions.extended_dynamic_state2,
                                        features.extended_dynamic_state2,
@@ -1608,7 +1502,6 @@ void Device::RemoveUnsuitableExtensions() {
         extensions.extended_dynamic_state2 &&
         features.extended_dynamic_state2.extendedDynamicState2PatchControlPoints;
 
-    // VK_EXT_extended_dynamic_state3
     const bool supports_color_blend_enable =
         features.extended_dynamic_state3.extendedDynamicState3ColorBlendEnable;
     const bool supports_color_blend_equation =
@@ -1677,7 +1570,6 @@ void Device::RemoveUnsuitableExtensions() {
                                        features.extended_dynamic_state3,
                                        VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
 
-    // VK_EXT_robustness2
     features.robustness2.robustBufferAccess2 = VK_FALSE;
     features.robustness2.robustImageAccess2 = VK_FALSE;
     extensions.robustness_2 = features.robustness2.nullDescriptor;
@@ -1690,26 +1582,22 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.robustness_2, features.robustness2,
                                        robustness2_extension_name);
 
-    // Image robustness
     extensions.robust_image_access = features.robust_image_access.robustImageAccess;
     RemoveExtensionFeatureIfUnsuitable(extensions.robust_image_access,
                                        features.robust_image_access,
                                        VK_EXT_IMAGE_ROBUSTNESS_EXTENSION_NAME);
 
-    // VK_KHR_shader_atomic_int64
     extensions.shader_atomic_int64 = features.shader_atomic_int64.shaderBufferInt64Atomics &&
                                      features.shader_atomic_int64.shaderSharedInt64Atomics;
     RemoveExtensionFeatureIfUnsuitable(extensions.shader_atomic_int64, features.shader_atomic_int64,
                                        VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME);
 
-    // VK_EXT_shader_demote_to_helper_invocation
     extensions.shader_demote_to_helper_invocation =
         features.shader_demote_to_helper_invocation.shaderDemoteToHelperInvocation;
     RemoveExtensionFeatureIfUnsuitable(extensions.shader_demote_to_helper_invocation,
                                        features.shader_demote_to_helper_invocation,
                                        VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME);
 
-    // VK_EXT_subgroup_size_control
     extensions.subgroup_size_control =
         features.subgroup_size_control.subgroupSizeControl &&
         properties.subgroup_size_control.minSubgroupSize <= GuestWarpSize &&
@@ -1718,21 +1606,18 @@ void Device::RemoveUnsuitableExtensions() {
                                        features.subgroup_size_control,
                                        VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME);
 
-    // VK_EXT_transform_feedback
     extensions.transform_feedback =
         features.transform_feedback.transformFeedback &&
         properties.transform_feedback.maxTransformFeedbackBuffers > 0;
     RemoveExtensionFeatureIfUnsuitable(extensions.transform_feedback, features.transform_feedback,
                                        VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
 
-    // VK_EXT_vertex_input_dynamic_state
     extensions.vertex_input_dynamic_state =
         features.vertex_input_dynamic_state.vertexInputDynamicState;
     RemoveExtensionFeatureIfUnsuitable(extensions.vertex_input_dynamic_state,
                                        features.vertex_input_dynamic_state,
                                        VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);
 
-    // VK_KHR_pipeline_executable_properties
     if (Settings::values.renderer_shader_feedback.GetValue()) {
         extensions.pipeline_executable_properties =
             features.pipeline_executable_properties.pipelineExecutableInfo;
@@ -1745,8 +1630,6 @@ void Device::RemoveUnsuitableExtensions() {
                                VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
     }
 
-    // VK_EXT_mesh_shader: Switch 2 titles draw some geometry with task and mesh programs. Only
-    // the two stages are used; the multiview, shading rate and query features need more.
     features.mesh_shader.multiviewMeshShader = VK_FALSE;
     features.mesh_shader.primitiveFragmentShadingRateMeshShader = VK_FALSE;
     features.mesh_shader.meshShaderQueries = VK_FALSE;
@@ -1757,11 +1640,6 @@ void Device::RemoveUnsuitableExtensions() {
              static_cast<unsigned>(features.mesh_shader.meshShader),
              features.mesh_shader.taskShader && features.mesh_shader.meshShader);
     extensions.mesh_shader = features.mesh_shader.taskShader && features.mesh_shader.meshShader;
-    // The mesh_shader_mode setting: leave VK_EXT_mesh_shader disabled for the compute fallback a
-    // device without it uses. AMD runs task shaders on a compute queue ganged with the graphics
-    // queue. With the guest's task programs that hangs the GPU (RDNA2 on RADV 26.2: gfx ring
-    // timeout, device lost), while the compute fallback runs the same draws fine, so Auto takes
-    // the fallback there. NVIDIA and Intel have task and mesh stages in the graphics pipe.
     const VkDriverId mesh_driver{properties.driver.driverID};
     const bool amd_task_on_compute_queue{mesh_driver == VK_DRIVER_ID_MESA_RADV ||
                                          mesh_driver == VK_DRIVER_ID_AMD_PROPRIETARY ||
@@ -1784,12 +1662,6 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.mesh_shader, features.mesh_shader,
                                        VK_EXT_MESH_SHADER_EXTENSION_NAME);
 
-    // VK_EXT_graphics_pipeline_library, which needs VK_KHR_pipeline_library: fast-linked
-    // pipelines (the graphics_pipeline_library setting, or VTX-HLE's nvn_pipeline_library), only
-    // when linking is fast (otherwise it saves nothing over a monolithic compile) and the vertex
-    // and fragment shaders may disagree on interpolation decorations (libraries are compiled
-    // separately). Shared library parts outlive the pipeline layout they were compiled with, which
-    // VK_KHR_maintenance4 allows.
     {
         const char* const gpl_override = std::getenv("EDEN_NX2_GPL");
         const bool gpl_allowed =
@@ -1825,7 +1697,6 @@ void Device::RemoveUnsuitableExtensions() {
                                     VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
     }
 
-    // VK_KHR_shader_quad_control
     extensions.shader_quad_control =
         features.shader_quad_control.shaderQuadControl &&
         (instance_version >= VK_API_VERSION_1_2 ||
@@ -1837,11 +1708,6 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.shader_quad_control, features.shader_quad_control,
                                        VK_KHR_SHADER_QUAD_CONTROL_EXTENSION_NAME);
 
-    // VK_KHR_cooperative_matrix
-    // Used only for the guest's HMMA.16816.F16: the same M=16 N=8 K=16 shape with 16-bit floats
-    // in every matrix, as a subgroup operation of compute shaders whose subgroups are the guest's
-    // 32-lane warp. The matrices hold 16-bit floats, so the device needs shaderFloat16. Shaders
-    // with them use the Vulkan memory model and run with full subgroups.
     if (extensions.cooperative_matrix) {
         const bool has_shape = std::ranges::any_of(
             physical.GetCooperativeMatrixPropertiesKHR(),
@@ -1860,8 +1726,6 @@ void Device::RemoveUnsuitableExtensions() {
              VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
             (properties.subgroup_properties.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0 &&
             properties.subgroup_properties.subgroupSize == GuestWarpSize &&
-            // Compute subgroups may vary between these sizes (always with SPIR-V 1.6), and the
-            // per-lane matrix layout needs exactly the guest's 32 lanes.
             extensions.subgroup_size_control &&
             properties.subgroup_size_control.minSubgroupSize == GuestWarpSize &&
             properties.subgroup_size_control.maxSubgroupSize == GuestWarpSize &&
@@ -1875,7 +1739,6 @@ void Device::RemoveUnsuitableExtensions() {
                                            VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
     }
 
-    // VK_KHR_workgroup_memory_explicit_layout
     extensions.workgroup_memory_explicit_layout =
         features.workgroup_memory_explicit_layout.workgroupMemoryExplicitLayout &&
         features.workgroup_memory_explicit_layout.workgroupMemoryExplicitLayoutScalarBlockLayout;
@@ -1883,45 +1746,36 @@ void Device::RemoveUnsuitableExtensions() {
                                        features.workgroup_memory_explicit_layout,
                                        VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_EXTENSION_NAME);
 
-    // VK_KHR_maintenance1
     extensions.maintenance1 = loaded_extensions.contains(VK_KHR_MAINTENANCE_1_EXTENSION_NAME);
     RemoveExtensionIfUnsuitable(extensions.maintenance1, VK_KHR_MAINTENANCE_1_EXTENSION_NAME);
 
-    // VK_KHR_maintenance2
     extensions.maintenance2 = loaded_extensions.contains(VK_KHR_MAINTENANCE_2_EXTENSION_NAME);
     RemoveExtensionIfUnsuitable(extensions.maintenance2, VK_KHR_MAINTENANCE_2_EXTENSION_NAME);
 
-    // VK_KHR_maintenance3
     extensions.maintenance3 = loaded_extensions.contains(VK_KHR_MAINTENANCE_3_EXTENSION_NAME);
     RemoveExtensionIfUnsuitable(extensions.maintenance3, VK_KHR_MAINTENANCE_3_EXTENSION_NAME);
 
-    // VK_KHR_maintenance4
     extensions.maintenance4 = features.maintenance4.maintenance4;
     RemoveExtensionFeatureIfUnsuitable(extensions.maintenance4, features.maintenance4,
                                        VK_KHR_MAINTENANCE_4_EXTENSION_NAME);
 
-    // VK_KHR_maintenance5
     extensions.maintenance5 = features.maintenance5.maintenance5;
     RemoveExtensionFeatureIfUnsuitable(extensions.maintenance5, features.maintenance5,
                                        VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
 
-    // VK_KHR_maintenance6
     extensions.maintenance6 = features.maintenance6.maintenance6;
     RemoveExtensionFeatureIfUnsuitable(extensions.maintenance6, features.maintenance6,
                                        VK_KHR_MAINTENANCE_6_EXTENSION_NAME);
 
-    // VK_KHR_maintenance7
     extensions.maintenance7 = loaded_extensions.contains(VK_KHR_MAINTENANCE_7_EXTENSION_NAME);
     RemoveExtensionIfUnsuitable(extensions.maintenance7, VK_KHR_MAINTENANCE_7_EXTENSION_NAME);
 
-    // VK_KHR_maintenance8
 #ifdef VK_KHR_maintenance8
     extensions.maintenance8 = features.maintenance8.maintenance8;
     RemoveExtensionFeatureIfUnsuitable(extensions.maintenance8, features.maintenance8,
                                        VK_KHR_MAINTENANCE_8_EXTENSION_NAME);
 #endif
 
-    // VK_KHR_synchronization2
     extensions.synchronization2 = features.synchronization2.synchronization2;
     RemoveExtensionFeatureIfUnsuitable(extensions.synchronization2, features.synchronization2,
                                        VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME);
@@ -2031,10 +1885,6 @@ Device::DeviceMemoryPressure Device::GetDeviceMemoryPressure(VmaAllocator replay
     if (allocator != nullptr) {
         vmaGetHeapBudgets(allocator, heap_budgets.data());
     }
-    // Only the main heap's budget: summing every heap's counted VRAM twice on AMD (an 8 GB card
-    // reported 8.5 GB) and kept the collector's thresholds above the heap the images fill. What
-    // the other heaps use is added the way GetDeviceMemoryUsage() counts it, so the usage reaches
-    // this when the main heap's does its budget.
     const u64 main_budget = heap_size_limit != 0
                                 ? (std::min)(budget.heapBudget[main_heap], heap_size_limit)
                                 : budget.heapBudget[main_heap];
@@ -2047,17 +1897,12 @@ Device::DeviceMemoryPressure Device::GetDeviceMemoryPressure(VmaAllocator replay
     auto result = CalculateDeviceMemoryPressure(valid_heap_memory, main_heap, main_budget,
                                                 budget.heapUsage, heap_budgets, replay);
     if (is_integrated) {
-        // An integrated GPU's device-local heap is system memory (a Radeon 780M reported a 21 GB
-        // budget): following it let the texture cache fill that much RAM before collecting, and
-        // kept ASTC uncompressed. Its budget is at most the share CollectPhysicalMemoryInfo
-        // gives it (4 GiB, 6 GiB with aggressive VRAM use).
         result.budget = (std::min)(result.budget, device_access_memory);
     }
     return result;
 }
 
 void Device::CollectPhysicalMemoryInfo() {
-    // Calculate limits using memory budget
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{};
     budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
     const auto mem_info =
@@ -2067,7 +1912,6 @@ void Device::CollectPhysicalMemoryInfo() {
     device_access_memory = 0;
     u64 device_initial_usage = 0;
     u64 local_memory = 0;
-    // EDEN_NX2_VRAM_LIMIT_MIB=<n>: treat every device-local heap as n MiB (small card tests).
     if (const char* value = std::getenv("EDEN_NX2_VRAM_LIMIT_MIB")) {
         heap_size_limit = std::strtoull(value, nullptr, 10) << 20;
         if (heap_size_limit != 0) {
@@ -2113,7 +1957,6 @@ void Device::CollectPhysicalMemoryInfo() {
         const u64 reserve_memory = Settings::GetVramReserve(device_access_memory);
         device_access_memory -= reserve_memory;
         if (Settings::values.vram_usage_mode.GetValue() != Settings::VramUsageMode::Aggressive) {
-            // Account for resolution scaling in memory limits
             const size_t normal_memory = 6_GiB;
             const size_t scaler_memory = 1_GiB * Settings::values.resolution_info.ScaleUp(1);
             device_access_memory = std::min<u64>(device_access_memory, normal_memory + scaler_memory);
@@ -2164,14 +2007,12 @@ std::vector<VkDeviceQueueCreateInfo> Device::GetDeviceQueueCreateInfos() const {
 }
 
 void Device::InitializeGPULogging() {
-    // Get log level from settings - Off is the disable.
     const auto log_level = static_cast<GPU::Logging::LogLevel>(
         static_cast<u32>(Settings::values.gpu_log_level.GetValue()));
     if (log_level == GPU::Logging::LogLevel::Off) {
         return;
     }
 
-    // Detect driver type
     const auto driver_id = GetDriverID();
     GPU::Logging::DriverType detected_driver = GPU::Logging::DriverType::Unknown;
 
@@ -2181,10 +2022,8 @@ void Device::InitializeGPULogging() {
         detected_driver = GPU::Logging::DriverType::Qualcomm;
     }
 
-    // Initialize GPU logger
     GPU::Logging::GPULogger::GetInstance().Initialize(log_level, detected_driver);
 
-    // Configure feature flags
     GPU::Logging::GPULogger::GetInstance().EnableVulkanCallTracking(
         Settings::values.gpu_log_vulkan_calls.GetValue());
     GPU::Logging::GPULogger::GetInstance().EnableMemoryTracking(
@@ -2194,17 +2033,14 @@ void Device::InitializeGPULogging() {
     GPU::Logging::GPULogger::GetInstance().SetRingBufferSize(
         Settings::values.gpu_log_ring_buffer_size.GetValue());
 
-    // Log comprehensive driver and extension information
     if (Settings::values.gpu_log_driver_debug.GetValue()) {
         std::string driver_info;
 
-        // Device information
         const auto& props = properties.properties;
         driver_info += fmt::format("Device: {}\n", props.deviceName);
         driver_info += fmt::format("Driver Name: {}\n", properties.driver.driverName);
         driver_info += fmt::format("Driver Info: {}\n", properties.driver.driverInfo);
 
-        // Version information
         const u32 driver_version = props.driverVersion;
         const u32 api_version = props.apiVersion;
         driver_info += fmt::format("Driver Version: {}.{}.{}\n",
@@ -2217,11 +2053,9 @@ void Device::InitializeGPULogging() {
             VK_API_VERSION_PATCH(api_version));
         driver_info += fmt::format("Driver ID: {}\n", static_cast<u32>(driver_id));
 
-        // Vendor and device IDs
         driver_info += fmt::format("Vendor ID: {:#04x}\n", props.vendorID);
         driver_info += fmt::format("Device ID: {:#04x}\n", props.deviceID);
 
-        // Extensions - separate QCOM extensions from others
         driver_info += "\n=== Loaded Vulkan Extensions ===\n";
         std::vector<std::string> qcom_exts;
         std::vector<std::string> other_exts;
@@ -2234,7 +2068,6 @@ void Device::InitializeGPULogging() {
             }
         }
 
-        // Log QCOM extensions first
         if (!qcom_exts.empty()) {
             driver_info += "\nQualcomm Proprietary Extensions:\n";
             for (const auto& ext : qcom_exts) {
@@ -2242,7 +2075,6 @@ void Device::InitializeGPULogging() {
             }
         }
 
-        // Log other extensions
         if (!other_exts.empty()) {
             driver_info += "\nStandard Extensions:\n";
             for (const auto& ext : other_exts) {
@@ -2262,14 +2094,13 @@ void Device::ShutdownGPULogging() {
     }
 }
 
-} // namespace Vulkan
+}
 
 namespace Vulkan {
 
 bool Device::SupportsBindlessTableOf(u32 images) const {
     const auto& indexing = features.descriptor_indexing;
     const auto& limits = properties.descriptor_indexing;
-    // The update after bind limits count the table's set and each stage.
     return indexing.shaderSampledImageArrayNonUniformIndexing &&
            indexing.descriptorBindingPartiallyBound &&
            indexing.descriptorBindingSampledImageUpdateAfterBind &&
@@ -2284,18 +2115,15 @@ bool Device::SupportsBindlessTableOf(u32 images) const {
 }
 
 bool Device::IsBindlessTableSupported() const {
-    // One set holds a texture array per image type and class plus the sampler array.
     constexpr u32 images = Shader::BINDLESS_TEXTURE_CAPACITY * Shader::BINDLESS_CLASS_COUNT *
                            Shader::BINDLESS_TYPE_COUNT;
     return Settings::ResolveNvnHle().hle && SupportsBindlessTableOf(images);
 }
 
 bool Device::IsEmulatedBindlessTableSupported() const {
-    // Only the depth arrays of the emulated table's types, plus room for the descriptors set 0
-    // binds in the same stage (the per-stage limits count every set of the layout).
     constexpr u32 images =
         Shader::BINDLESS_TEXTURE_CAPACITY * EMULATED_BINDLESS_TABLE_ARRAYS + 1024;
     return Settings::EmulatedBindlessTable() && SupportsBindlessTableOf(images);
 }
 
-} // namespace Vulkan
+}

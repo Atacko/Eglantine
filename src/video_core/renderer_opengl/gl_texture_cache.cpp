@@ -124,10 +124,8 @@ GLenum TextureMode(PixelFormat format, std::array<SwizzleSource, 4> swizzle) {
     switch (format) {
     case PixelFormat::D24_UNORM_S8_UINT:
     case PixelFormat::D32_FLOAT_S8_UINT:
-        // R = depth, G = stencil
         return any_r ? GL_DEPTH_COMPONENT : GL_STENCIL_INDEX;
     case PixelFormat::S8_UINT_D24_UNORM:
-        // R = stencil, G = depth
         return any_r ? GL_STENCIL_INDEX : GL_DEPTH_COMPONENT;
     default:
         ASSERT(false);
@@ -241,7 +239,6 @@ void ApplySwizzle(GLuint handle, PixelFormat format, std::array<SwizzleSource, 4
         return Settings::values.accelerate_astc.GetValue() == Settings::AstcDecodeMode::Gpu &&
                Settings::GetAstcRecompression() == Settings::AstcRecompression::Uncompressed;
     }
-    // Disable other accelerated uploads for now as they don't implement swizzled uploads
     return false;
     switch (info.type) {
     case ImageType::e2D:
@@ -357,7 +354,6 @@ void AttachTexture(GLuint fbo, GLenum attachment, const ImageView* image_view) {
     }
     const GLuint texture = image_view->Handle(Shader::TextureType::Color3D);
     if (image_view->range.extent.layers > 1) {
-        // TODO: OpenGL doesn't support rendering to a fixed number of slices
         glNamedFramebufferTexture(fbo, attachment, texture, 0);
     } else {
         const u32 slice = image_view->range.base.layer;
@@ -388,7 +384,6 @@ OGLTexture MakeImage(const VideoCommon::ImageInfo& info, GLenum gl_internal_form
         glTextureStorage3D(handle, gl_num_levels, gl_internal_format, width, height, num_layers);
         break;
     case GL_TEXTURE_2D_MULTISAMPLE_ARRAY: {
-        // TODO: Where should 'fixedsamplelocations' come from?
         const auto [samples_x, samples_y] = SamplesLog2(info.num_samples);
         glTextureStorage3DMultisample(handle, num_samples, gl_internal_format, width >> samples_x,
                                       height >> samples_y, num_layers, GL_FALSE);
@@ -460,7 +455,7 @@ OGLTexture MakeImage(const VideoCommon::ImageInfo& info, GLenum gl_internal_form
         return is_srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8;
     }
 }
-} // Anonymous namespace
+}
 
 TextureCacheRuntime::TextureCacheRuntime(const Device& device_, ProgramManager& program_manager,
                                          StateTracker& state_tracker_,
@@ -547,7 +542,7 @@ TextureCacheRuntime::TextureCacheRuntime(const Device& device_, ProgramManager& 
         if (device.CanReportMemoryUsage()) {
             return device.GetCurrentDedicatedVideoMemory() + 512_MiB;
         }
-        return 2_GiB; // Return minimum requirements
+        return 2_GiB;
     }();
 }
 
@@ -578,7 +573,7 @@ u64 TextureCacheRuntime::GetDeviceMemoryUsage() const {
 
 void TextureCacheRuntime::CopyImage(Image& dst_image, Image& src_image,
                                     std::span<const ImageCopy> copies,
-                                    bool /*discard_destination*/) {
+                                    bool ) {
     const GLuint dst_name = dst_image.Handle();
     const GLuint src_name = src_image.Handle();
     const GLenum dst_target = ImageTarget(dst_image.info);
@@ -597,7 +592,6 @@ void TextureCacheRuntime::CopyImageMSAA(Image& dst_image, Image& src_image,
                                         std::span<const VideoCommon::ImageCopy> copies) {
     LOG_DEBUG(Render_OpenGL, "Copying from {} samples to {} samples", src_image.info.num_samples,
               dst_image.info.num_samples);
-    // TODO: Leverage the format conversion pass if possible/accurate.
     util_shaders.CopyMSAA(dst_image, src_image, copies);
 }
 
@@ -788,7 +782,7 @@ void Image::DownloadMemory(std::span<GLuint> buffer_handles, std::span<size_t> b
     if (is_rescaled) {
         ScaleDown();
     }
-    glMemoryBarrier(GL_PIXEL_BUFFER_BARRIER_BIT); // TODO: Move this to its own API
+    glMemoryBarrier(GL_PIXEL_BUFFER_BARRIER_BIT);
     for (size_t i = 0; i < buffer_handles.size(); i++) {
         auto& buffer_handle = buffer_handles[i];
         glBindBuffer(GL_PIXEL_PACK_BUFFER, buffer_handle);
@@ -857,7 +851,6 @@ GLuint Image::StorageHandle() noexcept {
 }
 
 void Image::CopyBufferToImage(const VideoCommon::BufferImageCopy& copy, size_t buffer_offset) {
-    // Compressed formats don't have a pixel format or type
     const bool is_compressed = gl_format == GL_NONE;
     const void* const offset = reinterpret_cast<const void*>(copy.buffer_offset + buffer_offset);
 
@@ -947,7 +940,6 @@ void Image::CopyImageToBuffer(const VideoCommon::BufferImageCopy& copy, size_t b
         ASSERT(false);
         break;
     }
-    // Compressed formats don't have a pixel format or type
     const bool is_compressed = gl_format == GL_NONE;
     if (is_compressed) {
         glGetCompressedTextureSubImage(texture.handle, level, x_offset, y_offset, z_offset, width,
@@ -1007,7 +999,6 @@ void Image::Scale(bool up_scale) {
     }();
     const bool is_2d = info.type == ImageType::e2D;
     const bool is_color{(mask & GL_COLOR_BUFFER_BIT) != 0};
-    // Integer formats must use NEAREST filter
     const bool linear_color_format{is_color && !IsPixelFormatInteger(info.format)};
     const GLenum filter = linear_color_format ? GL_LINEAR : GL_NEAREST;
 
@@ -1030,7 +1021,6 @@ void Image::Scale(bool up_scale) {
     const auto src_handle = up_scale ? texture.handle : upscaled_backup.handle;
     const auto dst_handle = up_scale ? upscaled_backup.handle : texture.handle;
 
-    // TODO (ameerj): Investigate other GL states that affect blitting.
     glDisablei(GL_SCISSOR_TEST, 0);
     glViewportIndexedf(0, 0.0f, 0.0f, static_cast<GLfloat>(dst_width),
                        static_cast<GLfloat>(dst_height));
@@ -1070,7 +1060,6 @@ bool Image::ScaleUp(bool ignore) {
         return false;
     }
     if (gl_format == 0 && gl_type == 0) {
-        // compressed textures
         return false;
     }
     if (info.type == ImageType::Linear) {
@@ -1145,7 +1134,6 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
     case ImageViewType::e2D:
     case ImageViewType::Rect:
         if (True(flags & VideoCommon::ImageViewFlagBits::Slice)) {
-            // 2D and 2D array views on a 3D textures are used exclusively for render targets
             ASSERT(info.range.extent.levels == 1);
             const VideoCommon::SubresourceRange slice_range{
                 .base = {.level = info.range.base.level, .layer = 0},
@@ -1312,7 +1300,6 @@ Sampler::Sampler(TextureCacheRuntime& runtime, const TSCEntry& config) {
         if (GLAD_GL_ARB_seamless_cubemap_per_texture || GLAD_GL_AMD_seamless_cubemap_per_texture) {
             glSamplerParameteri(handle, GL_TEXTURE_CUBE_MAP_SEAMLESS, seamless);
         } else if (seamless == GL_FALSE) {
-            // We default to false because it's more common
             LOG_WARNING(Render_OpenGL, "GL_ARB_seamless_cubemap_per_texture is required");
         }
         return new_sampler;
@@ -1378,10 +1365,6 @@ Framebuffer::Framebuffer(TextureCacheRuntime& runtime, std::span<ImageView*, NUM
 
     glNamedFramebufferParameteri(handle, GL_FRAMEBUFFER_DEFAULT_WIDTH, key.size.width);
     glNamedFramebufferParameteri(handle, GL_FRAMEBUFFER_DEFAULT_HEIGHT, key.size.height);
-    // TODO
-    // glNamedFramebufferParameteri(handle, GL_FRAMEBUFFER_DEFAULT_LAYERS, ...);
-    // glNamedFramebufferParameteri(handle, GL_FRAMEBUFFER_DEFAULT_SAMPLES, ...);
-    // glNamedFramebufferParameteri(handle, GL_FRAMEBUFFER_DEFAULT_FIXED_SAMPLE_LOCATIONS, ...);
 
     if (runtime.device.HasDebuggingToolAttached()) {
         const std::string name = VideoCommon::Name(key);
@@ -1409,7 +1392,6 @@ void FormatConversionPass::ConvertImage(Image& dst_image, Image& src_image,
             pbo_size = Common::NextPow2(copy_size);
             glNamedBufferData(intermediate_pbo.handle, pbo_size, nullptr, GL_STREAM_COPY);
         }
-        // Copy from source to PBO
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glPixelStorei(GL_PACK_ROW_LENGTH, copy.extent.width);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, intermediate_pbo.handle);
@@ -1418,7 +1400,6 @@ void FormatConversionPass::ConvertImage(Image& dst_image, Image& src_image,
                              src_image.GlFormat(), src_image.GlType(),
                              static_cast<GLsizei>(pbo_size), nullptr);
 
-        // Copy from PBO to destination in desired GL format
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, copy.extent.width);
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, intermediate_pbo.handle);
@@ -1427,11 +1408,10 @@ void FormatConversionPass::ConvertImage(Image& dst_image, Image& src_image,
                             dst_image.GlFormat(), dst_image.GlType(), nullptr);
     }
 
-    // Swap component order of S8D24 to ABGR8 reinterprets
     if (src_image.info.format == PixelFormat::D24_UNORM_S8_UINT &&
         dst_image.info.format == PixelFormat::A8B8G8R8_UNORM) {
         util_shaders.ConvertS8D24(dst_image, copies);
     }
 }
 
-} // namespace OpenGL
+}

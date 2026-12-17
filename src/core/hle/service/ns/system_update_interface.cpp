@@ -61,4 +61,4 @@ Result ISystemUpdateInterface::GetSystemUpdateNotificationEventForContentDeliver
     R_SUCCEED();
 }
 
-} // namespace Service::NS
+}

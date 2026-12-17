@@ -28,4 +28,4 @@ bool TranslatorVisitor::IC_IVAU(Reg Rt) {
     return false;
 }
 
-}  // namespace Dynarmic::A64
+}

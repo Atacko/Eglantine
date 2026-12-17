@@ -48,7 +48,7 @@ public:
     void Dump(u64, u64) override {}
 };
 
-} // namespace
+}
 
 TEST_CASE("Ampere uniform vote writes uniform registers and validates bounds",
           "[video_core][ampere]") {
@@ -56,13 +56,13 @@ TEST_CASE("Ampere uniform vote writes uniform registers and validates bounds",
     const Instruction exit{{0x0000794d, 0, 0x03800000, 0}};
     const Instruction mov_u_ptr0{{0xff027624, 0x20U << 6, 0x078e00ff, Sched}};
     const Instruction mov_u_ptr1{{0xff037624, 0x24U << 6, 0x078e00ff, Sched}};
-    const Instruction s2r_lane{{0x00087919, 0, 0U << 8, Sched}};                  // S2R R8, SR_LANEID
-    const Instruction p_nonzero{{0x0800780c, 0, 0x03f06070U | (5U << 17), Sched}}; // ISETP.NE.AND P0, PT, R8, 0, PT
+    const Instruction s2r_lane{{0x00087919, 0, 0U << 8, Sched}};
+    const Instruction p_nonzero{{0x0800780c, 0, 0x03f06070U | (5U << 17), Sched}};
 
     for (const u32 target : {15U, 16U, 21U, 22U, 27U, 28U, 62U, 63U}) {
         const Instruction vote{{0x00007886U | (target << 16), 0, 0x038e0100, 0}};
-        const Instruction copy_ur{{0x00047c02U, target, 0x08000f00U, Sched}}; // MOV R4, URt
-        const Instruction stg{{0x02007386U, 4U, 0x0010a900U, Sched}};         // STG [R2], R4
+        const Instruction copy_ur{{0x00047c02U, target, 0x08000f00U, Sched}};
+        const Instruction stg{{0x02007386U, 4U, 0x0010a900U, Sched}};
         const std::array code{mov_u_ptr0, mov_u_ptr1, s2r_lane, p_nonzero,
                               vote,       copy_ur,    stg,      exit};
         const auto analysis = AnalyzeProgram(code);
@@ -91,7 +91,6 @@ TEST_CASE("Ampere uniform vote writes uniform registers and validates bounds",
         CHECK(ballots == (target == 63U ? 0U : 1U));
     }
 
-    // Invalid destination UR64 (bits 16..23 == 64), invalid words[1], or invalid vote mode (3).
     const Instruction out_of_range{{0x00407886, 0, 0x038e0100, 0}};
     REQUIRE_FALSE(static_cast<bool>(AnalyzeProgram(std::array{out_of_range, exit})));
     const Instruction bad_w1{{0x00007886, 1, 0x038e0100, 0}};

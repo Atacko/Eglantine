@@ -2,8 +2,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later AND MIT
 
-// The NVNformat numbering and its grouping follow nxnative dm/gfx/tex/nvn_fmt_mtl.c and
-// dm/gfx/nvn/nvn_tex.c.
 
 #include <array>
 #include <string>
@@ -48,9 +46,7 @@ constexpr std::array<std::optional<PixelFormat>, FORMAT_COUNT> MakeTable() {
     t[0x16] = PixelFormat::R32G32_FLOAT;
     t[0x17] = PixelFormat::R32G32_UINT;
     t[0x18] = PixelFormat::R32G32_SINT;
-    // 0x19-0x21 RGB8 / RGB16: no host counterpart.
     t[0x22] = PixelFormat::R32G32B32_FLOAT;
-    // 0x23, 0x24 RGB32 integer: no host counterpart.
     t[0x25] = PixelFormat::A8B8G8R8_UNORM;
     t[0x26] = PixelFormat::A8B8G8R8_SNORM;
     t[0x27] = PixelFormat::A8B8G8R8_UINT;
@@ -69,19 +65,19 @@ constexpr std::array<std::optional<PixelFormat>, FORMAT_COUNT> MakeTable() {
     t[0x34] = PixelFormat::D32_FLOAT;
     t[0x35] = PixelFormat::D24_UNORM_S8_UINT;
     t[0x36] = PixelFormat::D32_FLOAT_S8_UINT;
-    t[0x37] = PixelFormat::A8B8G8R8_SRGB; // RGBX8_SRGB
+    t[0x37] = PixelFormat::A8B8G8R8_SRGB;
     t[0x38] = PixelFormat::A8B8G8R8_SRGB;
-    t[0x39] = PixelFormat::A4B4G4R4_UNORM;     // [UNVERIFIED] bit order
-    t[0x3C] = PixelFormat::R5G6B5_UNORM;       // [UNVERIFIED] bit order
+    t[0x39] = PixelFormat::A4B4G4R4_UNORM;
+    t[0x3C] = PixelFormat::R5G6B5_UNORM;
     t[0x3D] = PixelFormat::A2B10G10R10_UNORM;
     t[0x3E] = PixelFormat::A2B10G10R10_UINT;
     t[0x3F] = PixelFormat::B10G11R11_FLOAT;
     t[0x40] = PixelFormat::E5B9G9R9_FLOAT;
-    t[0x41] = PixelFormat::BC1_RGBA_UNORM; // RGB_DXT1
+    t[0x41] = PixelFormat::BC1_RGBA_UNORM;
     t[0x42] = PixelFormat::BC1_RGBA_UNORM;
     t[0x43] = PixelFormat::BC2_UNORM;
     t[0x44] = PixelFormat::BC3_UNORM;
-    t[0x45] = PixelFormat::BC1_RGBA_SRGB; // RGB_DXT1_SRGB
+    t[0x45] = PixelFormat::BC1_RGBA_SRGB;
     t[0x46] = PixelFormat::BC1_RGBA_SRGB;
     t[0x47] = PixelFormat::BC2_SRGB;
     t[0x48] = PixelFormat::BC3_SRGB;
@@ -93,9 +89,7 @@ constexpr std::array<std::optional<PixelFormat>, FORMAT_COUNT> MakeTable() {
     t[0x4E] = PixelFormat::BC7_SRGB;
     t[0x4F] = PixelFormat::BC6H_SFLOAT;
     t[0x50] = PixelFormat::BC6H_UFLOAT;
-    // 0x51-0x68 *_UI2F / *_I2F: integer storage read as float, no host counterpart.
-    // 0x69-0x6C RGB10A2 signed / I2F: no host counterpart.
-    t[0x6D] = PixelFormat::A8B8G8R8_UNORM; // RGBX8*
+    t[0x6D] = PixelFormat::A8B8G8R8_UNORM;
     t[0x6E] = PixelFormat::A8B8G8R8_SNORM;
     t[0x6F] = PixelFormat::A8B8G8R8_UINT;
     t[0x70] = PixelFormat::A8B8G8R8_SINT;
@@ -107,7 +101,7 @@ constexpr std::array<std::optional<PixelFormat>, FORMAT_COUNT> MakeTable() {
     t[0x76] = PixelFormat::R32G32B32A32_FLOAT;
     t[0x77] = PixelFormat::R32G32B32A32_UINT;
     t[0x78] = PixelFormat::R32G32B32A32_SINT;
-    t[0x95] = PixelFormat::B5G6R5_UNORM; // BGR565, [UNVERIFIED] bit order
+    t[0x95] = PixelFormat::B5G6R5_UNORM;
     t[0x99] = PixelFormat::B8G8R8A8_UNORM;
     t[0x9A] = PixelFormat::B8G8R8A8_UNORM;
     t[0x9B] = PixelFormat::B8G8R8A8_SRGB;
@@ -138,7 +132,7 @@ constexpr std::array<PixelFormat, 14> ASTC_SRGB{
 
 
 
-} // Anonymous namespace
+}
 
 std::optional<PixelFormat> NvnToPixelFormat(s32 f) {
     if (f >= 0x79 && f <= 0x94) {
@@ -165,9 +159,6 @@ std::optional<HostFormat> ResolveHostFormat(const Device& device, s32 nvn_format
     result.pixel_format = *pixel_format;
     result.attachable = info.attachable;
     result.storage = info.storage;
-    // MaxwellToVK::SurfaceFormat swaps in an uncompressed (or differently compressed) format when
-    // the device cannot sample the guest's compressed format; those textures cannot take the
-    // guest bytes as they are.
     result.needs_transcode =
         (VideoCore::Surface::IsPixelFormatASTC(*pixel_format) && !device.IsOptimalAstcSupported()) ||
         (VideoCore::Surface::IsPixelFormatBCn(*pixel_format) && !device.IsOptimalBcnSupported()) ||
@@ -191,8 +182,6 @@ std::optional<HostFormat> ResolveHostFormat(const Device& device, s32 nvn_format
         break;
     }
     if (result.depth || result.stencil) {
-        // Depth/stencil texel layouts differ between hosts; only the formats Vulkan stores the
-        // same way can take the guest bytes. Copies and clears between images do not care.
         const bool same_layout =
             (info.format == VK_FORMAT_D16_UNORM && *pixel_format == PixelFormat::D16_UNORM) ||
             (info.format == VK_FORMAT_D32_SFLOAT && *pixel_format == PixelFormat::D32_FLOAT) ||
@@ -266,7 +255,6 @@ SmartBc ParseSmartBc(AstcStandin standin, bool setting, const char* smart, const
     const auto on = [](const char* value) {
         return value == nullptr || std::string_view{value} != "0";
     };
-    // The refined endpoints (+1.9 dB for 1.8x the encode time) are opt-in: BC_REFINE=1.
     const auto on_if_named = [](const char* value) {
         return value != nullptr && std::string_view{value} != "0";
     };
@@ -437,7 +425,6 @@ std::array<VkComponentSwizzle, 4> ComposeStandinSwizzle(
     if (standin != AstcStandin::Bc4 && standin != AstcStandin::Bc5) {
         return guest;
     }
-    // What each RGBA8 channel of the decoded (L, L, L, A) is in the BC image.
     const VkComponentSwizzle alpha =
         standin == AstcStandin::Bc4 ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_G;
     std::array<VkComponentSwizzle, 4> result{};
@@ -455,7 +442,7 @@ std::array<VkComponentSwizzle, 4> ComposeStandinSwizzle(
             result[c] = c == 3 ? alpha : VK_COMPONENT_SWIZZLE_R;
             break;
         default:
-            result[c] = guest[c]; // ZERO, ONE
+            result[c] = guest[c];
             break;
         }
     }
@@ -492,4 +479,4 @@ VkFormat SrgbStorageViewFormat(VkFormat format) {
     }
 }
 
-} // namespace Vulkan::Nvn
+}

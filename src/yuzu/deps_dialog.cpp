@@ -85,7 +85,6 @@ bool LinkItemDelegate::editorEvent(QEvent* event, QAbstractItemModel* model,
             doc.setHtml(html);
             doc.setTextWidth(option.rect.width());
 
-            // this is kinda silly but it werks
             QAbstractTextDocumentLayout* layout = doc.documentLayout();
 
             QPoint pos = mouseEvent->pos() - option.rect.topLeft();

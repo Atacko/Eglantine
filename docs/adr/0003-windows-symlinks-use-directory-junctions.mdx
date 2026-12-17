@@ -1,0 +1,32 @@
+---
+title: "ADR 0003: Windows symlinks use directory junctions"
+sidebar_label: "0003 Windows symlinks"
+---
+
+# ADR 0003: Windows symlinks use directory junctions
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+On POSIX, `Common::FS::CreateSymlink` creates a directory symlink. Windows
+blocks symbolic links behind a security policy, while directory junctions are
+functionally equivalent for directories and do not require that privilege.
+MSVC's `std::filesystem` and helpers do not follow junctions consistently, so
+detection uses Boost.Filesystem.
+
+## Decision
+
+Try `std::filesystem::create_directory_symlink` first. On Windows, if that
+fails, create a directory junction instead. Report a path as a symlink when
+Boost.Filesystem identifies it as one.
+
+The current junction fallback shells out to `mklink /J`. Replacing it with a
+direct Win32 reparse-point helper is tracked in issue #1055.
+
+## Consequences
+
+Windows mod and save layouts that rely on directory links work without enabling
+Developer Mode. Callers must use `Common::FS::IsSymlink` rather than relying on
+`std::filesystem` alone.

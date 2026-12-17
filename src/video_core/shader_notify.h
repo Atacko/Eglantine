@@ -14,8 +14,6 @@ class ShaderNotify {
 public:
     [[nodiscard]] int ShadersBuilding() noexcept;
 
-    /// Shaders queued but not yet built, without touching the reporting window (safe to call
-    /// alongside ShadersBuilding()).
     [[nodiscard]] int NumBuildingNoReport() const noexcept {
         return num_building.load(std::memory_order_relaxed) -
                num_complete.load(std::memory_order_relaxed);
@@ -38,4 +36,4 @@ private:
     int num_when_completed{};
     std::chrono::steady_clock::time_point complete_time;
 };
-} // namespace VideoCore
+}

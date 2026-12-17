@@ -11,7 +11,6 @@
 
 #include "common/common_types.h"
 
-/// A row or block the performance overlay can draw, in the order it is listed.
 enum class PerfOverlayItem : u8 {
     Stats = 0,
     Graph,
@@ -27,7 +26,6 @@ struct PerfOverlayEntry {
     bool enabled = true;
 };
 
-/// Every item in the default order; a leading '-' hides it.
 inline constexpr std::string_view PerfOverlayDefaultLayout =
     "stats,graph,-specs,resources,-temps,threads,limiter";
 
@@ -70,7 +68,6 @@ inline bool PerfOverlayItemDefaultEnabled(PerfOverlayItem item) {
     return item != PerfOverlayItem::Specs && item != PerfOverlayItem::Temps;
 }
 
-/// Parses the stored layout, appends every known item missing from it, and drops duplicates.
 inline std::vector<PerfOverlayEntry> ParsePerfOverlayLayout(std::string_view layout) {
     std::vector<PerfOverlayEntry> entries;
     const auto append = [&](PerfOverlayItem item, bool enabled) {

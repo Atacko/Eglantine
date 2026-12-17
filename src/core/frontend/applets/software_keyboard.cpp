@@ -148,4 +148,4 @@ void DefaultSoftwareKeyboardApplet::SubmitInlineText(std::u16string_view text) c
                            std::u16string(text), static_cast<s32>(text.size()));
 }
 
-} // namespace Core::Frontend
+}

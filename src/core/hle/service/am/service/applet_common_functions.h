@@ -30,4 +30,4 @@ private:
     const std::shared_ptr<Applet> applet;
 };
 
-} // namespace Service::AM
+}

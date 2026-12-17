@@ -54,8 +54,6 @@ void MapPage(Common::PageTable& table, u64 page, u8* host, Common::PageType type
     }
 }
 
-/// Guest pages 4, 5, 7 (rasterizer cached) and 8 over host pages 1, 0, 2 and 3 of a zeroed
-/// backing; page 6 and everything else are unmapped.
 struct GuestPages {
     GuestPages() {
         system.Initialize();
@@ -79,7 +77,7 @@ struct GuestPages {
     u8* backing{};
 };
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Debug server endpoints are loopback only", "[core][nx2_debug_server]") {
     std::string error;
@@ -198,7 +196,6 @@ TEST_CASE("Debug control hands captures to the rasterizer once", "[core][nx2_deb
     VideoCore::Nx2Debug::CancelCapture(6);
     REQUIRE_FALSE(VideoCore::Nx2Debug::HasRequests());
 
-    // Ending the session wakes a waiter instead of leaving it to its timeout.
     std::thread stopper{[] {
         std::this_thread::sleep_for(20ms);
         VideoCore::Nx2Debug::EndSession();
@@ -246,7 +243,6 @@ TEST_CASE("Debug memory reads guest pages and names the first unmapped byte",
     REQUIRE(Core::Nx2Debug::ReadGuestMemory(memory, 0x5ff0, out) == 0x6000ULL);
     REQUIRE(Core::Nx2Debug::ReadGuestMemory(memory, 0x6800, out) == 0x6800ULL);
     REQUIRE(Core::Nx2Debug::ReadGuestMemory(memory, 0x100000, out) == 0x100000ULL);
-    // The top 16 bits would alias page 4 through GetPointerSilent's mask.
     REQUIRE(Core::Nx2Debug::ReadGuestMemory(memory, (1ULL << 48) | 0x4000, out) ==
             ((1ULL << 48) | 0x4000));
 }
@@ -258,12 +254,12 @@ TEST_CASE("Debug memory search spans mapped pages, stops at limits and resumes",
     const auto plant = [&](u8* host, size_t first, size_t count) {
         std::memcpy(host, pattern.data() + first, count);
     };
-    plant(guest.backing + 0x1ffe, 0, 2); // 0x4ffe, continued on page 5
+    plant(guest.backing + 0x1ffe, 0, 2);
     plant(guest.backing, 2, 3);
-    plant(guest.backing + 0x0ffe, 0, 2); // 0x5ffe, cut off by unmapped page 6
-    plant(guest.backing + 0x2010, 0, 5); // 0x7010
-    plant(guest.backing + 0x3000, 0, 5); // 0x8000
-    plant(guest.backing + 0x3100, 0, 5); // 0x8100
+    plant(guest.backing + 0x0ffe, 0, 2);
+    plant(guest.backing + 0x2010, 0, 5);
+    plant(guest.backing + 0x3000, 0, 5);
+    plant(guest.backing + 0x3100, 0, 5);
     auto& memory = guest.process.GetMemory();
     const auto later = std::chrono::steady_clock::now() + 60s;
 
@@ -533,7 +529,7 @@ TEST_CASE("NVN draw probe skips by stage hash and takes a census per full frame"
 
     REQUIRE_FALSE(Probe::ArmCensus(1));
     REQUIRE(Probe::Active());
-    (void)Probe::OnDraw(b); // the partial frame before the first present is dropped
+    (void)Probe::OnDraw(b);
     Probe::OnPresent();
     REQUIRE(Probe::LastCensus().present == 0);
     (void)Probe::OnDraw(a);
@@ -579,7 +575,7 @@ TEST_CASE("NVN draw probe dumps the next dispatches of a compute program into on
     const Probe::DispatchInfo sky{.hash = 0xfd1176a6c7fe62ce, .groups = {1, 1, 1}};
     const Probe::DispatchInfo other{.hash = 0xc1, .groups = {8, 1, 1}};
     Probe::DrawInfo draw{};
-    draw.hashes[0] = 0xfd1176a6c7fe62ce; // a draw never matches a dispatch dump that started
+    draw.hashes[0] = 0xfd1176a6c7fe62ce;
 
     Probe::ArmDump(sky.hash, dir, 2);
     REQUIRE(Probe::Active());
@@ -591,9 +587,8 @@ TEST_CASE("NVN draw probe dumps the next dispatches of a compute program into on
     REQUIRE((first->index == 0 && first->count == 2));
     REQUIRE(Probe::GetDump().kind == "dispatch");
     REQUIRE_FALSE(Probe::DumpRequested(draw).has_value());
-    REQUIRE(Probe::Active()); // one section left
+    REQUIRE(Probe::Active());
 
-    // A constant buffer row as the replay formats it: 8.0 at 0x10 of c3, zero rows collapsed.
     std::array<u8, 0x60> c3{};
     const std::array<f32, 4> exposure{8.0f, 1.0f, 0.5f, -2.0f};
     std::memcpy(c3.data() + 0x10, exposure.data(), sizeof(exposure));
@@ -625,7 +620,6 @@ TEST_CASE("NVN draw probe dumps the next dispatches of a compute program into on
     REQUIRE(text.find("  000020..00004f: zeros (3 rows)\n") != std::string::npos);
     REQUIRE(text.find("  000050: ef be ad de") != std::string::npos);
 
-    // Re-arming forgets the old dump; a section claimed before it is not counted.
     Probe::ArmDump(sky.hash, dir, 99);
     REQUIRE(Probe::GetDump().count == Probe::MaxDumpCount);
     Probe::WriteDump(*second, "late\n");
@@ -651,7 +645,6 @@ TEST_CASE("NVN draw probe skips dispatches by compute hash and takes their censu
     REQUIRE(Probe::OnDispatch(indirect));
     REQUIRE_FALSE(Probe::OnDispatch(other));
     REQUIRE_FALSE(Probe::OnDraw(draw));
-    // Only mode selects draws; listed compute hashes still skip their dispatches.
     Probe::SetSkip({0xa0, 0xc0}, Probe::SkipMode::Only);
     REQUIRE_FALSE(Probe::OnDraw(draw));
     REQUIRE(Probe::OnDispatch(direct));
@@ -662,7 +655,7 @@ TEST_CASE("NVN draw probe skips dispatches by compute hash and takes their censu
 
     Probe::SetSkip({0xc0}, Probe::SkipMode::Skip);
     REQUIRE_FALSE(Probe::ArmCensus(1));
-    (void)Probe::OnDispatch(other); // the partial frame before the first present is dropped
+    (void)Probe::OnDispatch(other);
     Probe::OnPresent();
     REQUIRE(Probe::LastCensus().dispatch_rows.empty());
     (void)Probe::OnDispatch(direct);
@@ -690,7 +683,6 @@ TEST_CASE("NVN draw probe skips dispatches by compute hash and takes their censu
     REQUIRE(second.indirect == 0);
     REQUIRE(second.skipped == 0);
 
-    // The census is over; the skip set alone keeps the probe active.
     REQUIRE(Probe::Active());
     Probe::SetSkip({}, Probe::SkipMode::Skip);
     REQUIRE_FALSE(Probe::Active());

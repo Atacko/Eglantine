@@ -49,4 +49,4 @@ template<typename P>
 template class BlockRangeInformation<u32>;
 template class BlockRangeInformation<u64>;
 
-}  // namespace Dynarmic::Backend
+}

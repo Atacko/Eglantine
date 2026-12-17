@@ -16,8 +16,6 @@ namespace {
 struct DescriptorMemory {
     std::array<std::array<u64, 128>, 2> banks{};
 
-    // DescriptorTable::Read prefers a single-page host pointer when the memory manager offers one;
-    // these tests are about the invalidation bookkeeping on the generic read path.
     const u8* GetPointer(GPUVAddr) const {
         return nullptr;
     }
@@ -28,7 +26,7 @@ struct DescriptorMemory {
         std::memcpy(output, reinterpret_cast<const u8*>(banks[bank].data()) + offset, size);
     }
 };
-} // namespace
+}
 
 TEST_CASE("Descriptor invalidation matches eager refresh across mutations", "[descriptor_table]") {
     DescriptorMemory memory;

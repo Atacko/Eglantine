@@ -11,10 +11,6 @@
 
 namespace VideoCommon {
 
-/// Expands `[start, end)` forward within `[start, buffer_end)` across page-contiguous
-/// GPU-modified intervals in `gpu_modified_ranges`, capped at `max_coalesce_bytes` from `start`.
-/// Used on reactive synchronous buffer downloads so sequential CPU reads across a GPU-written
-/// buffer pay one GPU pipeline drain per batch instead of one per 4 KiB page.
 [[nodiscard]] inline DAddr CoalesceContiguousDownloadEnd(
     DAddr start, DAddr end, DAddr buffer_end, u64 page_size, u64 max_coalesce_bytes,
     const Common::RangeSet<DAddr>& gpu_modified_ranges) {
@@ -41,4 +37,4 @@ namespace VideoCommon {
     return (std::min)(coalesced_end, buffer_end);
 }
 
-} // namespace VideoCommon
+}

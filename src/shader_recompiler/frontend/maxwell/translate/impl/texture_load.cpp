@@ -149,7 +149,7 @@ void Impl(TranslatorVisitor& v, u64 insn, bool is_bindless) {
         v.ir.SetPred(tld.sparse_pred, v.ir.LogicalNot(v.ir.GetSparseFromOp(sample)));
     }
 }
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::TLD(u64 insn) {
     Impl(*this, insn, false);
@@ -159,4 +159,4 @@ void TranslatorVisitor::TLD_b(u64 insn) {
     Impl(*this, insn, true);
 }
 
-} // namespace Shader::Maxwell
+}

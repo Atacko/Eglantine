@@ -42,4 +42,4 @@ private:
     Core::Memory::Memory& memory;
 };
 
-} // namespace Core
+}

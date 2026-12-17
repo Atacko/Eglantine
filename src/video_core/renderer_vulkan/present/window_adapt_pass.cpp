@@ -246,4 +246,4 @@ void WindowAdaptPass::CreatePipelines(const Device& device, bool opaque_only) {
         device, render_pass, pipeline_layout, std::tie(vertex_shader, fragment_shader));
 }
 
-} // namespace Vulkan
+}

@@ -43,7 +43,6 @@ public:
     void SetGyroBias(const Common::Vec<f32, 3>& bias);
     void SetGyroThreshold(f32 threshold);
 
-    /// Applies a modifier on top of the normal gyro threshold
     void SetUserGyroThreshold(f32 threshold);
 
     void EnableReset(bool reset);
@@ -71,51 +70,37 @@ private:
     void ResetOrientation();
     void SetOrientationFromAccelerometer();
 
-    // PID constants
     f32 kp;
     f32 ki;
     f32 kd;
 
-    // PID errors
     Common::Vec<f32, 3> real_error;
     Common::Vec<f32, 3> integral_error;
     Common::Vec<f32, 3> derivative_error;
 
-    // Quaternion containing the device orientation
     Common::Vec<f32, 4> quat;
 
-    // Number of full rotations in each axis
     Common::Vec<f32, 3> rotations;
 
-    // Acceleration vector measurement in G force
     Common::Vec<f32, 3> accel;
 
-    // Gyroscope vector measurement in radians/s.
     Common::Vec<f32, 3> gyro;
 
-    // Vector to be subtracted from gyro measurements
     Common::Vec<f32, 3> gyro_bias;
 
-    // Minimum gyro amplitude to detect if the device is moving
     f32 gyro_threshold = 0.0f;
 
-    // Multiplies gyro_threshold by this value
     f32 user_gyro_threshold = 0.0f;
 
-    // Number of invalid sequential data
     u32 reset_counter = 0;
 
-    // If the provided data is invalid the device will be autocalibrated
     bool reset_enabled = true;
 
-    // Use accelerometer values to calculate position
     bool only_accelerometer = true;
 
-    // When enabled it will aggressively adjust for gyro drift
     bool calibration_mode = false;
 
-    // Used to auto disable calibration mode
     std::size_t calibration_counter = 0;
 };
 
-} // namespace Core::HID
+}

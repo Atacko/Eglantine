@@ -77,4 +77,4 @@ void nvhost_vic::OnClose(DeviceFD fd) {
     sessions.erase(fd);
 }
 
-} // namespace Service::Nvidia::Devices
+}

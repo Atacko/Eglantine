@@ -21,7 +21,6 @@
 
 extern "C" {
 #ifdef LIBVA_FOUND
-// for querying VAAPI driver information
 #include <libavutil/hwcontext_vaapi.h>
 #endif
 
@@ -179,8 +178,6 @@ Decoder::Decoder(Tegra::Host1x::NvdecCommon::VideoCodec codec) {
         const char* mc_name = nullptr;
         switch (av_codec) {
         case AV_CODEC_ID_H264: mc_name = "h264_mediacodec"; break;
-        // Disabled: causes crashes in Diablo II
-        // case AV_CODEC_ID_VP8:  mc_name = "vp8_mediacodec";  break;
         case AV_CODEC_ID_VP9:  mc_name = "vp9_mediacodec";  break;
         default: break;
         }
@@ -263,17 +260,13 @@ bool HardwareContext::InitializeWithType(AVHWDeviceType type) {
 
 #ifdef LIBVA_FOUND
     if (type == AV_HWDEVICE_TYPE_VAAPI) {
-        // We need to determine if this is an impersonated VAAPI driver.
         auto* hwctx = reinterpret_cast<AVHWDeviceContext*>(m_gpu_decoder->data);
         auto* vactx = static_cast<AVVAAPIDeviceContext*>(hwctx->hwctx);
         const char* vendor_name = vaQueryVendorString(vactx->display);
         if (strstr(vendor_name, "VDPAU backend")) {
-            // VDPAU impersonated VAAPI impls are super buggy, we need to skip them.
             LOG_DEBUG(HW_GPU, "Skipping VDPAU impersonated VAAPI driver");
             return false;
         } else {
-            // According to some user testing, certain VAAPI drivers (Intel?) could be buggy.
-            // Log the driver name just in case.
             LOG_DEBUG(HW_GPU, "Using VAAPI driver: {}", vendor_name);
         }
     }
@@ -392,7 +385,6 @@ bool DecodeApi::Initialize(Tegra::Host1x::NvdecCommon::VideoCodec codec) {
                     decoder_name == "vp9_mediacodec";
 #endif
 
-    // Enable GPU decoding if requested.
     if (!is_mediacodec &&
         Settings::values.nvdec_emulation.GetValue() == Settings::NvdecEmulation::Gpu) {
         m_hardware_context.emplace();
@@ -407,7 +399,6 @@ bool DecodeApi::Initialize(Tegra::Host1x::NvdecCommon::VideoCodec codec) {
     }
 #endif
 
-    // Open the decoder context.
     if (!m_decoder_context->OpenContext(*m_decoder)) {
         this->Reset();
         return false;

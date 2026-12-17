@@ -56,7 +56,6 @@ fs::path SelfPath() {
     buffer.resize(size);
     return fs::path{buffer};
 #elif defined(__linux__)
-    // Inside an AppImage /proc/self/exe is in the mount, not where the file was started from.
     if (const auto image = qEnvironmentVariable("APPIMAGE"); !image.isEmpty()) {
         return fs::path{image.toStdString()};
     }
@@ -70,7 +69,6 @@ fs::path SelfPath() {
 QStringList Arguments(int argc, [[maybe_unused]] char** argv) {
     QStringList args;
 #ifdef _WIN32
-    // argv is in the ANSI code page, which loses characters of a path.
     int count = 0;
     if (LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
         for (int i = 1; i < count; ++i) {
@@ -120,9 +118,6 @@ bool ShiftHeld() {
 #endif
 }
 
-// Starts `program` and waits up to `timeout_ms` for it to end, without a QCoreApplication so the
-// silent handoff stays cheap. Returns false when it could not be started; `exit_code` is set when
-// it ended within the time.
 bool StartAndWatch(const QString& program, const QStringList& args, int timeout_ms,
                    std::optional<int>& exit_code) {
 #ifdef _WIN32
@@ -159,13 +154,10 @@ bool StartAndWatch(const QString& program, const QStringList& args, int timeout_
     argv.push_back(nullptr);
     envp.push_back(nullptr);
 
-    // The write end closes on a successful exec, so EOF on the read end means the exec worked and
-    // anything read is the errno of the failed one.
     int exec_pipe[2];
     if (pipe(exec_pipe) != 0) {
         return false;
     }
-    // Not pipe2: macOS does not have it.
     fcntl(exec_pipe[0], F_SETFD, FD_CLOEXEC);
     fcntl(exec_pipe[1], F_SETFD, FD_CLOEXEC);
     const pid_t pid = fork();
@@ -213,8 +205,6 @@ struct PendingRemote {
     RemoteResult result;
 };
 
-// A slow check is abandoned rather than waited for: its thread is detached and ends with the
-// process.
 std::optional<TesterBuild::RemoteInfo> CheckRemote(const TesterBuild::Source& source) {
     const auto pending = std::make_shared<PendingRemote>();
     std::thread{[pending, source] {
@@ -237,7 +227,7 @@ bool CheckEnabled() {
     return UISettings::values.check_for_updates.GetValue();
 }
 
-} // namespace
+}
 
 fs::path StateFile() {
     return TesterBuild::StatePath(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir));
@@ -273,7 +263,6 @@ bool SwitchAndLaunch(const TesterBuild::InstallInfo& install, QWidget* main_wind
         return false;
     }
     if (main_window && !main_window->close()) {
-        // Closing was declined: stay on the build that is running.
         TesterBuild::SaveState(StateFile(), saved, ec);
         return false;
     }
@@ -357,8 +346,6 @@ bool StartDetached(const QString& program, const QStringList& args, const QStrin
 #ifndef _WIN32
     process.setProcessEnvironment(ChildEnvironment());
 #endif
-    // It outlives this process: writing to the terminal that started this one would keep that
-    // terminal looking busy after this process exits. Its log file has everything.
     process.setStandardInputFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());
@@ -402,7 +389,6 @@ void CallerProcess::RequestClose() const {
     if (!Running()) {
         return;
     }
-    // Only the windows without an owner: the main window, not its dialogs.
     DWORD pid = GetProcessId(m_handle);
     EnumWindows(
         [](HWND window, LPARAM param) -> BOOL {
@@ -435,7 +421,6 @@ bool CallerProcess::Running() const {
     if (m_fd < 0) {
         return false;
     }
-    // A pidfd turns readable once the process has exited.
     pollfd fd{m_fd, POLLIN, 0};
     return poll(&fd, 1, 0) == 0;
 }
@@ -443,7 +428,6 @@ bool CallerProcess::Running() const {
 void CallerProcess::RequestClose() const {
 #ifdef SYS_pidfd_send_signal
     if (Running()) {
-        // The main window closes on SIGTERM.
         syscall(SYS_pidfd_send_signal, m_fd, SIGTERM, nullptr, 0);
     }
 #endif
@@ -456,7 +440,6 @@ std::optional<int> Run(int argc, char** argv) {
     const auto root = Root();
     const bool self_is_tester = !root.empty() && TesterBuild::IsTesterInstall(SelfPath(), root);
 
-    // A CI build of a branch follows that branch, once per branch.
     const std::string follow = Common::g_build_follow_branch;
     if (!follow.empty() && !self_is_tester && state.auto_source != follow) {
         if (const auto source = TesterBuild::ParseSource("branch:" + follow,
@@ -470,11 +453,9 @@ std::optional<int> Run(int argc, char** argv) {
     if (!state.source) {
         return std::nullopt;
     }
-    // This exe is the build of its own commit when it was made for the followed branch.
     const auto self_commit = self_is_tester ? std::nullopt : FollowedBranchCommit(state);
     const bool release_flag = args.contains(QStringLiteral("--release")) || ShiftHeld();
     if (release_flag && state.start_tester && !self_is_tester) {
-        // Starting the release on purpose makes it the build to start next time as well.
         state.start_tester = false;
         std::error_code ec;
         TesterBuild::SaveState(StateFile(), state, ec);
@@ -483,16 +464,12 @@ std::optional<int> Run(int argc, char** argv) {
     if (state.start_tester && install_exists && !self_is_tester &&
         !TesterBuild::ReadInstallInfo(TesterBuild::PathFromUtf8(state.current_install), state)
              .version_manager) {
-        // A build without the version manager could not switch back to the release by itself,
-        // so it is only started from the version manager, for that session.
         state.start_tester = false;
         std::error_code ec;
         TesterBuild::SaveState(StateFile(), state, ec);
     }
 
     using Action = TesterBuild::LaunchAction;
-    // With an install the answer without a remote only depends on the flags, which is all that
-    // is needed to know whether anything has to be checked.
     if (TesterBuild::DecideLaunch(state, self_is_tester, release_flag, true, std::nullopt) ==
         Action::RunRelease) {
         return std::nullopt;
@@ -514,9 +491,7 @@ std::optional<int> Run(int argc, char** argv) {
             ? ToQ(TesterBuild::InstalledExe(TesterBuild::PathFromUtf8(state.current_install)))
             : QString{};
 
-    // Only a prompt needs a QApplication.
     std::optional<QApplication> app;
-    // Returns the index of the clicked button; closing the window gives `on_close`.
     const auto ask = [&](const QString& text, const QStringList& buttons, int on_close) {
         if (!app) {
 #ifdef _WIN32
@@ -589,7 +564,6 @@ std::optional<int> Run(int argc, char** argv) {
                               .arg(name, QString::fromStdString(TesterBuild::ShortSha(old_sha)),
                                    QString::fromStdString(TesterBuild::ShortSha(remote->sha)));
         if (!install_exists) {
-            // Nothing installed to fall back on: this exe is the build to keep using.
             return ask(text, {QObject::tr("Build now"), QObject::tr("Later")}, 1) == 0
                        ? start_builder(false)
                        : start_release();
@@ -624,8 +598,7 @@ std::optional<int> Run(int argc, char** argv) {
     case Action::RunRelease:
         break;
     }
-    // Hold Shift or pass --release for the release build.
     return start_tester();
 }
 
-} // namespace TesterLauncher
+}

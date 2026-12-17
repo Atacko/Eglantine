@@ -55,4 +55,4 @@ private:
     Kernel::KEvent* m_event{};
 };
 
-} // namespace Service::PSC::Time
+}

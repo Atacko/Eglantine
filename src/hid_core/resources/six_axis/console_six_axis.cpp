@@ -42,4 +42,4 @@ void ConsoleSixAxis::OnUpdate(const Core::Timing::CoreTiming& core_timing) {
     shared_memory.gyro_bias = motion_status.gyro_bias;
 }
 
-} // namespace Service::HID
+}

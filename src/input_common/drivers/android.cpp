@@ -131,7 +131,6 @@ Common::ParamPackage Android::BuildParamPackageForAnalog(PadIdentifier identifie
     params.Set("offset_y", 0);
     params.Set("invert_x", "+");
 
-    // Invert Y-Axis by default
     params.Set("invert_y", "-");
     return params;
 }
@@ -229,7 +228,6 @@ ButtonMapping Android::GetButtonMappingForDevice(const Common::ParamPackage& par
         }
     }
 
-    // Some devices use axes instead of buttons for certain controls so we need all the axes here
     std::set<s32> axes = GetDeviceAxes(env, j_device);
 
     ButtonMapping mapping = {};
@@ -367,4 +365,4 @@ void Android::SendVibrations(JNIEnv* env, std::stop_token token) {
     }
 }
 
-} // namespace InputCommon
+}

@@ -36,24 +36,12 @@ enum class GameVerificationResult {
     NotImplemented,
 };
 
-/**
- * \brief Removes a single installed DLC
- * \param fs_controller [FileSystemController] reference from the Core::System instance
- * \param title_id Unique title ID representing the DLC which will be removed
- * \return 'true' if successful
- */
 inline bool RemoveDLC(const Service::FileSystem::FileSystemController& fs_controller,
                       const u64 title_id) {
     return fs_controller.GetUserNANDContents()->RemoveExistingEntry(title_id) ||
            fs_controller.GetSDMCContents()->RemoveExistingEntry(title_id);
 }
 
-/**
- * \brief Removes all DLC for a game
- * \param system Reference to the system instance
- * \param program_id Program ID for the game that will have all of its DLC removed
- * \return Number of DLC removed
- */
 inline size_t RemoveAllDLC(Core::System& system, const u64 program_id) {
     size_t count{};
     const auto& fs_controller = system.GetFileSystemController();
@@ -75,12 +63,6 @@ inline size_t RemoveAllDLC(Core::System& system, const u64 program_id) {
     return count;
 }
 
-/**
- * \brief Removes the installed update for a game
- * \param fs_controller [FileSystemController] reference from the Core::System instance
- * \param program_id Program ID for the game that will have its installed update removed
- * \return 'true' if successful
- */
 inline bool RemoveUpdate(const Service::FileSystem::FileSystemController& fs_controller,
                          const u64 program_id) {
     const auto update_id = program_id | 0x800;
@@ -88,35 +70,19 @@ inline bool RemoveUpdate(const Service::FileSystem::FileSystemController& fs_con
            fs_controller.GetSDMCContents()->RemoveExistingEntry(update_id);
 }
 
-/**
- * \brief Removes the base content for a game
- * \param fs_controller [FileSystemController] reference from the Core::System instance
- * \param program_id Program ID for the game that will have its base content removed
- * \return 'true' if successful
- */
 inline bool RemoveBaseContent(const Service::FileSystem::FileSystemController& fs_controller,
                               const u64 program_id) {
     return fs_controller.GetUserNANDContents()->RemoveExistingEntry(program_id) ||
            fs_controller.GetSDMCContents()->RemoveExistingEntry(program_id);
 }
 
-/**
- * \brief Removes a mod for a game
- * \param fs_controller [FileSystemController] reference from the Core::System instance
- * \param program_id Program ID for the game where [mod_name] will be removed
- * \param mod_name The name of a mod as given by FileSys::PatchManager::GetPatches. This corresponds
- * with the name of the mod's directory in a game's load folder.
- * \return 'true' if successful
- */
 inline bool RemoveMod(const Service::FileSystem::FileSystemController& fs_controller,
                       const u64 program_id, const std::string& mod_name) {
-    // Check general Mods (LayeredFS and IPS)
     const auto mod_dir = fs_controller.GetModificationLoadRoot(program_id);
     if (mod_dir != nullptr) {
         return mod_dir->DeleteSubdirectoryRecursive(mod_name);
     }
 
-    // Check SDMC mod directory (RomFS LayeredFS)
     const auto sdmc_mod_dir = fs_controller.GetSDMCModificationLoadRoot(program_id);
     if (sdmc_mod_dir != nullptr) {
         return sdmc_mod_dir->DeleteSubdirectoryRecursive(mod_name);
@@ -125,16 +91,6 @@ inline bool RemoveMod(const Service::FileSystem::FileSystemController& fs_contro
     return false;
 }
 
-/**
- * \brief Installs an NSP
- * \param system Reference to the system instance
- * \param vfs Reference to the VfsFilesystem instance in Core::System
- * \param filename Path to the NSP file
- * \param callback Callback to report the progress of the installation. The first size_t
- * parameter is the total size of the virtual file and the second is the current progress. If you
- * return true to the callback, it will cancel the installation as soon as possible.
- * \return [InstallResult] representing how the installation finished
- */
 inline InstallResult InstallNSP(Core::System& system, FileSys::VfsFilesystem& vfs,
                                 const std::string& filename,
                                 const std::function<bool(size_t, size_t)>& callback) {
@@ -191,17 +147,6 @@ inline InstallResult InstallNSP(Core::System& system, FileSys::VfsFilesystem& vf
     }
 }
 
-/**
- * \brief Installs an NCA
- * \param vfs Reference to the VfsFilesystem instance in Core::System
- * \param filename Path to the NCA file
- * \param registered_cache Reference to the registered cache that the NCA will be installed to
- * \param title_type Type of NCA package to install
- * \param callback Callback to report the progress of the installation. The first size_t
- * parameter is the total size of the virtual file and the second is the current progress. If you
- * return true to the callback, it will cancel the installation as soon as possible.
- * \return [InstallResult] representing how the installation finished
- */
 inline InstallResult InstallNCA(FileSys::VfsFilesystem& vfs, const std::string& filename,
                                 FileSys::RegisteredCache& registered_cache,
                                 const FileSys::TitleType title_type,
@@ -233,7 +178,6 @@ inline InstallResult InstallNCA(FileSys::VfsFilesystem& vfs, const std::string& 
         std::make_shared<FileSys::NCA>(vfs.OpenFile(filename, FileSys::OpenMode::Read));
     const auto id = nca->GetStatus();
 
-    // Game updates necessary are missing base RomFS
     if (id != Loader::ResultStatus::Success &&
         id != Loader::ResultStatus::ErrorMissingBKTRBaseRomFS) {
         return InstallResult::Failure;
@@ -249,20 +193,9 @@ inline InstallResult InstallNCA(FileSys::VfsFilesystem& vfs, const std::string& 
     }
 }
 
-/**
- * \brief Verifies the installed contents for a given ManualContentProvider
- * \param system Reference to the system instance
- * \param provider Reference to the content provider that's tracking indexed games
- * \param callback Callback to report the progress of the installation. The first size_t
- * parameter is the total size of the installed contents and the second is the current progress. If
- * you return true to the callback, it will cancel the installation as soon as possible.
- * \param firmware_only Set to true to only scan system nand NCAs (firmware), post firmware install.
- * \return A list of entries that failed to install. Returns an empty vector if successful.
- */
 inline std::vector<std::string> VerifyInstalledContents(
     Core::System& system, FileSys::ManualContentProvider& provider,
     const std::function<bool(size_t, size_t)>& callback, bool firmware_only = false) {
-    // Get content registries.
     auto bis_contents = system.GetFileSystemController().GetSystemNANDContents();
     auto user_contents = system.GetFileSystemController().GetUserNANDContents();
 
@@ -274,10 +207,8 @@ inline std::vector<std::string> VerifyInstalledContents(
         content_providers.push_back(user_contents);
     }
 
-    // Get associated NCA files.
     std::vector<FileSys::VirtualFile> nca_files;
 
-    // Get all installed IDs.
     size_t total_size = 0;
     for (auto nca_provider : content_providers) {
         const auto entries = nca_provider->ListEntriesFilter();
@@ -293,7 +224,6 @@ inline std::vector<std::string> VerifyInstalledContents(
         }
     }
 
-    // Declare a list of file names which failed to verify.
     std::vector<std::string> failed;
 
     size_t processed_size = 0;
@@ -303,7 +233,6 @@ inline std::vector<std::string> VerifyInstalledContents(
         return !cancelled;
     };
 
-    // Using the NCA loader, determine if all NCAs are valid.
     for (auto& nca_file : nca_files) {
         Loader::AppLoader_NCA nca_loader(nca_file);
 
@@ -340,15 +269,6 @@ inline std::vector<std::string> VerifyInstalledContents(
     return failed;
 }
 
-/**
- * \brief Verifies the contents of a given game
- * \param system Reference to the system instance
- * \param game_path Patch to the game file
- * \param callback Callback to report the progress of the installation. The first size_t
- * parameter is the total size of the installed contents and the second is the current progress. If
- * you return true to the callback, it will cancel the installation as soon as possible.
- * \return GameVerificationResult representing how the verification process finished
- */
 inline GameVerificationResult VerifyGameContents(
     Core::System& system, const std::string& game_path,
     const std::function<bool(size_t, size_t)>& callback) {
@@ -375,11 +295,8 @@ inline GameVerificationResult VerifyGameContents(
     return GameVerificationResult::Success;
 }
 
-/**
- * Checks if the keys required for decrypting firmware and games are available
- */
 inline bool AreKeysPresent() {
     return !Core::Crypto::KeyManager::Instance().BaseDeriveNecessary();
 }
 
-} // namespace ContentManager
+}

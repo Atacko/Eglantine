@@ -80,4 +80,4 @@ private:
     VirtualDir parent;
 };
 
-} // namespace FileSys
+}

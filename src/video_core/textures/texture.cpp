@@ -27,7 +27,7 @@ float SrgbToLinear(u32 value) {
     return std::pow((encoded + 0.055f) / 1.055f, 2.4f);
 }
 
-} // Anonymous namespace
+}
 
 std::array<float, 4> TSCEntry::BorderColor() const noexcept {
     return border_color;
@@ -73,7 +73,7 @@ bool UsesHeaderByteOffsetHandles(bool native_tiling) {
            Settings::GetCurrentProgramID() == Common::GameIds::SwitchSportsResortProgramId;
 }
 
-} // namespace Tegra::Texture
+}
 
 size_t std::hash<TICEntry>::operator()(const TICEntry& tic) const noexcept {
     return Common::CityHash64(reinterpret_cast<const char*>(&tic), sizeof tic);

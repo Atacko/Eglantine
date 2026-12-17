@@ -31,7 +31,7 @@ std::optional<u64> GetTitleIDForProcessID(Core::System& system, u64 process_id) 
 
     return (*iter)->GetProgramId();
 }
-} // Anonymous namespace
+}
 
 ARP_R::ARP_R(Core::System& system_, const ARPManager& manager_)
     : ServiceFramework{system_, "arp:r"}, manager{manager_} {
@@ -231,7 +231,6 @@ private:
             return;
         }
 
-        // TODO: Can this be a span?
         control = ctx.ReadBufferCopy();
 
         IPC::ResponseBuilder rb{ctx, 2};
@@ -303,4 +302,4 @@ void ARP_W::UnregisterApplicationInstance(HLERequestContext& ctx) {
     rb.Push(manager.Unregister(*title_id));
 }
 
-} // namespace Service::Glue
+}

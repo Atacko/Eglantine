@@ -13,4 +13,4 @@ struct RasterizerDownloadArea {
     bool preemtive;
 };
 
-} // namespace VideoCore
+}

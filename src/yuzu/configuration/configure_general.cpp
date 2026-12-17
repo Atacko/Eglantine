@@ -79,8 +79,6 @@ void ConfigureGeneral::Setup(const ConfigurationShared::Builder& builder) {
 
     push(UISettings::values.linkage.by_category[Settings::Category::UiGeneral]);
 #ifdef ENABLE_UPDATE_CHECKER
-    // Release candidates now belong to Stable, and "Auto" is no longer offered: show such values
-    // as the options that stand for them.
     auto& channel = UISettings::values.update_channel;
     if (channel.GetValue() == Settings::UpdateChannel::Unset ||
         channel.GetValue() == Settings::UpdateChannel::ReleaseCandidate) {
@@ -154,7 +152,6 @@ void ConfigureGeneral::Setup(const ConfigurationShared::Builder& builder) {
         ui->updates_widget->layout()->addWidget(widget);
     }
 #ifdef ENABLE_UPDATE_CHECKER
-    // Checks what the settings show, before they are applied.
     const auto choice = [channel_widget, variant_widget] {
         const auto selected = [](ConfigurationShared::Widget* widget, auto fallback) {
             using Enum = decltype(fallback);
@@ -174,7 +171,6 @@ void ConfigureGeneral::Setup(const ConfigurationShared::Builder& builder) {
     }
 #endif
 
-    // Updates get their own tab under General.
     updates_page = std::make_unique<QWidget>();
     auto* const updates_layout = new QVBoxLayout(updates_page.get());
     updates_layout->addWidget(ui->UpdatesGroupBox);
@@ -194,7 +190,6 @@ QWidget* ConfigureGeneral::UpdatesPage() const {
     return updates_page.get();
 }
 
-// Called to set the callback when resetting settings to defaults
 void ConfigureGeneral::SetResetCallback(std::function<void()> callback) {
     reset_callback = std::move(callback);
 }

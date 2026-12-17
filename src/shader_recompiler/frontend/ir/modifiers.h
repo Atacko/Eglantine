@@ -13,18 +13,18 @@
 namespace Shader::IR {
 
 enum class FmzMode : u8 {
-    DontCare, // Not specified for this instruction
-    FTZ,      // Flush denorms to zero, NAN is propagated (D3D11, NVN, GL, VK)
-    FMZ,      // Flush denorms to zero, x * 0 == 0 (D3D9)
-    None,     // Denorms are not flushed, NAN is propagated (nouveau)
+    DontCare,
+    FTZ,
+    FMZ,
+    None,
 };
 
 enum class FpRounding : u8 {
-    DontCare, // Not specified for this instruction
-    RN,       // Round to nearest even,
-    RM,       // Round towards negative infinity
-    RP,       // Round towards positive infinity
-    RZ,       // Round towards zero
+    DontCare,
+    RN,
+    RM,
+    RP,
+    RZ,
 };
 
 struct FpControl {
@@ -46,11 +46,8 @@ union TextureInstInfo {
     BitField<25, 2, u32> num_derivatives;
     BitField<27, 3, ImageFormat> image_format;
     BitField<30, 1, u32> ndv_is_active;
-    /// Only meaningful for the sampled-texture family (ImageSampleImplicitLod, ImageFetch,
-    /// ImageGather, etc.); unused/zero for storage-image opcodes, which carry their own
-    /// is_integer via ImageDescriptor/ImageBufferDescriptor instead.
     BitField<31, 1, u32> is_integer;
 };
 static_assert(sizeof(TextureInstInfo) <= sizeof(u32));
 
-} // namespace Shader::IR
+}

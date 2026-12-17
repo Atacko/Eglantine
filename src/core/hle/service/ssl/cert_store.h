@@ -42,4 +42,4 @@ private:
     std::map<CaCertificateId, Certificate> m_certs;
 };
 
-} // namespace Service::SSL
+}

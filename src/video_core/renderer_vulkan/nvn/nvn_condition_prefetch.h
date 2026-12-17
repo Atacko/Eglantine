@@ -1,14 +1,6 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Render-condition predicates computed ahead of their SetRenderEnableConditional (the recorder's
-// PrefetchConditions, nvn_exec.cpp; tests: src/tests/nvn/condition_prefetch.cpp).
-//
-// A predicate computed at an earlier point of the command buffer is the one a later condition
-// would compute at its own point exactly when nothing wrote either counter of its report pair in
-// between and its scratch slot still holds it. The recorder reports every write that may reach
-// pool bytes (`Invalidate`, or `Clear` when it cannot say which bytes), and the slot ring position
-// (`DropRecycled`); a condition finds its predicate only if it compares the same pair (`Find`).
 
 #pragma once
 
@@ -24,24 +16,20 @@ struct Pool;
 
 class ConditionPrefetch {
 public:
-    /// Bytes of one counter a condition compares (the first u64 of an NVNcounterData).
     static constexpr u64 COUNTER_BYTES = 8;
-    /// Writes up to this many 8-byte granules are checked granule by granule; longer ones look at
-    /// every predicate of the pool.
     static constexpr u64 GRANULE_CHECK_LIMIT = 64;
 
     struct Entry {
-        u64 address; ///< guest address of the report pair (the condition's operand)
-        u32 mode;    ///< NVN conditional render mode (0 equal, 1 not equal)
-        u32 slot;    ///< byte offset of the predicate's scratch slot
-        u64 position; ///< CounterEngine::SlotsAllocated() position of that slot
+        u64 address;
+        u32 mode;
+        u32 slot;
+        u64 position;
         const Pool* pool_a;
         u64 offset_a;
         const Pool* pool_b;
         u64 offset_b;
     };
 
-    /// Adds the predicate of (address, mode), replacing an older one.
     void Add(const Entry& entry) {
         const u64 key = Key(entry.address, entry.mode);
         if (const auto it = entries.find(key); it != entries.end()) {
@@ -53,7 +41,6 @@ public:
         Index(entry, +1);
     }
 
-    /// The predicate of (address, mode) if it compares this very pair, else nullptr.
     [[nodiscard]] const Entry* Find(u64 address, u32 mode, const Pool* pool_a, u64 offset_a,
                                     const Pool* pool_b, u64 offset_b) const {
         const auto it = entries.find(Key(address, mode));
@@ -72,8 +59,6 @@ public:
         return entries.contains(Key(address, mode));
     }
 
-    /// Bytes [offset, offset + size) of `pool` may have changed (size 0 counts as 1): drops every
-    /// predicate whose pair reads one of them.
     void Invalidate(const Pool& pool, u64 offset, u64 size) {
         if (entries.empty()) {
             return;
@@ -102,8 +87,6 @@ public:
         });
     }
 
-    /// The ring handed out `allocated` slots so far, of `ring_slots`: drops the predicates whose
-    /// slot it has come back to.
     void DropRecycled(u64 allocated, u64 ring_slots) {
         EraseIf([&](const Entry& e) { return allocated > e.position + ring_slots; });
     }
@@ -175,11 +158,8 @@ private:
     }
 
     std::unordered_map<u64, Entry> entries;
-    /// Counters indexed per pool and per 8-byte granule (both counters of every predicate): a
-    /// write to a pool without predicates, or a short write that no counter overlaps, costs a
-    /// lookup or a few.
     std::unordered_map<const Pool*, u32> per_pool;
     std::unordered_map<GranuleKey, u32, GranuleHash> granules;
 };
 
-} // namespace Vulkan::Nvn
+}

@@ -25,12 +25,6 @@ static constexpr std::size_t GetSizeOfResponseType(Type t) {
 
 namespace Response {
 
-/**
- * Returns Type if the packet is valid, else none
- *
- * Note: Modifies the buffer to zero out the crc (since that's the easiest way to check without
- * copying the buffer)
- */
 std::optional<Type> Validate(u8* data, std::size_t size) {
     if (size < sizeof(Header)) {
         return std::nullopt;
@@ -50,10 +44,6 @@ std::optional<Type> Validate(u8* data, std::size_t size) {
         return std::nullopt;
     }
 
-    // Packet size must equal sizeof(Header) + sizeof(Data)
-    // and also verify that the packet info mentions the correct size. Since the spec includes the
-    // type of the packet as part of the data, we need to include it in size calculations here
-    // ie: payload_length == sizeof(T) + sizeof(Type)
     const std::size_t data_len = GetSizeOfResponseType(header.type);
     if (header.payload_length != data_len + sizeof(Type) || size < data_len + sizeof(Header)) {
         LOG_ERROR(
@@ -65,7 +55,6 @@ std::optional<Type> Validate(u8* data, std::size_t size) {
 
     const u32 crc32 = header.crc;
     boost::crc_32_type result;
-    // zero out the crc in the buffer and then run the crc against it
     std::memset(&data[offsetof(Header, crc)], 0, sizeof(u32_le));
 
     result.process_bytes(data, data_len + sizeof(Header));
@@ -75,6 +64,6 @@ std::optional<Type> Validate(u8* data, std::size_t size) {
     }
     return header.type;
 }
-} // namespace Response
+}
 
-} // namespace InputCommon::CemuhookUDP
+}

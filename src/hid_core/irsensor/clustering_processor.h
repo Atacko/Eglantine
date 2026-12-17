@@ -14,7 +14,7 @@ class System;
 
 namespace Core::HID {
 class EmulatedController;
-} // namespace Core::HID
+}
 
 namespace Service::IRS {
 class ClusteringProcessor final : public ProcessorBase {
@@ -23,16 +23,12 @@ public:
                                  std::size_t npad_index);
     ~ClusteringProcessor() override;
 
-    // Called when the processor is initialized
     void StartProcessor() override;
 
-    // Called when the processor is suspended
     void SuspendProcessor() override;
 
-    // Called when the processor is stopped
     void StopProcessor() override;
 
-    // Sets config parameters of the camera
     void SetConfig(Core::IrSensor::PackedClusteringProcessorConfig config);
 
 private:
@@ -40,7 +36,6 @@ private:
     static constexpr std::size_t width = 320;
     static constexpr std::size_t height = 240;
 
-    // This is nn::irsensor::ClusteringProcessorConfig
     struct ClusteringProcessorConfig {
         Core::IrSensor::CameraConfig camera_config;
         Core::IrSensor::IrsRect window_of_interest;
@@ -53,7 +48,6 @@ private:
     static_assert(sizeof(ClusteringProcessorConfig) == 0x30,
                   "ClusteringProcessorConfig is an invalid size");
 
-    // This is nn::irsensor::AdaptiveClusteringProcessorConfig
     struct AdaptiveClusteringProcessorConfig {
         Core::IrSensor::AdaptiveClusteringMode mode;
         Core::IrSensor::AdaptiveClusteringTargetDistance target_distance;
@@ -61,7 +55,6 @@ private:
     static_assert(sizeof(AdaptiveClusteringProcessorConfig) == 0x8,
                   "AdaptiveClusteringProcessorConfig is an invalid size");
 
-    // This is nn::irsensor::ClusteringData
     struct ClusteringData {
         f32 average_intensity;
         Core::IrSensor::IrsCentroid centroid;
@@ -70,7 +63,6 @@ private:
     };
     static_assert(sizeof(ClusteringData) == 0x18, "ClusteringData is an invalid size");
 
-    // This is nn::irsensor::ClusteringProcessorState
     struct ClusteringProcessorState {
         s64 sampling_number;
         u64 timestamp;
@@ -99,7 +91,6 @@ private:
     u8 GetPixel(const std::vector<u8>& data, std::size_t x, std::size_t y) const;
     void SetPixel(std::vector<u8>& data, std::size_t x, std::size_t y, u8 value);
 
-    // Sets config parameters of the camera
     void SetDefaultConfig();
 
     ClusteringSharedMemory* shared_memory = nullptr;
@@ -112,4 +103,4 @@ private:
 
     Core::System& system;
 };
-} // namespace Service::IRS
+}

@@ -14,4 +14,4 @@ namespace Service::MNPP {
 
 void LoopProcess(Core::System& system);
 
-} // namespace Service::MNPP
+}

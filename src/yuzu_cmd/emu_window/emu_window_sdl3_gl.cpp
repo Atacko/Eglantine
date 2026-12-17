@@ -29,7 +29,7 @@ namespace {
 void* SDLGLGetProcAddress(const char* proc_name) {
     return reinterpret_cast<void*>(SDL_GL_GetProcAddress(proc_name));
 }
-} // Anonymous namespace
+}
 
 class SDLGLContext : public Core::Frontend::GraphicsContext {
 public:
@@ -70,7 +70,6 @@ private:
 bool EmuWindow_SDL3_GL::SupportsRequiredGLExtensions() {
     std::vector<std::string_view> unsupported_ext{};
 #ifdef HAS_OPENGL
-    // Extensions required to support some texture formats.
     if (!GLAD_GL_EXT_texture_compression_s3tc)
         unsupported_ext.push_back("EXT_texture_compression_s3tc");
     if (!GLAD_GL_ARB_texture_compression_rgtc)

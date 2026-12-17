@@ -6,7 +6,6 @@ package org.yuzu.yuzu_emu.features.settings.model
 import org.yuzu.yuzu_emu.utils.NativeConfig
 
 enum class FloatSetting(override val key: String) : AbstractFloatSetting {
-    // No float settings currently exist
     EMPTY_SETTING("");
 
     override fun getFloat(needsGlobal: Boolean): Float = NativeConfig.getFloat(key, false)

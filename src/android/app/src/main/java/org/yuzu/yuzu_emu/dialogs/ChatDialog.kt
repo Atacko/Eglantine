@@ -26,8 +26,8 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 class ChatMessage(
-    val nickname: String, // This is the common name youll see on private servers
-    val username: String, // Username is the community/forum username
+    val nickname: String,
+    val username: String,
     val message: String,
     val timestamp: String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 )
@@ -44,9 +44,6 @@ class ChatDialog(context: Context) : BottomSheetDialog(context) {
         }
     }
 
-    // TODO(alekpop, crueter): Top drawer for message notifications, perhaps use system notifs?
-    // TODO(alekpop, crueter): Context menu actions for chat users
-    // TODO(alekpop, crueter): Block users (depends on the above)
     @SuppressLint("NotifyDataSetChanged")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

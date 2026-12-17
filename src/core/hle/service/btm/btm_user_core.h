@@ -13,7 +13,7 @@
 namespace Kernel {
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Core {
 class System;
@@ -47,4 +47,4 @@ private:
     Kernel::KEvent* config_event;
 };
 
-} // namespace Service::BTM
+}

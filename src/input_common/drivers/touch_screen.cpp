@@ -20,7 +20,6 @@ TouchScreen::TouchScreen(std::string input_engine_) : InputEngine(std::move(inpu
 void TouchScreen::TouchMoved(float x, float y, std::size_t finger_id) {
     const auto index = GetIndexFromFingerId(finger_id);
     if (!index) {
-        // Touch doesn't exist handle it as a new one
         TouchPressed(x, y, finger_id);
         return;
     }
@@ -33,13 +32,11 @@ void TouchScreen::TouchMoved(float x, float y, std::size_t finger_id) {
 
 void TouchScreen::TouchPressed(float x, float y, std::size_t finger_id) {
     if (GetIndexFromFingerId(finger_id)) {
-        // Touch already exist. Just update the data
         TouchMoved(x, y, finger_id);
         return;
     }
     const auto index = GetNextFreeIndex();
     if (!index) {
-        // No free entries. Ignore input
         return;
     }
     const auto i = index.value();
@@ -104,4 +101,4 @@ void TouchScreen::ReleaseAllTouch() {
     }
 }
 
-} // namespace InputCommon
+}

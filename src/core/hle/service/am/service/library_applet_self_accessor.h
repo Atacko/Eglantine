@@ -84,4 +84,4 @@ private:
     const std::shared_ptr<AppletDataBroker> m_broker;
 };
 
-} // namespace Service::AM
+}

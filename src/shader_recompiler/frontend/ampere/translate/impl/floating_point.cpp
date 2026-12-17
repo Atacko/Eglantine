@@ -46,7 +46,7 @@ namespace {
     };
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::FFMA(const Instruction& insn) {
     const u32 dest = insn.Bits(16, 8);
@@ -163,7 +163,6 @@ void TranslatorVisitor::MUFU(const Instruction& insn) {
     }();
 
     if (op == 0U || op == 1U) {
-        // SM70+ MUFU.COS/SIN accept angles in turns (1/2pi * radians).
         src = ir.FPMul(src, ir.Imm32(std::bit_cast<f32>(0x40c90fdbU)));
     }
 
@@ -288,4 +287,4 @@ void TranslatorVisitor::FSETP(const Instruction& insn) {
     SetP(insn.Bits(84, 3), res_b);
 }
 
-} // namespace Shader::Ampere
+}

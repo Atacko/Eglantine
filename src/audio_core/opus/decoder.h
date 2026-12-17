@@ -52,4 +52,4 @@ private:
     bool decode_object_initialized{false};
 };
 
-} // namespace AudioCore::OpusDecoder
+}

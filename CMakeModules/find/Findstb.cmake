@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # SPDX-FileCopyrightText: 2023 Alexandre Bouvier <contact@amb.tf>
-#
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 find_path(stb_image_INCLUDE_DIR stb_image.h PATH_SUFFIXES stb)

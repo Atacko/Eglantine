@@ -29,8 +29,8 @@ IAllSystemAppletProxiesService::IAllSystemAppletProxiesService(Core::System& sys
         {350, D<&IAllSystemAppletProxiesService::OpenSystemApplicationProxy>, "OpenSystemApplicationProxy"},
         {400, nullptr, "CreateSelfLibraryAppletCreatorForDevelop"},
         {410, nullptr, "GetSystemAppletControllerForDebug"},
-        {450, D<&IAllSystemAppletProxiesService::GetSystemProcessCommonFunctions>, "GetSystemProcessCommonFunctions"}, // 19.0.0+
-        {460, D<&IAllSystemAppletProxiesService::GetAppletAlternativeFunctions>, "GetAppletAlternativeFunctions"}, // 20.0.0+
+        {450, D<&IAllSystemAppletProxiesService::GetSystemProcessCommonFunctions>, "GetSystemProcessCommonFunctions"},
+        {460, D<&IAllSystemAppletProxiesService::GetAppletAlternativeFunctions>, "GetAppletAlternativeFunctions"},
         {1000, nullptr, "GetDebugFunctions"},
     };
     // clang-format on
@@ -114,7 +114,6 @@ Result IAllSystemAppletProxiesService::OpenLibraryAppletProxyOld(
 Result IAllSystemAppletProxiesService::GetSystemProcessCommonFunctions() {
     LOG_DEBUG(Service_AM, "(STUBBED) called.");
 
-    // TODO (jarrodnorwell)
 
     R_SUCCEED();
 }
@@ -122,7 +121,6 @@ Result IAllSystemAppletProxiesService::GetSystemProcessCommonFunctions() {
 Result IAllSystemAppletProxiesService::GetAppletAlternativeFunctions() {
     LOG_DEBUG(Service_AM, "(STUBBED) called.");
 
-    // TODO (maufeat)
 
     R_SUCCEED();
 }
@@ -132,4 +130,4 @@ std::shared_ptr<Applet> IAllSystemAppletProxiesService::GetAppletFromProcessId(
     return m_window_system.GetByAppletResourceUserId(process_id.pid);
 }
 
-} // namespace Service::AM
+}

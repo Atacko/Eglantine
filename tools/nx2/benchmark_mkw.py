@@ -18,11 +18,9 @@ import re
 import subprocess
 from pathlib import Path
 
-# The map cursor ring is the only large cluster of saturated yellow pixels.
 RING_MIN_RED = 235
 RING_MIN_GREEN = 195
 RING_MAX_BLUE = 70
-# The card is a white panel; its name strip sits just above (sometimes beside) the ring.
 CARD_OFFSETS = (
     (-100, -90, 100, -40),
     (-100, -150, 100, -95),
@@ -448,7 +446,6 @@ def menu_select(client, target, limit=24):
         name, y = selected_menu_item(screenshot(client))
         if matches(name):
             return True
-        # Row banners sit at fixed heights; use the position when OCR cannot read the row.
         known = {"singleplayer": 96, "timetrials": 364}
         if wanted in known and abs(y - known[wanted]) <= 10:
             return True
@@ -474,7 +471,6 @@ def stick_frames(client, dx, dy, frames):
 
 
 def grid_frames(milliseconds):
-    # The map runs near 20 presented frames a second in the benchmark and the lab.
     return max(1, round(milliseconds * 20 / 1000))
 
 
@@ -507,7 +503,6 @@ def grid_select(client, table, name, attempts=14):
         png = screenshot(client)
         if read_card_name(png, names) == name:
             return True
-        # Nudge around the calibrated point when the replay fell one or two steps off.
         offsets = ((0, -1), (0, 1), (1, 0), (-1, 0), (1, -1), (-1, 1))
         dx, dy = offsets[attempt % len(offsets)]
         stick_frames(client, dx, dy, step)

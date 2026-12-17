@@ -24,7 +24,6 @@ import org.yuzu.yuzu_emu.features.settings.model.Settings
 object ThemeHelper {
     const val SYSTEM_BAR_ALPHA = 0.9f
 
-    // Listener that detects if the theme keys are being changed from the setting menu and recreates the activity
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private val preferences = PreferenceManager.getDefaultSharedPreferences(
         YuzuApplication.appContext
@@ -43,9 +42,6 @@ object ThemeHelper {
             }
         }
 
-        // Using a specific night mode check because this could apply incorrectly when using the
-        // light app mode, dark system mode, and black backgrounds. Launching the settings activity
-        // will then show light mode colors/navigation bars but with black backgrounds.
         if (BooleanSetting.BLACK_BACKGROUNDS.getBoolean() && isNightMode(activity)) {
             activity.setTheme(R.style.ThemeOverlay_Yuzu_Dark)
         }

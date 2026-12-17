@@ -58,4 +58,4 @@ private:
     bool m_readable_event_destroyed{};
 };
 
-} // namespace Kernel
+}

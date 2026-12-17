@@ -19,13 +19,12 @@
 
 namespace VideoCommon::Nx2JobStats {
 
-// EDEN_NX2_GPU_JOB_STATS=1: what the nx2:gpu memory jobs cost, logged every 5 seconds.
 enum class Kind : size_t {
-    Register,   ///< handler of 101 (CreateGpuAccessibleMemory)
-    Map,        ///< handler of 211 (NormalMapGpuMemory4K)
-    Unmap,      ///< handler of 213 and 102 (unmap, destroy)
-    SignalWait, ///< from queueing an unmap/destroy's event to the back running it: what the guest waits
-    FrontDrain, ///< the split front draining the back for a GPU map/unmap command
+    Register,
+    Map,
+    Unmap,
+    SignalWait,
+    FrontDrain,
     Count,
 };
 inline constexpr std::array<const char*, static_cast<size_t>(Kind::Count)> names{
@@ -70,12 +69,11 @@ inline void Note(Kind kind, std::chrono::nanoseconds elapsed) {
                             n, n ? 1e-6 * static_cast<double>(total) / static_cast<double>(n) : 0.0,
                             1e-6 * static_cast<double>(max));
     }
-    if (due != 0) { // the first call only starts the window
+    if (due != 0) {
         LOG_INFO(HW_GPU, "nx2:gpu jobs, last 5 s: {}", line);
     }
 }
 
-/// Times its scope when the statistics are on.
 class Timer {
 public:
     explicit Timer(Kind kind_) : kind{kind_}, enabled{Enabled()} {
@@ -98,16 +96,15 @@ private:
 };
 
 
-// EDEN_NX2_COND_STATS=1: why the host conditional-rendering path gave up (see ProcessQueryCondition).
 enum class CondReason : size_t {
-    Override, ///< render_enable_override is not UseRenderEnable
-    TrueFalse, ///< mode True/False: nothing to compare
-    NoExtension, ///< no VK_EXT_conditional_rendering
-    FoundQuery, ///< a compared address is a tracked query (counted per address, 0..2 per condition)
-    FoundBuffer, ///< a compared address is GPU-modified in the buffer cache
-    NoneTracked, ///< neither address is a query or GPU-written buffer
-    NotDirty, ///< tracked, but nothing newer than the guest's copy
-    Accepted, ///< the host path took the condition
+    Override,
+    TrueFalse,
+    NoExtension,
+    FoundQuery,
+    FoundBuffer,
+    NoneTracked,
+    NotDirty,
+    Accepted,
     Count,
 };
 inline constexpr std::array<const char*, static_cast<size_t>(CondReason::Count)> cond_names{
@@ -124,4 +121,4 @@ inline void CondNote(CondReason reason) {
     }
 }
 
-} // namespace VideoCommon::Nx2JobStats
+}

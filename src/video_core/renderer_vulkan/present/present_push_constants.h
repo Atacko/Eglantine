@@ -31,4 +31,4 @@ struct PresentPushConstants {
 
 static_assert(sizeof(PresentPushConstants) <= 128, "Push constants are too large");
 
-} // namespace Vulkan
+}

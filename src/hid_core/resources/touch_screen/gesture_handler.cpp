@@ -57,14 +57,12 @@ bool GestureHandler::NeedsUpdate() {
         return true;
     }
 
-    // Update if coordinates change
     for (size_t id = 0; id < MaxPoints; id++) {
         if (gesture.points[id] != last_gesture.points[id]) {
             return true;
         }
     }
 
-    // Update on press and hold event after 0.5 seconds
     if (last_gesture_state.type == GestureType::Touch && last_gesture_state.point_count == 1 &&
         time_difference > PressDelay) {
         return enable_press_and_tap;
@@ -79,7 +77,6 @@ void GestureHandler::UpdateGestureState(GestureState& next_state, s64 timestamp)
     GestureType type = GestureType::Idle;
     GestureAttribute attributes{};
 
-    // Reset next state to default
     next_state.sampling_number = last_gesture_state.sampling_number + 1;
     next_state.delta = {};
     next_state.vel_x = 0;
@@ -98,7 +95,6 @@ void GestureHandler::UpdateGestureState(GestureState& next_state, s64 timestamp)
         EndGesture(next_state, type, attributes);
     }
 
-    // Apply attributes
     next_state.detection_count = gesture.detection_count;
     next_state.type = type;
     next_state.attributes = attributes;
@@ -113,7 +109,6 @@ void GestureHandler::NewGesture(GestureType& type, GestureAttribute& attributes)
     gesture.detection_count++;
     type = GestureType::Touch;
 
-    // New touch after cancel is not considered new
     if (last_gesture_state.type != GestureType::Cancel) {
         attributes.is_new_touch.Assign(1);
         enable_press_and_tap = true;
@@ -121,7 +116,6 @@ void GestureHandler::NewGesture(GestureType& type, GestureAttribute& attributes)
 }
 
 void GestureHandler::UpdateExistingGesture(GestureState& next_state, GestureType& type) {
-    // Promote to pan type if touch moved
     for (size_t id = 0; id < MaxPoints; id++) {
         if (gesture.points[id] != last_gesture.points[id]) {
             type = GestureType::Pan;
@@ -129,7 +123,6 @@ void GestureHandler::UpdateExistingGesture(GestureState& next_state, GestureType
         }
     }
 
-    // Number of fingers changed cancel the last event and clear data
     if (gesture.active_points != last_gesture.active_points) {
         type = GestureType::Cancel;
         enable_press_and_tap = false;
@@ -139,13 +132,11 @@ void GestureHandler::UpdateExistingGesture(GestureState& next_state, GestureType
         return;
     }
 
-    // Calculate extra parameters of panning
     if (type == GestureType::Pan) {
         UpdatePanEvent(next_state, type);
         return;
     }
 
-    // Promote to press type
     if (last_gesture_state.type == GestureType::Touch) {
         type = GestureType::Press;
     }
@@ -203,7 +194,6 @@ void GestureHandler::UpdatePanEvent(GestureState& next_state, GestureType& type)
     next_state.vel_y = static_cast<f32>(next_state.delta.y) / time_difference;
     last_pan_time_difference = time_difference;
 
-    // Promote to pinch type
     if (std::abs(gesture.average_distance - last_gesture.average_distance) > PinchThreshold) {
         type = GestureType::Pinch;
         next_state.scale = gesture.average_distance / last_gesture.average_distance;
@@ -211,7 +201,6 @@ void GestureHandler::UpdatePanEvent(GestureState& next_state, GestureType& type)
 
     const f32 angle_between_two_lines = std::atan((gesture.angle - last_gesture.angle) /
                                                   (1 + (gesture.angle * last_gesture.angle)));
-    // Promote to rotate type
     if (std::abs(angle_between_two_lines) > AngleThreshold) {
         type = GestureType::Rotate;
         next_state.scale = 0;
@@ -227,13 +216,11 @@ void GestureHandler::EndPanEvent(GestureState& next_state, GestureType& type) {
     const f32 curr_vel =
         std::sqrt((next_state.vel_x * next_state.vel_x) + (next_state.vel_y * next_state.vel_y));
 
-    // Set swipe event with parameters
     if (curr_vel > SwipeThreshold) {
         SetSwipeEvent(next_state, type);
         return;
     }
 
-    // End panning without swipe
     type = GestureType::Complete;
     next_state.vel_x = 0;
     next_state.vel_y = 0;
@@ -261,4 +248,4 @@ void GestureHandler::SetSwipeEvent(GestureState& next_state, GestureType& type) 
     next_state.direction = GestureDirection::Up;
 }
 
-} // namespace Service::HID
+}

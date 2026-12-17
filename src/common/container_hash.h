@@ -22,10 +22,6 @@
 
 namespace Common {
 
-/// The default hash of Common::unordered_map/set. std::hash of an integer or a pointer is a
-/// byte-wise FNV-1a on MSVC, and boost's flat containers mix a hash that does not say it
-/// avalanches anyway: pass those keys through (the GPU thread's page maps looked keys up
-/// tens of thousands of times a second with it). Other keys keep std::hash.
 template <class Key>
 struct FastHash : std::hash<Key> {};
 
@@ -86,15 +82,13 @@ struct HashCombineImpl<64> {
         h ^= k;
         h *= m;
 
-        // Completely arbitrary number, to prevent 0's
-        // from hashing to 0.
         h += 0xe6546b64;
 
         return h;
     }
 };
 
-} // namespace detail
+}
 
 template <typename T>
     requires std::is_unsigned_v<T>
@@ -129,7 +123,7 @@ std::size_t HashValue(const std::vector<T, Allocator>& v) {
     return HashRange(v.cbegin(), v.cend());
 }
 
-} // namespace Common
+}
 
 namespace std {
 
@@ -152,4 +146,4 @@ struct hash<std::pair<A, B>> {
     }
 };
 
-} // namespace std
+}

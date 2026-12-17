@@ -36,13 +36,13 @@ IRemoteStorageController::IRemoteStorageController(Core::System& system_)
         {23, nullptr, "TouchSecondarySave"},
         {24, nullptr, "GetSecondarySaveDataInfo"},
         {25, nullptr, "RegisterDownloadSaveDataTransferTaskForAutonomyRegistration"},
-        {26, nullptr, "Unknown26"}, //20.0.0+
-        {27, D<&IRemoteStorageController::GetDataInfo>, "GetDataInfoV2"}, //20.0.0+
-        {28, nullptr, "Unknown28"}, //20.0.0+
-        {29, nullptr, "Unknown29"}, //21.0.0+
-        {800, nullptr, "Unknown800"}, //20.0.0+
+        {26, nullptr, "Unknown26"},
+        {27, D<&IRemoteStorageController::GetDataInfo>, "GetDataInfoV2"},
+        {28, nullptr, "Unknown28"},
+        {29, nullptr, "Unknown29"},
+        {800, nullptr, "Unknown800"},
         {900, nullptr, "SetLoadedDataMissing"},
-        {901, nullptr, "Unknown901"}, //20.2.0+
+        {901, nullptr, "Unknown901"},
     };
     // clang-format on
 
@@ -73,4 +73,4 @@ Result IRemoteStorageController::GetDataInfo(Out<std::array<u8, 0x38>> out_data,
     R_SUCCEED();
 }
 
-} // namespace Service::OLSC
+}

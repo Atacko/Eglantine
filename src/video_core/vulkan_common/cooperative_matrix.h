@@ -8,9 +8,6 @@
 
 namespace Vulkan {
 
-/// EDEN_NX2_TENSOR: unset and "fast" run the game's tensor programs on the cooperative-matrix
-/// path; every other value keeps that path off ("stub" is a diagnostic that lowers them to a
-/// passthrough, the rest rejects them).
 constexpr bool TensorModeAllowsCooperativeMatrix(const char* mode) {
     return mode == nullptr || std::string_view{mode} == "fast";
 }
@@ -27,4 +24,4 @@ constexpr bool IsTensorMatrixShape(const VkCooperativeMatrixPropertiesNV& matrix
            matrix.DType == VK_COMPONENT_TYPE_FLOAT16_NV && matrix.scope == VK_SCOPE_SUBGROUP_NV;
 }
 
-} // namespace Vulkan
+}

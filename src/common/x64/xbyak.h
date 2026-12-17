@@ -11,7 +11,6 @@
 #include <initializer_list>
 #include "common/assert.h"
 
-// xbyak hates human beings
 #ifdef __GNUC__
 #pragma GCC diagnostic ignored "-Wconversion"
 #pragma GCC diagnostic ignored "-Wshadow"
@@ -21,7 +20,6 @@
 #pragma clang diagnostic ignored "-Wshadow"
 #endif
 
-// You must ensure this matches with src/common/x64/xbyak.h on root dir
 #include "common/container/unordered_map.h"
 #include "common/container/unordered_set.h"
 #include <boost/unordered_map.hpp>
@@ -75,7 +73,6 @@ constexpr inline std::bitset<32> ABI_ALL_XMMS(0xFFFF0000);
 constexpr inline Xbyak::Reg ABI_JIT_REG = Xbyak::util::rbx;
 #ifdef _WIN32
 
-// Microsoft x64 ABI
 constexpr inline Xbyak::Reg ABI_RETURN = Xbyak::util::rax;
 constexpr inline Xbyak::Reg ABI_PARAM1 = Xbyak::util::rcx;
 constexpr inline Xbyak::Reg ABI_PARAM2 = Xbyak::util::rdx;
@@ -83,14 +80,12 @@ constexpr inline Xbyak::Reg ABI_PARAM3 = Xbyak::util::r8;
 constexpr inline Xbyak::Reg ABI_PARAM4 = Xbyak::util::r9;
 
 constexpr inline std::bitset<32> ABI_ALL_CALLER_SAVED = BuildRegSet({
-    // GPRs
     Xbyak::util::rcx,
     Xbyak::util::rdx,
     Xbyak::util::r8,
     Xbyak::util::r9,
     Xbyak::util::r10,
     Xbyak::util::r11,
-    // XMMs
     Xbyak::util::xmm0,
     Xbyak::util::xmm1,
     Xbyak::util::xmm2,
@@ -100,7 +95,6 @@ constexpr inline std::bitset<32> ABI_ALL_CALLER_SAVED = BuildRegSet({
 });
 
 constexpr inline std::bitset<32> ABI_ALL_CALLEE_SAVED = BuildRegSet({
-    // GPRs
     Xbyak::util::rbx,
     Xbyak::util::rsi,
     Xbyak::util::rdi,
@@ -109,7 +103,6 @@ constexpr inline std::bitset<32> ABI_ALL_CALLEE_SAVED = BuildRegSet({
     Xbyak::util::r13,
     Xbyak::util::r14,
     Xbyak::util::r15,
-    // XMMs
     Xbyak::util::xmm6,
     Xbyak::util::xmm7,
     Xbyak::util::xmm8,
@@ -126,7 +119,6 @@ constexpr size_t ABI_SHADOW_SPACE = 0x20;
 
 #else
 
-// System V x86-64 ABI
 constexpr inline Xbyak::Reg ABI_RETURN = Xbyak::util::rax;
 constexpr inline Xbyak::Reg ABI_PARAM1 = Xbyak::util::rdi;
 constexpr inline Xbyak::Reg ABI_PARAM2 = Xbyak::util::rsi;
@@ -134,7 +126,6 @@ constexpr inline Xbyak::Reg ABI_PARAM3 = Xbyak::util::rdx;
 constexpr inline Xbyak::Reg ABI_PARAM4 = Xbyak::util::rcx;
 
 constexpr inline std::bitset<32> ABI_ALL_CALLER_SAVED = BuildRegSet({
-    // GPRs
     Xbyak::util::rcx,
     Xbyak::util::rdx,
     Xbyak::util::rdi,
@@ -143,7 +134,6 @@ constexpr inline std::bitset<32> ABI_ALL_CALLER_SAVED = BuildRegSet({
     Xbyak::util::r9,
     Xbyak::util::r10,
     Xbyak::util::r11,
-    // XMMs
     Xbyak::util::xmm0,
     Xbyak::util::xmm1,
     Xbyak::util::xmm2,
@@ -163,7 +153,6 @@ constexpr inline std::bitset<32> ABI_ALL_CALLER_SAVED = BuildRegSet({
 });
 
 constexpr inline std::bitset<32> ABI_ALL_CALLEE_SAVED = BuildRegSet({
-    // GPRs
     Xbyak::util::rbx,
     Xbyak::util::rbp,
     Xbyak::util::r12,
@@ -188,14 +177,12 @@ inline ABIFrameInfo ABI_CalculateFrameSize(std::bitset<32> regs, size_t rsp_alig
     size_t subtraction = 0;
     const auto xmm_count = (regs & ABI_ALL_XMMS).count();
     if (xmm_count) {
-        // If we have any XMMs to save, we must align the stack here.
         subtraction = rsp_alignment & 0xF;
     }
     subtraction += 0x10 * xmm_count;
     size_t xmm_base_subtraction = subtraction;
     subtraction += needed_frame_size;
     subtraction += ABI_SHADOW_SPACE;
-    // Final alignment.
     rsp_alignment -= subtraction;
     subtraction += rsp_alignment & 0xF;
 
@@ -242,7 +229,6 @@ inline void ABI_PopRegistersAndAdjustStack(Xbyak::CodeGenerator& code, std::bits
         code.add(code.rsp, frame_info.subtraction);
     }
 
-    // GPRs need to be popped in reverse order
     for (size_t j = 0; j < regs.size(); ++j) {
         const size_t i = regs.size() - j - 1;
         if (regs[i] && ABI_ALL_GPRS[i]) {
@@ -251,7 +237,6 @@ inline void ABI_PopRegistersAndAdjustStack(Xbyak::CodeGenerator& code, std::bits
     }
 }
 
-// Constants for use with cmpps/cmpss
 enum {
     CMP_EQ = 0,
     CMP_LT = 1,
@@ -275,10 +260,9 @@ inline void CallFarFunction(Xbyak::CodeGenerator& code, const T f) {
     if (IsWithin2G(uintptr_t(code.getCurr()), addr)) {
         code.call(f);
     } else {
-        // ABI_RETURN is a safe temp register to use before a call
         code.mov(ABI_RETURN, addr);
         code.call(ABI_RETURN);
     }
 }
 
-} // namespace Common::X64
+}

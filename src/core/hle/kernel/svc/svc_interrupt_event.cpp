@@ -22,4 +22,4 @@ Result CreateInterruptEvent64From32(Core::System& system, Handle* out_read_handl
     R_RETURN(CreateInterruptEvent(system, out_read_handle, interrupt_id, interrupt_type));
 }
 
-} // namespace Kernel::Svc
+}

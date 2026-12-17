@@ -39,4 +39,4 @@ public:
     friend class ArmDynarmic32;
 };
 
-} // namespace Core
+}

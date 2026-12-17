@@ -9,7 +9,6 @@
 
 namespace Service::HID {
 
-// This is nn::hid::DebugPadAttribute
 struct DebugPadAttribute {
     union {
         u32 raw{};
@@ -18,7 +17,6 @@ struct DebugPadAttribute {
 };
 static_assert(sizeof(DebugPadAttribute) == 0x4, "DebugPadAttribute is an invalid size");
 
-// This is nn::hid::DebugPadState
 struct DebugPadState {
     s64 sampling_number{};
     DebugPadAttribute attribute{};
@@ -28,4 +26,4 @@ struct DebugPadState {
 };
 static_assert(sizeof(DebugPadState) == 0x20, "DebugPadState is an invalid state");
 
-} // namespace Service::HID
+}

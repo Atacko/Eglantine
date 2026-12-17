@@ -37,13 +37,11 @@
 namespace Dynarmic::A64 {
 
 namespace {
-// Diagnostic (UserConfig::compile_origin_diagnostics): which JIT instances compiled each PC.
 void NoteCompileOrigin(const A64::LocationDescriptor& descriptor, unsigned instance) {
-    // Slots per PC: one per emulated core (instances of later processes share them).
     constexpr unsigned Slots = 8;
     struct Seen {
-        std::uint8_t cores{};                 ///< Slots that compiled this PC
-        std::uint64_t descriptors[Slots]{};   ///< Last full descriptor each slot compiled it with
+        std::uint8_t cores{};
+        std::uint64_t descriptors[Slots]{};
     };
     static std::mutex mutex;
     static std::unordered_map<std::uint64_t, Seen> compiled_by;
@@ -86,7 +84,7 @@ void NoteCompileOrigin(const A64::LocationDescriptor& descriptor, unsigned insta
 }
 
 std::atomic<unsigned> next_instance{};
-} // Anonymous namespace
+}
 
 using namespace Backend::X64;
 
@@ -135,7 +133,6 @@ public:
             return HaltReason::CodeGenerationFailure;
         }
         const CodePtr current_code_ptr = [this] {
-            // RSB optimization
             const u32 new_rsb_ptr = (jit_state.rsb_ptr - 1) & A64JitState::RSB_PTR_MASK;
             if (jit_state.GetUniqueHash() == jit_state.rsb_location_descriptors[new_rsb_ptr]) {
                 jit_state.rsb_ptr = new_rsb_ptr;
@@ -310,7 +307,6 @@ private:
     }
 
     void MarkCodeGenerationFailure(int error) {
-        // A failed emission can have partially patched the code cache.
         code_generation_failed = true;
         LOG_CRITICAL(Core_ARM, "Dynarmic A64 code generation failed at PC {:#x}: {}",
                      jit_state.pc, Xbyak::ConvertErrorToString(error));
@@ -334,7 +330,6 @@ private:
 
         constexpr size_t MINIMUM_REMAINING_CODESIZE = 1 * 1024 * 1024;
         if (block_of_code.SpaceRemaining() < MINIMUM_REMAINING_CODESIZE) {
-            // Immediately evacuate cache
             g_jit_stats.code_cache_full.fetch_add(1, std::memory_order_relaxed);
             next_usage_log_mib = 0;
             invalidate_entire_cache = true;
@@ -347,10 +342,8 @@ private:
             return nullptr;
         }
 
-        // JIT Compile
         const auto compile_start = std::chrono::steady_clock::now();
         const auto get_code = [this](u64 vaddr) { return conf.callbacks->MemoryReadCode(vaddr); };
-        // LocationDescriptor ctor() does important ops (like tflags) do not skip
         auto const arch_descriptor = A64::LocationDescriptor{descriptor};
         ir_block.Reset(arch_descriptor);
         A64::Translate(ir_block, arch_descriptor, get_code, {conf.define_unpredictable_behaviour, conf.wall_clock_cntpct});
@@ -540,4 +533,4 @@ std::string Jit::Disassemble() const {
     return impl->Disassemble();
 }
 
-}  // namespace Dynarmic::A64
+}

@@ -36,8 +36,6 @@ namespace Tegra {
 
 constexpr u32 MacroRegistersStart = 0xE00;
 
-// Compute dispatches, uploads and reports and DMA copies write the command lists
-// ReadGpuWrittenCommands reads. Plain native compute state (Frizti 99b3b49) does not.
 bool DmaPusher::IsMemoryWriter(const Engines::EngineInterface& engine, Engines::EngineTypes type,
                                u32 method) {
     if (method >= MacroRegistersStart) {
@@ -69,7 +67,6 @@ void DmaPusher::DispatchCalls() {
     if (front_lean) {
         dispatch_program_id = system.GetApplicationProcessProgramID();
     }
-    // The sub-index is kept: a channel suspended on a semaphore resumes inside its command list.
     dma_state.is_last_call = true;
     while (system.IsPoweredOn()) {
         if (!Step()) {
@@ -77,7 +74,6 @@ void DmaPusher::DispatchCalls() {
         }
     }
     if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
-        // Submits and releases signaled fences: their writes belong to the entries that queued them.
         split.Defer(
             [gpu = &system.GPU()] {
                 gpu->FlushCommands();
@@ -99,19 +95,14 @@ bool DmaPusher::Step() {
     if (!puller.ResumeAcquire(*this)) {
         return false;
     }
-    // Lists queued while the channel waited were read from memory, not as submitted: the game
-    // writes the commands a list runs before it releases the acquire, so the words at submit time
-    // could be older. Reading them as late as the parse is too late in Hyrule Warriors: Age of
-    // Imprisonment fights: a command ring the game had already refilled for a later frame, read
-    // as this frame's commands (methods on unbound subchannels, garbage QMDs, then a channel
-    // waiting forever on a release it never got). The acquire is released now, so the commands
-    // are written and the memory not yet reused: copy them here. EDEN_NX2_RESNAPSHOT=0: off.
     if (ResnapshotEnabled() && suspensions.load(std::memory_order_relaxed) != suspensions_before) {
         const u64 now = suspensions.load(std::memory_order_acquire);
+        size_t first_entry = dma_pushbuffer_subindex;
         for (CommandList& list : dma_pushbuffer) {
             if (!list.submitted_offsets.empty()) {
-                RefreshSnapshot(list, now);
+                RefreshSnapshot(list, now, first_entry);
             }
+            first_entry = 0;
         }
     }
 
@@ -150,14 +141,10 @@ bool DmaPusher::Step() {
     }
 
     if (header.size > 0) {
-        // The entry is the 5-word record of a DrawIndexedIndirect call the host GPU draws from
-        // guest memory (Maxwell3D::FrontTakeIndirectRecord): its words are not needed fresh.
         bool skip_record_read = false;
         if (header.sync && g_nx2_ampere.load(std::memory_order_relaxed)) {
             VideoCommon::GpuSplit::Get().NoteSync();
         }
-        // EDEN_NX2_FETCH_DRAIN=1: wait for the back before every entry, as before the split
-        // overlapped the two halves again.
         static const bool fetch_drain = std::getenv("EDEN_NX2_FETCH_DRAIN") != nullptr;
         if (fetch_drain && g_nx2_ampere.load(std::memory_order_relaxed)) {
             VideoCommon::GpuSplit::Get().Drain(VideoCommon::DrainSite::FetchDrain);
@@ -183,7 +170,6 @@ bool DmaPusher::Step() {
                             ->GetNativeMacroEngine()
                             .native_turing;
                     if (!front_3d_macro) {
-                        // The caches behind IsMemoryDirty belong to the split's back thread.
                         split.Defer(
                             [engine_state, memory = &memory_manager,
                              address = GPUVAddr{dma_state.dma_get}, bytes = words * sizeof(u32)] {
@@ -197,10 +183,6 @@ bool DmaPusher::Step() {
             }
         }
         if (command_resume_offset == 0) {
-            // A method's data continues across GP entries, whatever their level: title 4 ends a
-            // main entry after a macro's first word and supplies the remaining parameters in a
-            // 5-word subroutine entry. EDEN_NX2_PARK_SPLIT_METHODS restores the old guess (an
-            // entry elsewhere is a call that starts clean; resume where the split one ended).
             static const bool park_split_methods = std::getenv("EDEN_NX2_PARK_SPLIT_METHODS") != nullptr;
             if (g_nx2_ampere) {
                 if (static u32 split_logs{}; dma_state.method_count != 0 && split_logs < 64) {
@@ -218,12 +200,6 @@ bool DmaPusher::Step() {
                     LOG_DEBUG(HW_GPU, "  previous entry ends {:08x}; next entry starts {:08x}",
                               fmt::join(prev_words, " "), fmt::join(next_words, " "));
                 }
-                // Without the variable, an entry elsewhere is still a call when the split method
-                // is a register write (not a macro), the entry cannot be its rest, and the rest
-                // comes later in this submission right where the split entry ended: the call of
-                // #926 (OoT on Intel, method 0x4c7) was 6 words against 4 left. Macro parameters
-                // do stream through entries elsewhere: title 4's 5-word subroutine entry, and
-                // MKW's macro 0xe59, whose 381 words come in 1-, 5- and 24-word entries.
                 const bool park_call =
                     park_split_methods ||
                     (dma_state.method_count != 0 && dma_state.method < MacroRegistersStart &&
@@ -251,23 +227,12 @@ bool DmaPusher::Step() {
                 CheckSubmitHash(header, command_list.submit_hashes[dma_pushbuffer_subindex]);
             }
         }
-        // A resumed entry is read again: the words after the acquire may be new by now.
-        // A safe read flushes the caches, which belong to the split's back thread while it runs
-        // (the split only starts with unsafe reads; the settings can change mid-game).
         const bool use_safe = !VideoCommon::GpuSplit::Get().Active() &&
                               (Settings::IsDMALevelDefault() ? Settings::IsGPULevelHigh() : Settings::IsDMALevelSafe());
-        // The split's back marks the pages GPU work writes as it runs that work: a page first
-        // written by a dispatch or copy still queued for it reads as unwritten, and its words as
-        // stale (Fast Fusion's culling fills in instanced draws' arguments; stale ones asked for
-        // billions of instances and lost the device loading a race).
         bool gpu_written = !skip_record_read &&
             (front_lean
                  ? IsGpuWrittenCommandsFront(dma_state.dma_get, size_t{header.size} * sizeof(u32))
                  : IsGpuWrittenCommands(dma_state.dma_get, size_t{header.size} * sizeof(u32)));
-        // Waiting for every earlier writer before each entry stalled the front on nearly every
-        // entry: OoT's market waited ~7,400 times a frame and never found newly GPU-written
-        // words, 49 -> 59 FPS without the waits. Only title 040041E0212AE000 keeps them (it
-        // read stale culling arguments without).
         const bool wait_entry_writers =
             (front_lean ? dispatch_program_id : system.GetApplicationProcessProgramID()) ==
             Common::GameIds::CullingArgumentsProgramId;
@@ -278,10 +243,6 @@ bool DmaPusher::Step() {
                                       : IsGpuWrittenCommands(dma_state.dma_get,
                                                              size_t{header.size} * sizeof(u32)));
         }
-        // The words as submitted, unless this is a resumed entry or the GPU has newer ones the
-        // safe read below would flush (with the split, the front can't tell: it reads memory
-        // unflushed anyway). Entries on pages the GPU writes (culling) always take the flushing
-        // read: their words at submit time are an older frame's.
         const bool submitted =
             command_resume_offset < header.size &&
             dma_pushbuffer_subindex < command_list.submitted_offsets.size() &&
@@ -294,15 +255,9 @@ bool DmaPusher::Step() {
             !gpu_written &&
             !(use_safe &&
               memory_manager.IsMemoryDirty(dma_state.dma_get, header.size * sizeof(u32)));
-        // Off by default: the check below reads memory and allocates for each entry it checks.
-        // EDEN_NX2_PERF_VERIFY=1 turns it on.
         static const bool check_parsed_entries = VideoCommon::Nx2Perf::Verify();
         if (check_parsed_entries && !submitted &&
             dma_pushbuffer_subindex < command_list.submitted_offsets.size()) {
-            // An entry parsed from memory instead of its submit-time copy is the way a command
-            // ring the game already refilled gets read as this frame's commands (garbage methods,
-            // unbound subchannels, render targets of absurd size). Count how often the words
-            // differ, by the reason the copy was skipped. Bounded: the first entries only.
             enum Reason : u32 { Resumed, SuspendedCopy, SuspensionsChanged, GpuWritten, SafeDirty, Count };
             static std::array<std::atomic<u64>, Count> checked{};
             static std::array<std::atomic<u64>, Count> differing{};
@@ -394,8 +349,6 @@ bool DmaPusher::Step() {
     }
 
     if (++dma_pushbuffer_subindex >= command_list_size) {
-        // A split method resumes within the submission that split it; ring addresses repeat
-        // every frame, so a stale one could otherwise swallow the headers of a later entry.
         for (const auto& parked : parked_methods) {
             static std::atomic<u32> reported{};
             if (reported.fetch_add(1) < 16) {
@@ -414,8 +367,6 @@ bool DmaPusher::Step() {
     }
 
     if (signal_sync) {
-        // SignalFence invalidates the GPU caches, which can record copies into the scheduler: the
-        // back's state, which a drained back still submits from in its idle hook.
         VideoCommon::GpuSplit::Get().Run([this] {
             rasterizer->SignalFence([this]() {
                 std::scoped_lock lk(sync_mutex);
@@ -428,17 +379,13 @@ bool DmaPusher::Step() {
     return true;
 }
 
-// EDEN_NX2_SEM_WATCH=<gpu address>: log every method whose argument is the low word of an
-// address in the 16 bytes there (finds the engine and method that release a semaphore).
 static const u32 g_semaphore_watch = [] {
     const char* value = std::getenv("EDEN_NX2_SEM_WATCH");
     return value ? static_cast<u32>(std::strtoull(value, nullptr, 16)) : 0U;
 }();
 
-// EDEN_NX2_PB_CHECK also keeps the last parsed entries, for DumpCurrentEntry.
 static const bool g_record_parsed_entries = std::getenv("EDEN_NX2_PB_CHECK") != nullptr;
 
-// Opt-in: retain the original parser for ablation and its existing verifier.
 size_t DmaPusher::ProcessCommandsFront(std::span<const CommandHeader> commands,
                                       size_t word_offset, bool owned_words) {
     auto& split = VideoCommon::GpuSplit::Get();
@@ -482,7 +429,6 @@ size_t DmaPusher::ProcessCommandsFront(std::span<const CommandHeader> commands,
                 dma_state.method = header & 0x1fff;
                 dma_state.subchannel = (header >> 13) & 7;
                 dma_state.dma_word_offset = u64(-s64(dma_state.dma_get));
-                // Inline inherits is_last_call, exactly as the original parser does.
                 if (auto* const maxwell3d = front_3d()) {
                     maxwell3d->FrontCallMethod(system, split, dma_state.method,
                                               (header >> 16) & 0x1fff,
@@ -498,7 +444,6 @@ size_t DmaPusher::ProcessCommandsFront(std::span<const CommandHeader> commands,
                 }
                 continue;
             default:
-                // Modes 0 and 2 are not aliases in the current implementation.
                 continue;
             }
             if (dma_state.method_count == 0 || index == commands.size()) {
@@ -515,11 +460,10 @@ size_t DmaPusher::ProcessCommandsFront(std::span<const CommandHeader> commands,
 
         if (dma_state.non_incrementing) {
             if (maxwell3d != nullptr) {
-                // Keep MultiMethod's special upload, shadow and ring-entry semantics.
                 maxwell3d->FrontCallMultiMethod(system, split, method, words, count, pending);
             } else {
                 if (method < non_puller_methods) {
-                    count = 1; // an NX2 puller word can suspend the channel
+                    count = 1;
                 }
                 CallMultiMethod(words, count);
                 cached_subchannel = max_subchannels;
@@ -527,9 +471,7 @@ size_t DmaPusher::ProcessCommandsFront(std::span<const CommandHeader> commands,
             dma_state.method_count -= count;
             dma_state.is_last_call = true;
         } else if (maxwell3d != nullptr && method >= MacroRegistersStart) {
-            // Macro methods only accumulate parameters; the first method selects the macro.
             if (dma_increment_once && count > 1) {
-                // Match the state at the original NI tail's engine call.
                 ++dma_state.method;
                 dma_state.non_incrementing = true;
                 dma_state.method_count = pending - 1;
@@ -547,7 +489,6 @@ size_t DmaPusher::ProcessCommandsFront(std::span<const CommandHeader> commands,
                 dma_state.non_incrementing = true;
                 --dma_state.method_count;
             } else {
-                // In increasing mode every parameter follows the same front macro path.
                 dma_state.is_last_call = count == pending;
                 dma_state.dma_word_offset += u64{count - 1} * sizeof(u32);
                 dma_state.method = method + count - 1;
@@ -596,13 +537,12 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
         return ProcessCommandsFront(commands, word_offset, owned_words);
     }
     for (size_t index = 0; index < commands.size();) {
-        // Data word of methods command
         if (dma_state.method_count && dma_state.non_incrementing) {
-            auto const& command_header = commands[index]; //must ref (MUltiMethod re)
+            auto const& command_header = commands[index];
             dma_state.dma_word_offset = u64((word_offset + index) * sizeof(u32));
             u32 max_write = u32(std::min<std::size_t>(index + dma_state.method_count, commands.size()) - index);
             if (g_nx2_ampere && dma_state.method < non_puller_methods) {
-                max_write = 1; // a semaphore acquire may suspend the channel after any word
+                max_write = 1;
             }
             CallMultiMethod(&command_header.argument, max_write);
             dma_state.method_count -= max_write;
@@ -617,7 +557,6 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 }
                 continue;
             }
-            // Fast-path batching for consecutive non-execution methods in increasing mode
             if (!dma_state.non_incrementing && !dma_increment_once &&
                 dma_state.method >= non_puller_methods &&
                 !VideoCommon::GpuSplit::Get().Active() &&
@@ -644,7 +583,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
                 }
             }
 
-            auto const command_header = commands[index]; //can copy
+            auto const command_header = commands[index];
             dma_state.dma_word_offset = u64((word_offset + index) * sizeof(u32));
             dma_state.is_last_call = dma_state.method_count <= 1;
             CallMethod(command_header.argument);
@@ -653,8 +592,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
             dma_state.method_count--;
             index++;
         } else {
-            auto const command_header = commands[index]; //can copy
-            // No command active - this is the first word of a new one
+            auto const command_header = commands[index];
             switch (command_header.mode) {
             case SubmissionMode::Increasing:
                 SetState(command_header);
@@ -669,7 +607,7 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
             case SubmissionMode::Inline:
                 dma_state.method = command_header.method;
                 dma_state.subchannel = command_header.subchannel;
-                dma_state.dma_word_offset = u64(-s64(dma_state.dma_get)); // negate to set address as 0
+                dma_state.dma_word_offset = u64(-s64(dma_state.dma_get));
                 CallMethod(command_header.arg_count);
                 dma_state.non_incrementing = true;
                 dma_increment_once = false;
@@ -691,9 +629,6 @@ size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_
     return commands.size();
 }
 
-// Nx2Perf FrontRun: the rest of an incrementing 3D command below the macro range, all of it in
-// `commands`, written on the split front in one call (Maxwell3D::FrontCallMethodRun): the same
-// FrontCallMethod sequence CallMethod makes word by word, then the state that loop leaves.
 bool DmaPusher::FrontRun(std::span<const CommandHeader> commands, size_t word_offset,
                          size_t& index) {
     if (!VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::FrontRun)) {
@@ -729,8 +664,6 @@ bool DmaPusher::FrontRun(std::span<const CommandHeader> commands, size_t word_of
     return true;
 }
 
-// EDEN_NX2_PERF_VERIFY: the words go through the per-word path (authoritative), and the writes
-// FrontCallMethod gets and the state left are compared with what FrontRun would have made.
 void DmaPusher::VerifyFrontRun(Engines::Maxwell3D& maxwell3d,
                                std::span<const CommandHeader> commands, size_t word_offset,
                                size_t& index) {
@@ -756,7 +689,7 @@ void DmaPusher::VerifyFrontRun(Engines::Maxwell3D& maxwell3d,
         dma_state.method_count--;
         index++;
         if (puller.HasPendingAcquire()) {
-            acquire = true; // ProcessCommands returns here, as it would have after this word
+            acquire = true;
             break;
         }
     }
@@ -783,10 +716,6 @@ void DmaPusher::VerifyFrontRun(Engines::Maxwell3D& maxwell3d,
     }
 }
 
-// NVN on Switch 2 ends GPFIFO entries in the middle of a method's data and calls another command
-// buffer (e.g. a compute dispatch) before the entry that carries the rest, which starts right
-// where the first one ended. An entry starting anywhere else is such a call: run it with a clean
-// method state and resume the unfinished method when the stream continues at that address.
 void DmaPusher::ResolveSplitMethod(GPUVAddr entry_address, bool park) {
     const auto continued = std::ranges::find(parked_methods, entry_address,
                                              &ParkedMethod::resume_address);
@@ -851,7 +780,6 @@ void DmaPusher::WatchArgument(u32 method, u32 argument) const {
 }
 
 bool DmaPusher::WantsSegment() const {
-    // Only macro parameters and compute uploads read the engine's current_dma_segment.
     const auto engine = subchannel_type[dma_state.subchannel];
     return (engine == Engines::EngineTypes::KeplerCompute &&
             (dma_state.method == ComputeInline || dma_state.method >= MacroRegistersStart)) ||
@@ -876,10 +804,8 @@ void DmaPusher::CallMethod(u32 argument) {
             ReportUnboundSubchannel();
             return;
         }
-        // Compute dispatches and DMA copies write the command lists ReadGpuWrittenCommands reads.
         const auto engine_type = subchannel_type[dma_state.subchannel];
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
-        // Copies and blits are GPU work for the front's reads (GpuSplit::Effect).
         const auto effect = engine_type == Engines::EngineTypes::MaxwellDMA ||
                                     engine_type == Engines::EngineTypes::Fermi2D
                                 ? VideoCommon::GpuSplit::Effect::Gpu
@@ -940,10 +866,8 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             ReportUnboundSubchannel();
             return;
         }
-        // Compute dispatches and DMA copies write the command lists ReadGpuWrittenCommands reads.
         const auto engine_type = subchannel_type[dma_state.subchannel];
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
-        // Copies and blits are GPU work for the front's reads (GpuSplit::Effect).
         const auto effect = engine_type == Engines::EngineTypes::MaxwellDMA ||
                                     engine_type == Engines::EngineTypes::Fermi2D
                                 ? VideoCommon::GpuSplit::Effect::Gpu
@@ -985,9 +909,10 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
     }
 }
 
-void DmaPusher::RefreshSnapshot(CommandList& list, u64 now) {
+void DmaPusher::RefreshSnapshot(CommandList& list, u64 now, size_t first_entry) {
     list.snapshot_suspensions = now;
-    for (size_t i = 0; i < list.command_lists.size() && i < list.submitted_offsets.size(); ++i) {
+    const size_t count = (std::min)(list.command_lists.size(), list.submitted_offsets.size());
+    for (size_t i = first_entry; i < count; ++i) {
         const CommandListHeader& entry = list.command_lists[i];
         const u32 offset = list.submitted_offsets[i];
         if (offset + entry.size > list.submitted_words.size()) {
@@ -1030,7 +955,6 @@ bool DmaPusher::IsGpuWrittenCommandsFront(GPUVAddr address, size_t size) {
             written_gpu_page = page;
             written_map_serial = serial;
         }
-        // The back can mark a previously clean page between any two entries.
         if (written_device_page && Tegra::Nx2IsGpuWritten(*written_device_page)) {
             return true;
         }
@@ -1052,13 +976,6 @@ bool DmaPusher::IsGpuWrittenCommands(GPUVAddr address, size_t size) {
 }
 
 bool DmaPusher::ReadGpuWrittenCommands(GPUVAddr address, u32 count) {
-    // The pages are marked as command list pages: from the next write on, the buffer cache copies
-    // them to host memory right after the dispatch or copy that writes them and submits. The
-    // front then waits only for the back to run that work and for the GPU to finish the copy, not
-    // for everything queued and a cache flush (FlushGpuWrittenCommands: ~400 GPU round trips a
-    // second in a Mario Kart World race, during which the back had nothing to do). Pages
-    // FlushGpuWrittenCommands flushed whole and no GPU work wrote since are read from guest
-    // memory.
     if (!Tegra::g_nx2_ampere.load(std::memory_order_relaxed) || count == 0 ||
         rasterizer == nullptr) {
         return false;
@@ -1111,24 +1028,14 @@ bool DmaPusher::ReadGpuWrittenCommands(GPUVAddr address, u32 count) {
 }
 
 void DmaPusher::FlushGpuWrittenCommands(GPUVAddr address, size_t size) {
-    // Title 1 runs small command lists its culling dispatches fill in each frame. Accurate GPU
-    // mode reads every command list through the caches (safe reads); here only the ones on pages
-    // the GPU has written are, or their draws run with an older frame's words (trees vanish).
-    // These are the lists ReadGpuWrittenCommands can't take from a copy or guest memory (a page's
-    // first list, or pages draws write too).
     if (!IsGpuWrittenCommands(address, size)) {
         return;
     }
-    // The caches belong to the split's back: it first runs what the front queued (the dispatch
-    // that writes these words among it). The whole pages are flushed: their next lists read
-    // guest memory until GPU work writes them again.
     VideoCommon::GpuSplit::Get().Drain(VideoCommon::DrainSite::ListFlush);
     const GPUVAddr first_page = address & ~GPUVAddr{0xfff};
     const GPUVAddr end_page = (address + size + 0xfff) & ~GPUVAddr{0xfff};
     if (memory_manager.IsMemoryDirty(first_page, end_page - first_page,
                                      VideoCommon::CacheType::BufferCache)) {
-        // The download records into the Vulkan scheduler, which the split's back owns: a drained
-        // back still submits from its idle hook, so the front must not flush these pages itself.
         VideoCommon::GpuSplit::Get().Run(
             [memory = &memory_manager, first_page, size = end_page - first_page] {
                 memory->FlushRegion(first_page, size, VideoCommon::CacheType::BufferCache);
@@ -1147,7 +1054,6 @@ void DmaPusher::FlushGpuWrittenCommands(GPUVAddr address, size_t size) {
 }
 
 void DmaPusher::ReportUnboundSubchannel() {
-    // Methods sent to a subchannel with no engine (no SetObject yet) are dropped.
     static std::atomic<u32> reported{};
     if (reported.fetch_add(1) < 8) {
         LOG_WARNING(HW_GPU, "Dropping method {:#x} on unbound subchannel {}", dma_state.method,
@@ -1186,7 +1092,6 @@ void DmaPusher::RecordParsedEntry(const CommandListHeader& header,
 }
 
 void DmaPusher::DumpCurrentEntry(const char* reason) {
-    // Entries whose memory changed after they were parsed (the CPU rewrote them meanwhile).
     for (size_t i = 0; i < std::min(parsed_entry_count, parsed_entries.size()); ++i) {
         const auto& entry = parsed_entries[(parsed_entry_count - 1 - i) % parsed_entries.size()];
         std::vector<u32> words(entry.size);
@@ -1198,8 +1103,6 @@ void DmaPusher::DumpCurrentEntry(const char* reason) {
         LOG_WARNING(HW_GPU, "  parsed -{}: {:#x}+{:#x} {}", i, entry.address, entry.size,
                     hash == entry.hash ? "unchanged" : "CHANGED since parsed");
     }
-    // EDEN_NX2_PB_DUMP=<file>: also write the whole command list (u64 address, u32 size and the
-    // current words of every entry, then the current entry index) for offline replay.
     if (static const char* const path = std::getenv("EDEN_NX2_PB_DUMP");
         path != nullptr && !dma_pushbuffer.empty()) {
         if (std::FILE* file = std::fopen(path, "wb")) {
@@ -1253,4 +1156,4 @@ void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     rasterizer = rasterizer_;
 }
 
-} // namespace Tegra
+}

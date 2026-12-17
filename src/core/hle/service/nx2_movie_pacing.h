@@ -13,9 +13,6 @@
 
 namespace Service {
 
-// Playback policy informed by Lichii #809, #2010 and #3134. Acquiring a picture
-// isn't the same as displaying it. In particular a burst of early acquires must not
-// pull the clock ahead of audio and make the next pictures look late.
 class Nx2MovieClock {
 public:
     void Reset() {
@@ -42,9 +39,6 @@ public:
         }
     }
 
-    // A client holding a new picture for several presents before returning the
-    // older one is timing playback itself. A single-buffer client returns that
-    // picture directly, so allow the normal display interval before following it.
     void Released(s64 now, u64 presents, u32 image, u64 fallback_interval) {
         if (!anchor || !acquired_image || presents < acquired_present || now < acquired_at) {
             return;
@@ -121,6 +115,10 @@ public:
         return last != 0 && elapsed >= 0 && elapsed < 250'000'000;
     }
 
+    u32 PresentationSpeed(Clock::time_point now, u32 speed) const {
+        return Active(now) && (speed == 0 || speed > 100) ? 100 : speed;
+    }
+
 private:
     static s64 Ticks(Clock::time_point now) {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
@@ -129,4 +127,4 @@ private:
     std::atomic<s64> last_frame{};
 };
 
-} // namespace Service
+}

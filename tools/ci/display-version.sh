@@ -2,32 +2,6 @@
 
 # SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Compose the human-facing build identity ("display version").
-#
-#   <owner>/<repo>/<branch> - <commit time> (<sha7>)     development build
-#   <owner>/<repo>/<branch> - <release id>               release build
-#
-# Prefix rules: the upstream repository prints nothing but the branch; a
-# different repository in the organisation prints its name; anything outside the
-# organisation prints owner/repo.
-#
-#   Eglantine-Community/Eglantine     -> nx2-experimental - 2026-11-14_10-35 (ac8ada4)
-#   Eglantine-Community/Other         -> Other/weird-branch - 2026-11-14_10-35 (ac8ada4)
-#   Octelly/Eglantine                 -> Octelly/Eglantine/nx2 - 2026-11-14_10-35 (ac8ada4)
-#   Eglantine-Community/Eglantine tag -> nx2 - v0.1.0-rc3
-#   ... --pgo                         -> the same, with " (PGO)" at the end
-#
-# Nothing here reads the clock. The value is written into the build tree, so a
-# build-time timestamp would give every run a new Nix derivation (no binary
-# cache) and would make two builds of one commit describe themselves differently.
-# The commit's own date is stable, so a rebuilt commit still substitutes.
-#
-# Usage: display-version.sh --owner O --repo R --branch B --sha S
-#                            [--release TAG] [--pgo] [--store]
-#                            [--repo-root DIR] [--hash-length N]
-#
-# --store prints the same identity restricted to [A-Za-z0-9+._?=-], which is
-# what a Nix store path name (and therefore a derivation version) accepts.
 set -euo pipefail
 
 canonical_owner=Eglantine-Community
@@ -40,8 +14,6 @@ unknown_repo='[unknown repo]'
 pgo_display=' (PGO)'
 pgo_store='-pgo'
 
-# Nix rejects store path names over 211 bytes and the derivation prefixes
-# "eglantine-", so keep the version part well inside that.
 store_max=160
 
 date_format='%Y-%m-%d_%H-%M'
@@ -78,8 +50,6 @@ while (($#)); do
   esac
 done
 
-# Repository prefix. Dropping the repository name only ever happens together
-# with dropping the owner: both are omitted for the upstream repository alone.
 prefix=''
 if [ "$owner" = "$canonical_owner" ]; then
   if [ "$repo" != "$canonical_repo" ]; then
@@ -91,13 +61,10 @@ elif [ -n "$repo" ]; then
   prefix="$repo/"
 fi
 
-# A detached checkout reports HEAD (or nothing) instead of a branch name.
 case $branch in
   '' | HEAD | '(no branch)') branch=$detached_label ;;
 esac
 
-# Committer date of the built commit, in UTC. A shallow fetch of exactly that
-# commit is enough; if the object is missing, say so rather than invent one.
 commit_time=$unknown_time
 if [ -n "$sha" ]; then
   if out=$(TZ=UTC git -C "$root" log -1 --date=format-local:"$date_format" --format=%cd "$sha" 2> /dev/null); then
@@ -118,8 +85,6 @@ if [ "$pgo" = true ]; then
 fi
 
 if [ "$render" = store ]; then
-  # Parentheses, slashes and spaces are not legal in a store path name; the
-  # " (PGO)" marker becomes the "-pgo" the rest of the tree already uses.
   stored=${display//"$pgo_display"/$pgo_store}
   stored=$(printf '%s' "$stored" | LC_ALL=C tr -c 'A-Za-z0-9+._?=-' '-')
   stored=$(printf '%s' "$stored" | sed -e 's/-\{2,\}/-/g' -e 's/^[-.]*//' -e 's/-*$//')

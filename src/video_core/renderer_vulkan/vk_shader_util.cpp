@@ -26,4 +26,4 @@ vk::ShaderModule BuildShader(const Device& device, std::span<const u32> code) {
     return module;
 }
 
-} // namespace Vulkan
+}

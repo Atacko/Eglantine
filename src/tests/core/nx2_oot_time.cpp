@@ -22,7 +22,7 @@ float Run(FrameDelta& delta, FrameDelta::Clock::time_point& now, std::chrono::na
     }
     return result;
 }
-} // namespace
+}
 
 TEST_CASE("NX2 Ocarina delta follows the measured frame time", "[core][nx2_oot_time]") {
     FrameDelta delta;

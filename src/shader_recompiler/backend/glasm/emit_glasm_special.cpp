@@ -29,7 +29,6 @@ void EmitPhi(EmitContext& ctx, IR::Inst& phi) {
         ctx.reg_alloc.Consume(phi.Arg(i));
     }
     if (!phi.Definition<Id>().is_valid) {
-        // The phi node wasn't forward defined
         DefinePhi(ctx, phi);
     }
 }
@@ -43,7 +42,6 @@ void EmitReference(EmitContext& ctx, const IR::Value& value) {
 void EmitPhiMove(EmitContext& ctx, const IR::Value& phi_value, const IR::Value& value) {
     IR::Inst& phi{RegAlloc::AliasInst(*phi_value.Inst())};
     if (!phi.Definition<Id>().is_valid) {
-        // The phi node wasn't forward defined
         DefinePhi(ctx, phi);
     }
     const Register phi_reg{ctx.reg_alloc.Consume(IR::Value{&phi})};
@@ -68,11 +66,9 @@ void EmitPhiMove(EmitContext& ctx, const IR::Value& phi_value, const IR::Value& 
 }
 
 void EmitPrologue(EmitContext&) {
-    // TODO
 }
 
 void EmitEpilogue(EmitContext&) {
-    // TODO
 }
 
 void EmitEmitVertex(EmitContext& ctx, ScalarS32 stream) {
@@ -91,4 +87,4 @@ void EmitEndPrimitive(EmitContext& ctx, const IR::Value& stream) {
     ctx.Add("ENDPRIM;");
 }
 
-} // namespace Shader::Backend::GLASM
+}

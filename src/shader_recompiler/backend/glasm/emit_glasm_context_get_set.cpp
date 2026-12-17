@@ -16,7 +16,6 @@ void GetCbuf(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding, ScalarU
              std::string_view size) {
     const Register ret{ctx.reg_alloc.Define(inst)};
     if (offset.type == Type::U32) {
-        // Avoid reading arrays out of bounds, matching hardware's behavior
         if (offset.imm_u32 >= 0x10'000) {
             ctx.Add("MOV.S {},0;", ret);
             return;
@@ -57,7 +56,7 @@ std::string VertexIndex(EmitContext& ctx, ScalarU32 vertex) {
 u32 TexCoordIndex(IR::Attribute attr) {
     return (static_cast<u32>(attr) - static_cast<u32>(IR::Attribute::FixedFncTexture0S)) / 4;
 }
-} // Anonymous namespace
+}
 
 void EmitGetCbufU8(EmitContext& ctx, IR::Inst& inst, const IR::Value& binding, ScalarU32 offset) {
     GetCbuf(ctx, inst, binding, offset, "U8");
@@ -212,7 +211,6 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, ScalarF32 value,
         }
         break;
     case IR::Attribute::ViewportMask:
-        // NV_viewport_array2 is required to access result.viewportmask, regardless of shader stage.
         if (ctx.profile.support_viewport_index_layer_non_geometry) {
             ctx.Add("MOV.F result.viewportmask[0].x,{};", value);
         } else {
@@ -273,9 +271,6 @@ void EmitSetAttribute(EmitContext& ctx, IR::Attribute attr, ScalarF32 value,
 }
 
 void EmitGetAttributeIndexed(EmitContext& ctx, IR::Inst& inst, ScalarS32 offset, ScalarU32 vertex) {
-    // RC.x = base_index
-    // RC.y = masked_index
-    // RC.z = compare_index
     ctx.Add("SHR.S RC.x,{},2;"
             "AND.S RC.y,RC.x,3;"
             "SHR.S RC.z,{},4;",
@@ -285,24 +280,20 @@ void EmitGetAttributeIndexed(EmitContext& ctx, IR::Inst& inst, ScalarS32 offset,
     u32 num_endifs{};
     const auto read{[&](u32 compare_index, const std::array<std::string, 4>& values) {
         ++num_endifs;
-        ctx.Add("SEQ.S.CC RC.w,RC.z,{};" // compare_index
+        ctx.Add("SEQ.S.CC RC.w,RC.z,{};"
                 "IF NE.w;"
-                // X
                 "SEQ.S.CC RC.w,RC.y,0;"
                 "IF NE.w;"
                 "MOV {}.x,{};"
                 "ELSE;"
-                // Y
                 "SEQ.S.CC RC.w,RC.y,1;"
                 "IF NE.w;"
                 "MOV {}.x,{};"
                 "ELSE;"
-                // Z
                 "SEQ.S.CC RC.w,RC.y,2;"
                 "IF NE.w;"
                 "MOV {}.x,{};"
                 "ELSE;"
-                // W
                 "MOV {}.x,{};"
                 "ENDIF;"
                 "ENDIF;"
@@ -454,4 +445,4 @@ void EmitWriteLocal(EmitContext& ctx, ScalarU32 word_offset, ScalarU32 value) {
     ctx.Add("MOV.U lmem[{}].x,{};", word_offset, value);
 }
 
-} // namespace Shader::Backend::GLASM
+}

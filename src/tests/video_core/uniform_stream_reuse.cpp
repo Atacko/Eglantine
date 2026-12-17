@@ -64,7 +64,33 @@ void CheckBound(const Runtime& runtime, const Memory& memory, u64 address, u32 s
               std::memcmp(bytes.data(), memory.bytes.data() + address, size) == 0,
           "bound uniform data differs from guest memory");
 }
-} // namespace
+}
+
+TEST_CASE("Uniform streaming checks the current mapping during cooldown",
+          "[video_core][uniform_stream]") {
+    struct MappedMemory : Memory {
+        bool contiguous{true};
+        u32 reads{};
+
+        const u8* GetSpan(u64 address, u32 size) const {
+            return contiguous && address + size <= bytes.size() ? bytes.data() + address : nullptr;
+        }
+        void ReadBlockUnsafe(u64 address, void* destination, u32 size) {
+            ++reads;
+            Memory::ReadBlockUnsafe(address, destination, size);
+        }
+    } memory;
+    Runtime runtime;
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
+    for (u8 value = 1; value <= 5; ++value) {
+        memory.contiguous = value != 4;
+        memory.bytes[4096] = value;
+        REQUIRE(VideoCommon::BindSmallUniformReusing(runtime, memory, 0, 0, 0, 4080, 64));
+        CheckBound(runtime, memory, 4080, 64);
+        REQUIRE(memory.reads == (value < 4 ? 0U : 1U));
+    }
+    VideoCommon::ResetUniformStreamReuse<Runtime>();
+}
 
 TEST_CASE("Uniform stream reuse preserves data through mutation and session resets",
           "[video_core]") {

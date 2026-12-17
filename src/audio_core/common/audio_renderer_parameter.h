@@ -11,42 +11,32 @@
 #include "common/common_types.h"
 
 namespace AudioCore {
-/**
- * Execution mode of the audio renderer.
- * Only Auto is currently supported.
- */
 enum class ExecutionMode : u8 {
     Auto,
     Manual,
 };
 
-/**
- * Parameters from the game, passed to the audio renderer for initialisation.
- */
 struct AudioRendererParameterInternal {
-    /* 0x00 */ u32 sample_rate;
-    /* 0x04 */ u32 sample_count;
-    /* 0x08 */ u32 mixes;
-    /* 0x0C */ u32 sub_mixes;
-    /* 0x10 */ u32 voices;
-    /* 0x14 */ u32 sinks;
-    /* 0x18 */ u32 effects;
-    /* 0x1C */ u32 perf_frames;
-    /* 0x20 */ u8 voice_drop_enabled;
-    /* 0x21 */ u8 unk_21;
-    /* 0x22 */ u8 rendering_device;
-    /* 0x23 */ ExecutionMode execution_mode;
-    /* 0x24 */ u32 splitter_infos;
-    /* 0x28 */ s32 splitter_destinations;
-    /* 0x2C */ u32 external_context_size;
-    /* 0x30 */ u32 revision;
+     u32 sample_rate;
+     u32 sample_count;
+     u32 mixes;
+     u32 sub_mixes;
+     u32 voices;
+     u32 sinks;
+     u32 effects;
+     u32 perf_frames;
+     u8 voice_drop_enabled;
+     u8 unk_21;
+     u8 rendering_device;
+     ExecutionMode execution_mode;
+     u32 splitter_infos;
+     s32 splitter_destinations;
+     u32 external_context_size;
+     u32 revision;
 };
 static_assert(sizeof(AudioRendererParameterInternal) == 0x34,
               "AudioRendererParameterInternal has the wrong size!");
 
-/**
- * Context for rendering, contains a bunch of useful fields for the command generator.
- */
 struct AudioRendererSystemContext {
     s32 session_id;
     s8 channels;
@@ -57,4 +47,4 @@ struct AudioRendererSystemContext {
     Renderer::MemoryPoolInfo* memory_pool_info;
 };
 
-} // namespace AudioCore
+}

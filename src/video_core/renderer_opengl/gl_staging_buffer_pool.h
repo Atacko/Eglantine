@@ -100,4 +100,4 @@ private:
     StagingBuffers download_buffers{GL_MAP_READ_BIT | GL_CLIENT_STORAGE_BIT, GL_MAP_READ_BIT};
 };
 
-} // namespace OpenGL
+}

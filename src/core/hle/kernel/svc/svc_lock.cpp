@@ -11,23 +11,19 @@
 
 namespace Kernel::Svc {
 
-/// Attempts to locks a mutex
 Result ArbitrateLock(Core::System& system, Handle thread_handle, u64 address, u32 tag) {
     LOG_TRACE(Kernel_SVC, "called thread_handle={:#08x}, address={:#x}, tag={:#08x}",
               thread_handle, address, tag);
 
-    // Validate the input address.
     R_UNLESS(!IsKernelAddress(address), ResultInvalidCurrentMemory);
     R_UNLESS(Common::IsAligned(address, sizeof(u32)), ResultInvalidAddress);
 
     R_RETURN(KConditionVariable::WaitForAddress(system.Kernel(), thread_handle, address, tag));
 }
 
-/// Unlock a mutex
 Result ArbitrateUnlock(Core::System& system, u64 address) {
     LOG_TRACE(Kernel_SVC, "called address={:#x}", address);
 
-    // Validate the input address.
     R_UNLESS(!IsKernelAddress(address), ResultInvalidCurrentMemory);
     R_UNLESS(Common::IsAligned(address, sizeof(u32)), ResultInvalidAddress);
 
@@ -51,4 +47,4 @@ Result ArbitrateUnlock64From32(Core::System& system, uint32_t address) {
     R_RETURN(ArbitrateUnlock(system, address));
 }
 
-} // namespace Kernel::Svc
+}

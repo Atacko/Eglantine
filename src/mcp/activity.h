@@ -6,8 +6,6 @@
 
 #pragma once
 
-// What the MCP server is doing right now (last tool call, recording, route progress), for the
-// frontend's status bar and the dashboard. Written by tools, read by the UI; thread-safe.
 
 #include <chrono>
 #include <mutex>
@@ -17,7 +15,6 @@
 
 namespace Mcp {
 
-/// Plain data copied out by Activity::Snapshot.
 struct ActivityState {
     std::string last_tool;
     std::chrono::steady_clock::time_point last_tool_time{};
@@ -28,32 +25,27 @@ struct ActivityState {
     u64 record_frames = 0;
     u64 record_checkpoints = 0;
 
-    std::string route;       ///< Route running or last run
-    std::string route_state; ///< "running", "done", "failed", "stopped" or empty
-    size_t route_step = 0;   ///< Steps completed
+    std::string route;
+    std::string route_state;
+    size_t route_step = 0;
     size_t route_total = 0;
-    std::string route_detail; ///< e.g. "waiting for checkpoint 3"
-    std::chrono::steady_clock::time_point route_changed{}; ///< Last state change (UIs fade "done")
+    std::string route_detail;
+    std::chrono::steady_clock::time_point route_changed{};
 };
 
-/// Process-wide holder of the current ActivityState, guarded by a mutex.
 class Activity {
 public:
-    /// The single instance.
     static Activity& Get() {
         static Activity instance;
         return instance;
     }
 
-    /// Calls fn(ActivityState&) with the lock held. fn must be short and must not call back
-    /// into Activity.
     template <typename Fn>
     void Update(Fn&& fn) {
         std::scoped_lock lock{mutex};
         fn(state);
     }
 
-    /// A copy of the current state.
     [[nodiscard]] ActivityState Snapshot() {
         std::scoped_lock lock{mutex};
         return state;
@@ -64,4 +56,4 @@ private:
     ActivityState state;
 };
 
-} // namespace Mcp
+}

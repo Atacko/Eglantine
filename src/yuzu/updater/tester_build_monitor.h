@@ -14,19 +14,14 @@
 
 class QWidget;
 
-// Inside a tester build: looks for a newer commit of the followed branch or pull request and offers
-// to build it. The running build is not touched, the new one installs into another folder.
 class TesterBuildMonitor : public QObject {
     Q_OBJECT
 
 public:
-    // `game_running` is asked before a background check, which stays quiet while a game runs.
     TesterBuildMonitor(std::function<bool()> game_running, QWidget* window);
 
-    // Checks now, then every 30 minutes.
     void Start();
 
-    // A check the user asked for: the result is always reported.
     void CheckNow();
 
 private:

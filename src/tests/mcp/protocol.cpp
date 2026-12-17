@@ -86,7 +86,7 @@ json Call(Protocol& p, const std::string& session, const std::string& tool, json
     return json::parse(res.body);
 }
 
-} // namespace
+}
 
 TEST_CASE("MCP initialize negotiates version and creates a session", "[mcp]") {
     const auto registry = MakeRegistry();
@@ -114,12 +114,11 @@ TEST_CASE("MCP session rules", "[mcp]") {
     const auto registry = MakeRegistry();
     Protocol p{registry, {}, {}};
     const json ping{{"jsonrpc", "2.0"}, {"id", 3}, {"method", "ping"}};
-    REQUIRE(p.Handle(Post(ping)).status == 400);           // missing session
-    REQUIRE(p.Handle(Post(ping, "deadbeef")).status == 404); // unknown session
+    REQUIRE(p.Handle(Post(ping)).status == 400);
+    REQUIRE(p.Handle(Post(ping, "deadbeef")).status == 404);
     const auto session = Initialize(p);
     REQUIRE(p.Handle(Post(ping, session)).status == 200);
 
-    // Notifications are accepted without a body.
     const auto note = p.Handle(Post(json{{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}}, session));
     REQUIRE(note.status == 202);
     REQUIRE(note.body.empty());
@@ -149,7 +148,6 @@ TEST_CASE("MCP HTTP rules", "[mcp]") {
     REQUIRE(p.Handle(req).status == 200);
     REQUIRE_FALSE(Protocol::IsAllowedOrigin("http://localhost.evil.example"));
 
-    // DNS rebinding: same-origin requests carry no Origin, but Host names the attacker.
     req.headers.erase("origin");
     req.headers["host"] = "rebind.evil.example:6544";
     REQUIRE(p.Handle(req).status == 403);
@@ -198,7 +196,6 @@ TEST_CASE("MCP tools/list and tools/call", "[mcp]") {
     REQUIRE(Call(p, session, "needs_game", json::object())["result"]["isError"] == true);
     REQUIRE(Call(p, session, "needs_write", json::object())["result"]["isError"] == true);
     REQUIRE(Call(p, session, "throws", json::object())["error"]["code"] == -32603);
-    // The server keeps working after a handler throws.
     REQUIRE(Call(p, session, "echo", {{"text", "ok"}})["result"]["content"][0]["text"] == "ok");
 
     const auto unknown = json::parse(
@@ -232,7 +229,7 @@ TEST_CASE("MCP timeline cursor, filters and wraparound", "[mcp]") {
     REQUIRE(t.LastSeq() == 6);
 
     auto r = t.Read({});
-    REQUIRE(r.dropped == 2); // seq 1-2 were overwritten
+    REQUIRE(r.dropped == 2);
     REQUIRE(r.events.size() == 4);
     REQUIRE(r.events.front().seq == 3);
     REQUIRE(r.next_seq == 6);
@@ -266,15 +263,15 @@ TEST_CASE("MCP timeline cursor, filters and wraparound", "[mcp]") {
 TEST_CASE("MCP control lease", "[mcp]") {
     ControlLease lease{std::chrono::seconds{60}};
     ControlLease::Holder h;
-    REQUIRE(lease.Touch("a", h));            // free: granted implicitly
+    REQUIRE(lease.Touch("a", h));
     REQUIRE(h.session_id == "a");
-    REQUIRE_FALSE(lease.Touch("b", h));      // held by a
+    REQUIRE_FALSE(lease.Touch("b", h));
     REQUIRE(h.session_id == "a");
     REQUIRE_FALSE(lease.Acquire("b", "bot", std::nullopt, h));
-    REQUIRE_FALSE(lease.Release("b"));       // only the holder releases
+    REQUIRE_FALSE(lease.Release("b"));
     REQUIRE(lease.Release("a"));
-    REQUIRE(lease.Acquire("b", "bot", std::chrono::seconds{0}, h)); // expires immediately
-    REQUIRE(lease.Touch("a", h));            // expired, so a gets it
+    REQUIRE(lease.Acquire("b", "bot", std::chrono::seconds{0}, h));
+    REQUIRE(lease.Touch("a", h));
     lease.Reset();
     REQUIRE_FALSE(lease.Current().has_value());
 }
@@ -313,7 +310,6 @@ TEST_CASE("MCP ending a session releases its control lease", "[mcp]") {
     std::string ended;
     bool lease_held_at_end = false;
     ProtocolOptions options;
-    // The session's background work is stopped before its lease is freed.
     options.on_session_end = [&](const std::string& id) {
         ended = id;
         lease_held_at_end = lease.Current().has_value();
@@ -370,7 +366,7 @@ void RegisterAllTools(ToolRegistry& registry);
 
 TEST_CASE("MCP every built-in tool has a valid definition", "[mcp]") {
     ToolRegistry registry;
-    RegisterAllTools(registry); // asserts on duplicate or malformed names
+    RegisterAllTools(registry);
     REQUIRE(registry.Size() >= 60);
     registry.ForEach([](const Tool& tool) {
         INFO(tool.name);
@@ -378,16 +374,13 @@ TEST_CASE("MCP every built-in tool has a valid definition", "[mcp]") {
         REQUIRE(!tool.description.empty());
         REQUIRE(tool.handler);
         REQUIRE(tool.input_schema.value("type", "") == "object");
-        // Writes need the lease too, so one agent can't change state under another.
         if (tool.requires_write) {
             REQUIRE(tool.requires_control);
         }
-        // An empty object must either validate or fail only for missing required fields.
         const auto error = ValidateArguments(tool.input_schema, json::object());
         if (error) {
             REQUIRE(tool.input_schema.contains("required"));
         }
-        // Definitions serialize for tools/list.
         const json def = tool.DefinitionJson();
         REQUIRE(def["name"] == tool.name);
         REQUIRE(def.contains("inputSchema"));

@@ -26,7 +26,6 @@ Applet::Applet(Core::System& system, std::unique_ptr<Process> process_, bool is_
 Applet::~Applet() = default;
 
 void Applet::UpdateSuspensionStateLocked(bool force_message) {
-    // Remove any forced resumption.
     lifecycle_manager.RemoveForceResumeIfPossible();
 
 	const bool update_requested_focus_state = lifecycle_manager.UpdateRequestedFocusState();
@@ -46,11 +45,9 @@ void Applet::UpdateSuspensionStateLocked(bool force_message) {
     }
 
     if (lifecycle_manager.GetForcedSuspend()) {
-        // TODO: why is this allowed?
         return;
     }
 
-    // Signal if the focus state was changed or the process state was changed.
     if (update_requested_focus_state || was_changed || force_message) {
         lifecycle_manager.SignalSystemEventIfNeeded(context.kernel);
     }
@@ -79,4 +76,4 @@ void Applet::OnProcessTerminatedLocked() {
     state_changed_event.Signal(context.kernel);
 }
 
-} // namespace Service::AM
+}

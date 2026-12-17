@@ -274,13 +274,10 @@ enum class Reg : u64 {
 static_assert(static_cast<int>(Reg::RZ) == 255);
 
 constexpr size_t NUM_USER_REGS = 255;
-// Native lowering keeps shadowed guest registers and borrowed scratch registers in two more banks
-// of 256 (R256-R767). Only native register copies (a MOV form Maxwell code never uses) reach them.
 constexpr size_t NUM_REGS = 768;
 
 [[nodiscard]] constexpr Reg operator+(Reg reg, int num) {
     if (reg == Reg::RZ) {
-        // Adding or subtracting registers from RZ yields RZ
         return Reg::RZ;
     }
     const int result{static_cast<int>(reg) + num};
@@ -316,7 +313,7 @@ constexpr Reg operator++(Reg& reg, int) {
     return RegIndex(reg) % align == 0 || reg == Reg::RZ;
 }
 
-} // namespace Shader::IR
+}
 
 template <>
 struct fmt::formatter<Shader::IR::Reg> {

@@ -105,7 +105,6 @@ bool Alarms::GetClosestAlarm(Alarm** out_alarm) {
 }
 
 void Alarms::Insert(Kernel::KernelCore& kernel, Alarm& alarm) {
-    // Alarms are sorted by alert time, then priority
     auto it{m_alarms.begin()};
     while (it != m_alarms.end()) {
         if (alarm.GetAlertTime() < it->GetAlertTime() ||
@@ -215,4 +214,4 @@ void ISteadyClockAlarm::IsEnabled(HLERequestContext& ctx) {
     rb.Push<bool>(m_alarm.IsLinked());
 }
 
-} // namespace Service::PSC::Time
+}

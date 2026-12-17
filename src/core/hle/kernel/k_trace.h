@@ -15,4 +15,4 @@ using namespace Common::Literals;
 constexpr bool IsKTraceEnabled = false;
 constexpr std::size_t KTraceBufferSize = IsKTraceEnabled ? 16_MiB : 0;
 
-} // namespace Kernel
+}

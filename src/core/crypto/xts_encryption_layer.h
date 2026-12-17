@@ -9,7 +9,6 @@
 
 namespace Core::Crypto {
 
-// Sits on top of a VirtualFile and provides XTS-mode AES description.
 class XTSEncryptionLayer : public EncryptionLayer {
 public:
     XTSEncryptionLayer(FileSys::VirtualFile base, Key256 key);
@@ -17,8 +16,7 @@ public:
     std::size_t Read(u8* data, std::size_t length, std::size_t offset) const override;
 
 private:
-    // Must be mutable as operations modify cipher contexts.
     mutable AESCipher<Key256> cipher;
 };
 
-} // namespace Core::Crypto
+}

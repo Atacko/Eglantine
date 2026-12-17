@@ -25,16 +25,14 @@ bool DivideOperation(TranslatorVisitor& v, Cond cond, Reg d, Reg m, Reg n, Divid
     v.ir.SetRegister(d, result);
     return true;
 }
-}  // Anonymous namespace
+}
 
-// SDIV<c> <Rd>, <Rn>, <Rm>
 bool TranslatorVisitor::arm_SDIV(Cond cond, Reg d, Reg m, Reg n) {
     return DivideOperation(*this, cond, d, m, n, &IREmitter::SignedDiv);
 }
 
-// UDIV<c> <Rd>, <Rn>, <Rm>
 bool TranslatorVisitor::arm_UDIV(Cond cond, Reg d, Reg m, Reg n) {
     return DivideOperation(*this, cond, d, m, n, &IREmitter::UnsignedDiv);
 }
 
-}  // namespace Dynarmic::A32
+}

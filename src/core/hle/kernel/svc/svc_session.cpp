@@ -21,11 +21,8 @@ Result CreateSession(Core::System& system, Handle* out_server, Handle* out_clien
     auto& process = GetCurrentProcess(system.Kernel());
     auto& handle_table = process.GetHandleTable();
 
-    // Declare the session we're going to allocate.
     T* session;
 
-    // Reserve a new session from the process resource limit.
-    // TODO: Dynamic resource limits
     KScopedResourceReservation session_reservation(system.Kernel(), std::addressof(process),
                                                    LimitableResource::SessionCountMax);
     if (session_reservation.Succeeded()) {
@@ -33,66 +30,34 @@ Result CreateSession(Core::System& system, Handle* out_server, Handle* out_clien
     } else {
         R_THROW(ResultLimitReached);
 
-        // // We couldn't reserve a session. Check that we support dynamically expanding the
-        // // resource limit.
-        // R_UNLESS(process.GetResourceLimit() ==
-        //          std::addressof(system.Kernel().GetSystemResourceLimit()), ResultLimitReached);
-        // R_UNLESS(KTargetSystem::IsDynamicResourceLimitsEnabled(), ResultLimitReached());
 
-        // // Try to allocate a session from unused slab memory.
-        // session = T::CreateFromUnusedSlabMemory();
-        // R_UNLESS(session != nullptr, ResultLimitReached);
-        // ON_RESULT_FAILURE { session->Close(); };
 
-        // // If we're creating a KSession, we want to add two KSessionRequests to the heap, to
-        // // prevent request exhaustion.
-        // // NOTE: Nintendo checks if session->DynamicCast<KSession *>() != nullptr, but there's
-        // // no reason to not do this statically.
-        // if constexpr (std::same_as<T, KSession>) {
-        //     for (size_t i = 0; i < 2; i++) {
-        //         KSessionRequest* request = KSessionRequest::CreateFromUnusedSlabMemory();
-        //         R_UNLESS(request != nullptr, ResultLimitReached);
-        //         request->Close();
-        //     }
-        // }
 
-        // We successfully allocated a session, so add the object we allocated to the resource
-        // limit.
-        // system.Kernel().GetSystemResourceLimit().Reserve(LimitableResource::SessionCountMax, 1);
     }
 
-    // Check that we successfully created a session.
     R_UNLESS(session != nullptr, ResultOutOfResource);
 
-    // Initialize the session.
     session->Initialize(system.Kernel(), nullptr, name);
 
-    // Commit the session reservation.
     session_reservation.Commit();
 
-    // Ensure that we clean up the session (and its only references are handle table) on function
-    // end.
     SCOPE_EXIT {
         session->GetClientSession().Close(system.Kernel());
         session->GetServerSession().Close(system.Kernel());
     };
 
-    // Register the session.
     T::Register(system.Kernel(), session);
 
-    // Add the server session to the handle table.
     R_TRY(handle_table.Add(system.Kernel(), out_server, std::addressof(session->GetServerSession())));
 
-    // Ensure that we maintain a clean handle state on exit.
     ON_RESULT_FAILURE {
         handle_table.Remove(system.Kernel(), *out_server);
     };
 
-    // Add the client session to the handle table.
     R_RETURN(handle_table.Add(system.Kernel(), out_client, std::addressof(session->GetClientSession())));
 }
 
-} // namespace
+}
 
 Result CreateSession(Core::System& system, Handle* out_server, Handle* out_client, bool is_light,
                      u64 name) {
@@ -104,20 +69,16 @@ Result CreateSession(Core::System& system, Handle* out_server, Handle* out_clien
 }
 
 Result AcceptSession(Core::System& system, Handle* out, Handle port_handle) {
-    // Get the current handle table.
     auto& handle_table = GetCurrentProcess(system.Kernel()).GetHandleTable();
 
-    // Get the server port.
     KScopedAutoObject port = handle_table.GetObject<KServerPort>(system.Kernel(), port_handle);
     R_UNLESS(port.IsNotNull(), ResultInvalidHandle);
 
-    // Reserve an entry for the new session.
     R_TRY(handle_table.Reserve(system.Kernel(), out));
     ON_RESULT_FAILURE {
         handle_table.Unreserve(system.Kernel(), *out);
     };
 
-    // Accept the session.
     KAutoObject* session;
     if (port->IsLight(system.Kernel())) {
         session = port->AcceptLightSession(system.Kernel());
@@ -125,10 +86,8 @@ Result AcceptSession(Core::System& system, Handle* out, Handle port_handle) {
         session = port->AcceptSession(system.Kernel());
     }
 
-    // Ensure we accepted successfully.
     R_UNLESS(session != nullptr, ResultNotFound);
 
-    // Register the session.
     handle_table.Register(system.Kernel(), *out, session);
     session->Close(system.Kernel());
 
@@ -155,4 +114,4 @@ Result AcceptSession64From32(Core::System& system, Handle* out_handle, Handle po
     R_RETURN(AcceptSession(system, out_handle, port));
 }
 
-} // namespace Kernel::Svc
+}

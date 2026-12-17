@@ -28,12 +28,9 @@ public:
     std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override;
 
 private:
-    /// Whether the GPU and driver supports the OpenGL extension required
     bool SupportsRequiredGLExtensions();
 
-    /// The OpenGL context associated with the window
     SDL_GLContext window_context;
 
-    /// The OpenGL context associated with the core
     std::unique_ptr<Core::Frontend::GraphicsContext> core_context;
 };

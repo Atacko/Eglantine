@@ -10,7 +10,7 @@ namespace Kernel {
 class KernelCore;
 class KEvent;
 class KReadableEvent;
-} // namespace Kernel
+}
 
 namespace Service {
 
@@ -32,4 +32,4 @@ private:
     Kernel::KEvent* m_event;
 };
 
-} // namespace Service
+}

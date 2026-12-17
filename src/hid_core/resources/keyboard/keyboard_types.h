@@ -8,7 +8,6 @@
 
 namespace Service::HID {
 
-// This is nn::hid::detail::KeyboardState
 struct KeyboardState {
     s64 sampling_number{};
     Core::HID::KeyboardModifier modifier{};
@@ -17,4 +16,4 @@ struct KeyboardState {
 };
 static_assert(sizeof(KeyboardState) == 0x30, "KeyboardState is an invalid size");
 
-} // namespace Service::HID
+}

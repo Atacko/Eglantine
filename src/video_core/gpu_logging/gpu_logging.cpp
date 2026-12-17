@@ -16,7 +16,6 @@
 
 namespace GPU::Logging {
 
-// Static instance
 static GPULogger* g_instance = nullptr;
 
 GPULogger& GPULogger::GetInstance() {
@@ -45,24 +44,19 @@ void GPULogger::Initialize(LogLevel level, DriverType driver) {
         return;
     }
 
-    // Create log directory
     using namespace Common::FS;
     const auto& log_dir = GetEdenPath(EdenPath::LogDir);
     [[maybe_unused]] const bool log_dir_created = CreateDir(log_dir);
 
-    // Create GPU crashes directory
     const auto crashes_dir = log_dir / "gpu_crashes";
     [[maybe_unused]] const bool crashes_dir_created = CreateDir(crashes_dir);
 
-    // Open GPU log file
     const auto gpu_log_path = log_dir / "eden_gpu.log";
 
-    // Rotate old log
     const auto old_log_path = log_dir / "eden_gpu.log.old.txt";
     RemoveFile(old_log_path);
     [[maybe_unused]] const bool log_renamed = RenameFile(gpu_log_path, old_log_path);
 
-    // Open new log file
     gpu_log_file = std::make_unique<Common::FS::IOFile>(
         gpu_log_path, Common::FS::FileAccessMode::Write, Common::FS::FileType::TextFile);
 
@@ -71,10 +65,8 @@ void GPULogger::Initialize(LogLevel level, DriverType driver) {
         return;
     }
 
-    // Initialize ring buffer
     call_ring_buffer.resize(ring_buffer_size);
 
-    // Write header
     const char* driver_name = "Unknown";
     switch (detected_driver) {
     case DriverType::Turnip:
@@ -120,8 +112,6 @@ void GPULogger::Initialize(LogLevel level, DriverType driver) {
 
     WriteToLog(header);
 
-    // Note: Crash handler is initialized independently in EmulationSession::InitializeSystem()
-    // to ensure it remains active even if Vulkan device initialization fails
 
     initialized = true;
     LOG_INFO(Render_Vulkan, "[GPU Logging] Initialized with level: {}, driver: {}", level_name,
@@ -133,7 +123,6 @@ void GPULogger::Shutdown() {
         return;
     }
 
-    // Write statistics
     const auto stats = fmt::format(
         "\n=== GPU Logging Statistics ===\n"
         "Total Vulkan Calls: {}\n"
@@ -149,15 +138,12 @@ void GPULogger::Shutdown() {
 
     WriteToLog(stats);
 
-    // Close file
     if (gpu_log_file) {
         gpu_log_file->Flush();
         gpu_log_file->Close();
         gpu_log_file.reset();
     }
 
-    // Note: Crash handler is NOT shut down here - it remains active throughout app lifetime
-    // It will be shut down when EmulationSession is destroyed
 
     initialized = false;
     LOG_INFO(Render_Vulkan, "[GPU Logging] Shutdown complete");
@@ -173,9 +159,7 @@ void GPULogger::LogVulkanCall(const std::string& call_name, const std::string& p
         return;
     }
 
-    // Only log all calls in Verbose or All mode
     if (current_level != LogLevel::Verbose && current_level != LogLevel::All) {
-        // In Standard mode, only log important calls
         if (call_name.find("vkCmd") == std::string::npos &&
             call_name.find("vkCreate") == std::string::npos &&
             call_name.find("vkDestroy") == std::string::npos) {
@@ -187,7 +171,6 @@ void GPULogger::LogVulkanCall(const std::string& call_name, const std::string& p
         std::chrono::steady_clock::now().time_since_epoch());
     const auto thread_id = static_cast<u32>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
 
-    // Add to ring buffer
     {
         std::lock_guard lock(ring_buffer_mutex);
         call_ring_buffer[ring_buffer_index] = {
@@ -201,7 +184,6 @@ void GPULogger::LogVulkanCall(const std::string& call_name, const std::string& p
         total_vulkan_calls++;
     }
 
-    // Log to file
     const auto log_entry =
         fmt::format("[{}] [Vulkan] [Thread:{}] {}({}) -> {}\n", FormatTimestamp(timestamp),
                     thread_id, call_name, params, result);
@@ -220,8 +202,8 @@ void GPULogger::LogMemoryAllocation(uintptr_t memory, u64 size, u32 memory_flags
     const auto timestamp = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch());
 
-    const bool is_device_local = (memory_flags & 0x1) != 0;  // VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-    const bool is_host_visible = (memory_flags & 0x2) != 0;  // VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+    const bool is_device_local = (memory_flags & 0x1) != 0;
+    const bool is_host_visible = (memory_flags & 0x2) != 0;
 
     {
         std::lock_guard lock(memory_mutex);
@@ -310,7 +292,6 @@ void DumpSpirvShader(u64 shader_hash, std::span<const u32> spirv_code) {
     using namespace Common::FS;
     const auto& dump_dir = GetEdenPath(EdenPath::DumpDir);
 
-    // Ensure DumpDir exists once. CreateDir is idempotent, so guarded to skip the syscall.
     static std::once_flag dump_dir_flag;
     std::call_once(dump_dir_flag, [&dump_dir]() {
         [[maybe_unused]] const bool created = CreateDir(dump_dir);
@@ -331,7 +312,6 @@ void GPULogger::LogPipelineStateChange(const std::string& state_info) {
         return;
     }
 
-    // Store pipeline state for crash dumps
     {
         std::lock_guard lock(state_mutex);
         stored_pipeline_state = state_info;
@@ -354,7 +334,6 @@ void GPULogger::LogDriverDebugInfo(const std::string& debug_info) {
         return;
     }
 
-    // Store driver debug info for crash dumps
     {
         std::lock_guard lock(state_mutex);
         stored_driver_debug_info = debug_info;
@@ -525,19 +504,16 @@ GPUStateSnapshot GPULogger::GetCurrentSnapshot() {
         std::chrono::steady_clock::now().time_since_epoch());
     snapshot.driver_type = detected_driver;
 
-    // Capture recent Vulkan calls
     {
         std::lock_guard lock(ring_buffer_mutex);
         snapshot.recent_calls.reserve(ring_buffer_size);
 
-        // Copy from current position to end
         for (size_t i = ring_buffer_index; i < ring_buffer_size; ++i) {
             if (!call_ring_buffer[i].call_name.empty()) {
                 snapshot.recent_calls.push_back(call_ring_buffer[i]);
             }
         }
 
-        // Copy from beginning to current position
         for (size_t i = 0; i < ring_buffer_index; ++i) {
             if (!call_ring_buffer[i].call_name.empty()) {
                 snapshot.recent_calls.push_back(call_ring_buffer[i]);
@@ -545,7 +521,6 @@ GPUStateSnapshot GPULogger::GetCurrentSnapshot() {
         }
     }
 
-    // Capture memory status
     {
         std::lock_guard lock(memory_mutex);
         snapshot.memory_status = fmt::format(
@@ -557,7 +532,6 @@ GPUStateSnapshot GPULogger::GetCurrentSnapshot() {
             FormatMemorySize(peak_allocated_bytes), memory_allocations.size());
     }
 
-    // Capture stored pipeline and driver debug info
     {
         std::lock_guard lock(state_mutex);
         snapshot.pipeline_state = stored_pipeline_state.empty() ?
@@ -575,7 +549,6 @@ void GPULogger::DumpStateToFile(const std::string& crash_reason) {
     const auto crashes_dir = log_dir / "gpu_crashes";
     [[maybe_unused]] const bool crashes_dir_created = CreateDir(crashes_dir);
 
-    // Generate crash dump filename with timestamp
     const auto now = std::chrono::system_clock::now();
     const auto timestamp = std::chrono::duration_cast<std::chrono::seconds>(
         now.time_since_epoch()).count();
@@ -604,7 +577,6 @@ void GPULogger::DumpStateToFile(const std::string& crash_reason) {
         break;
     }
 
-    // Write crash dump header
     const auto header = fmt::format(
         "=== GPU CRASH DUMP ===\n"
         "Timestamp: {}\n"
@@ -614,7 +586,6 @@ void GPULogger::DumpStateToFile(const std::string& crash_reason) {
         FormatTimestamp(snapshot.timestamp), crash_reason, driver_name);
     static_cast<void>(crash_file->WriteString(header));
 
-    // Write recent Vulkan calls
     static_cast<void>(crash_file->WriteString(fmt::format("=== RECENT VULKAN API CALLS (Last {}) ===\n",
                                         snapshot.recent_calls.size())));
     for (const auto& call : snapshot.recent_calls) {
@@ -625,17 +596,14 @@ void GPULogger::DumpStateToFile(const std::string& crash_reason) {
     }
     static_cast<void>(crash_file->WriteString("\n"));
 
-    // Write memory status
     static_cast<void>(crash_file->WriteString("=== MEMORY STATUS ===\n"));
     static_cast<void>(crash_file->WriteString(snapshot.memory_status));
     static_cast<void>(crash_file->WriteString("\n"));
 
-    // Write pipeline state
     static_cast<void>(crash_file->WriteString("=== PIPELINE STATE ===\n"));
     static_cast<void>(crash_file->WriteString(snapshot.pipeline_state));
     static_cast<void>(crash_file->WriteString("\n"));
 
-    // Write driver debug info
     static_cast<void>(crash_file->WriteString("=== DRIVER DEBUG INFO ===\n"));
     static_cast<void>(crash_file->WriteString(snapshot.driver_debug_info));
     static_cast<void>(crash_file->WriteString("\n"));
@@ -699,7 +667,6 @@ void GPULogger::WriteToLog(const std::string& message) {
     std::lock_guard lock(file_mutex);
     bytes_written += gpu_log_file->WriteString(message);
 
-    // Flush on errors or if we've written a lot
     using namespace Common::Literals;
     if (bytes_written % (1_MiB) == 0) {
         gpu_log_file->Flush();
@@ -725,4 +692,4 @@ std::string GPULogger::FormatMemorySize(u64 bytes) const {
     }
 }
 
-} // namespace GPU::Logging
+}

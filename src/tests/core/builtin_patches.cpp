@@ -133,7 +133,7 @@ u32 PatchMain(PatchManagerTestContext& context, const FileSys::PatchManager::Bui
     return WordAt(context.Manager(title_id).PatchNSO(MakeMain(build_id, word), name));
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Built-in Max Resolution patch is gated on build id and original word",
           "[patch_manager]") {
@@ -215,7 +215,7 @@ u32 ModuleWord(const std::vector<u8>& nso, size_t offset) {
     return word;
 }
 
-} // Anonymous namespace
+}
 
 TEST_CASE("Built-in real-time patch applies all of its words or none", "[patch_manager]") {
     PatchManagerTestContext context;

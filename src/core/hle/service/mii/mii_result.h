@@ -27,4 +27,4 @@ constexpr Result ResultPermissionDenied{ErrorModule::Mii, 203};
 constexpr Result ResultTestModeOnly{ErrorModule::Mii, 204};
 constexpr Result ResultInvalidCharInfoType{ErrorModule::Mii, 205};
 
-}; // namespace Service::Mii
+};

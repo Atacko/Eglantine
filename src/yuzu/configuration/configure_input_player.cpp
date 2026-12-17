@@ -162,13 +162,10 @@ QString GetDirectionName(const std::string& direction) {
 
 void SetAnalogParam(const Common::ParamPackage& input_param, Common::ParamPackage& analog_param,
                     const std::string& button_name) {
-    // The poller returned a complete axis, so set all the buttons
     if (input_param.Has("axis_x") && input_param.Has("axis_y")) {
         analog_param = input_param;
         return;
     }
-    // Check if the current configuration has either no engine or an axis binding.
-    // Clears out the old binding and adds one with analog_from_button.
     if (!analog_param.Has("engine") || analog_param.Has("axis_x") || analog_param.Has("axis_y")) {
         analog_param = {
             {"engine", "analog_from_button"},
@@ -176,7 +173,7 @@ void SetAnalogParam(const Common::ParamPackage& input_param, Common::ParamPackag
     }
     analog_param.Set(button_name, input_param.Serialize());
 }
-} // namespace
+}
 
 QString ConfigureInputPlayer::ButtonToText(const Common::ParamPackage& param) {
     if (!param.Has("engine")) {
@@ -189,7 +186,6 @@ QString ConfigureInputPlayer::ButtonToText(const Common::ParamPackage& param) {
     const QString turbo = QString::fromStdString(param.Get("turbo", false) ? "$" : "");
     const auto common_button_name = input_subsystem->GetButtonName(param);
 
-    // Retrieve the names from Qt
     if (param.Get("engine", "") == "keyboard") {
         const QString button_str = GetKeyName(param.Get("code", 0));
         return QObject::tr("%1%2%3%4").arg(turbo, toggle, inverted, button_str);
@@ -537,7 +533,6 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
                     [=, this](const Common::ParamPackage& params) {
                         Common::ParamPackage param = emulated_controller->GetStickParam(analog_id);
                         SetAnalogParam(params, param, analog_sub_buttons[sub_button_id]);
-                        // Correct axis direction for inverted sticks
                         if (input_subsystem->IsStickInverted(param)) {
                             switch (analog_id) {
                             case Settings::NativeAnalog::LStick: {
@@ -599,7 +594,6 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
                             const float offset_y = stick_value.y.properties.offset;
                             float raw_value_x = stick_value.x.raw_value;
                             float raw_value_y = stick_value.y.raw_value;
-                            // See Core::HID::SanitizeStick() to obtain the original raw axis value
                             if (std::abs(offset_x) < 0.5f) {
                                 if (raw_value_x > 0) {
                                     raw_value_x *= 1 + offset_x;
@@ -643,7 +637,6 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
                     });
         }
 
-        // Handle clicks for the modifier buttons as well.
         connect(analog_map_modifier_button[analog_id], &QPushButton::clicked, [=, this] {
             HandleClick(
                 analog_map_modifier_button[analog_id], analog_id,
@@ -730,7 +723,6 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
         ui->mousePanningWidget->hide();
     }
 
-    // Player Connected checkbox
     connect(ui->groupConnectedController, &QGroupBox::toggled,
             [this](bool checked) { emit Connected(checked); });
 
@@ -746,7 +738,6 @@ ConfigureInputPlayer::ConfigureInputPlayer(QWidget* parent, std::size_t player_i
         ui->groupConnectedController->setCheckable(false);
     }
 
-    // The Debug Controller can only choose the Pro Controller.
     if (debug) {
         ui->buttonScreenshot->setEnabled(false);
         ui->buttonHome->setEnabled(false);
@@ -904,7 +895,6 @@ void ConfigureInputPlayer::ConnectPlayer(bool connected) {
 }
 
 void ConfigureInputPlayer::UpdateInputDeviceCombobox() {
-    // Skip input device persistence if "Input Devices" is set to "Any".
     if (ui->comboDevices->currentIndex() == 0) {
         UpdateInputDevices();
         return;
@@ -1120,7 +1110,6 @@ void ConfigureInputPlayer::SetConnectableControllers() {
         add_item(Core::HID::NpadStyleIndex::GameCube, tr("GameCube Controller"));
     }
 
-    // Disable all unsupported controllers
     if (!Settings::values.enable_all_controllers) {
         return;
     }
@@ -1186,8 +1175,6 @@ void ConfigureInputPlayer::UpdateControllerAvailableButtons() {
         layout = Core::HID::NpadStyleIndex::Fullkey;
     }
 
-    // List of all the widgets that will be hidden by any of the following layouts that need
-    // "unhidden" after the controller type changes
     const std::array<QWidget*, 19> layout_show = {
         ui->buttonShoulderButtonsSLSRLeft,
         ui->buttonShoulderButtonsSLSRRight,
@@ -1281,8 +1268,6 @@ void ConfigureInputPlayer::UpdateControllerEnabledButtons() {
         layout = Core::HID::NpadStyleIndex::Fullkey;
     }
 
-    // List of all the widgets that will be disabled by any of the following layouts that need
-    // "enabled" after the controller type changes
     const std::array<QWidget*, 3> layout_enable = {
         ui->buttonLStickPressedGroup,
         ui->groupRStickPressed,
@@ -1320,34 +1305,28 @@ void ConfigureInputPlayer::UpdateControllerEnabledButtons() {
 
 void ConfigureInputPlayer::UpdateMotionButtons() {
     if (debug) {
-        // Motion isn't used with the debug controller, hide both groupboxes.
         ui->buttonMotionLeftGroup->hide();
         ui->buttonMotionRightGroup->hide();
         return;
     }
 
-    // Show/hide the "Motion 1/2" groupboxes depending on the currently selected controller.
     switch (GetControllerTypeFromIndex(ui->comboControllerType->currentIndex())) {
     case Core::HID::NpadStyleIndex::Fullkey:
     case Core::HID::NpadStyleIndex::JoyconLeft:
     case Core::HID::NpadStyleIndex::Handheld:
-        // Show "Motion 1" and hide "Motion 2".
         ui->buttonMotionLeftGroup->show();
         ui->buttonMotionRightGroup->hide();
         break;
     case Core::HID::NpadStyleIndex::JoyconRight:
-        // Show "Motion 2" and hide "Motion 1".
         ui->buttonMotionLeftGroup->hide();
         ui->buttonMotionRightGroup->show();
         break;
     case Core::HID::NpadStyleIndex::GameCube:
-        // Hide both "Motion 1/2".
         ui->buttonMotionLeftGroup->hide();
         ui->buttonMotionRightGroup->hide();
         break;
     case Core::HID::NpadStyleIndex::JoyconDual:
     default:
-        // Show both "Motion 1/2".
         ui->buttonMotionLeftGroup->show();
         ui->buttonMotionRightGroup->show();
         break;
@@ -1417,7 +1396,6 @@ void ConfigureInputPlayer::UpdateMappingWithDefaults() {
         emulated_controller->SetMotionParam(motion_id, {});
     }
 
-    // Reset keyboard or mouse bindings
     if (ui->comboDevices->currentIndex() == 1 || ui->comboDevices->currentIndex() == 2) {
         for (int button_id = 0; button_id < Settings::NativeButton::NumButtons; ++button_id) {
             emulated_controller->SetButtonParam(
@@ -1443,14 +1421,12 @@ void ConfigureInputPlayer::UpdateMappingWithDefaults() {
                                QtConfig::default_motions[motion_id])});
         }
 
-        // If mouse is selected we want to override with mappings from the driver
         if (ui->comboDevices->currentIndex() == 1) {
             UpdateUI();
             return;
         }
     }
 
-    // Reset controller bindings
     const auto& device = input_devices[ui->comboDevices->currentIndex()];
     auto button_mappings = input_subsystem->GetButtonMappingForDevice(device);
     auto analog_mappings = input_subsystem->GetAnalogMappingForDevice(device);
@@ -1499,8 +1475,8 @@ void ConfigureInputPlayer::HandleClick(
         ui->controllerFrame->BeginMappingAnalog(button_id);
     }
 
-    timeout_timer->start(4000); // Cancel after 4 seconds
-    poll_timer->start(25);      // Check for new inputs every 25ms
+    timeout_timer->start(4000);
+    poll_timer->start(25);
 }
 
 void ConfigureInputPlayer::SetPollingResult(const Common::ParamPackage& params, bool abort) {
@@ -1531,7 +1507,6 @@ bool ConfigureInputPlayer::IsInputAcceptable(const Common::ParamPackage& params)
         return true;
     }
 
-    // Keyboard/Mouse
     if (ui->comboDevices->currentIndex() == 1 || ui->comboDevices->currentIndex() == 2) {
         return params.Get("engine", "") == "keyboard" || params.Get("engine", "") == "mouse";
     }
@@ -1659,7 +1634,6 @@ void ConfigureInputPlayer::SaveProfile() {
 
     ApplyConfiguration();
 
-    // When we're in handheld mode, only the handheld emulated controller bindings are updated
     const bool is_handheld = player_index == 0 && emulated_controller->GetNpadIdType() ==
                                                       Core::HID::NpadIdType::Handheld;
     const auto profile_player_index = is_handheld ? HANDHELD_INDEX : player_index;
@@ -1676,10 +1650,8 @@ void ConfigureInputPlayer::SaveProfile() {
 void ConfigureInputPlayer::UpdateInputProfiles() {
     ui->comboProfiles->clear();
 
-    // Set current profile as empty by default
     int profile_index = -1;
 
-    // Add every available profile and search the player profile to set it as current one
     auto& current_profile = Settings::values.players.GetValue()[player_index].profile_name;
     std::vector<std::string> profile_names = profiles->GetInputProfileNames();
     std::string profile_name;

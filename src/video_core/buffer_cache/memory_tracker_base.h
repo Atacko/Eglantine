@@ -25,7 +25,7 @@ namespace VideoCommon {
 
 template <typename DeviceTracker>
 class MemoryTrackerBase {
-    static constexpr size_t MAX_CPU_PAGE_BITS = 36; // device addresses (MaxwellDeviceTraits)
+    static constexpr size_t MAX_CPU_PAGE_BITS = 36;
     static constexpr size_t HIGHER_PAGE_BITS = 22;
     static constexpr size_t HIGHER_PAGE_SIZE = 1ULL << HIGHER_PAGE_BITS;
     static constexpr size_t HIGHER_PAGE_MASK = HIGHER_PAGE_SIZE - 1ULL;
@@ -38,43 +38,39 @@ public:
     MemoryTrackerBase(DeviceTracker& device_tracker_) : device_tracker{&device_tracker_} {}
     ~MemoryTrackerBase() = default;
 
-    /// Returns the inclusive CPU modified range in a begin end pair
     [[nodiscard]] std::pair<u64, u64> ModifiedCpuRegion(VAddr query_cpu_addr, u64 query_size) noexcept {
         return IteratePairs<true>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             return manager->ModifiedRegion(Type::CPU, offset, size);
         });
     }
 
-    /// Returns the inclusive GPU modified range in a begin end pair
     [[nodiscard]] std::pair<u64, u64> ModifiedGpuRegion(VAddr query_cpu_addr, u64 query_size) noexcept {
         return IteratePairs<false>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             return manager->ModifiedRegion(Type::GPU, offset, size);
         });
     }
 
-    /// Returns true if a region has been modified from the CPU
     [[nodiscard]] bool IsRegionCpuModified(VAddr query_cpu_addr, u64 query_size) noexcept {
         return IteratePages<true>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             return manager->IsRegionModified(Type::CPU, offset, size);
         });
     }
 
-    /// Returns true if a region has been modified from the GPU
     [[nodiscard]] bool IsRegionGpuModified(VAddr query_cpu_addr, u64 query_size) noexcept {
+        if (FitsSingleWord(query_cpu_addr, query_size)) {
+            return !IsWordClean<Type::GPU>(query_cpu_addr, query_size);
+        }
         return IteratePages<false>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             return manager->IsRegionModified(Type::GPU, offset, size);
         });
     }
 
-    /// Returns true if a region has been marked as Preflushable
     [[nodiscard]] bool IsRegionPreflushable(VAddr query_cpu_addr, u64 query_size) noexcept {
         return IteratePages<false>(query_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             return manager->IsRegionModified(Type::Preflushable, offset, size);
         });
     }
 
-    /// Nx2Perf bind_memo: bumped whenever CPU-modified bits may be set (cpu) and whenever
-    /// GPU-modified bits change (gpu). A binding synced clean stays clean while cpu is unchanged.
     [[nodiscard]] u64 CpuEpoch() const noexcept {
         return cpu_epoch;
     }
@@ -85,22 +81,36 @@ public:
         ++gpu_epoch;
     }
 
-    /// Mark region as CPU modified, notifying the device_tracker about this change
     void MarkRegionAsCpuModified(VAddr dirty_cpu_addr, u64 query_size) {
+        if (FitsSingleWord(dirty_cpu_addr, query_size)) {
+            const size_t page = dirty_cpu_addr >> HIGHER_PAGE_BITS;
+            if (Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr) {
+                const size_t word = (dirty_cpu_addr & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+                const u64 mask = WordMask(dirty_cpu_addr, query_size);
+                if ((manager->Span(Type::Untracked)[word] & mask) == mask) {
+                    u64& cpu = manager->Span(Type::CPU)[word];
+                    u64& cached = manager->Span(Type::CachedCPU)[word];
+                    if ((cpu & ~cached & mask) != mask) {
+                        ++cpu_epoch;
+                        cpu |= mask;
+                        cached &= ~mask;
+                    }
+                    return;
+                }
+            }
+        }
         ++cpu_epoch;
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::CPU, true, manager->cpu_addr + offset, size);
         });
     }
 
-    /// Unmark region as CPU modified, notifying the device_tracker about this change
     void UnmarkRegionAsCpuModified(VAddr dirty_cpu_addr, u64 query_size) {
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::CPU, false, manager->cpu_addr + offset, size);
         });
     }
 
-    /// Mark region as modified from the host GPU
     void MarkRegionAsGpuModified(VAddr dirty_cpu_addr, u64 query_size) noexcept {
         ++gpu_epoch;
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
@@ -108,14 +118,12 @@ public:
         });
     }
 
-    /// Mark region as modified from the host GPU
     void MarkRegionAsPreflushable(VAddr dirty_cpu_addr, u64 query_size) noexcept {
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::Preflushable, true, manager->cpu_addr + offset, size);
         });
     }
 
-    /// Unmark region as modified from the host GPU
     void UnmarkRegionAsGpuModified(VAddr dirty_cpu_addr, u64 query_size) noexcept {
         ++gpu_epoch;
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
@@ -123,15 +131,12 @@ public:
         });
     }
 
-    /// Unmark region as modified from the host GPU
     void UnmarkRegionAsPreflushable(VAddr dirty_cpu_addr, u64 query_size) noexcept {
         IteratePages<true>(dirty_cpu_addr, query_size, [](Manager* manager, u64 offset, size_t size) {
             manager->ChangeRegionState(Type::Preflushable, false, manager->cpu_addr + offset, size);
         });
     }
 
-    /// Mark region as modified from the CPU
-    /// but don't mark it as modified until FlusHCachedWrites is called.
     void CachedCpuWrite(VAddr dirty_cpu_addr, u64 query_size) {
         static constexpr bool reuse_clean = true;
         if (reuse_clean) {
@@ -144,7 +149,6 @@ public:
         });
     }
 
-    /// Flushes cached CPU writes, and notify the device_tracker about the deltas
     void FlushCachedWrites(VAddr query_cpu_addr, u64 query_size) noexcept {
         ++cpu_epoch;
         IteratePages<false>(query_cpu_addr, query_size, [](Manager* manager, [[maybe_unused]] u64 offset, [[maybe_unused]] size_t size) {
@@ -160,7 +164,6 @@ public:
         cached_pages.clear();
     }
 
-    /// Call 'func' for each CPU modified range and unmark those pages as CPU modified
     template <typename Func>
     void ForEachUploadRange(VAddr query_cpu_range, u64 query_size, Func&& func) {
         IteratePages<true>(query_cpu_range, query_size, [&func](Manager* manager, u64 offset, size_t size) {
@@ -168,7 +171,6 @@ public:
         });
     }
 
-    /// Call 'func' for each GPU modified range and unmark those pages as GPU modified
     template <typename Func>
     void ForEachDownloadRange(VAddr query_cpu_range, u64 query_size, bool clear, Func&& func) {
         gpu_epoch += clear ? 1 : 0;
@@ -177,7 +179,6 @@ public:
         });
     }
 
-    /// Call 'func' for each range marked Preflushable
     template <typename Func>
     void ForEachPreflushableRange(VAddr query_cpu_range, u64 query_size, Func&& func) {
         IteratePages<false>(query_cpu_range, query_size, [&func](Manager* manager, u64 offset, size_t size) {
@@ -193,8 +194,6 @@ public:
         });
     }
 
-    /// ForEachUploadRange without the clean words (word_manager.h) at either end of each manager's
-    /// part of the range: they have nothing to find or change. A per-word form of PR #161's skip.
     template <typename Func>
     void ForEachDirtyUploadRange(VAddr query_cpu_range, u64 query_size, Func&& func) {
         IteratePages<true>(query_cpu_range, query_size, [&func](Manager* manager, u64 offset, size_t size) {
@@ -210,7 +209,11 @@ public:
                                           static_cast<s64>(end - begin), func);
         });
     }
-    /// Requires the range to be protected and CPU-clean, including at partially covered words.
+
+    [[nodiscard]] bool IsSingleWordUploadClean(VAddr address, u64 size) const noexcept {
+        return FitsSingleWord(address, size) && IsWordClean<Type::CPU>(address, size);
+    }
+
     [[nodiscard]] bool IsRegionUploadClean(VAddr query_cpu_addr, u64 query_size) {
         return !IteratePages<true>(query_cpu_addr, query_size,
                                   [](Manager* manager, u64 offset, size_t size) {
@@ -221,7 +224,6 @@ public:
         });
     }
 
-    /// Verify mode: true when the clean words of the managers over a range match a recount.
     [[nodiscard]] bool CleanWordsHold(VAddr query_cpu_addr, u64 query_size) const noexcept {
         const size_t first = query_cpu_addr >> HIGHER_PAGE_BITS;
         const size_t last = (query_cpu_addr + (std::max<u64>)(query_size, 1) - 1) >> HIGHER_PAGE_BITS;
@@ -234,6 +236,35 @@ public:
     }
 
 private:
+    [[nodiscard]] static bool FitsSingleWord(VAddr address, u64 size) noexcept {
+        return size != 0 && size <= BYTES_PER_WORD - address % BYTES_PER_WORD;
+    }
+
+    [[nodiscard]] static u64 WordMask(VAddr address, u64 size) noexcept {
+        const size_t offset = address % BYTES_PER_WORD;
+        const size_t first = offset / BYTES_PER_PAGE;
+        const size_t last = (offset + size - 1) / BYTES_PER_PAGE;
+        return Manager::ExtractBits(~u64{0}, first, last + 1);
+    }
+
+    template <Type type>
+    [[nodiscard]] bool IsWordClean(VAddr address, u64 size) const noexcept {
+        static_assert(type == Type::CPU || type == Type::GPU);
+        const size_t page = address >> HIGHER_PAGE_BITS;
+        const Manager* const manager = page < NUM_HIGH_PAGES ? top_tier[page] : nullptr;
+        if (!manager) {
+            return type == Type::GPU;
+        }
+        const size_t word = (address & HIGHER_PAGE_MASK) / BYTES_PER_WORD;
+        u64 dirty = manager->Span(type)[word];
+        if constexpr (type == Type::GPU) {
+            dirty &= ~manager->Span(Type::Untracked)[word];
+        } else {
+            dirty |= manager->Span(Type::Untracked)[word];
+        }
+        return dirty == 0 || (dirty & WordMask(address, size)) == 0;
+    }
+
     template <bool create_region_on_fail, typename Func>
     bool IteratePages(VAddr cpu_address, size_t size, Func&& func) {
         using FuncReturn = typename std::invoke_result<Func, Manager*, u64, size_t>::type;
@@ -309,7 +340,7 @@ private:
     }
 
     void CreateRegion(std::size_t page_index) {
-        ++cpu_epoch; // A new manager starts with every page CPU-modified
+        ++cpu_epoch;
         const VAddr base_cpu_addr = page_index << HIGHER_PAGE_BITS;
         top_tier[page_index] = GetNewManager(base_cpu_addr);
     }
@@ -338,4 +369,4 @@ private:
     u64 gpu_epoch{};
 };
 
-} // namespace VideoCommon
+}

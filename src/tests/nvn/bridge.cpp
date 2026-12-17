@@ -52,8 +52,6 @@ namespace Aapcs64 = Core::NvnHle::Aapcs64;
 namespace Thunk = Core::NvnHle::Thunk;
 using Context = Kernel::Svc::ThreadContext;
 
-// ---------------------------------------------------------------------------------------------
-// AAPCS64 helpers
 
 constexpr u64 StackBase = 0x7000;
 
@@ -129,7 +127,6 @@ TEST_CASE("NVN bridge: AAPCS64 int and float register classes are independent",
     stack.Put<u64>(0, 7777);
     auto ctx = MakeContext();
     Aapcs64::ArgCursor args{ctx, stack.Reader()};
-    // 10 ints interleaved with 2 floats: floats still use v0/v1, ints spill after x7.
     for (u64 i = 0; i < 8; ++i) {
         REQUIRE(args.NextU64() == 100 + i);
     }
@@ -145,7 +142,7 @@ TEST_CASE("NVN bridge: AAPCS64 masks sub-32-bit integers", "[nvn][bridge]") {
     ctx.r[0] = 0xDEADBEEF'00000007ULL;
     ctx.r[1] = 0xFFFFFFFF'FFFF1234ULL;
     ctx.r[2] = 0xAAAAAAAA'AAAAAA81ULL;
-    ctx.r[3] = 0xCCCCCCCC'CCCCCC00ULL; // NVNboolean false with dirty upper bits
+    ctx.r[3] = 0xCCCCCCCC'CCCCCC00ULL;
     ctx.r[4] = 0x12345678'FFFFFFFEULL;
     Aapcs64::ArgCursor args{ctx, stack.Reader()};
     REQUIRE(args.NextU32() == 7u);
@@ -159,30 +156,29 @@ TEST_CASE("NVN bridge: AAPCS64 16-byte arguments use even register pairs", "[nvn
     FakeStack stack;
     auto ctx = MakeContext();
     Aapcs64::ArgCursor args{ctx, stack.Reader()};
-    REQUIRE(args.NextU64() == 100); // x0
-    const u128 wide = args.NextI128(); // skips x1, takes x2:x3
+    REQUIRE(args.NextU64() == 100);
+    const u128 wide = args.NextI128();
     REQUIRE(wide[0] == 102);
     REQUIRE(wide[1] == 103);
-    REQUIRE(args.NextU64() == 104); // x4
-    // 16-aligned composite after an odd count lands on an even pair again.
+    REQUIRE(args.NextU64() == 104);
     std::array<u64, 2> composite{};
-    REQUIRE(args.NextComposite(composite.data(), 16, 16)); // ngrn 5 -> 6, x6:x7
+    REQUIRE(args.NextComposite(composite.data(), 16, 16));
     REQUIRE(composite[0] == 106);
     REQUIRE(composite[1] == 107);
 }
 
 TEST_CASE("NVN bridge: AAPCS64 16-byte stack arguments are 16-aligned", "[nvn][bridge]") {
     FakeStack stack;
-    stack.Put<u64>(0, 1);          // 8-byte stack argument
-    stack.Put<u64>(16, 0x1111);    // 16-aligned slot
+    stack.Put<u64>(0, 1);
+    stack.Put<u64>(16, 0x1111);
     stack.Put<u64>(24, 0x2222);
     auto ctx = MakeContext();
     Aapcs64::ArgCursor args{ctx, stack.Reader()};
     for (int i = 0; i < 8; ++i) {
         (void)args.NextU64();
     }
-    REQUIRE(args.NextU64() == 1); // stack offset 0
-    const u128 wide = args.NextI128(); // offset 8 rounds to 16
+    REQUIRE(args.NextU64() == 1);
+    const u128 wide = args.NextI128();
     REQUIRE(wide[0] == 0x1111);
     REQUIRE(wide[1] == 0x2222);
 }
@@ -214,7 +210,6 @@ TEST_CASE("NVN bridge: AAPCS64 composites, HFAs and indirect arguments", "[nvn][
         REQUIRE(composite[0] == 0xAAAA);
         REQUIRE(composite[1] == 0xBBBB);
         REQUIRE(args.UsedIntegerRegisters() == 8);
-        // x7 stays unused: the next integer argument also goes to the stack.
         stack.Put<u64>(16, 0xCCCC);
         REQUIRE(args.NextU64() == 0xCCCC);
     }
@@ -234,12 +229,11 @@ TEST_CASE("NVN bridge: AAPCS64 composites, HFAs and indirect arguments", "[nvn][
             ctx.v[i] = {std::bit_cast<u32>(static_cast<float>(i) + 0.5f), 0};
         }
         Aapcs64::ArgCursor args{ctx, stack.Reader()};
-        (void)args.NextF32(); // v0
+        (void)args.NextF32();
         std::array<float, 4> hfa{};
         REQUIRE(args.NextHfa(hfa.data(), sizeof(float), 4));
         REQUIRE(hfa == std::array<float, 4>{1.5f, 2.5f, 3.5f, 4.5f});
         REQUIRE(args.UsedFloatRegisters() == 5);
-        // Another HFA of 4 does not fit in v5-v7: it goes to the stack, v registers exhausted.
         stack.Put<std::array<float, 4>>(0, {9.f, 8.f, 7.f, 6.f});
         std::array<float, 4> spilled{};
         REQUIRE(args.NextHfa(spilled.data(), sizeof(float), 4));
@@ -315,29 +309,26 @@ TEST_CASE("NVN bridge: AAPCS64 return values", "[nvn][bridge]") {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Thunk encoding
 
 TEST_CASE("NVN bridge: thunk slot words", "[nvn][bridge]") {
     static_assert(Thunk::CodeBytes == 0x8000);
     static_assert(Thunk::BindingOffset == 0xC000);
     static_assert(Thunk::RegionBytes == 0x2C000);
     const auto first = Thunk::SlotWords(0);
-    REQUIRE(first[0] == 0xD4100001u); // svc #0x8000
-    REQUIRE(first[1] == 0x5803FFF0u); // ldr x16, +0x7ffc
-    REQUIRE(first[2] == 0xD61F0200u); // br x16
-    REQUIRE(first[3] == 0xD4200000u); // brk #0
+    REQUIRE(first[0] == 0xD4100001u);
+    REQUIRE(first[1] == 0x5803FFF0u);
+    REQUIRE(first[2] == 0xD61F0200u);
+    REQUIRE(first[3] == 0xD4200000u);
 
     const auto direct = Thunk::DirectSlotWords(0);
     CHECK(direct[0] == first[0]);
-    CHECK(direct[1] == 0xD65F03C0u); // ret
+    CHECK(direct[1] == 0xD65F03C0u);
     CHECK(direct[2] == Thunk::Brk0);
     CHECK(direct[3] == Thunk::Brk0);
 
     const auto last = Thunk::SlotWords(Thunk::ReturnSlot);
     REQUIRE(last[0] == (0xD4000001u | ((0x8000u + 2047u) << 5)));
 
-    // Every ldr must land on that slot's own table entry.
     for (u32 slot = 0; slot < Thunk::SlotCount; ++slot) {
         const auto words = Thunk::SlotWords(slot);
         REQUIRE(words[0] == Thunk::EncodeSvc(Thunk::SvcBase + slot));
@@ -357,12 +348,9 @@ TEST_CASE("NVN bridge: thunk region code is written into the image", "[nvn][brid
         std::memcpy(words.data(), region.data() + Thunk::SlotOffset(slot), sizeof(words));
         REQUIRE(words == Thunk::SlotWords(slot));
     }
-    // The table part is left alone.
     REQUIRE(region[Thunk::TableOffset] == 0xEE);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Synthetic sdk image
 
 struct SyntheticSymbol {
     std::string name;
@@ -372,8 +360,6 @@ struct SyntheticSymbol {
 
 constexpr u32 SyntheticRegionOffset = 0x2000;
 
-/// A minimal NSO-like image: MOD0 at 0x100, dynamic at 0x140, dynsym at 0x400, then the thunk
-/// region at SyntheticRegionOffset.
 std::vector<u8> MakeSdkImage(const std::vector<SyntheticSymbol>& symbols) {
     std::vector<u8> image(SyntheticRegionOffset + Thunk::RegionBytes, 0);
     const auto put = [&](size_t offset, const auto& value) {
@@ -381,7 +367,7 @@ std::vector<u8> MakeSdkImage(const std::vector<SyntheticSymbol>& symbols) {
     };
     put(4, u32{0x100});
     put(0x100, u32{0x30444F4D});
-    put(0x104, u32{0x40}); // dynamic offset relative to MOD0
+    put(0x104, u32{0x40});
     constexpr u64 symtab = 0x400;
     const u64 strtab = symtab + 24 * (symbols.size() + 1);
     size_t dyn = 0x140;
@@ -399,8 +385,8 @@ std::vector<u8> MakeSdkImage(const std::vector<SyntheticSymbol>& symbols) {
     for (size_t i = 0; i < symbols.size(); ++i) {
         const size_t entry = symtab + 24 * (i + 1);
         put(entry, static_cast<u32>(name_offset));
-        image[entry + 4] = 0x12;  // global func
-        put(entry + 6, u16{1});   // defined
+        image[entry + 4] = 0x12;
+        put(entry + 6, u16{1});
         put(entry + 8, symbols[i].value);
         put(entry + 16, symbols[i].size);
         std::memcpy(image.data() + strtab + name_offset, symbols[i].name.c_str(),
@@ -431,7 +417,7 @@ TEST_CASE("NVN bridge: dynsym probe, find and rewrite", "[nvn][bridge]") {
     REQUIRE(layout.entry_size == 24);
 
     const auto hits = Core::NvnHle::FindDynsymHits(image, &WantsFooPrefix);
-    REQUIRE(hits.size() == 2); // foo_undefined has value 0
+    REQUIRE(hits.size() == 2);
     std::map<std::string, u64> by_name;
     for (const auto& hit : hits) {
         by_name[hit.name] = hit.value;
@@ -456,15 +442,12 @@ TEST_CASE("NVN bridge: dynsym rejects malformed images", "[nvn][bridge]") {
     REQUIRE(Core::NvnHle::RewriteSymbolValues(
                 image, std::map<std::string, u64, std::less<>>{{"x", 1}}) == 0);
 
-    // MOD0 offset past the end of the image.
     const u32 bad = 0xFFFFFF00;
     std::memcpy(image.data() + 4, &bad, sizeof(bad));
     REQUIRE_FALSE(Core::NvnHle::ProbeDynsym(image, layout));
     REQUIRE_FALSE(Core::NvnHle::ProbeDynsym(std::span<const u8>{}, layout));
 }
 
-// ---------------------------------------------------------------------------------------------
-// Bridge dispatch on a fake guest
 
 class FakePort final : public Core::NvnHle::GuestPort {
 public:
@@ -535,7 +518,6 @@ u32 FindSlot(const Bridge& bridge, std::string_view name) {
     return 0;
 }
 
-/// Puts the fake guest right after the svc of `slot`, as the JIT does when it halts.
 void EnterSlot(FakePort& port, u32 slot) {
     port.ctx.pc = RegionBase + Thunk::SlotOffset(slot) + 4;
 }
@@ -601,7 +583,6 @@ TEST_CASE("NVN bridge: PrepareSdk hooks the sdk exports", "[nvn][bridge]") {
     BridgeFixture fx{config, "prepare"};
 
     REQUIRE(fx.hooks == 4);
-    // Slot code and table entries were written into the image.
     std::array<u32, 4> words{};
     std::memcpy(words.data(), fx.image.data() + SyntheticRegionOffset, sizeof(words));
     REQUIRE(words == Thunk::SlotWords(0));
@@ -617,7 +598,6 @@ TEST_CASE("NVN bridge: PrepareSdk hooks the sdk exports", "[nvn][bridge]") {
             SlotKind::CountLog);
     REQUIRE(fx.bridge->GetSlotKind(FindSlot(*fx.bridge, "_ZN2nv9InitCheckEv")) == SlotKind::Count);
 
-    // The dynsym entries now point at their thunk slots; unrelated ones stay.
     REQUIRE(ReadSymbolValue(fx.image, 0) == SyntheticRegionOffset + 16 * FindSlot(*fx.bridge, "nvnBootstrapLoader"));
     REQUIRE(ReadSymbolValue(fx.image, 4) == 0x1400);
     REQUIRE(fx.bridge->GetSlotKind(Thunk::ReturnSlot) == SlotKind::Return);
@@ -636,7 +616,6 @@ TEST_CASE("NVN bridge: counting thunk is a pure pass-through", "[nvn][bridge]") 
     REQUIRE(fx.Call(slot));
     REQUIRE(fx.Call(slot));
     REQUIRE(fx.bridge->SlotCalls(slot) == 3);
-    // pc stays at the ldr; registers are untouched and no context was written.
     REQUIRE(fx.port.ctx.pc == RegionBase + Thunk::SlotOffset(slot) + 4);
     REQUIRE(fx.port.ctx.r[0] == 11);
     REQUIRE(fx.port.set_context_calls == set_calls_before);
@@ -648,41 +627,32 @@ TEST_CASE("NVN bridge: dispatch rejects foreign svcs and pcs", "[nvn][bridge]") 
     BridgeFixture fx{config, "reject"};
     const u32 slot = FindSlot(*fx.bridge, "_ZN2nv9InitCheckEv");
 
-    // Wrong svc range.
     REQUIRE_FALSE(fx.bridge->Dispatch(&fx.system, fx.port, &fx.owner, 0x7F));
     REQUIRE_FALSE(fx.bridge->Dispatch(&fx.system, fx.port, &fx.owner, Thunk::SvcBase + 2048));
-    // pc not right after the slot's svc (e.g. a guest svc #0x8000 elsewhere).
     fx.port.ctx.pc = 0x1234;
     REQUIRE_FALSE(fx.bridge->Dispatch(&fx.system, fx.port, &fx.owner, Thunk::SvcBase + slot));
-    // Different owner process.
     int other{};
     EnterSlot(fx.port, slot);
     REQUIRE_FALSE(fx.bridge->Dispatch(&fx.system, fx.port, &other, Thunk::SvcBase + slot));
-    // Slot index mismatch between svc immediate and pc.
     EnterSlot(fx.port, slot);
     REQUIRE_FALSE(fx.bridge->Dispatch(&fx.system, fx.port, &fx.owner, Thunk::SvcBase + slot + 1));
-    // Unused slot.
     REQUIRE_FALSE(fx.Call(1500));
     REQUIRE(fx.bridge->SlotCalls(slot) == 0);
 }
 
-/// Runs GetProcAddress("name") through the wrapper and its return trampoline. `result` is what the
-/// original function returned. Returns the x0 the guest sees.
 u64 CallGetProcAddress(BridgeFixture& fx, const std::string& name, u64 result, u64 sp = 0x7FF000,
                        u64 caller_lr = 0x4000) {
     const u32 slot = FindSlot(*fx.bridge, "nvnDeviceGetProcAddress");
     fx.port.PutString(NamePointer, name);
-    fx.port.ctx.r[0] = 0xDE;             // device
-    fx.port.ctx.r[1] = NamePointer;      // name
+    fx.port.ctx.r[0] = 0xDE;
+    fx.port.ctx.r[1] = NamePointer;
     fx.port.ctx.sp = sp;
     fx.port.ctx.lr = caller_lr;
     REQUIRE(fx.Call(slot));
-    // The pre-hook swapped lr for the return trampoline and left pc at the ldr.
     REQUIRE(fx.port.ctx.lr == RegionBase + Thunk::SlotOffset(Thunk::ReturnSlot));
     REQUIRE(fx.port.ctx.pc == RegionBase + Thunk::SlotOffset(slot) + 4);
-    // The original function returns into the trampoline.
     fx.port.ctx.r[0] = result;
-    fx.port.ctx.r[1] = 0x777; // garbage
+    fx.port.ctx.r[1] = 0x777;
     EnterSlot(fx.port, Thunk::ReturnSlot);
     REQUIRE(fx.bridge->Dispatch(&fx.system, fx.port, &fx.owner,
                                 Thunk::SvcBase + Thunk::ReturnSlot));
@@ -706,24 +676,19 @@ TEST_CASE("NVN bridge: GetProcAddress post-hook replaces procs with counting thu
     const u32 slot_a = static_cast<u32>((thunk_a - RegionBase) / Thunk::SlotBytes);
     REQUIRE(fx.bridge->SlotName(slot_a) == "nvnQueueSubmitCommands");
     REQUIRE(fx.bridge->GetSlotKind(slot_a) == SlotKind::Count);
-    // The table entry holds the real target.
     REQUIRE(fx.port.ReadU64(RegionBase + Thunk::TableEntryOffset(slot_a)) == proc_a);
 
-    // Same (target, name) -> same thunk; a different name gets its own slot.
     REQUIRE(CallGetProcAddress(fx, "nvnQueueSubmitCommands", proc_a) == thunk_a);
     const u64 thunk_b = CallGetProcAddress(fx, "nvnQueuePresentTexture", 0x80123460);
     REQUIRE(thunk_b != thunk_a);
 
-    // Null results are left alone.
     REQUIRE(CallGetProcAddress(fx, "nvnDoesNotExist", 0) == 0);
 
-    // The thunk counts and passes through.
     REQUIRE(fx.Call(slot_a));
     REQUIRE(fx.Call(slot_a));
     REQUIRE(fx.bridge->SlotCalls(slot_a) == 2);
     REQUIRE(fx.port.ctx.pc == RegionBase + Thunk::SlotOffset(slot_a) + 4);
 
-    // The proc address wrapper itself is wrapped when handed out.
     const u64 wrapper = CallGetProcAddress(fx, "nvnDeviceGetProcAddress", 0x80200000);
     const u32 wrapper_slot = static_cast<u32>((wrapper - RegionBase) / Thunk::SlotBytes);
     REQUIRE(fx.bridge->GetSlotKind(wrapper_slot) == SlotKind::WrapProc);
@@ -736,7 +701,6 @@ TEST_CASE("NVN bridge: nested GetProcAddress frames restore their own lr", "[nvn
     BridgeFixture fx{config, "nested"};
     const u32 slot = FindSlot(*fx.bridge, "nvnDeviceGetProcAddress");
 
-    // Outer call.
     fx.port.PutString(NamePointer, "nvnOuter");
     fx.port.ctx.r[1] = NamePointer;
     fx.port.ctx.sp = 0x7FE000;
@@ -744,14 +708,12 @@ TEST_CASE("NVN bridge: nested GetProcAddress frames restore their own lr", "[nvn
     REQUIRE(fx.Call(slot));
     const Context outer_after_enter = fx.port.ctx;
 
-    // Inner call on the same thread with a deeper stack, before the outer one returns.
     fx.port.PutString(NamePointer + 0x100, "nvnInner");
     fx.port.ctx.r[1] = NamePointer + 0x100;
     fx.port.ctx.sp = 0x7FD000;
     fx.port.ctx.lr = 0x2222;
     REQUIRE(fx.Call(slot));
 
-    // Inner returns first.
     fx.port.ctx.r[0] = 0x90000010;
     EnterSlot(fx.port, Thunk::ReturnSlot);
     REQUIRE(fx.bridge->Dispatch(&fx.system, fx.port, &fx.owner, Thunk::SvcBase + Thunk::ReturnSlot));
@@ -759,7 +721,6 @@ TEST_CASE("NVN bridge: nested GetProcAddress frames restore their own lr", "[nvn
     REQUIRE(fx.bridge->SlotName(static_cast<u32>((fx.port.ctx.r[0] - RegionBase) / 16)) ==
             "nvnInner");
 
-    // Then the outer one.
     fx.port.ctx = outer_after_enter;
     fx.port.ctx.r[0] = 0x90000020;
     EnterSlot(fx.port, Thunk::ReturnSlot);
@@ -775,8 +736,6 @@ TEST_CASE("NVN bridge: return trampoline without a frame faults the guest, not t
     config.census = true;
     BridgeFixture fx{config, "noframe"};
     EnterSlot(fx.port, Thunk::ReturnSlot);
-    // Handled (no fall-through into Svc::Call); pc stays on the slot's ldr, whose table entry is
-    // 0, so the guest faults at address 0.
     REQUIRE(fx.bridge->Dispatch(&fx.system, fx.port, &fx.owner, Thunk::SvcBase + Thunk::ReturnSlot));
     REQUIRE(fx.port.ctx.pc == RegionBase + Thunk::SlotOffset(Thunk::ReturnSlot) + 4);
     REQUIRE(fx.port.ReadU64(RegionBase + Thunk::TableEntryOffset(Thunk::ReturnSlot)) == 0);
@@ -843,7 +802,7 @@ TEST_CASE("NVN bridge: HLE bootstrap hands out HLE thunks", "[nvn][bridge]") {
     config.hle = true;
     BridgeFixture fx{config, "hle"};
     fx.bridge->SetBackendProbe(&BackendAvailable);
-    fx.bridge->RegisterHle(1, &IncrementBody); // nvnFoo implemented, nvnBar not
+    fx.bridge->RegisterHle(1, &IncrementBody);
 
     const u32 bootstrap = FindSlot(*fx.bridge, "nvnBootstrapLoader");
     REQUIRE(fx.bridge->GetSlotKind(bootstrap) == SlotKind::HleBootstrap);
@@ -853,7 +812,6 @@ TEST_CASE("NVN bridge: HLE bootstrap hands out HLE thunks", "[nvn][bridge]") {
         fx.port.ctx.r[0] = NamePointer;
         fx.port.ctx.lr = 0x5000;
         REQUIRE(fx.Call(bootstrap));
-        // HLE return: pc = x30, the thunk's ldr/br tail never runs.
         REQUIRE(fx.port.ctx.pc == 0x5000);
         return fx.port.ctx.r[0];
     };
@@ -867,14 +825,12 @@ TEST_CASE("NVN bridge: HLE bootstrap hands out HLE thunks", "[nvn][bridge]") {
     const u32 foo_slot = static_cast<u32>((foo - RegionBase) / 16);
     REQUIRE(fx.bridge->GetSlotKind(foo_slot) == SlotKind::Hle);
 
-    // Registered body runs and returns to the caller.
     fx.port.ctx.r[0] = 5;
     fx.port.ctx.lr = 0x6000;
     REQUIRE(fx.Call(foo_slot));
     REQUIRE(fx.port.ctx.r[0] == 1005);
     REQUIRE(fx.port.ctx.pc == 0x6000);
 
-    // Unregistered function: x0 = 0, returns to the caller, counted once in the unimplemented set.
     const u64 bar = bootstrap_call("nvnBar");
     const u32 bar_slot = static_cast<u32>((bar - RegionBase) / 16);
     for (int i = 0; i < 3; ++i) {
@@ -915,7 +871,6 @@ TEST_CASE("NVN bridge: unimplemented stub zeroes every result register, unsuppor
     CHECK(fx.port.ctx.v[0][0] == 0);
     CHECK(fx.port.ctx.v[0][1] == 0);
 
-    // Without a provider there is no unsupported file; with one, rows sort by count.
     REQUIRE(fx.bridge->WriteReports(10));
     CHECK_FALSE(std::filesystem::exists(fx.directory / "unsupported-040074A01BF12000.tsv"));
     fx.bridge->SetUnsupportedProvider([] {
@@ -934,9 +889,9 @@ namespace {
 int observed_calls = 0;
 void ObserverBody(Core::System&, Context& ctx) {
     ++observed_calls;
-    ctx.r[5] = 0; // an observer's register changes must not matter: nothing is written back
+    ctx.r[5] = 0;
 }
-} // namespace
+}
 
 TEST_CASE("NVN bridge: nv observers see the call and the original function still runs",
           "[nvn][bridge]") {
@@ -955,7 +910,6 @@ TEST_CASE("NVN bridge: nv observers see the call and the original function still
     fx.port.ctx.lr = 0x5000;
     REQUIRE(fx.Call(slot));
     CHECK(observed_calls == 1);
-    // Not an HLE return: pc stays right after the slot's svc so ldr/br run the original.
     CHECK(fx.port.ctx.pc == RegionBase + Thunk::SlotOffset(slot) + 4);
     CHECK(fx.port.ctx.r[0] == 11);
     CHECK(fx.port.ctx.r[1] == 22);
@@ -977,7 +931,6 @@ TEST_CASE("NVN bridge: HLE GetProcAddress resolves names from x1", "[nvn][bridge
     REQUIRE(fx.port.ctx.r[0] >= RegionBase);
     REQUIRE(fx.port.ctx.pc == 0x5000);
 
-    // Asking for the proc address function itself yields an HLE proc-address thunk.
     fx.port.PutString(NamePointer, "nvnDeviceGetProcAddress");
     fx.port.ctx.r[1] = NamePointer;
     REQUIRE(fx.Call(get_proc));
@@ -996,15 +949,12 @@ TEST_CASE("NVN bridge: HLE without a Vulkan backend installs nothing", "[nvn][br
     fx.port.ctx.r[0] = NamePointer;
     fx.port.ctx.lr = 0x5000;
     REQUIRE(fx.Call(bootstrap));
-    // Pass-through: registers and pc untouched, no HLE thunk handed out.
     REQUIRE(fx.port.ctx.pc == RegionBase + Thunk::SlotOffset(bootstrap) + 4);
     REQUIRE(fx.port.ctx.r[0] == NamePointer);
     REQUIRE_FALSE(fx.bridge->IsHleActive());
     REQUIRE(fx.bridge->UnimplementedRows().empty());
 }
 
-// ---------------------------------------------------------------------------------------------
-// Loader layout
 
 void SetEnvironment(const char* name, const char* value) {
 #ifdef _WIN32
@@ -1018,8 +968,6 @@ void SetEnvironment(const char* name, const char* value) {
 #endif
 }
 
-/// Saves the NVN switches on construction and restores them (including "unset") on destruction,
-/// so a failing test cannot leak its environment and a user-set switch survives the run.
 class SwitchGuard {
 public:
     SwitchGuard() {
@@ -1053,7 +1001,6 @@ TEST_CASE("NVN bridge: sdk module layout includes the thunk region only when ena
     header.segments[0] = {sizeof(header), 0, 16, {}};
     header.segments[1] = {static_cast<u32>(sizeof(header) + text.size()), 0x1000, 16, {}};
     header.segments[2] = {static_cast<u32>(sizeof(header) + text.size() + 16), 0x2000, 16, {}};
-    // Eglantine's loader reads every segment by its stored size, as real NSOs give it.
     header.segments_compressed_size = {16, 16, 16};
     std::vector<u8> bytes(sizeof(header) + text.size() + 32);
     std::memcpy(bytes.data() + sizeof(header), text.data(), text.size());
@@ -1064,7 +1011,6 @@ TEST_CASE("NVN bridge: sdk module layout includes the thunk region only when ena
         return Loader::AppLoader_NSO::LoadModule(process, system, file, 0x8000000, false, false);
     };
 
-    // Same image as core/nso.cpp's valid case: 0x8003000 without the region.
     SetEnvironment("EDEN_NX2_NVN_CENSUS", "");
     SetEnvironment("EDEN_NX2_NVN_HLE", "");
     REQUIRE(layout("sdk") == 0x8003000ULL);
@@ -1087,7 +1033,7 @@ TEST_CASE("NVN bridge: a standalone bootstrap reserves and uses its thunk region
     constexpr u32 Entry = 0x1000;
     constexpr u32 Target = 0x0F00;
     auto image = MakeSdkImage({{"nvnBootstrapLoader", Entry, sizeof(u32)}});
-    const u32 original = 0x17FF'FFC0; // b -0x100
+    const u32 original = 0x17FF'FFC0;
     std::memcpy(image.data() + Entry, &original, sizeof(original));
 
     const auto text = std::span<const u8>{image}.first(SyntheticRegionOffset);
@@ -1125,7 +1071,7 @@ TEST_CASE("NVN bridge: a standalone bootstrap reserves and uses its thunk region
     REQUIRE(ReadSymbolValue(image, 0) == SyntheticRegionOffset);
     u32 patched{};
     std::memcpy(&patched, image.data() + Entry, sizeof(patched));
-    REQUIRE(patched == 0x1400'0400); // b +0x1000
+    REQUIRE(patched == 0x1400'0400);
     u64 fallback{};
     std::memcpy(&fallback, image.data() + SyntheticRegionOffset + Thunk::TableEntryOffset(0),
                 sizeof(fallback));
@@ -1154,7 +1100,6 @@ TEST_CASE("NVN bridge: switch parsing", "[nvn][bridge]") {
 TEST_CASE("NVN HLE choice: environment over setting, Switch 2 programs only", "[nvn][bridge]") {
     using Settings::GraphicsPath;
     using Settings::NvnHleReason;
-    // The setting decides when the variable is unset; a Switch 1 program stays on the emulated GPU.
     REQUIRE(Settings::ChooseNvnHle(nullptr, GraphicsPath::Hle, true).hle);
     REQUIRE(Settings::ChooseNvnHle(nullptr, GraphicsPath::Hle, true).reason ==
             NvnHleReason::SettingHle);
@@ -1164,7 +1109,6 @@ TEST_CASE("NVN HLE choice: environment over setting, Switch 2 programs only", "[
     REQUIRE_FALSE(Settings::ChooseNvnHle(nullptr, GraphicsPath::Hle, false).hle);
     REQUIRE(Settings::ChooseNvnHle(nullptr, GraphicsPath::Hle, false).reason ==
             NvnHleReason::NotSwitch2);
-    // EDEN_NX2_NVN_HLE overrides both ways, for any program.
     REQUIRE(Settings::ChooseNvnHle("1", GraphicsPath::Emulated, false).hle);
     REQUIRE(Settings::ChooseNvnHle("1", GraphicsPath::Emulated, false).reason ==
             NvnHleReason::EnvironmentOn);
@@ -1180,7 +1124,6 @@ TEST_CASE("NVN HLE choice: the bridge configuration follows the setting", "[nvn]
     SetEnvironment("EDEN_NX2_NVN_HLE", "");
     const bool was_switch2 = Settings::CurrentProgramIsSwitch2();
     const auto setting = Settings::values.graphics_path.GetValue();
-    // The emulated GPU is the default graphics path.
     REQUIRE(Settings::values.graphics_path.GetDefault() == Settings::GraphicsPath::Emulated);
     Settings::values.graphics_path.SetValue(Settings::GraphicsPath::Hle);
 
@@ -1222,7 +1165,7 @@ TEST_CASE("NVN bridge: output directory and call counting switches", "[nvn][brid
     REQUIRE(config.CountCalls());
 }
 
-} // namespace
+}
 #if defined(ARCHITECTURE_x86_64)
 namespace {
 using namespace VideoCommon::Nvn;
@@ -1451,7 +1394,6 @@ public:
         for (size_t i = 0; i < count; ++i) {
             recorder.RecordScalar(ScalarCommand::Scissor, ScalarBuffer, {0, 0, 1, 1});
         }
-        // Starting another list discards the priming records and retains its capacity.
         recorder.AddCommandMemory(ScalarBuffer, 0, 0, (count + 2) * 32);
         recorder.BeginRecording(ScalarBuffer);
     }
@@ -1476,7 +1418,7 @@ public:
         jit.SetRegisters(regs);
         jit.SetVectors(vectors);
         jit.SetSP(0x7000);
-        jit.SetFpcr(1 << 22); // round toward +infinity
+        jit.SetFpcr(1 << 22);
         jit.SetFpsr(1 << 27);
         jit.SetPstate(0xA0000000);
         jit.SetPC(ScalarCaller);
@@ -1533,9 +1475,9 @@ public:
 
     std::optional<u32> MemoryReadCode(u64 pc) override {
         static constexpr std::array<u32, 4> caller_code{
-            0xD63F0200, // blr x16
-            0x71000739, // subs w25, w25, #1
-            0x54FFFFC1, // b.ne ScalarCaller
+            0xD63F0200,
+            0x71000739,
+            0x54FFFFC1,
             Thunk::EncodeSvc(FinishSvc),
         };
         if (pc >= ScalarCaller && pc - ScalarCaller < sizeof(caller_code)) {
@@ -1649,7 +1591,7 @@ public:
     bool model_core_lock{};
     std::mutex core_guard;
 };
-} // namespace
+}
 
 TEST_CASE("NVN arithmetic texture thunk sign-extends both ids without leaving guest code",
           "[nvn][dynarmic-fast-svc]") {
@@ -1794,7 +1736,6 @@ TEST_CASE("NVN guest binding queues preserve order, sizes and the direct SVC fal
             ctx.r[7] = i;
         }
         if (call || state) {
-            // Overwrite one argument slot on every call before the host drains the queue.
             const u64 value = call ? leaves[i % leaves.size()] : 0x5a5a8888'10203040ULL + i;
             ctx.r[1] = call ? 0x12340000'00000001ULL : argument;
             ctx.r[2] = argument;
@@ -1944,7 +1885,6 @@ TEST_CASE("Dynarmic scalar NVN SVC continues at LR and submits identical records
         REQUIRE(f->jit.Run() == (f->enabled ? FinishExit : StockExit));
         if (!f->enabled) {
             CHECK(f->jit.GetPC() == f->thunk + sizeof(u32));
-            // Re-enter through RunToExit from the first SVC.
             f->Start(count, f->thunk);
             REQUIRE(f->RunToExit() == FinishExit);
         }

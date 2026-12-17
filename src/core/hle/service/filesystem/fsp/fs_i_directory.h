@@ -31,4 +31,4 @@ private:
     Result GetEntryCount(Out<s64> out_count);
 };
 
-} // namespace Service::FileSystem
+}

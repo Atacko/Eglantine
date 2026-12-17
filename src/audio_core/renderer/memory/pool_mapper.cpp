@@ -114,28 +114,23 @@ Kernel::KProcess* PoolMapper::GetProcessHandle(const MemoryPoolInfo* pool) const
     case MemoryPoolInfo::Location::CPU:
         return process_handle;
     case MemoryPoolInfo::Location::DSP:
-        // return Kernel::Svc::CurrentProcess;
         return nullptr;
     }
     LOG_WARNING(Service_Audio, "Invalid MemoryPoolInfo location!");
-    // return Kernel::Svc::CurrentProcess;
     return nullptr;
 }
 
 bool PoolMapper::Map([[maybe_unused]] const u32 handle, [[maybe_unused]] const CpuAddr cpu_addr,
                      [[maybe_unused]] const u64 size) const {
-    // nn::audio::dsp::MapUserPointer(handle, cpu_addr, size);
     return true;
 }
 
 bool PoolMapper::Map(MemoryPoolInfo& pool) const {
     switch (pool.GetLocation()) {
     case MemoryPoolInfo::Location::CPU:
-        // Map with process_handle
         pool.SetDspAddress(pool.GetCpuAddress());
         return true;
     case MemoryPoolInfo::Location::DSP:
-        // Map with Kernel::Svc::CurrentProcess
         pool.SetDspAddress(pool.GetCpuAddress());
         return true;
     default:
@@ -147,7 +142,6 @@ bool PoolMapper::Map(MemoryPoolInfo& pool) const {
 
 bool PoolMapper::Unmap([[maybe_unused]] const u32 handle, [[maybe_unused]] const CpuAddr cpu_addr,
                        [[maybe_unused]] const u64 size) const {
-    // nn::audio::dsp::UnmapUserPointer(handle, cpu_addr, size);
     return true;
 }
 
@@ -159,10 +153,8 @@ bool PoolMapper::Unmap(MemoryPoolInfo& pool) const {
         handle = process_handle;
         break;
     case MemoryPoolInfo::Location::DSP:
-        // handle = Kernel::Svc::CurrentProcess;
         break;
     }
-    // nn::audio::dsp::UnmapUserPointer(handle, pool->cpu_address, pool->size);
     pool.SetCpuAddress(0, 0);
     pool.SetDspAddress(0);
     return true;
@@ -172,7 +164,6 @@ void PoolMapper::ForceUnmapPointer(const AddressInfo& address_info) const {
     if (force_map) {
         [[maybe_unused]] auto found_pool{
             FindMemoryPool(address_info.GetCpuAddr(), address_info.GetSize())};
-        // nn::audio::dsp::UnmapUserPointer(this->processHandle, address_info.GetCpuAddr(), 0);
     }
 }
 
@@ -246,4 +237,4 @@ bool PoolMapper::InitializeSystemPool(MemoryPoolInfo& pool, const u8* memory,
     }
 }
 
-} // namespace AudioCore::Renderer
+}

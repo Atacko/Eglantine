@@ -13,9 +13,6 @@ import org.yuzu.yuzu_emu.databinding.ListItemFreedrenoVariableBinding
 import org.yuzu.yuzu_emu.fragments.FreedrenoVariable
 import org.yuzu.yuzu_emu.utils.NativeFreedrenoConfig
 
-/**
- * Adapter for displaying currently set Freedreno environment variables in a list.
- */
 class FreedrenoVariableAdapter(
     private val context: Context,
     private val onItemClicked: (FreedrenoVariable, () -> Unit) -> Unit

@@ -18,7 +18,7 @@ std::vector<u8> Compress(const std::vector<u8>& data) {
     return Common::Compression::CompressDataZSTDDefault(data.data(), data.size());
 }
 
-} // namespace
+}
 
 TEST_CASE("ZSTD frames within the size limit decompress", "[common][zstd]") {
     const std::vector<u8> data(100, 0x5a);
@@ -47,14 +47,12 @@ TEST_CASE("Invalid ZSTD frames are rejected without throwing", "[common][zstd]")
     REQUIRE_FALSE(Common::Compression::TryDecompressDataZSTD(bad_magic, 0x10000));
     REQUIRE(Common::Compression::DecompressDataZSTD(one_byte).empty());
 
-    // The header declares the size, but the data after it is cut off
     std::vector<u8> truncated = Compress(std::vector<u8>(100, 0x5a));
     truncated.pop_back();
     REQUIRE_FALSE(Common::Compression::TryDecompressDataZSTD(truncated, 0x10000));
 }
 
 TEST_CASE("ZSTD frames without a declared size are rejected", "[common][zstd]") {
-    // Magic number, a frame header without the content size, then one raw 3-byte last block
     const std::array<u8, 12> frame{0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x00,
                                    0x19, 0x00, 0x00, 'a',  'b',  'c'};
     REQUIRE_FALSE(Common::Compression::TryDecompressDataZSTD(frame, 0x10000));

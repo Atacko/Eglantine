@@ -59,7 +59,7 @@ void HandleIndexed(TranslatorVisitor& v, IR::Reg index_reg, u32 num_elements, F&
     }
 }
 
-} // Anonymous namespace
+}
 
 void TranslatorVisitor::ALD(u64 insn) {
     union {
@@ -145,9 +145,6 @@ void TranslatorVisitor::AST(u64 insn) {
 }
 
 void TranslatorVisitor::IPA(u64 insn) {
-    // IPA is the instruction used to read varyings from a fragment shader.
-    // gl_FragCoord is mapped to the gl_Position attribute.
-    // It yields unknown results when used outside of the fragment shader stage.
     union {
         u64 raw;
         BitField<0, 8, IR::Reg> dest_reg;
@@ -160,14 +157,6 @@ void TranslatorVisitor::IPA(u64 insn) {
         BitField<54, 2, InterpolationMode> interpolation_mode;
     } const ipa{insn};
 
-    // Indexed IPAs are used for indexed varyings.
-    // For example:
-    //
-    // in vec4 colors[4];
-    // uniform int idx;
-    // void main() {
-    //     gl_FragColor = colors[idx];
-    // }
     const bool is_indexed{ipa.idx != 0 && ipa.index_reg != IR::Reg::RZ};
     const IR::Attribute attribute{ipa.attribute};
     IR::F32 value{is_indexed ? ir.GetAttributeIndexed(X(ipa.index_reg))
@@ -199,8 +188,6 @@ void TranslatorVisitor::IPA(u64 insn) {
         value = ir.FPMul(value, F(ipa.multiplier));
     }
 
-    // Saturated IPAs are generally generated out of clamped varyings.
-    // For example: clamp(some_varying, 0.0, 1.0)
     const bool is_saturated{ipa.sat != 0};
     if (is_saturated) {
         if (attribute == IR::Attribute::FrontFace) {
@@ -212,4 +199,4 @@ void TranslatorVisitor::IPA(u64 insn) {
     F(ipa.dest_reg, value);
 }
 
-} // namespace Shader::Maxwell
+}

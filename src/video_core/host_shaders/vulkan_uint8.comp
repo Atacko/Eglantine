@@ -16,8 +16,6 @@ layout (std430, set = 0, binding = 1) writeonly buffer OutputBuffer {
 };
 
 uint AssembleIndex(uint id) {
-    // Most primitive restart indices are 0xFF
-    // Hardcode this to 0xFF for now
     uint index = uint(input_indexes[id]);
     return index == 0xFF ? 0xFFFF : index;
 }

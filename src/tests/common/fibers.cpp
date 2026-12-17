@@ -75,9 +75,6 @@ void TestControl1::ExecuteThread(u32 id) {
     thread_fibers[id]->Exit();
 }
 
-/** This test checks for fiber setup configuration and validates that fibers are
- *  doing all the work required.
- */
 TEST_CASE("Fibers::Setup", "[common]") {
     constexpr std::size_t num_threads = 7;
     TestControl1 test_control{};
@@ -170,10 +167,6 @@ void TestControl2::Exit() {
     thread_fibers[id]->Exit();
 }
 
-/** This test checks for fiber thread exchange configuration and validates that fibers are
- *  that a fiber has been successfully transferred from one thread to another and that the TLS
- *  region of the thread is kept while changing fibers.
- */
 TEST_CASE("Fibers::InterExchange", "[common]") {
     TestControl2 test_control{};
     test_control.thread_fibers.resize(2);
@@ -251,10 +244,6 @@ void TestControl3::Exit() {
     thread_fibers[id]->Exit();
 }
 
-/** This test checks for one two threads racing for starting the same fiber.
- *  It checks execution occurred in an ordered manner and by no time there were
- *  two contexts at the same time.
- */
 TEST_CASE("Fibers::StartRace", "[common]") {
     TestControl3 test_control{};
     test_control.thread_fibers.resize(2);
@@ -274,4 +263,4 @@ TEST_CASE("Fibers::StartRace", "[common]") {
     REQUIRE(test_control.value3 == 1);
 }
 
-} // namespace Common
+}

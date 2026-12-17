@@ -20,7 +20,7 @@ constexpr auto TEXTURE_MID_SRGB = NFTR_STANDARD;
 constexpr auto SHAPE_HIGH = NFSR_STANDARD;
 constexpr auto SHAPE_MID = NFSR_STANDARD;
 
-} // namespace MiiModelData
+}
 
 VirtualDir MiiModel() {
     auto out = std::make_shared<VectorVfsDirectory>(std::vector<VirtualFile>{},
@@ -36,4 +36,4 @@ VirtualDir MiiModel() {
     return out;
 }
 
-} // namespace FileSys::SystemArchive
+}

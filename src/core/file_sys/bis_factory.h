@@ -30,9 +30,6 @@ enum class BisPartitionId : u32 {
 class RegisteredCache;
 class PlaceholderCache;
 
-/// File system interface to the Built-In Storage
-/// This is currently missing accessors to BIS partitions, but seemed like a good place for the NAND
-/// registered caches.
 class BISFactory {
 public:
     explicit BISFactory(VirtualDir nand_root, VirtualDir load_root, VirtualDir dump_root);
@@ -75,4 +72,4 @@ private:
     std::unique_ptr<PlaceholderCache> usrnand_placeholder;
 };
 
-} // namespace FileSys
+}

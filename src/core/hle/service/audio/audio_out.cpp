@@ -146,4 +146,4 @@ Result IAudioOut::GetAudioOutVolume(Out<f32> out_volume) {
     R_SUCCEED();
 }
 
-} // namespace Service::Audio
+}

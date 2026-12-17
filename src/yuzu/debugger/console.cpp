@@ -28,7 +28,6 @@ void ToggleConsole() {
     FILE* temp;
     if (UISettings::values.show_console) {
         if (AllocConsole()) {
-            // The first parameter for freopen_s is a out parameter, so we can just ignore it
             freopen_s(&temp, "CONIN$", "r", stdin);
             freopen_s(&temp, "CONOUT$", "w", stdout);
             freopen_s(&temp, "CONOUT$", "w", stderr);
@@ -37,8 +36,6 @@ void ToggleConsole() {
         }
     } else {
         if (FreeConsole()) {
-            // In order to close the console, we have to also detach the streams on it.
-            // Just redirect them to NUL if there is no console window
             SetColorConsoleBackendEnabled(false);
             freopen_s(&temp, "NUL", "r", stdin);
             freopen_s(&temp, "NUL", "w", stdout);
@@ -49,4 +46,4 @@ void ToggleConsole() {
     SetColorConsoleBackendEnabled(UISettings::values.show_console.GetValue());
 #endif
 }
-} // namespace Debugger
+}

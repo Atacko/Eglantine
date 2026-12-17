@@ -39,8 +39,6 @@ namespace Vulkan {
 
 using Shader::Backend::SPIRV::NUM_TEXTURE_AND_IMAGE_SCALING_WORDS;
 
-// Timing of pipelines built on the workers, logged only when slow, to tell a wait for the worker
-// queue from a slow driver compile, and how long a draw/dispatch held the submission thread.
 inline void ReportPipelineBuild(const char* kind, u64 hash,
                                 std::chrono::steady_clock::time_point queued,
                                 std::chrono::steady_clock::time_point started) {
@@ -247,12 +245,8 @@ inline void WriteDescriptorBuffer(const Device& device, const DescriptorBufferLa
            Shader::NumDescriptors(info.image_descriptors);
 }
 
-/// The layouts of a pipeline. Creating them waits on a driver lock while other pipelines
-/// compile (2.8 ms each in Ocarina of Time's load burst), so graphics pipelines with the same
-/// descriptor layout share one (PipelineLayoutCache).
 struct PipelineLayouts {
     vk::DescriptorSetLayout set_layout;
-    /// With the emulated bindless table and no descriptors of its own: an empty set 0.
     vk::DescriptorSetLayout empty_set_layout;
     DescriptorBufferLayout buffer_layout;
     vk::PipelineLayout pipeline_layout;
@@ -334,8 +328,6 @@ public:
         });
     }
 
-    /// The set and pipeline layouts from the cache, made on the first pipeline with these
-    /// bindings, set flags and push constant range.
     const ComputePipelineLayoutCache::Entry& GetLayouts(ComputePipelineLayoutCache& cache,
                                                         bool use_push_descriptor,
                                                         bool use_descriptor_buffer = false) const {
@@ -375,13 +367,10 @@ public:
         });
     }
 
-    /// The builder a LayoutKey describes, with the descriptor choices it was made with: for
-    /// creating saved layouts at boot. Nothing for keys this device can't create.
     struct FromKeyResult;
     [[nodiscard]] static std::optional<FromKeyResult> FromKey(const Device& device,
                                                               std::span<const u32> key);
 
-    /// Everything the layouts it creates depend on (CreateLayouts), for sharing them.
     [[nodiscard]] std::vector<u32> LayoutKey(bool use_push_descriptor,
                                              bool use_descriptor_buffer) const {
         std::vector<u32> key;
@@ -398,13 +387,9 @@ public:
         return key;
     }
 
-    /// The set layout, the descriptor buffer layout (with descriptor buffers), the pipeline
-    /// layout and the update template (without).
     [[nodiscard]] std::shared_ptr<PipelineLayouts> CreateLayouts(bool use_push_descriptor,
                                                                  bool use_descriptor_buffer) const;
 
-    /// A program samples through the emulated bindless table (Shader::BINDLESS_SET): the
-    /// pipeline layout gets `layout` as set 1. Set before creating layouts.
     void UseBindlessTable(VkDescriptorSetLayout layout) noexcept {
         bindless_set_layout = layout;
     }
@@ -454,14 +439,10 @@ public:
         });
     }
 
-    /// Mesh emulation: a graphics pipeline layout whose mesh program runs as a compute shader
-    /// (its bindings carry VK_SHADER_STAGE_COMPUTE_BIT and so does the push constant range).
     void EnableMeshEmulation() noexcept {
         mesh_emulation = true;
     }
 
-    /// Mesh emulation: the output storage buffer the compute shader writes and the vertex
-    /// shader reads, at an explicit binding (after every program's bindings).
     void AddMeshEmulationOutput(u32 output_binding) {
         bindings.push_back({
             .binding = output_binding,
@@ -503,7 +484,6 @@ private:
         const size_t num{descriptors.size()};
         for (size_t i = 0; i < num; ++i) {
             if constexpr (requires { descriptors[i].bindless; }) {
-                // In the bindless table's set: the program does not number it.
                 if (descriptors[i].bindless) {
                     continue;
                 }
@@ -558,7 +538,6 @@ inline std::optional<DescriptorLayoutBuilder::FromKeyResult> DescriptorLayoutBui
     DescriptorLayoutBuilder& builder = result.builder;
     builder.is_compute = (flags & 4) != 0;
     builder.uses_mesh = (flags & 8) != 0;
-    // Layouts with the bindless table (bit 5) are made by their pipelines, which own the table.
     if ((flags & 16) != 0 || (flags & ~31U) != 0 || builder.is_compute ||
         (builder.uses_mesh && !device.IsExtMeshShaderSupported())) {
         return std::nullopt;
@@ -617,7 +596,6 @@ inline std::shared_ptr<PipelineLayouts> DescriptorLayoutBuilder::CreateLayouts(
     return layouts;
 }
 
-/// Layouts shared by the graphics pipelines that describe the same ones (LayoutKey).
 class PipelineLayoutCache {
 public:
     [[nodiscard]] std::shared_ptr<const PipelineLayouts> Get(const DescriptorLayoutBuilder& builder,
@@ -631,7 +609,6 @@ public:
                 return it->second;
             }
         }
-        // Created without the lock; a thread that lost the race uses the first one.
         std::shared_ptr<const PipelineLayouts> made =
             builder.CreateLayouts(use_push_descriptor, use_descriptor_buffer);
         std::scoped_lock lock{mutex};
@@ -640,19 +617,16 @@ public:
         return it->second;
     }
 
-    /// Layouts created and pipelines that found theirs already there.
     [[nodiscard]] std::pair<u64, u64> Counts() {
         std::scoped_lock lock{mutex};
         return {created, shared};
     }
 
-    /// Adds layouts made ahead of time (saved ones, at boot).
     void Insert(std::vector<u32> key, std::shared_ptr<const PipelineLayouts> made) {
         std::scoped_lock lock{mutex};
         layouts.try_emplace(std::move(key), std::move(made));
     }
 
-    /// The keys of every layout, for saving them.
     [[nodiscard]] std::vector<std::vector<u32>> Keys() {
         std::scoped_lock lock{mutex};
         std::vector<std::vector<u32>> keys;
@@ -735,13 +709,7 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
     const bool rescaling_active{Settings::values.resolution_info.active};
     for (const auto& desc : info.texture_descriptors) {
         bool is_rescaled{};
-        // A table-sampled descriptor (no elements) is not a rectangle.
         bool is_rectangle = desc.count != 0;
-        // Dynamically indexed bindless tables are sized to the most a constant buffer could hold
-        // (1024 entries; Welcome Tour binds two or three per pipeline) and are mostly zero
-        // handles, which resolve to the same view and sampler over and over. An entry equal to
-        // the previous one of this array gets the same descriptor: skip the view, sampler-variant
-        // and rescaling lookups (~85% of the entries there).
         VideoCommon::ImageViewId previous_view_id{};
         VideoCommon::SamplerId previous_sampler_id{};
         VkImageView previous_vk_view{VK_NULL_HANDLE};
@@ -795,4 +763,4 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
     }
 }
 
-} // namespace Vulkan
+}

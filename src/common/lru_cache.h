@@ -149,4 +149,4 @@ private:
     size_t last_item{NO_ITEM};
 };
 
-} // namespace Common
+}

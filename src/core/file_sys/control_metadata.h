@@ -16,8 +16,6 @@
 
 namespace FileSys {
 
-// A localized entry containing strings within the NACP.
-// One for each language of type Language.
 struct LanguageEntry {
     std::array<char, 0x200> application_name;
     std::array<char, 0x100> developer_name;
@@ -29,10 +27,8 @@ static_assert(sizeof(LanguageEntry) == 0x300);
 
 struct LanguageEntryData {
     union {
-        // TitleDataFormat::Uncompressed (16 entries)
         std::array<LanguageEntry, 16> language_entries;
 
-        // TitleDataFormat::Compressed (18+ entries)
         struct {
             u16 buffer_size;
             u8 buffer[0x2FFE];
@@ -46,15 +42,14 @@ enum class TitleDataFormat : u8 {
 };
 
 struct ApplicationNeighborDetectionGroupConfiguration {
-    u64 group_id; ///< GroupId
+    u64 group_id;
     std::array<u8, 0x10> key;
 };
 static_assert(sizeof(ApplicationNeighborDetectionGroupConfiguration) == 0x18);
 
-// NeighborDetectionClientConfiguration
 struct NeighborDetectionClientConfiguration {
-    ApplicationNeighborDetectionGroupConfiguration send_group_configuration; ///< SendGroupConfiguration
-    std::array<ApplicationNeighborDetectionGroupConfiguration, 0x10> receivable_group_configurations; ///< ReceivableGroupConfigurations
+    ApplicationNeighborDetectionGroupConfiguration send_group_configuration;
+    std::array<ApplicationNeighborDetectionGroupConfiguration, 0x10> receivable_group_configurations;
 };
 static_assert(sizeof(NeighborDetectionClientConfiguration) == 0x198);
 
@@ -144,7 +139,6 @@ struct ApplicationControlDataCondition {
 #pragma pack(pop)
 static_assert(sizeof(ApplicationControlDataCondition) == 0x89);
 
-// A language on the NX. These are for names and icons.
 #define NACP_LANGUAGE_LIST \
     NACP_LANGUAGE_ELEM(AmericanEnglish, 0) \
     NACP_LANGUAGE_ELEM(BritishEnglish, 1) \
@@ -173,7 +167,6 @@ enum class Language : u8 {
     Default = 255,
 };
 
-// Yes it's duplicated, why? Bits i guess
 enum class SupportedLanguage : u32 {
 #define NACP_LANGUAGE_ELEM(X, N) X = 1ULL << N,
     NACP_LANGUAGE_LIST
@@ -181,7 +174,6 @@ enum class SupportedLanguage : u32 {
 };
 #undef NACP_LANGUAGE_LIST
 
-// The raw file format of a NACP file.
 struct RawNACP {
     LanguageEntryData language_entries;
     std::array<u8, 0x25> isbn;
@@ -217,7 +209,7 @@ struct RawNACP {
     u64_le seed_for_pseudo_device_id;
     std::array<u8, 0x41> bcat_passphrase;
     u8 startup_user_account_option;
-    INSERT_PADDING_BYTES(6); // ReservedForUserAccountSaveDataOperation
+    INSERT_PADDING_BYTES(6);
     u64_le user_account_save_data_max_size;
     u64_le user_account_save_data_max_journal_size;
     u64_le device_save_data_max_size;
@@ -238,17 +230,9 @@ struct RawNACP {
     TitleDataFormat titles_data_format;
     u8 acd_index;
     ApparentPlatform apparent_platform;
-    // NeighborDetectionClientConfiguration neighbor_detection_client_configuration;
-    // JitConfiguration jit_configuration;
-    // RequiredAddOnContentsSetBinaryDescriptor required_add_on_contents_set_binary_descriptor;
-    // PlayReportPermission play_report_permission;
-    // CrashScreenshotForProd crash_screenshot_for_prod;
-    // CrashScreenshotForDev crash_screenshot_for_dev;
-    // ContentsAvailabilityTransitionPolicy contents_availability_transition_policy;
-    // SupportedLanguage supported_language_copy; ///< TODO: add to XML generation.
     INSERT_PADDING_BYTES(0x1EF);
     AccessibleLaunchRequiredVersion accessible_launch_required_version;
-    ApplicationControlDataCondition application_control_data_condition; ///< Used for Switch 2 upgrade packs, which are distributed as AddOnContent titles
+    ApplicationControlDataCondition application_control_data_condition;
     u8 initial_program_index;
     INSERT_PADDING_BYTES(2);
     u32_le accessible_program_index_flags;
@@ -266,8 +250,6 @@ static_assert(sizeof(RawNACP) == 0x4000, "RawNACP has incorrect size.");
 
 extern const std::array<const char*, size_t(Language::Count)> LANGUAGE_NAMES;
 
-// A class representing the format used by NX metadata files, typically named Control.nacp.
-// These store application name, dev name, title id, and other miscellaneous data.
 class NACP {
 public:
     explicit NACP();
@@ -294,4 +276,4 @@ public:
     std::vector<LanguageEntry> language_entries;
 };
 
-} // namespace FileSys
+}

@@ -40,4 +40,4 @@ private:
     Service::FileSystem::FileSystemController& fsc;
 };
 
-} // namespace Service::BCAT
+}

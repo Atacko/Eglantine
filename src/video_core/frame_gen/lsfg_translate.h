@@ -14,4 +14,4 @@ namespace VideoCore::FrameGen {
 
 [[nodiscard]] std::vector<u32> AdoptSpirvModule(std::span<const u8> blob);
 
-} // namespace VideoCore::FrameGen
+}

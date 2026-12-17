@@ -18,4 +18,4 @@ void SleepSystem64From32(Core::System& system) {
     return SleepSystem(system);
 }
 
-} // namespace Kernel::Svc
+}

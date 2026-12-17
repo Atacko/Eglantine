@@ -100,11 +100,8 @@ public:
     bool IsOpened() const override;
 
 private:
-    /// Expects packets_mutex to be held
     bool MatchesPacket(const ProxyPacket& packet) const;
 
-    /// Takes the front packet as RecvFrom does, waiting for one as the socket's mode has it unless
-    /// flags holds FLAG_MSG_DONTWAIT
     std::pair<s32, Errno> Receive(int flags, std::span<u8> message, SockAddrIn* addr,
                                   u32& msg_flags);
 
@@ -120,12 +117,12 @@ private:
     std::optional<SockAddrIn> peer_endpoint;
     bool blocking = true;
     std::queue<ProxyPacket> received_packets;
-    std::size_t front_read_offset = 0; ///< Bytes of the front TCP packet that were already read
+    std::size_t front_read_offset = 0;
     Protocol protocol{};
-    Type socket_type{}; ///< Stream checks use the type, since protocol 0 means the default protocol
+    Type socket_type{};
 
     std::mutex packets_mutex;
     std::condition_variable packets_cv;
 };
 
-} // namespace Network
+}

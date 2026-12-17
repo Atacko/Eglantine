@@ -44,4 +44,4 @@ const std::array<const char*, NumMouseButtons> mapping = {{
     "back",
 }};
 }
-} // namespace Settings
+}

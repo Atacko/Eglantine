@@ -93,4 +93,4 @@ static const std::map<Settings::RendererBackend, QString> renderer_backend_texts
     {Settings::RendererBackend::Null, QStringLiteral(QT_TRANSLATE_NOOP("MainWindow", "Null"))},
 };
 
-} // namespace ConfigurationShared
+}

@@ -23,4 +23,4 @@ constexpr u32 PROGRAM_LOCAL_PARAMETER_STORAGE_BUFFER_BASE = 1;
     return EmitGLASM(profile, runtime_info, program, binding);
 }
 
-} // namespace Shader::Backend::GLASM
+}
