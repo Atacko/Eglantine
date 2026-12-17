@@ -668,9 +668,17 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
             }
         }
         switch (handler->SaveStateSameBootPolicy()) {
-        case Policy::Restore:
+        case Policy::Restore: {
+            std::string why;
+            const Service::SessionRequestHandler::SaveStateBlob blob{saved.kind, saved.data};
+            if (!handler->CanRestoreSaveStateSameBoot(blob, why)) {
+                LOG_ERROR(Core, "Save state: SVST same-boot load refused: {} (handle {:#x}): {}",
+                          saved.handler_name, saved.handle, why);
+                return Result::Unsupported;
+            }
             restores.push_back({&saved, std::move(handler)});
             break;
+        }
         case Policy::KeepCurrent:
             ++kept;
             if (ctx.phase == LoadPhase::Apply) {

@@ -94,6 +94,11 @@ public:
         (void)blob;
         return false;
     }
+    virtual bool CanRestoreSaveStateSameBoot(const SaveStateBlob& blob, std::string& why) {
+        (void)blob;
+        (void)why;
+        return true;
+    }
 
 protected:
     Kernel::KernelCore& kernel;

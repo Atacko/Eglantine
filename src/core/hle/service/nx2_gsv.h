@@ -648,7 +648,85 @@ public:
         return true;
     }
 
+    SameBootPolicy SaveStateSameBootPolicy() const override {
+        return SameBootPolicy::Restore;
+    }
+
+    bool CanRestoreSaveStateSameBoot(const SaveStateBlob& blob, std::string& why) override {
+        return MatchSameBootLayout(blob, why).has_value();
+    }
+
+    bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override {
+        std::string why;
+        const auto saved = MatchSameBootLayout(blob, why);
+        if (!saved) {
+            LOG_ERROR(Service, "nx2:gpu same-boot load: {}", why);
+            return false;
+        }
+        std::vector<Tegra::NativeQmdScheduler::SavedState> qmds;
+        qmds.reserve(saved->qmd_states.size());
+        for (const auto& q : saved->qmd_states) {
+            qmds.push_back({q.address, q.descriptor, q.dependencies, q.deferred, q.loaded,
+                            q.scheduled, q.completed, {}});
+        }
+        Tegra::NativeQmdScheduler::RestoreStates(qmds);
+        if (!Tegra::Nx2RestoreSemaphores(saved->semaphore_regions, saved->semaphore_direct)) {
+            LOG_ERROR(Service, "nx2:gpu same-boot load: semaphore mirror table doesn't fit");
+            return false;
+        }
+        m_alias_hint.store(saved->alias_hint);
+        LOG_INFO(Service, "nx2:gpu same-boot load: {} native QMDs and the semaphore mirror table "
+                          "restored",
+                 qmds.size());
+        return true;
+    }
+
 private:
+    std::optional<Core::SaveState::ServiceBlobs::Nx2GpuState> MatchSameBootLayout(
+        const SaveStateBlob& blob, std::string& why) {
+        using State = Core::SaveState::ServiceBlobs::Nx2GpuState;
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Gpu) {
+            why = "the saved nx2:gpu state has the wrong kind";
+            return std::nullopt;
+        }
+        State saved{};
+        auto saved_ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!saved.Serialize(saved_ar) || saved_ar.Remaining() != 0) {
+            why = "the saved nx2:gpu state is damaged";
+            return std::nullopt;
+        }
+        if (saved.version != State::Version) {
+            why = fmt::format("the saved nx2:gpu state is version {}, same-boot loads need {}",
+                              saved.version, State::Version);
+            return std::nullopt;
+        }
+        SaveStateBlob live_blob{};
+        if (!CaptureSaveState(live_blob)) {
+            why = fmt::format("the live nx2:gpu state can't be captured: {}", live_blob.refusal);
+            return std::nullopt;
+        }
+        State live{};
+        auto live_ar = Common::SaveState::Archive::ForRead(live_blob.data);
+        if (!live.Serialize(live_ar)) {
+            why = "the live nx2:gpu state can't be read back";
+            return std::nullopt;
+        }
+        const auto layout = [](State state) {
+            state.qmd_states.clear();
+            state.semaphore_regions.clear();
+            state.semaphore_direct.clear();
+            state.alias_hint = 0;
+            auto ar = Common::SaveState::Archive::ForWrite();
+            state.Serialize(ar);
+            return ar.TakeBuffer();
+        };
+        if (layout(saved) != layout(live)) {
+            why = "GPU memory handles, sparse regions or GPU-only ranges changed since the save";
+            return std::nullopt;
+        }
+        return saved;
+    }
+
     void Handshake(HLERequestContext& ctx) {
         TipcHandshake(ctx, "nx2:gpu");
     }
