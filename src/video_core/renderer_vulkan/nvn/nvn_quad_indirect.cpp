@@ -113,6 +113,9 @@ QuadIndirectGpu::~QuadIndirectGpu() = default;
 void QuadIndirectGpu::Convert(vk::CommandBuffer cmd, VkBuffer source, u64 source_offset,
                               u32 stride, u32 draws, VkBuffer destination,
                               u64 destination_offset) const {
+    if (draws == 0) {
+        return;
+    }
     const u64 alignment = (std::max<u64>)(device.GetStorageBufferAlignment(), 4);
     const u64 source_base = source_offset / alignment * alignment;
     const u64 source_range = source_offset - source_base + static_cast<u64>(draws - 1) * stride +

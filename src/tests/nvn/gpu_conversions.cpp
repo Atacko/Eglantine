@@ -1283,3 +1283,37 @@ TEST_CASE("NVN alias transfer GPU scatter and gather match the CPU reference",
 }
 
 }
+
+TEST_CASE("NVN mesh and quad indirect conversions record nothing for zero draws",
+          "[nvn][gpu-conversion][mesh-indirect][quad-indirect]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const Vulkan::Device& device = *vulkan->device;
+    if (!VN::MeshIndirectGpu::Supported(device) || !VN::QuadIndirectGpu::Supported(device)) {
+        SKIP("the device has no VK_KHR_push_descriptor with 3 descriptors for the indirect "
+             "conversions");
+    }
+    GpuRig rig{*vulkan};
+    const u64 alignment = rig.Alignment();
+    Vulkan::vk::Buffer index_buffer = rig.Buffer(
+        u64{VN::QUAD_INDIRECT_MAX_QUADS} * 6 * sizeof(u32),
+        VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+        Vulkan::MemoryUsage::Upload);
+    VN::MeshIndirectGpu mesh{device};
+    VN::QuadIndirectGpu quad{device, std::move(index_buffer)};
+    Vulkan::vk::Buffer source = rig.Storage(256, Vulkan::MemoryUsage::Upload);
+    Vulkan::vk::Buffer destination = rig.Storage(alignment + 256, Vulkan::MemoryUsage::Download);
+    Vulkan::vk::Buffer parameters = rig.Storage(alignment + 256, Vulkan::MemoryUsage::Download);
+    FillBuffer(source, 0x11);
+    FillBuffer(destination, 0xA5);
+    FillBuffer(parameters, 0x5A);
+    rig.Run([&](Vulkan::vk::CommandBuffer cmd) {
+        mesh.Convert(cmd, *source, 16, 16, 0, 3, 1024, *destination, alignment, *parameters,
+                     alignment);
+        quad.Convert(cmd, *source, 16, 16, 0, *destination, alignment);
+    });
+    CHECK(AllBytes(ReadBuffer(destination, 0, alignment + 256), 0xA5));
+    CHECK(AllBytes(ReadBuffer(parameters, 0, alignment + 256), 0x5A));
+}
