@@ -1267,4 +1267,32 @@ PatchManager::Metadata PatchManager::ParseControlRomFS(const VirtualFile& romfs)
     return pm_update.GetControlMetadata();
 }
 
+PatchManager::Metadata PatchManager::GetRunningApplicationLoaderMetadata(Core::System& system,
+                                                                         u64 application_id) {
+    const u64 running_id = system.GetApplicationProcessProgramID();
+    if (application_id == 0 || running_id == 0) {
+        return {};
+    }
+    const u64 requested_base = GetBaseTitleID(application_id);
+    const u64 running_base = GetBaseTitleID(running_id);
+    if (requested_base != running_base &&
+        GetSwitch1ApplicationID(requested_base) != GetSwitch1ApplicationID(running_base)) {
+        return {};
+    }
+
+    auto& loader = system.GetAppLoader();
+    auto nacp = std::make_unique<NACP>();
+    if (loader.ReadControlData(*nacp) != Loader::ResultStatus::Success) {
+        return {};
+    }
+    VirtualFile icon;
+    std::vector<u8> icon_bytes;
+    if (loader.ReadIcon(icon_bytes) == Loader::ResultStatus::Success && !icon_bytes.empty()) {
+        icon = std::make_shared<VectorVfsFile>(std::move(icon_bytes), "icon");
+    }
+    LOG_DEBUG(Loader, "control data for {:016X} from the running application's loader",
+              application_id);
+    return {std::move(nacp), std::move(icon)};
+}
+
 } // namespace FileSys

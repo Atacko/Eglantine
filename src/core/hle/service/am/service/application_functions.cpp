@@ -191,7 +191,12 @@ Result IApplicationFunctions::GetDesiredLanguage(Out<u64> out_language_code) {
     // Default to 0 (all languages supported)
     u32 supported_languages = 0;
 
-    const auto res = GetApplicationMetadata(system, m_applet->program_id);
+    auto res = GetApplicationMetadata(system, m_applet->program_id);
+    if (res.first == nullptr) {
+        // .nup titles keep their control data in the loader, not the content provider.
+        res = FileSys::PatchManager::GetRunningApplicationLoaderMetadata(system,
+                                                                          m_applet->program_id);
+    }
     if (res.first != nullptr) {
         supported_languages = res.first->GetSupportedLanguages();
     }

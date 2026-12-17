@@ -117,6 +117,11 @@ public:
     /// @brief Gets NACP metadata (accounting for any patches or updates)
     [[nodiscard]] static PatchManager::Metadata GetMetadataFromBaseOrUpdate(Core::System& system, u64 application_id) noexcept;
 
+    /// @brief Control data (NACP and icon) of the running application's loader, for titles whose
+    /// control data is not in the content provider (.nup). Empty unless application_id belongs to
+    /// the running application (same base id, or its Switch 1 / Switch 2 Edition counterpart).
+    [[nodiscard]] static PatchManager::Metadata GetRunningApplicationLoaderMetadata(Core::System& system, u64 application_id);
+
 private:
     [[nodiscard]] VirtualDir GetModificationLoadRoot(bool sdmc = false) const;
     [[nodiscard]] std::vector<std::string> GetDisabledAddons() const;
