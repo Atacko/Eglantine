@@ -78,6 +78,23 @@ void SyncpointManager::SetGuestValueForSaveState(u32 syncpoint_id, u32 value) {
     syncpoints_guest[syncpoint_id].store(value, std::memory_order_release);
 }
 
+void SyncpointManager::RewindForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value) {
+    std::scoped_lock lk(guard);
+    const auto rewind = [](std::atomic<u32>& syncpoint, std::list<RegisteredAction>& actions,
+                           u32 value) {
+        const u32 back = syncpoint.load(std::memory_order_relaxed) - value;
+        for (auto& action : actions) {
+            action.expected_value -= back;
+        }
+        syncpoint.store(value, std::memory_order_release);
+    };
+    if (guest_mirror) {
+        guest_mirror(syncpoint_id, guest_value);
+    }
+    rewind(syncpoints_guest[syncpoint_id], guest_action_storage[syncpoint_id], guest_value);
+    rewind(syncpoints_host[syncpoint_id], host_action_storage[syncpoint_id], host_value);
+}
+
 void SyncpointManager::IncrementHost(u32 syncpoint_id) {
     Increment(syncpoints_host[syncpoint_id], wait_host_cv, host_action_storage[syncpoint_id]);
 }

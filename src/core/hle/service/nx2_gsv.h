@@ -2201,9 +2201,9 @@ public:
         return true;
     }
 
-    // Same-boot load: the present count and release syncpoint values follow host syncpoints,
-    // which only go forward; the live values stay (the guest's waits on lower values pass).
-    // Only the CoreTiming times are put back (RestoreSaveStateSameBoot).
+    // Same-boot load: SVST moves the syncpoints back to the saved values first, so the release
+    // value, present count and fences go back with them, and the CoreTiming times too
+    // (RestoreSaveStateSameBoot).
     SameBootPolicy SaveStateSameBootPolicy() const override {
         return SameBootPolicy::Restore;
     }
@@ -2222,7 +2222,19 @@ public:
         if (!state.Serialize(ar)) {
             return false;
         }
+        if (state.release_syncpoint != m_release_syncpoint) {
+            LOG_ERROR(Service, "nx2:vi2 same-boot load: release syncpoint {} saved, {} now",
+                      state.release_syncpoint, m_release_syncpoint);
+            return false;
+        }
         const auto now = system.CoreTiming().GetGlobalTimeNs();
+        const auto live_presents = m_presents;
+        m_release_value = state.release_value;
+        m_release_queued = state.release_queued;
+        m_swap_word = state.swap_word;
+        m_presents = state.presents;
+        m_previous_fence_id = state.previous_fence_id;
+        m_previous_fence_value = state.previous_fence_value;
         const auto live_release = m_release_time;
         const auto live_vblank = m_next_core_vblank;
         m_release_time = std::chrono::nanoseconds{state.release_time_ns};
@@ -2234,9 +2246,9 @@ public:
             }
         }
         LOG_INFO(Service,
-                 "nx2:vi2 same-boot load keeps present #{} and release value {}; release time "
+                 "nx2:vi2 same-boot load: present #{} -> #{}, release value {}; release time "
                  "{} -> {} ms, next vblank {} -> {} ms (clock {} ms)",
-                 m_presents, m_release_value, live_release.count() / 1'000'000,
+                 live_presents, m_presents, m_release_value, live_release.count() / 1'000'000,
                  m_release_time.count() / 1'000'000, live_vblank.count() / 1'000'000,
                  m_next_core_vblank.count() / 1'000'000, now.count() / 1'000'000);
         return true;

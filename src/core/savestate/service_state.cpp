@@ -600,9 +600,39 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
             return Result::Unsupported;
         }
     }
+    // The guest counts fences from the saved syncpoint values (in restored memory and in the
+    // nvdrv table): values left ahead would make every later wait pass at once, e.g. presents
+    // shown before the GPU drew them. Only rewinding is possible on the same boot.
+    auto& host1x = system.Host1x().GetSyncpointManager();
+    auto* nv = FindNvdrvSyncpoints(system);
+    for (u32 id = 0; id < NumSyncpoints; ++id) {
+        const u32 guest_back = host1x.GetGuestSyncpointValue(id) - snapshot.guest_values[id];
+        const u32 host_back = host1x.GetHostSyncpointValue(id) - snapshot.host_values[id];
+        if (guest_back >= 0x80000000U || host_back >= 0x80000000U) {
+            LOG_ERROR(Core,
+                      "Save state: SVST same-boot load refused: syncpoint {} is behind the save "
+                      "(guest {} vs {}, host {} vs {})",
+                      id, host1x.GetGuestSyncpointValue(id), snapshot.guest_values[id],
+                      host1x.GetHostSyncpointValue(id), snapshot.host_values[id]);
+            return Result::Unsupported;
+        }
+    }
     if (ctx.phase == LoadPhase::Validate) {
         return Result::Success;
     }
+    u32 rewound = 0;
+    for (u32 id = 0; id < NumSyncpoints; ++id) {
+        if (host1x.GetGuestSyncpointValue(id) != snapshot.guest_values[id] ||
+            host1x.GetHostSyncpointValue(id) != snapshot.host_values[id]) {
+            host1x.RewindForSaveState(id, snapshot.guest_values[id], snapshot.host_values[id]);
+            ++rewound;
+        }
+    }
+    if (nv != nullptr) {
+        nv->RestoreTable(snapshot.nvdrv_table);
+    }
+    LOG_INFO(Core, "Save state: SVST same-boot load moved {} syncpoints back to the saved values",
+             rewound);
     // nx2:syncpt last: its restored slot requests register syncpoint actions, which fire at once
     // for a value already reached, so the syncpoints other restores put back (the video
     // decoder's) must be back first.

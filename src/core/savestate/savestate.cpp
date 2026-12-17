@@ -182,6 +182,13 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         CpuState::ClearSavedThreadContexts();
     };
 
+    // Same boot: GPU work still queued would advance syncpoints (and memory) after SVST and
+    // PMEM put them back. Refused before anything changes if the GPU doesn't get idle.
+    if (!fresh_boot) {
+        if (const Result drained = GpuState::DrainBeforeSave(system); drained != Result::Success) {
+            return drained;
+        }
+    }
     if (const Result result = RunLoadPass(system, body, LoadContext{LoadPhase::Validate, fresh_boot});
         result != Result::Success) {
         return result;

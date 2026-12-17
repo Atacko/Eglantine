@@ -79,6 +79,11 @@ public:
     /// for values above the old one and stay registered.
     void SetGuestValueForSaveState(u32 syncpoint_id, u32 value);
 
+    /// Save states (same-boot load, GPU idle): moves a syncpoint's guest and host values back to
+    /// the saved ones, which the restored guest memory counts from. Actions still registered are
+    /// moved back by the same amount, so they stay as many increments away as before.
+    void RewindForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value);
+
     void WaitGuest(u32 syncpoint_id, u32 expected_value);
 
     void WaitHost(u32 syncpoint_id, u32 expected_value);
