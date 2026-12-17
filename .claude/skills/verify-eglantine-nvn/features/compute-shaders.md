@@ -152,8 +152,9 @@ do not build the desktop test binary.
 | Item | Status | Detail |
 | --- | --- | --- |
 | Compute replay, lowering, Ampere execution | `verified` on the device that ran them; `skipped` without mesh/task, subgroup size control or bindless limits | Only `devices[0]` runs |
-| SPIR-V validation in `raw_global.cpp` | `skipped` on Linux unless `EDEN_NVN_SPIRV_VAL` is set | Default path is a Windows `spirv-val.exe` |
-| `[.compute-census]`, `[.coverage]` | `skipped` | Need external shader data; census output path is Windows-only |
+| SPIR-V validation in `raw_global.cpp` | `verified` when `spirv-val` is on `PATH` | Finds `spirv-val` on `PATH`, or uses `EDEN_NVN_SPIRV_VAL` (`none` disables). Without it the test prints a Catch2 warning instead of validating |
+| `[.compute-census]` | `skipped` | Needs an external shader store under `EDEN_NVN_RESULTS_DIR/work` (default: the system temp directory) |
+| `[.coverage]` | `skipped` off Windows | The supervisor uses Windows process APIs and deletes only under `C:/eg/results/nvn` or `F:/eg/results/` |
 
 ## Known gaps
 

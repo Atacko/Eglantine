@@ -81,7 +81,7 @@ loader and driver visibility.
     `SKIP("shader data root missing: ...")`,
     `SKIP("EDEN_TEST_BC_ENCODER_BASE_SPV is not set")`,
     `SKIP("set EDEN_NX2_TEST_FILTER_INPUT_RGBA and EDEN_NX2_TEST_FILTER_OUTPUT")`,
-    `SKIP("names.txt not found (set EDEN_NVN_NAMES or place it in ...)")`.
+    `SKIP("names.txt not given (set EDEN_NVN_NAMES)")`.
 
 ## Runnable commands
 
@@ -148,7 +148,7 @@ List capability-gated tests before running:
 | Device selection | `gap` | Every GPU helper takes `devices[0]`; a second local GPU (for example an AMD iGPU next to an NVIDIA card) is never tested |
 | Shared fixture | `gap` | Headless Vulkan helpers are repeated in `compute_vulkan.cpp`, `memory.cpp`, `pipeline_cache.cpp`, `vulkan.cpp`, `draw.cpp`, `indirect.cpp`, `astc_bc.cpp`, `gpu_profile.cpp`, `write_back.cpp`, `untile_gpu.cpp`, `astc_gpu.cpp`, `ampere_exec.h` |
 | Skip accounting | `gap` | 232 `SKIP("no Vulkan device")` sites; Catch2 exits 0 on skips; no structured skip reasons or device report |
-| Default paths | `gap` | `raw_global.cpp` defaults to a Windows `spirv-val.exe` and silently skips validation; `compute_census.cpp` and `shaders_coverage.cpp` write to `C:/eg/results/nvn`; `types.cpp` defaults to a Windows `names.txt` |
+| Default paths | `cpu-only` | `raw_global.cpp` finds `spirv-val` on `PATH` and warns when it is missing; `compute_census.cpp` uses `EDEN_NVN_RESULTS_DIR` (default: system temp); `types.cpp` reads only `EDEN_NVN_NAMES`. `shaders_coverage.cpp` keeps its Windows paths because its cleanup is guarded to them |
 | Platform-only tests | `skipped` off their platform | `[.coverage]` needs Windows process APIs; Dynarmic scalar SVC tests in `bridge.cpp` are x86_64-only |
 
 ## Known gaps

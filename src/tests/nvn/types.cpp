@@ -17,8 +17,10 @@ namespace {
 
 std::vector<std::string> LoadNamesFile() {
     const char* env = std::getenv("EDEN_NVN_NAMES");
-    const std::string path = env != nullptr ? env : "C:\\eg\\results\\nvn\\src\\names.txt";
-    std::ifstream file(path);
+    if (env == nullptr) {
+        return {};
+    }
+    std::ifstream file(env);
     std::vector<std::string> lines;
     std::string line;
     while (file && std::getline(file, line)) {
@@ -195,7 +197,7 @@ TEST_CASE("NVN function table matches names.txt", "[nvn]") {
     }
     const std::vector<std::string> lines = LoadNamesFile();
     if (lines.empty() && !explicit_file) {
-        SKIP("names.txt not found (set EDEN_NVN_NAMES or place it in C:\\eg\\results\\nvn\\src)");
+        SKIP("names.txt not given (set EDEN_NVN_NAMES)");
     }
     REQUIRE(lines.size() == VN::NumFunctions);
     for (size_t i = 0; i < lines.size(); ++i) {

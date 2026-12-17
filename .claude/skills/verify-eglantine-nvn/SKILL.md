@@ -206,6 +206,10 @@ Settings and environment variables that change what is exercised:
   `EDEN_NVN_COVERAGE_WORKDIR`, `EDEN_NVN_COVERAGE_JOBS` and
   `EDEN_NVN_COVERAGE_LIMIT`: hidden `[.coverage]` tests only.
 - `EDEN_TEST_BC_ENCODER_BASE_SPV`: one BC encoder test skips unless set.
+- `EDEN_NVN_SPIRV_VAL`: `spirv-val` used by `raw_global.cpp`; defaults to the
+  one on `PATH`, `none` disables validation. A missing tool prints a warning.
+- `EDEN_NVN_RESULTS_DIR`: input and output root for `[.compute-census]`;
+  defaults to `eglantine-nvn-results` under the system temp directory.
 - `EDEN_NVN_NAMES`: `NVN function table matches names.txt` skips when the
   names file is absent.
 

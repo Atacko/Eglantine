@@ -103,7 +103,7 @@ Use `run-nvn-test.sh` for a logged run, for example
 Most cases use fake sinks, captured guest memory and compiled layout tables.
 No Vulkan device is needed for ordinary HLE layout tests. `types.cpp` includes
 `NVN function table matches names.txt`, which skips unless `EDEN_NVN_NAMES` is
-set or `names.txt` exists at the historical Windows path. Several bridge tests
+set. Several bridge tests
 fault the guest deliberately and encapsulate platform-specific fault handling;
 read the case before expecting it on every OS.
 
