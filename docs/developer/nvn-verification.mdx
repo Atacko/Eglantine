@@ -1,0 +1,135 @@
+---
+sidebar_label: NVN verification
+---
+
+# NVN verification
+
+Eglantine's NVN path has three implementation layers and one Catch2 test
+target. The map for verifying a change in this area lives at
+`.claude/skills/verify-eglantine-nvn/`.
+
+- `src/core/hle/nvn/` intercepts guest NVN calls, decodes SDK layouts and
+  forwards work through a sink.
+- `src/video_core/nvn/` defines the record contract, recorder, queue sync,
+  sink gate, uniform snapshot and shared guest layouts.
+- `src/video_core/renderer_vulkan/nvn/` replays records on Vulkan for draws,
+  compute, textures, memory pools, sparse residency, present, debug and
+  profiling. Its architecture notes are in
+  `src/video_core/renderer_vulkan/nvn/DESIGN.md`.
+- `src/tests/nvn/` contains the NVN tests compiled into the `tests` target.
+
+The NVN HLE is opt-in. It runs when `EDEN_NX2_NVN_HLE` is set to anything
+except `0`, or when `graphics_path` is `Hle` for a Switch 2 program. The
+default for Switch 2 is the emulated GPU. Switch 1 programs use the emulated
+GPU regardless of the setting.
+
+## Build and run
+
+Reuse the configured build directory when it enables tests:
+
+```sh
+ninja -C build -j"$(nproc)" tests
+```
+
+Configure a test build if one does not exist:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_TESTING=ON -DYUZU_TESTS=ON
+ninja -C build -j"$(nproc)" tests
+```
+
+Windows release builds use the Visual Studio LLVM component's `clang-cl`
+against the MSVC ABI, as described in [Build](../Build):
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+cmake --build build --target tests --parallel
+```
+
+Run the public NVN tests or a focused tag:
+
+```sh
+./build/bin/tests "[nvn]"
+./build/bin/tests "[nvn][bridge]"
+./build/bin/tests "[nvn][state]"
+./build/bin/tests "[nvn][dlss]"
+./build/bin/tests "[nvn][compute]"
+./build/bin/tests "[nvn][shaders]"
+./build/bin/tests "[nvn][present]"
+./build/bin/tests "[nvn][memory]"
+./build/bin/tests "[nvn][sparse]"
+./build/bin/tests "[nvn][recorder]"
+```
+
+List tests and tags without running them:
+
+```sh
+./build/bin/tests --list-tests "[nvn]"
+./build/bin/tests --list-tags
+```
+
+CTest registers the whole `tests` executable, not individual tags:
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+Hidden tests use tags that begin with `.` and only run when named explicitly,
+for example `[.compute-census]`, `[.coverage]`, `[.coverage-worker]` and
+`[.write-back-bench]`.
+
+The test process creates and removes a private shader-cache directory under
+the system temporary directory and clears an inherited `EDEN_NX2_NVN_CACHE_DIR`
+while it owns the process. Tests that set an explicit cache directory keep
+using it. A killed test process can leave its private directory behind.
+
+## Feature map and status
+
+The verification procedure and per-subsystem feature map live in
+`.claude/skills/verify-eglantine-nvn/`. The map index,
+`features/README.md`, lists one file per area (HLE IPC, recorder and queue
+sync, replay draws, memory and textures, compute and shaders, pipelines, and
+platform capabilities). Each file holds the area's source paths, tests and
+tags, prerequisites, a coverage status table and the evidence a run needs.
+
+Coverage rows use five states: `verified` (passed on a named local device,
+with evidence), `cpu-only`, `skipped` (every recorded run skips it), `gap` (no
+test) and `broken` (known failure with an issue). The index also lists the
+open gaps, such as the upscale and frame-generation modules, the GPU draw
+conversions and the HLE handlers no test calls.
+
+`scripts/nvn-doctor.sh` prints the build options, the `[nvn]` test count and
+every Vulkan device on the machine. `scripts/run-nvn-test.sh <tags>` runs a tag
+expression and keeps the command, environment, log, exit code and skip summary
+outside the checkout.
+
+## Local hardware and skips
+
+Verification runs on the developer's own machine, on its OS, against every
+Vulkan device it exposes. Linux is the primary platform; Windows (`clang-cl`)
+and macOS (MoltenVK) developers run the same steps there. A pass on one device
+or driver says nothing about another.
+
+A Catch2 `SKIP` exits successfully. GPU tests skip when no Vulkan device can
+be created or a capability such as mesh shaders, host query reset,
+conditional rendering, pipeline library, sparse residency or native BCn is
+missing. The headless helpers currently use the first physical device only,
+so a second GPU, for example an AMD iGPU next to an NVIDIA card, is not
+exercised. Read the skip lines before claiming coverage, and record the OS,
+compiler, git head, device, driver, tag expression and pass/fail/skip summary
+with every run.
+
+## Keep the map current
+
+When you add, rename or delete an NVN test, update the owning feature file's
+test list, tags, commands, prerequisites and coverage status in the same
+commit. When you add a capability gate or environment variable, update the
+feature file and `features/platform-capabilities.md`. Run the doctor, the focused
+test tag, `python3 -I tools/comment-lint.py --check` and `git diff --check`
+before handing off.
+
+For general test setup and other verification targets, see
+[Development](../Development). For Qt Widgets verification, see
+[Qt UI verification](./qt-ui-verification).
