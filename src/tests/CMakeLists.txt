@@ -13,6 +13,7 @@ add_executable(tests
     audio_core/output_underrun.cpp
     common/test_shader_cache_isolation.cpp
     core/nx2_frame_interval.cpp
+    core/vfs_vector.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
     video_core/end_renderpass_barriers.cpp

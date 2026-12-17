@@ -91,6 +91,10 @@ public:
         return value;
     }
     void Raw(void* out, size_t size) {
+        if (size == 0) {
+            // An empty vector's data() may be null; memcpy must not get it.
+            return;
+        }
         if (!ok || size > Remaining()) {
             ok = false;
             std::memset(out, 0, size);
