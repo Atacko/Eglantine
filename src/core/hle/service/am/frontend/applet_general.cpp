@@ -240,6 +240,19 @@ void StubApplet::Execute() {
     LOG_WARNING(Service_AM, "called (STUBBED)");
     LogCurrentStorage(system.Kernel(), applet.lock(), "Execute");
 
+    // The Switch 2 eShop page (Kirby and the Forgotten Land - Switch 2 Edition opens one at its
+    // first online prompt) reads a web applet return value: u32 exit reason, padding, a 0x1000-byte
+    // last URL and its u64 size (0x1010 bytes). A 0x1000-byte storage fails the SDK's size check
+    // (2162-0001). Report the page as closed by the user (WebExitReason::EndButtonPressed = 0).
+    // Raw id 0x1000032: Switch 2 applet 0x32, not in AppletId (no Switch 1 equivalent).
+    if ((static_cast<u32>(id) & 0xFF) == 0x32) {
+        LOG_INFO(Service_AM, "eShop page applet {:#x}: no eShop, reporting the page as closed",
+                 static_cast<u32>(id));
+        PushOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1010)));
+        Exit();
+        return;
+    }
+
     PushOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));
     PushInteractiveOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));
     Exit();
