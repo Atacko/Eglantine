@@ -175,7 +175,7 @@ private:
     u64 render_start_tick{};
     f32 drop_voice_param{1.0f};
     bool adopt_attached_pools{};
-    void ReplaySavedMixes();
+    Result ReplaySavedMixes();
     std::vector<MixInfo::InParameter> pending_mixes;
 };
 

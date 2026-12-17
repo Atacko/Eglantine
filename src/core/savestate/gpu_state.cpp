@@ -264,8 +264,10 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     }
     auto& registry = Registry::Get();
     std::string why;
-    if (registry.HasSparseRegions()) {
-        LOG_ERROR(Core, "Save state: GPUS same-boot load: sparse GPU regions exist now");
+    if (registry.HasSparseRegions() || !snapshot.sparse_regions.empty() ||
+        !snapshot.sparse_pages.empty()) {
+        LOG_ERROR(Core, "Save state: GPUS same-boot load: sparse GPU regions exist now or in the "
+                        "save");
         return Result::Unsupported;
     }
     if (!SameMappings(snapshot.mappings, registry.SnapshotMappings(), why)) {

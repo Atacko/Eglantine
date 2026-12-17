@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -565,6 +566,11 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
     seen_tls.reserve(snapshot.threads.size());
 
     for (const auto& rec : snapshot.threads) {
+        if (rec.thread_id >= (std::numeric_limits<u64>::max)() - 1) {
+            LOG_ERROR(Core, "Save state: thread id {:#x} exhausts kernel thread id allocation",
+                      rec.thread_id);
+            return false;
+        }
         if (!saved_by_id.emplace(rec.thread_id, &rec).second) {
             LOG_ERROR(Core, "Save state: duplicate thread id {:#x} in kernel state",
                       rec.thread_id);
@@ -871,7 +877,8 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
             }
             const auto cur_state = cur_thread->GetState();
             if (saved_state == Kernel::ThreadState::Terminated &&
-                cur_state != Kernel::ThreadState::Terminated) {
+                cur_state != Kernel::ThreadState::Terminated &&
+                !NeedsThreadReplacement(cur_state, saved_state, ctx.fresh_boot)) {
                 LOG_ERROR(Core,
                           "Save state: thread {:#x} termination state mismatch (saved {}, "
                           "current {})",
@@ -1082,6 +1089,14 @@ Result Save(Core::System& system, Archive& ar) {
             const auto state = thread.GetState();
             const auto raw_state = thread.GetRawState();
             const auto& svc = thread.GetSvcEntrySnapshot();
+            if (thread.TakeCvWaitRestorePending()) {
+                thread.SetCvWaitRestorePending(true);
+                LOG_WARNING(Core,
+                            "Save state: refusing, thread {:#x} has a pending condition-variable "
+                            "wait replay",
+                            tid);
+                return Result::Unsupported;
+            }
             const auto [wait_kind, wait_is_idempotent] =
                 ClassifyWait(state, svc, thread.IsWaitingForConditionVariable());
             if (wait_kind == WaitKind::WaitProcessWideKeyAtomic && !wait_is_idempotent) {

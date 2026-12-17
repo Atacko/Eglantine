@@ -10,6 +10,7 @@
 #endif
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 
@@ -2734,6 +2735,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     boot_timer.start();
     SCOPE_EXIT {
         boot_in_progress = false;
+        UpdateMenuState();
         LOG_INFO(Frontend, "Launch finished: elapsed_ms={} running={}", boot_timer.elapsed(),
                  emulation_running);
         if (!emulation_running && !close_pending) {
@@ -4129,27 +4131,39 @@ std::filesystem::path PerGameConfigPath(u64 program_id, const QString& game_path
            Common::FS::ToU8String(fmt::format("{}.ini", config_file_name));
 }
 
-bool LoadIniFile(const std::filesystem::path& path, CSimpleIniA& ini) {
+enum class IniLoadResult {
+    Ok,
+    Missing,
+    Error,
+};
+
+IniLoadResult LoadIniFile(const std::filesystem::path& path, CSimpleIniA& ini) {
     ini.SetUnicode(true);
     ini.SetSpaces(false);
     FILE* fp = nullptr;
 #ifdef _WIN32
-    _wfopen_s(&fp, path.c_str(), L"rb, ccs=UTF-8");
+    const errno_t err = _wfopen_s(&fp, path.c_str(), L"rb, ccs=UTF-8");
+    if (err != 0 || fp == nullptr) {
+        if (fp != nullptr) {
+            std::fclose(fp);
+        }
+        return err == ENOENT ? IniLoadResult::Missing : IniLoadResult::Error;
+    }
 #else
     fp = std::fopen(path.c_str(), "rb");
-#endif
     if (fp == nullptr) {
-        return false;
+        return errno == ENOENT ? IniLoadResult::Missing : IniLoadResult::Error;
     }
+#endif
     const SI_Error rc = ini.LoadFile(fp);
     std::fclose(fp);
-    return rc >= 0;
+    return rc >= 0 ? IniLoadResult::Ok : IniLoadResult::Error;
 }
 
 bool IsSaveStatesEnabledForGame(u64 program_id, const QString& game_path) {
     const bool global_enabled = Settings::values.save_states.GetValue(true);
     CSimpleIniA ini;
-    if (!LoadIniFile(PerGameConfigPath(program_id, game_path), ini)) {
+    if (LoadIniFile(PerGameConfigPath(program_id, game_path), ini) != IniLoadResult::Ok) {
         return global_enabled;
     }
     const char* const section = Settings::TranslateCategory(Settings::Category::Core);
@@ -4168,17 +4182,53 @@ bool EnableSaveStatesForGame(u64 program_id, const QString& game_path) {
         return false;
     }
     CSimpleIniA ini;
-    LoadIniFile(ini_path, ini);
+    if (LoadIniFile(ini_path, ini) == IniLoadResult::Error) {
+        LOG_ERROR(Frontend, "Failed to read per-game config {}",
+                  Common::FS::PathToUTF8String(ini_path));
+        return false;
+    }
     const char* const section = Settings::TranslateCategory(Settings::Category::Core);
     ini.SetValue(section, "save_states\\use_global", "false");
     ini.SetValue(section, "save_states\\default", "false");
     ini.SetValue(section, "save_states", "true");
+    auto temp_path = ini_path;
+    temp_path += ".tmp";
+    bool committed = false;
+    SCOPE_EXIT {
+        if (!committed) {
+            std::error_code remove_ec;
+            std::filesystem::remove(temp_path, remove_ec);
+        }
+    };
     std::string contents;
     if (ini.Save(contents, false) < 0) {
         return false;
     }
-    return Common::FS::WriteStringToFile(ini_path, Common::FS::FileType::BinaryFile, contents) ==
-           contents.size();
+    {
+        Common::FS::IOFile out{temp_path, Common::FS::FileAccessMode::Write,
+                               Common::FS::FileType::BinaryFile};
+        if (!out.IsOpen() || out.WriteString(contents) != contents.size() || !out.Flush() ||
+            !out.Close()) {
+            return false;
+        }
+    }
+    std::error_code rename_ec;
+    std::filesystem::rename(temp_path, ini_path, rename_ec);
+    if (rename_ec) {
+        return false;
+    }
+    committed = true;
+    return true;
+}
+
+void SetProgramLaunchParams(Service::AM::FrontendAppletParameters& params, u64 program_id) {
+    if (program_id > static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)) {
+        const u64 base_program_id = FileSys::GetBaseTitleID(program_id);
+        params.program_id = base_program_id;
+        params.program_index = static_cast<s32>(program_id - base_program_id);
+    } else {
+        params.program_id = program_id;
+    }
 }
 
 }
@@ -4277,26 +4327,35 @@ void MainWindow::OnDeleteSaveSlot() {
     if (!CanRunSaveStateTask()) {
         return;
     }
+    const int slot = current_savestate_slot;
     const u64 program_id = QtCommon::system->GetApplicationProcessProgramID();
-    const auto path = SaveStateSlotPath(program_id, current_savestate_slot);
+    const auto path = SaveStateSlotPath(program_id, slot);
     if (!Common::FS::Exists(path)) {
         UpdateDeleteSaveSlotAction();
         return;
     }
     const double size_mib = static_cast<double>(Common::FS::GetSize(path)) / (1024.0 * 1024.0);
-    if (!question(this, tr("Delete Save State"),
-                  tr("Delete save state in slot %1 (%2 MiB)?")
-                      .arg(current_savestate_slot)
-                      .arg(size_mib, 0, 'f', 1))) {
+    savestate_in_progress = true;
+    UpdateMenuState();
+    const bool confirmed = question(this, tr("Delete Save State"),
+                                    tr("Delete save state in slot %1 (%2 MiB)?")
+                                        .arg(slot)
+                                        .arg(size_mib, 0, 'f', 1));
+    if (!confirmed || !emulation_running || QtCommon::system == nullptr ||
+        !QtCommon::system->IsPoweredOn() || QtCommon::system->IsShuttingDown() || close_pending ||
+        emu_thread_abandoned || QtCommon::system->GetApplicationProcessProgramID() != program_id ||
+        current_savestate_slot != slot) {
+        savestate_in_progress = false;
+        UpdateMenuState();
         return;
     }
-    if (Common::FS::RemoveFile(path)) {
-        UpdateDeleteSaveSlotAction();
-        statusBar()->showMessage(
-            tr("Deleted save state in slot %1.").arg(current_savestate_slot), 5000);
+    const bool removed = Common::FS::RemoveFile(path);
+    savestate_in_progress = false;
+    UpdateMenuState();
+    if (removed) {
+        statusBar()->showMessage(tr("Deleted save state in slot %1.").arg(slot), 5000);
     } else {
-        statusBar()->showMessage(
-            tr("Failed to delete save state in slot %1.").arg(current_savestate_slot), 8000);
+        statusBar()->showMessage(tr("Failed to delete save state in slot %1.").arg(slot), 8000);
     }
 }
 
@@ -4340,8 +4399,11 @@ void MainWindow::OnSaveStateAs() {
         return;
     }
     const bool was_running = QtCommon::emu_thread->IsRunning();
+    savestate_in_progress = true;
     if (was_running) {
         OnPauseGame();
+    } else {
+        UpdateMenuState();
     }
     const u64 program_id = QtCommon::system->GetApplicationProcessProgramID();
     const auto slot_path = SaveStateSlotPath(program_id, current_savestate_slot);
@@ -4358,11 +4420,18 @@ void MainWindow::OnSaveStateAs() {
     if (dialog.exec() == QDialog::Accepted && !dialog.selectedFiles().isEmpty()) {
         filename = dialog.selectedFiles().constFirst();
     }
-    if (filename.isEmpty()) {
+    const auto release_dialog_reservation = [&] {
+        savestate_in_progress = false;
         if (was_running && emulation_running && QtCommon::emu_thread != nullptr &&
-            !QtCommon::system->IsShuttingDown() && !close_pending) {
+            !QtCommon::emu_thread->IsRunning() && !QtCommon::system->IsShuttingDown() &&
+            !close_pending) {
             ResumeAfterSaveState(true);
+        } else {
+            UpdateMenuState();
         }
+    };
+    if (filename.isEmpty()) {
+        release_dialog_reservation();
         return;
     }
     if (QFileInfo(filename).suffix().isEmpty()) {
@@ -4371,14 +4440,15 @@ void MainWindow::OnSaveStateAs() {
             !question(this, tr("Save State As"),
                       tr("A file named \"%1\" already exists. Replace it?")
                           .arg(QFileInfo(filename).fileName()))) {
-            if (was_running && emulation_running && QtCommon::emu_thread != nullptr &&
-                !QtCommon::system->IsShuttingDown() && !close_pending) {
-                ResumeAfterSaveState(true);
-            }
+            release_dialog_reservation();
             return;
         }
     }
+    savestate_in_progress = false;
     StartSaveStateTask(true, QPathToFsPath(filename), was_running);
+    if (!savestate_in_progress) {
+        UpdateMenuState();
+    }
 }
 
 void MainWindow::OnLoadStateFromFile() {
@@ -4398,8 +4468,11 @@ void MainWindow::OnLoadStateFromFile() {
         }
     }
     const bool was_running = is_running_game && QtCommon::emu_thread->IsRunning();
+    savestate_in_progress = true;
     if (was_running) {
         OnPauseGame();
+    } else {
+        UpdateMenuState();
     }
 
     std::filesystem::path initial_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir);
@@ -4419,31 +4492,48 @@ void MainWindow::OnLoadStateFromFile() {
     const QString filename = QFileDialog::getOpenFileName(this, tr("Load Save State From File"),
                                                           FsPathToQString(initial_dir),
                                                           tr("Eglantine Save State (*.egss)"));
-    if (filename.isEmpty()) {
+    const auto release_dialog_reservation = [&] {
+        savestate_in_progress = false;
         if (was_running && emulation_running && QtCommon::emu_thread != nullptr &&
-            !QtCommon::system->IsShuttingDown() && !close_pending) {
+            !QtCommon::emu_thread->IsRunning() && !QtCommon::system->IsShuttingDown() &&
+            !close_pending) {
             ResumeAfterSaveState(true);
+        } else {
+            UpdateMenuState();
         }
+    };
+    if (filename.isEmpty()) {
+        release_dialog_reservation();
         return;
     }
 
     const auto path = QPathToFsPath(filename);
     if (is_running_game) {
+        savestate_in_progress = false;
         StartSaveStateTask(false, path, was_running);
+        if (!savestate_in_progress) {
+            UpdateMenuState();
+        }
         return;
     }
-    if (close_pending || boot_in_progress || savestate_in_progress) {
+    if (close_pending || boot_in_progress) {
+        savestate_in_progress = false;
+        UpdateMenuState();
         return;
     }
 
     Common::SaveState::FileHeader header{};
     QString error;
     if (!ReadSaveStateHeader(path, header, error)) {
+        savestate_in_progress = false;
+        UpdateMenuState();
         QMessageBox::warning(this, tr("Load Save State"), error);
         return;
     }
     const QString game_path = game_list->FindGamePathByProgramId(header.program_id);
     if (game_path.isEmpty()) {
+        savestate_in_progress = false;
+        UpdateMenuState();
         QMessageBox::warning(
             this, tr("Load Save State"),
             tr("Could not find game %1 in the game list.")
@@ -4452,10 +4542,13 @@ void MainWindow::OnLoadStateFromFile() {
                          .toUpper()));
         return;
     }
-    if (ConfirmBootWithSaveState(header.program_id, game_path,
-                                 tr("Restart the game and load this state?"))) {
+    const bool confirmed = ConfirmBootWithSaveState(
+        header.program_id, game_path, tr("Restart the game and load this state?"));
+    savestate_in_progress = false;
+    UpdateMenuState();
+    if (confirmed) {
         auto params = ApplicationAppletParameters();
-        params.program_id = header.program_id;
+        SetProgramLaunchParams(params, header.program_id);
         BootGame(game_path, params, StartGameType::Normal, true, path);
     }
 }
@@ -4468,6 +4561,8 @@ void MainWindow::StartSaveStateTask(bool is_save, const std::filesystem::path& p
     if (is_save && !path.parent_path().empty() && !Common::FS::CreateDirs(path.parent_path())) {
         if (was_running && !QtCommon::emu_thread->IsRunning()) {
             ResumeAfterSaveState(true);
+        } else {
+            UpdateMenuState();
         }
         statusBar()->showMessage(tr("Save state failed: could not create directory"), 8000);
         return;
@@ -4580,7 +4675,7 @@ void MainWindow::OnSaveStateTaskFinished() {
                     .arg(result_text))) {
             UpdateMenuState();
             auto params = ApplicationAppletParameters();
-            params.program_id = target_program_id;
+            SetProgramLaunchParams(params, target_program_id);
             BootGame(target_game_path, params, StartGameType::Normal, false, state_path);
             return;
         }
@@ -4631,6 +4726,7 @@ void MainWindow::OnLoadComplete() {
 
     connect(perf_overlay, &PerformanceOverlay::closed, perf_overlay,
             [this]() { ui->action_Show_Performance_Overlay->setChecked(false); });
+    UpdateMenuState();
 }
 
 void MainWindow::OnExecuteProgram(std::size_t program_index) {

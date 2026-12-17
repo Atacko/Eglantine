@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <iterator>
 #include <fstream>
 #include <vector>
@@ -27,6 +28,7 @@
 #include <optional>
 #include <regex>
 #include <string>
+#include <string_view>
 #include "common/fs/fs_util.h"
 #include "common/settings_enums.h"
 #include "core/launch_params.h"
@@ -1002,6 +1004,14 @@ static void RunKeyScript(InputCommon::InputSubsystem& input_subsystem, Core::Sys
     RunLiveKeys(input_subsystem, system);
 }
 
+static bool ParseSaveStatePresent(std::string_view field, u64& value) {
+    if (field.empty()) {
+        return false;
+    }
+    const auto [ptr, ec] = std::from_chars(field.data(), field.data() + field.size(), value, 10);
+    return ec == std::errc{} && ptr == field.data() + field.size();
+}
+
 static void RunSaveStateRewind(Core::System& system) {
     struct Plan {
         u64 save_at;
@@ -1011,25 +1021,40 @@ static void RunSaveStateRewind(Core::System& system) {
     static int step = 0;
     static const auto plan = []() -> std::optional<Plan> {
         const char* value = std::getenv("EDEN_NX2_SAVESTATE_REWIND");
-        if (value == nullptr) {
+        if (value == nullptr || value[0] == '\0') {
             return std::nullopt;
         }
-        const std::string text{value};
+        const std::string_view text{value};
         const size_t a = text.find(':');
-        const size_t b = a == std::string::npos ? a : text.find(':', a + 1);
-        if (b == std::string::npos) {
+        const size_t b = a == std::string_view::npos ? a : text.find(':', a + 1);
+        if (b == std::string_view::npos || b + 1 >= text.size()) {
+            LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_REWIND: {}", text);
             return std::nullopt;
         }
-        return Plan{std::strtoull(text.c_str(), nullptr, 10),
-                    std::strtoull(text.c_str() + a + 1, nullptr, 10), text.substr(b + 1)};
+        u64 save_target = 0;
+        u64 load_target = 0;
+        if (!ParseSaveStatePresent(text.substr(0, a), save_target) ||
+            !ParseSaveStatePresent(text.substr(a + 1, b - a - 1), load_target)) {
+            LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_REWIND: {}", text);
+            return std::nullopt;
+        }
+        return Plan{save_target, load_target, std::string{text.substr(b + 1)}};
     }();
-    if (!plan || step >= 2) {
+    static const std::optional<u64> retry_every = []() -> std::optional<u64> {
+        const char* value = std::getenv("EDEN_NX2_SAVESTATE_RETRY");
+        if (value == nullptr || value[0] == '\0') {
+            return u64{0};
+        }
+        u64 parsed = 0;
+        if (!ParseSaveStatePresent(value, parsed)) {
+            LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_RETRY: {}", value);
+            return std::nullopt;
+        }
+        return parsed;
+    }();
+    if (!plan || !retry_every || step >= 2) {
         return;
     }
-    static const u64 retry_every = [] {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_RETRY");
-        return value != nullptr ? std::strtoull(value, nullptr, 10) : u64{0};
-    }();
     static u64 save_at = plan ? plan->save_at : 0;
     static u64 load_at = plan ? plan->load_at : 0;
     static int retries = 0;
@@ -1037,6 +1062,7 @@ static void RunSaveStateRewind(Core::System& system) {
     if (present < (step == 0 ? save_at : load_at)) {
         return;
     }
+    const bool was_running = !system.IsPaused();
     system.Pause();
     const auto result = step == 0 ? system.WriteSaveState(plan->file) : system.ReadSaveState(plan->file);
     LOG_INFO(Frontend, "Save state rewind: {} at present {}: {}", step == 0 ? "save" : "load", present,
@@ -1050,13 +1076,13 @@ static void RunSaveStateRewind(Core::System& system) {
     if (step == 0) {
         if (result == Core::SaveState::Result::Success) {
             step = 1;
-        } else if (result == Core::SaveState::Result::Unsupported && retry_every != 0 &&
+        } else if (result == Core::SaveState::Result::Unsupported && *retry_every != 0 &&
                    retries < 30) {
             ++retries;
-            save_at = present + retry_every;
-            if (load_at != 0 && load_at < 99999999) {
-                load_at = save_at + (plan->load_at - plan->save_at);
-            }
+            const u64 max_u64 = (std::numeric_limits<u64>::max)();
+            save_at = present > max_u64 - *retry_every ? max_u64 : present + *retry_every;
+            const u64 delay = save_at - plan->save_at;
+            load_at = plan->load_at > max_u64 - delay ? max_u64 : plan->load_at + delay;
             LOG_INFO(Frontend, "Save state rewind: trying the save again at present {}", save_at);
         } else {
             step = 2;
@@ -1064,7 +1090,9 @@ static void RunSaveStateRewind(Core::System& system) {
     } else {
         step = 2;
     }
-    system.Run();
+    if (was_running) {
+        system.Run();
+    }
 }
 
 static void RunThreadDump(Core::System& system) {
@@ -1095,10 +1123,13 @@ static void RunThreadDump(Core::System& system) {
         return;
     }
     times.pop_back();
+    const bool was_running = !system.IsPaused();
     system.Pause();
     LOG_INFO(Frontend, "Thread dump at {:.1f} s, present {}", now, Core::g_nx2_present_count.load());
     Core::SaveState::KernelState::LogGuestThreads(system);
-    system.Run();
+    if (was_running) {
+        system.Run();
+    }
 }
 
 static void RunSaveStateTest(Core::System& system) {
@@ -1110,20 +1141,24 @@ static void RunSaveStateTest(Core::System& system) {
     static bool done = false;
     static const auto request = []() -> std::optional<std::pair<u64, std::string>> {
         const char* value = std::getenv("EDEN_NX2_SAVESTATE_TEST");
-        if (value == nullptr) {
+        if (value == nullptr || value[0] == '\0') {
             return std::nullopt;
         }
-        const std::string text{value};
+        const std::string_view text{value};
         const size_t colon = text.find(':');
-        if (colon == std::string::npos || colon == 0) {
+        u64 present = 0;
+        if (colon == std::string_view::npos ||
+            !ParseSaveStatePresent(text.substr(0, colon), present) || colon + 1 >= text.size()) {
+            LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_TEST: {}", text);
             return std::nullopt;
         }
-        return std::pair{std::strtoull(text.c_str(), nullptr, 10), text.substr(colon + 1)};
+        return std::pair{present, std::string{text.substr(colon + 1)}};
     }();
     if (done || !request || Core::g_nx2_present_count.load() < request->first) {
         return;
     }
     done = true;
+    const bool was_running = !system.IsPaused();
     system.Pause();
     const auto start = std::chrono::steady_clock::now();
     const auto saved = system.WriteSaveState(request->second);
@@ -1144,7 +1179,9 @@ static void RunSaveStateTest(Core::System& system) {
         LOG_CRITICAL(Frontend, "Save state test: apply failed; stopping emulation");
         return;
     }
-    system.Run();
+    if (was_running) {
+        system.Run();
+    }
 }
 
 extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
@@ -1198,7 +1235,7 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
     if (network_initialized) {
         Network::Shutdown();
     }
-    if (restart_requested) {
+    if (restart_requested && result == SDL_APP_SUCCESS && !savestate_apply_failed) {
         SDL_Quit();
         std::exit(kRestartExitCode);
     }

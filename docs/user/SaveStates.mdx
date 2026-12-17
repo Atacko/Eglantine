@@ -42,7 +42,7 @@ Default hotkeys can be changed in **Emulation → Configure → Hotkeys** under 
 
 The SDL command-line app (`eden-cli`) supports save-state workflows through environment variables. Setting any of the first four enables save states for that run without changing your saved configuration:
 
-- `EDEN_NX2_SAVESTATE_LOAD=<file>`: boots the title and loads `<file>` into the fresh application process right before its main thread starts. Stops emulation if applying fails.
+- `EDEN_NX2_SAVESTATE_LOAD=<file>`: boots the title and loads `<file>` into the fresh application process right before its main thread starts. Stops emulation whenever the state cannot be loaded (including missing or invalid files, build mismatches, validation failures, and failures while applying).
 - `EDEN_NX2_SAVESTATE_TEST=<present>:<file>`: once `<present>` presents have been shown, pauses, saves to `<file>`, loads the state back into the running session, logs both results, and resumes.
 - `EDEN_NX2_SAVESTATE_REWIND=<save present>:<load present>:<file>`: saves at `<save present>`, keeps running, and loads that state at `<load present>`.
 - `EDEN_NX2_SAVESTATE_RETRY=<presents>`: when a rewind save is refused (`save state contains unsupported objects or state`), retries every `<presents>` presents (up to 30 times) and shifts the load target by the same delay.
@@ -57,6 +57,6 @@ Additional testing and diagnostic variables:
 
 - **Emulated GPU path only**: save states are not supported with the **VTX-HLE** graphics path. With **VTX-HLE** active, every save and load fails with `save state contains unsupported objects or state` (waiting and retrying will not help). Switch **Graphics Path** to **Emulated GPU** in **Settings → Graphics** (or per-game **Properties → Graphics**) before starting or restarting the game.
 - **Same build only**: save states check the build revision and only load in the exact build that wrote them (unless `EDEN_NX2_SAVESTATE_ANY_BUILD=1` is set for testing).
-- **x86-64 CPU with an invariant TSC**: holding the guest clock steady across a save or load requires an x86-64 processor with an invariant Time Stamp Counter (TSC).
-- **Saving is refused while a video plays**: if a video is playing or the GPU/kernel is at a moment that cannot be serialized, saving is refused (`save state contains unsupported objects or state`). On the **Emulated GPU** path, wait a moment until playback ends and try again.
+- **Native wall clock (x86-64 invariant TSC)**: holding the guest clock steady across a save or load requires a native wall clock (on x86-64, an invariant Time Stamp Counter). Without a native wall clock, saving still succeeds, logs a warning, and the guest clock advances by the time spent saving; loading is refused only when the saved wall time is ahead of the host clock and the wall clock is not native.
+- **Video playback and busy GPU/kernel moments**: saving can succeed during video playback when the decoder goes idle and the codec supports keyframe detection (H.264, VP8, or VP9). Saves are refused (`save state contains unsupported objects or state`) for codecs without keyframe detection (such as AV1), when the decoder remains busy or has an undelivered end-of-stream frame, or when the GPU or kernel is at a moment that cannot be serialized. Restored video resumes decoding at the next keyframe, and decoded frames not yet written to an output image are lost.
 - **Save duration and size**: writing a state can take 10–25 seconds and produce a 1–2 GB file; do not close the emulator while a save is in progress.

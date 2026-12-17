@@ -3,13 +3,27 @@
 
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <string>
 #include <system_error>
 #include <thread>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include "common/cpu_features.h"
 #include "common/fs/file.h"
@@ -268,6 +282,141 @@ Result ReadFileBytes(Core::System& system, const std::filesystem::path& path, bo
     return Result::Success;
 }
 
+struct TempWriteFile {
+    std::filesystem::path path;
+    std::FILE* file = nullptr;
+    bool created = false;
+    bool committed = false;
+
+    ~TempWriteFile() {
+        if (file != nullptr) {
+            std::fclose(file);
+            file = nullptr;
+        }
+        if (created && !committed) {
+            std::error_code remove_ec;
+            std::filesystem::remove(path, remove_ec);
+        }
+    }
+
+    bool OpenUnique(const std::filesystem::path& target) {
+        static std::atomic<u64> counter{0};
+#ifdef _WIN32
+        const unsigned long pid = static_cast<unsigned long>(_getpid());
+#else
+        const unsigned long pid = static_cast<unsigned long>(getpid());
+#endif
+        constexpr int MaxAttempts = 64;
+        for (int attempt = 0; attempt < MaxAttempts; ++attempt) {
+            std::filesystem::path candidate = target;
+            candidate += ".tmp." + std::to_string(pid) + "." +
+                         std::to_string(counter.fetch_add(1, std::memory_order_relaxed));
+#ifdef _WIN32
+            int fd = -1;
+            const int open_err = _wsopen_s(&fd, candidate.c_str(),
+                                           _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _SH_DENYWR,
+                                           _S_IREAD | _S_IWRITE);
+            if (open_err != 0) {
+                if (open_err == EEXIST) {
+                    continue;
+                }
+                return false;
+            }
+            file = _fdopen(fd, "wb");
+            if (file == nullptr) {
+                _close(fd);
+                std::error_code remove_ec;
+                std::filesystem::remove(candidate, remove_ec);
+                return false;
+            }
+#else
+            const int fd = ::open(candidate.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+            if (fd < 0) {
+                if (errno == EEXIST || errno == EINTR) {
+                    continue;
+                }
+                return false;
+            }
+            file = ::fdopen(fd, "wb");
+            if (file == nullptr) {
+                ::close(fd);
+                std::error_code remove_ec;
+                std::filesystem::remove(candidate, remove_ec);
+                return false;
+            }
+#endif
+            path = std::move(candidate);
+            created = true;
+            return true;
+        }
+        return false;
+    }
+
+    template <typename T>
+    bool WriteObject(const T& object) const {
+        return file != nullptr && std::fwrite(&object, sizeof(object), 1, file) == 1;
+    }
+
+    bool WriteSpan(std::span<const u8> data) const {
+        return file != nullptr &&
+               (data.empty() || std::fwrite(data.data(), 1, data.size(), file) == data.size());
+    }
+
+    bool Commit() const {
+        if (file == nullptr || std::fflush(file) != 0) {
+            return false;
+        }
+#ifdef _WIN32
+        return _commit(_fileno(file)) == 0;
+#else
+        while (::fsync(fileno(file)) != 0) {
+            if (errno != EINTR) {
+                return false;
+            }
+        }
+        return true;
+#endif
+    }
+
+    bool Close() {
+        if (file == nullptr) {
+            return true;
+        }
+        const bool ok = std::fclose(file) == 0;
+        file = nullptr;
+        return ok;
+    }
+};
+
+bool SyncParentDirectory(const std::filesystem::path& path) {
+#ifdef __linux__
+    const std::filesystem::path parent =
+        path.has_parent_path() ? path.parent_path() : std::filesystem::path{"."};
+    const int dir_fd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY);
+    if (dir_fd < 0) {
+        LOG_ERROR(Core, "Save state: failed to open directory {}: {}", parent.string(),
+                  std::strerror(errno));
+        return false;
+    }
+    int sync_rc = 0;
+    int sync_err = 0;
+    while ((sync_rc = ::fsync(dir_fd)) != 0 && errno == EINTR) {
+    }
+    if (sync_rc != 0) {
+        sync_err = errno;
+    }
+    ::close(dir_fd);
+    if (sync_rc != 0) {
+        LOG_ERROR(Core, "Save state: failed to sync directory {}: {}", parent.string(),
+                  std::strerror(sync_err));
+        return false;
+    }
+#else
+    (void)path;
+#endif
+    return true;
+}
+
 }
 
 bool AllowAnyBuild() {
@@ -448,32 +597,22 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
     if (const Result result = SaveBody(system, header, body); result != Result::Success) {
         return result;
     }
-    std::filesystem::path temp_path = path;
-    temp_path += ".tmp";
-    bool committed = false;
-    SCOPE_EXIT {
-        if (!committed) {
-            std::error_code remove_ec;
-            std::filesystem::remove(temp_path, remove_ec);
-        }
-    };
-    {
-        Common::FS::IOFile out{temp_path, Common::FS::FileAccessMode::Write,
-                               Common::FS::FileType::BinaryFile};
-        if (!out.IsOpen() || !out.WriteObject(header) ||
-            out.WriteSpan(std::span<const u8>{body}) != body.size() || !out.Flush() ||
-            !out.Close()) {
-            return Result::IoError;
-        }
+    TempWriteFile out;
+    if (!out.OpenUnique(path) || !out.WriteObject(header) ||
+        !out.WriteSpan(std::span<const u8>{body}) || !out.Commit() || !out.Close()) {
+        return Result::IoError;
     }
     std::error_code rename_ec;
-    std::filesystem::rename(temp_path, path, rename_ec);
+    std::filesystem::rename(out.path, path, rename_ec);
     if (rename_ec) {
         LOG_ERROR(Core, "Save state: failed to replace {}: {}", path.string(),
                   rename_ec.message());
         return Result::IoError;
     }
-    committed = true;
+    out.committed = true;
+    if (!SyncParentDirectory(path)) {
+        return Result::IoError;
+    }
     LOG_INFO(Core, "Save state written: {} ({} MiB)", path.string(),
              (sizeof(header) + body.size()) >> 20);
     return Result::Success;

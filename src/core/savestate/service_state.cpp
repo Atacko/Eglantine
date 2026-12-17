@@ -9,6 +9,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "audio_core/common/common.h"
+#include "audio_core/device/audio_buffer.h"
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_client_session.h"
@@ -174,6 +176,60 @@ Service::SessionRequestHandlerPtr FindHandler(Core::System& system, u32 handle, 
     return mgr->DomainHandler(object_id - 1).lock();
 }
 
+bool ValidateAudioOutLayout(Archive& ar, u32 version) {
+    constexpr s32 limit = static_cast<s32>(AudioCore::BufferCount);
+    u8 started = 0;
+    f32 volume = 1.0f;
+    ar.Do(started);
+    ar.Do(volume);
+    std::array<AudioCore::AudioBuffer, AudioCore::BufferCount> buffers{};
+    ar.DoBytes(buffers.data(), sizeof(buffers));
+    s32 index[3]{};
+    s32 count[3]{};
+    u32 append_limit = 0;
+    ar.Do(index[0]);
+    ar.Do(count[0]);
+    ar.Do(index[1]);
+    ar.Do(count[1]);
+    ar.Do(index[2]);
+    ar.Do(count[2]);
+    ar.Do(append_limit);
+    u64 played = 0;
+    ar.Do(played);
+    f32 device_volume = -1.0f;
+    if (version >= 3) {
+        ar.Do(device_volume);
+    }
+    u8 event_signaled = 0;
+    if (version >= 4) {
+        ar.Do(event_signaled);
+    }
+    if (!ar.Ok()) {
+        return false;
+    }
+    if (append_limit != AudioCore::BufferCount) {
+        ar.Fail("audio buffer ring append_limit is out of range");
+        return false;
+    }
+    u64 total = 0;
+    for (size_t i = 0; i < 3; ++i) {
+        if (index[i] < 0 || index[i] >= limit || count[i] < 0) {
+            ar.Fail("audio buffer ring index or count is out of range");
+            return false;
+        }
+        total += static_cast<u64>(count[i]);
+    }
+    if (total > append_limit) {
+        ar.Fail("audio buffer ring total count exceeds append_limit");
+        return false;
+    }
+    if (ar.Remaining() != 0) {
+        ar.Fail("audio out data has trailing bytes");
+        return false;
+    }
+    return true;
+}
+
 bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& out) {
     switch (blob.kind) {
     case ServiceBlobs::KindNx2Vi2: {
@@ -231,6 +287,11 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
         if (!ar.Ok() || version < 2 || version > ServiceBlobs::AudioOutVersion) {
             LOG_ERROR(Core, "Save state: SVST IAudioOut blob for handle {:#x} is damaged",
                       blob.handle);
+            return false;
+        }
+        if (!ValidateAudioOutLayout(ar, version)) {
+            LOG_ERROR(Core, "Save state: SVST IAudioOut blob for handle {:#x} is damaged: {}",
+                      blob.handle, ar.Error());
             return false;
         }
         return true;
@@ -527,6 +588,11 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     }
     std::string refusal;
     const auto now = CaptureBlobs(system, process, refusal);
+    if (!refusal.empty()) {
+        LOG_ERROR(Core, "Save state: SVST same-boot load refused: can't capture live state of {}",
+                  refusal);
+        return Result::Unsupported;
+    }
     const auto key = [](const SavedBlob& b) { return std::pair{b.handle, b.object_id}; };
     struct Change {
         const SavedBlob* saved;
@@ -583,7 +649,9 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     for (u32 id = 0; id < NumSyncpoints; ++id) {
         const u32 guest_back = host1x.GetGuestSyncpointValue(id) - snapshot.guest_values[id];
         const u32 host_back = host1x.GetHostSyncpointValue(id) - snapshot.host_values[id];
-        if (guest_back >= 0x80000000U || host_back >= 0x80000000U) {
+        if (guest_back >= 0x80000000U || host_back >= 0x80000000U ||
+            snapshot.guest_values[id] > host1x.GetGuestSyncpointValue(id) ||
+            snapshot.host_values[id] > host1x.GetHostSyncpointValue(id)) {
             LOG_ERROR(Core,
                       "Save state: SVST same-boot load refused: syncpoint {} is behind the save "
                       "(guest {} vs {}, host {} vs {})",

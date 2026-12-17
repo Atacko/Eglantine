@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <utility>
-
+#include <limits>
 #include <string>
+#include <utility>
 
 #include "common/cpu_features.h"
 #include "common/logging.h"
@@ -34,6 +34,22 @@ Result SerializeSnapshot(Archive& ar, Core::Timing::TimingStateSnapshot& snapsho
     ar.Do(snapshot.event_fifo_id);
     ar.Do(snapshot.pause_end_time);
 
+    if (ar.IsReading() && ar.Ok()) {
+        if (version >= 2 && wall_time_ns < 0) {
+            ar.Fail("CoreTiming has negative wall time");
+            return Result::Corrupt;
+        }
+        if (snapshot.global_timer < 0 || snapshot.pause_end_time < 0) {
+            ar.Fail("CoreTiming has negative timer state");
+            return Result::Corrupt;
+        }
+        if (snapshot.cpu_ticks >
+            (std::numeric_limits<u64>::max)() / Common::WallClock::CPUTickToNsRatio::num) {
+            ar.Fail("CoreTiming cpu_ticks overflows nanoseconds");
+            return Result::Corrupt;
+        }
+    }
+
     u64 event_count = snapshot.events.size();
     ar.Do(event_count);
     if (!ar.Ok()) {
@@ -54,9 +70,20 @@ Result SerializeSnapshot(Archive& ar, Core::Timing::TimingStateSnapshot& snapsho
         ar.Do(evt.time);
         ar.Do(evt.fifo_order);
         ar.Do(evt.reschedule_time);
-        if (ar.IsReading() && ar.Ok() && evt.reschedule_time < 0) {
-            ar.Fail("CoreTiming event has negative reschedule time");
-            return Result::Corrupt;
+        if (ar.IsReading() && ar.Ok()) {
+            if (evt.reschedule_time < 0) {
+                ar.Fail("CoreTiming event has negative reschedule time");
+                return Result::Corrupt;
+            }
+            if (evt.time < 0) {
+                ar.Fail("CoreTiming event has negative timestamp");
+                return Result::Corrupt;
+            }
+            if (evt.time > (std::numeric_limits<s64>::max)() - evt.reschedule_time ||
+                snapshot.pause_end_time > (std::numeric_limits<s64>::max)() - evt.reschedule_time) {
+                ar.Fail("CoreTiming event reschedule overflows timestamp");
+                return Result::Corrupt;
+            }
         }
     }
 
@@ -97,13 +124,37 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         return result;
     }
     const bool host_timed = system.CoreTiming().IsMulticore();
+    if (host_timed) {
+        if (snapshot.cpu_ticks != 0 || snapshot.downcount != 0) {
+            LOG_ERROR(Core, "Save state: CoreTiming state was saved in single-core mode, cannot "
+                            "load in multicore mode");
+            return Result::Unsupported;
+        }
+    } else {
+        const u64 max_singlecore_ns = Common::WallClock::CPUTickToNS(snapshot.cpu_ticks);
+        if (static_cast<u64>(snapshot.global_timer) > max_singlecore_ns ||
+            static_cast<u64>(snapshot.pause_end_time) > max_singlecore_ns) {
+            LOG_ERROR(Core, "Save state: CoreTiming state was saved in multicore mode, cannot "
+                            "load in single-core mode");
+            return Result::Unsupported;
+        }
+    }
     const s64 now_ns = Common::g_wall_clock.GetTimeNS().count();
     if (host_timed) {
+        if (now_ns < 0) {
+            LOG_ERROR(Core, "Save state: CoreTiming host clock is negative");
+            return Result::Unsupported;
+        }
         if (ctx.fresh_boot && version < 2) {
             LOG_ERROR(Core, "Save state: CoreTiming v1 has no saved host time for a fresh boot");
             return Result::Unsupported;
         }
-        if (wall_time_ns > now_ns && !Common::g_wall_clock.IsNative()) {
+#if defined(ARCHITECTURE_x86_64)
+        const bool can_advance_clock = Common::g_wall_clock.IsNative();
+#else
+        constexpr bool can_advance_clock = false;
+#endif
+        if (wall_time_ns > now_ns && !can_advance_clock) {
             LOG_ERROR(Core, "Save state: CoreTiming the host clock can't be moved forward to the "
                             "saved time on this machine");
             return Result::Unsupported;

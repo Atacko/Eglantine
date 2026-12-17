@@ -1001,7 +1001,7 @@ private:
                     region.cpu_address, *region.pages, Kernel::KMemoryState::IoMemory))) {
                 LOG_ERROR(Service, "nx2:gpu could not unmap GPU-only backing {:#x}+{:#x}",
                           region.cpu_address, region.size);
-                return true;
+                return false;
             }
             region.pages->Close(system.Kernel());
             m_gpu_only_bytes -= region.size;
@@ -2000,12 +2000,7 @@ public:
         const auto live_vblank = m_next_core_vblank;
         m_release_time = std::chrono::nanoseconds{state.release_time_ns};
         m_next_core_vblank = std::chrono::nanoseconds{state.next_core_vblank_ns};
-        {
-            std::scoped_lock lk{m_vsync->mutex};
-            if (m_vsync->period.count() > 0 && m_vsync->phase > now) {
-                m_vsync->phase -= m_vsync->period * ((m_vsync->phase - now) / m_vsync->period + 1);
-            }
-        }
+        m_rebase_vblank.store(true);
         LOG_INFO(Service,
                  "nx2:vi2 same-boot load: present #{} -> #{}, release value {}; release time "
                  "{} -> {} ms, next vblank {} -> {} ms (clock {} ms)",
@@ -2284,6 +2279,7 @@ private:
 
     std::chrono::steady_clock::time_point m_next_vblank{};
     std::chrono::nanoseconds m_next_core_vblank{};
+    std::atomic<bool> m_rebase_vblank{};
     u32 m_swap_word{};
     Nx2OotTime::FrameDelta m_oot_frame_delta;
     Nx2FrameInterval::Driver m_frame_interval_driver;
@@ -2337,6 +2333,12 @@ private:
             std::chrono::nanoseconds phase{}, period{};
             {
                 std::scoped_lock lk{m_vsync->mutex};
+                if (m_rebase_vblank.exchange(false)) {
+                    if (m_vsync->period.count() > 0 && m_vsync->phase > now) {
+                        m_vsync->phase -=
+                            m_vsync->period * ((m_vsync->phase - now) / m_vsync->period + 1);
+                    }
+                }
                 if (!m_vsync->events.empty()) {
                     phase = m_vsync->phase;
                     period = m_vsync->period;
@@ -3067,6 +3069,13 @@ public:
             }
             for (const auto& o : m_outputs) {
                 state.outputs.push_back({o.image, o.width, o.height, o.end ? 1U : 0U, o.pts});
+            }
+            if (std::any_of(m_decoded.begin(), m_decoded.end(),
+                            [](const Decoded& frame) { return frame.end; })) {
+                out.refusal = fmt::format("{}: the end of the stream was already decoded but not "
+                                          "yet delivered",
+                                          GetServiceName());
+                return false;
             }
             decoded_lost = m_decoded.size();
         }

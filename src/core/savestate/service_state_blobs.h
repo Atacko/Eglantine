@@ -173,6 +173,10 @@ struct Nx2VideoState {
         ar.Do(frame_interval);
         ar.Do(last_decoded_pts);
         u64 count = inputs.size();
+        if (!ar.IsReading() && count > 4096) {
+            ar.Fail("nx2:vdecsvc input count is out of range");
+            return false;
+        }
         ar.Do(count);
         if (ar.IsReading()) {
             if (!ar.Ok() || count > 4096) {
@@ -391,7 +395,7 @@ struct Nx2GpuState {
     }
     static bool UnpackBits(const std::vector<u8>& in, size_t& pos, size_t count,
                            std::vector<bool>& bits) {
-        const size_t bytes = (count + 7) / 8;
+        const size_t bytes = count / 8 + (count % 8 != 0 ? 1 : 0);
         if (pos > in.size() || bytes > in.size() - pos) {
             return false;
         }

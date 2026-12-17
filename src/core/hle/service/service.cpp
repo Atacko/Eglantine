@@ -265,7 +265,6 @@ bool IsSetupCommandForTracking(std::string_view service_name, u32 command, bool 
         case 21:
         case 31:
         case 66:
-        case 82:
         case 100:
         case 102:
         case 103:

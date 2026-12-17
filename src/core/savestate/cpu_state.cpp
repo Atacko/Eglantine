@@ -54,6 +54,7 @@ Kernel::Svc::ThreadContext ReadThreadContext(Core::System& system, Kernel::KProc
 }
 
 std::mutex g_handoff_mutex;
+bool g_has_validated_threads = false;
 std::unordered_set<u64> g_validated_thread_ids;
 std::unordered_map<u64, Kernel::Svc::ThreadContext> g_saved_contexts;
 
@@ -159,6 +160,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
 
     if (ctx.phase == LoadPhase::Validate) {
         std::scoped_lock lock{g_handoff_mutex};
+        g_has_validated_threads = true;
         g_validated_thread_ids.clear();
         g_validated_thread_ids.reserve(records.size());
         for (const auto& rec : records) {
@@ -226,7 +228,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
 
 bool HasValidatedThreads() {
     std::scoped_lock lock{g_handoff_mutex};
-    return !g_validated_thread_ids.empty();
+    return g_has_validated_threads;
 }
 
 bool HasValidatedThread(u64 thread_id) {
@@ -247,6 +249,7 @@ bool TakeSavedThreadContext(u64 thread_id, Kernel::Svc::ThreadContext& out_conte
 
 void ClearSavedThreadContexts() {
     std::scoped_lock lock{g_handoff_mutex};
+    g_has_validated_threads = false;
     g_saved_contexts.clear();
     g_validated_thread_ids.clear();
 }

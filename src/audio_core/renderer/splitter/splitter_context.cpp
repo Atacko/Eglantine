@@ -365,6 +365,10 @@ bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, s32 mi
             error = "a splitter links to a destination out of range";
             return false;
         }
+        if (info.destination_count > static_cast<u32>(destinations_count)) {
+            error = "a splitter names more destinations than exist";
+            return false;
+        }
     }
     for (const auto& d : destinations) {
         if (!valid(d.next)) {
@@ -377,19 +381,19 @@ bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, s32 mi
             return false;
         }
     }
-    const auto chain_ok = [&](s32 start) {
-        s32 steps = 0;
-        for (s32 i = start; i >= 0; i = destinations[i].next) {
-            if (++steps > destinations_count) {
-                return false;
-            }
+    std::vector<u8> visit_state(destinations.size(), 0);
+    for (s32 start = 0; start < destinations_count; ++start) {
+        s32 i = start;
+        while (i >= 0 && visit_state[i] == 0) {
+            visit_state[i] = 1;
+            i = destinations[i].next;
         }
-        return true;
-    };
-    for (const auto& info : infos) {
-        if (!chain_ok(info.first_destination)) {
+        if (i >= 0 && visit_state[i] == 1) {
             error = "a splitter destination chain loops";
             return false;
+        }
+        for (s32 j = start; j >= 0 && visit_state[j] == 1; j = destinations[j].next) {
+            visit_state[j] = 2;
         }
     }
     const auto at = [this](s32 index) {

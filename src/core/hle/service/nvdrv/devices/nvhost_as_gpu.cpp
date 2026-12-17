@@ -10,6 +10,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 #include "common/alignment.h"
@@ -652,9 +653,11 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
         u32 page_size{big_page ? vm.big_page_size : VM::YUZU_PAGESIZE};
         u32 page_size_bits{big_page ? vm.big_page_size_bits : VM::PAGE_SIZE_BITS};
 
-        const u32 pages = u32(Common::AlignUp(size, page_size) >> page_size_bits);
+        const u64 full_pages = Common::AlignUp(size, page_size) >> page_size_bits;
+        const u32 pages = u32(full_pages);
         if (const auto forced = std::exchange(savestate_offset, std::nullopt)) {
-            if (!CanForceOffsetLocked(*forced, pages, page_size, page_size_bits, allocator)) {
+            if (full_pages > (std::numeric_limits<u32>::max)() ||
+                !CanForceOffsetLocked(*forced, pages, page_size, page_size_bits, allocator)) {
                 LOG_ERROR(Service_NVDRV,
                           "Save state: MapBufferEx forced offset {:#x} ({:#x} pages) is invalid",
                           *forced, pages);

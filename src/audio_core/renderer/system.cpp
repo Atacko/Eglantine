@@ -497,11 +497,24 @@ bool System::RestoreRoutingForSaveState(std::span<const u8> data, std::string& e
         error = "mix data is damaged";
         return false;
     }
+    u64 total_buffers = 0;
     for (const auto& p : mixes) {
         if (p.mix_id < 0 || p.mix_id >= mix_context.GetCount()) {
             error = fmt::format("saved mix id {} is out of range ({} mixes)", p.mix_id,
                                 mix_context.GetCount());
             return false;
+        }
+        if (p.buffer_count > MaxMixBuffers) {
+            error = fmt::format("saved mix {} has {} buffers, more than the maximum", p.mix_id,
+                                p.buffer_count);
+            return false;
+        }
+        if (p.in_use) {
+            total_buffers += p.buffer_count;
+            if (total_buffers > static_cast<u64>(mix_buffer_count)) {
+                error = "saved mixes use more buffers than this renderer has";
+                return false;
+            }
         }
         if (p.dest_mix_id != UnusedMixId &&
             (p.dest_mix_id < 0 || p.dest_mix_id >= mix_context.GetCount())) {
@@ -524,21 +537,27 @@ bool System::RestoreRoutingForSaveState(std::span<const u8> data, std::string& e
     return true;
 }
 
-void System::ReplaySavedMixes() {
+Result System::ReplaySavedMixes() {
     for (const auto& p : pending_mixes) {
         auto* mix = mix_context.GetInfo(p.mix_id);
         mix->in_use = true;
         mix->Update(mix_context.GetEdgeMatrix(), p, effect_context, splitter_context, behavior);
     }
+    Result result = ResultSuccess;
     if (behavior.IsSplitterSupported() && splitter_context.UsingSplitter()) {
         if (!mix_context.TSortInfo(splitter_context)) {
             LOG_ERROR(Service_Audio, "Save state: audio renderer mix graph didn't sort");
+            result = Service::Audio::ResultInvalidUpdateInfo;
         }
     } else {
         mix_context.SortInfo();
     }
-    LOG_INFO(Service_Audio, "Save state: audio renderer {} mixes replayed", pending_mixes.size());
+    if (result.IsSuccess()) {
+        LOG_INFO(Service_Audio, "Save state: audio renderer {} mixes replayed",
+                 pending_mixes.size());
+    }
     pending_mixes.clear();
+    return result;
 }
 
 void System::CaptureVoicesForSaveState(VoiceSaveState& out) {
@@ -647,7 +666,11 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
     }
 
     if (!pending_mixes.empty()) {
-        ReplaySavedMixes();
+        result = ReplaySavedMixes();
+        if (result.IsError()) {
+            LOG_ERROR(Service_Audio, "Failed to replay saved mixes!");
+            return result;
+        }
     }
 
     result =
