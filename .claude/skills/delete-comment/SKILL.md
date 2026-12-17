@@ -23,7 +23,10 @@ own.
 ## Rules
 
 - Never delete SPDX/license headers or tool directives (`clang-format`,
-  `NOLINT`, `shellcheck`, `noqa`, and similar). Inspect lint suppressions: if a
+  `NOLINT`, `shellcheck`, `noqa`, and similar). Leave first-line shebangs,
+  generated-file banners and text inside string literals (raw strings, CMake
+  strings that generate files) alone, and do not edit files listed in
+  `EXCLUDED` in `tools/comment-lint.py` (vendored, such as the Gradle wrapper). Inspect lint suppressions: if a
   suppression hides a correctness or safety problem, remove it and flag the
   guilty symbol; a style-only suppression with a valid rule stays.
 - Run a fresh-pass read-only review before editing:
