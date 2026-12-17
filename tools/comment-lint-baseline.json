@@ -849,7 +849,6 @@
     "src/core/hle/kernel/k_page_heap.cpp": 30,
     "src/core/hle/kernel/k_page_heap.h": 12,
     "src/core/hle/kernel/k_page_table.h": 1,
-    "src/core/hle/kernel/k_page_table_base.cpp": 909,
     "src/core/hle/kernel/k_page_table_base.h": 15,
     "src/core/hle/kernel/k_page_table_manager.h": 1,
     "src/core/hle/kernel/k_page_table_slab_heap.h": 5,
