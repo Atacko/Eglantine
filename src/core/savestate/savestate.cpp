@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 
 #include "common/cpu_features.h"
@@ -147,7 +148,20 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
 
     Common::SaveState::FileHeader header{};
     std::vector<u8> body;
-    const auto check = Common::SaveState::UnpackFile(file, Common::g_scm_rev, header, body);
+    // EDEN_NX2_SAVESTATE_ANY_BUILD=1 (testing, e.g. one gameplay state for an A/B of two builds):
+    // skip the build revision check. Section versions and the layout checks still apply, but a
+    // build whose saved structures changed without a version bump can misload.
+    static const bool any_build = [] {
+        const char* value = std::getenv("EDEN_NX2_SAVESTATE_ANY_BUILD");
+        return value != nullptr && value[0] != '\0' && value[0] != '0';
+    }();
+    const auto check = Common::SaveState::UnpackFile(
+        file, any_build ? std::string_view{} : std::string_view{Common::g_scm_rev}, header, body);
+    if (any_build && check == Common::SaveState::FileCheck::Ok &&
+        Common::SaveState::ViewString(header.build_revision) != Common::g_scm_rev) {
+        LOG_WARNING(Core, "Save state: written by build {}, loading anyway (EDEN_NX2_SAVESTATE_ANY_BUILD)",
+                    Common::SaveState::ViewString(header.build_revision));
+    }
     if (check != Common::SaveState::FileCheck::Ok) {
         LOG_ERROR(Core, "Save state: {} (written by {})",
                   Common::SaveState::FileCheckToString(check),
