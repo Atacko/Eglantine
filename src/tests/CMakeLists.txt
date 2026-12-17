@@ -75,6 +75,7 @@ add_executable(tests
     core/internal_network/socket_proxy.cpp
     core/nup_writer.cpp
     core/ncz_decompressor.cpp
+    core/savestate_result.cpp
     core/firmware_manager.cpp
     core/capture_album.cpp
     core/launch_params.cpp
