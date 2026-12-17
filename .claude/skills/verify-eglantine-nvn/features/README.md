@@ -29,7 +29,7 @@ the device and driver with the status change.
 
 | Feature | Source paths | Primary tests and tags | File |
 | --- | --- | --- | --- |
-| NVN HLE IPC and SDK objects | `src/core/hle/nvn/` | `hle_*.cpp`, `bridge.cpp`, `sdk_*.cpp`, `types.cpp`, `lifecycle.cpp`; `[nvn]`, `[bridge]`, `[dlss]`, `[state]`, `[sdkinfo]`, `[sdkimpl]`, `[nativeimage]`, `[lifecycle]` | [hle-ipc.md](./hle-ipc.md) |
+| NVN HLE IPC and SDK objects | `src/core/hle/nvn/` | `hle_*.cpp`, `bridge.cpp`, `sdk_*.cpp`, `types.cpp`, `lifecycle.cpp`; `[hle]`, `[nvn]`, `[bridge]`, `[dlss]`, `[state]`, `[sdkinfo]`, `[sdkimpl]`, `[nativeimage]`, `[lifecycle]` | [hle-ipc.md](./hle-ipc.md) |
 | Recorder, command stream, and queue sync | `src/video_core/nvn/`; `nvn_command_stream.*` under `src/video_core/renderer_vulkan/nvn/` | `recorder.cpp`, `queue_sync.cpp`, `command_stream.cpp`, `uniform_snapshot.cpp`, `types.cpp`; `[recorder]`, `[nvn-encode]`, `[nvn-uniform]`, `[mkw]`, `[nvn-scalar]` | [recorder-queue-sync.md](./recorder-queue-sync.md) |
 | Vulkan replay: draws, passes, present, debug | `src/video_core/renderer_vulkan/nvn/nvn_context.*`, `nvn_draw*`, `nvn_pass_state.h`, `nvn_barrier*`, `nvn_screenshot.*`, `nvn_gpu_profile.*`, `nvn_debug.*` | `draw.cpp`, `pass_state.cpp`, `present_pacing.cpp`, `screenshot.cpp`, `rescale.cpp`, `indirect.cpp`, `gpu_profile.cpp`, `costsplit.cpp`, `timestamps.cpp`, `draw_debug.cpp`; `[pass_state]`, `[present]`, `[screenshot]`, `[rescale]`, `[costsplit]`, `[timestamps]` | [vulkan-replay-draws.md](./vulkan-replay-draws.md) |
 | Vulkan replay: memory pools, textures, sparse, formats | `src/video_core/renderer_vulkan/nvn/nvn_resources.*`, `nvn_storage.*`, `nvn_sparse*`, `nvn_texture_layout.*`, `nvn_astc_gpu.*`, `nvn_bc_encode.*`, `nvn_write_back.*`, `nvn_pool_mirror.*` | `vulkan.cpp`, `memory.cpp`, `astc_bc.cpp`, `astc_gpu.cpp`, `sparse_layout.cpp`, `untile_gpu.cpp`, `write_back.cpp`, `pool_mirror.cpp`, `line_guard.cpp`, `backing_log.cpp`; `[memory]`, `[sparse]`, `[mirror]`, `[line_guard]`, `[pool_mirror]`, `[backing]`, `[nvn-bc-mips]` | [vulkan-memory-textures.md](./vulkan-memory-textures.md) |
@@ -47,7 +47,6 @@ The owning feature file holds the detail.
 | Upscaling and frame generation | `nvn_upscale.cpp`, `nvn_frame_gen.*`, `nvn_game_dlss.*` | [vulkan-replay-draws.md](./vulkan-replay-draws.md) |
 | GPU draw conversions | `nvn_mesh_indirect.*`, `nvn_quad_indirect.*`, `nvn_vertex_stage_gpu.*`, `nvn_alias_gpu.*` | [vulkan-replay-draws.md](./vulkan-replay-draws.md) |
 | Diagnostics | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp`, `nvn_pipeline_log.*` | [vulkan-replay-draws.md](./vulkan-replay-draws.md), [pipelines-cache.md](./pipelines-cache.md) |
-| HLE entry points | 67 handlers in `functions_*.cpp` that no test names | [hle-ipc.md](./hle-ipc.md) |
 | Test infrastructure | Duplicated headless Vulkan helpers, always `devices[0]`, Windows-only default paths | [platform-capabilities.md](./platform-capabilities.md) |
 
 Pick the owning feature file from the source paths, run its commands, then run

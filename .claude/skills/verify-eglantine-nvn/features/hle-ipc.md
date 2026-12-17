@@ -41,32 +41,50 @@ mostly on fake sinks, fake guest memory and captured layout bytes.
   builder flags, queue memory and finish, window slots/crop/defaults, program
   shader refusal, SDK proc-name table. Some tests use
   `EDEN_NX2_MAX_FRAMES_IN_FLIGHT`.
+- `src/tests/nvn/hle_device.cpp`: `[nvn][hle][hle-device]` `nv::InitializeGraphics`,
+  `nv::FinalizeGraphics`, device finalize/debug/domain id/fast-clear and
+  no-op/query handlers.
+- `src/tests/nvn/hle_queue.cpp`: `[nvn][hle][hle-queue]` queue builder getters
+  and priority, zero/no-op handlers, finalize, flush, error/memory queries,
+  acquire texture.
+- `src/tests/nvn/hle_window.cpp`: `[nvn][hle][hle-window]` window builder
+  getter/setter round trips, active textures, native window, HDR content and
+  display metadata, finalize, debug label.
 - `src/tests/nvn/hle_cmdbuf.cpp`: `[nvn]` command-buffer memory and callbacks,
   draw/indirect/dispatch/task-mesh arguments, transform feedback, barriers,
   counters, reports, events, fences, sync waits, copy/clear/downsample, push
-  constants, uniform updates.
+  constants, uniform updates; `[nvn][hle][hle-cmdbuf]` integer clear and
+  conservative-raster/subpixel no-ops.
 - `src/tests/nvn/hle_cmdbuf_bind.cpp`: `[nvn]` state objects, programs, vertex
   state and streams, uniform/storage buffers, textures/samplers and pools,
   render targets, clears, viewport/scissor/depth, stencil, blend, rasterizer,
   conditional render, stage and stride rules.
 - `src/tests/nvn/hle_resources.cpp`: `[nvn]` pool/buffer/texture-pool/sampler-pool
   builders and initialize, program stages and `SetShadersExt`, sync
-  wait/timeout/completion, event signal modes.
+  wait/timeout/completion, event signal modes; `[nvn][hle][hle-resources]`
+  native-handle pool builder, pool debug-label no-op, program scratch bytes and
+  fenced GL sync refusal.
 - `src/tests/nvn/hle_state.cpp`: `[nvn][state]` state layout bit fields, blend,
   color, channel mask, multisample, polygon, depth-stencil, vertex attribute and
-  stream state, defaults, sampler defaults.
+  stream state, defaults, sampler defaults; `[nvn][hle][hle-state]`
+  `GetSampleLocations` no-op.
 - `src/tests/nvn/hle_texture.cpp`: `[nvn]` builder offsets and defaults, sizes,
   texture initialize, storage and sparse tile layout, views, texel access on
-  linear/block-linear/3D textures, sampler builder and initialize.
+  linear/block-linear/3D textures, sampler builder and initialize;
+  `[nvn][hle][hle-texture]` raw/storage class getters, ZCull size, NVX surface
+  query, texture debug-label no-op, sampler LOD snap and debug-label no-op.
 - `src/tests/nvn/hle_dlss.cpp`: `[nvn][dlss]` builder and parameter layouts,
   optimal settings, storage sizes, initialize/finalize/resize, game sequence,
   evaluate recording and SDK network layouts.
 - `src/tests/nvn/hle_native_image.cpp`: `[nvn][nativeimage]` native image pool
-  and texture construction and refusal cases.
+  and texture construction and refusal cases; `[nvn][hle][hle-texture][nativeimage]`
+  initialize/texture-from-native/finalize round trip.
 - `src/tests/nvn/bridge.cpp`: `[nvn][bridge]` AAPCS64 spilling, alignment,
   composites and returns, thunk slots and regions, dynsym probe/rewrite,
   `PrepareSdk`, counting thunks, GetProcAddress hooks, return trampoline fault
-  handling. Some cases are `_WIN32`-only or otherwise platform-gated.
+  handling. Some cases are `_WIN32`-only or otherwise platform-gated;
+  `[nvn][hle][bridge]` SVC dispatch into a representative HLE handler of each
+  group.
 - `src/tests/nvn/sdk_device_info.cpp`: `[nvn][sdkinfo]` SDK switch constants,
   NVN2 shape refusal, standalone loader API version, device integer and SDK
   generation.
@@ -85,6 +103,7 @@ mostly on fake sinks, fake guest memory and captured layout bytes.
 
 ```sh
 ninja -C build -j"$(nproc)" tests
+./build/bin/tests "[nvn][hle]"
 ./build/bin/tests "[nvn][bridge]"
 ./build/bin/tests "[nvn][dlss]"
 ./build/bin/tests "[nvn][state]"
@@ -124,26 +143,27 @@ the owning recorder or replay tag when a sink-visible contract changes.
 
 ## Coverage status
 
-`hle_rig.h` calls handler bodies directly. Few tests go through the bridge or
-SVC dispatch into those bodies. These handlers in
-`src/core/hle/nvn/functions_*.cpp` are not named by any test (67 by symbol
-search; the broader audit estimated about 115 including indirect names):
+`hle_rig.h` calls handler bodies directly, with `[nvn][hle]` tests added for
+the previously unnamed handlers in `src/core/hle/nvn/functions_*.cpp`; the
+bridge/SVC dispatch path is covered by a representative handler per group in
+`bridge.cpp`. All rows below are CPU-only: fake sinks and guest memory, no
+Vulkan device required.
 
 | Group | Handlers | Status |
 | --- | --- | --- |
-| Process init | `nvInitializeGraphics`, `nvFinalizeGraphics` | `gap` |
-| Device | `nvnDeviceFinalize`, `nvnDeviceApplyDeferredFinalizes`, `nvnDeviceFinalizeCommandHandle`, `nvnDeviceGenerateDebugDomainId`, `nvnDeviceIsExternalDebuggerAttached`, `nvnDeviceRegisterFastClear`, `nvnDeviceRegisterFastClearIndex`, `nvnDeviceSetDebugLabel`, `nvnDeviceSetIntermediateShaderCache`, `nvnSetExternalDebuggerEnabledNVX` | `gap` |
-| Queue and queue builder | `nvnQueueFinalize`, `nvnQueueFlush`, `nvnQueueGetError`, `nvnQueueGetTotalMemoryUsed`, `nvnQueueAcquireTexture`, `nvnQueueSetDebugLabel`, `nvnQueueBuilderGetFlags`, `nvnQueueBuilderGetMemory`, `nvnQueueBuilderGetMemorySize`, `nvnQueueBuilderGetZero`, `nvnQueueBuilderNoOp`, `nvnQueueBuilderSetQueuePriority` | `gap` |
-| Window and window builder | `nvnWindowFinalize`, `nvnWindowSetDebugLabel`, `nvnWindow{Get,Set}NumActiveTextures`, `nvnWindow{Get,Set}HdrContentMetadata`, `nvnWindowGetHdrDisplayMetadata`, `nvnWindowGetNativeWindow`, all `nvnWindowBuilder{Get,Set}*` (color space, device, HDR metadata, native window, active textures, present interval, texture) | `gap` |
-| Texture and native image | `nvnTextureInitializeFromNativeImage`, `nvnTextureGetStorageClass`, `nvnTextureGetRawStorageClass`, `nvnTextureBuilderGetRawStorageClass`, `nvnTextureGetZCullStorageSize`, `nvnTextureGetNvRmSurfaceNVX`, `nvnTextureSetDebugLabel`, `nvnNativeImageInitialize`, `nvnNativeImageFinalize` | `gap` |
-| Command buffer | `nvnCommandBufferClearTextureInteger`, `nvnCommandBufferSetConservativeRasterDilate`, `nvnCommandBufferSetConservativeRasterMode`, `nvnCommandBufferSetSubpixelPrecisionBias` | `gap` |
-| Other objects | `nvnSamplerBuilderSetLodSnap`, `nvnSamplerSetDebugLabel`, `nvnPoolSetDebugLabel`, `nvnMemoryPoolBuilderSetNativeHandleNVX`, `nvnMultisampleStateGetSampleLocations`, `nvnProgramGetScratchBytesPerWarp`, `nvnSyncInitializeFromFencedGLSync` | `gap` |
+| Process init | `nvInitializeGraphics`, `nvFinalizeGraphics` | `cpu-only` |
+| Device | `nvnDeviceFinalize`, `nvnDeviceApplyDeferredFinalizes`, `nvnDeviceFinalizeCommandHandle`, `nvnDeviceGenerateDebugDomainId`, `nvnDeviceIsExternalDebuggerAttached`, `nvnDeviceRegisterFastClear`, `nvnDeviceRegisterFastClearIndex`, `nvnDeviceSetDebugLabel`, `nvnDeviceSetIntermediateShaderCache`, `nvnSetExternalDebuggerEnabledNVX` | `cpu-only` |
+| Queue and queue builder | `nvnQueueFinalize`, `nvnQueueFlush`, `nvnQueueGetError`, `nvnQueueGetTotalMemoryUsed`, `nvnQueueAcquireTexture`, `nvnQueueSetDebugLabel`, `nvnQueueBuilderGetFlags`, `nvnQueueBuilderGetMemory`, `nvnQueueBuilderGetMemorySize`, `nvnQueueBuilderGetZero`, `nvnQueueBuilderNoOp`, `nvnQueueBuilderSetQueuePriority` | `cpu-only` |
+| Window and window builder | `nvnWindowFinalize`, `nvnWindowSetDebugLabel`, `nvnWindow{Get,Set}NumActiveTextures`, `nvnWindow{Get,Set}HdrContentMetadata`, `nvnWindowGetHdrDisplayMetadata`, `nvnWindowGetNativeWindow`, all `nvnWindowBuilder{Get,Set}*` (color space, device, HDR metadata, native window, active textures, present interval, texture) | `cpu-only` |
+| Texture and native image | `nvnTextureInitializeFromNativeImage`, `nvnTextureGetStorageClass`, `nvnTextureGetRawStorageClass`, `nvnTextureBuilderGetRawStorageClass`, `nvnTextureGetZCullStorageSize`, `nvnTextureGetNvRmSurfaceNVX`, `nvnTextureSetDebugLabel`, `nvnNativeImageInitialize`, `nvnNativeImageFinalize` | `cpu-only` |
+| Command buffer | `nvnCommandBufferClearTextureInteger`, `nvnCommandBufferSetConservativeRasterDilate`, `nvnCommandBufferSetConservativeRasterMode`, `nvnCommandBufferSetSubpixelPrecisionBias` | `cpu-only` |
+| Other objects | `nvnSamplerBuilderSetLodSnap`, `nvnSamplerSetDebugLabel`, `nvnPoolSetDebugLabel`, `nvnMemoryPoolBuilderSetNativeHandleNVX`, `nvnMultisampleStateGetSampleLocations`, `nvnProgramGetScratchBytesPerWarp`, `nvnSyncInitializeFromFencedGLSync` | `cpu-only` |
 
-Getters that return a field the matching setter stored need a round-trip test.
-Handlers that record work (`ClearTextureInteger`, `QueueFlush`, `QueueFinalize`,
-`AcquireTexture`) need a sink-level test that checks the recorded commands.
-Debug-label and no-op handlers need one dispatch test each that proves they
-return without touching state.
+Getter/setter pairs are round-trip tested with defaults and distinct values.
+Recording and lifetime handlers check the recorded command, sink call, tag or
+state change; debug-label, no-op and NVX query handlers check the return value
+and that observable state is unchanged. No `[!shouldfail]` tests are recorded
+for these handlers.
 
 ## Known gaps
 

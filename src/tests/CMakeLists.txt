@@ -172,11 +172,14 @@ add_executable(tests
     nvn/hle_cmdbuf.cpp
     nvn/hle_cmdbuf_bind.cpp
     nvn/hle_core.cpp
+    nvn/hle_device.cpp
     nvn/hle_dlss.cpp
     nvn/hle_native_image.cpp
+    nvn/hle_queue.cpp
     nvn/hle_resources.cpp
     nvn/hle_state.cpp
     nvn/hle_texture.cpp
+    nvn/hle_window.cpp
     nvn/indirect.cpp
     nvn/lifecycle.cpp
     nvn/line_guard.cpp

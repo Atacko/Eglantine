@@ -130,3 +130,27 @@ TEST_CASE("nvn hle native image: refusals", "[nvn][nativeimage]") {
         CHECK(texture->swizzle == (4 | (3 << 3) | (2 << 6) | (5 << 9)));
     }
 }
+
+TEST_CASE("nvn hle native image: nvnNativeImageInitialize, nvnTextureInitializeFromNativeImage and "
+          "nvnNativeImageFinalize",
+          "[nvn][hle][hle-texture][nativeimage]") {
+    Rig rig;
+    const ScopedImage image_source{Info(1, 0x100)};
+    WriteBuilder(rig, HANDLE, FORMAT_RGBA8);
+    REQUIRE(rig.Call(Initialize, {Rig::I(IMAGE), Rig::I(BUILDER)}) == 1);
+    const auto pool = rig.recorder.GetMemoryPool(IMAGE);
+    REQUIRE(pool.has_value());
+    CHECK(pool->address == Rig::STORAGE);
+    CHECK(pool->size == 0x21000);
+    REQUIRE(rig.Call(TextureFrom, {Rig::I(TEXTURE), Rig::I(IMAGE)}) == 1);
+    const auto texture = rig.recorder.GetTexture(TEXTURE);
+    REQUIRE(texture.has_value());
+    CHECK(texture->width == 256);
+    CHECK(texture->height == 128);
+    CHECK(texture->format == static_cast<s32>(FORMAT_RGBA8));
+    CHECK(texture->pool_offset == 0x100);
+    rig.Call(Finalize, {Rig::I(IMAGE)});
+    CHECK_FALSE(rig.recorder.GetMemoryPool(IMAGE).has_value());
+    CHECK(rig.memory.Get<std::array<u8, 0xA0>>(IMAGE + 0x100) ==
+          std::array<u8, 0xA0>{});
+}
