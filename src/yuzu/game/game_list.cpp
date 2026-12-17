@@ -1191,6 +1191,43 @@ QModelIndex GameList::FindGame(const QString& path) const {
     return found.isValid() ? found : favorite_match;
 }
 
+QString GameList::FindGamePathByProgramId(u64 program_id) const {
+    if (program_id == 0) {
+        return {};
+    }
+    const std::function<QString(QStandardItem*)> visit = [&](QStandardItem* parent) -> QString {
+        for (int row = 0; row < parent->rowCount(); ++row) {
+            QStandardItem* child = parent->child(row, 0);
+            if (!child) {
+                continue;
+            }
+            const auto type = child->data(GameListItem::TypeRole).value<GameListItemType>();
+            if (type == GameListItemType::Game &&
+                child->data(GameListItemPath::ProgramIdRole).toULongLong() == program_id) {
+                const QString file_path = child->data(GameListItemPath::FullPathRole).toString();
+                const QFileInfo file_info(file_path);
+                if (file_info.exists()) {
+                    if (file_info.isDir()) {
+                        const QDir dir{file_path};
+                        const QStringList matching_main =
+                            dir.entryList({QStringLiteral("main")}, QDir::Files);
+                        if (matching_main.size() == 1) {
+                            return dir.path() + QDir::separator() + matching_main[0];
+                        }
+                    } else {
+                        return file_path;
+                    }
+                }
+            }
+            if (const QString found = visit(child); !found.isEmpty()) {
+                return found;
+            }
+        }
+        return {};
+    };
+    return visit(item_model->invisibleRootItem());
+}
+
 bool GameList::RevealPendingGame() {
     if (pending_details_path.isEmpty()) {
         return false;

@@ -115,6 +115,8 @@ public:
     /// Selects the game with this path and opens its sidebar, now and again after the next
     /// repopulate (which replaces every row).
     void ShowGameDetailsForPath(const QString& path);
+    /// Returns the bootable file path for the first game matching `program_id`, or empty.
+    QString FindGamePathByProgramId(u64 program_id) const;
 
 public slots:
     void SetNupConversionRunning(bool running);

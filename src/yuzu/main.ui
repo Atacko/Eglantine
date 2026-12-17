@@ -84,9 +84,24 @@
     <property name="title">
      <string>&amp;Emulation</string>
     </property>
+    <widget class="QMenu" name="menu_Save_State_Slot">
+     <property name="title">
+      <string>Save State Slo&amp;t</string>
+     </property>
+     <addaction name="action_Prev_Save_Slot"/>
+     <addaction name="action_Next_Save_Slot"/>
+     <addaction name="action_Delete_Save_Slot"/>
+     <addaction name="separator"/>
+    </widget>
     <addaction name="action_Pause"/>
     <addaction name="action_Stop"/>
     <addaction name="action_Restart"/>
+    <addaction name="separator"/>
+    <addaction name="action_Save_State"/>
+    <addaction name="action_Load_State"/>
+    <addaction name="menu_Save_State_Slot"/>
+    <addaction name="action_Save_State_As"/>
+    <addaction name="action_Load_State_From_File"/>
     <addaction name="separator"/>
     <addaction name="action_Configure"/>
     <addaction name="action_Configure_Current_Game"/>
@@ -676,6 +691,53 @@
    </property>
    <property name="text">
     <string>&amp;Carousel View</string>
+   </property>
+  </action>
+  <action name="action_Save_State">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>Sa&amp;ve State</string>
+   </property>
+  </action>
+  <action name="action_Load_State">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>&amp;Load State</string>
+   </property>
+  </action>
+  <action name="action_Save_State_As">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>Save State &amp;As...</string>
+   </property>
+  </action>
+  <action name="action_Load_State_From_File">
+   <property name="text">
+    <string>Load State &amp;From File...</string>
+   </property>
+  </action>
+  <action name="action_Prev_Save_Slot">
+   <property name="text">
+    <string>&amp;Previous Slot</string>
+   </property>
+  </action>
+  <action name="action_Next_Save_Slot">
+   <property name="text">
+    <string>&amp;Next Slot</string>
+   </property>
+  </action>
+  <action name="action_Delete_Save_Slot">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>&amp;Delete State in Current Slot</string>
    </property>
   </action>
  </widget>

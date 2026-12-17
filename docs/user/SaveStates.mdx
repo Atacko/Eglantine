@@ -1,0 +1,46 @@
+# Save States
+
+Save states capture the running game's memory, CPU, kernel, GPU, and service state to an `.egss` file so you can return to that point later.
+
+Save states are off by default. Enable them in **Settings → System → Core** (**Enable save states (experimental)**); changes take effect on the next game start. Each save is roughly 0.7 to 2 GB.
+
+## Using save states
+
+All save state controls are in the **Emulation** menu:
+
+- **Save State** (`Shift+F5`): saves the running game to the active slot. Emulation pauses while writing and resumes once the save finishes.
+- **Load State** (`Shift+F7`): loads the active slot into the running game.
+- **Save State Slot**: choose slots **1** through **9**, or cycle with **Previous Slot** (`Shift+F1`) and **Next Slot** (`Shift+F2`). The active slot (`Slot 1`–`Slot 9`) is shown in the status bar.
+- **Delete State in Current Slot** (under **Save State Slot**): deletes the save state file in the active slot after confirming the slot number and file size.
+- **Save State As...**: saves the running game's state to a `.egss` file you choose.
+- **Load State From File...**: loads a `.egss` file you choose, either into the running game or by starting its game from the game list.
+
+If a state cannot be loaded directly into the already-running session (for example, because GPU objects, memory layout, or service state changed since the save), or if you pick a `.egss` file while no game is running, Eglantine offers to restart the game and apply the state during boot.
+
+## File locations
+
+Slot saves are stored under your [user data directory](./Storage.mdx):
+
+```text
+<user dir>/savestates/<16-hex-digit program ID>/slot<N>.egss
+```
+
+The folder is created on demand when you save.
+
+## Hotkeys
+
+Default hotkeys can be changed in **Emulation → Configure → Hotkeys** under **Main Window**:
+
+| Action | Default hotkey |
+| --- | --- |
+| **Save State** | `Shift+F5` |
+| **Load State** | `Shift+F7` |
+| **Previous Save Slot** | `Shift+F1` |
+| **Next Save Slot** | `Shift+F2` |
+
+## Requirements and limitations
+
+- **Same build only**: save states check the build revision and only load in the exact build that wrote them.
+- **x86-64 CPU with an invariant TSC**: holding the guest clock steady across a save or load requires an x86-64 processor with an invariant Time Stamp Counter (TSC).
+- **Saving is refused while a video plays**: if a video is playing or the GPU/kernel is at a moment that cannot be serialized, saving is refused (`save state contains unsupported objects or state`). Wait a moment until playback ends and try again.
+- **Save duration and size**: writing a state can take 10–25 seconds and produce a 1–2 GB file; do not close the emulator while a save is in progress.
