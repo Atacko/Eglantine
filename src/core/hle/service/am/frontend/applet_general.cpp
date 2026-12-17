@@ -236,6 +236,14 @@ void StubApplet::Execute() {
     LOG_WARNING(Service_AM, "called (STUBBED)");
     LogCurrentStorage(system.Kernel(), applet.lock(), "Execute");
 
+    if (static_cast<u32>(id) == 0x1000032) {
+        LOG_INFO(Service_AM, "eShop page applet {:#x}: no eShop, reporting the page as closed",
+                 static_cast<u32>(id));
+        PushOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1010)));
+        Exit();
+        return;
+    }
+
     PushOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));
     PushInteractiveOutData(std::make_shared<IStorage>(system, std::vector<u8>(0x1000)));
     Exit();

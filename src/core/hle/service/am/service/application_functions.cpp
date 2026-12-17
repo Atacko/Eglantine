@@ -187,7 +187,11 @@ Result IApplicationFunctions::GetDesiredLanguage(Out<u64> out_language_code) {
 
     u32 supported_languages = 0;
 
-    const auto res = GetApplicationMetadata(system, m_applet->program_id);
+    auto res = GetApplicationMetadata(system, m_applet->program_id);
+    if (res.first == nullptr) {
+        res = FileSys::PatchManager::GetRunningApplicationLoaderMetadata(system,
+                                                                          m_applet->program_id);
+    }
     if (res.first != nullptr) {
         supported_languages = res.first->GetSupportedLanguages();
     }

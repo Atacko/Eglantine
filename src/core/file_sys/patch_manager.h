@@ -95,6 +95,8 @@ public:
 
     [[nodiscard]] static PatchManager::Metadata GetMetadataFromBaseOrUpdate(Core::System& system, u64 application_id) noexcept;
 
+    [[nodiscard]] static PatchManager::Metadata GetRunningApplicationLoaderMetadata(Core::System& system, u64 application_id);
+
 private:
     [[nodiscard]] VirtualDir GetModificationLoadRoot(bool sdmc = false) const;
     [[nodiscard]] std::vector<std::string> GetDisabledAddons() const;
