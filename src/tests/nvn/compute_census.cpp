@@ -27,7 +27,11 @@ namespace {
 namespace fs = std::filesystem;
 using namespace VideoCommon::Nvn;
 
-const fs::path ResultsRoot = "C:/eg/results/nvn";
+const fs::path ResultsRoot = [] {
+    const char* const dir = std::getenv("EDEN_NVN_RESULTS_DIR");
+    return dir != nullptr && *dir != '\0' ? fs::path{dir}
+                                         : fs::temp_directory_path() / "eglantine-nvn-results";
+}();
 const fs::path WorkDir = ResultsRoot / "work";
 constexpr u32 StoreMagic = 0x3153564e;
 

@@ -193,6 +193,7 @@ add_executable(tests
     nvn/recorder.cpp
     nvn/rescale.cpp
     nvn/screenshot.cpp
+    nvn/sampler_aniso.cpp
     nvn/sdk_device_info.cpp
     nvn/sdk_dlss_layout.cpp
     nvn/sdk_impl_table.cpp
@@ -201,6 +202,7 @@ add_executable(tests
     nvn/shaders_coverage.cpp
     nvn/shaders_position.cpp
     nvn/sparse_layout.cpp
+    nvn/sparse_writes.cpp
     nvn/timestamps.cpp
     nvn/types.cpp
     nvn/uniform_snapshot.cpp

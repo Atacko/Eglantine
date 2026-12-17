@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -141,20 +143,52 @@ std::vector<u32> Emit(Translated& translated, bool profile_raw_global_memory) {
     return words;
 }
 
+std::string FindSpirvValOnPath() {
+#ifdef _WIN32
+    constexpr char separator = ';';
+    constexpr std::string_view name = "spirv-val.exe";
+#else
+    constexpr char separator = ':';
+    constexpr std::string_view name = "spirv-val";
+#endif
+    const char* const path = std::getenv("PATH");
+    if (path == nullptr) {
+        return {};
+    }
+    std::string_view rest{path};
+    while (!rest.empty()) {
+        const size_t end = rest.find(separator);
+        const std::string_view dir = rest.substr(0, end);
+        if (!dir.empty()) {
+            std::filesystem::path candidate{std::string{dir}};
+            candidate /= name;
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(candidate, ec)) {
+                return candidate.string();
+            }
+        }
+        if (end == std::string_view::npos) {
+            break;
+        }
+        rest.remove_prefix(end + 1);
+    }
+    return {};
+}
+
 bool ValidSpirv(std::span<const u32> words) {
     const char* configured = std::getenv("EDEN_NVN_SPIRV_VAL");
     const bool explicit_tool = configured != nullptr && *configured != '\0';
-    const std::string tool =
-        explicit_tool ? configured : "C:/eg/VulkanSDK/1.4.341.1/Bin/spirv-val.exe";
+    const std::string tool = explicit_tool ? configured : FindSpirvValOnPath();
     if (tool == "none") {
         return true;
     }
-    if (!std::filesystem::exists(tool)) {
-        if (explicit_tool) {
-            UNSCOPED_INFO("EDEN_NVN_SPIRV_VAL names a missing file: " << tool);
-            return false;
-        }
+    if (tool.empty()) {
+        WARN("spirv-val is not on PATH; SPIR-V was not validated (set EDEN_NVN_SPIRV_VAL)");
         return true;
+    }
+    if (!std::filesystem::exists(tool)) {
+        UNSCOPED_INFO("EDEN_NVN_SPIRV_VAL names a missing file: " << tool);
+        return false;
     }
     const std::filesystem::path path = Tests::UniqueTempPath("nvn_raw_global_test", ".spv");
     {

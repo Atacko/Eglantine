@@ -58,6 +58,12 @@ The target uses `Qt6::Test` with the offscreen platform and isolated temporary
 config/data paths. See [Qt UI verification](./developer/qt-ui-verification)
 for evidence, selectors, and the verification skill.
 
+For NVN HLE, recorder, emulated GPU lowering and Vulkan replay changes, use
+the `tests` target with tag expressions such as `./build/bin/tests "[nvn]"`.
+See [NVN verification](./developer/nvn-verification) for the feature map,
+build commands, skip accounting, platform and vendor notes, and evidence
+rules.
+
 :::note
 Choose tests that exercise the changed code, and manually verify behavior that automated tests do not cover. CI builds binaries for supported platforms; it does not replace testing the affected behavior.
 :::

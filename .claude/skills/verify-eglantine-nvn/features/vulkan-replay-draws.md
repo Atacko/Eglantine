@@ -1,0 +1,178 @@
+# Vulkan replay: draws, passes, present, debug
+
+## Source paths
+
+- Context and replay loop: `src/video_core/renderer_vulkan/nvn/nvn_context.cpp`,
+  `nvn_context.h`, `nvn_exec.cpp`, `nvn_impl.h`, `nvn_submit_policy.h`,
+  `nvn_command_stream.cpp`, `nvn_command_stream.h`, `nvn_features.h`
+- Draws and pass state: `nvn_draw.cpp`, `nvn_draw.h`, `nvn_draw_clear.cpp`,
+  `nvn_draw_descriptors.cpp`, `nvn_draw_indirect.cpp`,
+  `nvn_draw_mesh.cpp`, `nvn_draw_resources.cpp`, `nvn_draw_shadow.cpp`,
+  `nvn_draw_plan.h`, `nvn_pass_state.h`, `nvn_vertex_stage.h`,
+  `nvn_vertex_stage_gpu.*`, `nvn_mesh_indirect.*`, `nvn_quad_indirect.*`
+- Sync and hazards: `nvn_barrier.h`, `nvn_barrier_track.h`, `nvn_gpu_writes.h`,
+  `nvn_condition_prefetch.h`, `nvn_line_guard.*`, `nvn_counter*`
+- Present and scaling: `src/core/hle/nvn/present_pacing.h`,
+  `src/video_core/renderer_vulkan/nvn/nvn_screenshot.*`,
+  `nvn_rescale.*`, `nvn_upscale.cpp`, `nvn_game_dlss.*`, `nvn_viewport.h`,
+  `nvn_draw_probe.cpp`
+- Debug, profile and discovery: `nvn_debug.*`, `nvn_draw_debug.cpp`,
+  `nvn_draw_log.cpp`, `nvn_diag_textures.*`, `nvn_discovery_writer.*`,
+  `nvn_gpu_profile.*`, `nvn_costsplit.*`, `nvn_pathdiff.cpp`, `nvn_vtxcov.*`,
+  `DESIGN.md`
+- Renderer ownership and sink hookup:
+  `src/video_core/renderer_vulkan/renderer_vulkan.cpp`,
+  `renderer_vulkan.h`, `src/video_core/renderer_vulkan/nvn/nvn_impl.h`
+
+## Behavior and risk
+
+`Vulkan::Nvn::Context` implements the `VideoCommon::Nvn::Sink` contract over
+Vulkan. Replay, encode and completion threads own host resources; guest calls
+only enqueue records under the sink mutex. Draw replay manages render-pass
+boundaries, dynamic state, bindings, descriptors, barriers, indirect reports,
+counters, render conditions and present ordering. `nvn_sync_diet` changes pass
+boundary syncs; candidate switches such as `EDEN_NX2_TRY_BARRIER_MERGE` and
+`EDEN_NX2_TRY_DISPATCH_ORDER` exercise alternative ordering and must not be
+treated as default behavior.
+
+High-risk areas are stream scheduling and wait release, queue/FIFO ordering,
+pass boundary synchronization and barrier merging, image layout transitions,
+sample/depth write tracking, buffer/format aliasing, masked clears, 3D and
+block views, indirect/predicate reading, present crop/aspect, rescale target
+handling, and shutdown/device-loss behavior. Replay tests that need a GPU call
+`SKIP("no Vulkan device")` and capability-specific tests skip for the missing
+feature. Pure state/planning/layout tests run on CPU.
+
+## Tests, tags, and files
+
+- `src/tests/nvn/draw.cpp`: `[nvn]` masked and depth/stencil clears, target
+  switches, merged barriers, inline uniform updates, 3D slice targets, window
+  origin viewport/winding, block views of compressed textures. GPU cases skip
+  without a Vulkan device or native BC4 images.
+- `src/tests/nvn/pass_state.cpp`: `[nvn][pass_state]` plus `[nvn]`,
+  `[descriptor-template]`, `[nvn-uniform]`; pass state, descriptor elision,
+  feedback scratch, vertex/index staging, draw plan collisions and barrier
+  ordering.
+- `src/tests/nvn/condition_prefetch.cpp`: `[nvn]` predicate invalidation and
+  index correctness.
+- `src/tests/nvn/indirect.cpp`: `[nvn]` occlusion query accumulation,
+  cumulative reports, counter rings, GPU/CPU render conditions, ClearColor
+  under conditional render, skipped indirect draws and in-pass timestamps.
+  Some cases skip without host query reset or `VK_EXT_conditional_rendering`.
+- `src/tests/nvn/present_pacing.cpp`: `[nvn][present]` and `[nvn]` Auto cap,
+  fixed cap, video rate, speed limit, frame depth, MKW adaptive present and
+  early submit candidates. `EDEN_NX2_MAX_FRAMES_IN_FLIGHT` parsing is tested.
+- `src/tests/nvn/screenshot.cpp`: `[nvn][screenshot]` and `[nvn]` present
+  rectangle and layout, resize/DPI/window fit, crop sampling, linear blit,
+  pixel conversion, HDR tone mapping, readback failure and renderer claim.
+- `src/tests/nvn/rescale.cpp`: `[nvn][rescale]` and `[nvn]`, `[dlaa]`,
+  nominal-scale tags; eligibility, pass scaling, copies, twin storage, shader
+  words and recompiler behavior.
+- `src/tests/nvn/draw_debug.cpp`: `[nvn]` fallback reason names, TGA dump,
+  float/packed decode and thumbnail statistics.
+- `src/tests/nvn/gpu_profile.cpp`: `[nvn]` names, tag ordering, timestamp
+  readback, modes, ops/frame stamping and dispatch work scaling. GPU cases skip
+  without timestamps and host query reset.
+- `src/tests/nvn/costsplit.cpp`: `[nvn][costsplit]` and `[nvn]` parsing,
+  predicates, count/vram modes, tally and recorder logs.
+- `src/tests/nvn/timestamps.cpp`: `[nvn][timestamps]` mode names, tick
+  conversion and report semantics.
+- `src/tests/nvn/compute_vulkan.cpp` contains draw/pass/present-adjacent cases
+  tagged `[nvn]` such as attachment load, lookahead, base instance, no-target
+  clip, depth target readability, dynamic state, async skip and bindless cases.
+  It is indexed under the compute feature too.
+- `src/tests/nvn/vulkan.cpp` covers the context-level clear/copy, queue event
+  ordering, timeout, CPU signal, device loss, context churn and write-back
+  paths; see the memory/textures feature for its pool/texture cases.
+
+## Runnable commands
+
+```sh
+ninja -C build -j"$(nproc)" tests
+./build/bin/tests "[nvn][pass_state]"
+./build/bin/tests "[nvn][present]"
+./build/bin/tests "[nvn][screenshot]"
+./build/bin/tests "[nvn][rescale]"
+./build/bin/tests "[nvn][costsplit]"
+./build/bin/tests "[nvn][timestamps]"
+./build/bin/tests "[nvn]"
+```
+
+List a focused test before running:
+`./build/bin/tests --list-tests "[nvn][present]"`.
+
+## Fixtures and prerequisites
+
+Pure planning, layout, pacing, screenshot arithmetic, rescale math, timestamp
+math and profile-state tests run without a GPU. GPU cases create a headless
+Vulkan instance using the first enumerated physical device and skip with
+`SKIP("no Vulkan device")` when that fails. Additional prerequisites in this
+area: host query reset for in-pass queries and timestamps,
+`VK_EXT_conditional_rendering` for GPU conditions, native BC4 images for block
+view checks, and device support for indirect/dispatch paths. Some tests read
+or set candidate environment flags; run the focused test and inspect its
+source before adding flags.
+
+## OS and platform notes
+
+The headless instance uses no window system, so desktop runs do not need an
+X11/Wayland surface for these tests. macOS uses MoltenVK, which lacks the
+mesh-shader extension and may gate other features; expect evaluate/skip
+outcomes to differ from native Vulkan desktops. Windows release builds should
+use `clang-cl` from Visual Studio LLVM per `docs/Build.mdx`. Android does not
+build the desktop test target. `vulkan.cpp` has `_WIN32` branches for host
+import and memory probes.
+
+## GPU, vendor, and capability notes
+
+- NVIDIA proprietary and NVK: broad Vulkan support, but verify host query
+  reset, sparse residency and extension availability from the run log.
+- AMD proprietary and RADV: capability and driver behavior vary by version;
+  tasks that need conditional rendering or pipeline library can skip.
+- Intel proprietary and Mesa: timestamps/query reset and dynamic state
+  availability vary by driver; check logs for skip reasons.
+- Apple/Metal through MoltenVK: no `VK_EXT_mesh_shader`; geometry/task-mesh
+  paths take the supported fallback or skip. Other extension gates depend on
+  MoltenVK and the macOS device.
+- Software Vulkan: useful for CPU-side and simple GPU cases if extensions are
+  exposed; timestamp, sparse, BCn and bindless cases commonly skip.
+- Expected skip strings include `SKIP("no Vulkan device")`,
+  `SKIP("the device has no native BC4 images to read the blocks of")`,
+  `SKIP("the device cannot do timestamps or host query reset")`,
+  `SKIP("no host query reset: occlusion queries span whole render passes")`,
+  `SKIP("VK_EXT_conditional_rendering is not available")`.
+
+## Coverage status
+
+| Module | Status | Missing | Next test |
+| --- | --- | --- | --- |
+| `nvn_upscale.cpp` | `gap` | No test builds or runs an upscale pass | Readback of a known input through each upscale mode against a CPU reference |
+| `nvn_frame_gen.*` | `gap` | `Attach`, `GenerateInto`, `PresentFrameGen`, `Process`, `RenderSubmitStart/End` never called | State machine of submit start/end and generated-frame ordering; GPU generation readback |
+| `nvn_game_dlss.*` | `gap` | `Evaluate`, `FreeViewport` never called; `[dlss]` covers HLE setters only | Evaluate a fixed input on the non-DLSS fallback path and check the output extent and contents |
+| `nvn_mesh_indirect.*` | `gap` | `MeshIndirectGpu::Convert` output never compared | GPU conversion against a CPU reference for counts, offsets and empty draws |
+| `nvn_quad_indirect.*` | `gap` | `QuadIndirectGpu::Convert` output never compared | Quad-to-triangle index expansion against a CPU reference, including zero and maximum counts |
+| `nvn_vertex_stage_gpu.*` | `gap` | `VertexStageGpu::Copy` never compared | Staged vertex copy against the CPU staging path in `pass_state.cpp` |
+| `nvn_alias_gpu.*` | `gap` | `AliasTransferGpu` never dispatched | Aliased format transfer readback |
+| `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp` | `gap` | Diagnostic paths run only in live sessions | Parse/format units where they have pure logic; otherwise record as diagnostic-only |
+| Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on the device that ran them; `skipped` where the capability is missing | Only `devices[0]` runs | Run on every local device once the shared fixture selects devices |
+
+## Known gaps
+
+- `DESIGN.md` lists open items including unverified 16-bit packed format bit
+  orders and layer/region behavior; keep production and test status separate.
+- Many replay tests exercise only the first physical device, not a chosen GPU
+  or a multi-GPU system.
+- No recorded cross-vendor result table exists in the repository for this
+  feature; a local passing run is not evidence for another driver.
+- Device-loss and timeout tests verify bounded behavior, not full game
+  recovery. Live visual checks need the bounded lab workflow.
+- Candidate switches are not defaults and their tests do not prove the default
+  path's safety.
+
+## Evidence
+
+Record `test.log`, `command.txt`, `environment.txt`, `exit-code`, the Catch2
+summary and every SKIP line. For a draw or present change include the focused
+test names that ran on the GPU, the device/driver lines from `vulkaninfo` or
+the log, and whether BC4/query/timestamp/conditional capabilities were present.
+Do not claim a skipped GPU case passed. Evidence stays outside the checkout.
