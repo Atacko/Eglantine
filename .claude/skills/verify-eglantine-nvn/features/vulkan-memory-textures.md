@@ -112,7 +112,9 @@ Further gates include:
 - Host external memory import (`raw-global storage mirroring requires
   host-imported guest pools`, `storage VRAM entries require host-imported guest
   pools`, `split raw imports unavailable`, `device could not import split
-  runs`).
+  runs`, `the device could not import the guest pools`). Host-import and
+  raw-global cases opt into the fixture `.nvn_hle = true` device option, so they
+  run in a plain `[nvn]` invocation.
 - Alias transfer shader (`no alias transfer shader on this device`) and
   conditional rendering (`VK_EXT_conditional_rendering is not available`).
 - ASTC/BC encoders and native format support (`the device cannot run the GPU
@@ -151,10 +153,12 @@ per `docs/Build.mdx`.
 | --- | --- | --- | --- |
 | `nvn_sampler_aniso.h` | `cpu-only` | `src/tests/nvn/sampler_aniso.cpp`, `[nvn][sampler-aniso]`: boost steps, power-of-two boost, acceptance rules, device-limit clamp, steps key, view formats | A replay test that a boosted sampler reaches `VkSamplerCreateInfo` |
 | `nvn_sparse_writes.h` | `cpu-only` | `src/tests/nvn/sparse_writes.cpp`, `[nvn][sparse-writes]`: partial overlaps, exclusive ends, overflow rejection, long-run index, re-index, brute-force reference | None needed beyond sparse replay tests |
-| Chunked pool imports (`vulkan.cpp:923`) | `broken` with `EDEN_NX2_NVN_HLE=1` | With all three pools imported, `DescribeState()` lacks `imports(n/ms/MB)=1/` | Find whether chunked imports regressed or the state string changed |
-| `nvn memory: compressed textures upload and copy without unsupported ops` (`memory.cpp:2214`) | `broken` with `EDEN_NX2_NVN_HLE=1` | Decode-byte expectation fails on NVIDIA when buffer device address is on | Check the ASTC decode path with HLE device features |
-| `MKW BC3: large atlas residency fits a constrained device heap` (`memory.cpp`) | `broken` on a busy desktop | Fails when other processes hold VRAM: on an RTX 4070 SUPER with 5 GiB in use the budget is 6736 MiB and 778 units starve | Make the test size its atlas from the reported budget, or skip with the budget in the reason |
-| Pools, mirrors, write-back, textures, ASTC/BC, untile, sparse | `verified` on the device that ran them; `skipped` without sparse residency, native BCn or encoder support | Only `devices[0]` runs | Run on every local device; record sparse and BCn capability per device |
+| Chunked pool imports (`vulkan.cpp:876`, `[!shouldfail]`) | `broken` on RTX 4070 SUPER; `skipped` on RADV RAPHAEL_MENDOCINO | Production bug in `Context::Impl::ImportWindow`: the 16 MiB grid-aligned window and overlap rejection make the pool crossing `0x1000'0000` fall back to per-pool import. With all three pools imported, `DescribeState()` reports `imports(n/ms/MB)=2/0/2 pools_in_chunks=2 import_fallbacks=1` instead of `1` and `pools_in_chunks=3`; the test is tagged `[!shouldfail]` and skips when host import is unavailable | Fix chunk-window boundary/overlap handling in `nvn_resources.cpp` |
+| `nvn memory: compressed textures upload and copy without unsupported ops` (`memory.cpp:2150`) | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | Stale expectation fixed: with an imported pool the GPU ASTC-to-BC stand-in upload path handles the texture (`stats.uploads == 0`, `decode_bytes == 0`); with the CPU fallback `decode_bytes == SIZE * SIZE * 4` (`EDEN_NX2_NVN_NO_ASTC_GPU=1` rechecks it). The test now asserts both branches | None |
+| `MKW BC3: large atlas residency fits a constrained device heap` (`memory.cpp:1906`) | `broken` on a busy desktop and on RADV RAPHAEL_MENDOCINO | On RADV with a 4096 MiB device budget, `StarvedUnits()` is 4481, 6519 of 11000 tiles upload and VMA block bytes reach 6016729088 > 4294967296. On RTX 4070 SUPER it passes when VRAM is free; a busy desktop with 5 GiB in use gave a 6736 MiB budget and 778 starved units | Make the test size its atlas from the reported budget, or skip with the budget in the reason |
+| `NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk` (`astc_bc.cpp:409`) | `broken` on RADV RAPHAEL_MENDOCINO; `verified` on RTX 4070 SUPER | Timestamp readback returns `VK_ERROR_DEVICE_LOST` on the iGPU; the kernel logs `amdgpu: ring gfx_0.0.0 timeout` then a successful ring reset, so one submission runs past the amdgpu job timeout | Split the encode into smaller submissions or move the cost measurement to a hidden bench tag |
+| `NVN smart BC: encode cost of a 1365x1365 terrain array chunk per format` (`astc_bc.cpp:1989`) | `broken` on RADV RAPHAEL_MENDOCINO; `verified` on RTX 4070 SUPER | Cost ratio check `per_layer[1] <= per_layer[0] * 3.5` fails (11.3 vs 3.7): a performance bound tuned on one GPU | Decide whether the ratio is a correctness property; if not, move it to a hidden bench tag |
+| Pools, mirrors, write-back, textures, ASTC/BC, untile, sparse | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO except the failures listed here | Every GPU file uses the shared fixture and `EDEN_TEST_VK_DEVICE`. RADV also fails `NVN ASTC stand-in: BC7 encode cost of a 1365x1365 terrain array chunk` (`GetQueryResults` returns `-4`, `VK_ERROR_DEVICE_LOST`) and `NVN smart BC: encode cost of a 1365x1365 terrain array chunk per format` (BC3 refined 11.349 ms/layer > 3.5x BC3 box fit 1.046 ms/layer) | Run every device with `run-nvn-all-devices.sh`; report vendor-specific failures without production workarounds |
 
 ## Known gaps
 

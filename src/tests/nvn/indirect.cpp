@@ -822,7 +822,7 @@ TEST_CASE("NVN indirect: a render condition compares the 64-bit counters of a re
 }
 
 TEST_CASE("NVN indirect: counter and value reports reach the guest, on both pool paths", "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -913,7 +913,7 @@ TEST_CASE("NVN indirect: counter and value reports reach the guest, on both pool
 
 TEST_CASE("NVN indirect: render conditions evaluated on the CPU read the report pair",
           "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
@@ -1198,7 +1198,7 @@ TEST_CASE("NVN indirect: indirect draws that cannot run are counted, not dropped
 
 TEST_CASE("NVN indirect: a timestamp report inside an open render pass is written in full",
           "[nvn]") {
-    auto vulkan = MakeHeadlessVulkan();
+    auto vulkan = MakeHeadlessVulkan({.nvn_hle = true});
     if (!vulkan) {
         SKIP("no Vulkan device");
     }

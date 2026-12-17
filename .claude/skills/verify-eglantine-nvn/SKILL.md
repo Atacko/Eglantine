@@ -61,8 +61,14 @@ package.
 
 ## Run with NVN HLE device features
 
-`Vulkan::Device` enables buffer device address only when NVN HLE resolves on.
-A plain run therefore skips the raw-global, pool-mirror and host-import cases.
+`Vulkan::Device` enables buffer device address and host memory import only
+when NVN HLE resolves on. The shared fixture's `HeadlessVulkanOptions` lets a
+test choose `nvn_hle`, `graphics_path` and `nvn_pipeline_library` without the
+environment variable; the fixture saves and restores those settings and
+`EDEN_NX2_NVN_HLE` around the device lifetime. Tests that need raw-global,
+buffer device address or host import pass `.nvn_hle = true`, so a plain run
+covers them; the GPL emulated-path test pins `.graphics_path = Emulated`.
+
 Run both modes and report each:
 
 ```sh
@@ -167,17 +173,15 @@ GPU device and driver, Vulkan API version, relevant enabled or missing
 features, exit status, Catch2 pass/fail/skip summary, and the log. Record SKIP
 results separately. A skipped GPU test is not verified coverage.
 
-Tests using the shared fixture honor `EDEN_TEST_VK_DEVICE`, and fail on an
-explicit selector that matches no device; the remaining tests that call
-`SKIP("no Vulkan device")` still choose the first physical device returned by
-their headless Vulkan instance. A machine can therefore have a Vulkan device
-and still skip a test when a capability is absent, for example mesh shaders,
-host query reset, push descriptors, conditional rendering, graphics pipeline
-library, vertex input dynamic state, external memory host, buffer device
-address, 64-bit shader integers, sparse residency, native BC formats, ASTC/BC
-GPU encoders, or a bindless texture table. `tests` returns success for skipped
-tests. Read the summary line and per-test SKIP text before claiming a feature
-passed.
+All GPU-backed NVN tests use the shared fixture, honor `EDEN_TEST_VK_DEVICE`,
+and fail on an explicit selector that matches no device. A machine can
+therefore have a Vulkan device and still skip a test when a capability is
+absent, for example mesh shaders, host query reset, push descriptors,
+conditional rendering, graphics pipeline library, vertex input dynamic state,
+external memory host, buffer device address, 64-bit shader integers, sparse
+residency, native BC formats, ASTC/BC GPU encoders, or a bindless texture
+table. `tests` returns success for skipped tests. Read the summary line and
+per-test SKIP text before claiming a feature passed.
 
 Evidence belongs outside the repository, by default under
 `/tmp/eglantine-nvn-run/evidence`. Do not write logs, dumps or shader caches
@@ -210,11 +214,10 @@ selects the device through environment variables:
   The fixture also prints one stderr line:
   `nvn-test-device: <name> (<driverName> <driverInfo>)`.
 
-`draw.cpp`, `indirect.cpp` and `vulkan.cpp` use the shared fixture. The
-remaining helpers in `compute_vulkan.cpp`, `memory.cpp`, `pipeline_cache.cpp`,
-`astc_bc.cpp`, `astc_gpu.cpp`, `gpu_profile.cpp`, `write_back.cpp`,
-`untile_gpu.cpp` and `ampere_exec.h` still take `devices[0]`; record that
-limit with their runs.
+Every NVN GPU test file uses the shared fixture; only
+`src/tests/nvn/vulkan_fixture.cpp` enumerates physical devices or indexes
+`devices[0]`. `HeadlessVulkanOptions` carries the per-test device options
+(`nvn_hle`, `graphics_path`, `nvn_pipeline_library`).
 
 | Platform | Notes |
 | --- | --- |
@@ -240,6 +243,8 @@ GPU and vendor notes:
 Settings and environment variables that change what is exercised:
 
 - `EDEN_NX2_NVN_HLE`: overrides `graphics_path`; any value except `0` enables HLE.
+  The shared fixture saves, clears and restores it for tests that pass an
+  explicit `nvn_hle` or `graphics_path` option.
 - `graphics_path`: default `Emulated`; `Hle` selects VTX-HLE for Switch 2 programs.
 - `EDEN_NX2_NVN_UBO_SNAPSHOT`, `EDEN_NX2_TRY_BARRIER_MERGE`,
   `EDEN_NX2_TRY_DISPATCH_ORDER`, `EDEN_NX2_NVN_GPU_PROFILE`,

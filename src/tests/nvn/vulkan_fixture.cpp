@@ -30,6 +30,19 @@ using NvnTest::HeadlessVulkan;
 constexpr const char* DeviceEnv = "EDEN_TEST_VK_DEVICE";
 constexpr const char* RequireEnv = "EDEN_TEST_REQUIRE_GPU";
 constexpr const char* ReportEnv = "EDEN_TEST_VK_REPORT";
+constexpr const char* NvnHleEnv = "EDEN_NX2_NVN_HLE";
+
+void SetEnvironment(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value != nullptr ? value : "");
+#else
+    if (value != nullptr) {
+        setenv(name, value, 1);
+    } else {
+        unsetenv(name);
+    }
+#endif
+}
 
 std::string GetEnv(const char* name) {
     const char* value = std::getenv(name);
@@ -258,7 +271,35 @@ void WriteDeviceReport(Vulkan::Device& device, const Vulkan::vk::PhysicalDevice&
 
 namespace NvnTest {
 
-std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
+struct HeadlessVulkanState {
+    bool saved_program{};
+    bool program{};
+    bool saved_graphics_path{};
+    Settings::GraphicsPath graphics_path{};
+    bool saved_pipeline_library{};
+    bool pipeline_library{};
+    bool cleared_env{};
+    std::optional<std::string> env;
+
+    ~HeadlessVulkanState() {
+        if (cleared_env) {
+            SetEnvironment(NvnHleEnv, env ? env->c_str() : nullptr);
+        }
+        if (saved_pipeline_library) {
+            Settings::values.nvn_pipeline_library.SetValue(pipeline_library);
+        }
+        if (saved_graphics_path) {
+            Settings::values.graphics_path.SetValue(graphics_path);
+        }
+        if (saved_program) {
+            Settings::SetCurrentProgramIsSwitch2(program);
+        }
+    }
+};
+
+HeadlessVulkan::~HeadlessVulkan() = default;
+
+std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan(HeadlessVulkanOptions options) {
     const std::string raw_selector = GetEnv(DeviceEnv);
     const bool require_gpu = EnvEnabled(RequireEnv);
     const DeviceSelector selector = ParseSelector(raw_selector);
@@ -311,6 +352,33 @@ std::unique_ptr<HeadlessVulkan> MakeHeadlessVulkan() {
             return fail("no Vulkan device available for headless tests");
         }
         const Vulkan::vk::PhysicalDevice physical{devices[*selected], *result->dld};
+        if (options.nvn_hle || options.graphics_path || options.nvn_pipeline_library) {
+            result->state = std::make_unique<HeadlessVulkanState>();
+            if (options.nvn_hle || options.graphics_path) {
+                result->state->saved_program = true;
+                result->state->program = Settings::CurrentProgramIsSwitch2();
+                Settings::SetCurrentProgramIsSwitch2(true);
+                result->state->saved_graphics_path = true;
+                result->state->graphics_path = Settings::values.graphics_path.GetValue();
+                const Settings::GraphicsPath path =
+                    options.graphics_path.value_or(
+                        options.nvn_hle && !*options.nvn_hle
+                            ? Settings::GraphicsPath::Emulated
+                            : Settings::GraphicsPath::Hle);
+                Settings::values.graphics_path.SetValue(path);
+                result->state->cleared_env = true;
+                if (const char* env = std::getenv(NvnHleEnv)) {
+                    result->state->env = std::string{env};
+                }
+                SetEnvironment(NvnHleEnv, nullptr);
+            }
+            if (options.nvn_pipeline_library) {
+                result->state->saved_pipeline_library = true;
+                result->state->pipeline_library =
+                    Settings::values.nvn_pipeline_library.GetValue();
+                Settings::values.nvn_pipeline_library.SetValue(*options.nvn_pipeline_library);
+            }
+        }
         result->device = std::make_unique<Vulkan::Device>(*result->instance, physical,
                                                           VK_NULL_HANDLE, *result->dld);
         WriteDeviceReport(*result->device, physical);

@@ -137,8 +137,9 @@ cases use the shared fixture in `src/tests/nvn/vulkan_fixture.*`. `draw.cpp`, `i
 `src/tests/nvn/vulkan_fixture.*`: select a device with `EDEN_TEST_VK_DEVICE`
 (index, case-insensitive `deviceName` substring or `vendor:0x...`), require a
 device with `EDEN_TEST_REQUIRE_GPU=1`, and write a device report with
-`EDEN_TEST_VK_REPORT`. Other GPU cases here still use their local helper and
-`devices[0]`, and skip with `SKIP("no Vulkan device")` when that fails.
+`EDEN_TEST_VK_REPORT`. The fixture options carry `nvn_hle`, `graphics_path` and
+`nvn_pipeline_library`; host-import sections opt into `.nvn_hle = true`. GPU
+cases skip with `SKIP("no Vulkan device")` when device creation fails.
 `gpu_conversions.cpp` needs `VK_KHR_push_descriptor` with three
 descriptors for mesh and vertex staging, two for quad and alias transfers, and
 `storageBuffer8BitAccess` for the alias transfer. Additional prerequisites in this area: host query reset for in-pass queries and
@@ -189,14 +190,12 @@ import and memory probes.
 | `nvn_vertex_stage_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `VertexStageGpu::Copy` compares unaligned regions, non-zero source and task offsets, first task, zero count and a task table past 65,535 against the CPU staging reference | `-` |
 | `nvn_alias_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `AliasTransferGpu` scatter and gather compare block-linear, pitch-linear, clipped, slow-path bpp and tile-aligned pieces against a CPU reference and CPU `SwizzleTexture` | `-` |
 | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp` | `gap` | Diagnostic paths run only in live sessions | Parse/format units where they have pure logic; otherwise record as diagnostic-only |
-| Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on the device that ran them; `skipped` where the capability is missing | `draw.cpp` and `indirect.cpp` use the shared fixture and `EDEN_TEST_VK_DEVICE`; other GPU tests still use `devices[0]` | Run every device with `run-nvn-all-devices.sh` after the remaining tests migrate |
+| Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO; `skipped` where the capability is missing | `draw.cpp` and `indirect.cpp` use the shared fixture and `EDEN_TEST_VK_DEVICE`; only `vulkan_fixture.cpp` enumerates devices | Run every device with `run-nvn-all-devices.sh` after GPU test changes |
 
 ## Known gaps
 
 - `DESIGN.md` lists open items including unverified 16-bit packed format bit
   orders and layer/region behavior; keep production and test status separate.
-- Many replay tests in files not yet migrated still exercise only the first
-  physical device, not a chosen GPU or a multi-GPU system.
 - No recorded cross-vendor result table exists in the repository for this
   feature; a local passing run is not evidence for another driver.
 - Device-loss and timeout tests verify bounded behavior, not full game

@@ -21,17 +21,25 @@
 ## Behavior and risk
 
 The Catch2 `tests` target compiles all NVN tests into one executable with
-other Eglantine tests. Tests that use the shared fixture in
-`src/tests/nvn/vulkan_fixture.*` create headless Vulkan instances, select a
-device through `EDEN_TEST_VK_DEVICE` (index, device-name substring or
-`vendor:0x...`), fail when an explicit selector matches nothing or when
-`EDEN_TEST_REQUIRE_GPU=1` is set without a device, and otherwise call `SKIP`
-when the device or a capability is missing. They print one stderr
+other Eglantine tests. Every GPU-backed NVN test uses the shared fixture in
+`src/tests/nvn/vulkan_fixture.*`, which creates headless Vulkan instances,
+selects a device through `EDEN_TEST_VK_DEVICE` (index, device-name substring or
+`vendor:0x...`), fails when an explicit selector matches nothing or when
+`EDEN_TEST_REQUIRE_GPU=1` is set without a device, and otherwise calls `SKIP`
+when the device or a capability is missing. The fixture prints one stderr
 `nvn-test-device` line and can write a JSON device report through
-`EDEN_TEST_VK_REPORT`. Unmigrated helpers still select the first physical
-device. Catch2 treats skips as successful test runs. Verification is therefore
-only as strong as the recorded environment and skip log. The process creates a
-private temporary shader cache, sets the Eden shader path to it, and clears
+`EDEN_TEST_VK_REPORT`. Only `src/tests/nvn/vulkan_fixture.cpp` enumerates
+physical devices. `HeadlessVulkanOptions` carries per-test device choices:
+`.nvn_hle` resolves NVN HLE on or off, `.graphics_path` selects the path
+explicitly and `.nvn_pipeline_library` sets the GPL switch. The fixture saves
+the affected settings and `EDEN_NX2_NVN_HLE`, applies the options before device
+creation and restores them when the `HeadlessVulkan` is destroyed. Tests that
+need raw-global, buffer device address or host import opt into `.nvn_hle = true`
+so they run in a plain `[nvn]` invocation; the GPL emulated-path test pins
+`.graphics_path = Emulated` so the environment variable cannot force HLE.
+Catch2 treats skips as successful test runs. Verification is therefore only as
+strong as the recorded environment and skip log. The process creates a private
+temporary shader cache, sets the Eden shader path to it, and clears
 `EDEN_NX2_NVN_CACHE_DIR`; an explicitly supplied cache directory in a test is
 honored.
 
@@ -153,10 +161,10 @@ List capability-gated tests before running:
 
 | Item | Status | Detail |
 | --- | --- | --- |
-| Device selection | `gap` | partially done: shared fixture selects device index, case-insensitive `deviceName` substring or `vendor:0x...` through `EDEN_TEST_VK_DEVICE`; unmigrated GPU helpers still take `devices[0]` |
-| Shared fixture | `gap` | partially done: migrated to `src/tests/nvn/vulkan_fixture.*` are `draw.cpp`, `indirect.cpp`, `vulkan.cpp`, `gpu_conversions.cpp`. Remaining helpers: `compute_vulkan.cpp`, `memory.cpp`, `pipeline_cache.cpp`, `astc_bc.cpp`, `gpu_profile.cpp`, `write_back.cpp`, `untile_gpu.cpp`, `astc_gpu.cpp`, `ampere_exec.h` |
-| Skip accounting | `gap` | partially done: 232 `SKIP("no Vulkan device")` sites; migrated files honor `EDEN_TEST_REQUIRE_GPU=1` and can write `EDEN_TEST_VK_REPORT` plus the `nvn-test-device` stderr line; Catch2 still exits 0 on skips |
-| Buffer device address in tests | `skipped` | `Vulkan::Device` enables `VK_KHR_buffer_device_address` only when `Settings::ResolveNvnHle().hle` is true. A plain `[nvn]` run leaves it off, so 16 GPU tests skip on every device (8 raw-global, 5 pool mirror, 2 storage VRAM pool-size, 1 split raw import). `EDEN_NX2_NVN_HLE=1 ./build/bin/tests "[nvn]"` runs them: on the RTX 4070 SUPER 3 fail, see the `broken` rows in `vulkan-memory-textures.md` and `pipelines-cache.md` |
+| Device selection | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | the shared fixture selects device index, case-insensitive `deviceName` substring or `vendor:0x...` through `EDEN_TEST_VK_DEVICE`; every GPU test file uses it; `grep -rn "devices\[0\]\|EnumeratePhysicalDevices" src/tests/nvn` matches only `vulkan_fixture.cpp` |
+| Shared fixture | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | all NVN GPU tests use `src/tests/nvn/vulkan_fixture.*`; `HeadlessVulkanOptions` exposes `nvn_hle`, `graphics_path` and `nvn_pipeline_library`, applied before device creation and restored when the device is destroyed. A plain `[nvn]` run on RTX 4070 SUPER skips only `names.txt`, `EDEN_TEST_BC_ENCODER_BASE_SPV` and `EDEN_NX2_TEST_FILTER_*` |
+| Skip accounting | `gap` | partially done: 232 `SKIP("no Vulkan device")` sites; all GPU files honor `EDEN_TEST_REQUIRE_GPU=1` and can write `EDEN_TEST_VK_REPORT` plus the `nvn-test-device` stderr line; Catch2 still exits 0 on skips |
+| Buffer device address in tests | `verified` on RTX 4070 SUPER; `skipped` split raw import on RADV RAPHAEL_MENDOCINO | `Vulkan::Device` enables `VK_KHR_buffer_device_address` and `VK_EXT_external_memory_host` only when `Settings::ResolveNvnHle().hle` is true. The fixture `.nvn_hle = true` option opts in tests that need raw-global, BDA or host import, so a plain `[nvn]` run executes all 16 formerly skipped cases (8 raw-global, 5 pool mirror, 2 storage VRAM pool-size, 1 split raw import) without an environment variable. All pass on the RTX 4070 SUPER; RADV RAPHAEL_MENDOCINO reports host import unavailable, so the split raw import case skips there. The chunked-pool import test is `[!shouldfail]`; see `vulkan-memory-textures.md` |
 | Default paths | `cpu-only` | `raw_global.cpp` finds `spirv-val` on `PATH` and warns when it is missing; `compute_census.cpp` uses `EDEN_NVN_RESULTS_DIR` (default: system temp); `types.cpp` reads only `EDEN_NVN_NAMES`. `shaders_coverage.cpp` keeps its Windows paths because its cleanup is guarded to them |
 | Platform-only tests | `skipped` off their platform | `[.coverage]` needs Windows process APIs; Dynarmic scalar SVC tests in `bridge.cpp` are x86_64-only |
 
@@ -165,9 +173,9 @@ List capability-gated tests before running:
 - There is no committed per-vendor CI test report or machine-readable skip
   database. Feature files describe gates in source; actual status requires a
   recorded run.
-- GPU tests in the unmigrated files still pick the first physical device; use
-  `EDEN_TEST_VK_DEVICE` with the shared fixture (`draw.cpp`, `indirect.cpp`,
-  `vulkan.cpp`, `gpu_conversions.cpp`) and record the device report.
+- No hosted GPU runner exists; every device needs its own recorded run. The
+  RADV RAPHAEL_MENDOCINO run currently shows three non-host-import failures in
+  `astc_bc.cpp` and `memory.cpp`, recorded in `vulkan-memory-textures.md`.
 - macOS/Android cannot be fully represented by desktop Catch2 runs; Android
   disables tests and macOS capability skips hide some paths.
 - The hidden coverage/census tests depend on external shader data and Windows

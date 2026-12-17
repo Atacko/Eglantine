@@ -124,9 +124,13 @@ process writes a JSON report with the device and driver properties and enabled
 device extensions, and prints
 `nvn-test-device: <name> (<driverName> <driverInfo>)` to stderr.
 
-`draw.cpp`, `indirect.cpp`, `gpu_conversions.cpp` and `vulkan.cpp` use the
-shared fixture; other NVN test files still use per-file helpers that take
-`devices[0]`.
+Every NVN GPU test file uses the shared fixture; only
+`src/tests/nvn/vulkan_fixture.cpp` enumerates physical devices. Its
+`HeadlessVulkanOptions` sets `nvn_hle`, `graphics_path` and
+`nvn_pipeline_library` for a device, saving and restoring the settings and
+`EDEN_NX2_NVN_HLE` when the device is destroyed. Tests that need raw-global,
+buffer device address or host import pass `.nvn_hle = true`, so they run in a
+plain `[nvn]` invocation without an environment variable.
 
 To run one tag expression on every local device:
 
@@ -142,10 +146,10 @@ non-zero if any device fails.
 
 A Catch2 `SKIP` exits successfully. Tests skip when no Vulkan device can be
 created or a capability such as mesh shaders, host query reset, conditional
-rendering, pipeline library, sparse residency or native BCn is missing. The
-unmigrated headless helpers still use the first physical device only. Read the
-skip lines before claiming coverage, and record the OS, compiler, git head,
-device, driver, tag expression and pass/fail/skip summary with every run.
+rendering, pipeline library, sparse residency, host memory import or native BCn
+is missing. Read the skip lines before claiming coverage, and record the OS,
+compiler, git head, device, driver, tag expression and pass/fail/skip summary
+with every run.
 
 ## Keep the map current
 

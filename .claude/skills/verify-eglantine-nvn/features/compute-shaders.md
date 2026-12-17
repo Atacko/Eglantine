@@ -134,8 +134,8 @@ do not build the desktop test binary.
 
 ## GPU, vendor, and capability notes
 
-- GPU compute/Ampere cases require a working Vulkan compute queue; the first
-  physical device is selected.
+- GPU compute/Ampere cases require a working Vulkan compute queue; the shared
+  fixture selects the device through `EDEN_TEST_VK_DEVICE`.
 - Raw-global and storage-mirror cases need buffer device address, 64-bit shader
   integers and in some cases host memory import; software Vulkan and MoltenVK
   may skip.
@@ -151,7 +151,7 @@ do not build the desktop test binary.
 
 | Item | Status | Detail |
 | --- | --- | --- |
-| Compute replay, lowering, Ampere execution | `verified` on the device that ran them; `skipped` without mesh/task, subgroup size control or bindless limits | Only `devices[0]` runs |
+| Compute replay, lowering, Ampere execution | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO; `skipped` without mesh/task, subgroup size control or bindless limits | All GPU compute tests use the shared fixture; raw-global, BDA and host-import cases opt into `.nvn_hle = true` and run in a plain `[nvn]` invocation; split raw imports skip on RADV (host import unavailable) |
 | SPIR-V validation in `raw_global.cpp` | `verified` when `spirv-val` is on `PATH` | Finds `spirv-val` on `PATH`, or uses `EDEN_NVN_SPIRV_VAL` (`none` disables). Without it the test prints a Catch2 warning instead of validating |
 | `[.compute-census]` | `skipped` | Needs an external shader store under `EDEN_NVN_RESULTS_DIR/work` (default: the system temp directory) |
 | `[.coverage]` | `skipped` off Windows | The supervisor uses Windows process APIs and deletes only under `C:/eg/results/nvn` or `F:/eg/results/` |
@@ -161,8 +161,8 @@ do not build the desktop test binary.
 - `[.compute-census]` and `[.coverage]` are hidden and data-dependent; they are
   not part of the normal `[nvn]` result and can skip without external shader
   store or Windows process support.
-- GPU tests pick the first enumerated Vulkan device, so vendor-specific
-  behavior is not selected explicitly.
+- Vendor-specific behavior requires an explicit `EDEN_TEST_VK_DEVICE` run; a
+  pass on one device does not cover another.
 - `raw_global.cpp` and `compute_vulkan.cpp` include optional diagnostic
   environment paths that are not all covered by default test runs.
 - A successful lowering test does not guarantee visual correctness in a title;
