@@ -154,7 +154,7 @@ List capability-gated tests before running:
 | Item | Status | Detail |
 | --- | --- | --- |
 | Device selection | `gap` | partially done: shared fixture selects device index, case-insensitive `deviceName` substring or `vendor:0x...` through `EDEN_TEST_VK_DEVICE`; unmigrated GPU helpers still take `devices[0]` |
-| Shared fixture | `gap` | partially done: migrated to `src/tests/nvn/vulkan_fixture.*` are `draw.cpp`, `indirect.cpp`, `vulkan.cpp`. Remaining helpers: `compute_vulkan.cpp`, `memory.cpp`, `pipeline_cache.cpp`, `astc_bc.cpp`, `gpu_profile.cpp`, `write_back.cpp`, `untile_gpu.cpp`, `astc_gpu.cpp`, `ampere_exec.h` |
+| Shared fixture | `gap` | partially done: migrated to `src/tests/nvn/vulkan_fixture.*` are `draw.cpp`, `indirect.cpp`, `vulkan.cpp`, `gpu_conversions.cpp`. Remaining helpers: `compute_vulkan.cpp`, `memory.cpp`, `pipeline_cache.cpp`, `astc_bc.cpp`, `gpu_profile.cpp`, `write_back.cpp`, `untile_gpu.cpp`, `astc_gpu.cpp`, `ampere_exec.h` |
 | Skip accounting | `gap` | partially done: 232 `SKIP("no Vulkan device")` sites; migrated files honor `EDEN_TEST_REQUIRE_GPU=1` and can write `EDEN_TEST_VK_REPORT` plus the `nvn-test-device` stderr line; Catch2 still exits 0 on skips |
 | Buffer device address in tests | `skipped` | `Vulkan::Device` enables `VK_KHR_buffer_device_address` only when `Settings::ResolveNvnHle().hle` is true. A plain `[nvn]` run leaves it off, so 16 GPU tests skip on every device (8 raw-global, 5 pool mirror, 2 storage VRAM pool-size, 1 split raw import). `EDEN_NX2_NVN_HLE=1 ./build/bin/tests "[nvn]"` runs them: on the RTX 4070 SUPER 3 fail, see the `broken` rows in `vulkan-memory-textures.md` and `pipelines-cache.md` |
 | Default paths | `cpu-only` | `raw_global.cpp` finds `spirv-val` on `PATH` and warns when it is missing; `compute_census.cpp` uses `EDEN_NVN_RESULTS_DIR` (default: system temp); `types.cpp` reads only `EDEN_NVN_NAMES`. `shaders_coverage.cpp` keeps its Windows paths because its cleanup is guarded to them |
@@ -167,7 +167,7 @@ List capability-gated tests before running:
   recorded run.
 - GPU tests in the unmigrated files still pick the first physical device; use
   `EDEN_TEST_VK_DEVICE` with the shared fixture (`draw.cpp`, `indirect.cpp`,
-  `vulkan.cpp`) and record the device report.
+  `vulkan.cpp`, `gpu_conversions.cpp`) and record the device report.
 - macOS/Android cannot be fully represented by desktop Catch2 runs; Android
   disables tests and macOS capability skips hide some paths.
 - The hidden coverage/census tests depend on external shader data and Windows

@@ -9,7 +9,8 @@
   `nvn_draw_descriptors.cpp`, `nvn_draw_indirect.cpp`,
   `nvn_draw_mesh.cpp`, `nvn_draw_resources.cpp`, `nvn_draw_shadow.cpp`,
   `nvn_draw_plan.h`, `nvn_pass_state.h`, `nvn_vertex_stage.h`,
-  `nvn_vertex_stage_gpu.*`, `nvn_mesh_indirect.*`, `nvn_quad_indirect.*`
+  `nvn_vertex_stage_gpu.*`, `nvn_mesh_indirect.*`, `nvn_quad_indirect.*`,
+  `nvn_alias_gpu.*`
 - Sync and hazards: `nvn_barrier.h`, `nvn_barrier_track.h`, `nvn_gpu_writes.h`,
   `nvn_condition_prefetch.h`, `nvn_line_guard.*`, `nvn_counter*`
 - Present and scaling: `src/core/hle/nvn/present_pacing.h`,
@@ -53,6 +54,12 @@ feature. Pure state/planning/layout tests run on CPU.
   `[descriptor-template]`, `[nvn-uniform]`; pass state, descriptor elision,
   feedback scratch, vertex/index staging, draw plan collisions and barrier
   ordering.
+- `src/tests/nvn/gpu_conversions.cpp`: `[nvn][gpu-conversion]` plus
+  `[mesh-indirect]`, `[quad-indirect]`, `[vertex-stage]`, `[alias-transfer]`;
+  GPU conversions compared with CPU references for mesh and quad indirect
+  arguments, generated quad indices, staged vertex copies and alias scatter and
+  gather. Uses the shared fixture; cases skip without push descriptors or
+  8-bit storage access.
 - `src/tests/nvn/condition_prefetch.cpp`: `[nvn]` predicate invalidation and
   index correctness.
 - `src/tests/nvn/indirect.cpp`: `[nvn]` occlusion query accumulation,
@@ -113,6 +120,7 @@ ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][upscale]"
 ./build/bin/tests "[nvn][frame-gen]"
 ./build/bin/tests "[nvn][game-dlss]"
+./build/bin/tests "[nvn][gpu-conversion]"
 ./build/bin/tests "[nvn]"
 ```
 
@@ -124,14 +132,16 @@ List a focused test before running:
 Pure planning, layout, pacing, screenshot arithmetic, rescale math, timestamp
 math, profile-state, frame-generation gate and DLSS request-default tests run
 without a GPU. The upscale, frame-generation pipeline and DLSS fallback GPU
-cases use the shared fixture in `src/tests/nvn/vulkan_fixture.*`. `draw.cpp` and `indirect.cpp`
-(and `vulkan.cpp` under the memory feature) use the shared fixture in
+cases use the shared fixture in `src/tests/nvn/vulkan_fixture.*`. `draw.cpp`, `indirect.cpp` and
+`gpu_conversions.cpp` (and `vulkan.cpp` under the memory feature) use the shared fixture in
 `src/tests/nvn/vulkan_fixture.*`: select a device with `EDEN_TEST_VK_DEVICE`
 (index, case-insensitive `deviceName` substring or `vendor:0x...`), require a
 device with `EDEN_TEST_REQUIRE_GPU=1`, and write a device report with
 `EDEN_TEST_VK_REPORT`. Other GPU cases here still use their local helper and
 `devices[0]`, and skip with `SKIP("no Vulkan device")` when that fails.
-Additional prerequisites in this area: host query reset for in-pass queries and
+`gpu_conversions.cpp` needs `VK_KHR_push_descriptor` with three
+descriptors for mesh and vertex staging, two for quad and alias transfers, and
+`storageBuffer8BitAccess` for the alias transfer. Additional prerequisites in this area: host query reset for in-pass queries and
 timestamps, `VK_EXT_conditional_rendering` for GPU conditions, native BC4
 images for block view checks, and device support for indirect/dispatch paths.
 Some tests read or set candidate environment flags; run the focused test and
@@ -164,7 +174,8 @@ import and memory probes.
   `SKIP("the device has no native BC4 images to read the blocks of")`,
   `SKIP("the device cannot do timestamps or host query reset")`,
   `SKIP("no host query reset: occlusion queries span whole render passes")`,
-  `SKIP("VK_EXT_conditional_rendering is not available")`.
+  `SKIP("VK_EXT_conditional_rendering is not available")`, and the push
+  descriptor or 8-bit storage skip messages in `gpu_conversions.cpp`.
 
 ## Coverage status
 
@@ -173,10 +184,10 @@ import and memory probes.
 | `nvn_upscale.cpp` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD Ryzen 7 9800X3D RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | FSR1, 1:1 copy, clipping, NDSR sRGB decode and movie network pass; the `bilinear (FSR unavailable)` fallback is not forced and DLSS evaluation needs `EGLANTINE_STREAMLINE` | Add a driver/input that refuses FSR to reach the bilinear fallback; evaluate Streamline DLSS on a Windows build |
 | `nvn_frame_gen.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD Ryzen 7 9800X3D RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | Current `Attach`, `Process`, `GenerateInto`, `RenderSubmitStart/End` are no-op stubs; tests prove the gate, warning dedup and zero extra frames | Add GPU generated-frame readback when a frame generation implementation lands |
 | `nvn_game_dlss.*` | `cpu-only` for the request defaults and `skipped` for Streamline `Evaluate`/`FreeViewport` on both devices; the DLSS fallback through `EvaluateDlss` is `verified` on both | `nvn_game_dlss.cpp` compiles only with `ENABLE_NVIDIA_DLSS` (Windows x86_64 with clang-cl or MSVC, `EGLANTINE_STREAMLINE`); Linux skips both Streamline calls with that reason | Run `[nvn][game-dlss]` on a Windows Streamline build and check mode/preset selection and fallback |
-| `nvn_mesh_indirect.*` | `gap` | `MeshIndirectGpu::Convert` output never compared | GPU conversion against a CPU reference for counts, offsets and empty draws |
-| `nvn_quad_indirect.*` | `gap` | `QuadIndirectGpu::Convert` output never compared | Quad-to-triangle index expansion against a CPU reference, including zero and maximum counts |
-| `nvn_vertex_stage_gpu.*` | `gap` | `VertexStageGpu::Copy` never compared | Staged vertex copy against the CPU staging path in `pass_state.cpp` |
-| `nvn_alias_gpu.*` | `gap` | `AliasTransferGpu` never dispatched | Aliased format transfer readback |
+| `nvn_mesh_indirect.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `MeshIndirectGpu::Convert` compares 1D and 3D commands, zero and maximum groups, offsets, strides and a seeded bulk table against a CPU reference | `-` |
+| `nvn_quad_indirect.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `QuadIndirectGpu` generated index buffer and `Convert` compare zero, partial and maximum-clamped counts and seeded bulk commands against a CPU reference | `-` |
+| `nvn_vertex_stage_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `VertexStageGpu::Copy` compares unaligned regions, non-zero source and task offsets, first task, zero count and a task table past 65,535 against the CPU staging reference | `-` |
+| `nvn_alias_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `AliasTransferGpu` scatter and gather compare block-linear, pitch-linear, clipped, slow-path bpp and tile-aligned pieces against a CPU reference and CPU `SwizzleTexture` | `-` |
 | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp` | `gap` | Diagnostic paths run only in live sessions | Parse/format units where they have pure logic; otherwise record as diagnostic-only |
 | Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on the device that ran them; `skipped` where the capability is missing | `draw.cpp` and `indirect.cpp` use the shared fixture and `EDEN_TEST_VK_DEVICE`; other GPU tests still use `devices[0]` | Run every device with `run-nvn-all-devices.sh` after the remaining tests migrate |
 

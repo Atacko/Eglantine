@@ -61,6 +61,7 @@ Run the public NVN tests or a focused tag:
 ./build/bin/tests "[nvn][memory]"
 ./build/bin/tests "[nvn][sparse]"
 ./build/bin/tests "[nvn][recorder]"
+./build/bin/tests "[nvn][gpu-conversion]"
 ```
 
 List tests and tags without running them:
@@ -97,8 +98,8 @@ tags, prerequisites, a coverage status table and the evidence a run needs.
 Coverage rows use five states: `verified` (passed on a named local device,
 with evidence), `cpu-only`, `skipped` (every recorded run skips it), `gap` (no
 test) and `broken` (known failure with an issue). The index also lists the
-open gaps, such as Streamline DLSS evaluation on Linux builds, the GPU draw
-conversions and the HLE handlers no test calls.
+open gaps, such as Streamline DLSS evaluation on Linux builds and the
+diagnostic modules.
 
 `scripts/nvn-doctor.sh` prints the build options, the `[nvn]` test count and
 every Vulkan device on the machine. `scripts/run-nvn-test.sh <tags>` runs a tag
@@ -123,8 +124,9 @@ process writes a JSON report with the device and driver properties and enabled
 device extensions, and prints
 `nvn-test-device: <name> (<driverName> <driverInfo>)` to stderr.
 
-`draw.cpp`, `indirect.cpp` and `vulkan.cpp` use the shared fixture; other NVN
-test files still use per-file helpers that take `devices[0]`.
+`draw.cpp`, `indirect.cpp`, `gpu_conversions.cpp` and `vulkan.cpp` use the
+shared fixture; other NVN test files still use per-file helpers that take
+`devices[0]`.
 
 To run one tag expression on every local device:
 
