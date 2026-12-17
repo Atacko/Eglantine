@@ -104,6 +104,12 @@ public:
     /// A new kernel on this memory: everything a previous one used may hold data.
     void ForgetContents();
 
+    /// True when [physical_offset, physical_offset + length) of the backing was never written
+    /// (it reads as zero and holds no RAM). Reading or writing such memory makes the host give it
+    /// RAM, which save states avoid for the untouched part of a 12 GB address space. Linux only
+    /// (the backing is a memfd); false where it can't tell.
+    [[nodiscard]] bool IsBackingHole(size_t physical_offset, size_t length) const;
+
     [[nodiscard]] u8* BackingBasePointer() noexcept {
         return backing_base;
     }

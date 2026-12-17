@@ -405,6 +405,14 @@ public:
      */
     bool WriteBlock(Common::ProcessAddress dest_addr, const void* src_buffer, std::size_t size);
 
+    /// Save states: what ReadBlock does to [addr, addr + size) before it copies (data the GPU
+    /// wrote and still holds in host caches goes to guest memory), without reading the memory.
+    void DownloadGpuWrites(Common::ProcessAddress addr, std::size_t size);
+
+    /// Save states: what WriteBlock tells the GPU caches and page tracker about a write to
+    /// [addr, addr + size), for memory that already holds the bytes (not written again).
+    void NotifyGpuOfWrite(Common::ProcessAddress addr, std::size_t size);
+
     /**
      * Writes a range of bytes into the current process' address space at the specified
      * virtual address.

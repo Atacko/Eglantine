@@ -13,6 +13,7 @@
 #include "common/logging.h"
 #include "common/zstd_compression.h"
 #include "core/core.h"
+#include "core/device_memory.h"
 #include "core/hle/kernel/k_memory_block.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/memory.h"
@@ -84,11 +85,55 @@ bool IsZero(std::span<const u8> data) {
     return std::all_of(data.begin(), data.end(), [](u8 b) { return b == 0; });
 }
 
+/// Linux: true when every page of [address, address + size) is backed by host memory that was
+/// never written (HostMemory::IsBackingHole): it reads as zero, and reading or writing it would
+/// make the host give it RAM. False when any page holds data, or where it can't be told.
+bool IsUntouched(Core::System& system, Core::Memory::Memory& memory, u64 address, size_t size) {
+#ifdef __linux__
+    const auto& host = system.DeviceMemory().buffer;
+    const u8* const base = host.BackingBasePointer();
+    const size_t backing_size = host.BackingSize();
+    constexpr u64 PageSize = 0x1000;
+    size_t run_offset = 0;
+    size_t run_length = 0;
+    for (u64 page = address; page < address + size; page += PageSize) {
+        const u8* const pointer = memory.GetPointerSilent(page);
+        if (pointer == nullptr || pointer < base || pointer >= base + backing_size) {
+            return false;
+        }
+        const size_t offset = static_cast<size_t>(pointer - base);
+        const size_t length = static_cast<size_t>(std::min<u64>(PageSize, address + size - page));
+        if (run_length != 0 && offset == run_offset + run_length) {
+            run_length += length;
+            continue;
+        }
+        if (run_length != 0 && !host.IsBackingHole(run_offset, run_length)) {
+            return false;
+        }
+        run_offset = offset;
+        run_length = length;
+    }
+    return run_length != 0 && host.IsBackingHole(run_offset, run_length);
+#else
+    (void)system;
+    (void)memory;
+    (void)address;
+    (void)size;
+    return false;
+#endif
+}
+
 /// Writes zeros to [address, address + size) except on host pages that were never touched: those
 /// read as zero already, and writing them would make the OS back them with physical memory (a
-/// mostly empty 12 GB address space would then be committed in full).
-void ZeroBlock(Core::Memory::Memory& memory, u64 address, size_t size, std::vector<u8>& zeros) {
+/// mostly empty 12 GB address space would then be committed in full). The GPU caches are told
+/// about skipped pages as if they had been written.
+void ZeroBlock(Core::System& system, Core::Memory::Memory& memory, u64 address, size_t size,
+               std::vector<u8>& zeros) {
     constexpr u64 PageSize = 0x1000;
+    if (IsUntouched(system, memory, address, size)) {
+        memory.NotifyGpuOfWrite(address, size);
+        return;
+    }
     for (u64 page = address; page < address + size; page += PageSize) {
         const size_t length = static_cast<size_t>(std::min<u64>(PageSize, address + size - page));
 #ifdef _WIN32
@@ -97,10 +142,15 @@ void ZeroBlock(Core::Memory::Memory& memory, u64 address, size_t size, std::vect
             info.VirtualAddress = pointer;
             if (K32QueryWorkingSetEx(GetCurrentProcess(), &info, sizeof(info)) &&
                 info.VirtualAttributes.Valid == 0) {
+                memory.NotifyGpuOfWrite(page, length);
                 continue;
             }
         }
 #endif
+        if (IsUntouched(system, memory, page, length)) {
+            memory.NotifyGpuOfWrite(page, length);
+            continue;
+        }
         memory.WriteBlock(page, zeros.data(), length);
     }
 }
@@ -135,10 +185,24 @@ Result Save(Core::System& system, Archive& ar) {
     std::vector<u8> chunk(ChunkSize);
     u64 saved_bytes = 0;
     u64 zero_bytes = 0;
+    u64 untouched_bytes = 0;
     for (const auto& block : blocks) {
         for (u64 offset = 0; offset < block.size; offset += ChunkSize) {
             const size_t size = static_cast<size_t>(std::min<u64>(ChunkSize, block.size - offset));
             const std::span<u8> data{chunk.data(), size};
+            // Memory never written is zero: reading it would only make the host give it RAM
+            // (on Linux, for the whole untouched part of the address space). GPU writes still
+            // held in host caches go to guest memory first.
+#ifdef __linux__
+            memory.DownloadGpuWrites(block.address + offset, size);
+            if (IsUntouched(system, memory, block.address + offset, size)) {
+                ChunkKind kind = ChunkKind::Zero;
+                ar.Do(kind);
+                zero_bytes += size;
+                untouched_bytes += size;
+                continue;
+            }
+#endif
             memory.ReadBlock(block.address + offset, data.data(), size);
             if (IsZero(data)) {
                 ChunkKind kind = ChunkKind::Zero;
@@ -159,8 +223,8 @@ Result Save(Core::System& system, Archive& ar) {
             saved_bytes += size;
         }
     }
-    LOG_INFO(Core, "Save state: {} memory blocks, {} MiB data, {} MiB zero", blocks.size(),
-             saved_bytes >> 20, zero_bytes >> 20);
+    LOG_INFO(Core, "Save state: {} memory blocks, {} MiB data, {} MiB zero ({} MiB never written)",
+             blocks.size(), saved_bytes >> 20, zero_bytes >> 20, untouched_bytes >> 20);
     return ar.Ok() ? Result::Success : Result::Corrupt;
 }
 
@@ -213,7 +277,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
             if (kind == ChunkKind::Zero) {
                 if (ctx.phase == LoadPhase::Apply) {
                     std::fill_n(chunk.data(), size, u8{0});
-                    ZeroBlock(memory, block.address + offset, size, chunk);
+                    ZeroBlock(system, memory, block.address + offset, size, chunk);
                 }
                 continue;
             }
