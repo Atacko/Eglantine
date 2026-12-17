@@ -60,6 +60,7 @@
 #ifdef YUZU_ENABLE_MCP
 #include <atomic>
 #include <thread>
+#include <utility>
 #ifdef Q_OS_LINUX
 #include <QDBusReply>
 #include <QDBusVariant>
@@ -3220,6 +3221,8 @@ void MainWindow::OnEmulationStopped() {
     if (!QtCommon::emu_thread || !QtCommon::emu_thread->HasStopped()) {
         return;
     }
+    queued_guest_request = QueuedGuestRequest::None;
+    queued_request_game_path.clear();
     HideFullscreen();
     shutdown_timer.stop();
     emu_terminate_timer.stop();
@@ -4721,6 +4724,27 @@ void MainWindow::StartSaveStateTask(bool is_save, const std::filesystem::path& p
 }
 
 void MainWindow::OnSaveStateTaskFinished() {
+    FinishSaveStateTask();
+    RunQueuedGuestRequest();
+}
+
+void MainWindow::RunQueuedGuestRequest() {
+    const auto request = std::exchange(queued_guest_request, QueuedGuestRequest::None);
+    const auto request_game_path = std::move(queued_request_game_path);
+    queued_request_game_path.clear();
+    if (request == QueuedGuestRequest::None || savestate_in_progress || !emulation_running ||
+        QtCommon::emu_thread == nullptr || QtCommon::emu_thread->HasStopped() ||
+        request_game_path != QString(current_game_path)) {
+        return;
+    }
+    if (request == QueuedGuestRequest::Exit) {
+        OnExit();
+    } else {
+        OnExecuteProgram(queued_program_index);
+    }
+}
+
+void MainWindow::FinishSaveStateTask() {
     if (savestate_progress != nullptr) {
         savestate_progress->close();
         savestate_progress->deleteLater();
@@ -4868,6 +4892,13 @@ void MainWindow::OnLoadComplete() {
 }
 
 void MainWindow::OnExecuteProgram(std::size_t program_index) {
+    if (savestate_in_progress) {
+        queued_guest_request = QueuedGuestRequest::ExecuteProgram;
+        queued_program_index = program_index;
+        queued_request_game_path = QString(current_game_path);
+        LOG_INFO(Frontend, "ExecuteProgram request queued until the save state task finishes");
+        return;
+    }
     const u64 previous_program_id = QtCommon::system->GetApplicationProcessProgramID();
 
     const auto current_path =
@@ -4896,6 +4927,12 @@ void MainWindow::OnExecuteProgram(std::size_t program_index) {
 }
 
 void MainWindow::OnExit() {
+    if (savestate_in_progress) {
+        queued_guest_request = QueuedGuestRequest::Exit;
+        queued_request_game_path = QString(current_game_path);
+        LOG_INFO(Frontend, "Exit request queued until the save state task finishes");
+        return;
+    }
     ShutdownGame();
 }
 

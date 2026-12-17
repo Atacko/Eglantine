@@ -340,6 +340,8 @@ private slots:
     void OnNextSaveSlot();
     void OnDeleteSaveSlot();
     void OnSaveStateTaskFinished();
+    void FinishSaveStateTask();
+    void RunQueuedGuestRequest();
     void OnPrepareForSleep(bool prepare_sleep);
     void OnMenuReportCompatibility();
     void OnOpenModsPage();
@@ -640,6 +642,10 @@ private:
     bool savestate_was_running = false;
     bool savestate_is_save = false;
     std::filesystem::path savestate_active_path;
+    enum class QueuedGuestRequest : u8 { None, Exit, ExecuteProgram };
+    QueuedGuestRequest queued_guest_request = QueuedGuestRequest::None;
+    std::size_t queued_program_index = 0;
+    QString queued_request_game_path;
 
     ControllerDialog* controller_dialog = nullptr;
 
