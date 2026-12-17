@@ -70,6 +70,21 @@ feature. Pure state/planning/layout tests run on CPU.
   words and recompiler behavior.
 - `src/tests/nvn/draw_debug.cpp`: `[nvn]` fallback reason names, TGA dump,
   float/packed decode and thumbnail statistics.
+- `src/tests/nvn/upscale.cpp`: `[nvn][upscale]` and `[nvn]`. Rectangle
+  clipping, DLAA stage promotion, NDSR dispatch and compute-chain rules;
+  `EvaluateDlss` 1:1 copy with sub-rectangle placement and untouched border,
+  FSR1 quadrant upscale against a CPU reference, clipped input rectangles,
+  empty rectangle rejection, NDSR sRGB decode against a CPU linearization
+  reference and the movie tensor network upscale. GPU cases use the shared
+  fixture and skip without a Vulkan device.
+- `src/tests/nvn/frame_gen.cpp`: `[nvn][frame-gen]` and `[nvn]`. Frame
+  generation support gate, type names, warning dedup, storage gating and the
+  `PresentFrameGen` attach/process/submit/no-op generation contract. The GPU
+  cases use the shared fixture and skip without a Vulkan device.
+- `src/tests/nvn/game_dlss.cpp`: `[nvn][game-dlss]` and `[nvn]`. Request
+  defaults, DLSS fallback copy and FSR1 upscale through `EvaluateDlss` on both
+  devices; the Streamline `Evaluate`/`FreeViewport` case skips on Linux where
+  `nvn_game_dlss.cpp` is not compiled.
 - `src/tests/nvn/gpu_profile.cpp`: `[nvn]` names, tag ordering, timestamp
   readback, modes, ops/frame stamping and dispatch work scaling. GPU cases skip
   without timestamps and host query reset.
@@ -95,6 +110,9 @@ ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn][rescale]"
 ./build/bin/tests "[nvn][costsplit]"
 ./build/bin/tests "[nvn][timestamps]"
+./build/bin/tests "[nvn][upscale]"
+./build/bin/tests "[nvn][frame-gen]"
+./build/bin/tests "[nvn][game-dlss]"
 ./build/bin/tests "[nvn]"
 ```
 
@@ -104,7 +122,9 @@ List a focused test before running:
 ## Fixtures and prerequisites
 
 Pure planning, layout, pacing, screenshot arithmetic, rescale math, timestamp
-math and profile-state tests run without a GPU. `draw.cpp` and `indirect.cpp`
+math, profile-state, frame-generation gate and DLSS request-default tests run
+without a GPU. The upscale, frame-generation pipeline and DLSS fallback GPU
+cases use the shared fixture in `src/tests/nvn/vulkan_fixture.*`. `draw.cpp` and `indirect.cpp`
 (and `vulkan.cpp` under the memory feature) use the shared fixture in
 `src/tests/nvn/vulkan_fixture.*`: select a device with `EDEN_TEST_VK_DEVICE`
 (index, case-insensitive `deviceName` substring or `vendor:0x...`), require a
@@ -150,9 +170,9 @@ import and memory probes.
 
 | Module | Status | Missing | Next test |
 | --- | --- | --- | --- |
-| `nvn_upscale.cpp` | `gap` | No test builds or runs an upscale pass | Readback of a known input through each upscale mode against a CPU reference |
-| `nvn_frame_gen.*` | `gap` | `Attach`, `GenerateInto`, `PresentFrameGen`, `Process`, `RenderSubmitStart/End` never called | State machine of submit start/end and generated-frame ordering; GPU generation readback |
-| `nvn_game_dlss.*` | `gap` | `Evaluate`, `FreeViewport` never called; `[dlss]` covers HLE setters only | Evaluate a fixed input on the non-DLSS fallback path and check the output extent and contents |
+| `nvn_upscale.cpp` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD Ryzen 7 9800X3D RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | FSR1, 1:1 copy, clipping, NDSR sRGB decode and movie network pass; the `bilinear (FSR unavailable)` fallback is not forced and DLSS evaluation needs `EGLANTINE_STREAMLINE` | Add a driver/input that refuses FSR to reach the bilinear fallback; evaluate Streamline DLSS on a Windows build |
+| `nvn_frame_gen.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD Ryzen 7 9800X3D RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | Current `Attach`, `Process`, `GenerateInto`, `RenderSubmitStart/End` are no-op stubs; tests prove the gate, warning dedup and zero extra frames | Add GPU generated-frame readback when a frame generation implementation lands |
+| `nvn_game_dlss.*` | `cpu-only` for the request defaults and `skipped` for Streamline `Evaluate`/`FreeViewport` on both devices; the DLSS fallback through `EvaluateDlss` is `verified` on both | `nvn_game_dlss.cpp` compiles only with `ENABLE_NVIDIA_DLSS` (Windows x86_64 with clang-cl or MSVC, `EGLANTINE_STREAMLINE`); Linux skips both Streamline calls with that reason | Run `[nvn][game-dlss]` on a Windows Streamline build and check mode/preset selection and fallback |
 | `nvn_mesh_indirect.*` | `gap` | `MeshIndirectGpu::Convert` output never compared | GPU conversion against a CPU reference for counts, offsets and empty draws |
 | `nvn_quad_indirect.*` | `gap` | `QuadIndirectGpu::Convert` output never compared | Quad-to-triangle index expansion against a CPU reference, including zero and maximum counts |
 | `nvn_vertex_stage_gpu.*` | `gap` | `VertexStageGpu::Copy` never compared | Staged vertex copy against the CPU staging path in `pass_state.cpp` |

@@ -167,6 +167,8 @@ add_executable(tests
     nvn/costsplit.cpp
     nvn/draw.cpp
     nvn/draw_debug.cpp
+    nvn/frame_gen.cpp
+    nvn/game_dlss.cpp
     nvn/gpu_profile.cpp
     nvn/gpu_writes.cpp
     nvn/hle_cmdbuf.cpp
@@ -208,6 +210,7 @@ add_executable(tests
     nvn/types.cpp
     nvn/uniform_snapshot.cpp
     nvn/untile_gpu.cpp
+    nvn/upscale.cpp
     nvn/vulkan.cpp
     nvn/vulkan_fixture.cpp
     nvn/write_back.cpp
