@@ -2818,6 +2818,9 @@ private:
                 value = reached;
             } else {
                 value = m_sync_base + ++m_handed;
+                if (release_fence && !m_ready->IsRunning()) {
+                    CompleteHandedFences();
+                }
             }
         }
         m_cv.notify_one();
@@ -2846,6 +2849,7 @@ private:
             m_registered.erase(image);
             m_clock.Unregister(image);
             m_release_fences.erase(image);
+            m_completed_free.erase(image);
         }
         TipcReplyWords(ctx, {});
     }
@@ -2958,6 +2962,8 @@ private:
         if (m_syncpoint == NoSyncpoint) {
             return;
         }
+        m_completed_free.insert(m_free.begin(), m_free.end());
+        m_writing_completed |= m_writing;
         auto& syncpoints = system.Host1x().GetSyncpointManager();
         const u32 target = m_sync_base + m_handed;
         u32 current = static_cast<u32>(syncpoints.GetGuestSyncpointValue(m_syncpoint));
@@ -3029,6 +3035,9 @@ private:
                 m_decoded.pop_front();
                 const u32 image = m_free.front();
                 m_free.pop_front();
+                bool fence_passed = m_completed_free.erase(image) != 0;
+                m_writing = true;
+                m_writing_completed = false;
                 std::optional<Fence> fence;
                 if (const auto it = m_release_fences.find(image); it != m_release_fences.end()) {
                     fence = it->second;
@@ -3051,7 +3060,11 @@ private:
                     m_ready->room.store(!m_stream_ended && m_inputs.HasRoom(),
                                         std::memory_order_relaxed);
                 }
-                system.Host1x().GetSyncpointManager().IncrementGuest(m_syncpoint);
+                m_writing = false;
+                fence_passed |= m_writing_completed;
+                if (!fence_passed) {
+                    system.Host1x().GetSyncpointManager().IncrementGuest(m_syncpoint);
+                }
                 ++m_frames_out;
                 if (m_frames_out == 1 || (m_frames_out % 600) == 0 || frame.end) {
                     LOG_INFO(Service,
@@ -3230,6 +3243,9 @@ private:
     std::deque<Decoded> m_decoded;
     std::deque<u32> m_free;
     std::map<u32, Fence> m_release_fences;
+    std::set<u32> m_completed_free;
+    bool m_writing{};
+    bool m_writing_completed{};
     std::deque<Output> m_outputs;
     std::set<u32> m_registered;
     bool m_stream_ended{};
