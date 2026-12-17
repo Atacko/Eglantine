@@ -204,6 +204,13 @@ enum class FileCheck {
 [[nodiscard]] FileCheck UnpackFile(std::span<const u8> file, std::string_view required_revision,
                                    FileHeader& out_header, std::vector<u8>& out_body);
 
+/// Like UnpackFile, without copying an uncompressed body: `out_body` then points into `file`
+/// (keep `file` alive). A compressed body is decompressed into `storage`. States are 1-2 GB, so
+/// the copy would double the memory a load needs.
+[[nodiscard]] FileCheck UnpackFileView(std::span<const u8> file, std::string_view required_revision,
+                                       FileHeader& out_header, std::vector<u8>& storage,
+                                       std::span<const u8>& out_body);
+
 /// Copies `src` into a fixed char array, truncating, always NUL-terminated.
 template <size_t N>
 void CopyString(std::array<char, N>& dst, std::string_view src) {

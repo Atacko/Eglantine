@@ -237,6 +237,26 @@ std::vector<u8> PackFile(FileHeader header, std::span<const u8> body, bool compr
 
 FileCheck UnpackFile(std::span<const u8> file, std::string_view required_revision,
                      FileHeader& out_header, std::vector<u8>& out_body) {
+    std::vector<u8> storage;
+    std::span<const u8> view;
+    const FileCheck check = UnpackFileView(file, required_revision, out_header, storage, view);
+    if (check != FileCheck::Ok) {
+        out_body.clear();
+        return check;
+    }
+    if (!storage.empty() || view.empty()) {
+        out_body = std::move(storage);
+    } else {
+        out_body.assign(view.begin(), view.end());
+    }
+    return FileCheck::Ok;
+}
+
+FileCheck UnpackFileView(std::span<const u8> file, std::string_view required_revision,
+                         FileHeader& out_header, std::vector<u8>& storage,
+                         std::span<const u8>& out_body) {
+    storage.clear();
+    out_body = {};
     if (file.size() < sizeof(FileHeader)) {
         return FileCheck::TooShort;
     }
@@ -256,15 +276,16 @@ FileCheck UnpackFile(std::span<const u8> file, std::string_view required_revisio
         if (payload.size() != out_header.body_size) {
             return FileCheck::Corrupt;
         }
-        out_body.assign(payload.begin(), payload.end());
+        out_body = payload;
         return FileCheck::Ok;
     }
-    out_body.resize(static_cast<size_t>(out_header.body_size));
-    const size_t got = Compression::DecompressDataZSTD(payload, out_body);
+    storage.resize(static_cast<size_t>(out_header.body_size));
+    const size_t got = Compression::DecompressDataZSTD(payload, storage);
     if (got != out_header.body_size) {
-        out_body.clear();
+        storage.clear();
         return FileCheck::Corrupt;
     }
+    out_body = storage;
     return FileCheck::Ok;
 }
 

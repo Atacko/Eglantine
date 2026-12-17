@@ -849,3 +849,33 @@ TEST_CASE("SaveState fixed string helpers", "[common][savestate]") {
     std::array<char, 4> full{'w', 'x', 'y', 'z'}; // no NUL: the view stops at the array end
     CHECK(ViewString(full) == "wxyz");
 }
+
+TEST_CASE("SaveState file view", "[common][savestate]") {
+    const std::vector<u8> body = SampleBody();
+    FileHeader header{};
+    header.code_aslr_offset = 0x4bb000;
+    header.flags |= FileHeader::FlagHasCodeAslrOffset;
+    CopyString(header.build_revision, "abc123");
+
+    for (const bool compress : {false, true}) {
+        INFO("compress " << compress);
+        const std::vector<u8> file = PackFile(header, body, compress);
+        FileHeader read_header{};
+        std::vector<u8> storage;
+        std::span<const u8> view;
+        REQUIRE(UnpackFileView(file, "abc123", read_header, storage, view) == FileCheck::Ok);
+        REQUIRE(std::vector<u8>(view.begin(), view.end()) == body);
+        REQUIRE(read_header.code_aslr_offset == 0x4bb000);
+        REQUIRE((read_header.flags & FileHeader::FlagHasCodeAslrOffset) != 0);
+        if (compress) {
+            REQUIRE(view.data() == storage.data());
+        } else {
+            // An uncompressed body is not copied: the view points into the file.
+            REQUIRE(storage.empty());
+            REQUIRE(view.data() == file.data() + sizeof(FileHeader));
+        }
+        REQUIRE(UnpackFileView(file, "other", read_header, storage, view) ==
+                FileCheck::BuildMismatch);
+        REQUIRE(view.empty());
+    }
+}

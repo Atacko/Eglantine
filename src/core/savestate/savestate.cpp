@@ -147,7 +147,8 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
     }
 
     Common::SaveState::FileHeader header{};
-    std::vector<u8> body;
+    std::vector<u8> body_storage;
+    std::span<const u8> body;
     // EDEN_NX2_SAVESTATE_ANY_BUILD=1 (testing, e.g. one gameplay state for an A/B of two builds):
     // skip the build revision check. Section versions and the layout checks still apply, but a
     // build whose saved structures changed without a version bump can misload.
@@ -155,8 +156,9 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         const char* value = std::getenv("EDEN_NX2_SAVESTATE_ANY_BUILD");
         return value != nullptr && value[0] != '\0' && value[0] != '0';
     }();
-    const auto check = Common::SaveState::UnpackFile(
-        file, any_build ? std::string_view{} : std::string_view{Common::g_scm_rev}, header, body);
+    const auto check = Common::SaveState::UnpackFileView(
+        file, any_build ? std::string_view{} : std::string_view{Common::g_scm_rev}, header,
+        body_storage, body);
     if (any_build && check == Common::SaveState::FileCheck::Ok &&
         Common::SaveState::ViewString(header.build_revision) != Common::g_scm_rev) {
         LOG_WARNING(Core, "Save state: written by build {}, loading anyway (EDEN_NX2_SAVESTATE_ANY_BUILD)",
@@ -290,7 +292,8 @@ static Result WaitForSaveableThreads(Core::System& system) {
     return Result::Unsupported;
 }
 
-Result SaveToBuffer(Core::System& system, std::vector<u8>& out_file) {
+static Result SaveBody(Core::System& system, Common::SaveState::FileHeader& out_header,
+                       std::vector<u8>& out_body) {
     if (RefuseWhenDisabled()) {
         return Result::Unsupported;
     }
@@ -316,12 +319,13 @@ Result SaveToBuffer(Core::System& system, std::vector<u8>& out_file) {
             return result != Result::Success ? result : Result::Corrupt;
         }
     }
-    const std::vector<u8> body = ar.TakeBuffer();
+    out_body = ar.TakeBuffer();
     if (!ar.Ok()) {
         return Result::Corrupt;
     }
 
-    Common::SaveState::FileHeader header{};
+    Common::SaveState::FileHeader& header = out_header;
+    header = {};
     header.program_id = system.ApplicationProcess()->GetProgramId();
     header.code_aslr_offset = system.ApplicationProcess()->GetCodeAslrOffset();
     header.flags |= Common::SaveState::FileHeader::FlagHasCodeAslrOffset;
@@ -331,6 +335,16 @@ Result SaveToBuffer(Core::System& system, std::vector<u8>& out_file) {
             .count());
     Common::SaveState::CopyString(header.build_revision, Common::g_scm_rev);
     Common::SaveState::CopyString(header.build_version, Common::g_build_version);
+    header.body_size = out_body.size();
+    return Result::Success;
+}
+
+Result SaveToBuffer(Core::System& system, std::vector<u8>& out_file) {
+    Common::SaveState::FileHeader header{};
+    std::vector<u8> body;
+    if (const Result result = SaveBody(system, header, body); result != Result::Success) {
+        return result;
+    }
     // Bulk sections compress their own data; compressing the body again costs time for little.
     out_file = Common::SaveState::PackFile(header, body, false);
     return Result::Success;
@@ -375,16 +389,21 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
                         std::chrono::duration_cast<std::chrono::milliseconds>(spent).count());
         }
     };
-    std::vector<u8> file;
-    if (const Result result = SaveToBuffer(system, file); result != Result::Success) {
+    // Header and body are written separately: packing them into one buffer would need a second
+    // copy of the 1-2 GB body.
+    Common::SaveState::FileHeader header{};
+    std::vector<u8> body;
+    if (const Result result = SaveBody(system, header, body); result != Result::Success) {
         return result;
     }
     Common::FS::IOFile out{path, Common::FS::FileAccessMode::Write,
                            Common::FS::FileType::BinaryFile};
-    if (!out.IsOpen() || out.WriteSpan(std::span<const u8>{file}) != file.size()) {
+    if (!out.IsOpen() || !out.WriteObject(header) ||
+        out.WriteSpan(std::span<const u8>{body}) != body.size()) {
         return Result::IoError;
     }
-    LOG_INFO(Core, "Save state written: {} ({} MiB)", path.string(), file.size() >> 20);
+    LOG_INFO(Core, "Save state written: {} ({} MiB)", path.string(),
+             (sizeof(header) + body.size()) >> 20);
     return Result::Success;
 }
 
