@@ -149,8 +149,9 @@ per `docs/Build.mdx`.
 
 | Module | Status | Missing | Next test |
 | --- | --- | --- | --- |
-| `nvn_sampler_aniso.h` | `gap` | `AnisotropyBoostSteps`, `BoostedAnisotropy` never called | Table test of boost steps and clamping to the device limit |
-| `nvn_sparse_writes.h` | `gap` | `Add`, `ForEachOverlap` never called | Interval tests for overlap, adjacency and merge order |
+| `nvn_sampler_aniso.h` | `cpu-only` | `src/tests/nvn/sampler_aniso.cpp`, `[nvn][sampler-aniso]`: boost steps, power-of-two boost, acceptance rules, device-limit clamp, steps key, view formats | A replay test that a boosted sampler reaches `VkSamplerCreateInfo` |
+| `nvn_sparse_writes.h` | `cpu-only` | `src/tests/nvn/sparse_writes.cpp`, `[nvn][sparse-writes]`: partial overlaps, exclusive ends, overflow rejection, long-run index, re-index, brute-force reference | None needed beyond sparse replay tests |
+| `MKW BC3: large atlas residency fits a constrained device heap` (`memory.cpp`) | `broken` on a busy desktop | Fails when other processes hold VRAM: on an RTX 4070 SUPER with 5 GiB in use the budget is 6736 MiB and 778 units starve | Make the test size its atlas from the reported budget, or skip with the budget in the reason |
 | Pools, mirrors, write-back, textures, ASTC/BC, untile, sparse | `verified` on the device that ran them; `skipped` without sparse residency, native BCn or encoder support | Only `devices[0]` runs | Run on every local device; record sparse and BCn capability per device |
 
 ## Known gaps

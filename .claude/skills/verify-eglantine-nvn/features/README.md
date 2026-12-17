@@ -47,7 +47,6 @@ The owning feature file holds the detail.
 | Upscaling and frame generation | `nvn_upscale.cpp`, `nvn_frame_gen.*`, `nvn_game_dlss.*` | [vulkan-replay-draws.md](./vulkan-replay-draws.md) |
 | GPU draw conversions | `nvn_mesh_indirect.*`, `nvn_quad_indirect.*`, `nvn_vertex_stage_gpu.*`, `nvn_alias_gpu.*` | [vulkan-replay-draws.md](./vulkan-replay-draws.md) |
 | Diagnostics | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp`, `nvn_pipeline_log.*` | [vulkan-replay-draws.md](./vulkan-replay-draws.md), [pipelines-cache.md](./pipelines-cache.md) |
-| Sampler and sparse helpers | `nvn_sampler_aniso.h`, `nvn_sparse_writes.h` | [vulkan-memory-textures.md](./vulkan-memory-textures.md) |
 | HLE entry points | 67 handlers in `functions_*.cpp` that no test names | [hle-ipc.md](./hle-ipc.md) |
 | Test infrastructure | Duplicated headless Vulkan helpers, always `devices[0]`, Windows-only default paths | [platform-capabilities.md](./platform-capabilities.md) |
 
