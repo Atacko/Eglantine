@@ -885,10 +885,6 @@ void Context::Impl::Dispatch(Command& command) {
                     impl.ubo_mirror = true;
                 }
             }
-            if (!impl.options.dispatch_order_by_barriers.has_value() &&
-                std::getenv("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
-                impl.dispatch_order_by_barriers = impl.mario_kart_world;
-            }
             if (c.title_id != 0 && !impl.options.storage_trim_age_presents.has_value() &&
                 std::getenv("EDEN_NX2_NVN_TRIM_AGE_PRESENTS") == nullptr &&
                 impl.trim_age_presents == 0) {

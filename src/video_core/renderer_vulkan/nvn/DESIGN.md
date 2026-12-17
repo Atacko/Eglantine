@@ -202,15 +202,16 @@ hazard that the setting off does not have) and timed with `EDEN_NX2_NVN_GPU_PROF
 and town, 2 interleaved reps: about 0.45 ms less GPU busy time per frame of 21-26 ms, fps and p99
 unchanged at the 30 fps pace).
 
-### Dispatch ordering (`EDEN_NX2_TRY_DISPATCH_ORDER=1`, candidate)
+### Dispatch ordering (`EDEN_NX2_TRY_DISPATCH_ORDER`)
 
 NVN does not order a dispatch after the shader writes of an earlier one: the game separates
 dependent dispatches with `nvnCommandBufferBarrier` (OoT's compute queue in Kokiri: 131 dispatches,
 51 barriers, e.g. `ORDER_INDIRECT_DATA | INVALIDATE_SHADER` before each indirect dispatch whose
 arguments the previous one wrote). The replay puts a full memory barrier before every dispatch that
 follows a dispatch (`HostMarkDispatchWritten`, flushed by `PrepareOutsidePass`). With
-`ContextOptions::dispatch_order_by_barriers` (`EDEN_NX2_TRY_DISPATCH_ORDER=1`; off by default until
-the A/B) `HostFlushBarrierBeforeDispatch` leaves that barrier out when nothing but earlier dispatches
+`ContextOptions::dispatch_order_by_barriers` (on by default for titled games;
+`EDEN_NX2_TRY_DISPATCH_ORDER=1` forces it and `=0` disables it for testing)
+`HostFlushBarrierBeforeDispatch` leaves that barrier out when nothing but earlier dispatches
 wrote since the last barrier: a game `Barrier` (`HostMarkWritten`), a pass end, a copy, an upload,
 a shadow or an image transition of the replay all still emit it, and every other consumer
 (`FlushPending`: draws, passes, copies, shadow copies, readbacks) orders after the dispatches as
