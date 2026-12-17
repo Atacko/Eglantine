@@ -93,7 +93,7 @@ private:
 };
 
 struct Delta {
-    static constexpr size_t MaxWrites = 16;
+    static constexpr size_t MaxWrites = 64;
 
     std::array<u32, 5> binds{};
     std::array<GPUVAddr, MaxWrites> write_begin{};
