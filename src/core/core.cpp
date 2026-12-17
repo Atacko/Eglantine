@@ -488,6 +488,8 @@ struct System::Impl {
     void ShutdownMainProcess() {
         VideoCommon::Nx2Spikes::SetGuestThreadSource({});
         debug_service.reset();
+        fresh_process_hook = {};
+        fresh_boot_code_aslr.reset();
         SetShuttingDown(true);
         Core::NvnHle::Bridge::Shutdown();
         Core::NvnHle::Hle::Runtime::Instance().Shutdown();

@@ -2613,8 +2613,7 @@ void MainWindow::AllowOSSleep() {
 }
 
 bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params,
-                         const std::optional<std::filesystem::path>& pending_savestate,
-                         std::optional<Core::SaveState::Result>* out_savestate_result) {
+                         const std::optional<std::filesystem::path>& pending_savestate) {
     if (QtCommon::emu_thread != nullptr)
         ShutdownGame();
 
@@ -2645,14 +2644,18 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
     if (!QtCommon::Content::CheckGameFirmware(params.program_id))
         return false;
 
-    std::optional<Core::SaveState::Result> fresh_savestate_result;
+    fresh_savestate_token.reset();
     if (pending_savestate.has_value()) {
+        fresh_savestate_token = std::make_shared<int>(0);
         Core::SaveState::PrepareFreshBootLoad(*QtCommon::system, *pending_savestate);
         QtCommon::system->RegisterFreshProcessHook(
-            [path = *pending_savestate, &fresh_savestate_result](Core::System& system) {
+            [this, token = fresh_savestate_token,
+             path = *pending_savestate](Core::System& system) {
                 const auto result = Core::SaveState::LoadIntoFreshProcess(system, path);
-                fresh_savestate_result = result;
                 using HookResult = Core::System::FreshProcessHookResult;
+                QMetaObject::invokeMethod(
+                    this, [this, token, result] { OnFreshSavestateLoaded(token, result); },
+                    Qt::QueuedConnection);
                 if (result == Core::SaveState::Result::ApplyFailed) {
                     LOG_CRITICAL(Frontend, "Save state fresh-boot load {}: {}; stopping emulation",
                                  Common::FS::PathToUTF8String(path),
@@ -2665,31 +2668,20 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
                 return result == Core::SaveState::Result::Success ? HookResult::Applied
                                                                   : HookResult::NotApplied;
             });
+    } else {
+        QtCommon::system->RegisterFreshProcessHook({});
     }
 
     const Core::SystemResultStatus result = [&] {
         SCOPE_EXIT {
             if (pending_savestate.has_value()) {
-                QtCommon::system->RegisterFreshProcessHook({});
                 QtCommon::system->SetFreshBootCodeAslrOffset(std::nullopt);
             }
         };
         return QtCommon::system->Load(*render_window, filename.toStdString(), params);
     }();
-    if (out_savestate_result != nullptr) {
-        *out_savestate_result = fresh_savestate_result;
-    }
 
-    if (result != Core::SystemResultStatus::Success ||
-        fresh_savestate_result == Core::SaveState::Result::ApplyFailed) {
-        if (fresh_savestate_result == Core::SaveState::Result::ApplyFailed) {
-            QMessageBox::critical(
-                this, tr("Error loading save state!"),
-                tr("Failed to apply save state: %1\nEmulation cannot continue.")
-                    .arg(QString::fromStdString(
-                        std::string(Core::SaveState::ResultToString(*fresh_savestate_result)))));
-            return false;
-        }
+    if (result != Core::SystemResultStatus::Success) {
         switch (result) {
         case Core::SystemResultStatus::ErrorGetLoader:
             LOG_CRITICAL(Frontend, "Failed to obtain loader for {}!", filename.toStdString());
@@ -2932,8 +2924,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     QElapsedTimer load_timer;
     load_timer.start();
-    std::optional<Core::SaveState::Result> fresh_savestate_result;
-    if (!LoadROM(filename, params, pending_savestate, &fresh_savestate_result)) {
+    if (!LoadROM(filename, params, pending_savestate)) {
         LOG_ERROR(Frontend, "Core load failed: elapsed_ms={}", load_timer.elapsed());
         return;
     }
@@ -3055,14 +3046,27 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         }
     }
     OnStartGame();
-    if (fresh_savestate_result.has_value()) {
-        const QString msg = QString::fromStdString(
-            std::string(Core::SaveState::ResultToString(*fresh_savestate_result)));
-        if (*fresh_savestate_result == Core::SaveState::Result::Success) {
-            statusBar()->showMessage(tr("State loaded (%1)").arg(msg), 5000);
-        } else {
-            statusBar()->showMessage(tr("Save state not applied: %1").arg(msg), 8000);
+}
+
+void MainWindow::OnFreshSavestateLoaded(const std::shared_ptr<int>& token,
+                                        Core::SaveState::Result result) {
+    if (token == nullptr || token != fresh_savestate_token) {
+        return;
+    }
+    fresh_savestate_token.reset();
+    const QString msg =
+        QString::fromStdString(std::string(Core::SaveState::ResultToString(result)));
+    if (result == Core::SaveState::Result::ApplyFailed) {
+        if (emulation_running && !savestate_in_progress) {
+            ShutdownGame();
         }
+        QMessageBox::critical(
+            this, tr("Error loading save state!"),
+            tr("Failed to apply save state: %1\nEmulation cannot continue.").arg(msg));
+    } else if (result == Core::SaveState::Result::Success) {
+        statusBar()->showMessage(tr("State loaded (%1)").arg(msg), 5000);
+    } else {
+        statusBar()->showMessage(tr("Save state not applied: %1").arg(msg), 8000);
     }
 }
 
