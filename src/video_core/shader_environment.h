@@ -42,6 +42,9 @@ namespace VideoCommon {
 
 u64 NativeShaderHash(std::span<const u64> code);
 
+void SetNativeGeometryAllowed(bool allowed);
+bool NativeGeometryAllowed();
+
 std::vector<u64> LayOutLoweredNativeCode(std::span<const u64> header,
                                          std::span<const Shader::Ampere::Instruction> native,
                                          Shader::Ampere::LoweredProgram& lowered);
