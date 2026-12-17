@@ -1103,8 +1103,18 @@ static void RunThreadDump(Core::System& system) {
             std::string text{value};
             size_t pos = 0;
             while (pos < text.size()) {
-                out.push_back(std::strtod(text.c_str() + pos, nullptr));
+                const char* begin = text.c_str() + pos;
+                char* parsed_end = nullptr;
+                const double parsed = std::strtod(begin, &parsed_end);
                 const size_t comma = text.find(',', pos);
+                const char* field_end =
+                    comma == std::string::npos ? text.c_str() + text.size() : text.c_str() + comma;
+                if (parsed_end == begin || parsed_end != field_end || !std::isfinite(parsed)) {
+                    LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SS_THREAD_DUMP: {}", text);
+                    out.clear();
+                    break;
+                }
+                out.push_back(parsed);
                 if (comma == std::string::npos) {
                     break;
                 }
@@ -1152,7 +1162,23 @@ static void RunSaveStateTest(Core::System& system) {
             LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_TEST: {}", text);
             return std::nullopt;
         }
-        return std::pair{present, std::string{text.substr(colon + 1)}};
+        std::string file{text.substr(colon + 1)};
+        if (const char* rewind = std::getenv("EDEN_NX2_SAVESTATE_REWIND");
+            rewind != nullptr && rewind[0] != '\0') {
+            const std::string_view rewind_text{rewind};
+            const size_t a = rewind_text.find(':');
+            const size_t b = a == std::string_view::npos ? a : rewind_text.find(':', a + 1);
+            if (b != std::string_view::npos &&
+                std::filesystem::path{rewind_text.substr(b + 1)}.lexically_normal() ==
+                    std::filesystem::path{file}.lexically_normal()) {
+                LOG_ERROR(Frontend,
+                          "Ignoring EDEN_NX2_SAVESTATE_TEST: it shares its file with "
+                          "EDEN_NX2_SAVESTATE_REWIND: {}",
+                          file);
+                return std::nullopt;
+            }
+        }
+        return std::pair{present, std::move(file)};
     }();
     if (done || !request || Core::g_nx2_present_count.load() < request->first) {
         return;

@@ -52,6 +52,7 @@ Additional testing and diagnostic variables:
 - `EDEN_NX2_SS_THREAD_DUMP=<secs>[,<secs>...]`: in `eden-cli`, pauses at the given elapsed times in seconds and logs each guest thread's state, PC, and wait.
 - `EDEN_NX2_GUI_SS_TEST=<save present>:<load present>`: in the desktop app, runs the menu **Save State** and **Load State** actions for the current slot at those presents (save states must already be enabled).
 - `EDEN_NX2_SAVESTATE_ANY_BUILD=1`: skips the build-revision check when loading a state in either the desktop app or `eden-cli`. Section versions and memory-layout checks still apply, but if internal saved structures changed between builds without a version bump, the state can misload or fail mid-apply.
+- `EDEN_NX2_SS_AUDIOOUT_KEEP`: when defined with any value (including `0`), preserves the live `IAudioOut` state on a same-boot load instead of restoring the saved audio-out state; fresh-boot loads still restore saved audio-out state. Unset the variable to restore the default behavior.
 
 ## Requirements and limitations
 

@@ -757,7 +757,8 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
             has_gsv_syncpt = true;
         }
         if (n.kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
-            n.request.is_tipc != 0 && n.request.command_id == 3 && n.name == "nx2:vdecsvc") {
+            n.request.is_tipc != 0 && n.request.command_id == 3 &&
+            (n.name == "nx2:vdec" || n.name == "nx2:vdec2" || n.name == "nx2:vdecsvc")) {
             ++vdec_events;
         }
 
@@ -896,9 +897,21 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
                 return Result::LayoutMismatch;
             }
         }
+        constexpr u32 MaxDomainHandlers = 65536;
+        if (g.domain_handler_count > MaxDomainHandlers) {
+            LOG_ERROR(Core,
+                      "Save state: SVCI session group {} domain_handler_count {} exceeds limit {}",
+                      g.group_id, g.domain_handler_count, MaxDomainHandlers);
+            return Result::Corrupt;
+        }
         for (const auto& d : g.domain_objects) {
-            if (d.object_id == 0 || d.object_id > g.domain_handler_count ||
-                !node_by_id.contains(d.node_id)) {
+            if (d.object_id == 0 || d.object_id > g.domain_handler_count) {
+                LOG_ERROR(Core,
+                          "Save state: SVCI domain object {} out of bounds (count {}) for group {}",
+                          d.object_id, g.domain_handler_count, g.group_id);
+                return Result::Corrupt;
+            }
+            if (!node_by_id.contains(d.node_id)) {
                 LOG_ERROR(Core,
                           "Save state: SVCI domain object {} (node {}) out of bounds for group {}",
                           d.object_id, d.node_id, g.group_id);
@@ -1681,7 +1694,16 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
             (static_cast<u32>(info.GetState()) & static_cast<u32>(Kernel::KMemoryState::Mask)) ==
                 static_cast<u32>(Kernel::Svc::MemoryState::Shared) &&
             info.GetAddress() == m.address && info.GetSize() == m.size) {
-            continue;
+            const auto live_perm = ToSvcSharedPermission(info.GetPermission());
+            if (live_perm && static_cast<u32>(*live_perm) == m.permission) {
+                continue;
+            }
+            LOG_ERROR(Core,
+                      "Save state: SVCI shared mapping [{:#x}, {:#x}) already mapped with "
+                      "permission {:#x}, expected {:#x}",
+                      m.address, m.address + m.size, static_cast<u32>(info.GetPermission()),
+                      m.permission);
+            return Result::LayoutMismatch;
         }
 
         auto& st = states[m.node_id];

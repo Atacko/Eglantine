@@ -635,6 +635,7 @@ private:
     QFutureWatcher<Core::SaveState::Result> savestate_watcher;
     QProgressDialog* savestate_progress = nullptr;
     bool savestate_in_progress = false;
+    bool savestate_delete_confirming = false;
     bool savestate_was_running = false;
     bool savestate_is_save = false;
     std::filesystem::path savestate_active_path;

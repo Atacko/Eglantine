@@ -6,6 +6,7 @@
 #include <thread>
 #include <vector>
 
+#include "common/alignment.h"
 #include "common/literals.h"
 #include "common/logging.h"
 #include "common/scope_exit.h"
@@ -15,6 +16,7 @@
 #include "core/hle/kernel/k_memory_block.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/memory.h"
+#include "core/savestate/page_table_state.h"
 #include "core/savestate/process_memory.h"
 #include "video_core/savestate_channel.h"
 
@@ -33,7 +35,11 @@ struct PendingChunk {
 };
 
 bool AllChunksDecompress(std::span<const PendingChunk> chunks) {
-    const unsigned workers = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+    if (chunks.empty()) {
+        return true;
+    }
+    const unsigned max_workers = std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+    const unsigned workers = static_cast<unsigned>(std::min<size_t>(max_workers, chunks.size()));
     std::atomic<size_t> next{0};
     std::atomic<bool> ok{true};
     const auto work = [&] {
@@ -49,9 +55,12 @@ bool AllChunksDecompress(std::span<const PendingChunk> chunks) {
     };
     {
         std::vector<std::jthread> threads;
-        threads.reserve(workers - 1);
-        for (unsigned t = 1; t < workers; ++t) {
-            threads.emplace_back(work);
+        try {
+            threads.reserve(workers - 1);
+            for (unsigned t = 1; t < workers; ++t) {
+                threads.emplace_back(work);
+            }
+        } catch (...) {
         }
         work();
     }
@@ -146,12 +155,12 @@ bool IsUntouched(Core::System& system, Core::Memory::Memory& memory, u64 address
 #endif
 }
 
-void ZeroBlock(Core::System& system, Core::Memory::Memory& memory, u64 address, size_t size,
+bool ZeroBlock(Core::System& system, Core::Memory::Memory& memory, u64 address, size_t size,
                std::vector<u8>& zeros) {
     constexpr u64 PageSize = 0x1000;
     if (IsUntouched(system, memory, address, size)) {
         memory.NotifyGpuOfWrite(address, size);
-        return;
+        return true;
     }
     for (u64 page = address; page < address + size; page += PageSize) {
         const size_t length = static_cast<size_t>(std::min<u64>(PageSize, address + size - page));
@@ -159,8 +168,50 @@ void ZeroBlock(Core::System& system, Core::Memory::Memory& memory, u64 address, 
             memory.NotifyGpuOfWrite(page, length);
             continue;
         }
-        memory.WriteBlock(page, zeros.data(), length);
+        if (!memory.WriteBlock(page, zeros.data(), length)) {
+            return false;
+        }
     }
+    return true;
+}
+
+Result ValidateBlocksAgainstSnapshot(std::span<const BlockHeader> blocks) {
+    if (!PageTableState::HasValidatedMemoryBlocks()) {
+        LOG_ERROR(Core, "Save state: process memory validated without page-table snapshot");
+        return Result::MissingSection;
+    }
+    const auto expected = PageTableState::GetValidatedMemoryBlocks();
+    u64 prev_end = 0;
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        const auto& block = blocks[i];
+        if (block.size == 0 || !Common::IsAligned(block.address, Kernel::PageSize) ||
+            !Common::IsAligned(block.size, Kernel::PageSize) ||
+            block.address + block.size < block.address || (i > 0 && block.address < prev_end)) {
+            LOG_ERROR(Core, "Save state: invalid PMEM block {:#x}+{:#x}", block.address,
+                      block.size);
+            return Result::Corrupt;
+        }
+        prev_end = block.address + block.size;
+    }
+    if (blocks.size() != expected.size()) {
+        LOG_ERROR(Core, "Save state: PMEM block count {} does not match PMAP ({})", blocks.size(),
+                  expected.size());
+        return Result::Corrupt;
+    }
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        if (blocks[i].address != expected[i].address || blocks[i].size != expected[i].size ||
+            blocks[i].svc_state != expected[i].svc_state ||
+            blocks[i].permission != expected[i].permission) {
+            LOG_ERROR(Core,
+                      "Save state: PMEM block {:#x}+{:#x} (state={}, perm={}) does not match "
+                      "PMAP {:#x}+{:#x} (state={}, perm={})",
+                      blocks[i].address, blocks[i].size, blocks[i].svc_state, blocks[i].permission,
+                      expected[i].address, expected[i].size, expected[i].svc_state,
+                      expected[i].permission);
+            return Result::Corrupt;
+        }
+    }
+    return Result::Success;
 }
 
 }
@@ -254,12 +305,18 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         return Result::ProgramMismatch;
     }
 
+    if (const Result pmap_valid = ValidateBlocksAgainstSnapshot(blocks);
+        pmap_valid != Result::Success) {
+        return pmap_valid;
+    }
+
     if (ctx.phase == LoadPhase::Apply) {
         for (const auto& block : blocks) {
             Kernel::KMemoryInfo info{};
             Kernel::Svc::PageInfo page_info{};
-            if (process->GetPageTable().QueryInfo(&info, &page_info, block.address).IsError() ||
-                info.GetAddress() > block.address ||
+            if (block.size == 0 || block.address + block.size < block.address ||
+                process->GetPageTable().QueryInfo(&info, &page_info, block.address).IsError() ||
+                !ShouldSave(info) || info.GetAddress() > block.address ||
                 info.GetEndAddress() < block.address + block.size ||
                 static_cast<u32>(info.GetSvcState()) != block.svc_state) {
                 LOG_ERROR(Core, "Save state: block {:#x}+{:#x} no longer matches the process",
@@ -282,7 +339,11 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
             if (kind == ChunkKind::Zero) {
                 if (ctx.phase == LoadPhase::Apply) {
                     std::fill_n(chunk.data(), size, u8{0});
-                    ZeroBlock(system, memory, block.address + offset, size, chunk);
+                    if (!ZeroBlock(system, memory, block.address + offset, size, chunk)) {
+                        LOG_ERROR(Core, "Save state: failed to zero block {:#x}+{:#x}",
+                                  block.address + offset, size);
+                        return Result::ApplyFailed;
+                    }
                 }
                 continue;
             }
@@ -303,7 +364,11 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
             if (Common::Compression::DecompressDataZSTD(compressed, data) != size) {
                 return Result::Corrupt;
             }
-            memory.WriteBlock(block.address + offset, data.data(), size);
+            if (!memory.WriteBlock(block.address + offset, data.data(), size)) {
+                LOG_ERROR(Core, "Save state: failed to write block {:#x}+{:#x}",
+                          block.address + offset, size);
+                return Result::ApplyFailed;
+            }
         }
     }
     if (!ar.Ok()) {

@@ -488,7 +488,16 @@ std::vector<u8> System::CaptureRoutingForSaveState() {
     return ar.TakeBuffer();
 }
 
+bool System::ValidateRoutingForSaveState(std::span<const u8> data, std::string& error) {
+    return ProcessRoutingForSaveState(data, error, false);
+}
+
 bool System::RestoreRoutingForSaveState(std::span<const u8> data, std::string& error) {
+    return ProcessRoutingForSaveState(data, error, true);
+}
+
+bool System::ProcessRoutingForSaveState(std::span<const u8> data, std::string& error,
+                                        bool apply) {
     std::scoped_lock l{lock};
     auto ar = Common::SaveState::Archive::ForRead(data);
     std::vector<MixInfo::InParameter> mixes;
@@ -530,10 +539,12 @@ bool System::RestoreRoutingForSaveState(std::span<const u8> data, std::string& e
             return false;
         }
     }
-    if (!splitter_context.RestoreForSaveState(ar, mix_context.GetCount(), error)) {
+    if (!splitter_context.RestoreForSaveState(ar, mix_context.GetCount(), error, apply)) {
         return false;
     }
-    pending_mixes = std::move(mixes);
+    if (apply) {
+        pending_mixes = std::move(mixes);
+    }
     return true;
 }
 
@@ -583,8 +594,12 @@ void System::CaptureVoicesForSaveState(VoiceSaveState& out) {
     }
 }
 
-bool System::RestoreVoicesForSaveState(const VoiceSaveState& in, std::string& error) {
+bool System::ValidateVoicesForSaveState(const VoiceSaveState& in, std::string& error) {
     std::scoped_lock l{lock};
+    return CheckVoicesForSaveState(in, error);
+}
+
+bool System::CheckVoicesForSaveState(const VoiceSaveState& in, std::string& error) const {
     const u32 count = voice_context.GetCount();
     if (in.voice_count != count || in.pool_count != memory_pool_count ||
         in.info_size != sizeof(VoiceInfo) || in.state_size != sizeof(VoiceState) ||
@@ -597,6 +612,15 @@ bool System::RestoreVoicesForSaveState(const VoiceSaveState& in, std::string& er
                             memory_pool_count, sizeof(VoiceInfo), sizeof(VoiceState));
         return false;
     }
+    return true;
+}
+
+bool System::RestoreVoicesForSaveState(const VoiceSaveState& in, std::string& error) {
+    std::scoped_lock l{lock};
+    if (!CheckVoicesForSaveState(in, error)) {
+        return false;
+    }
+    const u32 count = voice_context.GetCount();
     u32 dropped = 0;
     for (u32 i = 0; i < count; ++i) {
         auto& info = voice_context.GetInfo(i);

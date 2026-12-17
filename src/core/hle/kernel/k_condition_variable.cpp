@@ -274,7 +274,6 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
                 if (--rs->second == 0) {
                     m_restore_signals.erase(rs);
                 }
-                slp.CancelSleep();
                 LOG_INFO(Kernel,
                          "Save state: thread {:#x} re-entered cv {:#x} and takes the signal kept "
                          "for it",
@@ -283,9 +282,11 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
                 u32 prev_tag{};
                 if (!UpdateLockAtomic(m_system.Kernel(), std::addressof(prev_tag), addr, value,
                                       Svc::HandleWaitMask)) {
+                    slp.CancelSleep();
                     R_THROW(ResultInvalidCurrentMemory);
                 }
                 if (prev_tag == Svc::InvalidHandle) {
+                    slp.CancelSleep();
                     R_SUCCEED();
                 }
                 KThread* owner_thread =
@@ -294,9 +295,13 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
                         .GetObjectWithoutPseudoHandle<KThread>(
                             m_system.Kernel(), Handle(prev_tag & ~Svc::HandleWaitMask))
                         .ReleasePointerUnsafe();
-                R_UNLESS(owner_thread != nullptr, ResultInvalidState);
+                if (owner_thread == nullptr) {
+                    slp.CancelSleep();
+                    R_THROW(ResultInvalidState);
+                }
                 owner_thread->AddWaiter(m_system.Kernel(), cur_thread);
                 owner_thread->Close(m_system.Kernel());
+                wait_queue.SetHardwareTimer(timer);
                 cur_thread->BeginWait(m_system.Kernel(), std::addressof(wait_queue));
                 cur_thread->SetWaitReasonForDebugging(ThreadWaitReasonForDebugging::ConditionVar);
                 handed_off = true;

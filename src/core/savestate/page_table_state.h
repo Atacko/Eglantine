@@ -31,6 +31,13 @@ struct PendingSharedBlock {
     Kernel::Svc::MemoryPermission permission{};
 };
 
+struct ValidatedMemoryBlock {
+    u64 address{};
+    u64 size{};
+    u32 svc_state{};
+    u32 permission{};
+};
+
 Result Save(Core::System& system, Common::SaveState::Archive& ar);
 
 Result Load(Core::System& system, Common::SaveState::Archive& ar, u32 version,
@@ -41,6 +48,8 @@ Result Load(Core::System& system, Common::SaveState::Archive& ar, u32 version,
 
 [[nodiscard]] bool HasPendingSharedBlocks();
 [[nodiscard]] std::vector<PendingSharedBlock> GetPendingSharedBlocks();
+[[nodiscard]] bool HasValidatedMemoryBlocks();
+[[nodiscard]] std::vector<ValidatedMemoryBlock> GetValidatedMemoryBlocks();
 void ClearPendingSharedBlocks();
 
 }

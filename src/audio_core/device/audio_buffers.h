@@ -282,6 +282,8 @@ public:
     }
 
 private:
+    static constexpr u64 MaxSaveStateBufferSize = u64{64} * 1024 * 1024;
+
     struct SaveStateData {
         std::array<AudioBuffer, N> buffers{};
         s32 released_index{};
@@ -326,6 +328,23 @@ private:
                                 static_cast<u64>(out.appended_count);
         if (total_count > out.append_limit) {
             ar.Fail("audio buffer ring total count exceeds append_limit");
+            return false;
+        }
+        const auto active_size_ok = [&](s32 end_index, s32 count) {
+            for (s32 i = count; i > 0; --i) {
+                s32 index = end_index - i;
+                if (index < 0) {
+                    index += limit;
+                }
+                if (out.buffers[index].size > MaxSaveStateBufferSize) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        if (!active_size_ok(out.registered_index, out.registered_count) ||
+            !active_size_ok(out.appended_index, out.appended_count)) {
+            ar.Fail("audio buffer size exceeds the supported bound");
             return false;
         }
         return true;

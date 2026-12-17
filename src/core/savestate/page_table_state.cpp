@@ -14,11 +14,13 @@
 #include "common/alignment.h"
 #include "common/common_funcs.h"
 #include "common/logging.h"
+#include "common/scope_exit.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_memory_block.h"
 #include "core/hle/kernel/k_page_group.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_process_page_table.h"
+#include "core/hle/kernel/k_thread.h"
 #include "core/hle/kernel/k_typed_address.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/memory_types.h"
@@ -167,6 +169,18 @@ struct AddressInterval {
 
 std::mutex g_shared_handoff_mutex;
 std::vector<PendingSharedBlock> g_pending_shared_blocks;
+std::vector<ValidatedMemoryBlock> g_validated_memory_blocks;
+bool g_has_validated_memory_blocks = false;
+
+bool ShouldSaveBlock(const SavedBlock& blk) {
+    const auto state = blk.SvcState();
+    if (state == Svc::MemoryState::Free || state == Svc::MemoryState::Io ||
+        state == Svc::MemoryState::Static || state == Svc::MemoryState::Inaccessible ||
+        state == Svc::MemoryState::Kernel) {
+        return false;
+    }
+    return True(blk.MemoryState() & KMemoryState::FlagMapped);
+}
 
 std::string_view MemoryStateName(KMemoryState state) {
     switch (static_cast<Svc::MemoryState>(state & KMemoryState::Mask)) {
@@ -820,6 +834,11 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
         case Svc::MemoryState::AliasCode:
         case Svc::MemoryState::AliasCodeData:
             if (plan.saved_aliases[i].matched) {
+                if (True(attr & KMemoryAttribute::Locked)) {
+                    RecordUnsupported(unsupported, blk,
+                                      "matched AliasCode/AliasCodeData block cannot be Locked");
+                    break;
+                }
                 if (!page_table.CanContain(blk.address, blk.size, KMemoryState::AliasCode) ||
                     OverlappingCurrentHasPermissionLockMismatch(current, blk)) {
                     RecordUnsupported(unsupported, blk,
@@ -968,6 +987,9 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
             if (!plan.current_aliases[i].matched) {
                 RecordUnsupported(unsupported, blk,
                                   "current AliasCode block has no matching Normal source to unmap");
+            } else if (True(attr & KMemoryAttribute::Locked)) {
+                RecordUnsupported(unsupported, blk,
+                                  "current AliasCode/AliasCodeData block is Locked");
             }
             break;
         case Svc::MemoryState::Transferred:
@@ -1007,7 +1029,8 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
     return Result::Success;
 }
 
-bool ReconcileAliasRegion(KProcessPageTable& page_table, const Snapshot& saved,
+bool ReconcileAliasRegion(Kernel::KernelCore& kernel, KProcess& process,
+                          KProcessPageTable& page_table, const Snapshot& saved,
                           const Snapshot& current) {
     const u64 alias_start = saved.layout.alias_region_start;
     const u64 alias_end = alias_start + saved.layout.alias_region_size;
@@ -1059,6 +1082,10 @@ bool ReconcileAliasRegion(KProcessPageTable& page_table, const Snapshot& saved,
         if (map_size == 0) {
             return true;
         }
+        Kernel::KThread* const cur_thread = kernel.GetCurrentEmuThread();
+        if (cur_thread == nullptr || cur_thread->GetOwnerProcess() != std::addressof(process)) {
+            return false;
+        }
         const auto res = page_table.MapPhysicalMemory(map_start, map_size);
         map_size = 0;
         return res.IsSuccess();
@@ -1083,6 +1110,16 @@ bool ReconcileAliasRegion(KProcessPageTable& page_table, const Snapshot& saved,
 
 Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapshot& saved,
                      const Snapshot& current, const ResolutionPlan& plan) {
+    Kernel::KThread* const prev_emu_thread = kernel.GetCurrentEmuThread();
+    if (!process.GetThreadList().empty() &&
+        (prev_emu_thread == nullptr ||
+         prev_emu_thread->GetOwnerProcess() != std::addressof(process))) {
+        kernel.SetCurrentEmuThread(std::addressof(process.GetThreadList().front()));
+    }
+    SCOPE_EXIT {
+        kernel.SetCurrentEmuThread(prev_emu_thread);
+    };
+
     auto& page_table = process.GetPageTable();
 
     for (size_t i = 0; i < current.blocks.size(); ++i) {
@@ -1175,7 +1212,7 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    if (!ReconcileAliasRegion(page_table, saved, current)) {
+    if (!ReconcileAliasRegion(kernel, process, page_table, saved, current)) {
         return Result::LayoutMismatch;
     }
 
@@ -1410,11 +1447,17 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
 
     Snapshot saved;
     if (!SerializeSnapshot(ar, saved)) {
+        if (ctx.phase == LoadPhase::Validate) {
+            ClearPendingSharedBlocks();
+        }
         return Result::Corrupt;
     }
 
     Snapshot current;
     if (!CaptureSnapshot(system, *process, current)) {
+        if (ctx.phase == LoadPhase::Validate) {
+            ClearPendingSharedBlocks();
+        }
         return Result::Corrupt;
     }
 
@@ -1435,8 +1478,21 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     if (ctx.phase == LoadPhase::Validate) {
+        std::vector<ValidatedMemoryBlock> validated_memory;
+        for (const auto& blk : saved.blocks) {
+            if (ShouldSaveBlock(blk)) {
+                validated_memory.push_back(ValidatedMemoryBlock{
+                    .address = blk.address,
+                    .size = blk.size,
+                    .svc_state = static_cast<u32>(blk.SvcState()),
+                    .permission = static_cast<u32>(blk.Permission()),
+                });
+            }
+        }
         std::scoped_lock lk{g_shared_handoff_mutex};
         g_pending_shared_blocks = std::move(pending_shared);
+        g_validated_memory_blocks = std::move(validated_memory);
+        g_has_validated_memory_blocks = true;
         return Result::Success;
     }
 
@@ -1453,9 +1509,21 @@ std::vector<PendingSharedBlock> GetPendingSharedBlocks() {
     return g_pending_shared_blocks;
 }
 
+bool HasValidatedMemoryBlocks() {
+    std::scoped_lock lk{g_shared_handoff_mutex};
+    return g_has_validated_memory_blocks;
+}
+
+std::vector<ValidatedMemoryBlock> GetValidatedMemoryBlocks() {
+    std::scoped_lock lk{g_shared_handoff_mutex};
+    return g_validated_memory_blocks;
+}
+
 void ClearPendingSharedBlocks() {
     std::scoped_lock lk{g_shared_handoff_mutex};
     g_pending_shared_blocks.clear();
+    g_validated_memory_blocks.clear();
+    g_has_validated_memory_blocks = false;
 }
 
 }

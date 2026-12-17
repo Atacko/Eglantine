@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cstring>
+#include <limits>
 
 #include <fmt/format.h>
 
@@ -47,6 +48,7 @@ constexpr size_t AllocSpaceOffset = 16;
 constexpr size_t AllocSpaceSize = 24;
 constexpr size_t FreeSpaceOffset = 0;
 constexpr size_t MapBufferFlags = 0;
+constexpr size_t MapBufferHandle = 8;
 constexpr size_t MapBufferBufferOffset = 16;
 constexpr size_t MapBufferMappingSize = 24;
 constexpr size_t MapBufferOffset = 32;
@@ -188,17 +190,58 @@ IoctlJournal::Op IoctlJournal::Classify(JournalDevice device, Ioctl command, u8 
     return Op::Taint;
 }
 
-u64 IoctlJournal::Add(Entry&& entry) {
-    const u64 seq = next_seq++;
-    live.emplace(seq, std::move(entry));
-    if (live.size() > MaxEntries) {
-        SetTaint(fmt::format("more than {} live entries", MaxEntries));
-    }
+IoctlJournal::SeqKey IoctlJournal::Add(Entry&& entry) {
+    const SeqKey seq{next_seq++, 0};
+    AddAt(seq, std::move(entry));
     return seq;
 }
 
-void IoctlJournal::Erase(u64 seq) {
+void IoctlJournal::AddAt(SeqKey key, Entry&& entry) {
+    live.emplace(key, std::move(entry));
+    if (live.size() > MaxEntries) {
+        SetTaint(fmt::format("more than {} live entries", MaxEntries));
+    }
+}
+
+void IoctlJournal::TrackMapping(SeqKey seq, u32 handle) {
+    if (handle == 0) {
+        return;
+    }
+    const auto it = nvmap_handles.find(handle);
+    if (it == nvmap_handles.end()) {
+        return;
+    }
+    it->second.live_mappings.insert(seq);
+    mapping_handles.emplace(seq, handle);
+}
+
+void IoctlJournal::UntrackMapping(SeqKey seq) {
+    const auto mh = mapping_handles.find(seq);
+    if (mh == mapping_handles.end()) {
+        return;
+    }
+    const u32 handle = mh->second;
+    mapping_handles.erase(mh);
+    const auto it = nvmap_handles.find(handle);
+    if (it == nvmap_handles.end()) {
+        return;
+    }
+    auto& object = it->second;
+    object.live_mappings.erase(seq);
+    if (object.references <= 0 && object.live_mappings.empty()) {
+        for (const SeqKey entry_seq : object.entries) {
+            live.erase(entry_seq);
+        }
+        for (const SeqKey from_seq : object.from_ids) {
+            live.erase(from_seq);
+        }
+        nvmap_handles.erase(it);
+    }
+}
+
+void IoctlJournal::Erase(SeqKey seq) {
     live.erase(seq);
+    UntrackMapping(seq);
 }
 
 void IoctlJournal::SetTaint(std::string reason) {
@@ -216,10 +259,18 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
                           std::span<const u8> output, size_t inline_output_size,
                           NvResult result) {
     const Op op = Classify(device, command, kind);
-    if (op == Op::Stateless || result != NvResult::Success) {
+    if (op == Op::Stateless) {
         return;
     }
     std::scoped_lock lk{mutex};
+    if (result != NvResult::Success) {
+        if (op == Op::AsRemap || op == Op::AsFreeSpace) {
+            SetTaint(fmt::format("fd {} device {} ioctl {:08X} failed ({})", fd,
+                                 static_cast<u32>(device), command.raw,
+                                 static_cast<u32>(result)));
+        }
+        return;
+    }
     if (op == Op::Taint) {
         SetTaint(fmt::format("fd {} device {} ioctl {:08X} (variant {})", fd,
                              static_cast<u32>(device), command.raw, kind));
@@ -256,6 +307,10 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
     case Op::NvmapCreate: {
         const u32 handle = ReadAt<u32>(output, NvmapHandleOut);
         auto& object = nvmap_handles[handle];
+        if (!object.live_mappings.empty()) {
+            SetTaint(fmt::format("nvmap handle {:08X} reused while still mapped", handle));
+            return;
+        }
         object = {};
         object.references = 1;
         object.entries.push_back(Add(make(true)));
@@ -289,14 +344,20 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
             return;
         }
         auto& object = it->second;
+        if (object.references <= 0) {
+            return;
+        }
         if (--object.references <= 0) {
-            for (const u64 seq : object.entries) {
+            for (const SeqKey seq : object.from_ids) {
                 Erase(seq);
             }
-            for (const u64 seq : object.from_ids) {
-                Erase(seq);
+            object.from_ids.clear();
+            if (object.live_mappings.empty()) {
+                for (const SeqKey seq : object.entries) {
+                    Erase(seq);
+                }
+                nvmap_handles.erase(it);
             }
-            nvmap_handles.erase(it);
         } else if (!object.from_ids.empty()) {
             Erase(object.from_ids.back());
             object.from_ids.pop_back();
@@ -394,7 +455,9 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
                 Erase(remap.seq);
             }
         }
-        as_maps[key] = AsMapping{.map = Add(make(true))};
+        const SeqKey seq = Add(make(true));
+        TrackMapping(seq, ReadAt<u32>(input, MapBufferHandle));
+        as_maps[key] = AsMapping{.map = seq};
         break;
     }
     case Op::AsUnmap: {
@@ -434,7 +497,7 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
                 const u32 old_start = it->first.second;
                 const u32 old_pages = it->second.big_pages;
                 const u64 old_end = u64{old_start} + old_pages;
-                const u64 old_seq = it->second.seq;
+                const SeqKey old_seq = it->second.seq;
                 it = as_remaps.erase(it);
 
                 const auto live_it = live.find(old_seq);
@@ -442,14 +505,17 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
                     continue;
                 }
                 const Entry old_entry = live_it->second;
-                Erase(old_seq);
+                const u32 old_handle = ReadAt<u32>(old_entry.input, RemapHandle);
+                bool reused_old_key = false;
 
                 if (old_start < as_offset) {
                     const u32 left_pages = as_offset - old_start;
                     Entry left = old_entry;
                     WriteAt<u32>(left.input, RemapBigPages, left_pages);
                     WriteAt<u32>(left.output, RemapBigPages, left_pages);
-                    as_remaps[{fd, old_start}] = {left_pages, Add(std::move(left))};
+                    live_it->second = std::move(left);
+                    as_remaps[{fd, old_start}] = {left_pages, old_seq};
+                    reused_old_key = true;
                 }
                 if (old_end > new_end) {
                     const u32 right_start = static_cast<u32>(new_end);
@@ -460,14 +526,37 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
                     WriteAt<u32>(right.output, RemapAsOffset, right_start);
                     WriteAt<u32>(right.input, RemapBigPages, right_pages);
                     WriteAt<u32>(right.output, RemapBigPages, right_pages);
-                    if (ReadAt<u32>(right.input, RemapHandle) != 0) {
+                    if (old_handle != 0) {
                         const u32 handle_offset =
                             ReadAt<u32>(right.input, RemapHandleOffset) + delta;
                         WriteAt<u32>(right.input, RemapHandleOffset, handle_offset);
                         WriteAt<u32>(right.output, RemapHandleOffset, handle_offset);
                     }
-                    as_remaps[{fd, right_start}] = {right_pages, Add(std::move(right))};
+                    if (!reused_old_key) {
+                        live_it->second = std::move(right);
+                        as_remaps[{fd, right_start}] = {right_pages, old_seq};
+                        reused_old_key = true;
+                    } else {
+                        const auto upper = live.lower_bound(SeqKey{old_seq.first + 1, 0});
+                        u32 next_sub = 1;
+                        if (upper != live.begin() &&
+                            std::prev(upper)->first.first == old_seq.first) {
+                            const u32 max_sub = std::prev(upper)->first.second;
+                            if (max_sub == (std::numeric_limits<u32>::max)()) {
+                                SetTaint("AsRemap split sub-index overflow");
+                                return;
+                            }
+                            next_sub = max_sub + 1;
+                        }
+                        const SeqKey right_seq{old_seq.first, next_sub};
+                        AddAt(right_seq, std::move(right));
+                        TrackMapping(right_seq, old_handle);
+                        as_remaps[{fd, right_start}] = {right_pages, right_seq};
+                    }
                     break;
+                }
+                if (!reused_old_key) {
+                    Erase(old_seq);
                 }
             }
             Ioctl single{};
@@ -481,7 +570,10 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
                 .input = Copy(one),
                 .output = Copy(one),
             };
-            as_remaps[{fd, as_offset}] = {big_pages, Add(std::move(entry))};
+            const u32 new_handle = ReadAt<u32>(one, RemapHandle);
+            const SeqKey new_seq = Add(std::move(entry));
+            TrackMapping(new_seq, new_handle);
+            as_remaps[{fd, as_offset}] = {big_pages, new_seq};
         }
         break;
     }
@@ -501,23 +593,31 @@ void IoctlJournal::OnClose(DeviceFD fd, JournalDevice device) {
         }
         return;
     }
-    std::erase_if(live, [fd, device](const auto& item) {
-        const Entry& e = item.second;
-        if (e.fd == fd) {
-            return true;
-        }
-        if (device == JournalDevice::Gpu && e.device == static_cast<u8>(JournalDevice::AsGpu)) {
+    std::vector<SeqKey> removed;
+    for (auto it = live.begin(); it != live.end();) {
+        const Entry& e = it->second;
+        bool remove = e.fd == fd;
+        if (!remove && device == JournalDevice::Gpu &&
+            e.device == static_cast<u8>(JournalDevice::AsGpu)) {
             Ioctl command{};
             command.raw = e.command;
             if (e.kind == 1 && command.group == 'A' && command.cmd == 0x1 &&
                 e.input.size() >= sizeof(s32)) {
                 s32 bound{};
                 std::memcpy(&bound, e.input.data(), sizeof(bound));
-                return bound == fd;
+                remove = bound == fd;
             }
         }
-        return false;
-    });
+        if (remove) {
+            removed.push_back(it->first);
+            it = live.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const SeqKey seq : removed) {
+        UntrackMapping(seq);
+    }
     std::erase_if(settings, [fd](const auto& item) { return item.first.first == fd; });
     as_big_page_sizes.erase(fd);
     std::erase_if(as_spaces, [fd](const auto& item) { return item.first.first == fd; });

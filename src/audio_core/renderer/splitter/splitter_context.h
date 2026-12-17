@@ -48,7 +48,8 @@ public:
     bool UsingSplitter() const;
 
     void CaptureForSaveState(Common::SaveState::Archive& ar) const;
-    bool RestoreForSaveState(Common::SaveState::Archive& ar, s32 mix_count, std::string& error);
+    bool RestoreForSaveState(Common::SaveState::Archive& ar, s32 mix_count, std::string& error,
+                             bool apply = true);
 
     void ClearAllNewConnectionFlag();
 

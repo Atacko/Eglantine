@@ -5,9 +5,11 @@
 
 #include <map>
 #include <mutex>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
@@ -72,40 +74,47 @@ private:
         Taint,
     };
 
+    using SeqKey = std::pair<u64, u32>;
+
     [[nodiscard]] static Op Classify(JournalDevice device, Ioctl command, u8 kind);
 
-    u64 Add(Entry&& entry);
-    void Erase(u64 seq);
+    SeqKey Add(Entry&& entry);
+    void AddAt(SeqKey key, Entry&& entry);
+    void Erase(SeqKey seq);
+    void TrackMapping(SeqKey seq, u32 handle);
+    void UntrackMapping(SeqKey seq);
     void SetTaint(std::string reason);
 
     struct NvmapObject {
         s32 references{};
-        std::vector<u64> entries;
-        std::vector<u64> from_ids;
+        std::vector<SeqKey> entries;
+        std::vector<SeqKey> from_ids;
+        std::set<SeqKey> live_mappings;
     };
     struct AsMapRemap {
         s64 buffer_offset{};
         u64 size{};
-        u64 seq{};
+        SeqKey seq{};
     };
     struct AsMapping {
-        u64 map{};
+        SeqKey map{};
         std::vector<AsMapRemap> remaps;
     };
     struct AsRemapEntry {
         u32 big_pages{};
-        u64 seq{};
+        SeqKey seq{};
     };
 
     mutable std::mutex mutex;
     u64 next_seq{1};
-    std::map<u64, Entry> live;
-    std::map<std::pair<s32, u32>, u64> settings;
+    std::map<SeqKey, Entry> live;
+    std::map<std::pair<s32, u32>, SeqKey> settings;
     std::map<s32, u32> as_big_page_sizes;
-    std::map<std::pair<s32, u64>, u64> as_spaces;
+    std::map<std::pair<s32, u64>, SeqKey> as_spaces;
     std::map<std::pair<s32, u64>, AsMapping> as_maps;
     std::map<std::pair<s32, u32>, AsRemapEntry> as_remaps;
     std::map<u32, NvmapObject> nvmap_handles;
+    std::map<SeqKey, u32> mapping_handles;
     std::string taint;
 };
 

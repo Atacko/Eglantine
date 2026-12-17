@@ -135,12 +135,23 @@ bool IAudioRenderer::RestoreSaveState(const SaveStateBlob& blob) {
         return false;
     }
     auto& renderer = impl->GetSystem();
+    if (state.version >= 3) {
+        std::string error;
+        if (!renderer.ValidateRoutingForSaveState(state.routing, error)) {
+            LOG_ERROR(Service_Audio, "Save state: IAudioRenderer routing not restored: {}", error);
+            return false;
+        }
+    }
     if (state.version >= 2) {
         AudioCore::Renderer::System::VoiceSaveState voices{
             state.pool_base, state.pool_count, state.voice_count, state.info_size,
             state.state_size, std::move(state.infos), std::move(state.cpu_states),
             std::move(state.dsp_states)};
         std::string error;
+        if (!renderer.ValidateVoicesForSaveState(voices, error)) {
+            LOG_ERROR(Service_Audio, "Save state: IAudioRenderer voices not restored: {}", error);
+            return false;
+        }
         if (!renderer.RestoreVoicesForSaveState(voices, error)) {
             LOG_ERROR(Service_Audio, "Save state: IAudioRenderer voices not restored: {}", error);
             return false;

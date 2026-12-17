@@ -11,7 +11,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 
 #include <boost/algorithm/string/split.hpp>
@@ -1917,7 +1919,7 @@ void MainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
         state != Qt::ApplicationActive) {
         LOG_DEBUG(Frontend, "ApplicationState unusual flag: {} ", state);
     }
-    if (!emulation_running || savestate_in_progress) {
+    if (!emulation_running || (savestate_in_progress && !savestate_delete_confirming)) {
         return;
     }
     if (UISettings::values.pause_when_in_background) {
@@ -1942,6 +1944,26 @@ void MainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
         }
         UpdateVolumeUI();
     }
+}
+
+static std::optional<std::pair<u64, u64>> ParseGuiSaveStateTest(const char* text) {
+    if (text == nullptr || text[0] == '\0') {
+        return std::nullopt;
+    }
+    const char* end = text + std::strlen(text);
+    const char* colon = std::strchr(text, ':');
+    const auto parse = [](const char* first, const char* last, u64& out) {
+        const auto [ptr, ec] = std::from_chars(first, last, out);
+        return first != last && ec == std::errc{} && ptr == last;
+    };
+    u64 save_at = 0;
+    u64 load_at = 0;
+    if (!parse(text, colon != nullptr ? colon : end, save_at) ||
+        (colon != nullptr && !parse(colon + 1, end, load_at))) {
+        LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_GUI_SS_TEST: {}", text);
+        return std::nullopt;
+    }
+    return std::pair{save_at, load_at};
 }
 
 void MainWindow::ConnectWidgetEvents() {
@@ -2021,13 +2043,14 @@ void MainWindow::ConnectWidgetEvents() {
     connect(&savestate_watcher, &QFutureWatcher<Core::SaveState::Result>::finished, this,
             &MainWindow::OnSaveStateTaskFinished);
 
-    if (const char* test = std::getenv("EDEN_NX2_GUI_SS_TEST"); test != nullptr && test[0] != '\0') {
-        const u64 save_at = std::strtoull(test, nullptr, 10);
-        const char* colon = std::strchr(test, ':');
-        const u64 load_at = colon != nullptr ? std::strtoull(colon + 1, nullptr, 10) : 0;
+    if (const auto thresholds = ParseGuiSaveStateTest(std::getenv("EDEN_NX2_GUI_SS_TEST"))) {
+        const u64 save_at = thresholds->first;
+        const u64 load_at = thresholds->second;
         struct GuiSaveStateTest {
             enum class Step { WaitSave, WaitSaveResult, WaitLoad, Done };
             Step step = Step::WaitSave;
+            std::filesystem::path saved_path;
+            u64 saved_program_id = 0;
         };
         auto test_state = std::make_shared<GuiSaveStateTest>();
         auto* timer = new QTimer(this);
@@ -2037,8 +2060,15 @@ void MainWindow::ConnectWidgetEvents() {
                         !savestate_is_save) {
                         return;
                     }
-                    if (savestate_watcher.result() == Core::SaveState::Result::Success &&
-                        load_at != 0) {
+                    bool saved = false;
+                    try {
+                        saved = savestate_watcher.result() == Core::SaveState::Result::Success;
+                    } catch (...) {
+                    }
+                    if (saved && load_at != 0) {
+                        test_state->saved_path = savestate_active_path;
+                        test_state->saved_program_id =
+                            QtCommon::system->GetApplicationProcessProgramID();
                         test_state->step = GuiSaveStateTest::Step::WaitLoad;
                     } else {
                         test_state->step = GuiSaveStateTest::Step::Done;
@@ -2062,7 +2092,15 @@ void MainWindow::ConnectWidgetEvents() {
             } else if (test_state->step == GuiSaveStateTest::Step::WaitLoad &&
                        present >= load_at) {
                 LOG_INFO(Frontend, "GUI save state test: Load State at present {}", present);
-                OnLoadState();
+                if (QtCommon::system->GetApplicationProcessProgramID() !=
+                    test_state->saved_program_id) {
+                    LOG_ERROR(Frontend,
+                              "GUI save state test did not finish: the session changed before "
+                              "the load");
+                } else {
+                    StartSaveStateTask(false, test_state->saved_path,
+                                       QtCommon::emu_thread->IsRunning());
+                }
                 test_state->step = GuiSaveStateTest::Step::Done;
                 timer->stop();
             }
@@ -2406,8 +2444,12 @@ void MainWindow::UpdateMenuState() {
     ui->action_Save_State->setEnabled(can_savestate_running);
     ui->action_Load_State->setEnabled(can_savestate_running);
     ui->action_Save_State_As->setEnabled(can_savestate_running);
+    const bool load_file_shutting_down =
+        close_pending ||
+        (emulation_running && QtCommon::system != nullptr && QtCommon::system->IsShuttingDown());
     ui->action_Load_State_From_File->setEnabled(!savestate_in_progress && !boot_in_progress &&
-                                                !savestates_off_for_game && !shutting_down);
+                                                !savestates_off_for_game &&
+                                                !load_file_shutting_down);
     const QString savestate_tip = savestates_off_for_game ? SaveStatesDisabledText() : QString{};
     for (QAction* action : {ui->action_Save_State, ui->action_Load_State,
                             ui->action_Save_State_As, ui->action_Load_State_From_File}) {
@@ -2634,7 +2676,8 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         *out_savestate_result = fresh_savestate_result;
     }
 
-    if (result != Core::SystemResultStatus::Success) {
+    if (result != Core::SystemResultStatus::Success ||
+        fresh_savestate_result == Core::SaveState::Result::ApplyFailed) {
         if (fresh_savestate_result == Core::SaveState::Result::ApplyFailed) {
             QMessageBox::critical(
                 this, tr("Error loading save state!"),
@@ -4409,11 +4452,13 @@ void MainWindow::OnDeleteSaveSlot() {
     }
     const double size_mib = static_cast<double>(Common::FS::GetSize(path)) / (1024.0 * 1024.0);
     savestate_in_progress = true;
+    savestate_delete_confirming = true;
     UpdateMenuState();
     const bool confirmed = question(this, tr("Delete Save State"),
                                     tr("Delete save state in slot %1 (%2 MiB)?")
                                         .arg(slot)
                                         .arg(size_mib, 0, 'f', 1));
+    savestate_delete_confirming = false;
     if (!confirmed || !emulation_running || QtCommon::system == nullptr ||
         !QtCommon::system->IsPoweredOn() || QtCommon::system->IsShuttingDown() || close_pending ||
         emu_thread_abandoned || QtCommon::system->GetApplicationProcessProgramID() != program_id ||
@@ -4678,7 +4723,14 @@ void MainWindow::OnSaveStateTaskFinished() {
         savestate_progress = nullptr;
     }
 
-    const Core::SaveState::Result result = savestate_watcher.result();
+    Core::SaveState::Result result = Core::SaveState::Result::IoError;
+    try {
+        result = savestate_watcher.result();
+    } catch (const std::exception& e) {
+        LOG_ERROR(Frontend, "Save state task threw: {}", e.what());
+    } catch (...) {
+        LOG_ERROR(Frontend, "Save state task threw an unknown exception");
+    }
     const bool is_save = savestate_is_save;
     const bool was_running = savestate_was_running;
     const std::filesystem::path state_path = savestate_active_path;
@@ -4750,6 +4802,10 @@ void MainWindow::OnSaveStateTaskFinished() {
             auto params = ApplicationAppletParameters();
             SetProgramLaunchParams(params, target_program_id);
             BootGame(target_game_path, params, StartGameType::Normal, false, state_path);
+            if (was_running && emulation_running && QtCommon::emu_thread != nullptr &&
+                !QtCommon::emu_thread->IsRunning()) {
+                ResumeAfterSaveState(true);
+            }
             return;
         }
     }

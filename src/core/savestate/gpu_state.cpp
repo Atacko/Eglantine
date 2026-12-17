@@ -40,6 +40,8 @@ using Registry = Service::Nvidia::Devices::Nx2GpuMemoryRegistry;
 using Service::Nvidia::IoctlJournal;
 using Service::Nvidia::JournalDevice;
 
+constexpr std::size_t MaxChannels = 64;
+
 struct SavedChannel {
     s32 fd = 0;
     std::vector<u8> data;
@@ -88,7 +90,7 @@ Result Serialize(Archive& ar, Snapshot& s, u32 version) {
     count = static_cast<u32>(s.channels.size());
     ar.Do(count);
     if (ar.IsReading()) {
-        if (!ar.Ok() || count > 64) {
+        if (!ar.Ok() || count > MaxChannels) {
             ar.Fail("GPUS channel count is out of range");
             return Result::Corrupt;
         }
@@ -420,6 +422,11 @@ Result Save(Core::System& system, Archive& ar) {
             LOG_ERROR(Core, "Save state: GPUS the GPU didn't get idle, not saving work in flight: "
                             "{}",
                       why);
+            return Result::Unsupported;
+        }
+        if (snapshot.channels.size() > MaxChannels) {
+            LOG_ERROR(Core, "Save state: GPUS {} channels exceeds limit {}",
+                      snapshot.channels.size(), MaxChannels);
             return Result::Unsupported;
         }
     }

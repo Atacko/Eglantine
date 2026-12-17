@@ -339,7 +339,7 @@ void SplitterContext::CaptureForSaveState(Common::SaveState::Archive& ar) const 
 }
 
 bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, s32 mix_count,
-                                          std::string& error) {
+                                          std::string& error, bool apply) {
     std::vector<SavedSplitter> infos;
     std::vector<SavedDestination> destinations;
     ar.Do(infos);
@@ -395,6 +395,9 @@ bool SplitterContext::RestoreForSaveState(Common::SaveState::Archive& ar, s32 mi
         for (s32 j = start; j >= 0 && visit_state[j] == 1; j = destinations[j].next) {
             visit_state[j] = 2;
         }
+    }
+    if (!apply) {
+        return true;
     }
     const auto at = [this](s32 index) {
         return index < 0 ? nullptr : &splitter_destinations[index];

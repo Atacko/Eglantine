@@ -123,6 +123,11 @@ std::vector<SavedChannelSyncpoint> CaptureChannelSyncpoints(Service::Nvidia::Mod
     return out;
 }
 
+bool IsSavedChannelSyncpointValid(const Snapshot& snapshot, const SavedChannelSyncpoint& channel) {
+    return channel.syncpoint < NumSyncpoints &&
+           snapshot.nvdrv_table[channel.syncpoint].reserved != 0;
+}
+
 bool CheckChannels(const Snapshot& snapshot, Service::Nvidia::Module& module,
                    std::unordered_set<u32>& fresh_ids) {
     const auto now = CaptureChannelSyncpoints(module);
@@ -133,8 +138,7 @@ bool CheckChannels(const Snapshot& snapshot, Service::Nvidia::Module& module,
     }
     for (std::size_t i = 0; i < now.size(); ++i) {
         if (now[i].fd != snapshot.channel_syncpoints[i].fd ||
-            snapshot.channel_syncpoints[i].syncpoint >= NumSyncpoints ||
-            snapshot.nvdrv_table[snapshot.channel_syncpoints[i].syncpoint].reserved == 0) {
+            !IsSavedChannelSyncpointValid(snapshot, snapshot.channel_syncpoints[i])) {
             LOG_ERROR(Core,
                       "Save state: SVST GPU channel fd {} (syncpoint {}) doesn't match the save's "
                       "fd {} (syncpoint {})",
@@ -331,6 +335,19 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
                       blob.handle, ar.Error());
             return false;
         }
+        if (state.version >= 2) {
+            const u64 expected_infos = u64{state.voice_count} * state.info_size;
+            const u64 expected_states = u64{state.voice_count} * state.state_size;
+            if (state.infos.size() != expected_infos ||
+                state.cpu_states.size() != expected_states ||
+                state.dsp_states.size() != expected_states) {
+                LOG_ERROR(Core,
+                          "Save state: SVST IAudioRenderer blob for handle {:#x} has mismatched "
+                          "voice sizes",
+                          blob.handle);
+                return false;
+            }
+        }
         return true;
     }
     case ServiceBlobs::KindNx2Gpu: {
@@ -436,7 +453,20 @@ Result ValidateSnapshot(Core::System& system, const Snapshot& snapshot) {
         LOG_ERROR(Core, "Save state: SVST can't find the nvdrv service");
         return Result::Unsupported;
     }
+    std::optional<s32> prev_fd;
     for (const auto& channel : snapshot.channel_syncpoints) {
+        if (channel.fd < 0 || (prev_fd && channel.fd <= *prev_fd)) {
+            LOG_ERROR(Core, "Save state: SVST GPU channel fd {} is invalid or out of order",
+                      channel.fd);
+            return Result::Corrupt;
+        }
+        prev_fd = channel.fd;
+        if (!IsSavedChannelSyncpointValid(snapshot, channel)) {
+            LOG_ERROR(Core,
+                      "Save state: SVST GPU channel fd {} syncpoint {} is invalid or not reserved",
+                      channel.fd, channel.syncpoint);
+            return Result::Corrupt;
+        }
         if (!claimed.insert(channel.syncpoint).second) {
             LOG_ERROR(Core, "Save state: SVST nvdrv syncpoint {} is claimed twice",
                       channel.syncpoint);
@@ -616,6 +646,27 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
                       saved.handler_name, saved.handle);
             return Result::Unsupported;
         }
+        if (saved.kind == ServiceBlobs::KindNx2Vi2) {
+            ServiceBlobs::Nx2Vi2State saved_state{};
+            auto saved_ar = Archive::ForRead(saved.data);
+            if (!saved_state.Serialize(saved_ar) || saved_ar.Remaining() != 0) {
+                LOG_ERROR(Core, "Save state: SVST nx2:vi2 blob for handle {:#x} is damaged: {}",
+                          saved.handle, saved_ar.Error());
+                return Result::Corrupt;
+            }
+            if (live != now.end() && live->kind == ServiceBlobs::KindNx2Vi2) {
+                ServiceBlobs::Nx2Vi2State live_state{};
+                auto live_ar = Archive::ForRead(live->data);
+                if (live_state.Serialize(live_ar) &&
+                    saved_state.release_syncpoint != live_state.release_syncpoint) {
+                    LOG_ERROR(Core,
+                              "Save state: SVST same-boot load refused: nx2:vi2 release syncpoint "
+                              "{} saved, {} now",
+                              saved_state.release_syncpoint, live_state.release_syncpoint);
+                    return Result::Unsupported;
+                }
+            }
+        }
         switch (handler->SaveStateSameBootPolicy()) {
         case Policy::Restore:
             restores.push_back({&saved, std::move(handler)});
@@ -645,7 +696,35 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
         }
     }
     auto& host1x = system.Host1x().GetSyncpointManager();
-    auto* nv = FindNvdrvSyncpoints(system);
+    auto module = FindNvdrvModule(system);
+    auto* nv = module ? &module->GetContainer().GetSyncpointManager() : nullptr;
+    if (!module) {
+        if (!snapshot.channel_syncpoints.empty()) {
+            LOG_ERROR(Core, "Save state: SVST same-boot load refused: nvdrv is missing");
+            return Result::Unsupported;
+        }
+    } else {
+        const auto live_channels = CaptureChannelSyncpoints(*module);
+        if (live_channels.size() != snapshot.channel_syncpoints.size()) {
+            LOG_ERROR(Core,
+                      "Save state: SVST same-boot load refused: {} GPU channels open now, {} in "
+                      "the save",
+                      live_channels.size(), snapshot.channel_syncpoints.size());
+            return Result::Unsupported;
+        }
+        for (std::size_t i = 0; i < live_channels.size(); ++i) {
+            const auto& live_ch = live_channels[i];
+            const auto& saved_ch = snapshot.channel_syncpoints[i];
+            if (live_ch.fd != saved_ch.fd || live_ch.syncpoint != saved_ch.syncpoint ||
+                !IsSavedChannelSyncpointValid(snapshot, saved_ch)) {
+                LOG_ERROR(Core,
+                          "Save state: SVST same-boot load refused: channel fd {} syncpoint {} "
+                          "now vs fd {} syncpoint {} in the save",
+                          live_ch.fd, live_ch.syncpoint, saved_ch.fd, saved_ch.syncpoint);
+                return Result::Unsupported;
+            }
+        }
+    }
     for (u32 id = 0; id < NumSyncpoints; ++id) {
         const u32 guest_back = host1x.GetGuestSyncpointValue(id) - snapshot.guest_values[id];
         const u32 host_back = host1x.GetHostSyncpointValue(id) - snapshot.host_values[id];

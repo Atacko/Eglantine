@@ -430,6 +430,9 @@ void ApplyPendingSvcReturn(const SavedThreadRecord& rec, Kernel::Svc::ThreadCont
     }
     ctx.r[0] = rec.wait_result;
     if (svc_id == Kernel::Svc::SvcId::WaitSynchronization) {
+        if (rec.wait_result == Kernel::ResultSessionClosed.raw) {
+            ctx.r[0] = 0;
+        }
         ctx.r[1] = static_cast<u64>(static_cast<s64>(rec.synced_index));
     }
     LOG_INFO(Core, "Save state: thread {:#x} returns from svc {:#x} with result {:#x}",
@@ -623,6 +626,8 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
     std::unordered_map<u32, const SavedHandleEntry*> saved_by_handle;
     saved_by_handle.reserve(snapshot.handles.size());
     std::unordered_map<u64, size_t> saved_handle_count_by_tid;
+    std::unordered_set<u32> seen_handle_slots;
+    seen_handle_slots.reserve(snapshot.handles.size());
     const auto& handle_table = process.GetHandleTable();
     for (const auto& entry : snapshot.handles) {
         if (!saved_by_handle.emplace(entry.handle, &entry).second) {
@@ -632,6 +637,11 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
         if (!IsValidHandleEncoding(handle_table, entry.handle)) {
             LOG_ERROR(Core, "Save state: invalid handle {:#x} ({}) in kernel state", entry.handle,
                       entry.type_name);
+            return false;
+        }
+        if (!seen_handle_slots.insert(entry.handle & 0x7FFFU).second) {
+            LOG_ERROR(Core, "Save state: duplicate handle slot for handle {:#x} in kernel state",
+                      entry.handle);
             return false;
         }
         if (entry.class_token == kthread_token) {

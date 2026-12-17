@@ -543,6 +543,27 @@ public:
         Tegra::Nx2SparseSnapshot video{state.sparse_low, state.sparse_high, {}};
         size_t bit_pos = 0;
         for (const auto& v : state.video_regions) {
+            if (v.size == 0 || v.block_size == 0) {
+                LOG_ERROR(Service,
+                          "nx2:gpu save state: video_core region {:#x} has invalid geometry "
+                          "(size {:#x}, block_size {:#x})",
+                          v.start, v.size, v.block_size);
+                return false;
+            }
+            const u64 expected_written =
+                v.size / v.block_size + (v.size % v.block_size != 0 ? 1 : 0);
+            const u64 expected_mapped =
+                v.size / Tegra::Nx2SparseTileSize +
+                (v.size % Tegra::Nx2SparseTileSize != 0 ? 1 : 0);
+            if (v.written_count != expected_written ||
+                (v.mapped_count != 0 && v.mapped_count != expected_mapped)) {
+                LOG_ERROR(Service,
+                          "nx2:gpu save state: video_core region {:#x} counts ({}/{}) do not match "
+                          "geometry ({}/{})",
+                          v.start, v.written_count, v.mapped_count, expected_written,
+                          expected_mapped);
+                return false;
+            }
             Tegra::Nx2SparseRegionState region{v.size, v.block_size, {}, {}};
             if (!State::UnpackBits(state.video_bits, bit_pos, v.written_count, region.written) ||
                 !State::UnpackBits(state.video_bits, bit_pos, v.mapped_count, region.mapped)) {
