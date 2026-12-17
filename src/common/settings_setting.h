@@ -29,27 +29,38 @@ public:
     explicit Setting(Linkage& linkage, const Type& default_val, const std::string& name,
                      Category category_, u32 specialization_ = Specialization::Default,
                      bool save_ = true, bool runtime_modifiable_ = false,
-                     BasicSetting* other_setting_ = nullptr)
+                     BasicSetting* other_setting_ = nullptr,
+                     std::optional<RestartRequirement> restart_ = std::nullopt)
         requires(!ranged)
         : BasicSetting(linkage, name, category_, save_, runtime_modifiable_, specialization_,
-                       other_setting_),
+                       other_setting_,
+                       restart_.value_or(runtime_modifiable_ ? RestartRequirement::None
+                                                             : linkage.default_restart)),
           value{default_val}, default_value{default_val} {}
     virtual ~Setting() = default;
 
     explicit Setting(Linkage& linkage, const Type& default_val, const Type& min_val,
                      const Type& max_val, const std::string& name, Category category_,
                      u32 specialization_ = Specialization::Default, bool save_ = true,
-                     bool runtime_modifiable_ = false, BasicSetting* other_setting_ = nullptr)
+                     bool runtime_modifiable_ = false, BasicSetting* other_setting_ = nullptr,
+                     std::optional<RestartRequirement> restart_ = std::nullopt)
         requires(ranged)
-        : BasicSetting(linkage, name, category_, save_, runtime_modifiable_, specialization_, other_setting_),
+        : BasicSetting(linkage, name, category_, save_, runtime_modifiable_, specialization_,
+                       other_setting_,
+                       restart_.value_or(runtime_modifiable_ ? RestartRequirement::None
+                                                             : linkage.default_restart)),
           value{default_val}, default_value{default_val}, maximum{max_val}, minimum{min_val} {}
 
     explicit Setting(Linkage& linkage, const Type& default_val,
                      const std::string& name, Category category_,
                      u32 specialization_ = Specialization::Default, bool save_ = true,
-                     bool runtime_modifiable_ = false, BasicSetting* other_setting_ = nullptr)
+                     bool runtime_modifiable_ = false, BasicSetting* other_setting_ = nullptr,
+                     std::optional<RestartRequirement> restart_ = std::nullopt)
         requires(ranged && std::is_enum_v<Type>)
-        : BasicSetting(linkage, name, category_, save_, runtime_modifiable_, specialization_, other_setting_),
+        : BasicSetting(linkage, name, category_, save_, runtime_modifiable_, specialization_,
+                       other_setting_,
+                       restart_.value_or(runtime_modifiable_ ? RestartRequirement::None
+                                                             : linkage.default_restart)),
           value{default_val}, default_value{default_val}, maximum{EnumMetadata<Type>::GetLast()}, minimum{EnumMetadata<Type>::GetFirst()} {}
 
     [[nodiscard]] virtual const Type& GetValue() const {
@@ -211,21 +222,21 @@ template <typename Type, bool ranged = false>
 class SwitchableSetting : virtual public Setting<Type, ranged> {
 public:
     template <typename T = BasicSetting>
-    explicit SwitchableSetting(Linkage& linkage, const Type& default_val, const std::string& name, Category category_, u32 specialization_ = Specialization::Default, bool save_ = true, bool runtime_modifiable_ = false, T* other_setting_ = nullptr) requires(!ranged)
-        : Setting<Type, false>{ linkage, default_val, name, category_, specialization_, save_, runtime_modifiable_, other_setting_} {
+    explicit SwitchableSetting(Linkage& linkage, const Type& default_val, const std::string& name, Category category_, u32 specialization_ = Specialization::Default, bool save_ = true, bool runtime_modifiable_ = false, T* other_setting_ = nullptr, std::optional<RestartRequirement> restart_ = std::nullopt) requires(!ranged)
+        : Setting<Type, false>{ linkage, default_val, name, category_, specialization_, save_, runtime_modifiable_, other_setting_, restart_} {
         linkage.restore_functions.emplace_back([this]() { this->SetGlobal(true); });
     }
     virtual ~SwitchableSetting() = default;
 
     template <typename T = BasicSetting>
-    explicit SwitchableSetting(Linkage& linkage, const Type& default_val, const Type& min_val, const Type& max_val, const std::string& name, Category category_, u32 specialization_ = Specialization::Default, bool save_ = true, bool runtime_modifiable_ = false, T* other_setting_ = nullptr) requires(ranged)
-        : Setting<Type, true>{linkage, default_val, min_val, max_val, name, category_, specialization_, save_, runtime_modifiable_, other_setting_} {
+    explicit SwitchableSetting(Linkage& linkage, const Type& default_val, const Type& min_val, const Type& max_val, const std::string& name, Category category_, u32 specialization_ = Specialization::Default, bool save_ = true, bool runtime_modifiable_ = false, T* other_setting_ = nullptr, std::optional<RestartRequirement> restart_ = std::nullopt) requires(ranged)
+        : Setting<Type, true>{linkage, default_val, min_val, max_val, name, category_, specialization_, save_, runtime_modifiable_, other_setting_, restart_} {
         linkage.restore_functions.emplace_back([this]() { this->SetGlobal(true); });
     }
 
     template <typename T = BasicSetting>
-    explicit SwitchableSetting(Linkage& linkage, const Type& default_val, const std::string& name, Category category_, u32 specialization_ = Specialization::Default, bool save_ = true, bool runtime_modifiable_ = false, T* other_setting_ = nullptr) requires(ranged)
-        : Setting<Type, true>{linkage, default_val, EnumMetadata<Type>::GetFirst(), EnumMetadata<Type>::GetLast(), name, category_, specialization_, save_, runtime_modifiable_, other_setting_} {
+    explicit SwitchableSetting(Linkage& linkage, const Type& default_val, const std::string& name, Category category_, u32 specialization_ = Specialization::Default, bool save_ = true, bool runtime_modifiable_ = false, T* other_setting_ = nullptr, std::optional<RestartRequirement> restart_ = std::nullopt) requires(ranged)
+        : Setting<Type, true>{linkage, default_val, EnumMetadata<Type>::GetFirst(), EnumMetadata<Type>::GetLast(), name, category_, specialization_, save_, runtime_modifiable_, other_setting_, restart_} {
         linkage.restore_functions.emplace_back([this]() { this->SetGlobal(true); });
     }
 

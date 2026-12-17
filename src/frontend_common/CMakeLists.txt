@@ -47,6 +47,8 @@ if (ENABLE_UPDATE_CHECKER)
     endwhile()
     file(CONFIGURE OUTPUT ${TESTER_RECIPE_SOURCE} CONTENT
 "// Generated from tools/tester-build/recipe.json by CMake.
+#include <string_view>
+#include \"frontend_common/tester_build.h\"
 
 std::string_view TesterBuild::EmbeddedRecipe() {
     return std::string_view{

@@ -85,7 +85,7 @@ struct GameDir {
 };
 
 struct Values {
-    Settings::Linkage linkage{1000};
+    Settings::Linkage linkage{1000, Settings::RestartRequirement::None};
 
     QByteArray geometry;
     QByteArray state;
@@ -156,7 +156,15 @@ struct Values {
 #endif
                                             "enable_gamemode", Category::UiGeneral};
 #ifdef __unix__
-    SwitchableSetting<bool> gui_force_x11{linkage, false, "gui_force_x11", Category::UiGeneral};
+    SwitchableSetting<bool> gui_force_x11{linkage,
+                                          false,
+                                          "gui_force_x11",
+                                          Category::UiGeneral,
+                                          Settings::Specialization::Default,
+                                          true,
+                                          false,
+                                          static_cast<Settings::BasicSetting*>(nullptr),
+                                          Settings::RestartRequirement::Emulator};
     Setting<bool> gui_hide_backend_warning{linkage, false, "gui_hide_backend_warning",
                                            Category::UiGeneral};
 #endif

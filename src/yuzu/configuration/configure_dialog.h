@@ -79,6 +79,8 @@ signals:
     void ExternalContentDirsChanged();
     void OpenVersionManagerRequested();
     void LaunchExperimentalBuildRequested(const QString& install_dir);
+    void RestartEmulatorRequested();
+    void RestartGameRequested();
 
 private:
     void changeEvent(QEvent* event) override;
@@ -88,6 +90,8 @@ private:
 
     void SetConfiguration();
     void PopulateSelectionList();
+    [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
+    void RequestRestart(const Settings::RestartChanges& changes);
 
     std::unique_ptr<Ui::ConfigureDialog> ui;
     HotkeyRegistry& registry;
@@ -95,6 +99,7 @@ private:
     int profiles_index{};
 
     Core::System& system;
+    Settings::SettingsSnapshot applied_settings;
     std::unique_ptr<ConfigurationShared::Builder> builder;
     std::vector<ConfigurationShared::Tab*> tab_group;
 

@@ -106,6 +106,7 @@ ConfigurePerGame::ConfigurePerGame(QWidget* parent, u64 title_id_, const std::st
     }
 
     LoadConfiguration();
+    applied_settings = CaptureState();
 
     if (UISettings::values.game_properties_size.isValid()) {
         resize(UISettings::values.game_properties_size);
@@ -201,6 +202,33 @@ void ConfigurePerGame::ApplyConfiguration() {
     Settings::LogSettings();
 
     game_config->SaveAllValues();
+
+    Settings::SettingsSnapshot current = CaptureState();
+    const Settings::RestartChanges changes = Settings::CompareSettings(applied_settings, current);
+    applied_settings = std::move(current);
+    RequestRestart(changes);
+}
+
+Settings::SettingsSnapshot ConfigurePerGame::CaptureState() const {
+    return Settings::CaptureSettings({&Settings::values.linkage, &UISettings::values.linkage});
+}
+
+void ConfigurePerGame::RequestRestart(const Settings::RestartChanges& changes) {
+    if (!changes.RequiresAnyRestart()) {
+        return;
+    }
+    const auto choice =
+        ConfigurationShared::AskRestart(this, changes, system.IsPoweredOn());
+    if (choice == ConfigurationShared::RestartChoice::Emulator) {
+        emit RestartEmulatorRequested();
+    } else if (choice == ConfigurationShared::RestartChoice::Game) {
+        emit RestartGameRequested();
+    } else {
+        return;
+    }
+    if (isVisible()) {
+        reject();
+    }
 }
 
 void ConfigurePerGame::changeEvent(QEvent* event) {

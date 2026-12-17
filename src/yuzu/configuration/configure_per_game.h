@@ -69,6 +69,10 @@ public:
 
     void LoadFromFile(FileSys::VirtualFile file_);
 
+signals:
+    void RestartEmulatorRequested();
+    void RestartGameRequested();
+
 private:
     void changeEvent(QEvent* event) override;
     void RetranslateUI();
@@ -80,6 +84,8 @@ private:
     void BuildSettingTabs();
     void AddTabs();
     void ApplySettingTabs();
+    [[nodiscard]] Settings::SettingsSnapshot CaptureState() const;
+    void RequestRestart(const Settings::RestartChanges& changes);
     void ApplyRecommendedSettings(const std::set<std::string>& keys);
 
     std::unique_ptr<Ui::ConfigurePerGame> ui;
@@ -91,6 +97,7 @@ private:
     std::unique_ptr<QtConfig> game_config;
 
     Core::System& system;
+    Settings::SettingsSnapshot applied_settings;
     std::unique_ptr<ConfigurationShared::Builder> builder;
     std::shared_ptr<std::vector<ConfigurationShared::Tab*>> tab_group;
 

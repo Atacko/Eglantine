@@ -252,6 +252,15 @@ void State::SetEnabled(const std::string& line, bool on) {
     }
 }
 
+std::string State::Fingerprint() const {
+    std::string fingerprint;
+    for (const auto& line : enabled) {
+        fingerprint += line;
+        fingerprint += '\n';
+    }
+    return fingerprint;
+}
+
 void State::Apply() const {
     const auto path = SwitchFilePath();
     std::vector<std::string> kept;
@@ -459,7 +468,7 @@ ConfigurePerformance::ConfigurePerformance(Performance::Platform platform_,
     layout->addLayout(buttons);
 
     auto* const footer = new QLabel(tr("Hover a flag for details. Saved with OK or Apply; "
-                                       "restart the emulator for changes to take effect."));
+                                       "Eglantine offers to restart when a change needs it."));
     footer->setWordWrap(true);
     footer->setEnabled(false);
     footer->setToolTip(

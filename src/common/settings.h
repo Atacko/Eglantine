@@ -385,9 +385,15 @@ struct Values {
     ResolutionScalingInfo resolution_info{};
     SwitchableSetting<ResolutionSetup> resolution_setup{linkage, ResolutionSetup::Res1X,
                                                         "resolution_setup", Category::Renderer};
-    SwitchableSetting<Nx2RenderTarget> nx2_render_target{linkage, Nx2RenderTarget::Legacy,
-                                                         "nx2_render_target", Category::Renderer,
-                                                         Specialization::Default, true, true};
+    SwitchableSetting<Nx2RenderTarget> nx2_render_target{linkage,
+                                                         Nx2RenderTarget::Legacy,
+                                                         "nx2_render_target",
+                                                         Category::Renderer,
+                                                         Specialization::Default,
+                                                         true,
+                                                         true,
+                                                         static_cast<BasicSetting*>(nullptr),
+                                                         RestartRequirement::Game};
 
     SwitchableSetting<VSyncMode, true> vsync_mode{linkage,
                                                   VSyncMode::Fifo,
@@ -670,8 +676,15 @@ struct Values {
     SwitchableSetting<bool> force_maxwell_vertex{linkage, false, "force_maxwell_vertex",
                                                  Category::RendererAdvanced};
 
-    Setting<bool> private_driver_shader_cache{linkage, true, "private_driver_shader_cache",
-                                              Category::RendererAdvanced, Specialization::Paired};
+    Setting<bool> private_driver_shader_cache{linkage,
+                                              true,
+                                              "private_driver_shader_cache",
+                                              Category::RendererAdvanced,
+                                              Specialization::Paired,
+                                              true,
+                                              false,
+                                              nullptr,
+                                              RestartRequirement::Emulator};
     Setting<u32, true> driver_shader_cache_size{linkage,
                                                 10,
                                                 1,
@@ -681,7 +694,8 @@ struct Values {
                                                 Specialization::Countable,
                                                 true,
                                                 false,
-                                                &private_driver_shader_cache};
+                                                &private_driver_shader_cache,
+                                                RestartRequirement::Emulator};
 
     Setting<ColdHintMode> cold_hint_mode{linkage,
                                          ColdHintMode::WhenRamIsLow,
@@ -856,11 +870,24 @@ struct Values {
                                                    Specialization::Countable,
                                                    true,
                                                    true};
-    SwitchableSetting<bool> rng_seed_enabled{
-                                             linkage, false, "rng_seed_enabled", Category::System, Specialization::Paired, true, true};
-    SwitchableSetting<u32> rng_seed{
-                                    linkage, 0,    "rng_seed",       Category::System, Specialization::Hex,
-                                    true,    true, &rng_seed_enabled};
+    SwitchableSetting<bool> rng_seed_enabled{linkage,
+                                             false,
+                                             "rng_seed_enabled",
+                                             Category::System,
+                                             Specialization::Paired,
+                                             true,
+                                             true,
+                                             static_cast<BasicSetting*>(nullptr),
+                                             RestartRequirement::Game};
+    SwitchableSetting<u32> rng_seed{linkage,
+                                    0,
+                                    "rng_seed",
+                                    Category::System,
+                                    Specialization::Hex,
+                                    true,
+                                    true,
+                                    &rng_seed_enabled,
+                                    RestartRequirement::Game};
     Setting<std::string> device_name{
         linkage, "Eglantine", "device_name", Category::System, Specialization::Default, true, true};
 
@@ -1009,10 +1036,42 @@ struct Values {
     bool record_frame_times;
     Setting<bool> use_gdbstub{linkage, false, "use_gdbstub", Category::Debugging};
     Setting<u16> gdbstub_port{linkage, 6543, "gdbstub_port", Category::Debugging};
-    Setting<bool> enable_mcp_server{linkage, false, "enable_mcp_server", Category::Debugging};
-    Setting<u16> mcp_port{linkage, 6544, "mcp_port", Category::Debugging};
-    Setting<bool> mcp_allow_writes{linkage, false, "mcp_allow_writes", Category::Debugging};
-    Setting<std::string> mcp_token{linkage, std::string{}, "mcp_token", Category::Debugging};
+    Setting<bool> enable_mcp_server{linkage,
+                                    false,
+                                    "enable_mcp_server",
+                                    Category::Debugging,
+                                    Specialization::Default,
+                                    true,
+                                    false,
+                                    nullptr,
+                                    RestartRequirement::None};
+    Setting<u16> mcp_port{linkage,
+                          6544,
+                          "mcp_port",
+                          Category::Debugging,
+                          Specialization::Default,
+                          true,
+                          false,
+                          nullptr,
+                          RestartRequirement::None};
+    Setting<bool> mcp_allow_writes{linkage,
+                                   false,
+                                   "mcp_allow_writes",
+                                   Category::Debugging,
+                                   Specialization::Default,
+                                   true,
+                                   false,
+                                   nullptr,
+                                   RestartRequirement::None};
+    Setting<std::string> mcp_token{linkage,
+                                   std::string{},
+                                   "mcp_token",
+                                   Category::Debugging,
+                                   Specialization::Default,
+                                   true,
+                                   false,
+                                   nullptr,
+                                   RestartRequirement::None};
     Setting<bool> mcp_debug_server{linkage, false, "mcp_debug_server", Category::Debugging};
     Setting<u16> mcp_debug_server_port{linkage, 6545, "mcp_debug_server_port",
                                        Category::Debugging};
@@ -1048,7 +1107,15 @@ struct Values {
                                 linkage, false, "use_auto_stub", Category::Debugging};
     Setting<bool> enable_all_controllers{linkage, false, "enable_all_controllers",
                                          Category::Debugging};
-    Setting<bool> perform_vulkan_check{linkage, true, "perform_vulkan_check", Category::Debugging};
+    Setting<bool> perform_vulkan_check{linkage,
+                                       true,
+                                       "perform_vulkan_check",
+                                       Category::Debugging,
+                                       Specialization::Default,
+                                       true,
+                                       false,
+                                       nullptr,
+                                       RestartRequirement::Emulator};
     Setting<bool> disable_web_applet{linkage, true, "disable_web_applet", Category::Debugging};
 
     Setting<GpuLogLevel> gpu_log_level{linkage, GpuLogLevel::Off, "gpu_log_level",
@@ -1071,9 +1138,25 @@ struct Values {
                                            true,
                                            true};
 
-    Setting<std::string> log_filter{linkage, "*:Info", "log_filter", Category::Miscellaneous};
+    Setting<std::string> log_filter{linkage,
+                                    "*:Info",
+                                    "log_filter",
+                                    Category::Miscellaneous,
+                                    Specialization::Default,
+                                    true,
+                                    false,
+                                    nullptr,
+                                    RestartRequirement::None};
     Setting<bool> log_flush_line{linkage, false, "flush_line", Category::Miscellaneous, Specialization::Default, true, true};
-    Setting<bool> censor_username{linkage, true, "censor_username", Category::Miscellaneous};
+    Setting<bool> censor_username{linkage,
+                                  true,
+                                  "censor_username",
+                                  Category::Miscellaneous,
+                                  Specialization::Default,
+                                  true,
+                                  false,
+                                  nullptr,
+                                  RestartRequirement::None};
     Setting<bool> first_launch{linkage, true, "first_launch", Category::Miscellaneous};
 
     Setting<std::string> network_interface{linkage, std::string(), "network_interface",

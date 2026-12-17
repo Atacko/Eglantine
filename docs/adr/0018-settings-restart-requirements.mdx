@@ -1,0 +1,31 @@
+---
+title: "ADR 0018: Settings declare their restart requirement"
+sidebar_label: "0018 settings restart requirements"
+---
+
+# ADR 0018: Settings declare their restart requirement
+
+- Status: Accepted
+- Date: 2026-12-17
+
+## Context
+
+Eglantine settings take effect at different times. Some apply to the running emulation immediately, some wait for the next game start, and some are read only when Eglantine starts. The 2026-12-14 configuration work found that changes such as the Performance tab GPU switches in `nx2_switches.txt`, the driver shader cache options, `gui_force_x11` and `perform_vulkan_check` were saved without telling the user that the current process could not use them. A per-page list of restart rules would drift from the setting definitions.
+
+## Decision
+
+`Settings::BasicSetting` stores a `RestartRequirement` value: `None`, `Game` or `Emulator`. `RuntimeModifiable()` still controls whether a widget can be edited while a game runs. The default restart requirement comes from the linkage: `Settings::values` defaults to `Game`, while `UISettings::values` defaults to `None` because the Qt frontend applies its settings immediately. A setting whose runtime behavior does not match the default passes an explicit requirement. Startup-only settings are marked `Emulator`:
+
+- `private_driver_shader_cache` and `driver_shader_cache_size`, which configure the driver shader cache before the main window opens.
+- `gui_force_x11`, which selects the Qt platform before the window opens.
+- `perform_vulkan_check`, which runs only during startup checks.
+
+Settings that remain editable while a game runs but are read only when a game starts or process is created are marked `Game`: `nx2_render_target`, `rng_seed_enabled` and `rng_seed`. Settings that are applied live from custom pages are marked `None`: `log_filter`, `censor_username`, `enable_mcp_server`, `mcp_port`, `mcp_allow_writes` and `mcp_token`.
+
+On Apply, the configuration dialogs capture a snapshot of every setting's effective value and compare it with the snapshot from the previous apply. The Performance GPU switch state contributes an additional `nx2_switches` entry with the `Emulator` requirement. Only changed values with a non-`None` requirement trigger a prompt. Toggling a value and returning it to its previous value therefore produces no prompt. Per-game configuration uses the same snapshot comparison.
+
+The prompt offers Restart Now and Later. The Qt frontend saves the configuration before acting on Restart Now. Restarting the emulator stops a running game only after the existing unsaved-progress confirmation, then starts a fresh process after the current one exits. Restarting the game uses the existing emulation restart path, which also confirms before stopping.
+
+## Consequences
+
+New settings inherit the correct default from their linkage. A new setting read only at emulator startup must declare `RestartRequirement::Emulator` or its change will not prompt until the user restarts manually. A new setting that is editable while a game runs but read only at game startup must declare `RestartRequirement::Game`. The snapshot comparison lives in `src/common/settings_restart.h` and is covered by the `[settings][restart]` Catch2 tests.

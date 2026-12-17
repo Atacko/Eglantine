@@ -56,6 +56,7 @@ add_executable(tests
     common/event.cpp
     common/fibers.cpp
     common/game_presets.cpp
+    common/settings_restart.cpp
     common/host_memory.cpp
     common/page_table.cpp
     common/progress_counter.cpp
