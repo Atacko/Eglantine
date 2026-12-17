@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
@@ -1435,9 +1436,18 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
     u64 trusted = 0;
     u64 gpu_owned = 0;
     bool dirty = false;
+    u64 arm_first = ~u64{0};
+    u64 arm_last = 0;
+    const auto flush_arm = [&] {
+        if (arm_first != ~u64{0}) {
+            impl.ArmPoolMirrorPages(pool, arm_first, arm_last);
+            arm_first = ~u64{0};
+        }
+    };
     for (u64 index = first; index <= last_page; ++index) {
         if (no_epoch_check && (index & 63) == 0 && index + 63 <= last_page &&
             pool.mirror_trusted_bits[static_cast<size_t>(index >> 6)] == ~u64{0}) {
+            flush_arm();
             trusted += 64;
             index += 63;
             continue;
@@ -1448,14 +1458,17 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
             (pool.raw_written_through ? page.raw_epoch >= pool.split_raw_epoch_unaliased_seen
                                       : page.raw_epoch == pool.split_raw_epoch_seen);
         if (page.valid && page.checked == stamp && current_epoch) {
+            flush_arm();
             continue;
         }
         if (page.valid && page.trusted && current_epoch) {
+            flush_arm();
             ++trusted;
             continue;
         }
         const auto coverage = MirrorPageWrites(pool, index, writes);
         if (coverage == MirrorWriteCoverage::Full) {
+            flush_arm();
             const u64 skip_last =
                 writes.full_range.second >= pool.size
                     ? last_page
@@ -1474,7 +1487,12 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
                                 page.raw_epoch == impl.mirror_raw_write_epoch);
         if (page.valid && hash_fresh) {
             if (settled) {
-                impl.ArmPoolMirrorPages(pool, index, index);
+                if (arm_first == ~u64{0}) {
+                    arm_first = index;
+                }
+                arm_last = index;
+            } else {
+                flush_arm();
             }
             ++hashed;
             if (page.hash == GuestPageHash(pool, index)) {
@@ -1488,6 +1506,7 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
         dirty = true;
         break;
     }
+    flush_arm();
     if (hashed != 0) {
         impl.stats.mirror_pages_hashed.fetch_add(hashed, std::memory_order_relaxed);
     }
@@ -1646,6 +1665,28 @@ void Recorder::UploadRanges(std::span<const MirrorUploadSpan> ranges) {
     if (mirror_batch_scratch.empty()) {
         return;
     }
+    std::ranges::sort(mirror_batch_scratch, [](const MirrorBatchPart& a, const MirrorBatchPart& b) {
+        if (a.pool != b.pool) {
+            return std::less<const Pool*>{}(a.pool, b.pool);
+        }
+        return a.begin < b.begin;
+    });
+    size_t merged_parts = 0;
+    copied = 0;
+    for (const MirrorBatchPart& part : mirror_batch_scratch) {
+        if (merged_parts != 0) {
+            MirrorBatchPart& back = mirror_batch_scratch[merged_parts - 1];
+            if (back.pool == part.pool && part.begin <= back.end) {
+                back.end = (std::max)(back.end, part.end);
+                continue;
+            }
+        }
+        mirror_batch_scratch[merged_parts++] = part;
+    }
+    mirror_batch_scratch.resize(merged_parts);
+    for (const MirrorBatchPart& part : mirror_batch_scratch) {
+        copied += part.end - part.begin;
+    }
     const bool had_full_deferred = DeferredCoversFullTransfer(VK_ACCESS_TRANSFER_WRITE_BIT);
     bool gpu_source = false;
     for (const MirrorBatchPart& part : mirror_batch_scratch) {
@@ -1674,26 +1715,7 @@ void Recorder::UploadRanges(std::span<const MirrorUploadSpan> ranges) {
         cmd.PipelineBarrier(ALL_STAGES, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, pre_barrier);
     }
     VC::GuestMemory* memory = impl.guest.load(std::memory_order_acquire);
-    for (size_t i = 0; i < mirror_batch_scratch.size(); ++i) {
-        const MirrorBatchPart& part = mirror_batch_scratch[i];
-        bool overlaps_earlier = false;
-        for (size_t prev = 0; prev < i; ++prev) {
-            const MirrorBatchPart& prior = mirror_batch_scratch[prev];
-            if (prior.pool == part.pool && prior.begin < part.end && part.begin < prior.end) {
-                overlaps_earlier = true;
-                break;
-            }
-        }
-        if (overlaps_earlier) {
-            const VkMemoryBarrier waw{
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                .pNext = nullptr,
-                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            };
-            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                                waw);
-        }
+    for (const MirrorBatchPart& part : mirror_batch_scratch) {
         if (part.pool->split_runs.empty()) {
             const u64 length = part.end - part.begin;
             const StagingRange staging = AllocStaging(length, 64);
