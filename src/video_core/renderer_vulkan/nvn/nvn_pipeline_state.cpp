@@ -18,11 +18,13 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/buffer_cache/raw_coverage.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
+#include "video_core/native_tensor_programs.h"
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_viewport.h"
+#include "video_core/renderer_vulkan/vk_cooperative_hmma_test.h"
 #include "video_core/vulkan_common/cooperative_matrix.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
@@ -1019,6 +1021,11 @@ Shader::Profile MakeProfile(const Device& device) {
             driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY &&
             device.GetDriverVersion() < VK_MAKE_VERSION(512, 672, 0),
         .has_broken_spirv_subgroup_shuffle = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        .support_cooperative_hmma =
+            VideoCommon::LowersNativeTensorPrograms(Settings::GetCurrentProgramID()) &&
+            CooperativeMatrixLoweringEnabled(device.IsCooperativeHmmaSupported(),
+                                             std::getenv("EDEN_NX2_TENSOR")) &&
+            TestCooperativeHmma(device),
         .has_broken_spirv_fragment_shuffle =
             (subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
             device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_BALLOT_BIT) &&

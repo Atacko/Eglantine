@@ -266,6 +266,9 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(profile.min_ssbo_alignment);
     buf.Add(profile.max_user_clip_distances);
     buf.Add(profile.support_raw_global_memory);
+    if (profile.support_cooperative_hmma) {
+        buf.Add(profile.support_cooperative_hmma);
+    }
     if (profile.mesh_global_load_output_parameters) {
         buf.Add(profile.mesh_global_load_output_parameters);
     }
@@ -1193,7 +1196,9 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         record->layout = std::move(layout);
         record->layout.requires_guest_warp =
             program.info.UsesWarpOps() &&
-            (!is_compute || tensor_lowering == VideoCommon::NativeTensorLowering::Compact);
+            (!is_compute || tensor_lowering == VideoCommon::NativeTensorLowering::Compact ||
+             program.info.uses_cooperative_matrix);
+        record->layout.uses_cooperative_matrix = program.info.uses_cooperative_matrix;
         record->has_program_constants = std::ranges::any_of(
             record->layout.bindings, [](const VC::DescriptorBinding& binding) {
                 return binding.role == VC::DescriptorRole::ProgramConstants;

@@ -109,6 +109,7 @@ struct DescriptorLayout {
     bool stores_raw_global_memory{};
     bool raw_stores_written_through{};
     bool requires_guest_warp{};
+    bool uses_cooperative_matrix{};
     bool uses_bindless_table{};
     u32 bindless_types_mask{};
     u32 unsupported_count{};
