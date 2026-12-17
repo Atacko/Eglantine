@@ -309,6 +309,8 @@ Result SaveToBuffer(Core::System& system, std::vector<u8>& out_file) {
 
     Common::SaveState::FileHeader header{};
     header.program_id = system.ApplicationProcess()->GetProgramId();
+    header.code_aslr_offset = system.ApplicationProcess()->GetCodeAslrOffset();
+    header.flags |= Common::SaveState::FileHeader::FlagHasCodeAslrOffset;
     header.created_unix_seconds = static_cast<u64>(
         std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch())
@@ -392,6 +394,18 @@ Result LoadIntoFreshProcess(Core::System& system, const std::filesystem::path& p
         return result;
     }
     return LoadIntoFreshProcessBuffer(system, file);
+}
+
+void PrepareFreshBootLoad(Core::System& system, const std::filesystem::path& path) {
+    system.SetFreshBootCodeAslrOffset(std::nullopt);
+    Common::FS::IOFile in{path, Common::FS::FileAccessMode::Read,
+                          Common::FS::FileType::BinaryFile};
+    Common::SaveState::FileHeader header{};
+    if (!in.IsOpen() || !in.ReadObject(header) || header.magic != Common::SaveState::FileHeader::Magic ||
+        (header.flags & Common::SaveState::FileHeader::FlagHasCodeAslrOffset) == 0) {
+        return;
+    }
+    system.SetFreshBootCodeAslrOffset(header.code_aslr_offset);
 }
 
 } // namespace Core::SaveState

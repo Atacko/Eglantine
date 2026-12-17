@@ -2701,6 +2701,7 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
 
     std::optional<Core::SaveState::Result> fresh_savestate_result;
     if (pending_savestate.has_value()) {
+        Core::SaveState::PrepareFreshBootLoad(*QtCommon::system, *pending_savestate);
         QtCommon::system->RegisterFreshProcessHook(
             [path = *pending_savestate, &fresh_savestate_result](Core::System& system) {
                 const auto result = Core::SaveState::LoadIntoFreshProcess(system, path);

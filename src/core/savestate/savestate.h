@@ -82,4 +82,9 @@ struct Subsystem {
 [[nodiscard]] Result LoadIntoFreshProcess(Core::System& system,
                                           const std::filesystem::path& path);
 
+/// Call before System::Load when registering a fresh-boot load of `path`: reads the state's header
+/// and has the loader put the code at the saved ASLR offset, so the memory layout matches. Does
+/// nothing for an unreadable file or one without the offset (the load then reports the mismatch).
+void PrepareFreshBootLoad(Core::System& system, const std::filesystem::path& path);
+
 } // namespace Core::SaveState

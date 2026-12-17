@@ -115,6 +115,7 @@ private:
     KThread* m_exception_thread{};
 
     size_t m_code_size{};
+    u64 m_code_aslr_offset{};
     size_t m_main_thread_stack_size{};
     size_t m_max_process_memory{};
     size_t m_memory_release_hint{};
@@ -188,6 +189,11 @@ public:
 
     u64 GetProgramId() const {
         return m_program_id;
+    }
+
+    /// Random offset the loader added to the code address (save states pin it for fresh-boot loads).
+    u64 GetCodeAslrOffset() const {
+        return m_code_aslr_offset;
     }
 
     bool IsMkwDynamicFpsPatchApplied() const {

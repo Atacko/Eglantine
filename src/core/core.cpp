@@ -633,6 +633,7 @@ struct System::Impl {
     ExitCallback exit_callback;
     ApplicationChangedCallback application_changed_callback;
     FreshProcessHook fresh_process_hook;
+    std::optional<u64> fresh_boot_code_aslr_offset;
 
     std::optional<Service::Services> services;
     std::optional<Core::Debugger> debugger;
@@ -1185,6 +1186,14 @@ void System::NotifyApplicationChanged(u64 program_id) {
 
 void System::RegisterFreshProcessHook(FreshProcessHook&& callback) {
     impl->fresh_process_hook = std::move(callback);
+}
+
+void System::SetFreshBootCodeAslrOffset(std::optional<u64> offset) {
+    impl->fresh_boot_code_aslr_offset = offset;
+}
+
+std::optional<u64> System::TakeFreshBootCodeAslrOffset() {
+    return std::exchange(impl->fresh_boot_code_aslr_offset, std::nullopt);
 }
 
 bool System::HasFreshProcessHook() const {

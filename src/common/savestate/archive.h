@@ -166,6 +166,8 @@ struct FileHeader {
     /// The body after the header is one zstd frame; otherwise it is stored as is (sections that
     /// hold bulk data, such as guest memory, compress themselves).
     static constexpr u32 FlagBodyCompressed = 1u << 0;
+    /// code_aslr_offset is set: a fresh boot must load the code at the same offset.
+    static constexpr u32 FlagHasCodeAslrOffset = 1u << 1;
 
     std::array<char, 4> magic = Magic;
     u32 format_version = CurrentFormatVersion;
@@ -176,7 +178,8 @@ struct FileHeader {
     u64 body_size = 0; ///< Uncompressed body size.
     std::array<char, 48> build_revision{}; ///< Git revision of the writing build.
     std::array<char, 64> build_version{};
-    std::array<u8, 104> reserved{};
+    u64 code_aslr_offset = 0; ///< Loader ASLR offset of the code (FlagHasCodeAslrOffset).
+    std::array<u8, 96> reserved{};
 };
 static_assert(sizeof(FileHeader) == 256);
 static_assert(std::is_trivially_copyable_v<FileHeader>);

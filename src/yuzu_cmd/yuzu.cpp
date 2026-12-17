@@ -768,6 +768,7 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     }
     if (const char* load_state = std::getenv("EDEN_NX2_SAVESTATE_LOAD");
         load_state != nullptr && load_state[0] != '\0') {
+        Core::SaveState::PrepareFreshBootLoad(state->system, std::filesystem::path{load_state});
         state->system.RegisterFreshProcessHook(
             [path = std::filesystem::path{load_state}](Core::System& system) {
                 const auto result = Core::SaveState::LoadIntoFreshProcess(system, path);

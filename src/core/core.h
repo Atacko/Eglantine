@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <filesystem>
@@ -476,6 +477,10 @@ public:
     enum class FreshProcessHookResult { NotApplied, Applied, Failed };
     using FreshProcessHook = std::function<FreshProcessHookResult(System&)>;
     void RegisterFreshProcessHook(FreshProcessHook&& callback);
+    /// Save states: the next application load puts its code at this ASLR offset (the one in the
+    /// state a fresh-boot load applies), instead of a random one. Consumed by that load.
+    void SetFreshBootCodeAslrOffset(std::optional<u64> offset);
+    [[nodiscard]] std::optional<u64> TakeFreshBootCodeAslrOffset();
     [[nodiscard]] bool HasFreshProcessHook() const;
     [[nodiscard]] FreshProcessHookResult RunFreshProcessHook();
 

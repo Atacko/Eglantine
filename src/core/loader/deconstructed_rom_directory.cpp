@@ -683,6 +683,11 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
                                                          : Common::Random::Random64(0))
          << 12) &
         0xfff000;
+    // A save state loaded into this boot needs the code where it was when the state was saved.
+    if (const auto pinned = system.TakeFreshBootCodeAslrOffset()) {
+        LOG_INFO(Loader, "Code ASLR offset {:#x} from the save state being loaded", *pinned);
+        aslr_offset = static_cast<std::uintptr_t>(*pinned);
+    }
 
     // Setup the process code layout
     if (process.LoadFromMetadata(system.Kernel(), metadata, code_size, fastmem_base, aslr_offset)
