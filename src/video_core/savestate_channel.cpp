@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <cstring>
 #include <memory>
 #include <type_traits>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -28,8 +30,74 @@ struct SaveStateAccess {
         ar.DoBytes(array.data(), array.size() * sizeof(array[0]));
     }
 
+    struct PendingUpload {
+        u8 active = 0;
+        u32 copy_size = 0;
+        u32 write_offset = 0;
+        u32 flushed_offset = 0;
+        u8 is_linear = 0;
+        std::vector<u8> data;
+    };
+
+    static constexpr u32 MaxUploadSize = 1U << 30;
+
+    static void DoUpload(Archive& ar, Engines::Upload::State& upload, PendingUpload& pending) {
+        if (ar.IsWriting()) {
+            pending.active = UploadInProgress(upload) ? 1 : 0;
+            if (pending.active != 0) {
+                pending.copy_size = upload.copy_size;
+                pending.write_offset = upload.write_offset;
+                pending.flushed_offset = upload.flushed_offset;
+                pending.is_linear = upload.is_linear ? 1 : 0;
+                pending.data.assign(upload.inner_buffer.data(),
+                                    upload.inner_buffer.data() + upload.write_offset);
+            }
+        }
+        ar.Do(pending.active);
+        if (pending.active == 0) {
+            return;
+        }
+        ar.Do(pending.copy_size);
+        ar.Do(pending.write_offset);
+        ar.Do(pending.flushed_offset);
+        ar.Do(pending.is_linear);
+        ar.Do(pending.data);
+    }
+
+    static bool ValidateUpload(const PendingUpload& pending, const char* name,
+                               std::string& error) {
+        if (pending.active == 0) {
+            return true;
+        }
+        if (pending.active != 1 || pending.is_linear > 1 || pending.copy_size > MaxUploadSize ||
+            pending.write_offset > pending.copy_size ||
+            pending.flushed_offset > pending.write_offset ||
+            pending.data.size() != pending.write_offset) {
+            error = fmt::format("the {} inline upload state is invalid", name);
+            return false;
+        }
+        return true;
+    }
+
+    static void ApplyUpload(Engines::Upload::State& upload, const PendingUpload& pending) {
+        if (pending.active == 0) {
+            upload.write_offset = 0;
+            upload.flushed_offset = 0;
+            upload.copy_size = 0;
+            return;
+        }
+        upload.copy_size = pending.copy_size;
+        upload.write_offset = pending.write_offset;
+        upload.flushed_offset = pending.flushed_offset;
+        upload.is_linear = pending.is_linear != 0;
+        upload.inner_buffer.resize_destructive(pending.copy_size);
+        if (!pending.data.empty()) {
+            std::memcpy(upload.inner_buffer.data(), pending.data.data(), pending.data.size());
+        }
+    }
+
     static bool Channel(Core::System* system, Control::ChannelState& channel, Archive& ar,
-                        std::string& error) {
+                        u32 version, std::string& error) {
         auto& payload = *channel.payload;
         auto& m3d = payload.maxwell_3d;
         auto& compute = payload.kepler_compute;
@@ -83,9 +151,22 @@ struct SaveStateAccess {
         }
         DoArray(ar, types);
         DoArray(ar, bound);
+        std::array<PendingUpload, 3> uploads{};
+        if (version >= 2) {
+            DoUpload(ar, m3d.upload_state, uploads[0]);
+            DoUpload(ar, compute.upload_state, uploads[1]);
+            DoUpload(ar, payload.kepler_memory.upload_state, uploads[2]);
+        }
         if (!ar.Ok()) {
             error = ar.Error();
             return false;
+        }
+        if (ar.IsReading()) {
+            if (!ValidateUpload(uploads[0], "3D", error) ||
+                !ValidateUpload(uploads[1], "compute", error) ||
+                !ValidateUpload(uploads[2], "P2MF", error)) {
+                return false;
+            }
         }
 
         if (ar.IsReading()) {
@@ -144,6 +225,9 @@ struct SaveStateAccess {
                 }
                 pusher.BindSubchannel(engine, static_cast<u32>(i), type);
             }
+            ApplyUpload(m3d.upload_state, uploads[0]);
+            ApplyUpload(compute.upload_state, uploads[1]);
+            ApplyUpload(payload.kepler_memory.upload_state, uploads[2]);
             m3d.dirty.flags.set();
             m3d.dirty.pipeline_state_dirty = true;
         }
@@ -174,27 +258,8 @@ struct SaveStateAccess {
         return true;
     }
     static bool UploadInProgress(const Engines::Upload::State& upload) {
-        if (upload.native_partial && upload.is_linear && upload.regs.line_count == 1) {
-            return upload.write_offset < upload.copy_size ||
-                   upload.flushed_offset != upload.write_offset;
-        }
-        return upload.write_offset > 0 && upload.write_offset < upload.copy_size;
-    }
-
-    static bool HasPendingUpload(const Control::ChannelState::Payload& payload, std::string& why) {
-        if (UploadInProgress(payload.maxwell_3d.upload_state)) {
-            why = "a 3D inline upload is in progress";
-            return true;
-        }
-        if (UploadInProgress(payload.kepler_compute.upload_state)) {
-            why = "a compute inline upload is in progress";
-            return true;
-        }
-        if (UploadInProgress(payload.kepler_memory.upload_state)) {
-            why = "a P2MF inline upload is in progress";
-            return true;
-        }
-        return false;
+        return upload.write_offset < upload.copy_size ||
+               upload.flushed_offset != upload.write_offset;
     }
 };
 
@@ -221,9 +286,6 @@ bool IsChannelIdle(Control::ChannelState& channel, std::string& why) {
         why = fmt::format("{} split methods parked", pusher.parked_methods.size());
         return false;
     }
-    if (SaveStateAccess::HasPendingUpload(*channel.payload, why)) {
-        return false;
-    }
     return true;
 }
 
@@ -236,7 +298,7 @@ bool CaptureChannel(Core::System& system, Control::ChannelState& channel, std::v
     auto ar = Archive::ForWrite();
     u32 version = ChannelVersion;
     ar.Do(version);
-    if (!SaveStateAccess::Channel(&system, channel, ar, error)) {
+    if (!SaveStateAccess::Channel(&system, channel, ar, ChannelVersion, error)) {
         return false;
     }
     out = ar.TakeBuffer();
@@ -252,11 +314,11 @@ bool RestoreChannel(Control::ChannelState& channel, std::span<const u8> data,
     auto ar = Archive::ForRead(data);
     u32 version = 0;
     ar.Do(version);
-    if (version != ChannelVersion) {
+    if (version < ChannelMinVersion || version > ChannelVersion) {
         error = fmt::format("unknown channel state version {}", version);
         return false;
     }
-    if (!SaveStateAccess::Channel(nullptr, channel, ar, error)) {
+    if (!SaveStateAccess::Channel(nullptr, channel, ar, version, error)) {
         return false;
     }
     if (ar.Remaining() != 0) {

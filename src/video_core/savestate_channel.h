@@ -20,7 +20,8 @@ struct ChannelState;
 
 namespace Tegra::SaveState {
 
-inline constexpr u32 ChannelVersion = 1;
+inline constexpr u32 ChannelVersion = 2;
+inline constexpr u32 ChannelMinVersion = 1;
 inline constexpr u32 MacroVersion = 1;
 
 inline std::atomic<bool> g_snapshot_reads{false};
