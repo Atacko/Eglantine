@@ -101,6 +101,8 @@ own.
    - delete tautology, stale, and excuse comments;
    - fix trivial flagged smells and remove workarounds in scope;
    - move verified decision records into `docs/adr/` and link the ADR index;
+   - move Switchbrew/libnx links and the behaviour they back into
+     `docs/developer/switchbrew.mdx`, keyed by symbol, not line number;
    - encode enforceable constraints as types/tests/lints where approved;
    - open or update a focused issue for each remaining hack or unenforced
      constraint.

@@ -11,6 +11,7 @@ When the user asks, you may create local commits, open pull requests, or file is
 - Before committing, run `python3 -I tools/comment-lint.py --check`. After deleting comments, run `python3 -I tools/comment-lint.py --update` to tighten `tools/comment-lint-baseline.json`. Never increase a baseline count; new files must contain no comments.
 - Enable the tracked pre-commit hook once per clone: `git config core.hooksPath hooks`. CI also runs the check on every pull request and push via `.github/workflows/comment-lint.yml`.
 - Use `.claude/skills/delete-comment/SKILL.md` when auditing or deleting existing comments.
+- HLE behaviour taken from Switchbrew or libnx is indexed in `docs/developer/switchbrew.mdx`. Look there before searching the web, and add an entry when new code relies on Switchbrew.
 
 ## Documentation
 

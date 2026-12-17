@@ -1,0 +1,153 @@
+---
+sidebar_label: Switchbrew references
+---
+
+# Switchbrew references
+
+[Switchbrew](https://switchbrew.org/wiki/Main_Page) is the community reference
+for Horizon services, IPC, SVCs and file formats. HLE code follows its names,
+so most behaviour can be looked up from the code without a link next to it.
+Code comments are banned ([ADR 0001](../adr/0001-code-comments-are-banned)),
+so links that used to sit in comments live here.
+
+## Finding the page for a piece of code
+
+Service classes and command tables use Switchbrew's interface and command
+names. The page for a command is:
+
+```text
+https://switchbrew.org/wiki/<service page>#<interface or command name>
+```
+
+For example `IAsyncValue` and `ListApplicationTitle` in
+`src/core/hle/service/ns/` are under
+[NS_services#ListApplicationTitle](https://switchbrew.org/wiki/NS_services#ListApplicationTitle).
+
+| Source | Switchbrew page |
+| --- | --- |
+| `src/core/hle/service/acc/` | [Account_services](https://switchbrew.org/wiki/Account_services) |
+| `src/core/hle/service/am/` | [Applet_Manager_services](https://switchbrew.org/wiki/Applet_Manager_services) |
+| `src/core/hle/service/am/frontend/applet_web_browser.cpp` | [Internet_Browser](https://switchbrew.org/wiki/Internet_Browser) |
+| `src/core/hle/service/filesystem/`, `src/core/file_sys/` | [Filesystem_services](https://switchbrew.org/wiki/Filesystem_services) |
+| `src/core/hle/service/hid/` | [HID_services](https://switchbrew.org/wiki/HID_services) |
+| `src/core/hle/service/ns/` | [NS_services](https://switchbrew.org/wiki/NS_services) |
+| `src/core/hle/service/nvdrv/` | [NV_services](https://switchbrew.org/wiki/NV_services) |
+| `src/core/hle/service/sm/` | [IPC_Marshalling](https://switchbrew.org/wiki/IPC_Marshalling) |
+| `src/core/hle/service/sockets/` | [Sockets_services](https://switchbrew.org/wiki/Sockets_services) |
+| `src/core/hle/service/ssl/` | [SSL_services](https://switchbrew.org/wiki/SSL_services) |
+| `src/core/hle/service/vi/` | [Display_services](https://switchbrew.org/wiki/Display_services) |
+| `src/core/hle/kernel/svc/` | [SVC](https://switchbrew.org/wiki/SVC) |
+| `src/core/hle/result.h` | [Error_codes](https://switchbrew.org/wiki/Error_codes) |
+
+When a page name is missing from this table, search Switchbrew for the
+interface name the code registers. Add the row when you find it.
+
+## Specific behaviour taken from Switchbrew
+
+Each entry is a claim the code relies on. The symbol is what to search for in
+the source; line numbers are left out because they move.
+
+### Kernel and results
+
+- `svcGetSystemTick` (`src/core/hle/kernel/svc/svc_tick.cpp`) returns the
+  value of `cntpct_el0`.
+  [SVC#svcGetSystemTick](https://switchbrew.org/wiki/SVC#svcGetSystemTick)
+- Every result constant in `src/core/hle/result.h` comes from
+  [Error_codes](https://switchbrew.org/wiki/Error_codes).
+
+### File systems
+
+- `IsDirectoryExeFS` (`src/core/file_sys/content_archive.h`): an ExeFS must
+  contain `main` and `main.npdm`.
+  [ExeFS](https://switchbrew.org/wiki/ExeFS)
+- `CNMT` (`src/core/file_sys/nca_metadata.h`): Patch-type metadata has extra
+  data after the content record table, which Switchbrew does not document, so
+  it is not parsed. [CNMT](https://switchbrew.org/wiki/CNMT)
+- `SaveDataFactory::GetFullPath` (`src/core/file_sys/savedata_factory.cpp`): a
+  save of type SaveData with title ID 0 means the title ID of the current
+  process. [Filesystem_services](https://switchbrew.org/wiki/Filesystem_services)
+
+### Account
+
+- `acc` command 11 (`src/core/hle/service/acc/acc.cpp`) existed in 1.0.0 to
+  2.3.0 and has no name on Switchbrew, so it is registered as `"Unknown"`.
+  [Account_services](https://switchbrew.org/wiki/Account_services)
+
+### Applet manager
+
+- Controller support arguments (`src/core/hle/service/am/applet_manager.cpp`):
+  `caller` is always zero except for `ShowControllerFirmwareUpdateForSystem`
+  and `ShowControllerKeyRemappingForSystem`, which set it to the input
+  parameter.
+- `IApplicationFunctions::CreateApplicationAndRequestToStart`
+  (`src/core/hle/service/am/service/application_functions.cpp`).
+  [Applet_Manager_services#CreateApplicationAndRequestToStart](https://switchbrew.org/wiki/Applet_Manager_services#CreateApplicationAndRequestToStart)
+- `IApplicationProxy` commands 40 and 60
+  (`src/core/hle/service/am/service/application_proxy.cpp`) are Switch 2 only
+  and unnamed on Switchbrew. Their names follow the interfaces they return; see
+  `nx2_stub_interface.h`.
+- Web browser TLV output
+  (`src/core/hle/service/am/frontend/applet_web_browser.cpp`): the TLV storage
+  is `0x2000` bytes (`TLV_STORAGE_SIZE`).
+  [Internet_Browser#TLVs](https://switchbrew.org/wiki/Internet_Browser#TLVs)
+
+### Friends and GameChat (`chat:u`, `src/core/hle/service/friend/friend.cpp`)
+
+- `IChatService` (`nn::chat::IUserService`): commands 0 and 1 open the session
+  the title keeps using, 2 returns the layout customization object, 3 and 4
+  return virtual camera and selective talk objects. Switchbrew leaves 0-4
+  unnamed; 2-4 are named after what they return. 3 and 4 get nx2 stubs whose
+  commands succeed empty (MKW calls 3 at boot). Named settings commands answer
+  0, which is what a console outside a GameChat room reports.
+- `IChatSession` (`nn::chat::IUserShimScopedObject`, from commands 0 and 1):
+  command 1 returns a handle the title waits on; 2-4 return the room info,
+  local camera image processing mode and local camera zoom change events (no
+  input, an event out). None fires outside a GameChat room, so each is the
+  never-signalled stub event.
+- `IUserLayoutCustomizationShimScopedObject` (from command 2): 0 is
+  `Initialize(pid, u64)`, then 1 returns an event that official software takes
+  right after it. 10, 11 (u64 out), 13 (u8 and 16 bytes out) and 20 (u8 out)
+  are unnamed; 12 ends the full-screen section. Outside a GameChat room the
+  event never fires and the rest answer 0.
+
+### HID
+
+- `IHidServer::SetGestureOutputRanges` is command 92 (18.0.0+) and is
+  undocumented. [HID_services](https://switchbrew.org/wiki/HID_services)
+- `IHidServer::SendVibrationValueInMode` is command 213. Switchbrew names it
+  but gives no layout. Testbeds parse its 32 bytes as handle (4), mode (4),
+  `VibrationValue` (16) and ARUID (8). No retail title has been seen sending
+  it, so the parse is range-checked and a request that does not look like a
+  vibration is dropped instead of played.
+
+### NS, NVDRV, GSV, SM, SSL and VI
+
+- `IAsyncValue` (`src/core/hle/service/ns/read_only_application_control_data_interface.cpp`)
+  is the async value returned by `ListApplicationTitle`.
+  [NS_services#ListApplicationTitle](https://switchbrew.org/wiki/NS_services#ListApplicationTitle)
+- `NVDRV::DumpGraphicsMemoryInfo` has no inputs and no outputs and does
+  nothing on retail hardware. [NV_services](https://switchbrew.org/wiki/NV_services)
+- `INx2GraphicsSystemSession` (`src/core/hle/service/nx2_gsv.h`): commands
+  without their own handler get zeroed replies. Most command names are
+  Switchbrew's, unofficial ones included.
+- `Controller` (`src/core/hle/service/sm/sm_controller.cpp`) implements the
+  IPC control commands.
+  [IPC_Marshalling](https://switchbrew.org/wiki/IPC_Marshalling)
+- `CertStore` (`src/core/hle/service/ssl/cert_store.cpp`).
+  [SSL_services#CertStore](https://switchbrew.org/wiki/SSL_services#CertStore)
+- Display names (`src/core/hle/service/vi/application_display_service.cpp`):
+  only `Default`, `External`, `Edid`, `Internal` and `Null` are valid.
+  [Display_services](https://switchbrew.org/wiki/Display_services)
+
+## Code adapted from libnx
+
+- The DNS reply serializer in `src/core/hle/service/sockets/sfdnsres.cpp` is
+  adapted from libnx
+  [`nx/source/runtime/resolver.c`](https://github.com/switchbrew/libnx/blob/c5a9a909a91657a9818a3b7e18c9b91ff0cbb6e3/nx/source/runtime/resolver.c#L190)
+  at commit `c5a9a909a9`.
+
+## Adding a reference
+
+When new code depends on Switchbrew, put the link in the commit message or PR
+body, and add a row or an entry here in the same change. Entries say what the
+code relies on and name the symbol, not a line number.
