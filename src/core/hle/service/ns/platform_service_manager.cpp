@@ -211,6 +211,7 @@ IPlatformServiceManager::IPlatformServiceManager(Core::System& system_, const ch
         {2100, &IPlatformServiceManager::RequestLoadNxFont, "RequestLoadNxFont"},
         {2000, &IPlatformServiceManager::GetBuiltInFontSharedMemory, "GetBuiltInFontSharedMemory (Switch 2)"},
         {2010, &IPlatformServiceManager::GetBuiltInFontData, "GetBuiltInFontData (Switch 2)"},
+        {2020, &IPlatformServiceManager::GetBuiltInFontDataSet, "GetBuiltInFontDataSet (Switch 2)"},
     };
     // clang-format on
     RegisterHandlers(functions);
@@ -393,6 +394,40 @@ void IPlatformServiceManager::GetBuiltInFontData(HLERequestContext& ctx) {
     rb.Push<u32>(region.offset);
     rb.Push<u32>(region.size);
     rb.Push<u32>(0);
+}
+
+// nn::pl::GetBuiltInFontDataSet: up to six u8 font types in the A buffer, a B buffer of 12-byte
+// descriptors (u32 flags, u32 offset into the font shared memory, u32 size). Reply: u32 "available"
+// then the u32 descriptor count. Kirby and the Forgotten Land (Switch 2 Edition) polls this at boot
+// and waits forever while the auto stub answers with no fonts. Layout as in Orchid (c9950fca40).
+void IPlatformServiceManager::GetBuiltInFontDataSet(HLERequestContext& ctx) {
+    struct Descriptor {
+        u32_le flags;
+        u32_le offset;
+        u32_le size;
+    };
+    static_assert(sizeof(Descriptor) == 12);
+    const auto types = ctx.ReadBuffer();
+    const auto capacity = std::min<std::size_t>(6, ctx.GetWriteBufferSize() / sizeof(Descriptor));
+    const auto& regions = impl->builtin_font_regions;
+    std::vector<Descriptor> descriptors;
+    for (const u8 type : types) {
+        if (descriptors.size() == capacity) {
+            break;
+        }
+        if (type < regions.size() && regions[type].size != 0) {
+            descriptors.push_back({0, regions[type].offset, regions[type].size});
+        }
+    }
+    if (!descriptors.empty()) {
+        ctx.WriteBuffer(descriptors);
+    }
+    LOG_DEBUG(Service_NS, "Switch 2 GetBuiltInFontDataSet: {} types requested, {} found",
+              types.size(), descriptors.size());
+    IPC::ResponseBuilder rb{ctx, 4};
+    rb.Push(ResultSuccess);
+    rb.Push<u32>(descriptors.empty() ? 0 : 1);
+    rb.Push<u32>(static_cast<u32>(descriptors.size()));
 }
 
 IPlatformServiceManager::~IPlatformServiceManager() {
