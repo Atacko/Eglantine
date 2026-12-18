@@ -90,7 +90,8 @@ private:
 ServerManager::ServerManager(Core::System& system)
     : m_system{system}
     , m_selection_mutex{system}
-    , m_host_served{Kernel::GetCurrentThread(system.Kernel()).IsDummyThread()}
+    , m_host_served{Core::Det::g_mode_requested &&
+                    Kernel::GetCurrentThread(system.Kernel()).IsDummyThread()}
 {
     m_wakeup_event = Kernel::KEvent::Create(system.Kernel());
     m_wakeup_event->Initialize(m_system.Kernel(), nullptr);
@@ -246,7 +247,7 @@ void ServerManager::StartAdditionalHostThreads(const char* name, size_t num_thre
         }
         return;
     }
-    if (!m_host_served) {
+    if (Core::Det::g_mode_requested && !m_host_served) {
         m_host_served = true;
         for (auto& session : m_sessions) {
             static_cast<Kernel::KServerSession*>(session.GetNativeHandle())->SetHostServed();
