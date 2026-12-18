@@ -72,6 +72,7 @@ public:
     void Release();
 
     void MarkHostReferenced();
+    void ReleaseHostReference();
 
     void SetCurrentPageTable(Kernel::KProcess& process);
 

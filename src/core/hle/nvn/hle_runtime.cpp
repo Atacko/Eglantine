@@ -83,6 +83,7 @@ public:
             cold_worker->ClearRequests();
             cold_worker.reset();
         }
+        memory.ReleaseHostReference();
     }
 
     bool Read(u64 va, void* dst, size_t size) override {

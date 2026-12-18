@@ -1111,8 +1111,13 @@ struct Memory::Impl final : PageClaimSink {
     u64 last_mapped_end{};
     u64 last_mapped_host_ptr{};
     u16 last_mapped_block{Common::PageTable::PageEntryData::INVALID_BLOCK_ID};
-    std::atomic<bool> host_referenced{false};
+    bool host_referenced{false};
+    bool release_pending{false};
 };
+
+namespace {
+std::mutex g_host_reference_mutex;
+}
 
 Memory::Memory(Core::System& system_) : system{system_} {
     Reset();
@@ -1125,15 +1130,29 @@ void Memory::Reset() {
 }
 
 void Memory::Release() {
-    if (impl && impl->host_referenced.load(std::memory_order_acquire)) {
+    std::scoped_lock lk{g_host_reference_mutex};
+    if (impl && impl->host_referenced) {
+        impl->release_pending = true;
         return;
     }
     impl.reset();
 }
 
 void Memory::MarkHostReferenced() {
+    std::scoped_lock lk{g_host_reference_mutex};
     if (impl) {
-        impl->host_referenced.store(true, std::memory_order_release);
+        impl->host_referenced = true;
+    }
+}
+
+void Memory::ReleaseHostReference() {
+    std::scoped_lock lk{g_host_reference_mutex};
+    if (!impl) {
+        return;
+    }
+    impl->host_referenced = false;
+    if (impl->release_pending) {
+        impl.reset();
     }
 }
 
