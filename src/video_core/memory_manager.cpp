@@ -770,9 +770,7 @@ void MemoryManager::WriteWordsCached(GPUVAddr gpu_dest_addr, const u32* words, s
         return;
     }
     WriteBlockImpl<WriteMode::Cached>(gpu_dest_addr, words, size);
-    for (std::size_t i = 0; i < count; ++i) {
-        accumulator.Add(gpu_dest_addr + i * sizeof(u32), sizeof(u32));
-    }
+    accumulator.Add(gpu_dest_addr, size);
 }
 
 void MemoryManager::FlushQueryResults(GPUVAddr gpu_addr, size_t size) const {

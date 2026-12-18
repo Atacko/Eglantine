@@ -70,11 +70,6 @@ enum class Zone : u32 {
     BindStorage,
     BackReplay,
     BackIdleHook,
-    StateRun,
-    UpdateIndex,
-    UpdateVertex,
-    UpdateStorage,
-    UpdateTexture,
     Count,
 };
 
@@ -88,8 +83,7 @@ inline constexpr std::array<const char*, static_cast<size_t>(Zone::Count)> zone_
     "fence skipped", "method", "split drain", "split wait", "signal ordering",
     "list copy wait",
     "bind uniform bank", "bind uniform stream", "bind uniform cached", "bind storage",
-    "back replay", "back idle hook", "state run", "update index", "update vertex",
-    "update storage", "update texture",
+    "back replay", "back idle hook",
 };
 
 inline const char* const g_profile_env = std::getenv("EDEN_NX2_GPU_PROFILE");

@@ -615,6 +615,8 @@ public:
         return inline_gpu_write_filter;
     }
     Runtime& runtime;
+    u32 uniform_buffer_alignment{};
+    u32 storage_buffer_alignment{};
     bool any_buffer_uploaded = false;
     std::unordered_set<DAddr> native_indirect_uniforms_this_frame;
     struct NativeUniformBankState {

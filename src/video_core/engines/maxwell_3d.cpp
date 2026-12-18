@@ -1045,7 +1045,6 @@ void Maxwell3D::CallStateMethodBlock(u32 method, const u32* arguments, u32 count
 }
 
 size_t Maxwell3D::CallStateMethodRun(const u64* entry, size_t max_words, bool tagged) {
-    VideoCommon::Nx2Profile::Scope state_scope{VideoCommon::Nx2Profile::Zone::StateRun};
     const auto control = shadow_state.shadow_ram_control;
     const bool skip_same = SkipSameValueWrites();
     const u64 state_kind = tagged ? 5 : 2;

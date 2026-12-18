@@ -720,7 +720,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
             }
             maxwell3d->ConsumeSink(*system);
             if (count == 1) {
-                maxwell3d->CallMethod(*system, method, argument, true);
+                maxwell3d->CallMethodBackExecutable(*system, method, argument, true);
             } else {
                 maxwell3d->ReplayConstBufferWords(*system, std::span{entry, count});
             }

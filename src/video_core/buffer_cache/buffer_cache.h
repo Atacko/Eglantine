@@ -45,6 +45,8 @@ using Core::DEVICE_PAGESIZE;
 template <class P>
 BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, Runtime& runtime_)
     : runtime{runtime_}, device_memory{device_memory_}, memory_tracker{device_memory} {
+    uniform_buffer_alignment = runtime.GetUniformBufferAlignment();
+    storage_buffer_alignment = runtime.GetStorageBufferAlignment();
     VideoCommon::ResetUniformStreamReuse<Runtime>();
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -1653,8 +1655,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             if (!has_host_buffer) {
                 return false;
             }
-            const u32 alignment = runtime.GetUniformBufferAlignment();
-            return alignment > 1 && (offset % alignment) != 0;
+            return uniform_buffer_alignment > 1 && (offset % uniform_buffer_alignment) != 0;
         }
     }();
     static const char bank_mode = [] {
@@ -2165,8 +2166,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
                 if (!has_host_buffer) {
                     return false;
                 }
-                const u32 alignment = runtime.GetUniformBufferAlignment();
-                return alignment > 1 && (offset % alignment) != 0;
+                return uniform_buffer_alignment > 1 && (offset % uniform_buffer_alignment) != 0;
             }
         }();
         const bool use_fast_buffer =
@@ -2272,25 +2272,18 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed) {
     graphics_segments.clear();
     BufferOperations([&]() {
         if (is_indexed) {
-            Nx2Profile::Scope index_scope{Nx2Profile::Zone::UpdateIndex};
             UpdateIndexBuffer();
         }
-        {
-            Nx2Profile::Scope vertex_scope{Nx2Profile::Zone::UpdateVertex};
-            UpdateVertexBuffers();
-        }
+        UpdateVertexBuffers();
         UpdateTransformFeedbackBuffers();
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             if (channel_state->enabled_uniform_buffer_masks[stage] != 0) {
-                Nx2Profile::Scope storage_scope{Nx2Profile::Zone::UpdateStorage};
                 UpdateUniformBuffers(stage);
             }
             if (channel_state->enabled_storage_buffers[stage] != 0) {
-                Nx2Profile::Scope storage_scope{Nx2Profile::Zone::UpdateStorage};
                 UpdateStorageBuffers(stage);
             }
             if (channel_state->enabled_texture_buffers[stage] != 0) {
-                Nx2Profile::Scope texture_scope{Nx2Profile::Zone::UpdateTexture};
                 UpdateTextureBuffers(stage);
             }
         }
@@ -3894,8 +3887,7 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
         size = static_cast<u32>(gpu_memory->MaxContinuousRange(gpu_addr, size));
     }
 
-    const u32 alignment = runtime.GetStorageBufferAlignment();
-    const GPUVAddr aligned_gpu_addr = Common::AlignDown(gpu_addr, alignment);
+    const GPUVAddr aligned_gpu_addr = Common::AlignDown(gpu_addr, storage_buffer_alignment);
     const u32 aligned_size = static_cast<u32>(gpu_addr - aligned_gpu_addr) + size;
 
     const std::optional<DAddr> aligned_device_addr = gpu_memory->GpuToCpuAddress(aligned_gpu_addr);
