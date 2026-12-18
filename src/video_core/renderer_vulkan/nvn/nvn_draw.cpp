@@ -37,6 +37,7 @@ constexpr u32 DIRTY_STENCIL = 1u << 3;
 constexpr u32 DIRTY_BIAS = 1u << 4;
 constexpr u32 DIRTY_LINE = 1u << 5;
 
+constexpr u32 PATCHES = 14;
 constexpr u32 NO_TARGET_SURFACE_CLIP = 32768;
 
 u32 Mip(u32 size, u32 level) {
@@ -79,6 +80,7 @@ DrawContext::DrawContext(Context::Impl& impl_, u32 queue_)
     fixed.channel_mask = VC::ChannelMaskState::Defaults();
     fixed.polygon = VC::PolygonState::Defaults();
     fixed.depth_stencil = VC::DepthStencilState::Defaults();
+    fixed.patch_vertices = 3;
     fixed.sample_mask = 0xFFFFFFFFu;
     for (u32 i = 0; i < MAX_VIEWPORTS; ++i) {
         depth_ranges[i] = {0.0f, 1.0f};
@@ -176,6 +178,7 @@ void DrawContext::OnSegmentBegin(bool keep_shadows) {
     pass_open = false;
     pass_shader_writes = false;
     pass_buffer_writes = false;
+    pass_reads.Clear();
     pass_has_color = false;
     pass_has_depth = false;
     pipeline_dirty = true;
@@ -376,6 +379,9 @@ bool DrawContext::Handle(const VC::RecordHeader* header) {
                     if (NvnBarrierOrders(bits) && host->HostReportsPending()) {
                         host->HostMarkReportsOrdered();
                     }
+                    if (NvnBarrierOrders(bits)) {
+                        pass_reads.OnBarrier();
+                    }
                     ++counters.barriers_kept;
                 }
             } else if (NvnBarrierOrdersAllWork(bits) || !impl.dispatch_order_by_barriers) {
@@ -476,6 +482,13 @@ bool DrawContext::Handle(const VC::RecordHeader* header) {
             const u32 value = last != 0 ? 0u : 1u;
             pipeline_dirty |=
                 ReplaceState(fixed.provoking_first, value, !Debug::Get().no_state_elide);
+        }
+        return true;
+    case Op::SetPatchSize:
+        if (fits(sizeof(VC::U32Payload))) {
+            const u32 vertices = VC::RecordPayload<VC::U32Payload>(header)->value;
+            pipeline_dirty |=
+                ReplaceState(fixed.patch_vertices, vertices, !Debug::Get().no_state_elide);
         }
         return true;
     case Op::SetPointSize:
@@ -1433,6 +1446,10 @@ void DrawContext::EndPass(BreakCause cause) {
         ++counters.pass_breaks;
         ++counters.break_causes[static_cast<size_t>(cause)];
         host->HostMarkPassWritten(had_color, had_depth, had_shader);
+        if (pass_reads.AnyOrdered()) {
+            host->HostMarkWritten();
+        }
+        pass_reads.Clear();
         bound_pipeline = VK_NULL_HANDLE;
         bound_state.Reset();
         host->HostPassEnded();
@@ -2290,13 +2307,25 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         return pipeline;
     }
     const bool mesh = mode == MESH_DRAW_MODE;
-    constexpr u32 VERTEX_STAGE_MASK = 0x1f;
+    const bool patches = mode == PATCHES;
+    if (patches && (!impl.device.IsTessellationSupported() || fixed.patch_vertices == 0 ||
+                    fixed.patch_vertices > impl.device.GetMaxTessellationPatchSize())) {
+        if (!lookahead) {
+            host->HostUnsupported("Draw", "device lacks tessellation or patch size is out of range");
+        }
+        return nullptr;
+    }
+    constexpr u32 VERTEX_STAGE_MASK = 0x7;
+    constexpr u32 TESS_STAGE_MASK = 1u << STAGE_TESS_CONTROL | 1u << STAGE_TESS_EVAL;
     constexpr u32 MESH_STAGE_MASK = 1u << STAGE_TASK | 1u << STAGE_MESH | 1u << 1;
-    const u32 stage_mask = mesh ? MESH_STAGE_MASK : VERTEX_STAGE_MASK;
+    const u32 stage_mask = mesh ? MESH_STAGE_MASK
+                                : VERTEX_STAGE_MASK | (patches ? TESS_STAGE_MASK : 0);
     GraphicsFixedState input = fixed;
     input.topology = mesh ? 0 : mode;
-    if (mesh) {
+    if (!patches) {
         input.patch_vertices = 0;
+    }
+    if (mesh) {
         input.primitive_restart = 0;
         input.restart_index = 0;
         input.attributes.fill(0);
@@ -2377,6 +2406,13 @@ std::shared_ptr<GraphicsPipeline> DrawContext::ResolvePipeline(u32 mode, u32 ele
         if (!lookahead) {
             host->HostUnsupported(mesh ? "DrawMeshTasks" : "Draw",
                                   mesh ? "no mesh program bound" : "no vertex program bound");
+        }
+        return nullptr;
+    }
+    if (patches && (!request.stages[STAGE_TESS_CONTROL].hash ||
+                    !request.stages[STAGE_TESS_EVAL].hash)) {
+        if (!lookahead) {
+            host->HostUnsupported("Draw", "patches require tessellation control and evaluation");
         }
         return nullptr;
     }
@@ -2561,6 +2597,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         case Op::SetRasterizerDiscard:
         case Op::SetSampleMask:
         case Op::SetProvokingVertex:
+        case Op::SetPatchSize:
         case Op::SetPointSize:
         case Op::SetDepthClamp:
         case Op::SetAlphaRef:
@@ -2645,7 +2682,7 @@ void DrawContext::PrefetchUpcomingGraphics(u32 current_mode, u64 current_key,
         }
         fresh_stages &= COMPUTE_BIT;
         ++draws;
-        if ((changed || mode != previous_mode) && mode != 14) {
+        if (changed || mode != previous_mode) {
             bool unused = false;
             (void)ResolvePipeline(mode, 0, unused, &lookahead);
             if (!resources.Cache().CanPrefetch()) {
@@ -2911,11 +2948,6 @@ bool DrawContext::PrepareDraw(u32 mode, u32 element_count, const IndexRange* ind
             LOG_WARNING(Render_Vulkan, "[nvn] draw without a usable render target: {}",
                         DescribeUnusableTargets());
         }
-        return false;
-    }
-    if (mode == 14) {
-        ++counters.draws_skipped;
-        host->HostUnsupported("Draw", "tessellation patches are not supported");
         return false;
     }
     struct DiagHoldRelease {

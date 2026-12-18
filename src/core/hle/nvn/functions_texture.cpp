@@ -216,6 +216,11 @@ constexpr u32 KindGeneric = 6;
 constexpr u32 CompressionPageAlignment = 0x1000;
 constexpr u32 DeviceFlagStorageClassHigh = 0x10000;
 
+bool UsesMaxwellGobLayout(s32 target, s32 flags, u32 device_flags) {
+    return (device_flags & DeviceFlagStorageClassHigh) != 0 && target != TargetBuffer &&
+           (flags & FLAGS_LINEAR_ANY) == 0;
+}
+
 constexpr u32 ZcullWidthAlign = 0x20;
 constexpr u32 ZcullHeightAlign = 0x20;
 constexpr u32 ZcullPixelSquaresByAliquots = 0x400;
@@ -1404,6 +1409,8 @@ void nvnTextureInitialize(Call& c) {
     std::memcpy(desc.layout, b.layout, sizeof(desc.layout));
     desc.set_swizzle = (b.bits & BitSetSwizzle) ? 1 : 0;
     desc.stencil = (b.bits & BitStencil) ? 1 : 0;
+    desc.maxwell_gob_layout =
+        UsesMaxwellGobLayout(desc.target, desc.flags, c.runtime.device.flags.load()) ? 1 : 0;
     desc.swizzle = b.swizzle;
     desc.pkg_data = 0;
 
@@ -1567,7 +1574,7 @@ void nvnTextureCompare(Call& c) {
                   a->depth == b->depth && a->levels == b->levels && a->stride == b->stride &&
                   a->pkg_block_h == b->pkg_block_h && a->pool_serial == b->pool_serial &&
                   a->pool_offset == b->pool_offset && a->stencil == b->stencil &&
-                  swizzle(*a) == swizzle(*b));
+                  a->maxwell_gob_layout == b->maxwell_gob_layout && swizzle(*a) == swizzle(*b));
 }
 
 u64 ViewOffset(Call& c, const Layout::TextureLayoutDesc& desc, u64 view_va) {
@@ -1812,6 +1819,7 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
         return end > begin;
     };
 
+    const bool native_tiling = desc->maxwell_gob_layout == 0;
     if (volume) {
         const u32 depth = Mip(desc->depth, level);
         u64 begin = 0;
@@ -1830,7 +1838,7 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
         const u64 level_row_bytes = u64{cols} * block.bytes;
         std::vector<u8> volume_bytes(static_cast<size_t>(level_row_bytes * level_rows * depth));
         Tegra::Texture::UnswizzleTexture(volume_bytes, bytes, block.bytes, cols, level_rows, depth,
-                                         tile_h, tile_d, 0, true);
+                                         tile_h, tile_d, 0, native_tiling);
         for (u32 slice = 0; slice < slice_count; ++slice) {
             for (u64 y = 0; y < rows; ++y) {
                 u8* const texel_row =
@@ -1851,7 +1859,7 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
         }
         if (write) {
             Tegra::Texture::SwizzleTexture(bytes, volume_bytes, block.bytes, cols, level_rows,
-                                           depth, tile_h, tile_d, 0, true);
+                                           depth, tile_h, tile_d, 0, native_tiling);
             writes.Storage(binding->address + begin, end - begin);
             if (!c.mem.Write(binding->address + begin, bytes.data(),
                              static_cast<size_t>(end - begin))) {
@@ -1931,7 +1939,7 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
                                            1, static_cast<u32>(first_column_blocks),
                                            static_cast<u32>(first_row), region_cols,
                                            static_cast<u32>(rows), tile_h, tile_d,
-                                           static_cast<u32>(row_bytes), true, base_offset);
+                                           static_cast<u32>(row_bytes), native_tiling, base_offset);
             writes.Storage(touch_va, touch_size);
             if (direct_ptr == nullptr &&
                 !c.mem.Write(touch_va, tiled_span.data(), tiled_span.size())) {
@@ -1944,7 +1952,7 @@ void TexelAccess(Call& c, bool write, u64 texture, u64 view_va, u64 region_va, u
                                          static_cast<u32>(first_column_blocks),
                                          static_cast<u32>(first_row), region_cols,
                                          static_cast<u32>(rows), tile_h, tile_d,
-                                         static_cast<u32>(row_bytes), true, base_offset);
+                                         static_cast<u32>(row_bytes), native_tiling, base_offset);
         for (u64 y = 0; y < rows; ++y) {
             writes.Caller(caller + y * pitch, row_bytes);
             if (!c.mem.Write(caller + y * pitch, linear_bytes.data() + y * row_bytes,

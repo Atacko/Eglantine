@@ -33,6 +33,7 @@ up as wrong rendering or state bleeding, not a test crash.
 
 ## Tests, tags, and files
 
+- `src/tests/nvn/pipeline_cache.cpp` with `[nvn][tessellation]` checks paired patch stages and winding changes on Vulkan devices with `IsTessellationSupported()`.
 - `src/tests/nvn/pipeline_cache.cpp`: mostly `[nvn]` with focused tags
   `[nvn][pipeline-lookahead]`, `[shader-refresh]`,
   `[nvn-mkw-preload-order]`, `[nvn-preload-demand]`, `[nvn-query-bank]`,
@@ -57,6 +58,7 @@ up as wrong rendering or state bleeding, not a test crash.
 
 ```sh
 ninja -C build -j"$(nproc)" tests
+./build/bin/tests "[nvn][tessellation]"
 ./build/bin/tests "[nvn][pipeline-lookahead]"
 ./build/bin/tests "[nvn][shader-refresh]"
 ./build/bin/tests "[nvn][portable-discovery]"
@@ -111,6 +113,7 @@ other dynamic state extensions and skip those cases.
 
 | Item | Status | Detail |
 | --- | --- | --- |
+| Patch pipelines | `verified` on an RX 9070 XT with RADV (Mesa 26.3.2) only | `[nvn][tessellation]`; skips without Vulkan tessellation |
 | Pipeline keys, state, disk cache, GPL, shader refresh | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO; `skipped` without GPL or dynamic state | All GPU pipeline tests use the shared device fixture and `EDEN_TEST_VK_DEVICE`; GPL cases opt into `.nvn_hle = true, .nvn_pipeline_library = true` |
 | `GPL: the emulated GPU path ignores nvn_pipeline_library` | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO | Uses the fixture explicit `.graphics_path = Emulated` with `.nvn_pipeline_library = true`, which clears `EDEN_NX2_NVN_HLE` for the device and restores it; passes in a plain `[nvn]` run and with `EDEN_NX2_NVN_HLE=1` | None |
 | `nvn_pipeline_log.*` | `gap` | No test reads the pipeline log output |

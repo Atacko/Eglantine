@@ -25,6 +25,7 @@ public:
         u32 bytes_per_block{};
         u32 tile_height{};
         u32 tile_depth{};
+        bool native_tiling{true};
     };
 
     struct Params {

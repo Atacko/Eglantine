@@ -117,4 +117,94 @@ private:
     bool saturated{false};
 };
 
+class PassReadTracker {
+public:
+    static constexpr u64 WHOLE = ~u64{0};
+
+    void NoteRead(const void* resource, u64 begin, u64 end) {
+        if (begin >= end) {
+            return;
+        }
+        for (Reads& reads : resources) {
+            if (reads.resource == resource) {
+                reads.recent.Join(begin, end);
+                return;
+            }
+        }
+        resources.push_back({resource, {begin, end}, {}});
+    }
+
+    void NoteUnknownRead() noexcept {
+        unknown_recent = true;
+    }
+
+    void OnBarrier() noexcept {
+        for (Reads& reads : resources) {
+            if (!reads.recent.Empty()) {
+                reads.ordered.Join(reads.recent.begin, reads.recent.end);
+                reads.recent = {};
+                any_ordered = true;
+            }
+        }
+        unknown_ordered |= unknown_recent;
+        any_ordered |= unknown_recent;
+        unknown_recent = false;
+    }
+
+    [[nodiscard]] bool AnyOrdered() const noexcept {
+        return any_ordered;
+    }
+
+    [[nodiscard]] bool WriteConflicts(const void* resource, u64 begin, u64 end) const noexcept {
+        if (!any_ordered || begin >= end) {
+            return false;
+        }
+        if (unknown_ordered) {
+            return true;
+        }
+        for (const Reads& reads : resources) {
+            if (reads.resource == resource) {
+                return reads.ordered.begin < end && begin < reads.ordered.end;
+            }
+        }
+        return false;
+    }
+
+    void Clear() noexcept {
+        resources.clear();
+        unknown_recent = false;
+        unknown_ordered = false;
+        any_ordered = false;
+    }
+
+private:
+    struct Span {
+        u64 begin{};
+        u64 end{};
+
+        [[nodiscard]] bool Empty() const noexcept {
+            return begin >= end;
+        }
+        void Join(u64 other_begin, u64 other_end) noexcept {
+            if (Empty()) {
+                begin = other_begin;
+                end = other_end;
+                return;
+            }
+            begin = (std::min)(begin, other_begin);
+            end = (std::max)(end, other_end);
+        }
+    };
+    struct Reads {
+        const void* resource{};
+        Span recent;
+        Span ordered;
+    };
+
+    std::vector<Reads> resources;
+    bool unknown_recent{false};
+    bool unknown_ordered{false};
+    bool any_ordered{false};
+};
+
 }

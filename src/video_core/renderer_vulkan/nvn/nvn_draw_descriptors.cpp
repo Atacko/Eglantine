@@ -799,11 +799,12 @@ const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
                         (s.create_flags & VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT) != 0;
     const u32 total_layers =
         s.type == VK_IMAGE_TYPE_3D ? (std::max)(s.extent.depth >> key.base_level, 1u) : s.layers;
-    const u32 layer_total = texture.desc.view.set_layers && texture.desc.view.nlayers != 0
-                                ? texture.desc.view.nlayers
-                                : total_layers;
+    const auto view_target = static_cast<TexTarget>(
+        texture.desc.view.set_target ? s32{texture.desc.view.target} : texture.desc.target);
     key.base_layer = (std::min)(layer_base, total_layers - 1);
-    const u32 layer_count = (std::max)(1u, (std::min)(layer_total, total_layers - key.base_layer));
+    const u32 layer_count =
+        ViewLayerCount(view_target, texture.desc.view.set_layers != 0, texture.desc.view.nlayers,
+                       key.base_layer, total_layers);
     key.swizzle = is_image ? 0
                            : PackSwizzle(ComposeStandinSwizzle(TextureSwizzle(texture),
                                                                BcStandinOf(s.host)));
@@ -1698,10 +1699,13 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 }
                             }
                             LOG_WARNING(Render_Vulkan,
-                                        "[nvn] texture {:#x} is {}x{}x{} format {} levels {}; registered at "
+                                        "[nvn] texture {:#x} is {}x{}x{} format {} levels {} layers {} (view "
+                                        "layers {}+{}, create flags {:#x}); registered at "
                                         "{} ids of the pool ({}..{}); the shader samples it as type {}",
                                         texture->serial, s.extent.width, s.extent.height, s.extent.depth,
-                                        static_cast<int>(s.host.format), s.levels, registered, first_id, last_id,
+                                        static_cast<int>(s.host.format), s.levels, s.layers,
+                                        texture->desc.view.min_layer, texture->desc.view.nlayers,
+                                        s.create_flags, registered, first_id, last_id,
                                         static_cast<int>(binding.type));
                         }
                         if (!bound) {
@@ -2080,6 +2084,41 @@ void DrawContext::PruneFreshFeedback(DrawPlan& plan) {
     });
 }
 
+bool DrawContext::WritesOrderedPassReads(const DrawPlan& plan) const {
+    if (!pass_reads.AnyOrdered()) {
+        return false;
+    }
+    if (plan.raw_global_writes) {
+        return true;
+    }
+    if (plan.buffer_writes &&
+        std::ranges::any_of(plan.ranges, [&](const DrawPlan::RangeUse& use) {
+            return use.write &&
+                   pass_reads.WriteConflicts(use.pool, use.offset, use.offset + use.size);
+        })) {
+        return true;
+    }
+    return plan.image_writes &&
+           std::ranges::any_of(plan.images, [&](const DrawPlan::ImageUse& use) {
+               return use.write &&
+                      pass_reads.WriteConflicts(use.storage, 0, PassReadTracker::WHOLE);
+           });
+}
+
+void DrawContext::NotePassReads(const DrawPlan& plan) {
+    for (const DrawPlan::RangeUse& use : plan.ranges) {
+        pass_reads.NoteRead(use.pool, use.offset, use.offset + use.size);
+    }
+    for (const DrawPlan::ImageUse& use : plan.images) {
+        if (use.ReadNeedsTracking()) {
+            pass_reads.NoteRead(use.storage, 0, PassReadTracker::WHOLE);
+        }
+    }
+    if (plan.raw_global) {
+        pass_reads.NoteUnknownRead();
+    }
+}
+
 bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
     bool need = false;
     BreakCause cause = BreakCause::FeedbackCopy;
@@ -2250,6 +2289,10 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             need = true;
         }
     }
+    if (!need && pass_open && WritesOrderedPassReads(plan)) {
+        cause = BreakCause::Barrier;
+        need = true;
+    }
     if (need && pass_open && Debug::Tracing()) {
         ++dbg.break_reasons[BreakCauseName(cause)];
     }
@@ -2384,6 +2427,9 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         pass_shader_writes = true;
         host->HostNoteRawGlobalWrite(plan.raw_stores_written_through);
         impl.MirrorInvalidateReadOnly(plan.raw_stores_written_through);
+    }
+    if (plan.graphics) {
+        NotePassReads(plan);
     }
     return true;
 }

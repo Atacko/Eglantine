@@ -14,6 +14,7 @@ enum class Stage : std::uint32_t {
     Dlaa,
     Fsr1,
     Bilinear,
+    Fsr3,
 };
 
 struct Sizes {

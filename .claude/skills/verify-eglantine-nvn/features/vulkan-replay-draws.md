@@ -178,6 +178,11 @@ import and memory probes.
   `SKIP("VK_EXT_conditional_rendering is not available")`, and the push
   descriptor or 8-bit storage skip messages in `gpu_conversions.cpp`.
 
+The CPU cases in `src/tests/nvn/draw.cpp` check the layer count that
+`ViewLayerCount` calculates for single-cube views (six faces, inside the
+available layers). They do not create a view or bind a descriptor. Run them
+with `[nvn]`.
+
 ## Coverage status
 
 | Module | Status | Missing | Next test |

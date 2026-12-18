@@ -204,7 +204,7 @@ void AstcGpuDecoder::DispatchLevel(vk::CommandBuffer cmd, VkBuffer input, u64 in
         .x_shift = x_shift,
         .block_height = level.tile_height,
         .block_height_mask = (1u << level.tile_height) - 1u,
-        .native_tiling = 1,
+        .native_tiling = level.native_tiling ? 1u : 0u,
         .srgb = level.srgb,
     };
     cmd.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
@@ -335,7 +335,8 @@ AstcBcTranscoder::MipBatch AstcBcTranscoder::PlanMips(
             chunk.height != (std::max)(1U, first.height >> i) ||
             level.block_width != base.block_width || level.block_height != base.block_height ||
             level.layer_stride != base.layer_stride || level.srgb != base.srgb ||
-            level.tile_height != base.tile_height || level.tile_depth != base.tile_depth ||
+            level.native_tiling != base.native_tiling || level.tile_height != base.tile_height ||
+            level.tile_depth != base.tile_depth ||
             level.rows > 8 || level.offset < base.offset || (level.offset - base.offset) % 16) {
             break;
         }
@@ -381,7 +382,8 @@ u32 AstcBcTranscoder::PlanLayers(std::span<const AstcGpuDecoder::Level> levels,
             next.columns != base.columns || next.rows != base.rows ||
             next.block_width != base.block_width || next.block_height != base.block_height ||
             next.tile_height != base.tile_height || next.tile_depth != base.tile_depth ||
-            next.srgb != base.srgb || chunks[n].width != region.width ||
+            next.srgb != base.srgb || next.native_tiling != base.native_tiling ||
+            chunks[n].width != region.width ||
             chunks[n].height != region.height) {
             break;
         }
@@ -476,7 +478,7 @@ bool AstcBcTranscoder::Record(vk::CommandBuffer cmd, VkDescriptorBufferInfo inpu
                     .x_shift = Tegra::Texture::GOB_SIZE_SHIFT + part.tile_height + part.tile_depth,
                     .block_height = part.tile_height,
                     .block_height_mask = (1U << part.tile_height) - 1U,
-                    .native_tiling = 1,
+                    .native_tiling = part.native_tiling ? 1U : 0U,
                     .out_offset = static_cast<u32>(offset / 8),
                 },
                 .mode = mode,

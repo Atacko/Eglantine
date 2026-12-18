@@ -618,7 +618,6 @@ void RegisterCommandBufferFunctions(Registry& registry) {
         "nvnCommandBufferSetDebugLabel",
         "nvnCommandBufferSetCommandMemoryCallbackEnabled",
         "nvnCommandBufferSetControlMemoryCallbackEnabled",
-        "nvnCommandBufferSetPatchSize",
         "nvnCommandBufferSetTiledCacheAction",
         "nvnCommandBufferSetTiledCacheTileSize",
         "nvnCommandBufferSetShaderScratchMemory",

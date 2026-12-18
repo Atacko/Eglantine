@@ -118,6 +118,16 @@ void DrawContext::OrderIndirectArguments(const BufferRef& args, u64 args_size,
     }
 }
 
+void DrawContext::NoteIndirectReads(const BufferRef* args, u64 args_size,
+                                    const BufferRef* count) {
+    if (args != nullptr && args->pool != nullptr) {
+        pass_reads.NoteRead(args->pool, args->pool_offset, args->pool_offset + args_size);
+    }
+    if (count != nullptr && count->pool != nullptr) {
+        pass_reads.NoteRead(count->pool, count->pool_offset, count->pool_offset + COUNT_SIZE);
+    }
+}
+
 void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
     const bool counted = p.count_address != 0;
     QuadIndirectGpu* const quads = p.mode == 7 ? impl.QuadIndirect() : nullptr;
@@ -201,6 +211,7 @@ void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
                 cmd.DrawIndexedIndirect(converted.buffer, converted.offset, 1,
                                         QUAD_INDEXED_COMMAND_SIZE);
             }
+            NoteIndirectReads(nullptr, 0, counted ? &count : nullptr);
             impl.stats.indirect_draws.fetch_add(1, std::memory_order_relaxed);
         }
         host->HostEndRenderCondition();
@@ -220,6 +231,7 @@ void DrawContext::DrawIndirect(const VC::DrawPayload& p) {
         } else {
             cmd.DrawIndirect(args.buffer, args.offset, 1, call.stride);
         }
+        NoteIndirectReads(&args, args_size, counted ? &count : nullptr);
         impl.stats.indirect_draws.fetch_add(1, std::memory_order_relaxed);
     }
     host->HostEndRenderCondition();
@@ -304,6 +316,7 @@ void DrawContext::DrawIndexedIndirect(const VC::DrawIndexedPayload& p) {
         } else {
             cmd.DrawIndexedIndirect(args.buffer, args.offset, 1, call.stride);
         }
+        NoteIndirectReads(&args, args_size, counted ? &count : nullptr);
         impl.stats.indirect_draws.fetch_add(1, std::memory_order_relaxed);
     }
     host->HostEndRenderCondition();
@@ -405,6 +418,7 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
             bank.offset + VC::DriverMeshIndirectTable);
     }
     if (converted_in_pass) {
+        NoteIndirectReads(&args, args_size, nullptr);
         const VkMemoryBarrier barrier{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -457,6 +471,7 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
             cmd.DrawMeshTasksIndirectEXT(converted.buffer, converted.offset, call.max_draws,
                                          MESH_TASKS_3D_COMMAND_SIZE);
         }
+        NoteIndirectReads(nullptr, 0, counted ? &count : nullptr);
         impl.stats.indirect_draws.fetch_add(1, std::memory_order_relaxed);
         impl.stats.mesh_task_draws.fetch_add(1, std::memory_order_relaxed);
     }

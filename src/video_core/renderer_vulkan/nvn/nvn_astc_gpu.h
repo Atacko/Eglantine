@@ -31,6 +31,7 @@ public:
         u32 tile_height{};
         u32 tile_depth{};
         bool srgb{};
+        bool native_tiling{true};
 
         [[nodiscard]] u32 TileRowTexels() const;
         [[nodiscard]] u64 TileRowBytes() const;

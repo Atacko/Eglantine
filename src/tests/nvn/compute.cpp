@@ -258,6 +258,33 @@ TEST_CASE("NVN compute window with the legacy values sees the same buffers", "[n
     CHECK(Emit(*windowed).size() > 5);
 }
 
+TEST_CASE("NVN compute driver bank holds separate textures and samplers", "[nvn][compute]") {
+    ComputeDriverLayout layout;
+    layout.separate_texture_offset = 0x10;
+    layout.separate_texture_count = 2;
+    layout.separate_sampler_offset = 0x20;
+    layout.separate_sampler_count = 1;
+    layout.image_offset = 0x28;
+    layout.image_count = 1;
+    layout.end_offset = 0x30;
+    const std::array<u64, 1> images{0x44};
+    const std::array<u64, 2> textures{0x11, 0x22};
+    const std::array<u64, 1> samplers{0x00300000};
+    const auto bank = BuildComputeDriverBank(
+        layout, ComputeBankInputs{
+                    .images = images, .separate_textures = textures, .separate_samplers = samplers});
+    const auto u32_at = [&](u32 offset) {
+        u32 value;
+        std::memcpy(&value, bank.data() + offset, sizeof(value));
+        return value;
+    };
+    REQUIRE(bank.size() == 0x30);
+    CHECK(u32_at(0x10) == 0x11);
+    CHECK(u32_at(0x18) == 0x22);
+    CHECK(u32_at(0x20) == 0x00300000);
+    CHECK(u32_at(0x28) == 0x44);
+}
+
 TEST_CASE("NVN compute driver bank follows the control-derived layout", "[nvn][compute]") {
     ComputeDriverLayout layout;
     layout.push_constant_words = 3;

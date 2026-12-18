@@ -849,6 +849,48 @@ TEST_CASE("nvn hle texture: WriteTexels and ReadTexels on a block-linear texture
     }
 }
 
+TEST_CASE("nvn hle texture: a high storage class device tiles texels in Maxwell GOB order",
+          "[nvn]") {
+    Rig rig;
+    rig.runtime.device.flags = 0x10000;
+    MakePool(rig);
+    constexpr u32 SIZE = 32;
+    const TexSpec spec{.width = SIZE, .height = SIZE, .levels = 1};
+    REQUIRE(MakeTexture(rig, TEXTURE, BUILDER, spec, 0x2000) == 1);
+    REQUIRE(rig.sink.textures.size() == 1);
+    CHECK(rig.sink.textures[0].maxwell_gob_layout == 1);
+
+    const auto layout_desc = LayoutOf(spec);
+    const auto layout = Vulkan::Nvn::ComputeTextureLayout(layout_desc);
+    u32 tile_h = 0;
+    u32 tile_d = 0;
+    Vulkan::Nvn::TextureLevelTiles(layout_desc, 0, tile_h, tile_d);
+    std::vector<u8> texels(SIZE * SIZE * 4);
+    for (size_t i = 0; i < texels.size(); ++i) {
+        texels[i] = static_cast<u8>(i * 7 + (i >> 5));
+    }
+    REQUIRE(rig.memory.Write(DATA, texels.data(), texels.size()));
+    rig.memory.Put(REGION, std::array<s32, 6>{0, 0, 0, SIZE, SIZE, 1});
+    rig.Call("nvnTextureWriteTexels", {I(TEXTURE), I(0), I(REGION), I(DATA)});
+
+    std::vector<u8> maxwell(layout.size, 0);
+    Tegra::Texture::SwizzleTexture(maxwell, texels, 4, SIZE, SIZE, 1, tile_h, tile_d, 0, false);
+    std::vector<u8> native(layout.size, 0);
+    Tegra::Texture::SwizzleTexture(native, texels, 4, SIZE, SIZE, 1, tile_h, tile_d, 0, true);
+    REQUIRE(maxwell != native);
+    CHECK(Bytes(rig, Rig::STORAGE + 0x2000, maxwell.size()) == maxwell);
+
+    Fill(rig, DATA2, texels.size(), 0);
+    rig.Call("nvnTextureReadTexels", {I(TEXTURE), I(0), I(REGION), I(DATA2)});
+    CHECK(Bytes(rig, DATA2, texels.size()) == texels);
+
+    REQUIRE(MakeTexture(rig, TEXTURE2, BUILDER2,
+                        {.flags = FLAG_LINEAR, .width = 16, .height = 4, .stride = 64},
+                        0x8000) == 1);
+    REQUIRE(rig.sink.textures.size() == 2);
+    CHECK(rig.sink.textures[1].maxwell_gob_layout == 0);
+}
+
 TEST_CASE("nvn hle texture: WriteTexels on a 3D texture patches whole slices", "[nvn]") {
     Rig rig;
     MakePool(rig);
