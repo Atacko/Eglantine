@@ -301,6 +301,7 @@ Executable helpers under `.claude/skills/verify-eglantine-nvn/scripts/`:
 .claude/skills/verify-eglantine-nvn/scripts/nvn-doctor.sh [--run-dir DIR]
 .claude/skills/verify-eglantine-nvn/scripts/run-nvn-test.sh [--run-dir DIR] <tag-expression> [Catch2 args...]
 .claude/skills/verify-eglantine-nvn/scripts/run-nvn-all-devices.sh [--run-dir DIR] <tag-expression> [Catch2 args...]
+.claude/skills/verify-eglantine-nvn/scripts/run-amberlith.py --program PROGRAM --mode WORDS --out DIR [--set KEY=VALUE]... [--env NAME=VALUE]...
 ```
 
 `nvn-doctor.sh` is read-only. `run-nvn-test.sh` creates
@@ -310,4 +311,14 @@ environment and command, tees output to `evidence/test.log`, writes
 `run-nvn-all-devices.sh` runs `run-nvn-test.sh` once per `GPU<n>` from
 `vulkaninfo --summary` with `EDEN_TEST_VK_DEVICE=<n>` and a per-device
 `evidence/device-report.json`, then prints each device's status and skip
-count. None of these scripts start or stop an emulator process.
+count. The shell scripts never start or stop an emulator process.
+
+`run-amberlith.py` runs Amberlith (`amberlith.nro` on the emulated GPU, or
+`amberlith-ounce/exefs/main` on VTX-HLE) once in a hidden `eden-cli`. The run
+gets its own config, data and cache folders and stops at the report's summary.
+It writes `summary.json` with the failures for each suite. It takes a
+machine-wide lock, so only one run is active at a time, and it needs 14 GiB
+free before it starts. The emulator runs in a systemd user scope capped at
+`--memory-max` GiB (default 8) with no swap. Never start emulator runs in
+parallel: two runs at once made the development machine unusable. Keep output
+under `~/.cache/eglantine-amberlith/`, not `/tmp`.
