@@ -381,6 +381,7 @@ GraphicsPipeline::GraphicsPipeline(
         }
         if (VideoCommon::TextureHandleCache::Enabled()) {
             handle_caches[stage].resize(info->handle_programs.size());
+            delta_handle_program_values[stage].resize(info->handle_programs.size());
         }
         enabled_uniform_buffer_masks[stage] = info->constant_buffer_mask;
         std::ranges::copy(info->constant_buffer_used_sizes, uniform_buffer_sizes[stage].begin());
@@ -445,16 +446,8 @@ GraphicsPipeline::GraphicsPipeline(
                 block(DeltaBlocker::ComputedHandles);
                 return;
             }
-            const std::span<const u32> code{info.handle_programs[program]};
-            bool valid = true;
-            const u32 mask = VideoCommon::HandleProgramCbufMask(info, code, valid);
-            if (!valid) {
-                block(DeltaBlocker::ComputedHandles);
-                return;
-            }
             handle_program_uses[stage][program] = 1;
             delta_handle_programs[stage].push_back(program);
-            handles |= mask;
         };
         const auto add_descriptor_handle_program = [&](const auto& desc) {
             if (desc.handle_program == ~0U) {
@@ -933,6 +926,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                                     : VideoCommon::EvaluateTextureHandle(
                                           info, desc.handle_program, *gpu_memory, cbuf_address,
                                           device.GetStorageBufferAlignment(), index);
+                if (cacheable && desc.handle_program < delta_handle_program_values[stage].size()) {
+                    delta_handle_program_values[stage][desc.handle_program] = raw;
+                }
                 return TexturePair(raw, via_header_index);
             }
             ASSERT(cbufs[desc.cbuf_index].enabled);
@@ -1330,9 +1326,15 @@ bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& maxwell3d
             return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
                                                               : GPUVAddr{};
         };
+        const Shader::Info& info = stage_infos[stage];
         for (const u32 program : delta_handle_programs[stage]) {
-            if (program >= handle_caches[stage].size() ||
-                !handle_caches[stage][program].Matches(memory, cbuf_address)) {
+            if (program >= info.handle_programs.size() || program >= handle_caches[stage].size() ||
+                program >= delta_handle_program_values[stage].size()) {
+                return false;
+            }
+            const u32 raw = handle_caches[stage][program].Evaluate(
+                info, program, memory, cbuf_address, device.GetStorageBufferAlignment(), 0);
+            if (raw != delta_handle_program_values[stage][program]) {
                 return false;
             }
         }

@@ -434,6 +434,7 @@ private:
     };
     std::vector<DeltaHandleWord> delta_handle_words;
     std::array<std::vector<u32>, NUM_STAGES> delta_handle_programs;
+    std::array<std::vector<u32>, NUM_STAGES> delta_handle_program_values;
     bool delta_handle_words_ready{};
     u64 delta_handle_shim{};
     std::vector<VideoCommon::ImageViewInOut> delta_views;
