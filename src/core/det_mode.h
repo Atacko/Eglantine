@@ -36,6 +36,8 @@ void Shutdown();
 
 void DeferToCpuThread(std::function<void()>&& task);
 
+void DeferToBoundary(std::function<void()>&& task);
+
 void RunDeferred();
 
 u64 NextThreadSeed();

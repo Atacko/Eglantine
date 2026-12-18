@@ -175,6 +175,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
             if (on_exit) {
                 on_exit();
             }
+            Core::Det::GpuThreadStopped();
         };
         Common::SetCurrentThreadName("GPU");
         Core::Det::SetThreadTag("gpu");

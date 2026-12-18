@@ -155,6 +155,8 @@ std::atomic<bool> g_gpu_stopped{false};
 std::atomic<u64> g_thread_seeds{0};
 std::mutex g_deferred_mutex;
 std::vector<std::function<void()>> g_deferred;
+std::mutex g_boundary_mutex;
+std::vector<std::function<void()>> g_boundary_deferred;
 
 thread_local bool t_cpu_thread = false;
 thread_local std::string t_host_wait_note;
@@ -288,6 +290,10 @@ void Shutdown() {
         std::scoped_lock lk{g_deferred_mutex};
         g_deferred.clear();
     }
+    {
+        std::scoped_lock lk{g_boundary_mutex};
+        g_boundary_deferred.clear();
+    }
     if (!dropped.empty()) {
         LOG_INFO(Core, "Deterministic mode: {} host requests dropped at shutdown", dropped.size());
     }
@@ -298,7 +304,31 @@ void DeferToCpuThread(std::function<void()>&& task) {
     g_deferred.push_back(std::move(task));
 }
 
+void DeferToBoundary(std::function<void()>&& task) {
+    std::scoped_lock lk{g_boundary_mutex};
+    g_boundary_deferred.push_back(std::move(task));
+}
+
+namespace {
+void RunBoundaryDeferred() {
+    while (true) {
+        std::vector<std::function<void()>> tasks;
+        {
+            std::scoped_lock lk{g_boundary_mutex};
+            if (g_boundary_deferred.empty()) {
+                return;
+            }
+            tasks.swap(g_boundary_deferred);
+        }
+        for (auto& task : tasks) {
+            task();
+        }
+    }
+}
+}
+
 void RunDeferred() {
+    RunBoundaryDeferred();
     std::vector<std::function<void()>> tasks;
     {
         std::scoped_lock lk{g_deferred_mutex};
@@ -788,9 +818,12 @@ bool GpuWindowUntil(Core::System& system, const char* site,
         if (!gate.open && !gate.pending &&
             gate.pushes.load(std::memory_order_acquire) == gate.quiesced_pops) {
             if (host_timed || gate.carried_work == 0) {
+                lk.unlock();
+                RunBoundaryDeferred();
                 return false;
             }
             lk.unlock();
+            RunBoundaryDeferred();
             PublishWindow(system, gate, site, 0, false);
             return false;
         }
@@ -836,6 +869,9 @@ bool GpuWindowUntil(Core::System& system, const char* site,
             gate.reported_busy = gate.busy_windows;
             gate.reported_window_us = gate.window_us;
         }
+    }
+    if (!timed_out && !g_gpu_stopped.load(std::memory_order_acquire)) {
+        RunBoundaryDeferred();
     }
     if (timed_out) {
         CountStall();

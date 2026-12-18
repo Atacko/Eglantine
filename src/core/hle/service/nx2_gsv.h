@@ -2664,9 +2664,12 @@ public:
     ~INx2VideoSession() override {
         m_ready->SetRunning(system.Kernel(), false);
         {
-            std::scoped_lock lk{m_release_wake->mutex};
+            std::unique_lock lk{m_release_wake->mutex};
             m_release_wake->alive = false;
             m_release_wake->owner = nullptr;
+            m_release_wake->drained_cv.wait(lk, [this] {
+                return m_release_wake->active_drains == 0;
+            });
         }
         if (m_worker.joinable()) {
             {
@@ -3129,12 +3132,37 @@ private:
                         lk.unlock();
                         system.Host1x().GetSyncpointManager().RegisterGuestAction(
                             fence.syncpoint, fence.value, [wake = m_release_wake] {
-                                std::scoped_lock wake_lk{wake->mutex};
-                                if (wake->alive && wake->owner != nullptr) {
-                                    {
-                                        std::scoped_lock owner_lk{wake->owner->m_mutex};
+                                bool scheduled = false;
+                                {
+                                    std::scoped_lock wake_lk{wake->mutex};
+                                    if (wake->alive && wake->owner != nullptr) {
+                                        {
+                                            std::scoped_lock owner_lk{wake->owner->m_mutex};
+                                            wake->owner->m_idle = false;
+                                        }
+                                        wake->owner->m_cv.notify_all();
+                                        scheduled = true;
                                     }
-                                    wake->owner->m_cv.notify_all();
+                                }
+                                if (scheduled && Core::Det::ModeActive()) {
+                                    Core::Det::DeferToBoundary([wake] {
+                                        INx2VideoSession* owner = nullptr;
+                                        {
+                                            std::scoped_lock wake_lk{wake->mutex};
+                                            if (!wake->alive || wake->owner == nullptr) {
+                                                return;
+                                            }
+                                            owner = wake->owner;
+                                            ++wake->active_drains;
+                                        }
+                                        owner->WaitDecodeIdle();
+                                        {
+                                            std::scoped_lock wake_lk{wake->mutex};
+                                            if (--wake->active_drains == 0) {
+                                                wake->drained_cv.notify_all();
+                                            }
+                                        }
+                                    });
                                 }
                             });
                         lk.lock();
@@ -3149,6 +3177,8 @@ private:
             }
             m_idle = false;
             if (m_quit) {
+                m_idle = true;
+                m_idle_cv.notify_all();
                 return;
             }
             if (m_flush) {
@@ -3372,7 +3402,9 @@ private:
 
     struct ReleaseWake {
         std::mutex mutex;
+        std::condition_variable drained_cv;
         bool alive{true};
+        u32 active_drains{};
         INx2VideoSession* owner{};
     };
     std::shared_ptr<ReleaseWake> m_release_wake = std::make_shared<ReleaseWake>();
