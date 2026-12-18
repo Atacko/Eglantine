@@ -272,7 +272,8 @@ public:
     std::filesystem::path gpu_capture_png;
     void WatchSnapshot(std::string tag, u64 peek_address = 0, u32 size_override = 0);
     [[nodiscard]] bool RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>& generated,
-                                     const VideoCommon::Nvn::PresentCrop& window_crop);
+                                     const VideoCommon::Nvn::PresentCrop& window_crop,
+                                     u32 window_origin);
     VkImage RawPresentCopy(Storage& s, VkFormat raw_format, bool sampled = false);
     struct PictureReadback {
         vk::Image image;
@@ -7733,7 +7734,8 @@ GpuProf::Tag Recorder::ProfTexture(GpuProf::Kind kind, u64 serial, u32 count) co
 }
 
 bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>& generated,
-                             const VideoCommon::Nvn::PresentCrop& window_crop) {
+                             const VideoCommon::Nvn::PresentCrop& window_crop,
+                             u32 window_origin) {
     VideoCommon::NvnDrawProbe::OnPresent();
     if (impl.vtxcov_diag) {
         impl.VtxCovOnPresent();
@@ -7805,8 +7807,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
             ? VK_FILTER_NEAREST
             : VK_FILTER_LINEAR;
     const Layout::FramebufferLayout layout = impl.present_target->ScreenLayout();
-    const bool flip_y =
-        PresentFlipsY(impl.device_window_origin.load(std::memory_order_relaxed));
+    const bool flip_y = PresentFlipsY(window_origin);
     const PixelRect guest_crop =
         CropRectOf(window_crop.x, window_crop.y, window_crop.width, window_crop.height,
                    guest.extent.width, guest.extent.height);
@@ -8983,7 +8984,8 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
         Recorder recorder(*this, request.queue, flight, true);
         recorder.gpu_capture_png = std::move(gpu_capture_png);
         replay_stage.store("present: record", std::memory_order_relaxed);
-        if (frame && !recorder.RecordPresent(*texture, *frame, generated, request.crop)) {
+        if (frame && !recorder.RecordPresent(*texture, *frame, generated, request.crop,
+                                                   request.window_origin)) {
             present_target->ReleaseFrame(std::exchange(frame, nullptr));
         }
         replay_stage.store("present: finish", std::memory_order_relaxed);
