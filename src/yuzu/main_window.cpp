@@ -4123,11 +4123,14 @@ void MainWindow::OnRestartGame() {
 }
 
 void MainWindow::RestartEmulator() {
-    if (close_pending) {
+    if (close_pending || savestate_in_progress) {
         return;
     }
     OnSaveConfig();
     if (emulation_running && !ConfirmShutdownGame()) {
+        return;
+    }
+    if (savestate_in_progress) {
         return;
     }
     if (emulation_running) {
@@ -4336,34 +4339,20 @@ bool EnableSaveStatesForGame(u64 program_id, const QString& game_path) {
     ini.SetValue(section, "save_states\\use_global", "false");
     ini.SetValue(section, "save_states\\default", "false");
     ini.SetValue(section, "save_states", "true");
-    auto temp_path = ini_path;
-    temp_path += ".tmp";
-    bool committed = false;
-    SCOPE_EXIT {
-        if (!committed) {
-            std::error_code remove_ec;
-            std::filesystem::remove(temp_path, remove_ec);
-        }
-    };
     std::string contents;
     if (ini.Save(contents, false) < 0) {
         return false;
     }
-    {
-        Common::FS::IOFile out{temp_path, Common::FS::FileAccessMode::Write,
-                               Common::FS::FileType::BinaryFile};
-        if (!out.IsOpen() || out.WriteString(contents) != contents.size() || !out.Flush() ||
-            !out.Close()) {
-            return false;
-        }
-    }
-    std::error_code rename_ec;
-    std::filesystem::rename(temp_path, ini_path, rename_ec);
-    if (rename_ec) {
+    QSaveFile out(FsPathToQString(ini_path));
+    if (!out.open(QIODevice::WriteOnly)) {
         return false;
     }
-    committed = true;
-    return true;
+    const qint64 size = static_cast<qint64>(contents.size());
+    if (out.write(contents.data(), size) != size) {
+        out.cancelWriting();
+        return false;
+    }
+    return out.commit();
 }
 
 void SetProgramLaunchParams(Service::AM::FrontendAppletParameters& params, u64 program_id) {

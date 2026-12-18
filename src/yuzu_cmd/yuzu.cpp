@@ -1104,8 +1104,9 @@ static void RunSaveStateRewind(Core::System& system) {
         } else if (result == Core::SaveState::Result::Unsupported && *retry_every != 0 &&
                    retries < 30) {
             ++retries;
+            const u64 after = Core::g_nx2_present_count.load();
             const u64 max_u64 = (std::numeric_limits<u64>::max)();
-            save_at = present > max_u64 - *retry_every ? max_u64 : present + *retry_every;
+            save_at = after > max_u64 - *retry_every ? max_u64 : after + *retry_every;
             const u64 delay = save_at - plan->save_at;
             load_at = plan->load_at > max_u64 - delay ? max_u64 : plan->load_at + delay;
             LOG_INFO(Frontend, "Save state rewind: trying the save again at present {}", save_at);

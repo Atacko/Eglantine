@@ -286,25 +286,40 @@ public:
         return SameBootPolicy::Restore;
     }
     bool RestoreSaveStateSameBoot(const SaveStateBlob& blob) override {
+        Core::SaveState::ServiceBlobs::Nx2SyncptState state{};
+        if (!ParseSyncptBlob(blob, state)) {
+            return false;
+        }
         for (auto& [slot, request] : m_requests) {
             Cancel(request);
         }
-        return RestoreSaveState(blob);
+        return ApplySyncptState(state);
     }
 
     bool RestoreSaveState(const SaveStateBlob& blob) override {
+        Core::SaveState::ServiceBlobs::Nx2SyncptState state{};
+        if (!ParseSyncptBlob(blob, state)) {
+            return false;
+        }
+        return ApplySyncptState(state);
+    }
+
+    static bool ParseSyncptBlob(const SaveStateBlob& blob,
+                                Core::SaveState::ServiceBlobs::Nx2SyncptState& state) {
         if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Syncpt) {
             return false;
         }
-        Core::SaveState::ServiceBlobs::Nx2SyncptState state{};
         auto ar = Common::SaveState::Archive::ForRead(blob.data);
-        if (!state.Serialize(ar)) {
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
             return false;
         }
+        return std::ranges::all_of(state.pending, [](const auto& saved) {
+            return saved.syncpoint < HostSyncpoints;
+        });
+    }
+
+    bool ApplySyncptState(const Core::SaveState::ServiceBlobs::Nx2SyncptState& state) {
         for (const auto& saved : state.pending) {
-            if (saved.syncpoint >= HostSyncpoints) {
-                return false;
-            }
             auto*& event = m_events[saved.slot];
             if (event == nullptr) {
                 event = m_context.CreateEvent(fmt::format("nx2:syncpt:Slot{:x}", saved.slot));

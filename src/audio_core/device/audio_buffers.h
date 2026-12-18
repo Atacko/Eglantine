@@ -240,6 +240,13 @@ public:
         static_assert(std::is_trivially_copyable_v<AudioBuffer>);
         std::scoped_lock l{lock};
         if (!ar.IsReading()) {
+            if (!ActiveSizesFit(buffers, static_cast<s32>(append_limit), registered_index,
+                                registered_count) ||
+                !ActiveSizesFit(buffers, static_cast<s32>(append_limit), appended_index,
+                                appended_count)) {
+                ar.Fail("audio buffer size exceeds the supported bound");
+                return;
+            }
             ar.DoBytes(buffers.data(), sizeof(buffers));
             ar.Do(released_index);
             ar.Do(released_count);
@@ -283,6 +290,20 @@ public:
 
 private:
     static constexpr u64 MaxSaveStateBufferSize = u64{64} * 1024 * 1024;
+
+    static bool ActiveSizesFit(const std::array<AudioBuffer, N>& ring, s32 limit, s32 end_index,
+                               s32 count) {
+        for (s32 i = count; i > 0; --i) {
+            s32 index = end_index - i;
+            if (index < 0) {
+                index += limit;
+            }
+            if (ring[index].size > MaxSaveStateBufferSize) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     struct SaveStateData {
         std::array<AudioBuffer, N> buffers{};
@@ -330,20 +351,8 @@ private:
             ar.Fail("audio buffer ring total count exceeds append_limit");
             return false;
         }
-        const auto active_size_ok = [&](s32 end_index, s32 count) {
-            for (s32 i = count; i > 0; --i) {
-                s32 index = end_index - i;
-                if (index < 0) {
-                    index += limit;
-                }
-                if (out.buffers[index].size > MaxSaveStateBufferSize) {
-                    return false;
-                }
-            }
-            return true;
-        };
-        if (!active_size_ok(out.registered_index, out.registered_count) ||
-            !active_size_ok(out.appended_index, out.appended_count)) {
+        if (!ActiveSizesFit(out.buffers, limit, out.registered_index, out.registered_count) ||
+            !ActiveSizesFit(out.buffers, limit, out.appended_index, out.appended_count)) {
             ar.Fail("audio buffer size exceeds the supported bound");
             return false;
         }

@@ -176,6 +176,23 @@ struct SaveStateAccess {
             DoUpload(ar, compute.upload_state, uploads[1]);
             DoUpload(ar, payload.kepler_memory.upload_state, uploads[2]);
         }
+        if (version >= 3) {
+            auto& root = m3d.root_tables;
+            for (auto& table : root.tables) {
+                DoArray(ar, table);
+            }
+            ar.Do(root.selected);
+            ar.Do(root.offset);
+            u8 loaded = root.loaded ? 1 : 0;
+            ar.Do(loaded);
+            if (ar.IsReading()) {
+                if (root.selected >= root.tables.size() || loaded > 1) {
+                    error = "the 3D root tables are damaged";
+                    return false;
+                }
+                root.loaded = loaded != 0;
+            }
+        }
         if (!ar.Ok()) {
             error = ar.Error();
             return false;

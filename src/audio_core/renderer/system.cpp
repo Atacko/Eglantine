@@ -555,7 +555,6 @@ void System::ReplaySavedMixes() {
         mix->Update(mix_context.GetEdgeMatrix(), p, effect_context, splitter_context, behavior);
     }
     LOG_INFO(Service_Audio, "Save state: audio renderer {} mixes replayed", pending_mixes.size());
-    pending_mixes.clear();
 }
 
 Result System::SortReplayedMixes() {
@@ -707,6 +706,7 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
             LOG_ERROR(Service_Audio, "Failed to sort replayed mixes!");
             return result;
         }
+        pending_mixes.clear();
     }
 
     result = info_updater.UpdateSinks(sink_context, memory_pool_workbuffer, memory_pool_count);

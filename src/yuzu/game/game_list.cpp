@@ -1194,6 +1194,7 @@ QString GameList::FindGamePathByProgramId(u64 program_id) const {
         return {};
     }
     const u64 base_program_id = FileSys::GetBaseTitleID(program_id);
+    u64 wanted_row_id = program_id;
     const std::function<QString(QStandardItem*)> visit = [&](QStandardItem* parent) -> QString {
         for (int row = 0; row < parent->rowCount(); ++row) {
             QStandardItem* child = parent->child(row, 0);
@@ -1202,8 +1203,7 @@ QString GameList::FindGamePathByProgramId(u64 program_id) const {
             }
             const auto type = child->data(GameListItem::TypeRole).value<GameListItemType>();
             const u64 item_program_id = child->data(GameListItemPath::ProgramIdRole).toULongLong();
-            if (type == GameListItemType::Game &&
-                (item_program_id == program_id || item_program_id == base_program_id)) {
+            if (type == GameListItemType::Game && item_program_id == wanted_row_id) {
                 const QString file_path = child->data(GameListItemPath::FullPathRole).toString();
                 const QFileInfo file_info(file_path);
                 if (file_info.exists()) {
@@ -1219,7 +1219,7 @@ QString GameList::FindGamePathByProgramId(u64 program_id) const {
                         candidate_path = file_path;
                     }
                     if (!candidate_path.isEmpty() &&
-                        IsBootableCandidate(system, vfs, candidate_path, item_program_id)) {
+                        IsBootableCandidate(system, vfs, candidate_path, program_id)) {
                         return candidate_path;
                     }
                 }
@@ -1230,6 +1230,11 @@ QString GameList::FindGamePathByProgramId(u64 program_id) const {
         }
         return {};
     };
+    if (QString exact = visit(item_model->invisibleRootItem()); !exact.isEmpty() ||
+                                                                base_program_id == program_id) {
+        return exact;
+    }
+    wanted_row_id = base_program_id;
     return visit(item_model->invisibleRootItem());
 }
 

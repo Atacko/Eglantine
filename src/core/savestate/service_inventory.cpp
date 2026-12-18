@@ -1641,6 +1641,9 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                 mgr->ConvertToDomain();
             }
             mgr->ResizeDomainHandlers(g.domain_handler_count);
+            for (u32 slot = 0; slot < g.domain_handler_count; ++slot) {
+                mgr->CloseDomainHandler(slot);
+            }
             for (const auto& d : g.domain_objects) {
                 auto& dom_st = states[d.node_id];
                 if (!dom_st.handler) {

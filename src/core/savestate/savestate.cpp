@@ -234,6 +234,11 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         result != Result::Success) {
         return result;
     }
+    ServiceState::ServiceHold hold;
+    if (std::string refusal; !fresh_boot && !hold.Acquire(system, refusal)) {
+        LOG_ERROR(Core, "Save state: {} before loading", refusal);
+        return Result::Unsupported;
+    }
     Result apply_result = Result::ApplyFailed;
     std::string apply_error;
     if (!RunCatchingExceptions(
