@@ -160,6 +160,19 @@ feature file and `features/platform-capabilities.md`. Run the doctor, the focuse
 test tag, `python3 -I tools/comment-lint.py --check` and `git diff --check`
 before handing off.
 
+## Amberlith runs
+
+Amberlith's graphics family (the NRO, on the emulated GPU) and its NVN family
+(the Switch 2 ExeFS, on VTX-HLE) run through
+`.claude/skills/amberlith-testing/`. `scripts/fetch-nightly.py` downloads
+upstream's nightly builds and checks their sums; nothing is built locally.
+`scripts/run-amberlith.py` runs one build in an isolated, hidden `eden-cli`
+under a memory cap, with one run at a time on the machine, and writes
+`summary.json`. Both scripts run on Linux and on Windows: on Windows the run
+uses a portable copy of `eden-cli.exe` and a job object memory limit, and on
+both a run stops when free memory runs low. Record the Amberlith commit with
+every score.
+
 For general test setup and other verification targets, see
 [Development](../Development). For Qt Widgets verification, see
 [Qt UI verification](./qt-ui-verification).
