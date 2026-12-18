@@ -900,10 +900,18 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
   rectangle, DLSS (or the FSR 3.1 / FSR1 / bilinear stand-in) is evaluated on the twins: rectangles, jitter and motion
   vector scale in scaled pixels, the output stays the guest-sized texture. Otherwise every image is read
   guest-sized (`EnsureContents` downscales). The status bar's `Render:` size is the size actually evaluated.
-  Without DLSS the evaluation runs FSR 3.1 (`EvaluateFsr3`, `nvn_fsr3_gpu.cpp`) with the game's jitter, depth
-  and motion vectors; a spatial filter alone leaves the jitter visible as shaking and grain. FSR1 remains the
-  fallback. `EDEN_NX2_DLSS_REPLACEMENT=fsr` skips DLSS, `fsr1` skips FSR 3.1 as well. A game network that only
-  enlarges an image already upscaled in the same frame is replaced by a bilinear copy (`prefer_bilinear`).
+  When the selected backend is DLSS or DLAA (which `Auto` and `Game` select for the game's own DLSS) and DLSS
+  cannot run, the evaluation tries FSR 3.1 (`EvaluateFsr3`, `nvn_fsr3_gpu.cpp`) with the game's jitter, depth
+  and motion vectors; a spatial filter alone leaves the jitter visible as shaking and grain. Selecting the FSR
+  or bilinear upscaler never tries it. FSR 3.1 also refuses a job without depth or motion vectors, with
+  jittered motion vectors, with a colour, depth or motion rectangle that does not start at 0,0, with motion
+  vectors of another size than the input, with a colour range that does not match the depth direction (HDR with
+  inverted depth or LDR with standard depth), and with images too small for its six mip levels
+  (`Fsr3Gpu::SupportsSize`). A refused job is enlarged with FSR1 or copied 1:1. After a failed evaluation the
+  context drops every FSR 3.1 history and stays on that fallback. `EDEN_NX2_DLSS_REPLACEMENT=fsr` skips DLSS,
+  `fsr1` skips FSR 3.1 as well. A game network whose input has the size of a DLSS output of the same frame only
+  enlarges an upscaled image and is replaced by a bilinear copy (`prefer_bilinear`, `IsUpscaledSize`). The size
+  decides, not the image, because the game draws post-processing and UI into another image in between.
 - **Failure modes.** A twin image that cannot be created makes the pass guest-sized (`RevertTargetScale`,
   logged); a failed downscale logs once and the reader sees the stale guest-sized image. Counters in the
   `rescale_*` TSV rows: scaled passes, guest-sized passes of an active setting, downscale / upscale blits,

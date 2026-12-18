@@ -7486,7 +7486,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     const auto own_stage = impl.upscaled_stage;
     impl.ndsr_upscaled_since_present = false;
     impl.dlss_upscaled_since_present = false;
-    impl.game_dlss_upscaled_since_present = false;
+    impl.game_dlss_outputs.clear();
     impl.upscaled_stage = VideoCore::GameFrameSize::Stage::Game;
     impl.compute_chain_count = 0;
     impl.compute_chain_next = 0;

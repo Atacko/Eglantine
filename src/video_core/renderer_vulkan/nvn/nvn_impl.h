@@ -728,7 +728,7 @@ struct Context::Impl {
     std::unordered_map<u32, Fsr3Gpu::Viewport> game_fsr3;
     u32 game_fsr3_evaluations{};
     bool game_fsr3_failed{};
-    bool game_dlss_upscaled_since_present{};
+    std::vector<VideoCore::Upscaler::Rect> game_dlss_outputs;
     bool ndsr_upscaled_since_present{};
     bool dlss_upscaled_since_present{};
     VideoCore::GameFrameSize::Stage upscaled_stage{VideoCore::GameFrameSize::Stage::Game};

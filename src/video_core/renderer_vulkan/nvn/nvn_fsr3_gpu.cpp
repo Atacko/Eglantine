@@ -109,7 +109,6 @@ enum PassId : size_t {
     PassCount,
 };
 
-constexpr u32 SPD_STORED_MIPS = 6;
 constexpr f32 CAMERA_NEAR = 0.1f;
 constexpr f32 CAMERA_FOV = 60.0f * std::numbers::pi_v<f32> / 180.0f;
 
@@ -176,6 +175,9 @@ Texture MakeTexture(const Device& device, MemoryAllocator& allocator, VkFormat f
         .pQueueFamilyIndices = nullptr,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
     });
+    if (texture.image.IsUnbacked()) {
+        throw vk::Exception(VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    }
     const auto view = [&](u32 base_level, u32 level_count) {
         return device.GetLogical().CreateImageView(VkImageViewCreateInfo{
             .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -435,11 +437,8 @@ std::shared_ptr<Fsr3Gpu::Resources> Fsr3Gpu::CreateResources(VkExtent2D render_c
     res->farthest_depth = MakeTexture(device, allocator, VK_FORMAT_R16_SFLOAT, rw, rh);
     res->shading_change = MakeTexture(device, allocator, VK_FORMAT_R8_UNORM, rw / 2, rh / 2);
     res->new_locks = MakeTexture(device, allocator, VK_FORMAT_R8_UNORM, uw, uh);
-    const u32 half_max = (std::max)((std::max)(rw / 2, rh / 2), 1u);
-    const u32 spd_levels =
-        static_cast<u32>(std::floor(std::log2(static_cast<f32>(half_max)))) + 1;
     res->spd_mips = MakeTexture(device, allocator, VK_FORMAT_R16G16_SFLOAT, rw / 2, rh / 2,
-                                (std::max)(spd_levels, SPD_STORED_MIPS));
+                                PyramidLevels(render_capacity));
     res->farthest_depth_mip1 = MakeTexture(device, allocator, VK_FORMAT_R16_SFLOAT, rw / 2, rh / 2);
     res->dilated_motion_vectors = MakeTexture(device, allocator, VK_FORMAT_R16G16_SFLOAT, rw, rh);
     res->dilated_depth = MakeTexture(device, allocator, VK_FORMAT_R32_SFLOAT, rw, rh);
@@ -457,9 +456,8 @@ std::shared_ptr<Fsr3Gpu::Resources> Fsr3Gpu::CreateResources(VkExtent2D render_c
 
 VkImage Fsr3Gpu::Record(vk::CommandBuffer cmd, Profile profile, Viewport& viewport,
                         const Inputs& in, std::vector<std::shared_ptr<void>>& keepalive) {
-    if (in.render_size.width < 2 || in.render_size.height < 2 || in.upscale_size.width < 2 ||
-        in.upscale_size.height < 2 || in.color == VK_NULL_HANDLE || in.depth == VK_NULL_HANDLE ||
-        in.motion_vectors == VK_NULL_HANDLE) {
+    if (!SupportsSize(in.render_size, in.upscale_size) || in.color == VK_NULL_HANDLE ||
+        in.depth == VK_NULL_HANDLE || in.motion_vectors == VK_NULL_HANDLE) {
         return VK_NULL_HANDLE;
     }
     EnsureProfile(profile);
@@ -471,10 +469,7 @@ VkImage Fsr3Gpu::Record(vk::CommandBuffer cmd, Profile profile, Viewport& viewpo
                           in.upscale_size.width != viewport.upscale_extent.width ||
                           in.upscale_size.height != viewport.upscale_extent.height;
     if (recreate) {
-        const VkExtent2D capacity{
-            (std::max)(in.render_size.width, in.upscale_size.width),
-            (std::max)(in.render_size.height, in.upscale_size.height),
-        };
+        const VkExtent2D capacity = ImageCapacity(in.render_size, in.upscale_size);
         viewport.resources = CreateResources(capacity, in.upscale_size);
         viewport.profile = profile;
         viewport.render_capacity = capacity;
@@ -642,6 +637,9 @@ VkImage Fsr3Gpu::Record(vk::CommandBuffer cmd, Profile profile, Viewport& viewpo
         .descriptorSetCount = num_dispatches,
         .pSetLayouts = set_layouts.data(),
     });
+    if (dispatch->sets.IsOutOfPoolMemory()) {
+        throw vk::Exception(VK_ERROR_OUT_OF_POOL_MEMORY);
+    }
     keepalive.push_back(dispatch);
 
     const size_t p = viewport.frame_parity;
@@ -746,8 +744,7 @@ VkImage Fsr3Gpu::Record(vk::CommandBuffer cmd, Profile profile, Viewport& viewpo
 
     const auto tex = [](const Texture& texture) { return Resource{.view = *texture.view}; };
     const auto mip = [&](u32 level) {
-        return Resource{.view = *res->spd_mips.levels[(std::min)(
-                            level, static_cast<u32>(res->spd_mips.levels.size() - 1))]};
+        return Resource{.view = *res->spd_mips.levels[level]};
     };
     const Resource color{.view = in.color};
     const Resource depth{.view = in.depth};

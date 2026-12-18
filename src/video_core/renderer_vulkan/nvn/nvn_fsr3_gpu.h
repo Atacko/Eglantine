@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <memory>
 #include <vector>
@@ -21,6 +23,26 @@ namespace Vulkan::Nvn {
 
 class Fsr3Gpu {
 public:
+    static constexpr u32 PYRAMID_MIPS = 6;
+
+    [[nodiscard]] static constexpr VkExtent2D ImageCapacity(VkExtent2D render,
+                                                            VkExtent2D upscale) noexcept {
+        return {
+            .width = (std::max)(render.width, upscale.width),
+            .height = (std::max)(render.height, upscale.height),
+        };
+    }
+    [[nodiscard]] static constexpr u32 PyramidLevels(VkExtent2D capacity) noexcept {
+        return static_cast<u32>(
+            std::bit_width((std::max)({capacity.width / 2, capacity.height / 2, 1u})));
+    }
+    [[nodiscard]] static constexpr bool SupportsSize(VkExtent2D render,
+                                                     VkExtent2D upscale) noexcept {
+        return render.width >= 2 && render.height >= 2 && upscale.width >= 2 &&
+               upscale.height >= 2 &&
+               PyramidLevels(ImageCapacity(render, upscale)) >= PYRAMID_MIPS;
+    }
+
     enum class Profile : u8 {
         HdrReversedDepth = 0,
         LdrStandardDepth = 1,

@@ -86,10 +86,10 @@ void LogMovieReplacement(const char* stage, const VideoCore::Upscaler::Rect& inp
 
 void NoteUpscale(Context::Impl& impl, const auto& job, const char* stage) {
     using VideoCore::GameFrameSize::Stage;
-    const bool keep_scene_stage = impl.game_dlss_upscaled_since_present && !job.game_dlss;
+    const bool keep_scene_stage = !impl.game_dlss_outputs.empty() && !job.game_dlss;
     impl.ndsr_upscaled_since_present = true;
     if (job.game_dlss) {
-        impl.game_dlss_upscaled_since_present = true;
+        impl.game_dlss_outputs.push_back(job.output_rect);
     }
     const std::string_view name{stage};
     if (!keep_scene_stage) {
@@ -520,6 +520,11 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
         motion_width != input_rect.width || motion_height != input_rect.height) {
         return false;
     }
+    const VkExtent2D render{input_rect.width, input_rect.height};
+    const VkExtent2D output{job.output_rect.width, job.output_rect.height};
+    if (!Fsr3Gpu::SupportsSize(render, output)) {
+        return false;
+    }
     if (!impl.fsr3_gpu) {
         if (!Fsr3Gpu::Supported(impl.device)) {
             impl.game_fsr3_failed = true;
@@ -552,9 +557,9 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
             .base_layer = image.layer,
             .layers = 1,
         };
-        if (!image.texture->storage->FormatListAllows(key.format) ||
-            image.texture->storage->pending_unrestricted_formats) {
-            host->HostUpgradeImageCaps(*image.texture->storage, false, true);
+        if ((!storage.FormatListAllows(key.format) || storage.pending_unrestricted_formats) &&
+            !host->HostUpgradeImageCaps(*image.texture->storage, false, true)) {
+            return VK_NULL_HANDLE;
         }
         return resources.GetView(*image.texture, key);
     };
@@ -565,8 +570,6 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
         motion_view == VK_NULL_HANDLE) {
         return false;
     }
-    const VkExtent2D render{input_rect.width, input_rect.height};
-    const VkExtent2D output{job.output_rect.width, job.output_rect.height};
     Fsr3Gpu::Viewport& state = impl.game_fsr3[job.viewport];
     const u32 evaluation = impl.game_fsr3_evaluations++;
     const auto now = std::chrono::steady_clock::now();
@@ -575,18 +578,6 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
             ? std::chrono::duration<f32, std::milli>(now - state.last_time).count()
             : 1000.0f / 30.0f;
     const bool reset = job.reset || !state.has_last_time || frame_time_ms > 250.0f;
-    state.last_time = now;
-    state.has_last_time = true;
-    state.last_evaluation = evaluation;
-    if (impl.game_fsr3.size() > 8) {
-        for (auto it = impl.game_fsr3.begin(); it != impl.game_fsr3.end();) {
-            if (evaluation - it->second.last_evaluation > 600) {
-                it = impl.game_fsr3.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
 
     static const char* const sharpen_override = std::getenv("EDEN_NX2_TEMPORAL_SHARPEN");
     const int slider = Settings::values.fsr_sharpening_slider.GetValue();
@@ -624,6 +615,7 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
         LOG_ERROR(Render_Vulkan, "[nvn] FSR 3.1 evaluation failed ({}); falling back",
                   exception.what());
         impl.game_fsr3_failed = true;
+        impl.game_fsr3.clear();
         cmd.ForgetComputePipeline();
         bound_pipeline = VK_NULL_HANDLE;
         return false;
@@ -632,6 +624,18 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
     bound_pipeline = VK_NULL_HANDLE;
     if (output_image == VK_NULL_HANDLE) {
         return false;
+    }
+    state.last_time = now;
+    state.has_last_time = true;
+    state.last_evaluation = evaluation;
+    if (impl.game_fsr3.size() > 8) {
+        for (auto it = impl.game_fsr3.begin(); it != impl.game_fsr3.end();) {
+            if (evaluation - it->second.last_evaluation > 600) {
+                it = impl.game_fsr3.erase(it);
+            } else {
+                ++it;
+            }
+        }
     }
 
     Texture& output_texture = *job.output.texture;
@@ -811,6 +815,9 @@ bool DrawContext::UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_vi
 bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
     Texture& input = *job.input.texture;
     Texture& output = *job.output.texture;
+    if (!input.storage->image || !output.storage->image) {
+        return false;
+    }
     const VideoCore::Upscaler::Rect& input_rect = job.input_rect;
     const VideoCore::Upscaler::Rect& output_rect = job.output_rect;
     const VkImageSubresourceLayers input_layers{VK_IMAGE_ASPECT_COLOR_BIT, job.input.level,
@@ -831,9 +838,10 @@ bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
             .base_layer = job.input.layer,
             .layers = 1,
         };
-        if (!input.storage->FormatListAllows(key.format) ||
-            input.storage->pending_unrestricted_formats) {
-            host->HostUpgradeImageCaps(*input.storage, false, true);
+        if ((!input.storage->FormatListAllows(key.format) ||
+             input.storage->pending_unrestricted_formats) &&
+            !host->HostUpgradeImageCaps(*input.storage, false, true)) {
+            return VK_NULL_HANDLE;
         }
         return resources.GetView(input, key);
     };
@@ -889,6 +897,9 @@ bool DrawContext::UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr) {
         VkImageView decode_view = VK_NULL_HANDLE;
         if (job.decode_srgb) {
             decode_view = input_view_of();
+            if (!input.storage->image) {
+                return false;
+            }
         }
         host->HostTransition(*input.storage, VK_IMAGE_LAYOUT_GENERAL);
         if (decode_view != VK_NULL_HANDLE) {
@@ -1239,7 +1250,8 @@ bool DrawContext::UpscaleNetwork(const VideoCore::Upscaler::Rect& input_rect,
     job.depth.y = job.input_rect.y;
     job.output.x = job.output_rect.x;
     job.output.y = job.output_rect.y;
-    job.prefer_bilinear = impl.game_dlss_upscaled_since_present;
+    job.prefer_bilinear =
+        VideoCore::Upscaler::IsUpscaledSize(input_rect, impl.game_dlss_outputs);
     job.prefer_dlss = !job.prefer_bilinear && factor.Active() &&
                       VideoCore::Upscaler::Effective() == Settings::Upscaler::Auto;
     const char* stage = nullptr;
