@@ -3239,6 +3239,9 @@ void MainWindow::OnEmulationStopped() {
         return;
     }
     queued_guest_requests.clear();
+    if (render_window != nullptr) {
+        render_window->AdvanceGuestGeneration();
+    }
     HideFullscreen();
     shutdown_timer.stop();
     emu_terminate_timer.stop();
