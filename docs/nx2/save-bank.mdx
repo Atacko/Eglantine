@@ -64,8 +64,23 @@ python3 -I tools/nx2/benchmark.py \
   --games-dir "$HOME/Nextcloud/SwitchGames" --case oot-hyrule-field-01
 ```
 
-Other games have benchmark presets or starter cases in the runner but no
+Mario Kart World has course presets and starter cases in the runner but no
 published bank suite yet. See the table below for the current packaging status.
+
+### Splatoon Raiders
+
+Program ID `0400380020056000`. The
+[suite](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400380020056000)
+contains one late-game `save.dat` export from the Hideout hub, with the Treasure
+Map unlocked for Alphreydo (Aphreydo) Buried Ruins on Spata Island and Bowtlode
+Temple. It is the save submitted for the temple discoloration investigation.
+The case injects `scenes/hideout-hub/save/`, presses `ZL + ZR` at the title
+screen, waits for the hub `Menu` prompt, and holds neutral for 600 presents.
+
+The game version and boot timing have not been verified; check `start.png`
+before comparing results. The scene README records the two discoloration
+reproduction routes: visiting Alphreydo and exiting (Variation A), or beating
+Alphreydo and visiting Bowtlode (Variation B).
 
 ## Add or fill in a game folder
 
@@ -208,10 +223,15 @@ permission to redistribute.
 | --- | --- | --- | --- |
 | The Legend of Zelda: Ocarina of Time | `0400486024DEC000` | 15 exports, six load-menu entries each; default camera sweep | [Docs repository suite](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000); no ZIP release |
 | Mario Kart World | `0400C3F00006E000` | Starter case only: profile ready to enter Mushroom Cup | Not published |
-| Splatoon Raiders | `0400380020056000` | Starter case only: opening island after the motion-aim tutorial | Not published |
+| Splatoon Raiders | `0400380020056000` | 1 export: late-game Hideout hub save with Alphreydo and Bowtlode access; stationary 600-present route | [Docs repository suite](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400380020056000); no ZIP release |
 
 For Ocarina of Time, open
 `benchmark-saves/0400486024DEC000/suite.json` from the docs checkout, or enable
 the launcher's GitHub bank once the folder is published. Try
 `oot-hyrule-field-01` and verify the start screenshot before running the full
 180-trial matrix.
+
+For Splatoon Raiders, open
+`benchmark-saves/0400380020056000/suite.json` from the docs checkout, point
+**Games directory** at the folder containing `SplatoonRaiders/SR.nup`, and
+verify `start.png` shows the Hideout hub before using the results.
