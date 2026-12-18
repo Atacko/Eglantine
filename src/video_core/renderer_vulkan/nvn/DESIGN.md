@@ -917,10 +917,13 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
   vectors of another size than the input, with a colour range that does not match the depth direction (HDR with
   inverted depth or LDR with standard depth), and with images too small for its six mip levels
   (`Fsr3Gpu::SupportsSize`). A refused job is enlarged with FSR1 or copied 1:1. After a failed evaluation the
-  context drops every FSR 3.1 history and stays on that fallback. `EDEN_NX2_DLSS_REPLACEMENT=fsr` skips DLSS,
-  `fsr1` skips FSR 3.1 as well. A game network whose input has the size of a DLSS output of the same frame only
-  enlarges an upscaled image and is replaced by a bilinear copy (`prefer_bilinear`, `IsUpscaledSize`). The size
-  decides, not the image, because the game draws post-processing and UI into another image in between.
+  context drops every FSR 3.1 history and stays on that fallback. A history that no evaluation used for 600
+  presents is dropped too, because finalizing a game network does not reach the replay. The colour history is
+  scaled by the change in the game's pre-exposure. `EDEN_NX2_DLSS_REPLACEMENT=fsr` skips DLSS,
+  `fsr1` skips FSR 3.1 as well. A game network whose input has the size of a DLSS output of the same frame is
+  assumed to enlarge an upscaled image and is replaced by a bilinear copy (`prefer_bilinear`, `IsUpscaledSize`).
+  This is a heuristic: an unrelated input of the same size matches as well. The image itself cannot decide,
+  because the game draws post-processing and UI into another image in between.
 - **Failure modes.** A twin image that cannot be created makes the pass guest-sized (`RevertTargetScale`,
   logged); a failed downscale logs once and the reader sees the stale guest-sized image. Counters in the
   `rescale_*` TSV rows: scaled passes, guest-sized passes of an active setting, downscale / upscale blits,

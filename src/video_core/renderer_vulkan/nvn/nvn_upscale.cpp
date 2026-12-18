@@ -571,7 +571,6 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
         return false;
     }
     Fsr3Gpu::Viewport& state = impl.game_fsr3[job.viewport];
-    const u32 evaluation = impl.game_fsr3_evaluations++;
     const auto now = std::chrono::steady_clock::now();
     const f32 frame_time_ms =
         state.has_last_time
@@ -598,6 +597,7 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
         .jitter = {job.jitter[0], job.jitter[1]},
         .motion_vector_uv_scale = {job.motion_scale[0], job.motion_scale[1]},
         .frame_time_ms = frame_time_ms,
+        .pre_exposure = job.pre_exposure,
         .reset = reset,
         .sharpen = sharpen,
         .sharpness = 1.0f - stops / 2.0f,
@@ -627,16 +627,7 @@ bool DrawContext::EvaluateFsr3(const UpscaleJob& job,
     }
     state.last_time = now;
     state.has_last_time = true;
-    state.last_evaluation = evaluation;
-    if (impl.game_fsr3.size() > 8) {
-        for (auto it = impl.game_fsr3.begin(); it != impl.game_fsr3.end();) {
-            if (evaluation - it->second.last_evaluation > 600) {
-                it = impl.game_fsr3.erase(it);
-            } else {
-                ++it;
-            }
-        }
-    }
+    state.last_present = impl.presents_recorded;
 
     Texture& output_texture = *job.output.texture;
     host->HostTransition(*output_texture.storage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);

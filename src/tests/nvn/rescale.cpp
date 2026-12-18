@@ -620,6 +620,20 @@ TEST_CASE("Upscaler: FSR 3.1 needs images with a full mip pyramid", "[nvn][upsca
     CHECK_FALSE(Fsr3Gpu::SupportsSize({1, 720}, {1920, 1080}));
 }
 
+TEST_CASE("Upscaler: FSR 3.1 ignores an unusable pre-exposure", "[nvn][upscale]") {
+    CHECK(Fsr3Gpu::UsablePreExposure(2.0f) == 2.0f);
+    CHECK(Fsr3Gpu::UsablePreExposure(0.0f) == 1.0f);
+    CHECK(Fsr3Gpu::UsablePreExposure(-1.0f) == 1.0f);
+    CHECK(Fsr3Gpu::UsablePreExposure(std::numeric_limits<f32>::infinity()) == 1.0f);
+    CHECK(Fsr3Gpu::UsablePreExposure(std::numeric_limits<f32>::quiet_NaN()) == 1.0f);
+}
+
+TEST_CASE("Upscaler: an FSR 3.1 history is dropped once no present used it", "[nvn][upscale]") {
+    CHECK_FALSE(Fsr3Gpu::IsIdle(100, 100));
+    CHECK_FALSE(Fsr3Gpu::IsIdle(100, 100 + Fsr3Gpu::IDLE_PRESENTS));
+    CHECK(Fsr3Gpu::IsIdle(100, 101 + Fsr3Gpu::IDLE_PRESENTS));
+}
+
 TEST_CASE("Rescale: OoT's scene twin is taken by the upscaler at 2X and 3X", "[nvn][rescale][dlaa]") {
     using VideoCore::Upscaler::Backend;
     using VideoCore::Upscaler::PromoteNearNativeToDlaa;

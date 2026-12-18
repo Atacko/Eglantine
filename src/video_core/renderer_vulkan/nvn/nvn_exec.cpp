@@ -7944,6 +7944,9 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
         return result;
     }();
     const u64 present_index = ++impl.presents_recorded;
+    std::erase_if(impl.game_fsr3, [present_index](const auto& entry) {
+        return Fsr3Gpu::IsIdle(entry.second.last_present, present_index);
+    });
     if (impl.costsplit) {
         impl.costsplit->OnPresent(present_index);
     }

@@ -8,6 +8,7 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -43,6 +44,15 @@ public:
                PyramidLevels(ImageCapacity(render, upscale)) >= PYRAMID_MIPS;
     }
 
+    static constexpr u64 IDLE_PRESENTS = 600;
+
+    [[nodiscard]] static constexpr bool IsIdle(u64 last_present, u64 present) noexcept {
+        return present - last_present > IDLE_PRESENTS;
+    }
+    [[nodiscard]] static constexpr f32 UsablePreExposure(f32 value) noexcept {
+        return value > 0.0f && value <= (std::numeric_limits<f32>::max)() ? value : 1.0f;
+    }
+
     enum class Profile : u8 {
         HdrReversedDepth = 0,
         LdrStandardDepth = 1,
@@ -57,6 +67,7 @@ public:
         std::array<f32, 2> jitter{};
         std::array<f32, 2> motion_vector_uv_scale{};
         f32 frame_time_ms{};
+        f32 pre_exposure{1.0f};
         bool reset{};
         bool sharpen{};
         f32 sharpness{};
@@ -72,11 +83,12 @@ public:
         std::array<s32, 2> previous_render_size{};
         std::array<s32, 2> previous_upscale_size{};
         std::array<f32, 2> previous_jitter{};
+        f32 previous_pre_exposure{1.0f};
         f32 jitter_phase_count{};
         f32 frame_index{};
         u32 frame_parity{};
         bool first_execution{true};
-        u32 last_evaluation{};
+        u64 last_present{};
         std::chrono::steady_clock::time_point last_time{};
         bool has_last_time{};
     };

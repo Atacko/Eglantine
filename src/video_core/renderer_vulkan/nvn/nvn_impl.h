@@ -728,7 +728,6 @@ struct Context::Impl {
     bool game_dlss_failed{};
     std::unique_ptr<Fsr3Gpu> fsr3_gpu;
     std::unordered_map<u32, Fsr3Gpu::Viewport> game_fsr3;
-    u32 game_fsr3_evaluations{};
     bool game_fsr3_failed{};
     std::vector<VideoCore::Upscaler::Rect> game_dlss_outputs;
     bool ndsr_upscaled_since_present{};

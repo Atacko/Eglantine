@@ -532,7 +532,9 @@ VkImage Fsr3Gpu::Record(vk::CommandBuffer cmd, Profile profile, Viewport& viewpo
     }
     constants.jitter_phase_count = viewport.jitter_phase_count;
     constants.delta_time = std::clamp(in.frame_time_ms / 1000.0f, 0.0f, 1.0f);
-    constants.delta_pre_exposure = 1.0f;
+    const f32 pre_exposure = UsablePreExposure(in.pre_exposure);
+    constants.delta_pre_exposure =
+        reset ? 1.0f : UsablePreExposure(pre_exposure / viewport.previous_pre_exposure);
     constants.view_space_to_meters = 1.0f;
     viewport.frame_index = reset ? 0.0f : viewport.frame_index + 1.0f;
     constants.frame_index = viewport.frame_index;
@@ -544,6 +546,7 @@ VkImage Fsr3Gpu::Record(vk::CommandBuffer cmd, Profile profile, Viewport& viewpo
     viewport.previous_render_size = constants.render_size;
     viewport.previous_upscale_size = constants.upscale_size;
     viewport.previous_jitter = in.jitter;
+    viewport.previous_pre_exposure = pre_exposure;
 
     const u32 spd_groups_x = (in.render_size.width - 1) / 64 + 1;
     const u32 spd_groups_y = (in.render_size.height - 1) / 64 + 1;
