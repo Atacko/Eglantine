@@ -386,3 +386,7 @@ Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
 ## Page-tracked texture uploads skip coherency hashing
 
 `UploadStorage` hashes the whole guest image and samples 256 lines so later checks can tell whether the CPU changed it. When the page tracker covers the upload range, the storage is registered and its pages are armed before the upload, so the initial hash and sample are redundant: the generation baseline already marks the uploaded bytes, and any later CPU write breaks that trust. The storage records this state instead of hashing; a check that loses trust forces one conservative upload. On the Ocarina of Time Hyrule Field route this removed the upload log's `hash` time for the tracked textures (smart BC scan: about 2.6 s of hashing before, 0 after). The nvn memory coherency tests pass.
+
+## NVN buffer span tracking
+
+`Recorder::BufferInitialize` and `BufferFinalize` used chunk vectors and removed a finalised buffer by scanning every span in each covered chunk under the recorder span lock. During Ocarina of Time Hyrule Field streaming, emulated CPU cores freed and recreated buffers in parallel and stopped in `BufferFinalize`/`BufferInitialize` on that lock for most of the route. Chunk spans and large spans are now keyed by buffer serial, so finalisation erases in O(1) without scanning the chunk. On the OOT Hyrule Field route, HLE presents/s rose from 25.00 to 29.34 and median game FPS from 27.54 to 33.74 (route elapsed 130.6 s to 127.2 s).
