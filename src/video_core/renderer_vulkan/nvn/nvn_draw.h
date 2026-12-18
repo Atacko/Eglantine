@@ -822,6 +822,9 @@ private:
     mutable bool pass_key_valid{false};
     mutable RenderPassKey cached_pass_key{};
     bool pass_open{false};
+    VkRenderPass pass_render_pass{VK_NULL_HANDLE};
+    u32 pass_color_attachments{0};
+    VkSampleCountFlagBits pass_samples{VK_SAMPLE_COUNT_1_BIT};
     bool pass_read_only_depth{};
     bool pass_has_color{false};
     bool pass_has_depth{false};

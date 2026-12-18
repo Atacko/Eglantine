@@ -390,3 +390,7 @@ Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
 ## NVN buffer span tracking
 
 `Recorder::BufferInitialize` and `BufferFinalize` used chunk vectors and removed a finalised buffer by scanning every span in each covered chunk under the recorder span lock. During Ocarina of Time Hyrule Field streaming, emulated CPU cores freed and recreated buffers in parallel and stopped in `BufferFinalize`/`BufferInitialize` on that lock for most of the route. Chunk spans and large spans are now keyed by buffer serial, so finalisation erases in O(1) without scanning the chunk. On the OOT Hyrule Field route, HLE presents/s rose from 25.00 to 29.34 and median game FPS from 27.54 to 33.74 (route elapsed 130.6 s to 127.2 s).
+
+## NVN mesh-task indirect conversion inside the pass
+
+`DrawContext::DrawMeshTasksIndirect` used to end the draw pass and run the compute mesh-indirect converter whenever a draw needed converted task parameters. `MeshIndirectGpu::RecordGraphicsConvert` now records a discarded point-list vertex draw inside the open render pass, writing the converted commands and draw parameters before the mesh-task draw. The compute path remains for draws with no open render pass or with debug tracing enabled. The converter is keyed by render pass, colour attachment count and sample count; the new unit test `NVN mesh indirect: in-pass graphics conversion writes commands and parameters` checks command and parameter output, and the OOT Hyrule Field route render-pass break count roughly halved with a visually unchanged scene.

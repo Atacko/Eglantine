@@ -23,6 +23,7 @@
 #include "video_core/nvn/timestamp_mode.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
 #include "video_core/renderer_vulkan/nvn/nvn_counters.h"
+#include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_instance.h"
 #include "video_core/vulkan_common/vulkan_library.h"
@@ -1308,4 +1309,211 @@ TEST_CASE("NVN indirect: a timestamp report inside an open render pass is writte
             WARN("host import unavailable: the reports ran on the mirror path only");
         }
     }
+}
+
+TEST_CASE("NVN mesh indirect: in-pass graphics conversion writes commands and parameters",
+          "[nvn]") {
+    using namespace Vulkan;
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const Device& device = *vulkan->device;
+    if (!device.IsKhrPushDescriptorSupported() || device.MaxPushDescriptors() < 3) {
+        SKIP("the device cannot run push descriptor conversion");
+    }
+    VmaAllocator vma = device.CreateThreadSafeAllocator();
+    struct VmaGuard {
+        VmaAllocator allocator;
+        ~VmaGuard() {
+            vmaDestroyAllocator(allocator);
+        }
+    } vma_guard{vma};
+    MemoryAllocator allocator(device, vma);
+    const auto make_buffer = [&](u64 size) {
+        return allocator.CreateBuffer(
+            VkBufferCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .size = size,
+                .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .queueFamilyIndexCount = 0,
+                .pQueueFamilyIndices = nullptr,
+            },
+            MemoryUsage::Upload);
+    };
+    constexpr u32 draws = 2;
+    constexpr u32 stride = 16;
+    constexpr u32 max_groups = 100000;
+    vk::Buffer source = make_buffer(draws * stride);
+    std::array<u32, 8> source_words{};
+    std::memcpy(&source_words[0], std::array<u32, 3>{4, 2, 3}.data(), 12);
+    std::memcpy(&source_words[4], std::array<u32, 3>{7, 0, 1}.data(), 12);
+    std::memcpy(source.Mapped().data(), source_words.data(), sizeof(source_words));
+    source.Flush();
+    vk::Buffer destination = make_buffer(draws * 12);
+    vk::Buffer parameters = make_buffer(draws * 16);
+    std::memset(destination.Mapped().data(), 0xCC, draws * 12);
+    destination.Flush();
+    std::memset(parameters.Mapped().data(), 0xDD, draws * 16);
+    parameters.Flush();
+
+    constexpr u32 size = 64;
+    vk::Image image = allocator.CreateImage(VkImageCreateInfo{
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .extent = {size, size, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+        .queueFamilyIndexCount = 0,
+        .pQueueFamilyIndices = nullptr,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    });
+    const vk::Device& logical = device.GetLogical();
+    vk::ImageView view = logical.CreateImageView({
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .image = *image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .components{},
+        .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+    });
+    const VkAttachmentDescription attachment{
+        .flags = 0,
+        .format = VK_FORMAT_R8G8B8A8_UNORM,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+        .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+        .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    };
+    const VkAttachmentReference reference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    const VkSubpassDescription subpass{
+        .flags = 0,
+        .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+        .inputAttachmentCount = 0,
+        .pInputAttachments = nullptr,
+        .colorAttachmentCount = 1,
+        .pColorAttachments = &reference,
+        .pResolveAttachments = nullptr,
+        .pDepthStencilAttachment = nullptr,
+        .preserveAttachmentCount = 0,
+        .pPreserveAttachments = nullptr,
+    };
+    vk::RenderPass render_pass = logical.CreateRenderPass({
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .attachmentCount = 1,
+        .pAttachments = &attachment,
+        .subpassCount = 1,
+        .pSubpasses = &subpass,
+        .dependencyCount = 0,
+        .pDependencies = nullptr,
+    });
+    const VkImageView attachment_view = *view;
+    vk::Framebuffer framebuffer = logical.CreateFramebuffer({
+        .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .renderPass = *render_pass,
+        .attachmentCount = 1,
+        .pAttachments = &attachment_view,
+        .width = size,
+        .height = size,
+        .layers = 1,
+    });
+    Vulkan::Nvn::MeshIndirectGpu converter(device);
+    vk::CommandPool pool = logical.CreateCommandPool({
+        .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .queueFamilyIndex = device.GetGraphicsFamily(),
+    });
+    vk::CommandBuffers buffers = pool.Allocate(1);
+    const VkCommandBuffer raw = buffers[0];
+    const vk::CommandBuffer cmd{raw, device.GetDispatchLoader()};
+    cmd.Begin({
+        .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+        .pNext = nullptr,
+        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+        .pInheritanceInfo = nullptr,
+    });
+    cmd.BeginRenderPass(
+        {
+            .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            .pNext = nullptr,
+            .renderPass = *render_pass,
+            .framebuffer = *framebuffer,
+            .renderArea = {{0, 0}, {size, size}},
+            .clearValueCount = 0,
+            .pClearValues = nullptr,
+        },
+        VK_SUBPASS_CONTENTS_INLINE);
+    const bool converted = converter.RecordGraphicsConvert(
+        cmd, *render_pass, 1, VK_SAMPLE_COUNT_1_BIT, *source, 0, stride, draws, 3, max_groups,
+        *destination, 0, *parameters, 0);
+    REQUIRE(converted);
+    cmd.EndRenderPass();
+    const VkMemoryBarrier barrier{
+        .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .pNext = nullptr,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+    };
+    cmd.PipelineBarrier(VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+                        barrier);
+    cmd.End();
+    vk::Fence fence = logical.CreateFence({
+        .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+    });
+    const VkSubmitInfo submit{
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+        .pNext = nullptr,
+        .waitSemaphoreCount = 0,
+        .pWaitSemaphores = nullptr,
+        .pWaitDstStageMask = nullptr,
+        .commandBufferCount = 1,
+        .pCommandBuffers = &raw,
+        .signalSemaphoreCount = 0,
+        .pSignalSemaphores = nullptr,
+    };
+    {
+        std::scoped_lock lock{vulkan->submit_mutex};
+        REQUIRE(device.GetGraphicsQueue().Submit(submit, *fence) == VK_SUCCESS);
+    }
+    REQUIRE(fence.Wait() == VK_SUCCESS);
+    destination.Invalidate();
+    parameters.Invalidate();
+    const auto* out = reinterpret_cast<const u32*>(destination.Mapped().data());
+    const auto* params = reinterpret_cast<const u32*>(parameters.Mapped().data());
+    CHECK(out[0] == 24);
+    CHECK(out[1] == 1);
+    CHECK(out[2] == 1);
+    CHECK(out[3] == 0);
+    CHECK(out[4] == 0);
+    CHECK(out[5] == 0);
+    CHECK(params[0] == 0);
+    CHECK(params[1] == 4);
+    CHECK(params[2] == 2);
+    CHECK(params[3] == 3);
+    CHECK(params[4] == 0);
+    CHECK(params[5] == 7);
+    CHECK(params[6] == 0);
+    CHECK(params[7] == 1);
 }
