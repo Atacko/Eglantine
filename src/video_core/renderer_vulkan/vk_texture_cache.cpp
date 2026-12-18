@@ -2038,6 +2038,11 @@ bool TextureCacheRuntime::UpscaleWithCameraMotion(Framebuffer* dst_framebuffer,
 #endif
 }
 
+void TextureCacheRuntime::ResetTemporalHistory() {
+    temporal_history_stale = true;
+    fsr3_last_evaluation.reset();
+}
+
 bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageView& dst,
                                           ImageView& input_color, ImageView& motion_vectors,
                                           ImageView* depth, std::array<u32, 2> render_size,
@@ -2054,7 +2059,7 @@ bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageVie
         MaxwellToVK::SurfaceFormat(device, FormatType::Optimal, false, dst.format).format;
     const VkExtent2D extent = dst_framebuffer->RenderArea();
     constexpr VkFormat history_format = VK_FORMAT_R16G16B16A16_SFLOAT;
-    bool reset = false;
+    bool reset = std::exchange(temporal_history_stale, false);
     if (!temporal_history.images[0] || temporal_history.format != format ||
         temporal_history.extent.width != extent.width ||
         temporal_history.extent.height != extent.height) {

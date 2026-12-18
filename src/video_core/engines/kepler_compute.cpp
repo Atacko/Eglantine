@@ -1640,6 +1640,9 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
     if (shared_exponent_input) {
         VideoCommon::g_blit_source_format = VideoCore::Surface::PixelFormat::E5B9G9R9_FLOAT;
     }
+    if (partial_rect) {
+        rasterizer->ResetTemporalUpscaleHistory();
+    }
     const bool temporal = !partial_rect && upscale_temporally();
     const bool done = temporal || rasterizer->AccelerateSurfaceCopy(source, surface(*output), config);
     VideoCommon::g_blit_source_format.reset();
