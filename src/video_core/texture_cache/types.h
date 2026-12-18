@@ -59,6 +59,7 @@ enum class RelaxedOptions : u32 {
     ForceBrokenViews = 1 << 3,
     SingleLayerStride = 1 << 4,
     RenderTarget = 1 << 5,
+    RequireBlockLayout = 1 << 6,
 };
 DECLARE_ENUM_FLAG_OPERATORS(RelaxedOptions)
 

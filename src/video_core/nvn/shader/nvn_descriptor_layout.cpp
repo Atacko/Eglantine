@@ -92,9 +92,22 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
         result.texture = primary_ref;
     }
     if (count > 1) {
-        if (size_shift != 3) {
+        bool uniform_array{};
+        if (result.texture.source == HandleSource::UniformBuffer) {
+            result.texture.element_stride = 1U << size_shift;
+            uniform_array = true;
+        }
+        if (result.sampler.source == HandleSource::UniformBuffer) {
+            result.sampler.element_stride = 1U << size_shift;
+            uniform_array = true;
+        }
+        if (!uniform_array && size_shift != 3) {
             return fail(fmt::format("handle array element size {} is not {}", 1U << size_shift,
                                     HandleStride));
+        }
+        if (result.texture.source == HandleSource::UniformBuffer &&
+            result.sampler.source == HandleSource::SeparateSampler) {
+            result.sampler.per_element = false;
         }
         for (const HandleRef* ref : {&result.texture, &result.sampler}) {
             if (ref->source == HandleSource::None) {

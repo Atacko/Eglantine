@@ -42,6 +42,7 @@ struct HostTranslateInfo {
     bool single_lane_geometry_subgroups{};
     bool nvn_bindless_table{};
     bool emulated_bindless_table{};
+    bool support_handle_table_arrays{};
     bool nvn_raw_global_memory{};
     bool nvn_raw_global_unbiased_tracking{};
     bool nvn_raw_global_table_ssbo{};

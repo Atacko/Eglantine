@@ -328,6 +328,7 @@ VC::DescriptorLayout PipelineCache::Impl::MergeLayouts(
         merged.uses_raw_global_memory |= slice.uses_raw_global_memory;
         merged.stores_raw_global_memory |= slice.stores_raw_global_memory;
         merged.requires_guest_warp |= slice.requires_guest_warp;
+        merged.uses_cooperative_matrix |= slice.uses_cooperative_matrix;
         merged.uses_bindless_table |= slice.uses_bindless_table;
         merged.bindless_types_mask |= slice.bindless_types_mask;
         raw_stores_not_through |=
@@ -626,7 +627,10 @@ std::shared_ptr<ComputePipeline> PipelineCache::Impl::AssembleCompute(
                     {
                         .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                         .pNext = guest_warp ? &subgroup_size_ci : nullptr,
-                        .flags = 0,
+                        .flags = record.layout.uses_cooperative_matrix
+                                     ? VkPipelineShaderStageCreateFlags{
+                                           VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT}
+                                     : VkPipelineShaderStageCreateFlags{},
                         .stage = VK_SHADER_STAGE_COMPUTE_BIT,
                         .module = *shader_module,
                         .pName = "main",

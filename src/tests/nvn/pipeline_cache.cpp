@@ -3888,7 +3888,7 @@ TEST_CASE("GPL: loading the disk cache respects driver cache and optimization po
     }
 }
 
-TEST_CASE("GPL: the preload compiles the library parts of the cached shader sets", "[nvn]") {
+TEST_CASE("GPL: the preload warms parts only after a live fast link", "[nvn]") {
     const auto vulkan = MakeHeadlessVulkanWithGpl();
     if (!vulkan || !vulkan->device->IsExtGraphicsPipelineLibrarySupported()) {
         SKIP("no Vulkan device with VK_EXT_graphics_pipeline_library");
@@ -3922,12 +3922,12 @@ TEST_CASE("GPL: the preload compiles the library parts of the cached shader sets
         cold.Flush();
     }
 
-    SECTION("one shader set is warmed; the first run-time pipeline of it links cached parts") {
+    SECTION("a warm driver cache warms nothing until a new state links parts on demand") {
         PipelineCache warm{*vulkan->device, options};
         warm.Flush();
         auto stats = warm.Stats();
         REQUIRE(stats.loaded == RECORDS);
-        REQUIRE(stats.gpl_shader_sets_warmed == 1);
+        REQUIRE(stats.gpl_shader_sets_warmed == 0);
         REQUIRE(stats.compiled_at_runtime == 0);
         REQUIRE(stats.gpl_fast_links == 0);
         REQUIRE(stats.gpl_cached_links == 0);
@@ -3945,10 +3945,9 @@ TEST_CASE("GPL: the preload compiles the library parts of the cached shader sets
         REQUIRE(pipeline != nullptr);
         REQUIRE(pipeline->fast_linked);
         stats = warm.Stats();
-        REQUIRE(stats.gpl_translations_reused == 1);
-        if (pipeline->dynamic_fixed) {
-            REQUIRE(stats.gpl_cached_links == 1);
-        }
+        CHECK(stats.gpl_fast_links == 1);
+        CHECK(stats.gpl_translations_reused == 0);
+        CHECK(stats.gpl_cached_links == 0);
     }
     SECTION("pipeline library off: the preload warms nothing") {
         options.graphics_pipeline_library = false;

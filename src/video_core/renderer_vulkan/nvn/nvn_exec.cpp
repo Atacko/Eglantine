@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <span>
@@ -1435,9 +1436,18 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
     u64 trusted = 0;
     u64 gpu_owned = 0;
     bool dirty = false;
+    u64 arm_first = ~u64{0};
+    u64 arm_last = 0;
+    const auto flush_arm = [&] {
+        if (arm_first != ~u64{0}) {
+            impl.ArmPoolMirrorPages(pool, arm_first, arm_last);
+            arm_first = ~u64{0};
+        }
+    };
     for (u64 index = first; index <= last_page; ++index) {
         if (no_epoch_check && (index & 63) == 0 && index + 63 <= last_page &&
             pool.mirror_trusted_bits[static_cast<size_t>(index >> 6)] == ~u64{0}) {
+            flush_arm();
             trusted += 64;
             index += 63;
             continue;
@@ -1448,14 +1458,17 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
             (pool.raw_written_through ? page.raw_epoch >= pool.split_raw_epoch_unaliased_seen
                                       : page.raw_epoch == pool.split_raw_epoch_seen);
         if (page.valid && page.checked == stamp && current_epoch) {
+            flush_arm();
             continue;
         }
         if (page.valid && page.trusted && current_epoch) {
+            flush_arm();
             ++trusted;
             continue;
         }
         const auto coverage = MirrorPageWrites(pool, index, writes);
         if (coverage == MirrorWriteCoverage::Full) {
+            flush_arm();
             const u64 skip_last =
                 writes.full_range.second >= pool.size
                     ? last_page
@@ -1474,7 +1487,12 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
                                 page.raw_epoch == impl.mirror_raw_write_epoch);
         if (page.valid && hash_fresh) {
             if (settled) {
-                impl.ArmPoolMirrorPages(pool, index, index);
+                if (arm_first == ~u64{0}) {
+                    arm_first = index;
+                }
+                arm_last = index;
+            } else {
+                flush_arm();
             }
             ++hashed;
             if (page.hash == GuestPageHash(pool, index)) {
@@ -1488,6 +1506,7 @@ bool Recorder::MirrorNeedsUpload(Pool& pool, u64 offset, u64 size) {
         dirty = true;
         break;
     }
+    flush_arm();
     if (hashed != 0) {
         impl.stats.mirror_pages_hashed.fetch_add(hashed, std::memory_order_relaxed);
     }
@@ -1646,6 +1665,28 @@ void Recorder::UploadRanges(std::span<const MirrorUploadSpan> ranges) {
     if (mirror_batch_scratch.empty()) {
         return;
     }
+    std::ranges::sort(mirror_batch_scratch, [](const MirrorBatchPart& a, const MirrorBatchPart& b) {
+        if (a.pool != b.pool) {
+            return std::less<const Pool*>{}(a.pool, b.pool);
+        }
+        return a.begin < b.begin;
+    });
+    size_t merged_parts = 0;
+    copied = 0;
+    for (const MirrorBatchPart& part : mirror_batch_scratch) {
+        if (merged_parts != 0) {
+            MirrorBatchPart& back = mirror_batch_scratch[merged_parts - 1];
+            if (back.pool == part.pool && part.begin <= back.end) {
+                back.end = (std::max)(back.end, part.end);
+                continue;
+            }
+        }
+        mirror_batch_scratch[merged_parts++] = part;
+    }
+    mirror_batch_scratch.resize(merged_parts);
+    for (const MirrorBatchPart& part : mirror_batch_scratch) {
+        copied += part.end - part.begin;
+    }
     const bool had_full_deferred = DeferredCoversFullTransfer(VK_ACCESS_TRANSFER_WRITE_BIT);
     bool gpu_source = false;
     for (const MirrorBatchPart& part : mirror_batch_scratch) {
@@ -1674,26 +1715,7 @@ void Recorder::UploadRanges(std::span<const MirrorUploadSpan> ranges) {
         cmd.PipelineBarrier(ALL_STAGES, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, pre_barrier);
     }
     VC::GuestMemory* memory = impl.guest.load(std::memory_order_acquire);
-    for (size_t i = 0; i < mirror_batch_scratch.size(); ++i) {
-        const MirrorBatchPart& part = mirror_batch_scratch[i];
-        bool overlaps_earlier = false;
-        for (size_t prev = 0; prev < i; ++prev) {
-            const MirrorBatchPart& prior = mirror_batch_scratch[prev];
-            if (prior.pool == part.pool && prior.begin < part.end && part.begin < prior.end) {
-                overlaps_earlier = true;
-                break;
-            }
-        }
-        if (overlaps_earlier) {
-            const VkMemoryBarrier waw{
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                .pNext = nullptr,
-                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-                .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            };
-            cmd.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                                waw);
-        }
+    for (const MirrorBatchPart& part : mirror_batch_scratch) {
         if (part.pool->split_runs.empty()) {
             const u64 length = part.end - part.begin;
             const StagingRange staging = AllocStaging(length, 64);
@@ -2426,6 +2448,7 @@ void Recorder::NoteGpuWrite(Storage& s) {
         }
     }
     s.origin = StorageOrigin::Gpu;
+    s.coherency_unhashed = false;
     if (!std::exchange(s.contents_valid, true)) {
         impl.NoteBindlessStorageChanged(s);
     }
@@ -2649,6 +2672,7 @@ void Recorder::UploadStorage(Storage& s) {
     const bool again = s.origin != StorageOrigin::None || s.force_upload;
     s.force_upload = false;
     s.force_check = false;
+    s.coherency_unhashed = false;
     if (s.samples != VK_SAMPLE_COUNT_1_BIT) {
         return;
     }
@@ -2749,8 +2773,17 @@ void Recorder::UploadStorage(Storage& s) {
     const auto log_planned = std::chrono::steady_clock::now();
     if (cpu_visible) {
         const auto begin = std::chrono::steady_clock::now();
-        s.guest_hash = HashGuestBytes(data, size);
-        s.sample_hash = SampleGuestBytes(data, size, impl.mario_kart_world);
+        const bool tracked_upload = upload_tracked_pool != 0;
+        if (tracked_upload) {
+            s.guest_hash = 0;
+            s.sample_hash = 0;
+            s.coherency_unhashed = true;
+        } else {
+            s.guest_hash = HashGuestBytes(data, size);
+            s.sample_hash = SampleGuestBytes(data, size, impl.mario_kart_world);
+            s.coherency_unhashed = false;
+            impl.stats.hash_bytes.fetch_add(size, std::memory_order_relaxed);
+        }
         s.cpu_trusted_pool = upload_tracked_pool;
         s.cpu_trusted_gen = upload_tracked_gen;
         s.cpu_full_gen = upload_tracked_gen;
@@ -2760,7 +2793,6 @@ void Recorder::UploadStorage(Storage& s) {
                                  std::chrono::steady_clock::now() - begin)
                                  .count()),
             std::memory_order_relaxed);
-        impl.stats.hash_bytes.fetch_add(size, std::memory_order_relaxed);
     }
     const auto log_hashed = std::chrono::steady_clock::now();
     auto log_staged = log_hashed;
@@ -5899,6 +5931,16 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
         !ResolveRef(p.dst, dst, dst_owner, dst_level, dst_layer, "CopyTextureToTexture")) {
         return;
     }
+    Texture* const src_texture = FindTexture(p.src.serial);
+    Texture* const dst_texture = FindTexture(p.dst.serial);
+    if (src_texture == nullptr || dst_texture == nullptr) {
+        return;
+    }
+    const HostFormat src_view = src->host.bc_standin ? src->host : src_texture->host;
+    const HostFormat dst_view = dst->host.bc_standin ? dst->host : dst_texture->host;
+    const bool view_formats_differ = src_view.format != dst_view.format ||
+                                     src_view.format != src->host.format ||
+                                     dst_view.format != dst->host.format;
     if ((src->host.bc_standin && !PinStandin(*src, "CopyTextureToTexture")) ||
         (dst->host.bc_standin && !PinStandin(*dst, "CopyTextureToTexture"))) {
         Failed("CopyTextureToTexture", "a BC stand-in could not be recreated as BC3");
@@ -5932,9 +5974,9 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
     const bool mirror_y = (p.flags & static_cast<u32>(VC::NVNcopyFlags::MIRROR_Y_BIT)) != 0;
     const bool mirror = mirror_x || mirror_y;
     if (mirror && (src == dst || src->samples != VK_SAMPLE_COUNT_1_BIT ||
-                   dst->samples != VK_SAMPLE_COUNT_1_BIT || src->host.format != dst->host.format ||
-                   src->host.depth || src->host.stencil ||
-                   !impl.device.IsFormatSupported(src->host.format,
+                   dst->samples != VK_SAMPLE_COUNT_1_BIT || view_formats_differ ||
+                   src_view.depth || src_view.stencil ||
+                   !impl.device.IsFormatSupported(src_view.format,
                        VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT,
                        FormatType::Optimal))) {
         Unsupported("CopyTextureToTexture", "mirrored image copy needs distinct, blit-compatible color images");
@@ -5944,11 +5986,11 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
         Unsupported("CopyTextureToTexture", "sample counts differ");
         return;
     }
-    if (resolve && (src->host.depth || src->host.stencil || dst->host.depth || dst->host.stencil)) {
+    if (resolve && (src_view.depth || src_view.stencil || dst_view.depth || dst_view.stencil)) {
         Unsupported("Downsample", "depth/stencil multisample resolve");
         return;
     }
-    if (resolve && src->host.format != dst->host.format) {
+    if (resolve && (view_formats_differ || src->host.format != dst->host.format)) {
         Unsupported("Downsample", "resolve between different host formats");
         return;
     }
@@ -5972,8 +6014,9 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
         Failed("CopyTextureToTexture", "region outside the texture");
         return;
     }
-    const u32 width = (std::min)(sw, dst_extent.width - dx);
-    const u32 height = (std::min)(sh, dst_extent.height - dy);
+    const bool resized = sw != dw || sh != dh;
+    const u32 width = resized ? dw : (std::min)(sw, dst_extent.width - dx);
+    const u32 height = resized ? dh : (std::min)(sh, dst_extent.height - dy);
     const bool partial_bc_copy =
         src->host.bc_standin &&
         (!BcRegionAligned(sx, sy, width, height, src_extent.width, src_extent.height) ||
@@ -5984,6 +6027,42 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
     if (src_3d != dst_3d) {
         Unsupported("CopyTextureToTexture", "copy between 3D and layered textures");
         return;
+    }
+    bool scaled_compute = false;
+    if (view_formats_differ) {
+        scaled_compute =
+            !mirror && !resolve && src != dst && !src_3d && !dst_3d &&
+            src->samples == VK_SAMPLE_COUNT_1_BIT && dst->samples == VK_SAMPLE_COUNT_1_BIT &&
+            !src->host.bc_standin && !dst->host.bc_standin &&
+            !src_view.depth && !src_view.stencil && !dst_view.depth && !dst_view.stencil &&
+            !VideoCore::Surface::IsPixelFormatInteger(src_view.pixel_format) &&
+            !VideoCore::Surface::IsPixelFormatInteger(dst_view.pixel_format) &&
+            !VideoCore::Surface::IsPixelFormatSRGB(src_view.pixel_format) &&
+            !VideoCore::Surface::IsPixelFormatSRGB(dst_view.pixel_format) &&
+            dst_view.storage &&
+            ScaledCopyGpu::Supported(impl.device, src_view.format, dst_view.format);
+    }
+    if (resized) {
+        if (src_3d || dst_3d || src->samples != VK_SAMPLE_COUNT_1_BIT ||
+            dst->samples != VK_SAMPLE_COUNT_1_BIT || src->host.bc_standin ||
+            dst->host.bc_standin) {
+            Unsupported("CopyTextureToTexture",
+                        "scaled copy of 3D, multisampled or BC stand-in textures");
+            return;
+        }
+        if (view_formats_differ) {
+            if (!scaled_compute) {
+                Unsupported("CopyTextureToTexture",
+                            "scaled copy between these formats needs a shader conversion");
+                return;
+            }
+        } else if (!impl.device.IsFormatSupported(
+                       src->host.format,
+                       VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT,
+                       FormatType::Optimal)) {
+            Unsupported("CopyTextureToTexture", "scaled copy format cannot blit");
+            return;
+        }
     }
     const u32 src_first = src_3d ? src_layer : src_layer + sz;
     const u32 dst_first = dst_3d ? dst_layer : dst_layer + dz;
@@ -6069,7 +6148,44 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
         return;
     }
     EnsureContentsAs("CopyTextureToTexture", *src, false);
+    if (scaled_compute) {
+        if (!UpgradeImageCaps(*src, false, true) || !UpgradeImageCaps(*dst, true, true)) {
+            Failed("CopyTextureToTexture", "scaled copy images could not gain the needed views");
+            return;
+        }
+    }
     EnsureContentsAs("CopyTextureToTexture", *dst, dst_covered);
+    if (scaled_compute) {
+        ScaledCopyGpu* const copy = impl.ScaledCopy();
+        if (!copy) {
+            Failed("CopyTextureToTexture", "scaled copy pipeline is unavailable");
+            return;
+        }
+        PrepareImages({{src, VK_IMAGE_LAYOUT_GENERAL}, {dst, VK_IMAGE_LAYOUT_GENERAL}});
+        auto views = std::make_shared<std::vector<vk::ImageView>>();
+        views->reserve(2);
+        const auto view = [&](const Storage& storage, VkFormat format, u32 level, u32 first) {
+            views->push_back(impl.device.GetLogical().CreateImageView({
+                .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                .image = *storage.image,
+                .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+                .format = format,
+                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, first, layers},
+            }));
+            return **views->rbegin();
+        };
+        const VkImageView from = view(*src, src_view.format, src_level, src_first);
+        const VkImageView to = view(*dst, dst_view.format, dst_level, dst_first);
+        const bool linear_filter =
+            (p.flags & static_cast<u32>(VC::NVNcopyFlags::LINEAR_FILTER_BIT)) != 0;
+        copy->Record(Cmd(), from, to, {static_cast<s32>(sx), static_cast<s32>(sy)},
+                     {static_cast<s32>(sw), static_cast<s32>(sh)},
+                     {static_cast<s32>(dx), static_cast<s32>(dy)},
+                     {static_cast<s32>(dw), static_cast<s32>(dh)}, layers, linear_filter);
+        flight.keepalive.push_back(std::move(views));
+        MarkWritten(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
+        return;
+    }
     if (same) {
         PrepareImages({{src, VK_IMAGE_LAYOUT_GENERAL}});
     } else {
@@ -6097,14 +6213,14 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
             .srcSubresource = src_sub,
             .srcOffsets = {{static_cast<s32>(sx), static_cast<s32>(sy),
                             static_cast<s32>(src_3d ? sz : 0)},
-                           {static_cast<s32>(sx + width), static_cast<s32>(sy + height),
+                           {static_cast<s32>(sx + sw), static_cast<s32>(sy + sh),
                             static_cast<s32>((src_3d ? sz : 0) + depth)}},
             .dstSubresource = dst_sub,
-            .dstOffsets = {{static_cast<s32>(dx + (mirror_x ? width : 0)),
-                            static_cast<s32>(dy + (mirror_y ? height : 0)),
+            .dstOffsets = {{static_cast<s32>(dx + (mirror_x ? dw : 0)),
+                            static_cast<s32>(dy + (mirror_y ? dh : 0)),
                             static_cast<s32>(dst_3d ? dz : 0)},
-                           {static_cast<s32>(dx + (mirror_x ? 0 : width)),
-                            static_cast<s32>(dy + (mirror_y ? 0 : height)),
+                           {static_cast<s32>(dx + (mirror_x ? 0 : dw)),
+                            static_cast<s32>(dy + (mirror_y ? 0 : dh)),
                             static_cast<s32>((dst_3d ? dz : 0) + depth)}},
         };
         Cmd().BlitImage(*src->image, src_layout, *dst->image, dst_layout, region, VK_FILTER_NEAREST);
@@ -6119,6 +6235,25 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
             .extent = {width, height, depth},
         };
         Cmd().ResolveImage(*src->image, src_layout, *dst->image, dst_layout, region);
+    } else if (resized) {
+        const bool linear_filter =
+            (p.flags & static_cast<u32>(VC::NVNcopyFlags::LINEAR_FILTER_BIT)) != 0;
+        const bool filtered =
+            linear_filter && !src_view.depth && !src_view.stencil &&
+            !VideoCore::Surface::IsPixelFormatInteger(src_view.pixel_format) &&
+            impl.device.IsFormatSupported(src->host.format,
+                                          VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT,
+                                          FormatType::Optimal);
+        const VkImageBlit region{
+            .srcSubresource = src_sub,
+            .srcOffsets = {{static_cast<s32>(sx), static_cast<s32>(sy), 0},
+                           {static_cast<s32>(sx + sw), static_cast<s32>(sy + sh), 1}},
+            .dstSubresource = dst_sub,
+            .dstOffsets = {{static_cast<s32>(dx), static_cast<s32>(dy), 0},
+                           {static_cast<s32>(dx + dw), static_cast<s32>(dy + dh), 1}},
+        };
+        Cmd().BlitImage(*src->image, src_layout, *dst->image, dst_layout, region,
+                        filtered ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     } else {
         const VkImageCopy region{
             .srcSubresource = src_sub,

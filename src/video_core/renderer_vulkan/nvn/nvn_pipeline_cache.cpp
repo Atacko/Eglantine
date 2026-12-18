@@ -203,6 +203,7 @@ ByteBuffer RuntimeKey(u32 nvn_stage, const Shader::RuntimeInfo& info,
         }
     }
     buf.Add(info.per_primitive_generics.to_ulong());
+    buf.Add(info.mesh_has_task);
     buf.Add(bindings.unified);
     buf.Add(bindings.uniform_buffer);
     buf.Add(bindings.storage_buffer);
@@ -266,6 +267,9 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(profile.min_ssbo_alignment);
     buf.Add(profile.max_user_clip_distances);
     buf.Add(profile.support_raw_global_memory);
+    if (profile.support_cooperative_hmma) {
+        buf.Add(profile.support_cooperative_hmma);
+    }
     if (profile.mesh_global_load_output_parameters) {
         buf.Add(profile.mesh_global_load_output_parameters);
     }
@@ -276,6 +280,7 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(host.compute_storage64);
     buf.Add(host.support_float16);
     buf.Add(host.support_int64);
+    buf.Add(host.support_handle_table_arrays);
     buf.Add(host.max_per_stage_descriptor_sampled_images);
     buf.Add(host.max_per_stage_resources);
     buf.Add(host.max_descriptor_set_samplers);
@@ -847,11 +852,12 @@ struct PipelineCache::Impl::CachedStage {
 Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
     u32 nvn_stage, const Shader::IR::Program& program, const StageOutputs& previous,
     const TranslationState* translation, bool has_geometry,
-    const VC::TessellationMode* tessellation) {
+    const VC::TessellationMode* tessellation, bool has_task) {
     Shader::RuntimeInfo info;
     info.previous_stage_stores = previous.stores;
     info.previous_stage_legacy_stores_mapping = previous.legacy;
     info.per_primitive_generics = previous.per_primitive;
+    info.mesh_has_task = program.stage == Shader::Stage::Mesh && has_task;
     if (translation == nullptr) {
         return info;
     }
@@ -1052,7 +1058,8 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         const StageProgram& source = *in.programs[stage];
         Shader::IR::Program& program = programs[stage];
         const Shader::RuntimeInfo runtime_info =
-            MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry, tessellation);
+            MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry, tessellation,
+                            !is_compute && in.programs[STAGE_TASK] != nullptr);
         const auto runtime = RuntimeKey(stage, runtime_info, bindings, in.extra_key, mesh_registers);
         if (reuse) {
             std::shared_ptr<const CachedStage> cached;
@@ -1202,7 +1209,9 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         record->layout = std::move(layout);
         record->layout.requires_guest_warp =
             program.info.UsesWarpOps() &&
-            (!is_compute || tensor_lowering == VideoCommon::NativeTensorLowering::Compact);
+            (!is_compute || tensor_lowering == VideoCommon::NativeTensorLowering::Compact ||
+             program.info.uses_cooperative_matrix);
+        record->layout.uses_cooperative_matrix = program.info.uses_cooperative_matrix;
         record->has_program_constants = std::ranges::any_of(
             record->layout.bindings, [](const VC::DescriptorBinding& binding) {
                 return binding.role == VC::DescriptorRole::ProgramConstants;

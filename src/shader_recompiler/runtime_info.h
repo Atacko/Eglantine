@@ -130,6 +130,7 @@ struct RuntimeInfo {
     u32 mesh_task_offsets_binding{~0U};
     u32 mesh_task_args_binding{~0U};
     u32 mesh_task_payload_stride{};
+    bool mesh_has_task{};
 };
 
 }

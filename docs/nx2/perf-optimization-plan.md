@@ -358,3 +358,43 @@ GPU-bound iGPU.
 2. Keep normal page tracking. Revisit GPU-side report comparison if a profile shows material time in pending-report waits.
 3. The NVN mirror-pool cache and staging reuse, measured in MKW.
 4. Tier 4 as time allows.
+
+## Texture alias and empty-draw skips
+
+`TextureCache::SynchronizeAliases` returns without walking an image's alias list while no alias was modified after that image (`ImageBase::newest_alias_tick`), and direct draws with no vertices, or with no instances outside task/mesh pipelines, are skipped before pipeline, buffer and descriptor setup. `EDEN_NX2_ALIAS_TICK_SKIP=0` and `EDEN_NX2_SKIP_EMPTY_DRAW=0` restore the full paths for A/B runs. On the Donkey Kong Bananza opening tunnel route, the skips raised median game FPS from 22.72 to 24.90 and presents/s by 8.8% over two interleaved trials.
+
+
+## Fast and delta draws
+
+Draws that follow a draw of the same pipeline with only light changes in between keep the previous draw's views, samplers and texture-buffer bindings while resolving every buffer again; everything else bumps a serial and takes the full path. `EDEN_NX2_FAST_DRAW=0` restores full resolves for A/B runs and `EDEN_NX2_FAST_DRAW_VERIFY=1` resolves delta candidates in full and reports pipeline/view/sampler mismatches. On the Donkey Kong Bananza opening tunnel route, the verify run checked 430,189 draws with zero pipeline, view or sampler mismatches.
+
+## DMA writes that cover a whole tiled surface
+
+When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel
+of a single-layer, block-linear destination, `MaxwellDMA::CopyPitchToBlockLinear`
+swizzles the data into a write-only destination span (or a scratch buffer when
+the destination is not one host span) and invalidates the old image, instead
+of reading and flushing the existing GPU-written destination first. The old
+read could download a whole GPU texture before overwriting it. On the Donkey
+Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
+43.51 and presents/s from 27.79 to 43.90 in an interleaved run.
+
+## Smart BC classification of single-plane ASTC blocks
+
+`Tegra::Texture::ASTC::ClassifyChannels` checks each ASTC block's endpoint modes to choose the smallest stand-in format. Single-partition blocks only depend on the low 17 block bits, so the classifier now looks them up in a per-block-size table and keeps the bit-level path for multi-partition, dual-plane and error blocks. On the Ocarina of Time Hyrule Field route, the first smart BC scan window dropped from 1.96 s to 1.48 s, and a single run raised presents/s from 18.42 to 19.43 and lowered route elapsed from 16.10 s to 15.35 s.
+
+## Page-tracked texture uploads skip coherency hashing
+
+`UploadStorage` hashes the whole guest image and samples 256 lines so later checks can tell whether the CPU changed it. When the page tracker covers the upload range, the storage is registered and its pages are armed before the upload, so the initial hash and sample are redundant: the generation baseline already marks the uploaded bytes, and any later CPU write breaks that trust. The storage records this state instead of hashing; a check that loses trust forces one conservative upload. On the Ocarina of Time Hyrule Field route this removed the upload log's `hash` time for the tracked textures (smart BC scan: about 2.6 s of hashing before, 0 after). The nvn memory coherency tests pass.
+
+## NVN buffer span tracking
+
+`Recorder::BufferInitialize` and `BufferFinalize` used chunk vectors and removed a finalised buffer by scanning every span in each covered chunk under the recorder span lock. During Ocarina of Time Hyrule Field streaming, emulated CPU cores freed and recreated buffers in parallel and stopped in `BufferFinalize`/`BufferInitialize` on that lock for most of the route. Chunk spans and large spans are now keyed by buffer serial, so finalisation erases in O(1) without scanning the chunk. On the OOT Hyrule Field route, HLE presents/s rose from 25.00 to 29.34 and median game FPS from 27.54 to 33.74 (route elapsed 130.6 s to 127.2 s).
+
+## NVN mesh-task indirect conversion inside the pass
+
+`DrawContext::DrawMeshTasksIndirect` used to end the draw pass and run the compute mesh-indirect converter whenever a draw needed converted task parameters. `MeshIndirectGpu::RecordGraphicsConvert` now records a discarded point-list vertex draw inside the open render pass, writing the converted commands and draw parameters before the mesh-task draw. The compute path remains for draws with no open render pass or with debug tracing enabled. The converter is keyed by render pass, colour attachment count and sample count; the new unit test `NVN mesh indirect: in-pass graphics conversion writes commands and parameters` checks command and parameter output, and the OOT Hyrule Field route render-pass break count roughly halved with a visually unchanged scene.
+
+## NVN scaled and format-converted texture copies
+
+`Recorder::CopyTextureToTexture` clamped copies to the source region size, ignored differing destination region sizes, and selected blit/copy formats from each storage image rather than the texture's view format. Kirby Air Riders' character-select background is a 2048x1152 -> 2560x1440 `LINEAR_FILTER_BIT` copy between RGB10A2 texture views over an RGBA8 storage image, so it left the destination's right and bottom edges unwritten and read the source as the wrong format. The recorder now blits same-format regions and uses the compute shader `nvn_scaled_copy.comp` when a texture view format differs from its storage format or from the other texture, sampling the source view into a storage view of the destination with linear or nearest filtering and relaxing image format lists first. Tests cover upscaling, an offset partial destination region, downscaling, cross-format conversion and a view-format override over shared storage; the Kirby VTX-HLE character-select capture's pure-white fraction fell from 0.285 to 0.040 (emulated 0.044) and its background matches the emulated GPU capture.

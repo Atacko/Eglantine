@@ -1167,6 +1167,12 @@ bool DrawContext::BeginPass(bool read_only_depth) {
             return false;
         }
     }
+    u32 render_pass_color_attachments = 0;
+    for (u32 slot = 0; slot < MAX_COLOR_TARGETS; ++slot) {
+        if (key.color[slot] != 0) {
+            render_pass_color_attachments = slot + 1;
+        }
+    }
     if (depth_target.texture && !add(depth_target, true, 0)) {
         return false;
     }
@@ -1346,6 +1352,9 @@ bool DrawContext::BeginPass(bool read_only_depth) {
         return false;
     }
     pass_open = true;
+    pass_render_pass = render_pass;
+    pass_color_attachments = render_pass_color_attachments;
+    pass_samples = static_cast<VkSampleCountFlagBits>(key.samples == 0 ? 1 : key.samples);
     pass_read_only_depth = read_only_depth;
     pass_has_color = false;
     pass_has_depth = false;
@@ -1420,6 +1429,9 @@ void DrawContext::EndPass(BreakCause cause) {
         const bool had_depth = pass_has_depth;
         const bool had_shader = pass_shader_writes;
         pass_open = false;
+        pass_render_pass = VK_NULL_HANDLE;
+        pass_color_attachments = 0;
+        pass_samples = VK_SAMPLE_COUNT_1_BIT;
         pass_buffer_writes = false;
         draw_plan.images_resolved = false;
         pass_shader_writes = false;
