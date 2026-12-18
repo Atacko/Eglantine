@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <type_traits>
@@ -64,10 +65,19 @@ struct SaveStateAccess {
         ar.Do(pending.data);
     }
 
-    static bool ValidateUpload(const PendingUpload& pending, const char* name,
-                               std::string& error) {
+    static u64 RegisterUploadSize(const Engines::Upload::State& upload) {
+        return u64{upload.regs.line_length_in} * upload.regs.line_count;
+    }
+
+    static bool ValidateUpload(const Engines::Upload::State& upload, const PendingUpload& pending,
+                               const char* name, std::string& error) {
         if (pending.active == 0) {
             return true;
+        }
+        if (RegisterUploadSize(upload) > MaxUploadSize) {
+            error = fmt::format("the {} inline upload registers describe more than {} bytes", name,
+                                MaxUploadSize);
+            return false;
         }
         if (pending.active != 1 || pending.is_linear > 1 || pending.copy_size > MaxUploadSize ||
             pending.write_offset > pending.copy_size ||
@@ -90,10 +100,14 @@ struct SaveStateAccess {
         upload.write_offset = pending.write_offset;
         upload.flushed_offset = pending.flushed_offset;
         upload.is_linear = pending.is_linear != 0;
-        upload.inner_buffer.resize_destructive(pending.copy_size);
+        const size_t buffer_size =
+            (std::max)(size_t{pending.copy_size}, static_cast<size_t>(RegisterUploadSize(upload)));
+        upload.inner_buffer.resize_destructive(buffer_size);
         if (!pending.data.empty()) {
             std::memcpy(upload.inner_buffer.data(), pending.data.data(), pending.data.size());
         }
+        std::memset(upload.inner_buffer.data() + pending.data.size(), 0,
+                    buffer_size - pending.data.size());
     }
 
     static bool Channel(Core::System* system, Control::ChannelState& channel, Archive& ar,
@@ -162,9 +176,9 @@ struct SaveStateAccess {
             return false;
         }
         if (ar.IsReading()) {
-            if (!ValidateUpload(uploads[0], "3D", error) ||
-                !ValidateUpload(uploads[1], "compute", error) ||
-                !ValidateUpload(uploads[2], "P2MF", error)) {
+            if (!ValidateUpload(m3d.upload_state, uploads[0], "3D", error) ||
+                !ValidateUpload(compute.upload_state, uploads[1], "compute", error) ||
+                !ValidateUpload(payload.kepler_memory.upload_state, uploads[2], "P2MF", error)) {
                 return false;
             }
         }

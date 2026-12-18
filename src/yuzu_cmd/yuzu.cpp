@@ -730,8 +730,11 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         LOG_INFO(Frontend, "Restarted by the game: program index {}, {} user channel entries",
                  handoff->program_index, state->system.GetUserChannel().size());
     }
-    if (const char* load_state = std::getenv("EDEN_NX2_SAVESTATE_LOAD");
+    if (const char* load_state = std::getenv("EDEN_NX2_SAVESTATE_LOAD"); restarted &&
         load_state != nullptr && load_state[0] != '\0') {
+        LOG_INFO(Frontend, "Restarted by the game: EDEN_NX2_SAVESTATE_LOAD applied to the first "
+                           "launch only and is ignored");
+    } else if (load_state != nullptr && load_state[0] != '\0') {
         Core::SaveState::PrepareFreshBootLoad(state->system, std::filesystem::path{load_state});
         state->system.RegisterFreshProcessHook(
             [path = std::filesystem::path{load_state}](Core::System& system) {

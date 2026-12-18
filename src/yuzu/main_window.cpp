@@ -567,10 +567,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         if (const char* load = std::getenv("EDEN_NX2_SAVESTATE_LOAD");
             load != nullptr && load[0] != '\0') {
             launch_savestate = std::filesystem::path{load};
-            launch_savestate_strict = true;
         }
         BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters(),
-                 StartGameType::Normal, false, launch_savestate);
+                 StartGameType::Normal, false, launch_savestate, launch_savestate.has_value());
     } else if (lp.launch_setup) {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Starter), std::nullopt);
     } else if (lp.launch_qlaunch) {
@@ -2075,9 +2074,6 @@ void MainWindow::ConnectWidgetEvents() {
                     }
                     if (saved && load_at != 0) {
                         test_state->saved_path = savestate_active_path;
-                        test_state->saved_program_id =
-                            QtCommon::system->GetApplicationProcessProgramID();
-                        test_state->saved_stop_count = emulation_stop_count;
                         test_state->step = GuiSaveStateTest::Step::WaitLoad;
                     } else {
                         test_state->step = GuiSaveStateTest::Step::Done;
@@ -2091,8 +2087,12 @@ void MainWindow::ConnectWidgetEvents() {
             const u64 present = Core::g_nx2_present_count.load();
             if (test_state->step == GuiSaveStateTest::Step::WaitSave && present >= save_at) {
                 LOG_INFO(Frontend, "GUI save state test: Save State at present {}", present);
+                const u64 program_id = QtCommon::system->GetApplicationProcessProgramID();
+                const u64 stop_count = emulation_stop_count;
                 OnSaveState();
                 if (savestate_in_progress) {
+                    test_state->saved_program_id = program_id;
+                    test_state->saved_stop_count = stop_count;
                     test_state->step = GuiSaveStateTest::Step::WaitSaveResult;
                 } else {
                     test_state->step = GuiSaveStateTest::Step::Done;
@@ -2619,7 +2619,8 @@ void MainWindow::AllowOSSleep() {
 }
 
 bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params,
-                         const std::optional<std::filesystem::path>& pending_savestate) {
+                         const std::optional<std::filesystem::path>& pending_savestate,
+                         bool strict_savestate) {
     if (QtCommon::emu_thread != nullptr)
         ShutdownGame();
 
@@ -2652,7 +2653,6 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
 
     fresh_savestate_token.reset();
     fresh_savestate_fatal_pending = false;
-    const bool strict_savestate = std::exchange(launch_savestate_strict, false);
     if (pending_savestate.has_value()) {
         fresh_savestate_token = std::make_shared<int>(0);
         Core::SaveState::PrepareFreshBootLoad(*QtCommon::system, *pending_savestate);
@@ -2755,10 +2755,8 @@ bool MainWindow::SelectAndSetCurrentUser(
 
 void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                           StartGameType type, bool allow_recommended_settings_prompt,
-                          std::optional<std::filesystem::path> pending_savestate) {
-    SCOPE_EXIT {
-        launch_savestate_strict = false;
-    };
+                          std::optional<std::filesystem::path> pending_savestate,
+                          bool strict_savestate) {
 #ifdef EGLANTINE_NX_TOOLS
     if (nx_write_in_progress) {
         QMessageBox::information(
@@ -2937,7 +2935,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     QElapsedTimer load_timer;
     load_timer.start();
-    if (!LoadROM(filename, params, pending_savestate)) {
+    if (!LoadROM(filename, params, pending_savestate, strict_savestate)) {
         LOG_ERROR(Frontend, "Core load failed: elapsed_ms={}", load_timer.elapsed());
         return;
     }

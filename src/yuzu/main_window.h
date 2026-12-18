@@ -283,13 +283,15 @@ private:
     void AllowOSSleep();
 
     bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params,
-                 const std::optional<std::filesystem::path>& pending_savestate = std::nullopt);
+                 const std::optional<std::filesystem::path>& pending_savestate = std::nullopt,
+                 bool strict_savestate = false);
     void OnFreshSavestateLoaded(const std::shared_ptr<int>& token, Core::SaveState::Result result,
                                 bool strict);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal,
                   bool allow_recommended_settings_prompt = true,
-                  std::optional<std::filesystem::path> pending_savestate = std::nullopt);
+                  std::optional<std::filesystem::path> pending_savestate = std::nullopt,
+                  bool strict_savestate = false);
     void BootGameFromList(const QString& filename, StartGameType with_config);
     void ShutdownGame();
     void AbandonEmulationThread();
@@ -620,7 +622,6 @@ private:
 #endif
     QString current_game_path;
     std::shared_ptr<int> fresh_savestate_token;
-    bool launch_savestate_strict = false;
     bool fresh_savestate_fatal_pending = false;
     bool user_flag_cmd_line = false;
 
