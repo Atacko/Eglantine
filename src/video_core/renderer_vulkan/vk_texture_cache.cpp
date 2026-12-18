@@ -2060,6 +2060,7 @@ bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageVie
     const VkExtent2D extent = dst_framebuffer->RenderArea();
     constexpr VkFormat history_format = VK_FORMAT_R16G16B16A16_SFLOAT;
     bool reset = std::exchange(temporal_history_stale, false);
+    bool fresh_images = false;
     if (!temporal_history.images[0] || temporal_history.format != format ||
         temporal_history.extent.width != extent.width ||
         temporal_history.extent.height != extent.height) {
@@ -2105,6 +2106,7 @@ bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageVie
         temporal_history.format = format;
         temporal_history.extent = extent;
         reset = true;
+        fresh_images = true;
         LOG_INFO(Render_Vulkan, "Temporal upscale into {}x{} (format {})", extent.width, extent.height,
                  static_cast<u32>(format));
     }
@@ -2136,13 +2138,22 @@ bool TextureCacheRuntime::TemporalUpscale(Framebuffer* dst_framebuffer, ImageVie
     };
     if (reset) {
         scheduler.RequestOutsideRenderPassOperationContext();
-        scheduler.Record([history, next_history, barrier](vk::CommandBuffer cmdbuf) {
+        scheduler.Record([history, next_history, barrier, fresh_images](vk::CommandBuffer cmdbuf) {
             constexpr VkAccessFlags access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            if (fresh_images) {
+                const std::array barriers{
+                    barrier(history, 0, access, VK_IMAGE_LAYOUT_UNDEFINED),
+                    barrier(next_history, 0, access, VK_IMAGE_LAYOUT_UNDEFINED),
+                };
+                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                       VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, {}, {}, barriers);
+                return;
+            }
             const std::array barriers{
-                barrier(history, 0, access, VK_IMAGE_LAYOUT_UNDEFINED),
-                barrier(next_history, 0, access, VK_IMAGE_LAYOUT_UNDEFINED),
+                barrier(history, access, access, VK_IMAGE_LAYOUT_GENERAL),
+                barrier(next_history, access, access, VK_IMAGE_LAYOUT_GENERAL),
             };
-            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, {}, {}, barriers);
         });
     }
