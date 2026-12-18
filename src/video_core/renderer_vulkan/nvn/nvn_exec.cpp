@@ -950,6 +950,7 @@ private:
     u32 early_pieces{0};
     size_t flushed_arena{0};
     size_t flushed_staging{0};
+    bool sparse_bulk_staging_retained{};
     std::vector<std::pair<u64, u64>> mirror_pending_writes;
     std::vector<std::pair<VkBuffer, u64>> deferred_zero;
     const VC::Submission* lookahead_submission{};
@@ -3002,15 +3003,33 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                                        level.height % layout.tile_height == 0;
                             });
     const AstcBcTranscoder* direct = full_tiles ? impl.AstcBc() : nullptr;
+    const AstcGpuDecoder* const two_pass =
+        full_tiles && impl.mario_kart_world &&
+                impl.device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY &&
+                SPARSE_TILE_BYTES <= impl.device.GetMaxStorageBufferRange()
+            ? impl.AstcDecoder()
+            : nullptr;
+    const bool srgb = VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format);
+    const AstcGpuDecoder::Level tile_level{
+        .columns = layout.shape.tile_cols,
+        .rows = layout.shape.tile_rows,
+        .layer_stride = SPARSE_TILE_BYTES,
+        .block_width = layout.block.width,
+        .block_height = layout.block.height,
+        .tile_height = layout.shape.tile_h,
+        .srgb = srgb,
+        .native_tiling = !s.desc.maxwell_gob_layout,
+    };
     const u64 decoded_bytes = SparseTileStagingBytes(s, layout);
     const UploadPlan& tail_plan = sparse.TailPlan();
     const u64 tail_bytes = layout.TailSize();
     const auto align = [](u64 value) { return (value + 63) / 64 * 64; };
     constexpr u64 STAGING_BUDGET = u64{32} << 20;
-    const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(decoded_bytes) +
+    const u64 estimated_tile_bytes = two_pass ? SPARSE_TILE_BYTES : decoded_bytes;
+    const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(estimated_tile_bytes) +
                           static_cast<u64>(uploads.tails.size()) * align(tail_plan.staging_size);
     const bool bulk_upload = est_bytes > STAGING_BUDGET && !draw.PassOpen() && !condition_open;
-    const bool overlap = bulk_upload && decoded_bytes <= STAGING_BUDGET / 2 &&
+    const bool overlap = bulk_upload && estimated_tile_bytes <= STAGING_BUDGET / 2 &&
                          tail_plan.staging_size <= STAGING_BUDGET / 2;
     const u64 chunk_bytes = overlap ? STAGING_BUDGET / 2 : STAGING_BUDGET;
     struct UploadSlot {
@@ -3032,8 +3051,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
     size_t slot_index = 0;
     size_t next_tile = 0;
     size_t next_tail = 0;
+    bool retain_staging = false;
     while (next_tile < uploads.tiles.size() || next_tail < uploads.tails.size()) {
-        const bool compressed = direct && next_tile < uploads.tiles.size();
+        const bool compressed = (direct || two_pass) && next_tile < uploads.tiles.size();
         const u64 tile_bytes = compressed ? SPARSE_TILE_BYTES : decoded_bytes;
         if (bulk_upload) {
             drain((*slots)[slot_index]);
@@ -3063,7 +3083,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
             if (!slot.buffer || slot.capacity < total) {
                 slot.capacity = (std::max)(total, chunk_bytes);
                 const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                                  (direct ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0);
+                                                  (compressed ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0);
                 slot.buffer = impl.CreateHostBuffer(slot.capacity, usage, MemoryUsage::Upload,
                                                     AllocationKind::Staging);
             }
@@ -3256,21 +3276,12 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                                   static_cast<u32>(region.imageOffset.x),
                                   static_cast<u32>(region.imageOffset.y)});
             }
-            if (compressed) {
+            if (compressed && direct) {
                 std::vector<AstcGpuDecoder::Level> levels;
                 levels.reserve(chunks.size());
                 for (u64 offset : tile_offsets) {
-                    levels.push_back({
-                        .columns = layout.shape.tile_cols,
-                        .rows = layout.shape.tile_rows,
-                        .offset = offset,
-                        .layer_stride = SPARSE_TILE_BYTES,
-                        .block_width = layout.block.width,
-                        .block_height = layout.block.height,
-                        .tile_height = layout.shape.tile_h,
-                        .srgb = VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format),
-                        .native_tiling = !s.desc.maxwell_gob_layout,
-                    });
+                    auto& level = levels.emplace_back(tile_level);
+                    level.offset = offset;
                 }
                 const VkDescriptorBufferInfo input{staging.buffer, staging.offset, total};
                 if (!RecordAstcBc(s, *direct, input, levels, chunks)) {
@@ -3282,6 +3293,11 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 size_t next = 0;
                 if (!RecordBcUpload(s, chunks, true, [&](const BcChunk&, BcScratch& scratch) {
                         VkBufferImageCopy region = regions[next++];
+                        if (compressed) {
+                            two_pass->RecordWithView(Cmd(), staging.buffer, region.bufferOffset,
+                                                     SPARSE_TILE_BYTES, *scratch.view, tile_level);
+                            return;
+                        }
                         region.imageSubresource.mipLevel = 0;
                         region.imageSubresource.baseArrayLayer = 0;
                         region.imageOffset = {0, 0, 0};
@@ -3293,6 +3309,9 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                         impl.NoteBindlessStorageChanged(s);
                     }
                     return;
+                }
+                if (compressed) {
+                    impl.stats.astc_gpu_uploads.fetch_add(1, std::memory_order_relaxed);
                 }
             }
         } else {
@@ -3311,12 +3330,18 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
             auto& slot = (*slots)[slot_index];
             slot.in_use_until = SubmitForWait();
             BeginSegment();
+            if (impl.mario_kart_world && !sparse_bulk_staging_retained &&
+                next_tile == uploads.tiles.size() && next_tail == uploads.tails.size()) {
+                sparse_bulk_staging_retained = true;
+                retain_staging = true;
+                break;
+            }
             if (overlap) {
                 slot_index ^= 1;
             }
         }
     }
-    if (bulk_upload) {
+    if (bulk_upload && !retain_staging) {
         drain((*slots)[overlap ? slot_index ^ 1 : slot_index]);
         *slots = {};
     }
