@@ -1123,6 +1123,10 @@ void Memory::Reset() {
     impl = std::make_unique<Impl>(system);
 }
 
+void Memory::Release() {
+    impl.reset();
+}
+
 void Memory::SetCurrentPageTable(Kernel::KProcess& process) {
     impl->SetCurrentPageTable(process);
 }
