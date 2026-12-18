@@ -342,6 +342,34 @@ public:
         domain_setup_commands[idx].push_back(std::move(req));
     }
 
+    void RestoreSetupCommandsFromNode(u32 object_id) {
+        std::scoped_lock lk{creation_mutex};
+        if (!is_domain || object_id == 0) {
+            if (!root_creation_node || !root_creation_node->setup_log) {
+                return;
+            }
+            std::scoped_lock log_lk{root_creation_node->setup_log->mutex};
+            root_setup_commands = root_creation_node->setup_log->commands;
+            return;
+        }
+        const std::size_t idx = static_cast<std::size_t>(object_id - 1);
+        std::shared_ptr<const CreationNode> target_node;
+        if (idx < domain_creation_nodes.size()) {
+            target_node = domain_creation_nodes[idx];
+        }
+        if (idx == 0 && !target_node) {
+            target_node = root_creation_node;
+        }
+        if (!target_node || !target_node->setup_log) {
+            return;
+        }
+        if (idx >= domain_setup_commands.size()) {
+            domain_setup_commands.resize(idx + 1);
+        }
+        std::scoped_lock log_lk{target_node->setup_log->mutex};
+        domain_setup_commands[idx] = target_node->setup_log->commands;
+    }
+
     [[nodiscard]] u32 SetupCommandCount(u32 object_id) const {
         std::scoped_lock lk{creation_mutex};
         if (!is_domain || object_id == 0) {

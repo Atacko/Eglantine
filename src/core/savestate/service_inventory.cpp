@@ -1324,12 +1324,18 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
             n.kind == static_cast<u8>(Service::CreationKind::IpcCommand)
                 ? ToRuntimeRequest(n.request)
                 : Service::CapturedIpcRequest{};
-        runtime_nodes.emplace(
-            n.node_id,
-            Service::MakeCreationNode(static_cast<Service::CreationKind>(n.kind), n.name,
-                                      std::move(parent), std::move(req),
-                                      static_cast<Service::IpcResultKind>(n.result_kind),
-                                      n.result_index, n.parent_setup_count));
+        auto node = Service::MakeCreationNode(
+            static_cast<Service::CreationKind>(n.kind), n.name, std::move(parent), std::move(req),
+            static_cast<Service::IpcResultKind>(n.result_kind), n.result_index,
+            n.parent_setup_count);
+        if (!n.setup_commands.empty()) {
+            node->setup_log = std::make_shared<Service::CreationNode::SetupCommandLog>();
+            node->setup_log->commands.reserve(n.setup_commands.size());
+            for (const auto& sc : n.setup_commands) {
+                node->setup_log->commands.push_back(ToRuntimeRequest(sc));
+            }
+        }
+        runtime_nodes.emplace(n.node_id, std::move(node));
     }
 
     auto ensure_setup_up_to = [&](u32 node_id, u32 target_count) -> Result {
@@ -1653,22 +1659,14 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
                 mgr->SetDomainHandler(
                     d.object_id - 1, dom_st.handler,
                     dnode_it != runtime_nodes.end() ? dnode_it->second : nullptr);
-                if (const auto snode_it = node_by_id.find(d.node_id);
-                    snode_it != node_by_id.end() && d.node_id != g.root_node_id) {
-                    for (const auto& sc : snode_it->second->setup_commands) {
-                        mgr->AddSetupCommand(d.object_id, ToRuntimeRequest(sc));
-                    }
+                if (d.node_id != g.root_node_id) {
+                    mgr->RestoreSetupCommandsFromNode(d.object_id);
                 }
             }
         }
-        if (const auto root_snode_it = node_by_id.find(g.root_node_id);
-            root_snode_it != node_by_id.end()) {
-            const u32 target_obj_id = g.is_domain != 0 ? 1U : 0U;
-            if (mgr->SetupCommandCount(target_obj_id) == 0) {
-                for (const auto& sc : root_snode_it->second->setup_commands) {
-                    mgr->AddSetupCommand(target_obj_id, ToRuntimeRequest(sc));
-                }
-            }
+        const u32 target_obj_id = g.is_domain != 0 ? 1U : 0U;
+        if (mgr->SetupCommandCount(target_obj_id) == 0) {
+            mgr->RestoreSetupCommandsFromNode(target_obj_id);
         }
 
         for (const auto& sh : g.handles) {
