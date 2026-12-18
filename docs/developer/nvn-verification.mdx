@@ -57,6 +57,7 @@ Run the public NVN tests or a focused tag:
 ./build/bin/tests "[nvn][dlss]"
 ./build/bin/tests "[nvn][compute]"
 ./build/bin/tests "[nvn][shaders]"
+./build/bin/tests "[nvn][tessellation]"
 ./build/bin/tests "[nvn][present]"
 ./build/bin/tests "[nvn][memory]"
 ./build/bin/tests "[nvn][sparse]"
@@ -67,6 +68,14 @@ For texture binding changes, run `[nvn][compute]`, `[nvn][shaders]` and
 `[nvn][shader-refresh]`. These cover separate texture and sampler tables,
 samplerless fetches and compute cache keys. The draw tests also cover
 cubemap views that specify one cube.
+
+The tessellation tests check how the evaluation program selects its domain,
+spacing and winding. They also check texture selection when an effect
+shader reuses a register under a condition. The sampler must follow the
+same branch as the texture, including when the sample requires a second
+condition. The Vulkan case builds a patch pipeline with both
+tessellation stages and checks that changing the winding selects a different
+pipeline. It skips when the device lacks tessellation support.
 
 List tests and tags without running them:
 

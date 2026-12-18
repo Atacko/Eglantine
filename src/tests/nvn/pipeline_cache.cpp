@@ -2216,6 +2216,48 @@ PipelineCacheOptions AsyncOptions(bool async) {
 
 }
 
+TEST_CASE("NVN patches compile control stores and evaluation coordinates", "[nvn][tessellation]") {
+    const auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan || !vulkan->device->IsTessellationSupported()) {
+        SKIP("no Vulkan device with tessellation");
+    }
+    PipelineCache cache{*vulkan->device, {}};
+    const auto vertex = MakeAddProgram(0, 11);
+    const auto fragment = MakeAddProgram(1, 22);
+    auto request = MakeGraphicsRequest(vertex, fragment, nullptr);
+    request.state.topology = 14;
+    request.state.patch_vertices = 3;
+    constexpr std::array<u32, 8> control_words{
+        0xff007322, 0xff, 0x000010ff, 0x000fea00,
+        0x0000794d, 0, 0x03800000, 0x000fea00};
+    constexpr std::array<u32, 12> eval_words{
+        0xff007321, 0x0002f000, 0x00008400, 0x000fea00,
+        0xff007322, 0x00007000, 0x000004ff, 0x000fea00,
+        0x0000794d, 0, 0x03800000, 0x000fea00};
+    auto control = MakeTestProgram(3, control_words);
+    PutWord(control.code, 0, 2u << 10);
+    PutWord(control.code, 8, 3u << 24);
+    control.hash = HashProgramStage(control.control, control.code);
+    request.stages[3] = control.View();
+    auto eval = MakeTestProgram(4, eval_words);
+    PutWord(eval.code, 0, 3u << 10);
+    PutWord(eval.control, 0x58, 4);
+    PutWord(eval.control, 0x5c, 0x8e7b);
+    PutWord(eval.control, 0x64, 0x900);
+    eval.hash = HashProgramStage(eval.control, eval.code);
+    request.stages[4] = eval.View();
+    const auto pipeline = cache.GetGraphics(request);
+    REQUIRE(pipeline);
+    CHECK(pipeline->stages[3].present);
+    CHECK(pipeline->stages[4].present);
+    PutWord(eval.control, 0x64, 0x901);
+    eval.hash = HashProgramStage(eval.control, eval.code);
+    request.stages[4] = eval.View();
+    const auto reversed = cache.GetGraphics(request);
+    REQUIRE(reversed);
+    CHECK(reversed != pipeline);
+}
+
 TEST_CASE("Compute shader cache separates identical code with different bank layouts",
           "[nvn][shader-refresh]") {
     const auto vulkan = MakeHeadlessVulkan();

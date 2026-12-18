@@ -403,6 +403,34 @@ TEST_CASE("NVN storage buffer slot math", "[nvn][shaders]") {
     CHECK(StorageBufferSlot(0x40, 0x70) == 3u);
 }
 
+TEST_CASE("NVN evaluation shaders specify their tessellation mode", "[nvn][shaders][tessellation]") {
+    auto control = MakeControl(static_cast<u32>(ShaderStage::TessEval), 0x180, 0x200, 0x240);
+    std::string error;
+    const auto parse = [&](u32 domain, u32 spacing, u32 winding) {
+        Put32(control, 0x58, domain);
+        Put32(control, 0x5c, spacing);
+        Put32(control, 0x64, winding);
+        return ParseControl(control, error);
+    };
+    const auto tri = parse(4, 0x8e7b, 0x900);
+    REQUIRE(tri);
+    CHECK(tri->tessellation.primitive == Shader::TessPrimitive::Triangles);
+    CHECK(tri->tessellation.spacing == Shader::TessSpacing::FractionalOdd);
+    CHECK(tri->tessellation.clockwise);
+    const auto quad = parse(7, 0x8e7c, 0x901);
+    REQUIRE(quad);
+    CHECK(quad->tessellation.primitive == Shader::TessPrimitive::Quads);
+    CHECK(quad->tessellation.spacing == Shader::TessSpacing::FractionalEven);
+    CHECK_FALSE(quad->tessellation.clockwise);
+    const auto lines = parse(0x8e7a, 0x202, 0x901);
+    REQUIRE(lines);
+    CHECK(lines->tessellation.primitive == Shader::TessPrimitive::Isolines);
+    CHECK(lines->tessellation.spacing == Shader::TessSpacing::Equal);
+    CHECK_FALSE(parse(0, 0x202, 0x901));
+    CHECK_FALSE(parse(4, 0, 0x901));
+    CHECK_FALSE(parse(4, 0x202, 0));
+}
+
 TEST_CASE("NVN preparation matches direct Ampere analysis", "[nvn][shaders]") {
     SECTION("EXIT-only program") {
         const std::array<Instruction, 1> program{Exit};
@@ -554,6 +582,53 @@ TEST_CASE("NVN environment hands out synthetic handles", "[nvn][shaders]") {
     CHECK(env.HandleRecords().size() == 3);
     CHECK_FALSE(env.HandleKeyOverflow());
     CHECK_THROWS_AS(env.ReadInstruction(0x1000), Shader::RuntimeError);
+}
+
+TEST_CASE("NVN texture tracking follows the predicate guarding a reused handle",
+          "[nvn][shaders][tessellation]") {
+    namespace IR = Shader::IR;
+    const auto binary = MakeBinary(ShaderStage::Fragment, std::array{Exit});
+    NvnEnvironment env{PrepareNvnProgram(binary.View(ShaderStage::Fragment))};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block header{pool}, body{pool}, merge{pool};
+    header.AddBranch(&body);
+    header.AddBranch(&merge);
+    body.AddBranch(&merge);
+    IR::IREmitter ir{header};
+    const auto load = [&](u32 offset) { return ir.GetCbuf(ir.Imm32(HandleBank), ir.Imm32(offset)); };
+    const auto flag = ir.IEqual(ir.GetCbuf(ir.Imm32(3), ir.Imm32(0)), ir.Imm32(0));
+    const auto enabled = ir.LogicalNot(flag);
+    const auto previous = ir.BitwiseOr(load(0x168), load(0x568));
+    const IR::U32 texture{ir.Select(enabled, load(0x170), previous)};
+    const auto handle = ir.Select(enabled, ir.BitwiseOr(texture, load(0x570)), texture);
+    bool use_previous = false;
+    SECTION("same predicate") {
+        ir.ConditionRef(enabled);
+    }
+    SECTION("predicate required by a conjunction") {
+        const auto other = ir.IEqual(ir.GetCbuf(ir.Imm32(3), ir.Imm32(4)), ir.Imm32(1));
+        ir.ConditionRef(ir.LogicalAnd(other, enabled));
+    }
+    SECTION("opposite predicate") {
+        use_previous = true;
+        ir.ConditionRef(flag);
+    }
+    IR::IREmitter sample{body};
+    IR::TextureInstInfo flags{};
+    flags.type.Assign(Shader::TextureType::Color3D);
+    const auto zero = sample.Imm32(0.0f);
+    const auto coords = sample.CompositeConstruct(zero, zero, zero);
+    (void)sample.ImageSampleExplicitLod(handle, coords, zero, {}, flags);
+    IR::Program program;
+    program.stage = Shader::Stage::Fragment;
+    program.blocks = {&header, &body, &merge};
+    program.post_order_blocks = {&merge, &body, &header};
+    Shader::Optimization::TexturePass(env, program, MakeReferenceHostInfo());
+    REQUIRE(program.info.texture_descriptors.size() == 1);
+    const auto& descriptor = program.info.texture_descriptors.front();
+    CHECK(descriptor.cbuf_offset == (use_previous ? 0x168u : 0x170u));
+    CHECK(descriptor.has_secondary);
+    CHECK(descriptor.secondary_cbuf_offset == (use_previous ? 0x568u : 0x570u));
 }
 
 TEST_CASE("NVN translation yields the expected descriptors and bindings", "[nvn][shaders]") {

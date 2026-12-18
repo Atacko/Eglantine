@@ -2127,11 +2127,16 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   meaning) follows `Op::SetProvokingVertex`; pipelines chain
   `VkPipelineRasterizationProvokingVertexStateCreateInfoEXT{LAST}` when the device has
   `provokingVertexLast`, else a pipeline issue is logged and flat outputs come from the first vertex.
-- Known gaps: tessellation primitive/spacing/winding are not part of the NVN pipeline state this
-  module receives (recompiler / Vulkan defaults); advanced blend modes are
-  ignored (basic funcs used); vertex-divisor feature bit is not queried (the extension is
-  mandatory on the device). Real-shader translation is covered by the shader coverage tool and the
-  game, not by `pipeline_cache.cpp`.
+- Patch draws use the paired control and evaluation programs on devices with tessellation.
+  `SetPatchSize` selects the input control point count (default 3). The pipeline key retains it
+  unless the device sets it dynamically. The control program sets the output count independently.
+  The evaluation control section encodes domain at `0x58`, spacing at `0x5c` and winding at
+  `0x64`. These fields participate in the stage hash and set the SPIR-V execution modes.
+  The last position-producing stage handles depth conversion. Other topologies ignore bound
+  tessellation stages and the current patch size.
+- Known gaps include patches without an explicit control program, advanced blend modes (basic
+  functions used) and the vertex-divisor feature bit (the extension is mandatory on the device).
+  The shader coverage tool and game runs exercise real programs.
 - **Shader log** (`Settings::values.gpu_log_shaders` / `EDEN_NX2_SHADER_LOG=1`, core in
   `video_core/shader_log.*`, HLE hooks in `nvn_pipeline_log.cpp` and `nvn_draw_log.cpp`; off = one
   relaxed load in `PipelineCache::GetGraphics/GetCompute`). When a lookup returns, the first time

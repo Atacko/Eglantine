@@ -277,7 +277,7 @@ public:
         }
         const u16 value = static_cast<u16>(op);
         return value >= static_cast<u16>(Op::SetRenderTargets) &&
-               value <= static_cast<u16>(Op::SetProvokingVertex);
+               value <= static_cast<u16>(Op::SetPatchSize);
     }
 
     bool PrepareDraw(u32 mode, u32 element_count, const IndexRange* index, PreparedDraw& out,

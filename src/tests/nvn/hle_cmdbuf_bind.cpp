@@ -667,6 +667,7 @@ TEST_CASE("nvn hle bind: rasterizer switches", "[nvn]") {
     f.rig.Call("nvnCommandBufferSetPrimitiveRestart", {I(BindRig::CMD), I(1), I(0xFFFF)});
     f.rig.Call("nvnCommandBufferSetRasterizerDiscard", {I(BindRig::CMD), I(1)});
     f.rig.Call("nvnCommandBufferSetSampleMask", {I(BindRig::CMD), I(0xF0F0)});
+    f.rig.Call("nvnCommandBufferSetPatchSize", {I(BindRig::CMD), I(4)});
     f.rig.Call("nvnCommandBufferSetPointSize", {I(BindRig::CMD), F(4.0f)});
     f.rig.Call("nvnCommandBufferSetLineWidth", {I(BindRig::CMD), F(2.5f)});
     f.rig.Call("nvnCommandBufferSetRenderEnable", {I(BindRig::CMD), I(0)});
@@ -689,6 +690,7 @@ TEST_CASE("nvn hle bind: rasterizer switches", "[nvn]") {
 
     CHECK(RecordPayload<EnablePayload>(Find(list, Op::SetRasterizerDiscard).at(0))->enable == 1);
     CHECK(RecordPayload<U32Payload>(Find(list, Op::SetSampleMask).at(0))->value == 0xF0F0);
+    CHECK(RecordPayload<U32Payload>(Find(list, Op::SetPatchSize).at(0))->value == 4);
     CHECK(RecordPayload<F32Payload>(Find(list, Op::SetPointSize).at(0))->value == 4.0f);
     CHECK(RecordPayload<F32Payload>(Find(list, Op::SetLineWidth).at(0))->value == 2.5f);
 

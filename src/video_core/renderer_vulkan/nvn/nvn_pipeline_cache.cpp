@@ -846,7 +846,8 @@ struct PipelineCache::Impl::CachedStage {
 
 Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
     u32 nvn_stage, const Shader::IR::Program& program, const StageOutputs& previous,
-    const TranslationState* translation, bool has_geometry) {
+    const TranslationState* translation, bool has_geometry,
+    const VC::TessellationMode* tessellation) {
     Shader::RuntimeInfo info;
     info.previous_stage_stores = previous.stores;
     info.previous_stage_legacy_stores_mapping = previous.legacy;
@@ -860,7 +861,7 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
     const bool convert_depth = ts.convert_depth_mode != 0;
     switch (nvn_stage) {
     case STAGE_VERTEX:
-        if (!has_geometry) {
+        if (!has_geometry && !tessellation) {
             if (topology == Shader::InputTopology::Points) {
                 info.fixed_state_point_size = point_size;
             }
@@ -872,8 +873,10 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
         }
         break;
     case STAGE_TESS_EVAL:
-        NoteIssue("tessellation evaluation: primitive/spacing/winding are not part of the NVN "
-                  "pipeline state (recompiler defaults used)");
+        info.tess_primitive = tessellation->primitive;
+        info.tess_spacing = tessellation->spacing;
+        info.tess_clockwise = tessellation->clockwise;
+        info.convert_depth_mode = !has_geometry && convert_depth;
         break;
     case STAGE_GEOMETRY:
         if (program.output_topology == Shader::OutputTopology::PointList) {
@@ -1014,6 +1017,12 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
             NoteIssue("layer emulation (geometry pass-through) is not supported by the NVN "
                       "replay");
         }
+        if (stage == STAGE_TESS_CONTROL &&
+            (programs[stage].invocations == 0 ||
+             programs[stage].invocations > device.GetMaxTessellationPatchSize())) {
+            reject(source.hash, stage, "limits", "tessellation output patch size is out of range");
+            return false;
+        }
         if (const std::string limit = MeshLimitExceeded(device, programs[stage]); !limit.empty()) {
             reject(source.hash, stage, "limits", limit);
             return false;
@@ -1034,6 +1043,8 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
     }
     const bool has_geometry = !is_compute && in.programs[STAGE_GEOMETRY] != nullptr &&
                               !programs[STAGE_GEOMETRY].is_geometry_passthrough;
+    const auto& evaluation = lowered_programs[STAGE_TESS_EVAL].program;
+    const auto* tessellation = evaluation ? &evaluation->control.tessellation : nullptr;
     Shader::Backend::Bindings bindings;
     StageOutputs previous;
     previous.stores.mask.set();
@@ -1041,7 +1052,7 @@ bool PipelineCache::Impl::Translate(const TranslateInput& in, TranslateOutput& o
         const StageProgram& source = *in.programs[stage];
         Shader::IR::Program& program = programs[stage];
         const Shader::RuntimeInfo runtime_info =
-            MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry);
+            MakeRuntimeInfo(stage, program, previous, in.translation, has_geometry, tessellation);
         const auto runtime = RuntimeKey(stage, runtime_info, bindings, in.extra_key, mesh_registers);
         if (reuse) {
             std::shared_ptr<const CachedStage> cached;

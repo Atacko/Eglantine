@@ -23,6 +23,7 @@
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/object_pool.h"
 #include "shader_recompiler/profile.h"
+#include "shader_recompiler/runtime_info.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 
@@ -82,6 +83,12 @@ struct MeshControl {
 [[nodiscard]] std::array<u32, 3> MeshRegisters(const MeshControl* task,
                                                const MeshControl& mesh) noexcept;
 
+struct TessellationMode {
+    Shader::TessPrimitive primitive{};
+    Shader::TessSpacing spacing{};
+    bool clockwise{};
+};
+
 struct NvnControl {
     u32 magic{};
     u32 version{};
@@ -100,6 +107,7 @@ struct NvnControl {
     bool has_compute_counts{};
     std::array<u8, 0x14> compute_raw{};
     ComputeDriverLayout compute;
+    TessellationMode tessellation;
     MeshControl mesh;
 };
 

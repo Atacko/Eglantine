@@ -730,7 +730,7 @@ void StripDynamicKeyState(GraphicsFixedState& state, const DynamicStateCaps& cap
     if (caps.provoking_vertex) {
         state.provoking_first = 0;
     }
-    if (caps.patch_control_points && has_tessellation) {
+    if (caps.fixed && caps.patch_control_points && has_tessellation) {
         state.patch_vertices = 0;
     }
     if (caps.alpha_to_coverage) {
@@ -1168,7 +1168,8 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         issues.push_back("primitive restart: not supported for this topology on the device");
     }
     u32 patch_points = state.patch_vertices;
-    if (topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST && patch_points == 0) {
+    if (!dynamic_patch_control_points && topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST &&
+        patch_points == 0) {
         issues.push_back("tessellation: patch size 0 (1 used)");
         patch_points = 1;
     }

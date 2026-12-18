@@ -326,6 +326,11 @@ void nvnCommandBufferSetProvokingVertexMode(Call& c) {
     c.rec.SetProvokingVertexMode(cmd, c.args.NextU32());
 }
 
+void nvnCommandBufferSetPatchSize(Call& c) {
+    const u64 cmd = c.args.NextPointer();
+    c.rec.SetPatchSize(cmd, c.args.NextU32());
+}
+
 void nvnCommandBufferSetPointSize(Call& c) {
     const u64 cmd = c.args.NextPointer();
     c.rec.SetPointSize(cmd, c.args.NextF32());
@@ -503,6 +508,7 @@ void RegisterCommandBufferBindFunctions(Registry& registry) {
     NVN_HLE(registry, nvnCommandBufferSetRasterizerDiscard);
     NVN_HLE(registry, nvnCommandBufferSetSampleMask);
     NVN_HLE(registry, nvnCommandBufferSetProvokingVertexMode);
+    NVN_HLE(registry, nvnCommandBufferSetPatchSize);
     NVN_HLE(registry, nvnCommandBufferSetPointSize);
     NVN_HLE(registry, nvnCommandBufferSetLineWidth);
     NVN_HLE(registry, nvnCommandBufferSetRenderEnable);

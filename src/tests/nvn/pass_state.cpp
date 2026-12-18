@@ -868,6 +868,7 @@ TEST_CASE("NVN pass state: state ops keep the pass, the provoking vertex too",
     namespace VC = VideoCommon::Nvn;
     CHECK(DrawContext::OpKeepsPass(VC::Op::SetSampleMask));
     CHECK(DrawContext::OpKeepsPass(VC::Op::DrawMeshTasks));
+    CHECK(DrawContext::OpKeepsPass(VC::Op::SetPatchSize));
     CHECK(DrawContext::OpKeepsPass(VC::Op::SetProvokingVertex));
     CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::Dispatch));
     CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::EvaluateDlss));
