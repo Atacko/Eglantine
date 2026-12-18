@@ -416,6 +416,19 @@ BcGpuEncoder* Context::Impl::BcEncoder() {
     return bc_encoder.get();
 }
 
+ScaledCopyGpu* Context::Impl::ScaledCopy() {
+    if (!scaled_copy && !scaled_copy_attempted) {
+        scaled_copy_attempted = true;
+        try {
+            scaled_copy = std::make_unique<ScaledCopyGpu>(device);
+        } catch (const std::exception& exception) {
+            LOG_ERROR(Render_Vulkan, "[nvn] scaled texture copy pipeline unavailable: {}",
+                      exception.what());
+        }
+    }
+    return scaled_copy.get();
+}
+
 std::shared_ptr<BcScratch> Context::Impl::AcquireBcScratchFrom(std::shared_ptr<BcScratch>& slot,
                                                                u64 budget, u32 width, u32 height,
                                                                u32 layers) {

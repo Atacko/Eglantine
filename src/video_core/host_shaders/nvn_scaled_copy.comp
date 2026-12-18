@@ -1,0 +1,48 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vortex727 (FUKKO)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(binding = 0) uniform texture2DArray source_image;
+layout(binding = 1) uniform writeonly image2DArray destination_image;
+
+layout(push_constant) uniform Copy {
+    ivec2 source_origin;
+    ivec2 source_size;
+    ivec2 destination_origin;
+    ivec2 destination_size;
+    uvec2 dispatch_size;
+    uint linear_filter;
+} p;
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= int(p.dispatch_size.x) || id.y >= int(p.dispatch_size.y)) {
+        return;
+    }
+    const vec2 scale = vec2(p.source_size) / vec2(p.destination_size);
+    const ivec2 last = p.source_origin + p.source_size - ivec2(1);
+    vec4 value;
+    if (p.linear_filter != 0u) {
+        const vec2 position = clamp((vec2(id.xy) + vec2(0.5)) * scale - vec2(0.5),
+                                    vec2(0.0), vec2(p.source_size - ivec2(1)));
+        const ivec2 base = ivec2(floor(position));
+        const vec2 fraction = position - vec2(base);
+        const ivec2 p00 = clamp(p.source_origin + base, p.source_origin, last);
+        const ivec2 p10 = clamp(p00 + ivec2(1, 0), p.source_origin, last);
+        const ivec2 p01 = clamp(p00 + ivec2(0, 1), p.source_origin, last);
+        const ivec2 p11 = clamp(p00 + ivec2(1, 1), p.source_origin, last);
+        const vec4 v00 = texelFetch(source_image, ivec3(p00, id.z), 0);
+        const vec4 v10 = texelFetch(source_image, ivec3(p10, id.z), 0);
+        const vec4 v01 = texelFetch(source_image, ivec3(p01, id.z), 0);
+        const vec4 v11 = texelFetch(source_image, ivec3(p11, id.z), 0);
+        value = mix(mix(v00, v10, fraction.x), mix(v01, v11, fraction.x), fraction.y);
+    } else {
+        const ivec2 offset = ivec2(floor((vec2(id.xy) + vec2(0.5)) * scale));
+        const ivec2 coord = clamp(p.source_origin + offset, p.source_origin, last);
+        value = texelFetch(source_image, ivec3(coord, id.z), 0);
+    }
+    imageStore(destination_image, ivec3(p.destination_origin + id.xy, id.z), value);
+}

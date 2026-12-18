@@ -785,7 +785,13 @@ buffers keep their host fallback.
 - `ClearBuffer`: `vkCmdFillBuffer` (4-byte aligned).
 - Buffer<->texture copies translate `row_stride`/`image_stride` to `bufferRowLength`/
   `bufferImageHeight` (per-row regions when they do not divide).
-- `CopyTextureToTexture`: `vkCmdCopyImage`, `vkCmdResolveImage` for multisample -> single.
+- `CopyTextureToTexture`: `vkCmdCopyImage`; `vkCmdResolveImage` for multisample -> single;
+  `vkCmdBlitImage` for same-format scaled or mirrored regions when the textures' view formats
+  match their storage image formats. When a texture's view format differs from its storage format
+  or the two view formats differ, a compute shader (`nvn_scaled_copy.comp`) samples the source
+  view into a storage view of the destination, converting normalised colour formats and applying
+  `LINEAR_FILTER_BIT` or nearest filtering; image format lists are relaxed first when a view needs
+  it. Scaled copies of 3D, multisampled or BC stand-in images are unsupported.
 - A barrier (`ALL_COMMANDS`, memory write -> read|write) is emitted before an op that follows a
   write. Conservative on purpose; Phase 3 narrows it.
 - After writes to imported pools a `HOST` barrier ends the segment.

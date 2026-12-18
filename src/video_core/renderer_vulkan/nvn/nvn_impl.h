@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_alias_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
+#include "video_core/renderer_vulkan/nvn/nvn_scaled_copy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_quad_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_gpu.h"
@@ -1338,6 +1339,9 @@ struct Context::Impl {
     std::future<std::unique_ptr<BcGpuEncoder>> bc_encoder_future;
     bool bc_encoder_failed{false};
     [[nodiscard]] BcGpuEncoder* BcEncoder();
+    std::unique_ptr<ScaledCopyGpu> scaled_copy;
+    bool scaled_copy_attempted{false};
+    [[nodiscard]] ScaledCopyGpu* ScaledCopy();
     std::unique_ptr<AstcBcTranscoder> astc_bc;
     std::future<std::unique_ptr<AstcBcTranscoder>> astc_bc_future;
     [[nodiscard]] AstcBcTranscoder* AstcBc();
