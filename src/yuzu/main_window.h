@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <set>
@@ -642,7 +643,7 @@ private:
     int current_savestate_slot = 1;
     QFutureWatcher<Core::SaveState::Result> savestate_watcher;
     QProgressDialog* savestate_progress = nullptr;
-    bool savestate_in_progress = false;
+    std::atomic<bool> savestate_in_progress = false;
     bool savestate_delete_confirming = false;
     u64 emulation_stop_count = 0;
     bool savestate_was_running = false;

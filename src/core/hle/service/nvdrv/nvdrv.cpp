@@ -267,7 +267,7 @@ bool Module::ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries, st
                 continue;
             }
         }
-        std::vector<u8> output(entry.output.size());
+        std::vector<u8> output(entry.output);
         std::vector<u8> inline_output(entry.inline_output_size);
         NvResult result{};
         switch (entry.kind) {

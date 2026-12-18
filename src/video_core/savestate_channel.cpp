@@ -123,6 +123,9 @@ struct SaveStateAccess {
         if (ar.IsWriting()) {
             m3d.ConsumeSink(*system);
             compute.ConsumeSink(*system);
+            payload.fermi_2d.ConsumeSink(*system);
+            payload.maxwell_dma.ConsumeSink(*system);
+            payload.kepler_memory.ConsumeSink(*system);
         }
 
         static_assert(std::is_trivially_copyable_v<Engines::Maxwell3D::Regs>);
@@ -161,8 +164,8 @@ struct SaveStateAccess {
         std::array<u8, 8> bound{};
         if (ar.IsWriting()) {
             for (size_t i = 0; i < types.size(); ++i) {
-                types[i] = static_cast<u32>(pusher.subchannel_type[i]);
                 bound[i] = pusher.subchannels[i] != nullptr ? 1 : 0;
+                types[i] = bound[i] != 0 ? static_cast<u32>(pusher.subchannel_type[i]) : 0;
             }
         }
         DoArray(ar, types);
@@ -241,6 +244,11 @@ struct SaveStateAccess {
                 }
                 pusher.BindSubchannel(engine, static_cast<u32>(i), type);
             }
+            m3d.method_sink.clear();
+            compute.method_sink.clear();
+            payload.fermi_2d.method_sink.clear();
+            payload.maxwell_dma.method_sink.clear();
+            payload.kepler_memory.method_sink.clear();
             ApplyUpload(m3d.upload_state, uploads[0]);
             ApplyUpload(compute.upload_state, uploads[1]);
             ApplyUpload(payload.kepler_memory.upload_state, uploads[2]);

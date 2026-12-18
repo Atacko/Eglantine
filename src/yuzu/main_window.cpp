@@ -2955,7 +2955,9 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         [this](std::size_t program_index_) { render_window->ExecuteProgram(program_index_); });
 
     QtCommon::system->RegisterExitCallback([this] {
-        QtCommon::emu_thread->ForceStop();
+        if (!savestate_in_progress) {
+            QtCommon::emu_thread->ForceStop();
+        }
         render_window->Exit();
     });
 
