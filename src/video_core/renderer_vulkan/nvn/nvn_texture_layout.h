@@ -56,6 +56,7 @@ struct TextureLayoutDesc {
     u32 levels{};
     u32 stride{};
     s32 pkg_block_h{};
+    bool maxwell_gob_layout{};
 };
 
 struct TextureLayout {

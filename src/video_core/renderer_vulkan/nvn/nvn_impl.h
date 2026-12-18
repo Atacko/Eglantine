@@ -1136,6 +1136,7 @@ struct Context::Impl {
         s32 identity;
         u32 vk_format;
         u32 host_caps;
+        bool maxwell_gob_layout;
         auto operator<=>(const StorageKey&) const = default;
     };
     std::map<StorageKey, std::shared_ptr<Storage>> storage_cache;

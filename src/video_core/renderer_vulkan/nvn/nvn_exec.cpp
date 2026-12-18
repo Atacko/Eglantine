@@ -3149,6 +3149,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                         .block_height = layout.block.height,
                         .tile_height = layout.shape.tile_h,
                         .srgb = VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format),
+                        .native_tiling = !s.desc.maxwell_gob_layout,
                     });
                 }
                 const VkDescriptorBufferInfo input{staging.buffer, staging.offset, total};
@@ -3234,6 +3235,7 @@ bool Recorder::AstcGpuLevels(const Storage& s, const UploadPlan& plan, u64 input
             .tile_height = piece.tile_h,
             .tile_depth = piece.tile_d,
             .srgb = VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format),
+            .native_tiling = !s.desc.maxwell_gob_layout,
         });
     }
     return !levels.empty() && plan.pieces.size() == levels.size() * s.layers;
@@ -3874,6 +3876,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
             .bytes_per_block = block.bytes,
             .tile_height = piece.tile_h,
             .tile_depth = piece.tile_d,
+            .native_tiling = !s.desc.maxwell_gob_layout,
         };
         const u64 needed = UntileGpu::InputSize(gpu);
         if (!UntileGpu::Fits(gpu) || needed > untile->MaxRange() ||
@@ -4245,7 +4248,8 @@ bool PlanOverlapCopy(const Storage& source, const Storage& destination, OverlapC
     }
     const bool linear = IsLinearStorage(source.desc);
     if (linear != IsLinearStorage(destination.desc) ||
-        (linear && source.desc.stride != destination.desc.stride)) {
+        (linear && source.desc.stride != destination.desc.stride) ||
+        (!linear && source.desc.maxwell_gob_layout != destination.desc.maxwell_gob_layout)) {
         return false;
     }
     if (src_depth != dst_depth) {
@@ -4939,6 +4943,7 @@ bool CollectAliasPieces(const Storage& s, const UploadPlan& plan, u64 window_beg
                 .tile_height = piece.tile_h,
                 .tile_depth = piece.tile_d,
                 .pitch = pitch,
+                .native_tiling = !s.desc.maxwell_gob_layout,
             },
             .region{
                 .bufferOffset = tight,

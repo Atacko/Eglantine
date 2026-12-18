@@ -1022,6 +1022,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         .levels = d.levels,
         .stride = d.stride,
         .pkg_block_h = d.pkg_block_h,
+        .maxwell_gob_layout = d.maxwell_gob_layout != 0,
     };
     const auto host = ResolveHostFormat(device, d.format);
     if (!host) {
@@ -1072,6 +1073,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         .identity = host->needs_transcode ? d.format : 0,
         .vk_format = (host->depth || host->stencil) ? static_cast<u32>(host->format) : 0u,
         .host_caps = (host->attachable ? 1u : 0u) | (host->storage ? 2u : 0u),
+        .maxwell_gob_layout = ld.maxwell_gob_layout,
     };
     if (const auto cached = storage_cache.find(key); cached != storage_cache.end()) {
         texture->storage = cached->second;
@@ -1309,6 +1311,7 @@ std::shared_ptr<Texture> Context::Impl::TargetAlias(const Texture& texture,
         d.levels = alias->desc.levels;
         d.stride = alias->desc.stride;
         d.pkg_block_h = alias->desc.pkg_block_h;
+        d.maxwell_gob_layout = alias->desc.maxwell_gob_layout ? 1 : 0;
         d.serial = next_alias_serial--;
         d.pool_serial = storage->pool_serial;
         d.pool_offset = storage->pool_offset + alias->offset;
