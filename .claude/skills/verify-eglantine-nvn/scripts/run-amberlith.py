@@ -149,19 +149,23 @@ def main():
     start = time.monotonic()
     reached = False
     peak_gib = 0.0
+    oom_kills = 0
     while proc.poll() is None and time.monotonic() - start < args.timeout:
         time.sleep(2)
         try:
             group = Path(f"/proc/{proc.pid}/cgroup").read_text().strip().split("::", 1)[1]
             peak = int((Path("/sys/fs/cgroup" + group) / "memory.peak").read_text())
             peak_gib = max(peak_gib, peak / (1 << 30))
-        except (OSError, IndexError, ValueError):
+            events = (Path("/sys/fs/cgroup" + group) / "memory.events").read_text()
+            oom_kills = max(oom_kills, int(re.search(r"^oom_kill (\d+)", events, re.M).group(1)))
+        except (OSError, IndexError, ValueError, AttributeError):
             pass
         report = find_report(out)
         if report and '"type":"summary"' in report.read_text(errors="replace"):
             reached = True
             break
-    if proc.poll() is None:
+    stopped = proc.poll() is None
+    if stopped:
         os.killpg(proc.pid, signal.SIGINT)
         try:
             proc.wait(timeout=15)
@@ -180,7 +184,7 @@ def main():
     result = {
         "out": str(out), "seconds": round(time.monotonic() - start, 1), "exit": proc.returncode,
         "peak_memory_gib": round(peak_gib, 2), "memory_max_gib": args.memory_max,
-        "hit_memory_cap": peak_gib >= args.memory_max * 0.98,
+        "hit_memory_cap": oom_kills > 0 or (not stopped and proc.returncode == -signal.SIGKILL) or peak_gib >= args.memory_max * 0.98,
         "summary_reached": reached, "summary": summary, "foreign_sdmc_paths": foreign,
         "failing_suites": {k: v["counts"] for k, v in suites.items() if len(v["counts"]) > 1 or "pass" not in v["counts"]},
         "suites": suites,
