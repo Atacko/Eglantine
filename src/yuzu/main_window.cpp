@@ -4088,6 +4088,9 @@ void MainWindow::OnMenuRecentFile() {
 }
 
 void MainWindow::OnStartGame() {
+    if (savestate_in_progress) {
+        return;
+    }
     PreventOSSleep();
 
     QtCommon::emu_thread->SetRunning(true);
@@ -4507,11 +4510,13 @@ void MainWindow::OnDeleteSaveSlot() {
         current_savestate_slot != slot) {
         savestate_in_progress = false;
         UpdateMenuState();
+        ReplayQueuedGuestRequestSoon();
         return;
     }
     const bool removed = Common::FS::RemoveFile(path);
     savestate_in_progress = false;
     UpdateMenuState();
+    ReplayQueuedGuestRequestSoon();
     if (removed) {
         statusBar()->showMessage(tr("Deleted save state in slot %1.").arg(slot), 5000);
     } else {
@@ -4589,6 +4594,7 @@ void MainWindow::OnSaveStateAs() {
         } else {
             UpdateMenuState();
         }
+        ReplayQueuedGuestRequestSoon();
     };
     if (filename.isEmpty()) {
         release_dialog_reservation();
@@ -4608,6 +4614,7 @@ void MainWindow::OnSaveStateAs() {
     StartSaveStateTask(true, QPathToFsPath(filename), was_running);
     if (!savestate_in_progress) {
         UpdateMenuState();
+        ReplayQueuedGuestRequestSoon();
     }
 }
 
@@ -4661,6 +4668,7 @@ void MainWindow::OnLoadStateFromFile() {
         } else {
             UpdateMenuState();
         }
+        ReplayQueuedGuestRequestSoon();
     };
     if (filename.isEmpty()) {
         release_dialog_reservation();
@@ -4673,6 +4681,7 @@ void MainWindow::OnLoadStateFromFile() {
         StartSaveStateTask(false, path, was_running);
         if (!savestate_in_progress) {
             UpdateMenuState();
+            ReplayQueuedGuestRequestSoon();
         }
         return;
     }
@@ -4775,7 +4784,16 @@ void MainWindow::OnSaveStateTaskFinished() {
     RunQueuedGuestRequest();
 }
 
+void MainWindow::ReplayQueuedGuestRequestSoon() {
+    if (queued_guest_request != QueuedGuestRequest::None) {
+        QTimer::singleShot(0, this, &MainWindow::RunQueuedGuestRequest);
+    }
+}
+
 void MainWindow::RunQueuedGuestRequest() {
+    if (savestate_in_progress) {
+        return;
+    }
     const auto request = std::exchange(queued_guest_request, QueuedGuestRequest::None);
     const auto request_game_path = std::move(queued_request_game_path);
     queued_request_game_path.clear();

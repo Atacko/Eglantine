@@ -346,6 +346,7 @@ private slots:
     void OnSaveStateTaskFinished();
     void FinishSaveStateTask();
     void RunQueuedGuestRequest();
+    void ReplayQueuedGuestRequestSoon();
     void OnPrepareForSleep(bool prepare_sleep);
     void OnMenuReportCompatibility();
     void OnOpenModsPage();
