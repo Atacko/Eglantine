@@ -1383,7 +1383,8 @@ const Binding& BufferCache<P>::VertexBufferSlot(u32 index) const {
 template <class P>
 void BufferCache<P>::UpdateVertexBufferSlot(u32 index, const Binding& binding) {
     Binding& slot = VertexBufferSlot(index);
-    if (slot.device_addr != binding.device_addr || slot.size != binding.size) {
+    if (slot.device_addr != binding.device_addr || slot.size != binding.size ||
+        slot.buffer_id != binding.buffer_id || slot.gpu_addr != binding.gpu_addr) {
         ++vertex_buffers_serial;
     }
     slot = binding;
@@ -1439,6 +1440,30 @@ void BufferCache<P>::BindHostVertexBuffers() {
     if (use_optimized_vertex_buffers) {
         auto& flags = maxwell3d->dirty.flags;
         u32 enabled_mask = enabled_vertex_buffers_mask;
+        if constexpr (!IS_OPENGL) {
+            bool dirty_any = false;
+            for (u32 mask = enabled_mask; mask != 0; mask &= mask - 1) {
+                const u32 index = std::countr_zero(mask);
+                if (flags[Dirty::VertexBuffer0 + index]) {
+                    dirty_any = true;
+                    break;
+                }
+            }
+            const size_t memory_id = gpu_memory->GetID();
+            const u64 map_serial = gpu_memory->GetMapSerial();
+            if (!dirty_any && vertex_bind_fast_check.valid &&
+                vertex_bind_fast_check.engine == maxwell3d &&
+                vertex_bind_fast_check.channel == channel_state &&
+                vertex_bind_fast_check.memory_id == memory_id &&
+                vertex_bind_fast_check.map_serial == map_serial &&
+                vertex_bind_fast_check.enabled_mask == enabled_mask &&
+                vertex_bind_fast_check.vertex_serial == vertex_buffers_serial &&
+                vertex_bind_fast_check.deletions == buffer_deletions &&
+                vertex_bind_fast_check.cpu_epoch == memory_tracker.CpuEpoch() &&
+                vertex_bind_fast_check.gpu_epoch == memory_tracker.GpuEpoch()) {
+                return;
+            }
+        }
         HostBindings<Buffer> bindings;
         u32 last_index = (std::numeric_limits<u32>::max)();
         const auto flush_bindings = [&]() {
@@ -1482,6 +1507,20 @@ void BufferCache<P>::BindHostVertexBuffers() {
             last_index = index;
         }
         flush_bindings();
+        if constexpr (!IS_OPENGL) {
+            vertex_bind_fast_check = {
+                .engine = maxwell3d,
+                .channel = channel_state,
+                .memory_id = gpu_memory->GetID(),
+                .map_serial = gpu_memory->GetMapSerial(),
+                .enabled_mask = enabled_vertex_buffers_mask,
+                .vertex_serial = vertex_buffers_serial,
+                .deletions = buffer_deletions,
+                .cpu_epoch = memory_tracker.CpuEpoch(),
+                .gpu_epoch = memory_tracker.GpuEpoch(),
+                .valid = true,
+            };
+        }
     } else {
         HostBindings<typename P::Buffer> host_bindings;
         bool any_valid{false};
@@ -3168,19 +3207,31 @@ bool BufferCache<P>::BindMemoEnabled() {
 }
 
 template <class P>
-bool BufferCache<P>::BindMemoHit(const BindMemo& memo, Buffer& buffer, BufferId buffer_id,
+bool BufferCache<P>::BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer_id,
                                  DAddr device_addr, u32 size, u32 offset, const char* kind,
                                  size_t stage, u32 index) {
     if constexpr (IS_OPENGL) {
         return false;
     } else {
         if (!memo.valid || memo.channel != channel_state || memo.buffer_id != buffer_id ||
-            memo.device_addr != device_addr || memo.size != size ||
-            memo.cpu_epoch != memory_tracker.CpuEpoch() ||
-            memo.gpu_epoch != memory_tracker.GpuEpoch() || memo.frame != frame_tick ||
-            memo.tick != runtime.CurrentTick()) {
+            memo.device_addr != device_addr || memo.size != size || memo.frame != frame_tick) {
             Nx2Profile::Add(Nx2Profile::Counter::BindMemoMisses, 1);
             return false;
+        }
+        const u64 cpu_epoch = memory_tracker.CpuEpoch();
+        const u64 gpu_epoch = memory_tracker.GpuEpoch();
+        if (memo.cpu_epoch != cpu_epoch || memo.gpu_epoch != gpu_epoch) {
+            if (memory_tracker.IsRegionCpuModified(device_addr, size) ||
+                memory_tracker.IsRegionGpuModified(device_addr, size)) {
+                Nx2Profile::Add(Nx2Profile::Counter::BindMemoMisses, 1);
+                return false;
+            }
+            memo.cpu_epoch = cpu_epoch;
+            memo.gpu_epoch = gpu_epoch;
+        }
+        if (const u64 tick = runtime.CurrentTick(); memo.tick != tick) {
+            memo.tick = tick;
+            memo.usage_marked = false;
         }
         Nx2Profile::Add(Nx2Profile::Counter::BindMemoHits, 1);
         if (!Nx2Perf::Verify()) {

@@ -673,6 +673,18 @@ public:
     };
     std::array<GeometryMemo, NUM_VERTEX_BUFFERS> geometry_vertex_memo{};
     GeometryMemo geometry_index_memo{};
+    struct VertexBindFastCheck {
+        const void* engine{};
+        const void* channel{};
+        size_t memory_id{};
+        u64 map_serial{};
+        u32 enabled_mask{};
+        u64 vertex_serial{};
+        u64 deletions{};
+        u64 cpu_epoch{};
+        u64 gpu_epoch{};
+        bool valid{};
+    } vertex_bind_fast_check{};
     u64 bind_memo_mismatches = 0;
 
     static constexpr size_t ResolvedStorageAddrCacheSize = 4096;
@@ -821,7 +833,7 @@ private:
     bool SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 size);
 
     [[nodiscard]] static bool BindMemoEnabled();
-    [[nodiscard]] bool BindMemoHit(const BindMemo& memo, Buffer& buffer, BufferId buffer_id,
+    [[nodiscard]] bool BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer_id,
                                    DAddr device_addr, u32 size, u32 offset, const char* kind,
                                    size_t stage, u32 index);
     void BindMemoNote(BindMemo& memo, BufferId buffer_id, DAddr device_addr, u32 size,
