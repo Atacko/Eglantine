@@ -37,8 +37,10 @@
 #include "video_core/upscaler.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_alias_gpu.h"
+#include "video_core/renderer_vulkan/nvn/nvn_fsr3_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
+#include "video_core/renderer_vulkan/nvn/nvn_scaled_copy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_quad_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_gpu.h"
@@ -377,6 +379,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     }
     u64 guest_hash{0};
     u64 sample_hash{0};
+    bool coherency_unhashed{false};
     u64 gpu_guest_sig{0};
     bool gpu_guest_sig_valid{false};
     bool gpu_takeover_armed{false};
@@ -723,6 +726,10 @@ struct Context::Impl {
     std::unordered_map<u32, GameDlssViewport> game_dlss;
     u32 game_dlss_evaluations{};
     bool game_dlss_failed{};
+    std::unique_ptr<Fsr3Gpu> fsr3_gpu;
+    std::unordered_map<u32, Fsr3Gpu::Viewport> game_fsr3;
+    bool game_fsr3_failed{};
+    std::vector<VideoCore::Upscaler::Rect> game_dlss_outputs;
     bool ndsr_upscaled_since_present{};
     bool dlss_upscaled_since_present{};
     VideoCore::GameFrameSize::Stage upscaled_stage{VideoCore::GameFrameSize::Stage::Game};
@@ -1136,6 +1143,7 @@ struct Context::Impl {
         s32 identity;
         u32 vk_format;
         u32 host_caps;
+        bool maxwell_gob_layout;
         auto operator<=>(const StorageKey&) const = default;
     };
     std::map<StorageKey, std::shared_ptr<Storage>> storage_cache;
@@ -1200,9 +1208,9 @@ struct Context::Impl {
         u64 serial;
         SparseWriteRanges ranges;
     };
-    std::unordered_map<u64, std::vector<SparseUser>> sparse_physical_users;
+    std::vector<SparseUser> sparse_physical_users;
     bool sparse_users_dirty{true};
-    [[nodiscard]] std::span<SparseUser> SparseVirtualUsers(u64 physical_serial);
+    void NotifySparseWrite(u64 address, u64 size);
     u64 sparse_verify_tick{~u64{0}};
     u32 sparse_verify_count{0};
     u32 virtual_storages_logged{0};
@@ -1337,6 +1345,9 @@ struct Context::Impl {
     std::future<std::unique_ptr<BcGpuEncoder>> bc_encoder_future;
     bool bc_encoder_failed{false};
     [[nodiscard]] BcGpuEncoder* BcEncoder();
+    std::unique_ptr<ScaledCopyGpu> scaled_copy;
+    bool scaled_copy_attempted{false};
+    [[nodiscard]] ScaledCopyGpu* ScaledCopy();
     std::unique_ptr<AstcBcTranscoder> astc_bc;
     std::future<std::unique_ptr<AstcBcTranscoder>> astc_bc_future;
     [[nodiscard]] AstcBcTranscoder* AstcBc();

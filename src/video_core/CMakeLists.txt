@@ -174,6 +174,8 @@ add_library(video_core STATIC
     nx2.h
     nx2_debug_control.cpp
     nx2_debug_control.h
+    nx2_fast_draw.cpp
+    nx2_fast_draw.h
     nx2_resource_trace.cpp
     nx2_resource_trace.h
     nx2_diag.h
@@ -239,12 +241,16 @@ add_library(video_core STATIC
     renderer_vulkan/vk_viewport_scale.h
     renderer_vulkan/nvn/nvn_alias_gpu.cpp
     renderer_vulkan/nvn/nvn_alias_gpu.h
+    renderer_vulkan/nvn/nvn_fsr3_gpu.cpp
+    renderer_vulkan/nvn/nvn_fsr3_gpu.h
     renderer_vulkan/nvn/nvn_astc_gpu.cpp
     renderer_vulkan/nvn/nvn_astc_gpu.h
     renderer_vulkan/nvn/nvn_backing_log.h
     renderer_vulkan/nvn/nvn_barrier.h
     renderer_vulkan/nvn/nvn_bc_encode.cpp
     renderer_vulkan/nvn/nvn_bc_encode.h
+    renderer_vulkan/nvn/nvn_scaled_copy.cpp
+    renderer_vulkan/nvn/nvn_scaled_copy.h
     renderer_vulkan/nvn/nvn_barrier_track.h
     renderer_vulkan/nvn/nvn_command_stream.cpp
     renderer_vulkan/nvn/nvn_command_stream.h

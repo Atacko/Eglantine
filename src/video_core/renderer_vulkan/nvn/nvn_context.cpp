@@ -416,6 +416,19 @@ BcGpuEncoder* Context::Impl::BcEncoder() {
     return bc_encoder.get();
 }
 
+ScaledCopyGpu* Context::Impl::ScaledCopy() {
+    if (!scaled_copy && !scaled_copy_attempted) {
+        scaled_copy_attempted = true;
+        try {
+            scaled_copy = std::make_unique<ScaledCopyGpu>(device);
+        } catch (const std::exception& exception) {
+            LOG_ERROR(Render_Vulkan, "[nvn] scaled texture copy pipeline unavailable: {}",
+                      exception.what());
+        }
+    }
+    return scaled_copy.get();
+}
+
 std::shared_ptr<BcScratch> Context::Impl::AcquireBcScratchFrom(std::shared_ptr<BcScratch>& slot,
                                                                u64 budget, u32 width, u32 height,
                                                                u32 layers) {
@@ -731,6 +744,9 @@ Context::Impl::~Impl() {
     large_staging_cache = {};
     download_cache = {};
     quad_indirect.reset();
+    game_fsr3.clear();
+    fsr3_gpu.reset();
+    game_dlss.clear();
     allocator.reset();
     command_buffer_allocations.clear();
     command_pool.reset();
@@ -875,10 +891,6 @@ void Context::Impl::Dispatch(Command& command) {
                     std::getenv("EDEN_NX2_TRY_BARRIER_MERGE") == nullptr) {
                     impl.barrier_merge = BarrierMergeMask(1);
                 }
-                if (!impl.options.dispatch_order_by_barriers &&
-                    std::getenv("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
-                    impl.dispatch_order_by_barriers = true;
-                }
                 if (!impl.options.ubo_mirror &&
                     std::getenv("EDEN_NX2_TRY_UBO_MIRROR") == nullptr &&
                     impl.pool_mirror_mode != 0) {
@@ -887,7 +899,7 @@ void Context::Impl::Dispatch(Command& command) {
             }
             if (!impl.options.dispatch_order_by_barriers.has_value() &&
                 std::getenv("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
-                impl.dispatch_order_by_barriers = impl.mario_kart_world;
+                impl.dispatch_order_by_barriers = c.title_id != 0 && !impl.mario_kart_world;
             }
             if (c.title_id != 0 && !impl.options.storage_trim_age_presents.has_value() &&
                 std::getenv("EDEN_NX2_NVN_TRIM_AGE_PRESENTS") == nullptr &&
@@ -902,15 +914,20 @@ void Context::Impl::Dispatch(Command& command) {
                 Debug::Get().storage_budget_bytes == 0) {
                 if (const u64 device_budget = impl.device.GetDeviceMemoryBudget();
                     device_budget != 0) {
+                    const bool limited_mkw_vram =
+                        impl.mario_kart_world && impl.device.IsNvidia() &&
+                        impl.device.GetMainHeapSize() <= (u64{8} << 30);
                     const u64 pct = device_budget <= (u64{6144} << 20) ? 45 : 60;
-                    const u64 scaled = (std::min)(device_budget * pct / 100, u64{4096} << 20);
+                    const u64 cap = (limited_mkw_vram ? u64{3072} : u64{4096}) << 20;
+                    const u64 scaled = (std::min)(device_budget * pct / 100, cap);
                     if (scaled != impl.storage_cache_budget) {
                         impl.storage_cache_budget = scaled;
                         LOG_INFO(Render_Vulkan,
                                  "[nvn] title {:#018x}: storage cache budget {} MiB ({}% of {} "
-                                 "MiB device budget; EDEN_NX2_NVN_STORAGE_BUDGET_MIB overrides)",
+                                 "MiB device budget, capped at {} MiB; "
+                                 "EDEN_NX2_NVN_STORAGE_BUDGET_MIB overrides)",
                                  c.title_id, impl.storage_cache_budget >> 20, pct,
-                                 device_budget >> 20);
+                                 device_budget >> 20, cap >> 20);
                     }
                 }
             }

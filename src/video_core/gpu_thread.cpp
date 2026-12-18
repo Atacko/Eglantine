@@ -303,7 +303,9 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                                         : VideoCommon::GpuSplit::Effect::Unknown);
                     }
                 } else if (std::holds_alternative<GPUTickCommand>(next.data)) {
-                    split.Defer([gpu = &system.GPU()] { gpu->TickWork(); });
+                    split.Defer([gpu = &system.GPU()] { gpu->TickWork(); },
+                                VideoCommon::GpuSplit::Effect::Unknown,
+                                VideoCommon::GpuSplit::FastDrawNeutral);
                 } else if (auto* run = std::get_if<RunCommand>(&next.data)) {
                     if (run->before_later_reads) {
                         const VideoCommon::Nx2JobStats::Timer drain_timer{
@@ -333,7 +335,8 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                     [state_ptr = &state, fence = next.fence, block = next.block] {
                         SignalCommand(*state_ptr, fence, block);
                     },
-                    VideoCommon::GpuSplit::Effect::None);
+                    VideoCommon::GpuSplit::Effect::None,
+                    VideoCommon::GpuSplit::FastDrawNeutral);
                 split.Publish();
                 continue;
             }

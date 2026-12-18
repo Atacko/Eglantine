@@ -81,6 +81,7 @@
 #include "core/hle/service/hle_ipc.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/kernel_helpers.h"
+#include "core/hle/service/nx2_video_ready.h"
 #include "core/hle/service/nvdrv/core/container.h"
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
 #include "core/hle/service/nvdrv/devices/nx2_stub_device.h"
@@ -2640,7 +2641,7 @@ public:
         RegisterHandlersTipc({
             {1, &INx2VideoSession::CreateDecoderService, "CreateVideoDecoderSession"},
             {3, &INx2VideoSession::GetEvent, "GetInputEvent"},
-            {6, &INx2VideoSession::Succeed, "Start"},
+            {6, &INx2VideoSession::Start, "Start"},
             {8, &INx2VideoSession::Flush, "Flush"},
             {101, &INx2VideoSession::Configure, "Configure"},
             {109, &INx2VideoSession::SubmitInput, "Decode"},
@@ -2659,6 +2660,7 @@ public:
     }
 
     ~INx2VideoSession() override {
+        m_ready->SetRunning(system.Kernel(), false);
         if (m_worker.joinable()) {
             {
                 std::scoped_lock lk{m_mutex};
@@ -2744,6 +2746,13 @@ private:
         TipcReplyWords(ctx, {});
     }
 
+    void Start(HLERequestContext& ctx) {
+        Log(ctx, "start");
+        m_ready->SetRunning(system.Kernel(), true);
+        m_ready->Signal(system.Kernel());
+        TipcReplyWords(ctx, {});
+    }
+
     void Configure(HLERequestContext& ctx) {
         const auto* w = ctx.CommandBuffer();
         std::string codec;
@@ -2803,16 +2812,13 @@ private:
                 "nx2:vdec ready",
                 [ready = m_ready, &kernel = system.Kernel()](
                     s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
-                    std::scoped_lock lk{ready->mutex};
-                    if (ready->event != nullptr && ready->room.load(std::memory_order_relaxed)) {
-                        ready->event->Signal(kernel);
-                    }
+                    ready->Signal(kernel);
                     return std::nullopt;
                 });
             constexpr std::chrono::nanoseconds ReadyInterval{std::chrono::milliseconds{4}};
             system.CoreTiming().ScheduleLoopingEvent(ReadyInterval, ReadyInterval, m_ready_timer);
         }
-        m_event->Signal(system.Kernel());
+        m_ready->Signal(system.Kernel());
         IPC::ResponseBuilder rb{ctx, 2, 1, 0};
         rb.Push(ResultSuccess);
         rb.PushCopyObjects(ctx, m_event->GetReadableEvent());
@@ -2850,6 +2856,9 @@ private:
                 value = reached;
             } else {
                 value = m_sync_base + ++m_handed;
+                if (release_fence && !m_ready->IsRunning()) {
+                    CompleteHandedFences();
+                }
             }
         }
         NotifyWorker();
@@ -2878,6 +2887,7 @@ private:
             m_registered.erase(image);
             m_clock.Unregister(image);
             m_release_fences.erase(image);
+            m_completed_free.erase(image);
         }
         TipcReplyWords(ctx, {});
     }
@@ -2912,6 +2922,9 @@ private:
 
     void Flush(HLERequestContext& ctx) {
         Log(ctx, ctx.GetCommand() == 8 ? "flush" : "stop");
+        if (ctx.GetCommand() == 207) {
+            m_ready->SetRunning(system.Kernel(), false);
+        }
         {
             std::scoped_lock lk{m_mutex};
             m_inputs.Clear();
@@ -2929,6 +2942,7 @@ private:
 
     void Finalize(HLERequestContext& ctx) {
         Log(ctx, "finalize");
+        m_ready->SetRunning(system.Kernel(), false);
         {
             std::scoped_lock lk{m_mutex};
             CompleteHandedFences();
@@ -2989,6 +3003,8 @@ private:
         if (m_syncpoint == NoSyncpoint) {
             return;
         }
+        m_completed_free.insert(m_free.begin(), m_free.end());
+        m_writing_completed |= m_writing;
         auto& syncpoints = system.Host1x().GetSyncpointManager();
         const u32 target = m_sync_base + m_handed;
         u32 current = static_cast<u32>(syncpoints.GetGuestSyncpointValue(m_syncpoint));
@@ -3104,6 +3120,9 @@ private:
                 m_decoded.pop_front();
                 const u32 image = m_free.front();
                 m_free.pop_front();
+                bool fence_passed = m_completed_free.erase(image) != 0;
+                m_writing = true;
+                m_writing_completed = false;
                 std::optional<Fence> fence;
                 if (const auto it = m_release_fences.find(image); it != m_release_fences.end()) {
                     fence = it->second;
@@ -3126,7 +3145,11 @@ private:
                     m_ready->room.store(!m_stream_ended && m_inputs.HasRoom(),
                                         std::memory_order_relaxed);
                 }
-                system.Host1x().GetSyncpointManager().IncrementGuest(m_syncpoint);
+                m_writing = false;
+                fence_passed |= m_writing_completed;
+                if (!fence_passed) {
+                    system.Host1x().GetSyncpointManager().IncrementGuest(m_syncpoint);
+                }
                 ++m_frames_out;
                 if (m_frames_out == 1 || (m_frames_out % 600) == 0 || frame.end) {
                     LOG_INFO(Service,
@@ -3278,16 +3301,10 @@ private:
         }
     }
 
-    struct ReadyState {
-        std::mutex mutex;
-        Kernel::KEvent* event{};
-        std::atomic<bool> room{true};
-    };
-
     KernelHelpers::ServiceContext m_context;
     std::shared_ptr<Nx2NativeObjects> m_objects;
     Kernel::KEvent* m_event{};
-    std::shared_ptr<ReadyState> m_ready = std::make_shared<ReadyState>();
+    std::shared_ptr<Nx2VideoReadyState> m_ready = std::make_shared<Nx2VideoReadyState>();
     std::shared_ptr<Core::Timing::EventType> m_ready_timer;
     u64 m_submitted{};
     u32 m_syncpoint{NoSyncpoint};
@@ -3313,6 +3330,9 @@ private:
     std::deque<Decoded> m_decoded;
     std::deque<u32> m_free;
     std::map<u32, Fence> m_release_fences;
+    std::set<u32> m_completed_free;
+    bool m_writing{};
+    bool m_writing_completed{};
     std::deque<Output> m_outputs;
     std::set<u32> m_registered;
     bool m_stream_ended{};

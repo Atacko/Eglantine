@@ -343,7 +343,8 @@ BufferBinding DrawContext::ResolveStorageBinding(const VC::DescriptorBinding& bi
 std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout& layout,
                                                       const VC::DescriptorBinding& binding,
                                                       const VC::HandleRef& ref,
-                                                      VC::HandleWordKind kind) const {
+                                                      VC::HandleWordKind kind,
+                                                      u32 element) const {
     const u32 stage = static_cast<u32>(binding.stage);
     if (ref.source != VC::HandleSource::Program) {
         return ReadHandleWord(stage, ref, kind);
@@ -373,7 +374,8 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
                 return std::nullopt;
             }
             return value;
-        });
+        },
+        element);
     if (!word) {
         return std::nullopt;
     }
@@ -797,11 +799,12 @@ const DescriptorView& DrawContext::ViewOf(Texture& texture, const Storage& s,
                         (s.create_flags & VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT) != 0;
     const u32 total_layers =
         s.type == VK_IMAGE_TYPE_3D ? (std::max)(s.extent.depth >> key.base_level, 1u) : s.layers;
-    const u32 layer_total = texture.desc.view.set_layers && texture.desc.view.nlayers != 0
-                                ? texture.desc.view.nlayers
-                                : total_layers;
+    const auto view_target = static_cast<TexTarget>(
+        texture.desc.view.set_target ? s32{texture.desc.view.target} : texture.desc.target);
     key.base_layer = (std::min)(layer_base, total_layers - 1);
-    const u32 layer_count = (std::max)(1u, (std::min)(layer_total, total_layers - key.base_layer));
+    const u32 layer_count =
+        ViewLayerCount(view_target, texture.desc.view.set_layers != 0, texture.desc.view.nlayers,
+                       key.base_layer, total_layers);
     key.swizzle = is_image ? 0
                            : PackSwizzle(ComposeStandinSwizzle(TextureSwizzle(texture),
                                                                BcStandinOf(s.host)));
@@ -1448,7 +1451,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         ? static_cast<u32>(stages[stage].combined[texture_ref.slot])
                         : ReadBindingHandleWord(layout, binding, texture_ref,
                                                 is_image ? VC::HandleWordKind::Image
-                                                         : VC::HandleWordKind::Texture)
+                                                         : VC::HandleWordKind::Texture,
+                                                i)
                               .value_or(0);
                 const u32 sampler_word =
                     sampler_ref.source != VC::HandleSource::None
@@ -1695,10 +1699,13 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                                 }
                             }
                             LOG_WARNING(Render_Vulkan,
-                                        "[nvn] texture {:#x} is {}x{}x{} format {} levels {}; registered at "
+                                        "[nvn] texture {:#x} is {}x{}x{} format {} levels {} layers {} (view "
+                                        "layers {}+{}, create flags {:#x}); registered at "
                                         "{} ids of the pool ({}..{}); the shader samples it as type {}",
                                         texture->serial, s.extent.width, s.extent.height, s.extent.depth,
-                                        static_cast<int>(s.host.format), s.levels, registered, first_id, last_id,
+                                        static_cast<int>(s.host.format), s.levels, s.layers,
+                                        texture->desc.view.min_layer, texture->desc.view.nlayers,
+                                        s.create_flags, registered, first_id, last_id,
                                         static_cast<int>(binding.type));
                         }
                         if (!bound) {
@@ -1782,7 +1789,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 texture_ref.slot += i;
                 texture_ref.byte_offset += i * VC::HandleStride;
                 const u32 texture_word =
-                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Texture)
+                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Texture,
+                                          i)
                         .value_or(0);
                 const std::shared_ptr<Texture>& texture =
                     TextureOfId(VC::TextureIdOf(texture_word));
@@ -2076,6 +2084,41 @@ void DrawContext::PruneFreshFeedback(DrawPlan& plan) {
     });
 }
 
+bool DrawContext::WritesOrderedPassReads(const DrawPlan& plan) const {
+    if (!pass_reads.AnyOrdered()) {
+        return false;
+    }
+    if (plan.raw_global_writes) {
+        return true;
+    }
+    if (plan.buffer_writes &&
+        std::ranges::any_of(plan.ranges, [&](const DrawPlan::RangeUse& use) {
+            return use.write &&
+                   pass_reads.WriteConflicts(use.pool, use.offset, use.offset + use.size);
+        })) {
+        return true;
+    }
+    return plan.image_writes &&
+           std::ranges::any_of(plan.images, [&](const DrawPlan::ImageUse& use) {
+               return use.write &&
+                      pass_reads.WriteConflicts(use.storage, 0, PassReadTracker::WHOLE);
+           });
+}
+
+void DrawContext::NotePassReads(const DrawPlan& plan) {
+    for (const DrawPlan::RangeUse& use : plan.ranges) {
+        pass_reads.NoteRead(use.pool, use.offset, use.offset + use.size);
+    }
+    for (const DrawPlan::ImageUse& use : plan.images) {
+        if (use.ReadNeedsTracking()) {
+            pass_reads.NoteRead(use.storage, 0, PassReadTracker::WHOLE);
+        }
+    }
+    if (plan.raw_global) {
+        pass_reads.NoteUnknownRead();
+    }
+}
+
 bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
     bool need = false;
     BreakCause cause = BreakCause::FeedbackCopy;
@@ -2198,23 +2241,22 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             need = true;
         }
     }
-    for (const DrawPlan::RangeUse& use : plan.ranges) {
-        if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported &&
-            host->HostMirrorNeedsUpload(*use.pool, use.offset, use.size)) {
-            if (!need) {
+    if (!need) {
+        for (const DrawPlan::RangeUse& use : plan.ranges) {
+            if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported &&
+                host->HostMirrorNeedsUpload(*use.pool, use.offset, use.size)) {
                 cause = BreakCause::MirrorUpload;
-            }
-            need = true;
-        }
-    }
-    if (plan.raw_global && !impl.raw_table.mirror_pools.empty()) {
-        for (Pool* const mp : impl.raw_table.mirror_pools) {
-            if (host->HostMirrorNeedsUpload(*mp, 0, mp->size)) {
-                if (!need) {
-                    cause = BreakCause::MirrorUpload;
-                }
                 need = true;
                 break;
+            }
+        }
+        if (!need && plan.raw_global && !impl.raw_table.mirror_pools.empty()) {
+            for (Pool* const mp : impl.raw_table.mirror_pools) {
+                if (host->HostMirrorNeedsUpload(*mp, 0, mp->size)) {
+                    cause = BreakCause::MirrorUpload;
+                    need = true;
+                    break;
+                }
             }
         }
     }
@@ -2246,6 +2288,10 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             }
             need = true;
         }
+    }
+    if (!need && pass_open && WritesOrderedPassReads(plan)) {
+        cause = BreakCause::Barrier;
+        need = true;
     }
     if (need && pass_open && Debug::Tracing()) {
         ++dbg.break_reasons[BreakCauseName(cause)];
@@ -2381,6 +2427,9 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         pass_shader_writes = true;
         host->HostNoteRawGlobalWrite(plan.raw_stores_written_through);
         impl.MirrorInvalidateReadOnly(plan.raw_stores_written_through);
+    }
+    if (plan.graphics) {
+        NotePassReads(plan);
     }
     return true;
 }

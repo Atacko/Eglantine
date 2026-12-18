@@ -246,7 +246,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                                                       ? cbufs[cbuf].Address()
                                                       : GPUVAddr{};
                                        },
-                                       device.GetStorageBufferAlignment()),
+                                       device.GetStorageBufferAlignment(), index),
                                    via_header_index);
             }
             ASSERT(((qmd.const_buffer_enable_mask >> desc.cbuf_index) & 1) != 0);
@@ -257,7 +257,7 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
                           std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
                 if (desc.has_secondary) {
                     ASSERT(((qmd.const_buffer_enable_mask >> desc.secondary_cbuf_index) & 1) != 0);
-                    const u32 secondary_offset{desc.secondary_cbuf_offset + index_offset};
+                    const u32 secondary_offset{desc.secondary_cbuf_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].Address() +
                                                  secondary_offset};
                     const u32 lhs_raw{gpu_memory.Read<u32>(addr) << desc.shift_left};
@@ -286,7 +286,26 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         }
         u32 last_sampler_handle = ~0U;
         VideoCommon::SamplerId last_sampler{};
+        const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
+            return cbuf < cbufs.size() && ((qmd.const_buffer_enable_mask >> cbuf) & 1) != 0
+                       ? cbufs[cbuf].Address()
+                       : GPUVAddr{};
+        };
         for (const auto& desc : info.texture_descriptors) {
+            if (desc.count > 1 && desc.handle_program != ~0U) {
+                VideoCommon::EvaluateTextureHandles(
+                    info, desc.handle_program, gpu_memory, cbuf_address,
+                    device.GetStorageBufferAlignment(), desc.count, [&](u32, u32 raw) {
+                        const auto handle{TexturePair(raw, via_header_index)};
+                        views.push_back({handle.first});
+                        if (handle.second != last_sampler_handle) {
+                            last_sampler_handle = handle.second;
+                            last_sampler = texture_cache.GetSamplerId(handle.second, true);
+                        }
+                        samplers.push_back(last_sampler);
+                    });
+                continue;
+            }
             for (u32 index = 0; index < desc.count; ++index) {
                 const auto handle{read_handle(desc, index)};
                 views.push_back({handle.first});

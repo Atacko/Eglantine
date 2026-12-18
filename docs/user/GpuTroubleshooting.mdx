@@ -30,7 +30,7 @@ For a Vulkan crash, check `eden_log.txt` for critical `Render.Vulkan` messages n
 - Start with **Performance > Shaders > Task/mesh shaders**. **Auto** (the default) uses the compute fallback on AMD drivers, which lose the device with Switch 2 task shaders, and the GPU's own stages elsewhere. **Compute fallback** forces the emulated path on a driver that draws that geometry wrong; **Task/mesh shaders** forces the native path for A/B testing. GPUs without `VK_EXT_mesh_shader` always use the compute fallback and the control is disabled for them. The choice applies when a game starts.
 - For crashes, hangs, or black screens associated with task/mesh draws in some games, try `EDEN_NX2_NO_MESH=1`. This skips task/mesh draws; there is no fallback draw, so some mesh effects and objects will be missing. Reports include *Ocarina of Time*, *Pokopia*, and *Mario Kart World*.
 - If shadows or shadowed lights look wrong in a Switch 2 game on the emulated GPU path (VTX-HLE off), compare with `EDEN_NX2_BINDLESS_TABLE=0`. This turns off the [emulated bindless table](../nx2/bindless-table), which resolves run-time shadow map handles; with it off, *Ocarina of Time* shows squares in the Zora's River mist again.
-- For *Donkey Kong Bananza* crashes, try `EDEN_NX2_EXPERIMENTAL_GEOMETRY=0`. This disables experimental geometry and may remove geometry effects. Reports include AMD RDNA1/2/3 and Windows AMD configurations; see [#511](https://github.com/Eglantine-Community/Eglantine/issues/511) and [#536](https://github.com/Eglantine-Community/Eglantine/issues/536).
+- Experimental geometry is off by default on AMD Vulkan drivers because *Donkey Kong Bananza* can fast-fail the process when a pipeline contains a geometry stage. `EDEN_NX2_EXPERIMENTAL_GEOMETRY=1` forces it on for a launch, at the risk of those crashes. Reports include AMD RDNA1/2/3 and Windows AMD configurations; see [#511](https://github.com/Eglantine-Community/Eglantine/issues/511) and [#536](https://github.com/Eglantine-Community/Eglantine/issues/536).
 - If *Splatoon Raiders* freezes or *Mario Kart World* deadlocks, try **Performance > GPU > Wait for the frame fence on the host**, offered only on AMD, or `EDEN_NX2_FENCE_WAIT=host`. This changes fence waiting behavior; it is a workaround to test, not a general stability setting.
 - For a *Fire Emblem* boot crash reporting `VK_ERROR_DEVICE_LOST`, try `EDEN_NX2_DLSS_REPLACEMENT=fsr`. This forces the FSR replacement instead of the game's DLSS path; it changes image scaling and is not a fix for unrelated device losses. See [#509](https://github.com/Eglantine-Community/Eglantine/issues/509), [#528](https://github.com/Eglantine-Community/Eglantine/issues/528), [#581](https://github.com/Eglantine-Community/Eglantine/issues/581), [#831](https://github.com/Eglantine-Community/Eglantine/issues/831), and [#850](https://github.com/Eglantine-Community/Eglantine/issues/850).
 - If instability appears related to GPU command threading, `EDEN_NX2_SPLIT=0` runs GPU work on one thread. It may reduce performance; one *Ocarina of Time* report found it more stable.
@@ -66,7 +66,7 @@ Check whether the game is running behind the blank window, then restart it and t
 <Tabs>
 <TabItem value="amd" label="AMD">
 
-As a **reported workaround** for some AMD game crashes and black screens, test `EDEN_NX2_NO_MESH=1`. Mesh-drawn objects or effects can disappear. For a *Donkey Kong Bananza* issue, test `EDEN_NX2_EXPERIMENTAL_GEOMETRY=0`; geometry effects may be lost. See the AMD notes under [Device lost, GPU hang, or freeze](#device-lost-gpu-hang-or-freeze).
+As a **reported workaround** for some AMD game crashes and black screens, test `EDEN_NX2_NO_MESH=1`. Mesh-drawn objects or effects can disappear. Experimental geometry is off by default on AMD Vulkan drivers for the *Donkey Kong Bananza* crashes; see the AMD notes under [Device lost, GPU hang, or freeze](#device-lost-gpu-hang-or-freeze).
 
 </TabItem>
 <TabItem value="nvidia" label="NVIDIA">
@@ -93,7 +93,7 @@ Record what flickers or disappears (for example, shadows, geometry, or the whole
 <Tabs>
 <TabItem value="amd" label="AMD">
 
-`EDEN_NX2_NO_MESH=1` skips mesh draws, so it can itself cause missing mesh-based objects or effects. Use it only as a diagnostic workaround for a crash or rendering failure. `EDEN_NX2_EXPERIMENTAL_GEOMETRY=0` similarly disables experimental geometry and may reduce effects; it is reported for *Donkey Kong Bananza* crashes, not general flicker.
+`EDEN_NX2_NO_MESH=1` skips mesh draws, so it can itself cause missing mesh-based objects or effects. Use it only as a diagnostic workaround for a crash or rendering failure. Experimental geometry is already off by default on AMD Vulkan drivers for *Donkey Kong Bananza* crashes; `EDEN_NX2_EXPERIMENTAL_GEOMETRY=0` forces it off on other drivers and may remove geometry effects, but it is not a general flicker fix.
 
 </TabItem>
 <TabItem value="nvidia" label="NVIDIA">

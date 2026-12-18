@@ -18,11 +18,13 @@
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "video_core/buffer_cache/raw_coverage.h"
 #include "video_core/nvn/shader/nvn_program_map.h"
+#include "video_core/native_tensor_programs.h"
 #include "video_core/nvn/state_layouts.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_viewport.h"
+#include "video_core/renderer_vulkan/vk_cooperative_hmma_test.h"
 #include "video_core/vulkan_common/cooperative_matrix.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
@@ -730,7 +732,7 @@ void StripDynamicKeyState(GraphicsFixedState& state, const DynamicStateCaps& cap
     if (caps.provoking_vertex) {
         state.provoking_first = 0;
     }
-    if (caps.patch_control_points && has_tessellation) {
+    if (caps.fixed && caps.patch_control_points && has_tessellation) {
         state.patch_vertices = 0;
     }
     if (caps.alpha_to_coverage) {
@@ -1019,6 +1021,11 @@ Shader::Profile MakeProfile(const Device& device) {
             driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY &&
             device.GetDriverVersion() < VK_MAKE_VERSION(512, 672, 0),
         .has_broken_spirv_subgroup_shuffle = driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY,
+        .support_cooperative_hmma =
+            VideoCommon::LowersNativeTensorPrograms(Settings::GetCurrentProgramID()) &&
+            CooperativeMatrixLoweringEnabled(device.IsCooperativeHmmaSupported(),
+                                             std::getenv("EDEN_NX2_TENSOR")) &&
+            TestCooperativeHmma(device),
         .has_broken_spirv_fragment_shuffle =
             (subgroup_stages & VK_SHADER_STAGE_FRAGMENT_BIT) != 0 &&
             device.IsSubgroupFeatureSupported(VK_SUBGROUP_FEATURE_BALLOT_BIT) &&
@@ -1072,6 +1079,8 @@ Shader::HostTranslateInfo MakeHostInfo(const Device& device, const Shader::Profi
                              std::getenv("EDEN_NX2_TRY_COMPUTE_STORAGE64")[0] == '1',
         .skip_rescaling_pass = !Settings::values.resolution_info.active,
     };
+    host_info.support_handle_table_arrays =
+        device.IsSampledImageArrayNonUniformIndexingSupported();
     host_info.ApplyDescriptorLimitPolicy();
     return host_info;
 }
@@ -1168,7 +1177,8 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         issues.push_back("primitive restart: not supported for this topology on the device");
     }
     u32 patch_points = state.patch_vertices;
-    if (topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST && patch_points == 0) {
+    if (!dynamic_patch_control_points && topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST &&
+        patch_points == 0) {
         issues.push_back("tessellation: patch size 0 (1 used)");
         patch_points = 1;
     }

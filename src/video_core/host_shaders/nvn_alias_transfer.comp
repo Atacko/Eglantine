@@ -29,6 +29,7 @@ layout(push_constant) uniform PushConstants {
     uint tile_h;
     uint tile_d;
     uint pitch;
+    uint native_tiling;
 } pc;
 
 uint BlockLinearOffset(uint xb, uint y, uint z) {
@@ -47,8 +48,11 @@ uint BlockLinearOffset(uint xb, uint y, uint z) {
     const uint swizzled_x = (xb & 15u) | ((xb & 16u) << 1) | ((xb & 32u) << 3);
     const uint swizzled_y = ((y & 1u) << 4) | ((y & 2u) << 5) | ((y & 4u) << 5);
     uint offset = offset_z + offset_y + offset_x + (swizzled_x | swizzled_y);
-    const uint difference = ((offset >> 5) ^ (offset >> 6)) & 1u;
-    return offset ^ (difference << 5) ^ (difference << 6);
+    if (pc.native_tiling != 0u) {
+        const uint difference = ((offset >> 5) ^ (offset >> 6)) & 1u;
+        offset ^= (difference << 5) ^ (difference << 6);
+    }
+    return offset;
 }
 
 void main() {

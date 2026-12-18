@@ -171,6 +171,8 @@ public:
         return false;
     }
 
+    virtual void ResetTemporalUpscaleHistory() {}
+
     [[nodiscard]] virtual bool AccelerateTemporalUpscale(
         const Tegra::Engines::Fermi2D::Surface& src, const Tegra::Engines::Fermi2D::Surface& dst,
         const Tegra::Engines::Fermi2D::Surface& motion_vectors,

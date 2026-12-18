@@ -329,7 +329,10 @@ struct DrawResources {
 
     std::unordered_map<u64, std::array<u64, STAGE_COUNT>> program_hashes;
     std::unordered_set<u64> unsubmitted_programs;
+    u32 mkw_ground_id{};
+    u64 mkw_ground_serial{};
     struct ParsedComputeControl {
+        bool clear_grass_counter{};
         std::optional<VC::NvnControl> control;
         std::string error;
     };

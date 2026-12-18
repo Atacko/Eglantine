@@ -1462,6 +1462,11 @@ void Recorder::SetProvokingVertexMode(u64 cmd_va, u32 mode) {
     impl->Emit<U32Payload>(*cb, Op::SetProvokingVertex)->value = mode & 1;
 }
 
+void Recorder::SetPatchSize(u64 cmd_va, u32 vertices) {
+    RECORDING(cb)
+    impl->Emit<U32Payload>(*cb, Op::SetPatchSize)->value = vertices;
+}
+
 void Recorder::SetPointSize(u64 cmd_va, f32 size) {
     RECORDING(cb)
     impl->Emit<F32Payload>(*cb, Op::SetPointSize)->value = size;

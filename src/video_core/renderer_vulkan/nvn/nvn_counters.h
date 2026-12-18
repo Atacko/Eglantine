@@ -77,12 +77,23 @@ struct CounterBatch {
     void AddReport(VkBuffer buffer, u64 offset, const void* pool) {
         events.push_back(Event::Report);
         reports.push_back({buffer, offset, pool});
-        reports_begin = (std::min)(reports_begin, offset);
-        reports_end = (std::max)(reports_end, offset + sizeof(u64));
+        PoolBounds& bounds = PoolBoundsFor(pool);
+        bounds.begin = (std::min)(bounds.begin, offset);
+        bounds.end = (std::max)(bounds.end, offset + sizeof(u64));
     }
     [[nodiscard]] bool Writes(const void* pool, u64 offset, u64 size,
                               size_t limit = ~size_t{0}) const noexcept {
-        if (limit == 0 || offset >= reports_end || offset + size <= reports_begin) {
+        if (limit == 0) {
+            return false;
+        }
+        const PoolBounds* bounds = nullptr;
+        for (const PoolBounds& candidate : pool_bounds) {
+            if (candidate.pool == pool) {
+                bounds = &candidate;
+                break;
+            }
+        }
+        if (bounds == nullptr || offset >= bounds->end || offset + size <= bounds->begin) {
             return false;
         }
         const size_t count = (std::min)(limit, reports.size());
@@ -99,13 +110,25 @@ struct CounterBatch {
         events.clear();
         queries.clear();
         reports.clear();
-        reports_begin = ~u64{0};
-        reports_end = 0;
+        pool_bounds.clear();
     }
 
 private:
-    u64 reports_begin{~u64{0}};
-    u64 reports_end{0};
+    struct PoolBounds {
+        const void* pool{};
+        u64 begin{~u64{0}};
+        u64 end{0};
+    };
+    [[nodiscard]] PoolBounds& PoolBoundsFor(const void* pool) noexcept {
+        for (PoolBounds& bounds : pool_bounds) {
+            if (bounds.pool == pool) {
+                return bounds;
+            }
+        }
+        pool_bounds.push_back({pool, ~u64{0}, 0});
+        return pool_bounds.back();
+    }
+    std::vector<PoolBounds> pool_bounds;
 };
 
 class AreaRing {

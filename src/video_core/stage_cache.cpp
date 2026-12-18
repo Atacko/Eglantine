@@ -451,6 +451,7 @@ std::vector<u8> StageCache::RuntimeKey(const Shader::RuntimeInfo& info,
     writer.Put(info.clip_distance_varying_input);
     writer.Put(info.clip_distance_varying_output);
     writer.Put(info.mesh_as_compute);
+    writer.Put(info.mesh_has_task);
     writer.Put(static_cast<u32>(info.screen_linear_generics.to_ulong()));
     writer.Put(static_cast<u32>(info.previous_stage_legacy_stores_mapping.size()));
     for (const auto& [from, to] : info.previous_stage_legacy_stores_mapping) {

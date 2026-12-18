@@ -368,7 +368,8 @@ struct PipelineCache::Impl {
     struct CachedStage;
     Shader::RuntimeInfo MakeRuntimeInfo(u32 nvn_stage, const Shader::IR::Program& program,
                                         const StageOutputs& previous,
-                                        const TranslationState* translation, bool has_geometry);
+                                        const TranslationState* translation, bool has_geometry,
+                                        const VC::TessellationMode* tessellation, bool has_task);
 
     bool CanUsePush(u32 descriptor_count) const;
     std::shared_ptr<const SharedPipelineLayout> CreateLayoutObjects(

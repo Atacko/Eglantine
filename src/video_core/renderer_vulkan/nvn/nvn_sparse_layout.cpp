@@ -119,7 +119,7 @@ void DecodeSparseTile(const Storage& s, const SparseLayout& layout, std::span<co
     }
     Tegra::Texture::UnswizzleTexture(destination.first(static_cast<size_t>(block_bytes)), guest,
                                      bytes, layout.shape.tile_cols, layout.shape.tile_rows, 1,
-                                     layout.shape.tile_h, 0, 0, true);
+                                     layout.shape.tile_h, 0, 0, !s.desc.maxwell_gob_layout);
     if (s.host.needs_transcode) {
         DecodeBlocks(s.host, layout.block, blocks, layout.tile_width, layout.tile_height, 1, out);
     }

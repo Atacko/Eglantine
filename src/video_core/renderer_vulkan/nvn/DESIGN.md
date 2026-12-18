@@ -202,15 +202,16 @@ hazard that the setting off does not have) and timed with `EDEN_NX2_NVN_GPU_PROF
 and town, 2 interleaved reps: about 0.45 ms less GPU busy time per frame of 21-26 ms, fps and p99
 unchanged at the 30 fps pace).
 
-### Dispatch ordering (`EDEN_NX2_TRY_DISPATCH_ORDER=1`, candidate)
+### Dispatch ordering (`EDEN_NX2_TRY_DISPATCH_ORDER`)
 
 NVN does not order a dispatch after the shader writes of an earlier one: the game separates
 dependent dispatches with `nvnCommandBufferBarrier` (OoT's compute queue in Kokiri: 131 dispatches,
 51 barriers, e.g. `ORDER_INDIRECT_DATA | INVALIDATE_SHADER` before each indirect dispatch whose
 arguments the previous one wrote). The replay puts a full memory barrier before every dispatch that
 follows a dispatch (`HostMarkDispatchWritten`, flushed by `PrepareOutsidePass`). With
-`ContextOptions::dispatch_order_by_barriers` (`EDEN_NX2_TRY_DISPATCH_ORDER=1`; off by default until
-the A/B) `HostFlushBarrierBeforeDispatch` leaves that barrier out when nothing but earlier dispatches
+`ContextOptions::dispatch_order_by_barriers` (on by default for titled games except Mario Kart World;
+`EDEN_NX2_TRY_DISPATCH_ORDER=1` forces it and `=0` disables it for testing)
+`HostFlushBarrierBeforeDispatch` leaves that barrier out when nothing but earlier dispatches
 wrote since the last barrier: a game `Barrier` (`HostMarkWritten`), a pass end, a copy, an upload,
 a shadow or an image transition of the replay all still emit it, and every other consumer
 (`FlushPending`: draws, passes, copies, shadow copies, readbacks) orders after the dispatches as
@@ -223,7 +224,21 @@ What a game barrier waits for (`nvn_barrier.h`, from the methods the NVN driver 
 only `ORDER_PRIMITIVES` (WAIT_FOR_IDLE) and `ORDER_INDIRECT_DATA` (end of the GPFIFO segment) wait
 for all earlier work, which in Vulkan is ALL_COMMANDS to ALL_COMMANDS; no narrower stage mask is
 correct for them. `ORDER_FRAGMENTS` / `ORDER_FRAGMENTS_TILED` order pixel work only and the
-`INVALIDATE_*` bits are `_NO_WFI` cache invalidations. With the setting on, such a barrier outside a
+`INVALIDATE_*` bits are `_NO_WFI` cache invalidations.
+
+An ordering barrier of the game (`NvnBarrierOrders`) inside an open render pass ends the pass when a
+shader has already written in it. When the pass has only read, the barrier is kept without a pass end,
+and `PassReadTracker` (`nvn_barrier_track.h`) remembers what the draws before it read: one covering
+range per pool (indirect arguments and draw counts included), each storage image, and each sampled
+image in `VK_IMAGE_LAYOUT_GENERAL`. A sampled image in another layout needs none of this: a storage
+write changes its layout, which ends the pass. A barrier that
+only invalidates caches does neither. A later draw of the same pass that writes any of it ends the pass first
+(`BreakCause::Barrier`), so the write waits for those reads. Xenoblade Chronicles 2 needs this: each
+mesh writes its skinning matrices from slot 0 of one shared storage buffer (points without a fragment
+shader), then draws with them, with a barrier on either side. Without the write-after-read order the
+next mesh's matrices replaced the ones still being read, and vertices stretched to another character.
+
+With the setting on, such a barrier outside a
 pass records nothing (TSV row `game barriers outside a pass without a wait for earlier work`; a
 dispatch after it counts in `dispatches after a dispatch with no barrier between`, with the setting
 off it does not): the last pass end is behind the pending barrier already, and dispatches before it
@@ -548,8 +563,9 @@ D24S8/D32S8 are not stand-ins: copies, clears and attachments work on the host f
   for the layouts that write).
 - **Contents.** At the first use, `UploadStorage` reads the guest bytes (`GuestBytes`: host pointer,
   copy, or gathered through a virtual pool's mappings), unswizzles/decodes them
-  (`PlanStorageUpload` + `FillStorageUpload`, Switch 2 GOB order via `native_tiling`; tiled storages
-  without a decode on the GPU, above) and copies them
+  (`PlanStorageUpload` + `FillStorageUpload`, Switch 2 GOB order via `native_tiling`, or Maxwell GOB
+  order when the device was created with the high storage class flag, `TextureDesc::maxwell_gob_layout`;
+  tiled storages without a decode on the GPU, above) and copies them
   in. Skipped when the caller overwrites the whole storage, for multisampled images and for GPU-only
   pools' storages after the first upload (their bytes never change again).
 - **CPU writes (the video panel).** A storage uploaded from a CPU-accessible pool is
@@ -784,7 +800,13 @@ buffers keep their host fallback.
 - `ClearBuffer`: `vkCmdFillBuffer` (4-byte aligned).
 - Buffer<->texture copies translate `row_stride`/`image_stride` to `bufferRowLength`/
   `bufferImageHeight` (per-row regions when they do not divide).
-- `CopyTextureToTexture`: `vkCmdCopyImage`, `vkCmdResolveImage` for multisample -> single.
+- `CopyTextureToTexture`: `vkCmdCopyImage`; `vkCmdResolveImage` for multisample -> single;
+  `vkCmdBlitImage` for same-format scaled or mirrored regions when the textures' view formats
+  match their storage image formats. When a texture's view format differs from its storage format
+  or the two view formats differ, a compute shader (`nvn_scaled_copy.comp`) samples the source
+  view into a storage view of the destination, converting normalised colour formats and applying
+  `LINEAR_FILTER_BIT` or nearest filtering; image format lists are relaxed first when a view needs
+  it. Scaled copies of 3D, multisampled or BC stand-in images are unsupported.
 - A barrier (`ALL_COMMANDS`, memory write -> read|write) is emitted before an op that follows a
   write. Conservative on purpose; Phase 3 narrows it.
 - After writes to imported pools a `HOST` barrier ends the segment.
@@ -884,9 +906,24 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
   Normalized-coordinate sampling needs nothing. Not scaled (as in the emulated GPU): line widths.
 - **The game's DLSS** (`Op::EvaluateDlss`). When the colour input, the depth and (for low-resolution motion
   vectors) the motion vectors are current twins and the scaled input rectangle is not larger than the output
-  rectangle, DLSS (or the FSR1 / bilinear stand-in) is evaluated on the twins: rectangles, jitter and motion
+  rectangle, DLSS (or the FSR 3.1 / FSR1 / bilinear stand-in) is evaluated on the twins: rectangles, jitter and motion
   vector scale in scaled pixels, the output stays the guest-sized texture. Otherwise every image is read
   guest-sized (`EnsureContents` downscales). The status bar's `Render:` size is the size actually evaluated.
+  When the selected backend is DLSS or DLAA (which `Auto` and `Game` select for the game's own DLSS) and DLSS
+  cannot run, the evaluation tries FSR 3.1 (`EvaluateFsr3`, `nvn_fsr3_gpu.cpp`) with the game's jitter, depth
+  and motion vectors; a spatial filter alone leaves the jitter visible as shaking and grain. Selecting the FSR
+  or bilinear upscaler never tries it. FSR 3.1 also refuses a job without depth or motion vectors, with
+  jittered motion vectors, with a colour, depth or motion rectangle that does not start at 0,0, with motion
+  vectors of another size than the input, with a colour range that does not match the depth direction (HDR with
+  inverted depth or LDR with standard depth), and with images too small for its six mip levels
+  (`Fsr3Gpu::SupportsSize`). A refused job is enlarged with FSR1 or copied 1:1. After a failed evaluation the
+  context drops every FSR 3.1 history and stays on that fallback. A history that no evaluation used for 600
+  presents is dropped too, because finalizing a game network does not reach the replay. The colour history is
+  scaled by the change in the game's pre-exposure. `EDEN_NX2_DLSS_REPLACEMENT=fsr` skips DLSS,
+  `fsr1` skips FSR 3.1 as well. A game network whose input has the size of a DLSS output of the same frame is
+  assumed to enlarge an upscaled image and is replaced by a bilinear copy (`prefer_bilinear`, `IsUpscaledSize`).
+  This is a heuristic: an unrelated input of the same size matches as well. The image itself cannot decide,
+  because the game draws post-processing and UI into another image in between.
 - **Failure modes.** A twin image that cannot be created makes the pass guest-sized (`RevertTargetScale`,
   logged); a failed downscale logs once and the reader sees the stale guest-sized image. Counters in the
   `rescale_*` TSV rows: scaled passes, guest-sized passes of an active setting, downscale / upscale blits,
@@ -2111,11 +2148,13 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     to creation.
   - Disk cache unchanged: shader and pipeline records as on the default path, the boot preload
     compiles them whole, the optimized compiles fill `nvn_pipelines.vkcache`. After the preload,
-    `QueueWarmShaderParts` compiles the library parts of the newest cached shader sets (one
-    record per set, at most `MAX_WARMED_SHADER_SETS`, 4 background jobs on the preload workers;
-    the loading screen does not wait): the sets are made from the cached stages (`FindShaderSetOf`
-    dedupes against run-time sets by shader record ids), so the first run-time pipeline of a known
-    set finds it (`gpl_translations_reused`) and links without compiling shaders. A failed key is
+    `QueueWarmShaderParts`, after a live fast link has opened the warmup gate, compiles the
+    library parts of the newest cached shader sets (one record per set, at most
+    `MAX_WARMED_SHADER_SETS`, 4 background jobs on the preload workers; the loading screen does
+    not wait): the sets are made from the cached stages (`FindShaderSetOf` dedupes against
+    run-time sets by shader record ids), so the first run-time pipeline of a known set finds it
+    (`gpl_translations_reused`) and links without compiling shaders. A warm driver cache that
+    serves live pipelines whole opens no gate, so it does no part warmup. A failed key is
     remembered (`failed_graphics`) and not built again per draw. Counts:
     `[nvn] pipeline libraries: N fast links (M from parts compiled already), ... optimized compiles
     swapped in (... over 50 ms, ... background)`; per pipeline `[nvn] pipeline compile: ... graphics
@@ -2127,11 +2166,16 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   meaning) follows `Op::SetProvokingVertex`; pipelines chain
   `VkPipelineRasterizationProvokingVertexStateCreateInfoEXT{LAST}` when the device has
   `provokingVertexLast`, else a pipeline issue is logged and flat outputs come from the first vertex.
-- Known gaps: tessellation primitive/spacing/winding are not part of the NVN pipeline state this
-  module receives (recompiler / Vulkan defaults); advanced blend modes are
-  ignored (basic funcs used); vertex-divisor feature bit is not queried (the extension is
-  mandatory on the device). Real-shader translation is covered by the shader coverage tool and the
-  game, not by `pipeline_cache.cpp`.
+- Patch draws use the paired control and evaluation programs on devices with tessellation.
+  `SetPatchSize` selects the input control point count (default 3). The pipeline key retains it
+  unless the device sets it dynamically. The control program sets the output count independently.
+  The evaluation control section encodes domain at `0x58`, spacing at `0x5c` and winding at
+  `0x64`. These fields participate in the stage hash and set the SPIR-V execution modes.
+  The last position-producing stage handles depth conversion. Other topologies ignore bound
+  tessellation stages and the current patch size.
+- Known gaps include patches without an explicit control program, advanced blend modes (basic
+  functions used) and the vertex-divisor feature bit (the extension is mandatory on the device).
+  The shader coverage tool and game runs exercise real programs.
 - **Shader log** (`Settings::values.gpu_log_shaders` / `EDEN_NX2_SHADER_LOG=1`, core in
   `video_core/shader_log.*`, HLE hooks in `nvn_pipeline_log.cpp` and `nvn_draw_log.cpp`; off = one
   relaxed load in `PipelineCache::GetGraphics/GetCompute`). When a lookup returns, the first time
@@ -2161,6 +2205,16 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   legacy cbuf 0 (`EDEN_NX2_NVN_HLE` off): word 0 = 0x20/0x30/0x70/0xc0/0xf0 for programs whose
   tables end there, word 1 = the dispatch's x group count (18 and 10 seen; DK's legacy dispatches
   all have y = z = 1). Two DK shaders (`agl_common` 16x16x1) read c0+4; the HLE left the header 0.
+- The control section counts the tables in bytes `0xb1` uniform, `0xb2` storage, `0xb3` combined texture,
+  `0xb4` separate texture, `0xb5` separate sampler and `0xb6` image. The bank lays them out in that order,
+  16 bytes per buffer entry and 8 per handle. The declared size (`0xba`) matches this for all 61 distinct
+  layouts found in Elden Ring's memory. Without the `0xb4` and `0xb5` tables, 40 of those layouts put the
+  images at the wrong offset, so post-processing dispatches had no inputs or outputs and the 3D scene was
+  drawn in saturated green and magenta.
+- A separate texture word without a sampler word is a texel fetch or a size query. It is bound with the
+  fallback sampler, in compute and graphics programs.
+- A view whose target is a cubemap has six faces whatever layer count it names (`ViewLayerCount`). Elden
+  Ring passes a count of 1 for its environment cubes.
 - DK's tensor upscaler (agl `NDSR`, 24 compute shaders with HMMA, 8 push words, `EDEN_NX2_TENSOR` unset)
   gets its push words from `nvnCommandBufferPushComputeConstants`: `{0, 0, src_w-1, src_h-1, 0, 0,
   dst_w-1, dst_h-1}` (source and destination rectangles, e.g. 1439x809 -> 2879x1619). All 8 words are

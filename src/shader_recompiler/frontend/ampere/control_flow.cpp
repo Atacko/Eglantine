@@ -663,7 +663,7 @@ struct AmpereBranchTableInfo {
     case 0x20b: case 0x80b: case 0xa0b: case 0xc0b:
     case 0x234: case 0x434: case 0x634:
     case 0x81c: case 0x804: case 0x80d:
-    case 0x386: case 0x986: case 0x387: case 0x983:
+    case 0x386: case 0x986: case 0x387: case 0x983: case 0x987:
     case 0x388: case 0x984: case 0x988:
     case 0x322: case 0x324: case 0x924: case 0x927:
     case 0x99c: case 0xb9b:
@@ -1532,8 +1532,9 @@ struct AmpereBranchTableInfo {
         }
         return true;
     }
-    case 0x387: case 0x983: {
-        const bool store = opcode == 0x387;
+    case 0x387: case 0x983: case 0x987: {
+        const bool store = opcode != 0x983U;
+        const bool uniform_base = insn.Bits(91, 1) != 0U;
         const u32 size = insn.Bits(73, 3);
         const u32 data = insn.Bits(32, 8);
         const u32 offset = insn.Bits(40, 24);
@@ -1541,12 +1542,15 @@ struct AmpereBranchTableInfo {
         const u32 words = size == 6U ? 4U : (size == 5U ? 2U : 1U);
         const u32 value = store ? data : insn.Bits(16, 8);
         const u32 alignment = size < 2U ? 1U : (size < 4U ? 2U : 4U);
-        if ((address != 255U && address >= 254U) || (store && insn.Bits(16, 8)) ||
-            (!store && data) ||
+        const u32 uniform_bits = uniform_base ? (store ? 0x0800003fU : 0x08000000U) : 0U;
+        const u32 variable_word2 = 0xe00U | uniform_bits | (store ? 0U : 0x200000U);
+        if ((opcode == 0x987U && !uniform_base) || (opcode == 0x387U && uniform_base) ||
+            (uniform_base && store && address != 255U) || (address != 255U && address >= 254U) ||
+            (store && insn.Bits(16, 8)) || (!store && !uniform_base && data) ||
             (value != 255U && (value + words > 255U || (value & (words - 1U)))) ||
             (!store && value == 255U) || (offset & (alignment - 1U)) ||
             offset + 4U * words > 0x800000U || size > 6U ||
-            (insn.words[2] & ~(store ? 0xe00U : 0x200e00U)) != 0x00100000U) {
+            (insn.words[2] & ~variable_word2) != 0x00100000U) {
             return fail("native local scalar spill mode");
         }
         return true;
@@ -2146,9 +2150,9 @@ std::optional<u32> FindGatherPtpOffsetImmediate(std::span<const Instruction> cod
             }
             continue;
         }
-        if (op == 0x99c || op == 0xb9b || op == 0x59f || op == 0x386 || op == 0x986 || op == 0x388 ||
-            op == 0x988 || op == 0x992 || op == 0xb1d || op == 0x948 || op == 0x348 ||
-            op == 0x941 || op == 0x942 || op == 0x95b || op == 0xf55 || op == 0xf56) {
+        if (op == 0x99c || op == 0xb9b || op == 0x59f || op == 0x386 || op == 0x986 || op == 0x387 ||
+            op == 0x987 || op == 0x388 || op == 0x988 || op == 0x992 || op == 0xb1d || op == 0x948 ||
+            op == 0x348 || op == 0x941 || op == 0x942 || op == 0x95b || op == 0xf55 || op == 0xf56) {
             continue;
         }
         const u32 count = (op == 0x225 || op == 0x625 || op == 0x825 || op == 0x805) ? 2U
@@ -2293,7 +2297,7 @@ bool IsDirectTier2Opcode(u32 opcode) noexcept {
     case 0x388: case 0x984: case 0x988:
     case 0x38c: case 0xf8c:
     case 0xfae:
-    case 0x387: case 0x983:
+    case 0x387: case 0x983: case 0x987:
     case 0x91a: case 0x992: case 0x9ab: case 0x9af: case 0xb1d:
     case 0x321: case 0x322:
     case 0x324: case 0x924:

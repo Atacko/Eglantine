@@ -81,6 +81,7 @@ enum class Op : u16 {
     EvaluateDlss = 76,
     DrawMeshTasks = 77,
     SetProvokingVertex = 78,
+    SetPatchSize = 79,
 };
 
 struct CopyRegion {

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -47,6 +48,31 @@
 #include "video_core/textures/texture.h"
 
 namespace VideoCommon {
+
+namespace {
+std::atomic<bool> g_native_geometry_allowed{false};
+}
+
+void SetNativeGeometryAllowed(bool allowed) {
+    g_native_geometry_allowed.store(allowed, std::memory_order_relaxed);
+}
+
+bool NativeGeometryAllowed() {
+    static const int forced = [] {
+        const char* value = std::getenv("EDEN_NX2_EXPERIMENTAL_GEOMETRY");
+        if (value == nullptr) {
+            return -1;
+        }
+        if (std::string_view{value} == "1") {
+            return 1;
+        }
+        if (std::string_view{value} == "0") {
+            return 0;
+        }
+        return -1;
+    }();
+    return forced >= 0 ? forced != 0 : g_native_geometry_allowed.load(std::memory_order_relaxed);
+}
 
 constexpr std::array<char, 8> MAGIC_NUMBER{'y', 'u', 'z', 'u', 'c', 'a', 'c', 'h'};
 
@@ -738,11 +764,8 @@ GraphicsEnvironment::GraphicsEnvironment(Tegra::Engines::Maxwell3D& maxwell3d_,
     texture_bound = maxwell3d->regs.bindless_texture_const_buffer_slot;
     const auto& regs{maxwell3d->regs};
     const bool native{maxwell3d->GetNativeMacroEngine().native_turing};
-    static const bool geometry_enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_EXPERIMENTAL_GEOMETRY");
-        return value != nullptr && std::string_view{value} == "1";
-    }();
-    const bool geometry{native && program == Maxwell::ShaderType::Geometry && geometry_enabled};
+    const bool geometry{native && program == Maxwell::ShaderType::Geometry &&
+                        NativeGeometryAllowed()};
     const bool mesh_slot{native && regs.IsMeshEnabled() &&
                          (program == Maxwell::ShaderType::VertexB ||
                           program == Maxwell::ShaderType::Tessellation)};

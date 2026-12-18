@@ -274,7 +274,8 @@ bool SparsePagePool::HasRoom() const {
 
 
 std::shared_ptr<SparseBacking> SparseBacking::Make(const Storage& s, const Device& device,
-                                                   u64 pool_size, const char*& reason) {
+                                                   u64 pool_size, bool terrain_windows,
+                                                   const char*& reason) {
     if (!device.IsSparseResidencyImageSupported(VK_IMAGE_TYPE_2D) ||
         !device.CanUseUnbackedSparseImages()) {
         reason = "the device has no sparse residency images";
@@ -284,7 +285,10 @@ std::shared_ptr<SparseBacking> SparseBacking::Make(const Storage& s, const Devic
         reason = "the texture is not sparse";
         return nullptr;
     }
-    if (s.layout.size < MIN_SPARSE_STORAGE_BYTES) {
+    const bool terrain_window = terrain_windows && (s.desc.format == 1 || s.desc.format == 6 ||
+                                                    s.desc.format == 18) &&
+                                s.layout.size >= SPARSE_TILE_BYTES && s.levels == 1;
+    if (s.layout.size < MIN_SPARSE_STORAGE_BYTES && !terrain_window) {
         reason = "smaller than 8 MiB";
         return nullptr;
     }

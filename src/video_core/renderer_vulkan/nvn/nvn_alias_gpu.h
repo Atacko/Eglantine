@@ -24,6 +24,7 @@ public:
         u32 tile_height{};
         u32 tile_depth{};
         u32 pitch{};
+        bool native_tiling{true};
     };
 
     enum class Mode : u32 {

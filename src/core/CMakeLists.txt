@@ -1111,6 +1111,7 @@ add_library(core STATIC
     hle/service/nx2_gsv.h
     hle/service/nx2_movie_pacing.h
     hle/service/nx2_video_input_queue.h
+    hle/service/nx2_video_ready.h
     hle/service/nx2_native_image_directory.h
     hle/service/nx2_native_pool.h
     hle/service/nx2_frame_interval.h

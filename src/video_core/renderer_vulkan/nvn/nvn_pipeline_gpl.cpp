@@ -23,8 +23,15 @@
 namespace Vulkan::Nvn {
 
 namespace {
+bool AllowSpeculativeLibraryWarmup(u64 title_id, const Device& device) {
+    constexpr u64 LIMITED_VRAM = u64{8} << 30;
+    return title_id != Settings::MarioKartWorldProgramId || !device.IsNvidia() ||
+           device.GetMainHeapSize() > LIMITED_VRAM;
+}
+
 bool AllowLiveGplOptimization(u64 title_id, const Device& device) {
-    if (title_id != Settings::MarioKartWorldProgramId || !device.IsNvidia()) {
+    if (title_id != Settings::MarioKartWorldProgramId ||
+        (!device.IsNvidia() && device.GetDriverID() != VK_DRIVER_ID_AMD_PROPRIETARY)) {
         return true;
     }
     static const bool enabled = [] {
@@ -240,7 +247,9 @@ void PipelineCache::Impl::ObserveProgram(const GraphicsRequest& request) {
 
 void PipelineCache::Impl::QueueProgramWarmup() {
     if (!optimize_workers || !options.prefetch_graphics || !loader_done.load() ||
-        live_recipe_compiles.load() || stopping.load()) {
+        live_recipe_compiles.load() || stopping.load() ||
+        !AllowSpeculativeLibraryWarmup(options.title_id, device) ||
+        stat_gpl_fast_links.load(std::memory_order_relaxed) == 0) {
         return;
     }
     {
@@ -479,6 +488,10 @@ void PipelineCache::Impl::WarmShaderParts(
 void PipelineCache::Impl::QueueWarmShaderParts(
     const std::vector<Disk::GraphicsPipelineRecord>& records,
     const std::unordered_map<Disk::ContentId, StageArtifact, Disk::ContentIdHash>& shaders) {
+    if (stat_gpl_fast_links.load(std::memory_order_relaxed) == 0 ||
+        !AllowSpeculativeLibraryWarmup(options.title_id, device)) {
+        return;
+    }
     constexpr size_t WARM_JOBS = 4;
     struct Item {
         Disk::GraphicsPipelineRecord record;

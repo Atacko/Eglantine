@@ -182,7 +182,8 @@ void WriteLayout(Writer& w, const VC::DescriptorLayout& layout) {
     w.U8(layout.uses_render_area ? 1 : 0);
     w.U8((layout.uses_raw_global_memory ? 1 : 0) | (layout.stores_raw_global_memory ? 2 : 0) |
          (layout.raw_stores_written_through ? 4 : 0) | (layout.requires_guest_warp ? 8 : 0) |
-         (layout.uses_bindless_table ? 16 : 0) | (layout.bindless_types_mask != 0 ? 32 : 0));
+         (layout.uses_bindless_table ? 16 : 0) | (layout.bindless_types_mask != 0 ? 32 : 0) |
+         (layout.uses_cooperative_matrix ? 64 : 0));
     if (layout.bindless_types_mask != 0) {
         w.U32(layout.bindless_types_mask);
     }
@@ -225,6 +226,7 @@ bool ReadLayout(Reader& r, VC::DescriptorLayout& out) {
     out.raw_stores_written_through = (raw_global & 4) != 0;
     out.requires_guest_warp = (raw_global & 8) != 0;
     out.uses_bindless_table = (raw_global & 16) != 0;
+    out.uses_cooperative_matrix = (raw_global & 64) != 0;
     if ((raw_global & 32) != 0) {
         out.bindless_types_mask = r.U32();
     } else if (out.uses_bindless_table) {
@@ -423,8 +425,9 @@ bool DecodeGraphics(std::span<const u8> payload, GraphicsPipelineRecord& out) {
 void WriteComputeLayout(Writer& w, const VC::ComputeDriverLayout& c) {
     for (const u32 v : {c.push_constant_offset, c.push_constant_words, c.uniform_offset,
                         c.uniform_count, c.storage_offset, c.storage_count, c.texture_offset,
-                        c.texture_count, c.image_offset, c.image_count, c.end_offset,
-                        c.declared_total}) {
+                        c.texture_count, c.separate_texture_offset, c.separate_texture_count,
+                        c.separate_sampler_offset, c.separate_sampler_count, c.image_offset,
+                        c.image_count, c.end_offset, c.declared_total}) {
         w.U32(v);
     }
     w.U8(c.total_matches ? 1 : 0);
@@ -440,6 +443,10 @@ VC::ComputeDriverLayout ReadComputeLayout(Reader& r) {
     c.storage_count = r.U32();
     c.texture_offset = r.U32();
     c.texture_count = r.U32();
+    c.separate_texture_offset = r.U32();
+    c.separate_texture_count = r.U32();
+    c.separate_sampler_offset = r.U32();
+    c.separate_sampler_count = r.U32();
     c.image_offset = r.U32();
     c.image_count = r.U32();
     c.end_offset = r.U32();

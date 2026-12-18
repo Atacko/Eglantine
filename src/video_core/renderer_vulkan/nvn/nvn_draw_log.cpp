@@ -229,7 +229,7 @@ std::string DrawContext::DescribeInputs(const PipelineBase* logged_pipeline, boo
         const u32 texture_word =
             (binding != nullptr && logged_pipeline != nullptr
                  ? ReadBindingHandleWord(logged_pipeline->descriptors, *binding, texture_ref,
-                                         word_kind)
+                                         word_kind, index)
                  : ReadHandleWord(stage, texture_ref, word_kind))
                 .value_or(0);
         const bool has_sampler = sampler_ref.source != VC::HandleSource::None;
