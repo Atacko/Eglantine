@@ -282,14 +282,15 @@ bool Resident(const u8* pointer) {
 #endif
 }
 
-u64 HashPages(Core::Memory::Memory& memory, u64 begin, u64 end, u64 hash, u64& bytes) {
+u64 HashPages(Core::Memory::Memory& memory, u64 begin, u64 end, u64 hash, u64& bytes,
+              bool skip_paged_out) {
     for (u64 page = begin; page < end; page += PageSize) {
         const u8* pointer = memory.GetPointerSilent(page);
         if (pointer == nullptr) {
             hash = Mix(hash, page ^ 0xdead'0000'0000'0000ULL);
             continue;
         }
-        if (!Resident(pointer)) {
+        if (skip_paged_out && !Resident(pointer)) {
             hash = Mix(hash, page ^ 0x2e70'0000'0000'0000ULL);
             continue;
         }
@@ -303,7 +304,7 @@ u64 HashPages(Core::Memory::Memory& memory, u64 begin, u64 end, u64 hash, u64& b
 u64 HashRange(Core::Memory::Memory& memory, u64 begin, u64 end, bool sampled, u64 slices,
               u64 phase, u64 hash, u64& bytes) {
     if (!sampled || slices <= 1) {
-        return HashPages(memory, begin, end, hash, bytes);
+        return HashPages(memory, begin, end, hash, bytes, sampled);
     }
     const u64 chunk_size = u64{1} << ChunkShift;
     u64 chunk = begin >> ChunkShift;
@@ -311,7 +312,7 @@ u64 HashRange(Core::Memory::Memory& memory, u64 begin, u64 end, bool sampled, u6
     for (; (chunk << ChunkShift) < end; chunk += slices) {
         const u64 from = std::max(begin, chunk << ChunkShift);
         const u64 to = std::min(end, (chunk << ChunkShift) + chunk_size);
-        hash = HashPages(memory, from, to, hash, bytes);
+        hash = HashPages(memory, from, to, hash, bytes, true);
     }
     return hash;
 }
@@ -358,7 +359,7 @@ MemHashes HashMemory(Kernel::KProcess& process, MemMode mode, u64 slices, u64 pr
         }
         if (hashed) {
             if (block.state == MemoryState::CodeData || block.state == MemoryState::AliasCodeData) {
-                out.data = HashPages(memory, begin, end, out.data, out.bytes);
+                out.data = HashPages(memory, begin, end, out.data, out.bytes, sampled);
             } else if (True(block.attribute &
                             (MemoryAttribute::DeviceShared | MemoryAttribute::GpuAccessible))) {
                 out.gpu = HashRange(memory, begin, end, sampled, slices, phase, out.gpu, out.bytes);
@@ -423,7 +424,7 @@ void DumpChunks(Kernel::KProcess& process, u64 present) {
             for (u64 from = begin; from < end;) {
                 const u64 to = std::min(end, (from & ~(chunk_size - 1)) + chunk_size);
                 u64 bytes = 0;
-                const u64 hash = HashPages(memory, from, to, 0, bytes);
+                const u64 hash = HashPages(memory, from, to, 0, bytes, false);
                 std::fputs(fmt::format("{:x} {:x} {:x} {:016x}\n", from,
                                        static_cast<u32>(block.state),
                                        static_cast<u32>(block.attribute), hash)

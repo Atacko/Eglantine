@@ -22,7 +22,7 @@ With none of the variables below set, each hook costs one cached bool check.
 | Variable | Value | Effect |
 | --- | --- | --- |
 | `EDEN_NX2_DET_LOG` | file path | One line per present (format below) |
-| `EDEN_NX2_DET_LOG_MEM` | `none`, `sampled`, `sampled:<N>`, `full` | How much guest memory to hash per present. Default `sampled:256` |
+| `EDEN_NX2_DET_LOG_MEM` | `none`, `sampled`, `sampled:<N>`, `full` | How much guest memory to hash per present. Default `sampled:256`. `sampled` skips pages the host has paged out, so its `data`, `heap` and `gpu` hashes can differ under host memory pressure; `full` reads every page (slow, and it brings never-touched pages into memory) |
 | `EDEN_NX2_DET_TRACE` | file path | Every application SVC and IPC request, one line each, in guest order |
 | `EDEN_NX2_DET_TRACE_RANGE` | `<a>-<b>` or `<a>` | Write trace records only while the present counter is in `a..b` |
 | `EDEN_NX2_DET_TRACE_MAX` | record count | Stop writing trace records after this many. Default 5000000 |
