@@ -71,6 +71,8 @@ public:
     void Reset();
     void Release();
 
+    void MarkHostReferenced();
+
     void SetCurrentPageTable(Kernel::KProcess& process);
 
     void MapMemoryRegion(Common::PageTable& page_table, Common::ProcessAddress base, u64 size,

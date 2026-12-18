@@ -74,7 +74,9 @@ class Runtime::ProcessMemory final : public VideoCommon::Nvn::GuestMemory {
 public:
     ProcessMemory(Core::Memory::Memory& memory_, Common::HostMemory& host_memory_,
                   const std::atomic<bool>& stopped_)
-        : memory{memory_}, host_memory{host_memory_}, stopped{stopped_} {}
+        : memory{memory_}, host_memory{host_memory_}, stopped{stopped_} {
+        memory.MarkHostReferenced();
+    }
 
     ~ProcessMemory() override {
         if (cold_worker) {
