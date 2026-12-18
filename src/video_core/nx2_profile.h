@@ -70,6 +70,11 @@ enum class Zone : u32 {
     BindStorage,
     BackReplay,
     BackIdleHook,
+    StateRun,
+    UpdateIndex,
+    UpdateVertex,
+    UpdateStorage,
+    UpdateTexture,
     Count,
 };
 
@@ -83,7 +88,8 @@ inline constexpr std::array<const char*, static_cast<size_t>(Zone::Count)> zone_
     "fence skipped", "method", "split drain", "split wait", "signal ordering",
     "list copy wait",
     "bind uniform bank", "bind uniform stream", "bind uniform cached", "bind storage",
-    "back replay", "back idle hook",
+    "back replay", "back idle hook", "state run", "update index", "update vertex",
+    "update storage", "update texture",
 };
 
 inline const char* const g_profile_env = std::getenv("EDEN_NX2_GPU_PROFILE");
@@ -319,6 +325,18 @@ enum class Counter : u32 {
     DroppedSameFirst,
     IndirectRecords,
     IndirectRecordsUnordered,
+    SampledMemoHits,
+    SampledMemoMisses,
+    SampledFailNotRemembered,
+    SampledFailMeta,
+    SampledFailCbuf,
+    SampledFailHandle,
+    SampledFailTic,
+    SampledFailTsc,
+    SampledFailImage,
+    SampledFailTable,
+    SampledFailInvalidated,
+    SampledFailView,
     Count,
 };
 
@@ -543,6 +561,24 @@ inline void Report(const char* thread_name = "GPU thread") {
         line += fmt::format(" | bind memo {:.0f} hits, {:.0f} misses",
                             static_cast<double>(data.counters[static_cast<size_t>(Counter::BindMemoHits)]) * 1e9 / window,
                             static_cast<double>(data.counters[static_cast<size_t>(Counter::BindMemoMisses)]) * 1e9 / window);
+    }
+    if (data.counters[static_cast<size_t>(Counter::SampledMemoHits)] != 0 ||
+        data.counters[static_cast<size_t>(Counter::SampledMemoMisses)] != 0) {
+        line += fmt::format(" | sampled memo {:.0f} hits, {:.0f} misses (not remembered {:.0f}, "
+                            "meta {:.0f}, table {:.0f}, invalidated {:.0f}, view {:.0f}, cbuf {:.0f}, "
+                            "handle {:.0f}, tic {:.0f}, tsc {:.0f}, image {:.0f})",
+                            per_second(Counter::SampledMemoHits),
+                            per_second(Counter::SampledMemoMisses),
+                            per_second(Counter::SampledFailNotRemembered),
+                            per_second(Counter::SampledFailMeta),
+                            per_second(Counter::SampledFailTable),
+                            per_second(Counter::SampledFailInvalidated),
+                            per_second(Counter::SampledFailView),
+                            per_second(Counter::SampledFailCbuf),
+                            per_second(Counter::SampledFailHandle),
+                            per_second(Counter::SampledFailTic),
+                            per_second(Counter::SampledFailTsc),
+                            per_second(Counter::SampledFailImage));
     }
     line += fmt::format(" | MME DMA reads past proven draws {:.0f} ({:.0f} drained: proof changed)",
                         static_cast<double>(data.counters[static_cast<size_t>(Counter::DmaReadsWriterSet)]) * 1e9 / window,

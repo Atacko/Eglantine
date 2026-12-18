@@ -372,6 +372,8 @@ The fast-draw parameter table covers registers that are dynamic state on the act
 
 `EDEN_NX2_GPU_PROFILE=1` or `full` keeps the original profiling mode that disables fast paths; any other value such as `EDEN_NX2_GPU_PROFILE=light` collects the same per-zone counters and reports while keeping the production fast paths enabled.
 
+Sampled-binding reuse now keys on descriptor-table refreshes and validates each entry's table bound id, TIC/TSC bytes and view, so deleting unrelated images or re-resolving descriptors no longer discards reusable bindings; reuse also refreshes each image's LRU mark. Buffer bind memos persist across frames until the buffer, mapping serial, memory epoch or tracked region changes, while usage tracking still refreshes on each submit tick. Uniform-bank checks remember their result per `(stage, slot, bank)` within a frame. Maxwell state runs read a packed dirty-flag pair table, update dirty words locally, and constant-buffer runs apply the same flag updates while replaying batched words. `EDEN_NX2_GPU_PROFILE=light` additionally reports Maxwell state-run time, buffer-update sub-zones and sampled-memo miss reasons.
+
 ## DMA writes that cover a whole tiled surface
 
 When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel

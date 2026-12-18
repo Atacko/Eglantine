@@ -798,6 +798,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const bool resolve_sampled = !reuse_sampled || verify_sampled;
     if (use_sampled_memo) {
         sampled_binding_misses = reuse_sampled ? 0 : sampled_binding_misses + 1;
+        Profile::Add(reuse_sampled ? Profile::Counter::SampledMemoHits
+                                   : Profile::Counter::SampledMemoMisses,
+                     1);
+        if (!reuse_sampled && sampled_bindings.entries.size() != num_textures) {
+            Profile::Add(Profile::Counter::SampledFailNotRemembered, 1);
+        }
     }
     const bool remember_sampled = use_sampled_memo &&
                                   (verify_sampled || sampled_binding_misses <= 8 ||

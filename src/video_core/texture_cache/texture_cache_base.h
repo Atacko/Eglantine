@@ -95,6 +95,8 @@ struct SampledBindingMemo {
         SampledBindingInput input;
         ImageViewInOut view;
         SamplerId sampler_id;
+        u32 tic_index{};
+        u32 sampler_index{};
     };
 
     std::vector<Entry> entries;
