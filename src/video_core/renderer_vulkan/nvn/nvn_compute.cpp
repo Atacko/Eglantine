@@ -17,7 +17,9 @@
 #include "common/boot_counter.h"
 #include "common/logging.h"
 #include "common/settings.h"
+#include "common/scope_exit.h"
 
+#include "shader_recompiler/frontend/ampere/instruction.h"
 #include "video_core/upscaler.h"
 #include "video_core/shader_log.h"
 #include "video_core/nvn/shader/nvn_compute_bank.h"
@@ -71,6 +73,7 @@ void DrawContext::PrefetchBoundCompute(u64 skip_hash) {
     auto ctrl_it = resources.compute_controls.find(bound.program_serial);
     if (ctrl_it == resources.compute_controls.end()) {
         DrawResources::ParsedComputeControl parsed;
+        parsed.clear_grass_counter = VC::IsMkwGrassCull(program.code[STAGE_COMPUTE]);
         parsed.control = VC::ParseControl(program.control[STAGE_COMPUTE], parsed.error);
         ctrl_it = resources.compute_controls.emplace(bound.program_serial, std::move(parsed)).first;
     }
@@ -127,6 +130,7 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     auto ctrl_it = resources.compute_controls.find(bound.program_serial);
     if (ctrl_it == resources.compute_controls.end()) {
         DrawResources::ParsedComputeControl parsed;
+        parsed.clear_grass_counter = VC::IsMkwGrassCull(program.code[STAGE_COMPUTE]);
         parsed.control = VC::ParseControl(program.control[STAGE_COMPUTE], parsed.error);
         ctrl_it = resources.compute_controls.emplace(bound.program_serial, std::move(parsed)).first;
     }
@@ -137,6 +141,49 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
         host->HostUnsupported("Dispatch", fmt::format("compute control section: {}",
                                                       control ? "no driver bank counts" : error));
         return;
+    }
+    const bool grass = ctrl_it->second.clear_grass_counter;
+    const bool scatter = grass && program.code[STAGE_COMPUTE].size() == 0x1100;
+    const bool near_blades = [&] {
+        const auto& code = program.code[STAGE_COMPUTE];
+        if (!impl.mario_kart_world || code.size() != 0xe00 || control->compute.texture_count != 3 ||
+            control->compute.storage_count != 9 || control->compute.image_count != 1) {
+            return false;
+        }
+        using Shader::Ampere::Instruction;
+        std::array<Instruction, 0xd60 / sizeof(Instruction)> native;
+        std::memcpy(native.data(), code.data(), sizeof(native));
+        return Shader::Ampere::NativeProgramKey(native) == 0x7a44ef9faf81876bULL;
+    }();
+    const bool wave_candidate = impl.mario_kart_world && program.code[STAGE_COMPUTE].size() == 0x500 &&
+                                control->compute.texture_count == 3 && control->compute.image_count == 1 &&
+                                control->compute.storage_count == 2;
+    auto& height_handle = stages[STAGE_COMPUTE].combined[0];
+    const u64 saved_handle = height_handle;
+    SCOPE_EXIT { height_handle = saved_handle; };
+    const auto is_height_map = [](const std::shared_ptr<Texture>& tex, s32 format) {
+        return tex && tex->live && tex->storage && !tex->storage->image_failed &&
+               tex->desc.width == 8192 && tex->desc.height == 8192 &&
+               tex->desc.levels == 5 && tex->desc.format == format && tex->storage->layers == 1;
+    };
+    if (wave_candidate) {
+        const u32 id = VC::TextureIdOf(static_cast<u32>(bound.combined[1]));
+        const auto& ground = TextureOfId(id);
+        if (is_height_map(ground, 18)) {
+            resources.mkw_ground_id = id;
+            resources.mkw_ground_serial = ground->serial;
+        }
+    } else if (impl.mario_kart_world && (grass || near_blades) && resources.mkw_ground_id != 0 &&
+               is_height_map(TextureOfId(VC::TextureIdOf(static_cast<u32>(height_handle))), 6)) {
+        const auto& ground = TextureOfId(resources.mkw_ground_id);
+        if (is_height_map(ground, 18) && ground->serial == resources.mkw_ground_serial) {
+            height_handle = (saved_handle & ~u64{0xFFFFF}) | resources.mkw_ground_id;
+            static std::array<Common::BootCounter, 3> reported;
+            if (reported[near_blades ? 2 : scatter].First()) {
+                LOG_INFO(Render_Vulkan, "[nvn] MKW grass {} using RG16 ground channel",
+                         near_blades ? "near blades" : scatter ? "scatter" : "cull");
+            }
+        }
     }
     if (VideoCommon::Nvn::TimestampTraceEnabled()) {
         resources.TraceDispatch(control->thread_group[0] == 128);
@@ -638,6 +685,36 @@ void DrawContext::Dispatch(const VC::DispatchPayload& p) {
     if (!BindDescriptors(*compute, VK_PIPELINE_BIND_POINT_COMPUTE)) {
         skipped();
         return;
+    }
+    if (grass && !probe_skip && (indirect || (p.x && p.y && p.z))) {
+        const u32 count_slot = scatter ? 0U : 1U;
+        const u64 count_offset = scatter ? 4U : 8U;
+        size_t buffer = 0;
+        for (const auto& binding : compute->descriptors.bindings) {
+            if (binding.kind == VC::DescriptorKind::StorageBuffer &&
+                binding.storage_source == VC::StorageSource::ComputeStorageEntry &&
+                binding.slot == count_slot && buffer < scratch_buffers.size()) {
+                const auto& counter = scratch_buffers[buffer];
+                if (counter.buffer && counter.range >= count_offset + sizeof(u32) &&
+                    counter.offset % sizeof(u32) == 0 && bound.storage[count_slot].address != 0) {
+                    host->HostFlushBarrier();
+                    host->HostCmd().FillBuffer(counter.buffer, counter.offset + count_offset,
+                                               sizeof(u32), 0);
+                    host->HostMarkTransferWritten();
+                    host->HostFlushBarrier();
+                    static std::array<Common::BootCounter, 2> logged;
+                    if (logged[count_slot].First()) {
+                        LOG_INFO(Render_Vulkan, "[nvn] MKW {} counter cleared before dispatch",
+                                 scatter ? "scatter" : "cull");
+                    }
+                }
+                break;
+            }
+            if (binding.kind == VC::DescriptorKind::UniformBuffer ||
+                binding.kind == VC::DescriptorKind::StorageBuffer) {
+                buffer += binding.count;
+            }
+        }
     }
     std::string probe_prefix;
     if (probe_active) [[unlikely]] {
