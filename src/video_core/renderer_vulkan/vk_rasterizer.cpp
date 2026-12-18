@@ -697,21 +697,28 @@ GraphicsPipeline* RasterizerVulkan::TakeReusableDraw(bool is_indexed, bool is_in
         return full(FullDraw::DeltaPipeline);
     }
     const auto& handles = draw.pipeline->HandleConstantBuffers();
-    for (size_t stage = 0; stage < handles.size() && !delta.Empty(); ++stage) {
+    for (size_t stage = 0; stage < handles.size(); ++stage) {
         if ((delta.binds[stage] & handles[stage]) != 0) {
             return full(FullDraw::HandleBind);
         }
-        if (delta.num_writes == 0) {
-            continue;
-        }
-        const auto& cbufs = maxwell3d->state.shader_stages[stage].const_buffers;
-        for (u32 mask = handles[stage]; mask != 0; mask &= mask - 1) {
-            const u32 slot = std::countr_zero(mask);
-            const auto& cbuf = cbufs[slot];
-            FastDraw::DeviceSpans& spans = handle_spans[stage][slot];
-            spans.Update(*gpu_memory, cbuf.address, cbuf.size);
-            if (delta.Reaches(cbuf.address, cbuf.size, spans)) {
-                return full(FullDraw::HandleData);
+    }
+    if (!draw.pipeline->ValidateDeltaHandles(*maxwell3d, *gpu_memory)) {
+        return full(FullDraw::HandleData);
+    }
+    if (!draw.pipeline->DeltaHandleWordsValidated()) {
+        for (size_t stage = 0; stage < handles.size() && !delta.Empty(); ++stage) {
+            if (delta.num_writes == 0) {
+                continue;
+            }
+            const auto& cbufs = maxwell3d->state.shader_stages[stage].const_buffers;
+            for (u32 mask = handles[stage]; mask != 0; mask &= mask - 1) {
+                const u32 slot = std::countr_zero(mask);
+                const auto& cbuf = cbufs[slot];
+                FastDraw::DeviceSpans& spans = handle_spans[stage][slot];
+                spans.Update(*gpu_memory, cbuf.address, cbuf.size);
+                if (delta.Reaches(cbuf.address, cbuf.size, spans)) {
+                    return full(FullDraw::HandleData);
+                }
             }
         }
     }
@@ -737,7 +744,7 @@ void RasterizerVulkan::NoteResolvedDraw(GraphicsPipeline* pipeline, bool is_inde
     const auto ineligible = [&]() -> std::optional<Ineligible> {
         if (is_indirect) return Ineligible::Indirect;
         if (generated) return Ineligible::GeneratedIndices;
-        if (mesh_draw) return Ineligible::Mesh;
+        if (mesh_draw && pipeline->IsEmulatedMesh()) return Ineligible::Mesh;
         if (!pipeline->IsBuilt()) return Ineligible::NotBuilt;
         if (pipeline->WritesImages()) return Ineligible::WritesImages;
         if (maxwell3d->regs.transform_feedback_enabled != 0) return Ineligible::TransformFeedback;

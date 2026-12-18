@@ -293,6 +293,11 @@ public:
         return handle_constant_buffers;
     }
 
+    bool ValidateDeltaHandles(Tegra::Engines::Maxwell3D& maxwell3d, Tegra::MemoryManager& memory);
+    [[nodiscard]] bool DeltaHandleWordsValidated() const noexcept {
+        return delta_handle_words_ready;
+    }
+
     bool ConfigureDelta(bool is_indexed);
 
     void CaptureNextDelta(bool verify) noexcept {
@@ -423,6 +428,14 @@ private:
     bool delta_mismatch{};
     std::array<bool, NUM_STAGES> configured_stages{};
     std::array<u32, NUM_STAGES> handle_constant_buffers{};
+    struct DeltaHandleWord {
+        const u8* ptr;
+        u32 value;
+    };
+    std::vector<DeltaHandleWord> delta_handle_words;
+    std::array<std::vector<u32>, NUM_STAGES> delta_handle_programs;
+    bool delta_handle_words_ready{};
+    u64 delta_handle_shim{};
     std::vector<VideoCommon::ImageViewInOut> delta_views;
     std::vector<VideoCommon::SamplerId> delta_samplers;
     std::vector<VideoCommon::ImageViewInOut> delta_draw_views;

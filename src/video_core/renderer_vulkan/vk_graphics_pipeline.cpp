@@ -427,33 +427,49 @@ GraphicsPipeline::GraphicsPipeline(
     if (writes_images) {
         block(DeltaBlocker::WritesImages);
     }
-    if (IsMeshPipeline()) {
+    if (mesh_emulation) {
         block(DeltaBlocker::Mesh);
+    }
+    std::array<std::vector<u8>, NUM_STAGES> handle_program_uses;
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        handle_program_uses[stage].assign(stage_infos[stage].handle_programs.size(), 0);
     }
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info& info = stage_infos[stage];
         u32& handles = handle_constant_buffers[stage];
         const auto add_handle_program = [&](u32 program) {
-            if (program >= info.handle_programs.size()) {
+            if (program >= info.handle_programs.size() ||
+                program >= handle_program_uses[stage].size() ||
+                !VideoCommon::TextureHandleCache::Enabled() ||
+                handle_program_uses[stage][program] != 0) {
                 block(DeltaBlocker::ComputedHandles);
                 return;
             }
             const std::span<const u32> code{info.handle_programs[program]};
-            if (VideoCommon::HandleProgramUsesStorage(code)) {
-                block(DeltaBlocker::ComputedHandles);
-                return;
-            }
             bool valid = true;
-            const u32 mask = VideoCommon::HandleProgramCbufMask(code, valid);
+            const u32 mask = VideoCommon::HandleProgramCbufMask(info, code, valid);
             if (!valid) {
                 block(DeltaBlocker::ComputedHandles);
                 return;
             }
+            handle_program_uses[stage][program] = 1;
+            delta_handle_programs[stage].push_back(program);
             handles |= mask;
+        };
+        const auto add_descriptor_handle_program = [&](const auto& desc) {
+            if (desc.handle_program == ~0U) {
+                return;
+            }
+            if (desc.count != 1) {
+                block(DeltaBlocker::ComputedHandles);
+                return;
+            }
+            add_handle_program(desc.handle_program);
         };
         for (const auto& desc : info.texture_buffer_descriptors) {
             if (desc.handle_program != ~0U) {
-                add_handle_program(desc.handle_program);
+                add_descriptor_handle_program(desc);
+                continue;
             }
             handles |= 1U << desc.cbuf_index;
             if (desc.has_secondary) {
@@ -462,13 +478,15 @@ GraphicsPipeline::GraphicsPipeline(
         }
         for (const auto& desc : info.image_buffer_descriptors) {
             if (desc.handle_program != ~0U) {
-                add_handle_program(desc.handle_program);
+                add_descriptor_handle_program(desc);
+                continue;
             }
             handles |= 1U << desc.cbuf_index;
         }
         for (const auto& desc : info.texture_descriptors) {
             if (desc.handle_program != ~0U) {
-                add_handle_program(desc.handle_program);
+                add_descriptor_handle_program(desc);
+                continue;
             }
             handles |= 1U << desc.cbuf_index;
             if (desc.has_secondary) {
@@ -477,7 +495,8 @@ GraphicsPipeline::GraphicsPipeline(
         }
         for (const auto& desc : info.image_descriptors) {
             if (desc.handle_program != ~0U) {
-                add_handle_program(desc.handle_program);
+                add_descriptor_handle_program(desc);
+                continue;
             }
             handles |= 1U << desc.cbuf_index;
         }
@@ -801,6 +820,29 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     const bool use_sampled_memo = reuse_mode != ReuseMode::Off &&
                                   direct_sampled_bindings && gpu_memory->UsesNativeTiling();
     boost::container::small_vector<VideoCommon::SampledBindingInput, 32> sampled_inputs;
+    boost::container::small_vector<DeltaHandleWord, 32> built_handle_words;
+    bool built_handle_words_ready = true;
+    const u64 built_handle_shim = gpu_memory->GetNativeSyncpointShim();
+    const auto record_handle_word = [&](GPUVAddr word_addr, u32 value) {
+        if (!built_handle_words_ready) {
+            return;
+        }
+        if (built_handle_shim != 0 && word_addr >= built_handle_shim &&
+            word_addr - built_handle_shim <
+                Tegra::MemoryManager::NumShimSyncpoints * sizeof(u32)) {
+            built_handle_words_ready = false;
+            return;
+        }
+        const GPUVAddr offset = word_addr & Core::Memory::YUZU_PAGEMASK;
+        const u8* ptr = offset + sizeof(u32) <= Core::Memory::YUZU_PAGESIZE
+                            ? gpu_memory->GetPointer(word_addr)
+                            : nullptr;
+        if (ptr == nullptr) {
+            built_handle_words_ready = false;
+            return;
+        }
+        built_handle_words.push_back({ptr, value});
+    };
     bool reuse_sampled = false;
     if (use_sampled_memo && sampled_bindings.entries.size() == num_textures) {
         views.resize(num_textures);
@@ -814,6 +856,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         }
     }
     const bool resolve_sampled = !reuse_sampled || verify_sampled;
+    if (!resolve_sampled) {
+        for (const auto& entry : sampled_bindings.entries) {
+            if (entry.handle == nullptr) {
+                built_handle_words_ready = false;
+                break;
+            }
+            built_handle_words.push_back({entry.handle, entry.input.value});
+        }
+    }
     if (use_sampled_memo) {
         sampled_binding_misses = reuse_sampled ? 0 : sampled_binding_misses + 1;
         Profile::Add(reuse_sampled ? Profile::Counter::SampledMemoHits
@@ -850,7 +901,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::HandlePageCache)};
         const auto read_word{[&](GPUVAddr word_addr) -> u32 {
             if (!cache_handles) {
-                return gpu_memory->Read<u32>(word_addr);
+                const u32 value = gpu_memory->Read<u32>(word_addr);
+                record_handle_word(word_addr, value);
+                return value;
             }
             const u32 value{gpu_memory->ReadU32(word_addr, handle_page)};
             if (VideoCommon::Nx2Perf::Verify()) [[unlikely]] {
@@ -858,9 +911,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                 if (value != expected) {
                     LOG_ERROR(Render_Vulkan, "Nx2Perf handle_page_cache: {:#x} read {:#x}, not {:#x}",
                               word_addr, value, expected);
+                    record_handle_word(word_addr, expected);
                     return expected;
                 }
             }
+            record_handle_word(word_addr, value);
             return value;
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
@@ -1229,6 +1284,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         buffer_cache.runtime.PostCopyBarrier();
         buffer_cache.any_buffer_uploaded = false;
     }
+    delta_handle_words.assign(built_handle_words.begin(), built_handle_words.end());
+    delta_handle_words_ready = built_handle_words_ready;
+    delta_handle_shim = built_handle_shim;
     {
         Profile::Scope scope{Profile::Zone::RenderTargets};
         if (!uses_depth_feedback) {
@@ -1249,6 +1307,37 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
     }
     Profile::Scope scope{Profile::Zone::ConfigureDraw};
     return ConfigureDraw(rescaling, render_area, is_indexed);
+}
+
+bool GraphicsPipeline::ValidateDeltaHandles(Tegra::Engines::Maxwell3D& maxwell3d,
+                                             Tegra::MemoryManager& memory) {
+    if (memory.GetNativeSyncpointShim() != delta_handle_shim) {
+        return false;
+    }
+    if (delta_handle_words_ready) {
+        for (const DeltaHandleWord& word : delta_handle_words) {
+            if (std::memcmp(word.ptr, &word.value, sizeof(word.value)) != 0) {
+                return false;
+            }
+        }
+    }
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        if (delta_handle_programs[stage].empty()) {
+            continue;
+        }
+        const auto& cbufs = maxwell3d.state.shader_stages[stage].const_buffers;
+        const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
+            return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
+                                                              : GPUVAddr{};
+        };
+        for (const u32 program : delta_handle_programs[stage]) {
+            if (program >= handle_caches[stage].size() ||
+                !handle_caches[stage][program].Matches(memory, cbuf_address)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 bool GraphicsPipeline::ConfigureDelta(bool is_indexed) {
