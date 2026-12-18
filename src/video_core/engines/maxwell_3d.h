@@ -3257,6 +3257,7 @@ public:
     void ProcessCBBind(size_t stage_index);
 
     static bool IsFastDrawParameter(u32 method);
+    bool IsFastDrawCompatibleChange(u32 method, u32 previous, u32 argument);
     static bool IsFastDrawDeltaMethod(u32 method);
     static bool IsFastDrawVertexBuffer(u32 method);
     void NoteFastDrawConstantData(GPUVAddr begin, GPUVAddr end);

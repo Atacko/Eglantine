@@ -404,7 +404,7 @@ void GpuSplit::DeferFunction(std::function<void()>&& func) {
     Defer([heap] {
         (*heap)();
         delete heap;
-    });
+    }, Effect::Unknown, FastDrawNeutral);
     last_function_position = write_position;
 }
 
@@ -904,7 +904,7 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                                  (kind == Kind::MaxwellMethod || kind == Kind::Method) &&
                                  back_engine != nullptr && back_engine->fast_maxwell3d;
             size_t size;
-            if (plain_replay && !Nx2Profile::Enabled()) {
+            if (plain_replay && (!Nx2Profile::Enabled() || Nx2Profile::LightProfile())) {
                 size = ExecuteImpl(ring_data + index,
                                    std::min<u64>(available - read_position, RingWords - index));
             } else {

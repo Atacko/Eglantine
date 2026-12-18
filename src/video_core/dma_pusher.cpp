@@ -79,7 +79,7 @@ void DmaPusher::DispatchCalls() {
                 gpu->FlushCommands();
                 gpu->OnCommandListEnd();
             },
-            VideoCommon::GpuSplit::Effect::None);
+            VideoCommon::GpuSplit::Effect::None, VideoCommon::GpuSplit::FastDrawNeutral);
         split.Publish();
         return;
     }
@@ -374,7 +374,7 @@ bool DmaPusher::Step() {
                 synced = true;
                 sync_cv.notify_all();
             });
-        }, VideoCommon::DrainSite::GpSyncFence);
+        }, VideoCommon::DrainSite::GpSyncFence, VideoCommon::GpuSplit::FastDrawNeutral);
     }
 
     return true;
@@ -1041,7 +1041,7 @@ void DmaPusher::FlushGpuWrittenCommands(GPUVAddr address, size_t size) {
             [memory = &memory_manager, first_page, size = end_page - first_page] {
                 memory->FlushRegion(first_page, size, VideoCommon::CacheType::BufferCache);
             },
-            VideoCommon::DrainSite::ListFlush);
+            VideoCommon::DrainSite::ListFlush, VideoCommon::GpuSplit::FastDrawNeutral);
     }
     if (rasterizer == nullptr) {
         return;

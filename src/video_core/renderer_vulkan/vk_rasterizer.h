@@ -256,6 +256,8 @@ private:
     void BuildVertexInput(const Tegra::Engines::Maxwell3D::Regs& regs, u32 max_attributes,
                           u32 max_bindings, VertexInputState& state);
     VideoCommon::VertexInputCache<VertexInputState> vertex_input_cache;
+    std::array<u32, Tegra::Engines::Maxwell3D::Regs::NumVertexArrays> input_strides{};
+    u32 input_stride_streams{};
 
     Tegra::GPU& gpu;
     Tegra::MaxwellDeviceMemoryManager& device_memory;
@@ -417,6 +419,10 @@ private:
     enum class DrawPath : u8 { Full, Delta, Count };
     struct FastDrawStats {
         u64 delta{};
+        u64 delta_empty{};
+        u64 delta_writes{};
+        u64 delta_binds{};
+        u64 delta_both{};
         std::array<u64, static_cast<size_t>(FullDraw::Count)> full{};
         std::array<u64, static_cast<size_t>(Ineligible::Count)> ineligible{};
         std::array<u64, static_cast<size_t>(DrawPath::Count)> prepare_ns{};

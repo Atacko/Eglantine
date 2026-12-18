@@ -252,7 +252,8 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                             VideoCommon::Nx2Hazard::SetListEpoch(epoch);
                         }, VideoCommon::GpuSplit::AcquireKnownReleaseEnabled()
                                ? VideoCommon::GpuSplit::Effect::None
-                               : VideoCommon::GpuSplit::Effect::Unknown);
+                               : VideoCommon::GpuSplit::Effect::Unknown,
+                            VideoCommon::GpuSplit::FastDrawNeutral);
                     }
                     const u64 timeline_seq = submit_list->timeline_seq;
                     scheduler.Push(system.GPU(), submit_list->channel, std::move(submit_list->entries));
@@ -261,7 +262,8 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                         split.Defer([timeline_seq] { VideoCommon::Nx2Timeline::OnBack(timeline_seq); },
                                     VideoCommon::GpuSplit::AcquireKnownReleaseEnabled()
                                         ? VideoCommon::GpuSplit::Effect::None
-                                        : VideoCommon::GpuSplit::Effect::Unknown);
+                                        : VideoCommon::GpuSplit::Effect::Unknown,
+                                    VideoCommon::GpuSplit::FastDrawNeutral);
                     }
                 } else if (std::holds_alternative<GPUTickCommand>(next.data)) {
                     split.Defer([gpu = &system.GPU()] { gpu->TickWork(); },
@@ -279,13 +281,15 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                 } else if (const auto* flush = std::get_if<FlushRegionCommand>(&next.data)) {
                     split.Defer([rasterizer_ptr, addr = flush->addr, size = flush->size] {
                         rasterizer_ptr->FlushRegion(addr, size);
-                    });
+                    }, VideoCommon::GpuSplit::Effect::Unknown,
+                        VideoCommon::GpuSplit::FastDrawNeutral);
                 } else if (const auto* invalidate = std::get_if<InvalidateRegionCommand>(&next.data)) {
                     split.Defer(
                         [rasterizer_ptr, addr = invalidate->addr, size = invalidate->size] {
                             rasterizer_ptr->OnCacheInvalidation(addr, size);
                         },
-                        VideoCommon::GpuSplit::Effect::None);
+                        VideoCommon::GpuSplit::Effect::None,
+                        VideoCommon::GpuSplit::FastDrawNeutral);
                     if (VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::MacroReadWriterSet)) {
                         split.NoteDeviceRange(invalidate->addr, invalidate->size);
                     }

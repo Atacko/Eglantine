@@ -16,6 +16,7 @@
 #include <mutex>
 #include <numeric>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -85,11 +86,27 @@ inline constexpr std::array<const char*, static_cast<size_t>(Zone::Count)> zone_
     "back replay", "back idle hook",
 };
 
-inline std::atomic<bool> g_enabled{std::getenv("EDEN_NX2_GPU_PROFILE") != nullptr};
+inline const char* const g_profile_env = std::getenv("EDEN_NX2_GPU_PROFILE");
+inline std::atomic<bool> g_enabled{g_profile_env != nullptr};
 inline std::atomic<u64> g_window_ns{10'000'000'000ULL};
 
 inline bool Enabled() {
     return g_enabled.load(std::memory_order_relaxed);
+}
+
+inline bool FastPathsDisabled() {
+    static const bool disabled = [] {
+        if (g_profile_env == nullptr) {
+            return false;
+        }
+        const std::string_view value{g_profile_env};
+        return value == "1" || value == "full";
+    }();
+    return disabled;
+}
+
+inline bool LightProfile() {
+    return Enabled() && !FastPathsDisabled();
 }
 
 inline std::atomic<u32> g_generation{0};
