@@ -229,7 +229,9 @@ correct for them. `ORDER_FRAGMENTS` / `ORDER_FRAGMENTS_TILED` order pixel work o
 An ordering barrier of the game (`NvnBarrierOrders`) inside an open render pass ends the pass when a
 shader has already written in it. When the pass has only read, the barrier is kept without a pass end,
 and `PassReadTracker` (`nvn_barrier_track.h`) remembers what the draws before it read: one covering
-range per pool (indirect arguments and draw counts included), and each storage image. A barrier that
+range per pool (indirect arguments and draw counts included), each storage image, and each sampled
+image in `VK_IMAGE_LAYOUT_GENERAL`. A sampled image in another layout needs none of this: a storage
+write changes its layout, which ends the pass. A barrier that
 only invalidates caches does neither. A later draw of the same pass that writes any of it ends the pass first
 (`BreakCause::Barrier`), so the write waits for those reads. Xenoblade Chronicles 2 needs this: each
 mesh writes its skinning matrices from slot 0 of one shared storage buffer (points without a fragment

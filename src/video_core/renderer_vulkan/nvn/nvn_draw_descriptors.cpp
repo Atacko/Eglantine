@@ -2110,7 +2110,7 @@ void DrawContext::NotePassReads(const DrawPlan& plan) {
         pass_reads.NoteRead(use.pool, use.offset, use.offset + use.size);
     }
     for (const DrawPlan::ImageUse& use : plan.images) {
-        if (use.is_storage_image) {
+        if (use.ReadNeedsTracking()) {
             pass_reads.NoteRead(use.storage, 0, PassReadTracker::WHOLE);
         }
     }
