@@ -182,6 +182,11 @@ Result ValidateHeader(Core::System& system, const Common::SaveState::FileHeader&
     return Result::Success;
 }
 
+template <typename Fn>
+bool RunPreApply(std::string& error, Fn&& fn) {
+    return RunCatchingExceptions([&fn] { fn(); }, error);
+}
+
 Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool fresh_boot) {
     if (const Result ready = CheckReady(system, !fresh_boot); ready != Result::Success) {
         return ready;
@@ -202,9 +207,16 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
 
     std::vector<u8> body_storage;
     std::span<const u8> body;
-    const auto check = Common::SaveState::UnpackFileView(
-        file, any_build ? std::string_view{} : std::string_view{Common::g_scm_rev}, header,
-        body_storage, body);
+    Common::SaveState::FileCheck check = Common::SaveState::FileCheck::Ok;
+    std::string pre_apply_error;
+    if (!RunPreApply(pre_apply_error, [&] {
+            check = Common::SaveState::UnpackFileView(
+                file, any_build ? std::string_view{} : std::string_view{Common::g_scm_rev}, header,
+                body_storage, body);
+        })) {
+        LOG_ERROR(Core, "Save state: failed to unpack state before applying: {}", pre_apply_error);
+        return Result::IoError;
+    }
     if (check != Common::SaveState::FileCheck::Ok) {
         LOG_ERROR(Core, "Save state: {} (written by {})",
                   Common::SaveState::FileCheckToString(check),
@@ -220,9 +232,14 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         CpuState::ClearSavedThreadContexts();
     };
 
-    if (const Result framed =
-            RunLoadPass(system, body, LoadContext{LoadPhase::Validate, fresh_boot}, true);
-        framed != Result::Success) {
+    Result framed = Result::Success;
+    if (!RunPreApply(pre_apply_error, [&] {
+            framed = RunLoadPass(system, body, LoadContext{LoadPhase::Validate, fresh_boot}, true);
+        })) {
+        LOG_ERROR(Core, "Save state: failed to inspect state before applying: {}", pre_apply_error);
+        return Result::IoError;
+    }
+    if (framed != Result::Success) {
         return framed;
     }
     if (!fresh_boot) {
@@ -230,8 +247,15 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
             return drained;
         }
     }
-    if (const Result result = RunLoadPass(system, body, LoadContext{LoadPhase::Validate, fresh_boot});
-        result != Result::Success) {
+    Result result = Result::Success;
+    if (!RunPreApply(pre_apply_error, [&] {
+            result = RunLoadPass(system, body, LoadContext{LoadPhase::Validate, fresh_boot});
+        })) {
+        LOG_ERROR(Core, "Save state: failed to validate state before applying: {}",
+                  pre_apply_error);
+        return Result::IoError;
+    }
+    if (result != Result::Success) {
         return result;
     }
     ServiceState::ServiceHold hold;
@@ -686,8 +710,15 @@ Result LoadFromFile(Core::System& system, const std::filesystem::path& path) {
         return Result::Unsupported;
     }
     std::vector<u8> file;
-    if (const Result result = ReadFileBytes(system, path, false, file); result != Result::Success) {
-        return result;
+    Result read_result = Result::IoError;
+    std::string read_error;
+    if (!RunPreApply(read_error,
+                     [&] { read_result = ReadFileBytes(system, path, false, file); })) {
+        LOG_ERROR(Core, "Save state: failed to read file before applying: {}", read_error);
+        return Result::IoError;
+    }
+    if (read_result != Result::Success) {
+        return read_result;
     }
     return LoadFromBuffer(system, file);
 }
@@ -697,8 +728,15 @@ Result LoadIntoFreshProcess(Core::System& system, const std::filesystem::path& p
         return Result::Unsupported;
     }
     std::vector<u8> file;
-    if (const Result result = ReadFileBytes(system, path, true, file); result != Result::Success) {
-        return result;
+    Result read_result = Result::IoError;
+    std::string read_error;
+    if (!RunPreApply(read_error,
+                     [&] { read_result = ReadFileBytes(system, path, true, file); })) {
+        LOG_ERROR(Core, "Save state: failed to read file before applying: {}", read_error);
+        return Result::IoError;
+    }
+    if (read_result != Result::Success) {
+        return read_result;
     }
     return LoadIntoFreshProcessBuffer(system, file);
 }

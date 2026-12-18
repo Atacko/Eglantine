@@ -634,27 +634,13 @@ bool IoctlJournal::DropRemapsUnder(s32 fd, u64 offset, u64 size) {
         covered.push_back(it->first);
     }
     for (const auto& key : covered) {
-        const SeqKey seq = as_remaps.at(key).seq;
-        for (const auto& [other_key, other] : as_remaps) {
-            if (other.seq == seq && std::ranges::find(covered, other_key) == covered.end()) {
-                SetTaint(fmt::format("MapBufferEx at {:#x} covers part of a split sparse remap",
-                                     offset));
-                return false;
-            }
-        }
-    }
-    for (const auto& key : covered) {
         const auto found = as_remaps.find(key);
         if (found == as_remaps.end()) {
             continue;
         }
         const SeqKey seq = found->second.seq;
         as_remaps.erase(found);
-        const bool still_used = std::ranges::any_of(
-            as_remaps, [&](const auto& item) { return item.second.seq == seq; });
-        if (!still_used) {
-            Erase(seq);
-        }
+        Erase(seq);
     }
     return true;
 }
