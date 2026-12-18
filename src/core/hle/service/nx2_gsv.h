@@ -496,6 +496,9 @@ public:
             return false;
         }
         static_assert(SparseBlockSize == State::RegionBlockSize);
+        static_assert(BlockEmpty == State::RegionBlockEmpty &&
+                      BlockFailed == State::RegionBlockFailed &&
+                      BlockWritten == State::RegionBlockWritten);
         State state{};
         auto ar = Common::SaveState::Archive::ForRead(blob.data);
         if (!state.Serialize(ar) || ar.Remaining() != 0) {
@@ -3149,6 +3152,7 @@ public:
             }
             state.free_images.assign(m_free.begin(), m_free.end());
             state.completed_free.assign(m_completed_free.begin(), m_completed_free.end());
+            state.parameter_sets = m_parameter_sets;
             state.registered.assign(m_registered.begin(), m_registered.end());
             for (const auto& [image, fence] : m_release_fences) {
                 state.release_fences.push_back({image, fence.syncpoint, fence.value});
@@ -3308,6 +3312,7 @@ public:
             }
             m_writing = false;
             m_writing_completed = false;
+            m_parameter_sets = std::move(state.parameter_sets);
             m_registered = std::set<u32>(state.registered.begin(), state.registered.end());
             m_release_fences.clear();
             for (const auto& f : state.release_fences) {
@@ -3469,6 +3474,7 @@ private:
         {
             std::scoped_lock lk{m_mutex};
             m_codec = std::move(codec);
+            m_parameter_sets.clear();
             m_width = w[5];
             m_height = w[6];
             m_clock.Reset();
@@ -3821,10 +3827,17 @@ private:
                 }
                 if (action == Tegra::Host1x::VideoRecoveryPacket::Keyframe) {
                     m_wait_keyframe = false;
+                    if (!input.end) {
+                        Tegra::Host1x::PrependVideoParameterSets(m_codec, m_parameter_sets,
+                                                                 input.data);
+                    }
                     LOG_INFO(Service,
                              "{} save state: decoding restarts at pts {} after {} inputs dropped",
                              GetServiceName(), input.pts, m_keyframe_drops);
                 }
+            }
+            if (!input.end && Core::SaveState::Enabled()) {
+                Tegra::Host1x::CollectVideoParameterSets(m_codec, input.data, m_parameter_sets);
             }
             std::string codec = m_codec;
             if (codec.empty() && Tegra::Host1x::IsH264Stream(input.data)) {
@@ -4004,6 +4017,11 @@ private:
     std::condition_variable m_idle_cv;
     bool m_wait_keyframe{};
     u64 m_keyframe_drops{};
+    std::vector<std::vector<u8>> m_parameter_sets;
+    static_assert(Tegra::Host1x::MaxVideoParameterSets ==
+                      Core::SaveState::ServiceBlobs::Nx2VideoState::MaxParameterSets &&
+                  Tegra::Host1x::MaxVideoParameterSetSize ==
+                      Core::SaveState::ServiceBlobs::Nx2VideoState::MaxParameterSetSize);
     std::thread m_worker;
 };
 

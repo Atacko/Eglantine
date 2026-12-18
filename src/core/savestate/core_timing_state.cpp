@@ -13,6 +13,7 @@
 #include "core/savestate/savestate.h"
 #include "core/savestate/service_inventory.h"
 #include "core/savestate/service_state.h"
+#include "core/savestate/service_state_blobs.h"
 
 namespace Core::SaveState::CoreTimingState {
 
@@ -159,6 +160,26 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                             "saved time on this machine");
             return Result::Unsupported;
         }
+    }
+
+    constexpr std::string_view release_name = ServiceBlobs::Nx2Vi2State::ReleaseEventName;
+    u64 releases = 0;
+    for (const auto& evt : snapshot.events) {
+        if (evt.name == release_name) {
+            if (evt.reschedule_time != 0) {
+                LOG_ERROR(Core, "Save state: CoreTiming event '{}' must not repeat", evt.name);
+                return Result::Corrupt;
+            }
+            ++releases;
+        }
+    }
+    if (const auto expected = ServiceState::ExpectedTimingEvents(release_name);
+        expected && *expected > releases) {
+        LOG_ERROR(Core,
+                  "Save state: CoreTiming has {} pending '{}' events, the saved release fences "
+                  "need {}",
+                  releases, release_name, *expected);
+        return Result::Corrupt;
     }
 
     for (const auto& evt : snapshot.events) {

@@ -7,6 +7,8 @@
 // SPDX-FileCopyrightText: 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <limits>
+
 #include "video_core/host1x/syncpoint_manager.h"
 
 namespace Tegra {
@@ -89,6 +91,38 @@ void SyncpointManager::RewindForSaveState(u32 syncpoint_id, u32 guest_value, u32
     }
     rewind(syncpoints_guest[syncpoint_id], guest_action_storage[syncpoint_id], guest_value);
     rewind(syncpoints_host[syncpoint_id], host_action_storage[syncpoint_id], host_value);
+}
+
+void SyncpointManager::AdvanceForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value) {
+    std::scoped_lock lk(guard);
+    const auto run_due = [](std::list<RegisteredAction>& actions, u32 value) {
+        auto it = actions.begin();
+        while (it != actions.end() && it->expected_value <= value) {
+            it->action();
+            it = actions.erase(it);
+        }
+    };
+    const auto advance = [&](std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
+                             std::list<RegisteredAction>& actions, u32 value) {
+        const u32 from = syncpoint.load(std::memory_order_relaxed);
+        if (from == value) {
+            return;
+        }
+        if (value < from) {
+            run_due(actions, std::numeric_limits<u32>::max());
+        }
+        syncpoint.store(value, std::memory_order_release);
+        run_due(actions, value);
+        wait_cv.notify_all();
+    };
+    if (guest_mirror &&
+        syncpoints_guest[syncpoint_id].load(std::memory_order_relaxed) != guest_value) {
+        guest_mirror(syncpoint_id, guest_value);
+    }
+    advance(syncpoints_guest[syncpoint_id], wait_guest_cv, guest_action_storage[syncpoint_id],
+            guest_value);
+    advance(syncpoints_host[syncpoint_id], wait_host_cv, host_action_storage[syncpoint_id],
+            host_value);
 }
 
 void SyncpointManager::IncrementHost(u32 syncpoint_id) {

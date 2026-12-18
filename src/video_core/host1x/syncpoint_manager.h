@@ -73,6 +73,8 @@ public:
 
     void RewindForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value);
 
+    void AdvanceForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value);
+
     void WaitGuest(u32 syncpoint_id, u32 expected_value);
 
     void WaitHost(u32 syncpoint_id, u32 expected_value);

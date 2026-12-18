@@ -96,7 +96,9 @@ struct AudioRendererState {
 };
 
 struct Nx2VideoState {
-    static constexpr u32 Version = 3;
+    static constexpr u32 Version = 4;
+    static constexpr size_t MaxParameterSets = 16;
+    static constexpr size_t MaxParameterSetSize = 1024;
 
     struct Input {
         std::vector<u8> data;
@@ -142,6 +144,7 @@ struct Nx2VideoState {
     std::vector<Output> outputs;
     u32 syncpoint_value = 0;
     std::vector<u32> completed_free;
+    std::vector<std::vector<u8>> parameter_sets;
 
     static void DoInput(Common::SaveState::Archive& ar, Input& in) {
         ar.Do(in.data);
@@ -198,6 +201,22 @@ struct Nx2VideoState {
         }
         if (version >= 3) {
             ar.Do(completed_free);
+        }
+        if (version >= 4) {
+            u32 sets = static_cast<u32>(parameter_sets.size());
+            ar.Do(sets);
+            if (!ar.Ok() || sets > MaxParameterSets) {
+                ar.Fail("nx2:vdecsvc parameter set count is out of range");
+                return false;
+            }
+            parameter_sets.resize(sets);
+            for (auto& set : parameter_sets) {
+                ar.Do(set);
+                if (!ar.Ok() || set.empty() || set.size() > MaxParameterSetSize) {
+                    ar.Fail("nx2:vdecsvc parameter set size is out of range");
+                    return false;
+                }
+            }
         }
         return ar.Ok();
     }
@@ -292,6 +311,9 @@ struct Nx2GsvState {
 struct Nx2GpuState {
     static constexpr u32 Version = 3;
     static constexpr u64 RegionBlockSize = 4ULL << 20;
+    static constexpr u8 RegionBlockEmpty = 0;
+    static constexpr u8 RegionBlockFailed = 2;
+    static constexpr u8 RegionBlockWritten = 4;
 
     struct Limits {
         u64 page_size;
@@ -420,6 +442,25 @@ struct Nx2GpuState {
         const auto ceil_div = [](u64 value, u64 unit) {
             return value / unit + (value % unit != 0 ? 1 : 0);
         };
+        std::unordered_set<u32> handles;
+        for (const auto& entry : memory) {
+            if (entry.handle == 0 || !handles.insert(entry.handle).second) {
+                why = "memory handle " + std::to_string(entry.handle) + " is zero or repeated";
+                return false;
+            }
+            if (next_memory_handle == 0 || entry.handle >= next_memory_handle) {
+                why = "memory handle " + std::to_string(entry.handle) +
+                      " is not below the next handle " + std::to_string(next_memory_handle);
+                return false;
+            }
+        }
+        for (const u8 block : region_blocks) {
+            if (block != RegionBlockEmpty && block != RegionBlockFailed &&
+                block != RegionBlockWritten) {
+                why = "sparse block state " + std::to_string(block) + " can't be restored";
+                return false;
+            }
+        }
         u64 block_pos = 0;
         u64 page_pos = 0;
         for (const auto& region : regions) {

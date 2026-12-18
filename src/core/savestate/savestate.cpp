@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -111,7 +112,8 @@ Result CheckReady(Core::System& system, bool require_paused) {
     return Result::Success;
 }
 
-Result RunLoadPass(Core::System& system, std::span<const u8> body, const LoadContext& ctx) {
+Result RunLoadPass(Core::System& system, std::span<const u8> body, const LoadContext& ctx,
+                   bool framing_only = false) {
     Archive ar = Archive::ForRead(body);
     std::array<bool, BuiltinSubsystems.size()> seen{};
     size_t min_index = 0;
@@ -135,7 +137,8 @@ Result RunLoadPass(Core::System& system, std::span<const u8> body, const LoadCon
             LOG_ERROR(Core, "Save state: {}", ar.Error());
             return Result::Corrupt;
         }
-        const Result result = subsystem->load(system, ar, section.Version(), ctx);
+        const Result result =
+            framing_only ? Result::Success : subsystem->load(system, ar, section.Version(), ctx);
         if (result != Result::Success) {
             LOG_ERROR(Core, "Save state: loading {} failed: {} {}", subsystem->name,
                       ResultToString(result), ar.Error());
@@ -217,6 +220,11 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         CpuState::ClearSavedThreadContexts();
     };
 
+    if (const Result framed =
+            RunLoadPass(system, body, LoadContext{LoadPhase::Validate, fresh_boot}, true);
+        framed != Result::Success) {
+        return framed;
+    }
     if (!fresh_boot) {
         if (const Result drained = GpuState::DrainBeforeSave(system); drained != Result::Success) {
             return drained;
@@ -505,12 +513,17 @@ static Result WaitForSaveableThreads(Core::System& system) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         void(system.Pause());
     }
+    if (KernelState::FindThreadInMutexHandoff(system) == 0) {
+        LOG_INFO(Core, "Save state: no mutex hand-off in progress after {} short runs", MaxTries);
+        return Result::Success;
+    }
     LOG_ERROR(Core, "Save state: a thread stayed in a mutex hand-off for {} tries", MaxTries);
     return Result::Unsupported;
 }
 
 static Result SaveBody(Core::System& system, Common::SaveState::FileHeader& out_header,
-                       std::vector<u8>& out_body) {
+                       std::vector<u8>& out_body,
+                       std::optional<std::chrono::nanoseconds> clock_start = std::nullopt) {
     if (RefuseWhenDisabled()) {
         return Result::Unsupported;
     }
@@ -528,7 +541,8 @@ static Result SaveBody(Core::System& system, Common::SaveState::FileHeader& out_
     if (const Result drained = GpuState::DrainBeforeSave(system); drained != Result::Success) {
         return drained;
     }
-    save_start_wall_ns.store(Common::g_wall_clock.GetTimeNS().count(), std::memory_order_relaxed);
+    save_start_wall_ns.store(clock_start.value_or(Common::g_wall_clock.GetTimeNS()).count(),
+                             std::memory_order_relaxed);
 
     Archive ar = Archive::ForWrite();
     for (const auto& subsystem : BuiltinSubsystems) {
@@ -589,10 +603,11 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
     if (RefuseWhenDisabled()) {
         return Result::Unsupported;
     }
-    if (CheckReady(system, true) == Result::Success) {
-        if (const Result handoff = WaitForSaveableThreads(system); handoff != Result::Success) {
-            return handoff;
-        }
+    if (const Result ready = CheckReady(system, true); ready != Result::Success) {
+        return ready;
+    }
+    if (const Result handoff = WaitForSaveableThreads(system); handoff != Result::Success) {
+        return handoff;
     }
     const auto start = Common::g_wall_clock.GetTimeNS();
     SCOPE_EXIT {
@@ -610,7 +625,7 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
     };
     Common::SaveState::FileHeader header{};
     std::vector<u8> body;
-    if (const Result result = SaveBody(system, header, body); result != Result::Success) {
+    if (const Result result = SaveBody(system, header, body, start); result != Result::Success) {
         return result;
     }
     TempWriteFile out;

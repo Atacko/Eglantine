@@ -4,6 +4,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,6 +40,7 @@ private:
 };
 
 [[nodiscard]] bool MayCreateTimingEvent(std::string_view name);
+[[nodiscard]] std::optional<u64> ExpectedTimingEvents(std::string_view name);
 void ClearValidated();
 
 }

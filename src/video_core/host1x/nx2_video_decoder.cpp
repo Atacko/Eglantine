@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include <set>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "common/logging.h"
 #include "common/settings.h"
@@ -52,6 +54,102 @@ std::optional<NvdecCommon::VideoCodec> CodecFromMime(std::string_view mime) {
     return std::nullopt;
 }
 
+bool IsAnnexB(std::span<const u8> data) {
+    return data.size() >= 4 && data[0] == 0 && data[1] == 0 &&
+           (data[2] == 1 || (data[2] == 0 && data[3] == 1));
+}
+
+template <typename Visit>
+void ForEachH264Nal(std::span<const u8> data, Visit&& visit) {
+    if (IsAnnexB(data)) {
+        size_t start = std::string_view::npos;
+        for (size_t i = 0; i + 3 < data.size(); ++i) {
+            if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+                if (start != std::string_view::npos) {
+                    const size_t end = i > start && data[i - 1] == 0 ? i - 1 : i;
+                    visit(data.subspan(start, end - start));
+                }
+                start = i + 3;
+                i += 2;
+            }
+        }
+        if (start != std::string_view::npos && start < data.size()) {
+            visit(data.subspan(start));
+        }
+        return;
+    }
+    size_t pos = 0;
+    while (pos + 5 <= data.size()) {
+        const u32 len = (u32{data[pos]} << 24) | (u32{data[pos + 1]} << 16) |
+                        (u32{data[pos + 2]} << 8) | u32{data[pos + 3]};
+        if (len == 0 || len > data.size() - pos - 4) {
+            break;
+        }
+        visit(data.subspan(pos + 4, len));
+        pos += 4 + len;
+    }
+}
+
+bool IsH264(std::string_view mime, std::span<const u8> data) {
+    return mime.empty() ? IsH264Stream(data) : CodecFromMime(mime) == NvdecCommon::VideoCodec::H264;
+}
+
+bool IsParameterSetNal(std::span<const u8> nal) {
+    if (nal.empty()) {
+        return false;
+    }
+    const u8 type = nal[0] & 0x1F;
+    return type == 7 || type == 8;
+}
+
+}
+
+void CollectVideoParameterSets(std::string_view mime, std::span<const u8> data,
+                               std::vector<std::vector<u8>>& sets) {
+    if (!IsH264(mime, data)) {
+        return;
+    }
+    ForEachH264Nal(data, [&](std::span<const u8> nal) {
+        if (!IsParameterSetNal(nal) || nal.size() > MaxVideoParameterSetSize) {
+            return;
+        }
+        const auto same = std::find_if(sets.begin(), sets.end(), [&](const std::vector<u8>& set) {
+            return std::ranges::equal(set, nal);
+        });
+        if (same != sets.end()) {
+            sets.erase(same);
+        }
+        sets.emplace_back(nal.begin(), nal.end());
+        if (sets.size() > MaxVideoParameterSets) {
+            sets.erase(sets.begin());
+        }
+    });
+}
+
+void PrependVideoParameterSets(std::string_view mime, const std::vector<std::vector<u8>>& sets,
+                               std::vector<u8>& packet) {
+    if (sets.empty() || !IsH264(mime, packet)) {
+        return;
+    }
+    bool has_sets = false;
+    ForEachH264Nal(packet, [&](std::span<const u8> nal) { has_sets |= IsParameterSetNal(nal); });
+    if (has_sets) {
+        return;
+    }
+    const bool annex_b = IsAnnexB(packet);
+    std::vector<u8> out;
+    for (const auto& set : sets) {
+        const u32 size = static_cast<u32>(set.size());
+        if (annex_b) {
+            out.insert(out.end(), {0, 0, 0, 1});
+        } else {
+            out.insert(out.end(), {static_cast<u8>(size >> 24), static_cast<u8>(size >> 16),
+                                   static_cast<u8>(size >> 8), static_cast<u8>(size)});
+        }
+        out.insert(out.end(), set.begin(), set.end());
+    }
+    out.insert(out.end(), packet.begin(), packet.end());
+    packet = std::move(out);
 }
 
 bool CanDetectVideoKeyframe(std::string_view mime) {
@@ -73,8 +171,11 @@ VideoRecoveryPacket ClassifyVideoRecoveryPacket(std::string_view mime, std::span
         bool has_idr = false;
         bool has_param_set = false;
         bool has_non_idr_slice = false;
-        const auto record_nal = [&](u8 header) {
-            const u8 type = header & 0x1F;
+        const auto record_nal = [&](std::span<const u8> nal) {
+            if (nal.empty()) {
+                return;
+            }
+            const u8 type = nal[0] & 0x1F;
             if (type == 5) {
                 has_idr = true;
             } else if (type == 7 || type == 8) {
@@ -83,26 +184,7 @@ VideoRecoveryPacket ClassifyVideoRecoveryPacket(std::string_view mime, std::span
                 has_non_idr_slice = true;
             }
         };
-        const bool annex_b = data.size() >= 4 && data[0] == 0 && data[1] == 0 &&
-                             (data[2] == 1 || (data[2] == 0 && data[3] == 1));
-        if (annex_b) {
-            for (size_t i = 0; i + 3 < data.size(); ++i) {
-                if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
-                    record_nal(data[i + 3]);
-                }
-            }
-        } else {
-            size_t pos = 0;
-            while (pos + 5 <= data.size()) {
-                const u32 len = (u32{data[pos]} << 24) | (u32{data[pos + 1]} << 16) |
-                                (u32{data[pos + 2]} << 8) | u32{data[pos + 3]};
-                if (len == 0 || len > data.size() - pos - 4) {
-                    break;
-                }
-                record_nal(data[pos + 4]);
-                pos += 4 + len;
-            }
-        }
+        ForEachH264Nal(data, record_nal);
         if (has_idr) {
             return VideoRecoveryPacket::Keyframe;
         }

@@ -67,6 +67,7 @@ struct Snapshot {
 
 struct Validated {
     std::unordered_set<std::string> timing_events;
+    u64 vi2_releases = 0;
 };
 std::mutex g_validated_mutex;
 std::optional<Validated> g_validated;
@@ -265,6 +266,7 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
                 return false;
             }
             out.timing_events.emplace(ServiceBlobs::Nx2Vi2State::ReleaseEventName);
+            out.vi2_releases += ahead;
         }
         return true;
     }
@@ -551,14 +553,9 @@ Result ApplySnapshot(Core::System& system, const Snapshot& snapshot) {
     auto& host1x = system.Host1x().GetSyncpointManager();
     u64 increments = 0;
     for (u32 id = 0; id < NumSyncpoints; ++id) {
-        while (host1x.GetGuestSyncpointValue(id) != snapshot.guest_values[id]) {
-            host1x.IncrementGuest(id);
-            ++increments;
-        }
-        while (host1x.GetHostSyncpointValue(id) != snapshot.host_values[id]) {
-            host1x.IncrementHost(id);
-            ++increments;
-        }
+        increments += snapshot.guest_values[id] - host1x.GetGuestSyncpointValue(id);
+        increments += snapshot.host_values[id] - host1x.GetHostSyncpointValue(id);
+        host1x.AdvanceForSaveState(id, snapshot.guest_values[id], snapshot.host_values[id]);
     }
 
     for (const auto& blob : snapshot.blobs) {
@@ -678,6 +675,9 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
             ++unchanged;
             continue;
         }
+        if (Validated checked{}; !ValidateBlob(snapshot, saved, checked)) {
+            return Result::Corrupt;
+        }
         bool is_domain = false;
         auto handler = FindHandler(system, saved.handle, saved.object_id, is_domain);
         if (!handler || handler->HandlerName() != saved.handler_name) {
@@ -787,6 +787,15 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
         }
     }
     if (ctx.phase == LoadPhase::Validate) {
+        Validated validated{};
+        for (const auto& saved : snapshot.blobs) {
+            if (saved.kind == ServiceBlobs::KindNx2Vi2 &&
+                !ValidateBlob(snapshot, saved, validated)) {
+                return Result::Corrupt;
+            }
+        }
+        std::scoped_lock lk{g_validated_mutex};
+        g_validated = std::move(validated);
         return Result::Success;
     }
     u32 rewound = 0;
@@ -932,6 +941,14 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
 bool MayCreateTimingEvent(std::string_view name) {
     std::scoped_lock lk{g_validated_mutex};
     return g_validated.has_value() && g_validated->timing_events.contains(std::string{name});
+}
+
+std::optional<u64> ExpectedTimingEvents(std::string_view name) {
+    std::scoped_lock lk{g_validated_mutex};
+    if (!g_validated.has_value() || name != ServiceBlobs::Nx2Vi2State::ReleaseEventName) {
+        return std::nullopt;
+    }
+    return g_validated->vi2_releases;
 }
 
 void ClearValidated() {
