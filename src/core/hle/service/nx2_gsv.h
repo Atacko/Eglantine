@@ -2011,7 +2011,8 @@ public:
         if (m_release_timer) {
             system.CoreTiming().UnscheduleEvent(m_release_timer);
             auto& syncpoints = system.Host1x().GetSyncpointManager();
-            while (syncpoints.GetGuestSyncpointValue(m_release_syncpoint) != m_release_value) {
+            while (static_cast<s32>(m_release_value -
+                                    syncpoints.GetGuestSyncpointValue(m_release_syncpoint)) > 0) {
                 syncpoints.IncrementGuest(m_release_syncpoint);
             }
             NvdrvSyncpoints().FreeSyncpoint(m_release_syncpoint);

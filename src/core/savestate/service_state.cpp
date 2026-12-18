@@ -256,6 +256,14 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
                           state.release_syncpoint);
                 return false;
             }
+            const u32 ahead = state.release_value - snapshot.guest_values[state.release_syncpoint];
+            if (ahead >= 0x80000000U) {
+                LOG_ERROR(Core,
+                          "Save state: SVST nx2:vi2 release target {} is behind syncpoint {} ({})",
+                          state.release_value, state.release_syncpoint,
+                          snapshot.guest_values[state.release_syncpoint]);
+                return false;
+            }
             out.timing_events.emplace(ServiceBlobs::Nx2Vi2State::ReleaseEventName);
         }
         return true;
