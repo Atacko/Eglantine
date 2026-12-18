@@ -1894,9 +1894,18 @@ TEST_CASE("nvn memory: a large sparse texture is bound and uploaded tile by tile
                             .guest_address = PHYSICAL_VA + 0x30000,
                             .size = TILE,
                             .flags = POOL_CPU_CACHED});
+    if (mario_kart_world) {
+        put_tile(0x30000, b);
+        rig.context.NotifyCpuWrite(PHYSICAL_VA + 0x30000, TILE);
+        REQUIRE(read_tile(0, 0) == b);
+        put_tile(0x30000, c);
+        rig.context.NotifyCpuWrite(PHYSICAL_VA + 0x30000, TILE);
+        REQUIRE(read_tile(0, 0) == c);
+    }
+    const auto before_alias = rig.context.Stats().uploads;
     rig.context.MapVirtual(VIRTUAL_POOL, {{0, ALIAS_POOL, 0, TILE}});
     REQUIRE(read_tile(0, 0) == c);
-    CHECK(rig.context.Stats().uploads == (mario_kart_world ? 4u : 5u));
+    CHECK(rig.context.Stats().uploads == before_alias + (mario_kart_world ? 0u : 1u));
 
     put_tile(0x30000, a);
     rig.context.NotifyHostWrite(PHYSICAL_VA + 0x30000, TILE);

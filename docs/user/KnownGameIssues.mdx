@@ -17,6 +17,10 @@ For environment-variable workarounds, set the variable only for a single test la
 
 ## Mario Kart World
 
+The Vulkan graphics backends recover wave masks when streamed height samples
+are empty. They retry other mip levels and check nearby terrain and shoreline
+samples before enabling waves over inferred open water.
+
 | Reports | What to try |
 | --- | --- |
 | Reported problems include AMD GPU crashes or hangs, freezes during loading or races, stutter/performance drops, and rendering issues such as dark, missing, flickering, or corrupted graphics. Some symptoms are specific to a build, GPU, driver, or scene. | On AMD, if the game crashes, hangs, or has mesh-related rendering problems, try `EDEN_NX2_NO_MESH=1` for one launch. It skips task/mesh draws, so some mesh effects will be missing. For deadlocks/freezes, try **Performance > GPU > Wait for the frame fence on the host** (or `EDEN_NX2_FENCE_WAIT=host`); that control is only offered on AMD. If the symptom is freezes every 10–15 minutes, the semaphore-mirror fix [#979](https://github.com/Eglantine-Community/Eglantine/issues/979), present in builds newer than `daily-20261130`, is the current candidate for them; it is unconditional, with no setting or environment variable involved. For VRAM pressure on 8/12 GB cards, the texture-cache thresholds `EDEN_NX2_TC_EXPECTED_MIB` and `EDEN_NX2_TC_CRITICAL_MIB` have been reported as useful, but increase cautiously: overly high values can make out-of-memory problems worse. On AMD's proprietary Windows driver the fused ASTC transcode produced dark grid/UV-seam corruption ([#969](https://github.com/Eglantine-Community/Eglantine/issues/969)); builds newer than `daily-20261130` skip it automatically on that driver, and `EDEN_NX2_ASTC_FUSED=1` forces it back for testing, with the two-pass path used otherwise. `daily-20261130` itself still uses the fused path. |

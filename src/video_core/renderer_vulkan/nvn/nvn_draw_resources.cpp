@@ -416,6 +416,7 @@ void DrawResources::OnProgramCreated(const std::shared_ptr<const VC::ProgramDesc
     }
     if (!desc.control[STAGE_COMPUTE].empty()) {
         ParsedComputeControl parsed;
+        parsed.clear_grass_counter = VC::IsMkwGrassCull(desc.code[STAGE_COMPUTE]);
         parsed.control = VC::ParseControl(desc.control[STAGE_COMPUTE], parsed.error);
         compute_controls[desc.serial] = std::move(parsed);
     }

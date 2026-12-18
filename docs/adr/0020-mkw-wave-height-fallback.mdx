@@ -1,0 +1,19 @@
+---
+title: "0020 Recover missing Mario Kart World wave heights"
+---
+
+# 0020 Recover missing Mario Kart World wave heights
+
+**Status:** Accepted
+
+## Context
+
+The wave-mask compute shader can sample an empty tile in the streamed height map. An empty pair can represent open water or terrain whose requested mip is missing.
+
+## Decision
+
+Retry the five height mip levels in the recognized shader on both backends. If all retries are empty, check four locations 32 world units away at the coarsest mip. Treat empty samples as deep water only if the surrounding samples are empty or wet and the auxiliary water map has no nearby shoreline transition.
+
+## Consequences
+
+The fallback uses synthetic negative ground height so the shoreline check can distinguish it from guest height data. The same check clears the synthetic depth before the guest computes wave activity.
