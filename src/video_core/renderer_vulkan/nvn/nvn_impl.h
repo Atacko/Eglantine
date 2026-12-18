@@ -377,6 +377,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     }
     u64 guest_hash{0};
     u64 sample_hash{0};
+    bool coherency_unhashed{false};
     u64 gpu_guest_sig{0};
     bool gpu_guest_sig_valid{false};
     bool gpu_takeover_armed{false};

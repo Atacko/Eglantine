@@ -382,3 +382,7 @@ Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
 ## Smart BC classification of single-plane ASTC blocks
 
 `Tegra::Texture::ASTC::ClassifyChannels` checks each ASTC block's endpoint modes to choose the smallest stand-in format. Single-partition blocks only depend on the low 17 block bits, so the classifier now looks them up in a per-block-size table and keeps the bit-level path for multi-partition, dual-plane and error blocks. On the Ocarina of Time Hyrule Field route, the first smart BC scan window dropped from 1.96 s to 1.48 s, and a single run raised presents/s from 18.42 to 19.43 and lowered route elapsed from 16.10 s to 15.35 s.
+
+## Page-tracked texture uploads skip coherency hashing
+
+`UploadStorage` hashes the whole guest image and samples 256 lines so later checks can tell whether the CPU changed it. When the page tracker covers the upload range, the storage is registered and its pages are armed before the upload, so the initial hash and sample are redundant: the generation baseline already marks the uploaded bytes, and any later CPU write breaks that trust. The storage records this state instead of hashing; a check that loses trust forces one conservative upload. On the Ocarina of Time Hyrule Field route this removed the upload log's `hash` time for the tracked textures (smart BC scan: about 2.6 s of hashing before, 0 after). The nvn memory coherency tests pass.

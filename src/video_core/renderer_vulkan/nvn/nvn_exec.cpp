@@ -2448,6 +2448,7 @@ void Recorder::NoteGpuWrite(Storage& s) {
         }
     }
     s.origin = StorageOrigin::Gpu;
+    s.coherency_unhashed = false;
     if (!std::exchange(s.contents_valid, true)) {
         impl.NoteBindlessStorageChanged(s);
     }
@@ -2671,6 +2672,7 @@ void Recorder::UploadStorage(Storage& s) {
     const bool again = s.origin != StorageOrigin::None || s.force_upload;
     s.force_upload = false;
     s.force_check = false;
+    s.coherency_unhashed = false;
     if (s.samples != VK_SAMPLE_COUNT_1_BIT) {
         return;
     }
@@ -2771,8 +2773,17 @@ void Recorder::UploadStorage(Storage& s) {
     const auto log_planned = std::chrono::steady_clock::now();
     if (cpu_visible) {
         const auto begin = std::chrono::steady_clock::now();
-        s.guest_hash = HashGuestBytes(data, size);
-        s.sample_hash = SampleGuestBytes(data, size, impl.mario_kart_world);
+        const bool tracked_upload = upload_tracked_pool != 0;
+        if (tracked_upload) {
+            s.guest_hash = 0;
+            s.sample_hash = 0;
+            s.coherency_unhashed = true;
+        } else {
+            s.guest_hash = HashGuestBytes(data, size);
+            s.sample_hash = SampleGuestBytes(data, size, impl.mario_kart_world);
+            s.coherency_unhashed = false;
+            impl.stats.hash_bytes.fetch_add(size, std::memory_order_relaxed);
+        }
         s.cpu_trusted_pool = upload_tracked_pool;
         s.cpu_trusted_gen = upload_tracked_gen;
         s.cpu_full_gen = upload_tracked_gen;
@@ -2782,7 +2793,6 @@ void Recorder::UploadStorage(Storage& s) {
                                  std::chrono::steady_clock::now() - begin)
                                  .count()),
             std::memory_order_relaxed);
-        impl.stats.hash_bytes.fetch_add(size, std::memory_order_relaxed);
     }
     const auto log_hashed = std::chrono::steady_clock::now();
     auto log_staged = log_hashed;
