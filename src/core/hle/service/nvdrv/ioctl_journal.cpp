@@ -229,10 +229,10 @@ void IoctlJournal::UntrackMapping(SeqKey seq) {
     auto& object = it->second;
     object.live_mappings.erase(seq);
     if (object.references <= 0 && object.live_mappings.empty()) {
-        for (const SeqKey entry_seq : object.entries) {
+        for (const SeqKey& entry_seq : object.entries) {
             live.erase(entry_seq);
         }
-        for (const SeqKey from_seq : object.from_ids) {
+        for (const SeqKey& from_seq : object.from_ids) {
             live.erase(from_seq);
         }
         nvmap_handles.erase(it);
@@ -348,12 +348,12 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
             return;
         }
         if (--object.references <= 0) {
-            for (const SeqKey seq : object.from_ids) {
+            for (const SeqKey& seq : object.from_ids) {
                 Erase(seq);
             }
             object.from_ids.clear();
             if (object.live_mappings.empty()) {
-                for (const SeqKey seq : object.entries) {
+                for (const SeqKey& seq : object.entries) {
                     Erase(seq);
                 }
                 nvmap_handles.erase(it);
@@ -617,7 +617,7 @@ void IoctlJournal::OnClose(DeviceFD fd, JournalDevice device) {
             ++it;
         }
     }
-    for (const SeqKey seq : removed) {
+    for (const SeqKey& seq : removed) {
         UntrackMapping(seq);
     }
     std::erase_if(settings, [fd](const auto& item) { return item.first.first == fd; });
