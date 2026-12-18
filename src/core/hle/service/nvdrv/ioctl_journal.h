@@ -102,6 +102,7 @@ private:
     };
     struct AsMapping {
         SeqKey map{};
+        u64 size{};
         std::vector<AsMapRemap> remaps;
     };
     struct AsRemapEntry {

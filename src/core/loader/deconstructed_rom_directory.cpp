@@ -648,12 +648,14 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
             as_end <= code_base || code_size_u64 > as_end - code_base ||
             *pinned > as_end - code_base - code_size_u64 ||
             *pinned > static_cast<u64>(std::numeric_limits<std::uintptr_t>::max())) {
-            LOG_ERROR(Loader, "Save state code ASLR offset {:#x} is invalid for this title",
-                      *pinned);
-            return {ResultStatus::ErrorUnableToParseKernelMetadata, {}};
+            LOG_WARNING(Loader,
+                        "Save state code ASLR offset {:#x} is invalid for this title; booting "
+                        "with a normal offset, so the save state will be refused",
+                        *pinned);
+        } else {
+            LOG_INFO(Loader, "Code ASLR offset {:#x} from the save state being loaded", *pinned);
+            aslr_offset = static_cast<std::uintptr_t>(*pinned);
         }
-        LOG_INFO(Loader, "Code ASLR offset {:#x} from the save state being loaded", *pinned);
-        aslr_offset = static_cast<std::uintptr_t>(*pinned);
     }
 
     if (process.LoadFromMetadata(system.Kernel(), metadata, code_size, fastmem_base, aslr_offset)

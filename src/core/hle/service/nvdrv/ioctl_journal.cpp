@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
 
 #include <fmt/format.h>
 
@@ -465,6 +466,11 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
             SetTaint(fmt::format("MapBufferEx at {:#x} of a handle with an unknown size", offset));
             return;
         }
+        if (const auto it = as_maps.find(key); it != as_maps.end() && map_size < it->second.size) {
+            SetTaint(fmt::format("MapBufferEx at {:#x} replaced a larger mapping and left its tail",
+                                 offset));
+            return;
+        }
         if (!DropRemapsUnder(fd, offset, map_size)) {
             return;
         }
@@ -476,7 +482,7 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
         }
         const SeqKey seq = Add(make(true));
         TrackMapping(seq, ReadAt<u32>(input, MapBufferHandle));
-        as_maps[key] = AsMapping{.map = seq};
+        as_maps[key] = AsMapping{.map = seq, .size = map_size};
         break;
     }
     case Op::AsUnmap: {
@@ -676,15 +682,21 @@ void IoctlJournal::OnClose(DeviceFD fd, JournalDevice device) {
         return;
     }
     if (device == JournalDevice::AsGpu) {
+        std::unordered_map<s32, DeviceFD> latest_bind;
         for (const auto& [seq, e] : live) {
             Ioctl command{};
             command.raw = e.command;
-            if (e.fd == fd && e.kind == 1 && command.group == 'A' && command.cmd == 0x1) {
-                SetTaint(fmt::format("address space fd {} closed while a GPU channel was still "
-                                     "bound to it",
-                                     fd));
-                break;
+            if (e.kind == 1 && command.group == 'A' && command.cmd == 0x1 &&
+                e.input.size() >= sizeof(s32)) {
+                s32 channel_fd{};
+                std::memcpy(&channel_fd, e.input.data(), sizeof(channel_fd));
+                latest_bind[channel_fd] = e.fd;
             }
+        }
+        if (std::ranges::any_of(latest_bind, [fd](const auto& bind) { return bind.second == fd; })) {
+            SetTaint(fmt::format("address space fd {} closed while a GPU channel was still "
+                                 "bound to it",
+                                 fd));
         }
     }
     std::vector<SeqKey> removed;
