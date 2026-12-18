@@ -836,6 +836,7 @@ private:
     PassReadTracker pass_reads;
     [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan) const;
     void NotePassReads(const DrawPlan& plan);
+    void NoteIndirectReads(const BufferRef* args, u64 args_size, const BufferRef* count);
     bool targets_dirty{true};
     bool pipeline_dirty{true};
     bool vertex_dirty{true};

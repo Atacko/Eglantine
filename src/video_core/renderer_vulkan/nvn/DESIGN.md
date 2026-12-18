@@ -225,10 +225,11 @@ for all earlier work, which in Vulkan is ALL_COMMANDS to ALL_COMMANDS; no narrow
 correct for them. `ORDER_FRAGMENTS` / `ORDER_FRAGMENTS_TILED` order pixel work only and the
 `INVALIDATE_*` bits are `_NO_WFI` cache invalidations.
 
-A game barrier inside an open render pass ends the pass when a shader has already written in it.
-When the pass has only read, the barrier is kept without a pass end, and `PassReadTracker`
-(`nvn_barrier_track.h`) remembers what the draws before it read: one covering range per pool, and
-each storage image. A later draw of the same pass that writes any of it ends the pass first
+An ordering barrier of the game (`NvnBarrierOrders`) inside an open render pass ends the pass when a
+shader has already written in it. When the pass has only read, the barrier is kept without a pass end,
+and `PassReadTracker` (`nvn_barrier_track.h`) remembers what the draws before it read: one covering
+range per pool (indirect arguments and draw counts included), and each storage image. A barrier that
+only invalidates caches does neither. A later draw of the same pass that writes any of it ends the pass first
 (`BreakCause::Barrier`), so the write waits for those reads. Xenoblade Chronicles 2 needs this: each
 mesh writes its skinning matrices from slot 0 of one shared storage buffer (points without a fragment
 shader), then draws with them, with a barrier on either side. Without the write-after-read order the
