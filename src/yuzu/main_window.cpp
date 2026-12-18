@@ -567,6 +567,7 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         if (const char* load = std::getenv("EDEN_NX2_SAVESTATE_LOAD");
             load != nullptr && load[0] != '\0') {
             launch_savestate = std::filesystem::path{load};
+            launch_savestate_strict = true;
         }
         BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters(),
                  StartGameType::Normal, false, launch_savestate);
@@ -2650,18 +2651,21 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         return false;
 
     fresh_savestate_token.reset();
+    const bool strict_savestate = std::exchange(launch_savestate_strict, false);
     if (pending_savestate.has_value()) {
         fresh_savestate_token = std::make_shared<int>(0);
         Core::SaveState::PrepareFreshBootLoad(*QtCommon::system, *pending_savestate);
         QtCommon::system->RegisterFreshProcessHook(
-            [this, token = fresh_savestate_token,
-             path = *pending_savestate](Core::System& system) {
+            [this, token = fresh_savestate_token, path = *pending_savestate,
+             strict = strict_savestate](Core::System& system) {
                 const auto result = Core::SaveState::LoadIntoFreshProcess(system, path);
                 using HookResult = Core::System::FreshProcessHookResult;
                 QMetaObject::invokeMethod(
-                    this, [this, token, result] { OnFreshSavestateLoaded(token, result); },
+                    this,
+                    [this, token, result, strict] { OnFreshSavestateLoaded(token, result, strict); },
                     Qt::QueuedConnection);
-                if (result == Core::SaveState::Result::ApplyFailed) {
+                if (result == Core::SaveState::Result::ApplyFailed ||
+                    (strict && result != Core::SaveState::Result::Success)) {
                     LOG_CRITICAL(Frontend, "Save state fresh-boot load {}: {}; stopping emulation",
                                  Common::FS::PathToUTF8String(path),
                                  Core::SaveState::ResultToString(result));
@@ -3054,14 +3058,15 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 }
 
 void MainWindow::OnFreshSavestateLoaded(const std::shared_ptr<int>& token,
-                                        Core::SaveState::Result result) {
+                                        Core::SaveState::Result result, bool strict) {
     if (token == nullptr || token != fresh_savestate_token) {
         return;
     }
     fresh_savestate_token.reset();
     const QString msg =
         QString::fromStdString(std::string(Core::SaveState::ResultToString(result)));
-    if (result == Core::SaveState::Result::ApplyFailed) {
+    if (result == Core::SaveState::Result::ApplyFailed ||
+        (strict && result != Core::SaveState::Result::Success)) {
         if (emulation_running && !savestate_in_progress) {
             ShutdownGame();
         }

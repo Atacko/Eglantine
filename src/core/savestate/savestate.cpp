@@ -38,6 +38,7 @@
 #include "core/savestate/cpu_state.h"
 #include "core/savestate/driver_globals.h"
 #include "core/savestate/enabled.h"
+#include "core/savestate/exception_boundary.h"
 #include "core/savestate/gpu_state.h"
 #include "core/savestate/kernel_state.h"
 #include "core/savestate/page_table_state.h"
@@ -225,9 +226,17 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         result != Result::Success) {
         return result;
     }
-    if (const Result apply_result =
-            RunLoadPass(system, body, LoadContext{LoadPhase::Apply, fresh_boot});
-        apply_result != Result::Success) {
+    Result apply_result = Result::ApplyFailed;
+    std::string apply_error;
+    if (!RunCatchingExceptions(
+            [&] {
+                apply_result = RunLoadPass(system, body, LoadContext{LoadPhase::Apply, fresh_boot});
+            },
+            apply_error)) {
+        LOG_CRITICAL(Core, "Save state apply failed after validation: {}", apply_error);
+        return Result::ApplyFailed;
+    }
+    if (apply_result != Result::Success) {
         LOG_CRITICAL(Core, "Save state apply failed after validation: {}",
                      ResultToString(apply_result));
         return Result::ApplyFailed;

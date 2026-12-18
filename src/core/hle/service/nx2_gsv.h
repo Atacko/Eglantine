@@ -700,6 +700,14 @@ private:
                               saved.version, State::Version);
             return std::nullopt;
         }
+        if (saved.semaphore_regions.size() != Tegra::Nx2MaxSemaphoreRegions ||
+            saved.semaphore_direct.size() != Tegra::Nx2MaxSemaphoreRegions * (0x1000 / 4 / 64)) {
+            why = fmt::format("the saved semaphore mirror table has {} slots and {} words; this "
+                              "build has {} slots",
+                              saved.semaphore_regions.size(), saved.semaphore_direct.size(),
+                              Tegra::Nx2MaxSemaphoreRegions);
+            return std::nullopt;
+        }
         SaveStateBlob live_blob{};
         if (!CaptureSaveState(live_blob)) {
             why = fmt::format("the live nx2:gpu state can't be captured: {}", live_blob.refusal);

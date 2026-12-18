@@ -42,6 +42,8 @@ add_library(core STATIC
     savestate/kernel_state.h
     savestate/page_table_state.cpp
     savestate/page_table_state.h
+    savestate/exception_boundary.cpp
+    savestate/exception_boundary.h
     savestate/process_memory.cpp
     savestate/process_memory.h
     savestate/savestate.cpp
@@ -1331,6 +1333,7 @@ else()
             launch_timestamp_cache_json.cpp
             loader/nx.cpp
             reporter_json.cpp
+            savestate/exception_boundary.cpp
             APPEND PROPERTY COMPILE_OPTIONS -fexceptions
         )
     endif()

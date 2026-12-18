@@ -49,7 +49,7 @@ struct SaveStateAccess {
                 pending.write_offset = upload.write_offset;
                 pending.flushed_offset = upload.flushed_offset;
                 pending.is_linear = upload.is_linear ? 1 : 0;
-                pending.data.assign(upload.inner_buffer.data(),
+                pending.data.assign(upload.inner_buffer.data() + upload.flushed_offset,
                                     upload.inner_buffer.data() + upload.write_offset);
             }
         }
@@ -72,7 +72,7 @@ struct SaveStateAccess {
         if (pending.active != 1 || pending.is_linear > 1 || pending.copy_size > MaxUploadSize ||
             pending.write_offset > pending.copy_size ||
             pending.flushed_offset > pending.write_offset ||
-            pending.data.size() != pending.write_offset) {
+            pending.data.size() != pending.write_offset - pending.flushed_offset) {
             error = fmt::format("the {} inline upload state is invalid", name);
             return false;
         }
@@ -91,8 +91,10 @@ struct SaveStateAccess {
         upload.flushed_offset = pending.flushed_offset;
         upload.is_linear = pending.is_linear != 0;
         upload.inner_buffer.resize_destructive(pending.copy_size);
+        std::memset(upload.inner_buffer.data(), 0, pending.flushed_offset);
         if (!pending.data.empty()) {
-            std::memcpy(upload.inner_buffer.data(), pending.data.data(), pending.data.size());
+            std::memcpy(upload.inner_buffer.data() + pending.flushed_offset, pending.data.data(),
+                        pending.data.size());
         }
     }
 

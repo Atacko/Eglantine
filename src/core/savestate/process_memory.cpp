@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "common/alignment.h"
@@ -16,6 +17,7 @@
 #include "core/hle/kernel/k_memory_block.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/memory.h"
+#include "core/savestate/exception_boundary.h"
 #include "core/savestate/page_table_state.h"
 #include "core/savestate/process_memory.h"
 #include "video_core/savestate_channel.h"
@@ -57,7 +59,13 @@ bool AllChunksDecompress(std::span<const PendingChunk> chunks) {
         std::vector<std::jthread> threads;
         threads.reserve(workers - 1);
         for (unsigned t = 1; t < workers; ++t) {
-            threads.emplace_back(work);
+            auto thread = TryStartWorker(work);
+            if (!thread) {
+                LOG_WARNING(Core, "Save state: decompression worker {} did not start; the "
+                                  "remaining chunks run on fewer threads", t);
+                break;
+            }
+            threads.push_back(std::move(*thread));
         }
         work();
     }

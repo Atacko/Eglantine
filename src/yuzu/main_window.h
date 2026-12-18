@@ -284,7 +284,8 @@ private:
 
     bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params,
                  const std::optional<std::filesystem::path>& pending_savestate = std::nullopt);
-    void OnFreshSavestateLoaded(const std::shared_ptr<int>& token, Core::SaveState::Result result);
+    void OnFreshSavestateLoaded(const std::shared_ptr<int>& token, Core::SaveState::Result result,
+                                bool strict);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal,
                   bool allow_recommended_settings_prompt = true,
@@ -618,6 +619,7 @@ private:
 #endif
     QString current_game_path;
     std::shared_ptr<int> fresh_savestate_token;
+    bool launch_savestate_strict = false;
     bool user_flag_cmd_line = false;
 
     bool auto_paused = false;
