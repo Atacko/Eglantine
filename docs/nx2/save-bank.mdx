@@ -4,17 +4,76 @@ title: NX2 Benchmark Save Bank
 
 # NX2 benchmark save bank
 
+The benchmark save bank holds shareable title-save exports, their launch
+suites, and optional recorded input for [NX2 benchmarks](./benchmarks). The
+files live in the
+[`benchmark-saves/` directory](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves)
+of the Eglantine docs repository. The Emulator repository contains the runner
+and this page. The bank does not contain games, firmware, keys, or full NAND
+copies.
+
+## Available suites
+
+### The Legend of Zelda: Ocarina of Time
+
+Program ID `0400486024DEC000`. The
+[suite](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000)
+contains 15 exports, each with `account.sav`, `option.sav`, and six save slots.
+Every case expands into six load-menu entries (`-01` through `-06`), giving 90
+cases and 180 trials with the default Emulated GPU and VTX-HLE variants. All
+cases use the default 660-present camera sweep, so no input file is needed.
+
+| Export | Case IDs | Source label |
+| --- | --- | --- |
+| [adult-link-epona-hookshot](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/adult-link-epona-hookshot) | `oot-adult-link-epona-hookshot-01` … `-06` | Adult Link with Epona and Hookshot |
+| [death-mountain-trail](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/death-mountain-trail) | `oot-death-mountain-trail-01` … `-06` | Death Mountain Trail |
+| [dodongos-cavern](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/dodongos-cavern) | `oot-dodongos-cavern-01` … `-06` | Dodongo's Cavern |
+| [fire-temple-completed](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/fire-temple-completed) | `oot-fire-temple-completed-01` … `-06` | Fire Temple completed |
+| [ganons-castle](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/ganons-castle) | `oot-ganons-castle-01` … `-06` | Ganon's Castle |
+| [hyrule-field](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/hyrule-field) | `oot-hyrule-field-01` … `-06` | Hyrule Field |
+| [inside-lord-jabu-jabu](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/inside-lord-jabu-jabu) | `oot-inside-lord-jabu-jabu-01` … `-06` | Inside Lord Jabu Jabu |
+| [kakariko-village](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/kakariko-village) | `oot-kakariko-village-01` … `-06` | Kakariko Village |
+| [full-game-save](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/full-game-save) | `oot-full-game-save-01` … `-06` | Full-game save export; location depends on the slot |
+| [oot-gv-save](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/oot-gv-save) | `oot-gv-save-01` … `-06` | OoTGVSave export; location depends on the slot |
+| [before-water-temple](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/before-water-temple) | `oot-before-water-temple-01` … `-06` | Before the Water Temple |
+| [entered-goron-city](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/entered-goron-city) | `oot-entered-goron-city-01` … `-06` | Just entered Goron City |
+| [before-last-boss](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/before-last-boss) | `oot-before-last-boss-01` … `-06` | Before the final boss |
+| [forest-temple-completed](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/forest-temple-completed) | `oot-forest-temple-completed-01` … `-06` | Forest Temple completed |
+| [to-the-great-fairy](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000/scenes/to-the-great-fairy) | `oot-to-the-great-fairy-01` … `-06` | On the way to the Great Fairy |
+
+The `-01` through `-06` suffixes select positions in the game's load menu,
+which may sort saves differently from the on-disk `slot_00` through `slot_05`
+folders. Source labels come from the original archives: they do not prove that
+every slot in an export opens in the same scene, and the game versions and live
+starting views have not been verified. Check `start.png` and the video for a
+case before interpreting its results. To try one scene first, select
+`oot-hyrule-field-01` and verify the starting screenshot before running the
+full 180-trial matrix.
+
+In the [benchmark launcher](./benchmarks#pyside6-launcher), enable **Fetch save
+bank from GitHub** and choose the game's suite from the dropdown, or open
+`benchmark-saves/0400486024DEC000/suite.json` from a docs checkout in local
+mode. Point **Games directory** at the directory containing the game file named
+in the suite; adjust `game` in a local suite if your filename differs.
+
+From the command line, in a checkout next to the docs repository:
+
+```sh
+python3 -I tools/nx2/benchmark.py \
+  ../eglantine-docs/benchmark-saves/0400486024DEC000/suite.json \
+  --games-dir "$HOME/Nextcloud/SwitchGames" --case oot-hyrule-field-01
+```
+
+Other games have benchmark presets or starter cases in the runner but no
+published bank suite yet. See the table below for the current packaging status.
+
+## Add or fill in a game folder
+
 Keep one folder per game, named with its 16-digit program ID, and one export per
 benchmark scene. A scene can hold a single game save or a complete title save
-with several in-game slots.
-
-## What to fill in
-
-Keep the bank in the [Eglantine docs repository](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves),
-in its top-level `benchmark-saves/` directory. In a checkout next to Emulator,
-that is `../eglantine-docs/benchmark-saves/`. The Emulator repository contains
-the runner and this index. A separate data repository is only needed if the
-bank grows enough to make normal docs checkouts unwieldy.
+with several in-game slots. In a checkout next to Emulator, the bank is
+`../eglantine-docs/benchmark-saves/`. A separate data repository is only needed
+if the bank grows enough to make normal docs checkouts unwieldy.
 
 Copy `_template/` to a new program-ID directory and adapt it:
 
@@ -43,18 +102,18 @@ benchmark-saves/
 
 In Eglantine, open the game's save data location. Copy the contents of that
 directory into the scene's `save/` folder, preserving everything below it.
-For Ocarina of Time this means keeping `slot_*` directories and any
-title-level files together. Do not copy the parent profile or NAND directory.
+For Ocarina of Time this means keeping `slot_*` directories and any title-level
+files together. Do not copy the parent profile or NAND directory.
 
-For each scene, record the game version, language if the route checks
-on-screen text, the slot or checkpoint to load, and what should be visible
-when the route starts. Note which graphics variants reached that scene.
+For each scene, record the game version, language if the route checks on-screen
+text, the slot or checkpoint to load, and what should be visible when the route
+starts. Note which graphics variants reached that scene.
 
 ## Point the runner at a save
 
-Copy the relevant case from the starter suite into the game's `suite.json`,
-or adapt the template. Update its `boot` sequence so it opens the exported
-save and reaches the desired scene before measurement. Add a `save` field:
+Copy the relevant case from the starter suite into the game's `suite.json`, or
+adapt the template. Update its `boot` sequence so it opens the exported save and
+reaches the desired scene before measurement. Add a `save` field:
 
 ```json
 {
@@ -65,48 +124,48 @@ save and reaches the desired scene before measurement. Add a `save` field:
 }
 ```
 
-`source` is relative to `suite.json`. `auto` uses the unique matching title
-save folder in the downloader's NAND. If there is none, boot the game once
-and create a local save. If there are multiple, use Eglantine's **Open Save
-Data Location** and put the active directory's path relative to `nand/` in
-`target` in your local copy of the suite. The runner installs the export in
-temporary NAND for each trial.
+`source` is relative to `suite.json`. `auto` uses the unique matching title save
+folder in the downloader's NAND. If there is none, boot the game once and create
+a local save. If there are multiple, use Eglantine's **Open Save Data Location**
+and put the active directory's path relative to `nand/` in `target` in your
+local copy of the suite. The runner installs the export in temporary NAND for
+each trial.
 
-Open the game's `suite.json` in the [benchmark launcher](./benchmarks#pyside6-launcher).
-Set **Games directory** to your ROM library and adjust `game` in the local
-suite if your file has a different name. The bank does not include games.
+Open the game's `suite.json` in the
+[benchmark launcher](./benchmarks#pyside6-launcher). Set **Games directory** to
+your ROM library and adjust `game` in the local suite if your file has a
+different name. The bank does not include games.
 
 ## Input mode 1: default camera sweep
 
-Leave both `measure` and `input_file` out of the case. Once `boot` finishes,
-the runner holds the left stick neutral and uses the right stick to pan
-right, left, up, and down, with neutral holds at the start and end. The
-sweep lasts 660 presents. Start in a scene with camera control; a menu,
-fixed-camera scene, or gyro-only tutorial needs a different boot point or
-an explicit input route.
+Leave both `measure` and `input_file` out of the case. Once `boot` finishes, the
+runner holds the left stick neutral and uses the right stick to pan right,
+left, up, and down, with neutral holds at the start and end. The sweep lasts
+660 presents. Start in a scene with camera control; a menu, fixed-camera scene,
+or gyro-only tutorial needs a different boot point or an explicit input route.
 
 ## Input mode 2: recorded replay
 
 1. In desktop Eglantine, open **TAS → Configure TAS** and enable TAS features.
 2. Load the bank save or reach its documented starting scene. Press the
-   **TAS Record** hotkey (default **Ctrl+F7**), play the segment, and press
-   it again to stop. If asked whether to overwrite player one's playback
-   script, you can choose **No**: the recorder still writes `record.txt`
-   to the configured TAS directory.
+   **TAS Record** hotkey (default **Ctrl+F7**), play the segment, and press it
+   again to stop. If asked whether to overwrite player one's playback script,
+   you can choose **No**: the recorder still writes `record.txt` to the
+   configured TAS directory.
 3. Copy `record.txt` to `scenes/<scene>/input.txt`. In the case, add
    `"input_file": "scenes/<scene>/input.txt"` and remove any inline `measure`.
-   To offer both modes for one save, give the two cases distinct IDs and
-   use the same `boot` and `save` for both.
+   To offer both modes for one save, give the two cases distinct IDs and use
+   the same `boot` and `save` for both.
 
-The runner converts a player-one TAS file to presented-frame holds and
-combines adjacent identical inputs. It accepts the standard buttons,
-D-pad, and two sticks; motion controls, touch, SL/SR, and other players
-are outside this replay format. Keep the route short: the limit is 36,000
-presents and 1,000 input steps after conversion. A noisy analog recording
-can hit the latter limit before the former.
+The runner converts a player-one TAS file to presented-frame holds and combines
+adjacent identical inputs. It accepts the standard buttons, D-pad, and two
+sticks; motion controls, touch, SL/SR, and other players are outside this replay
+format. Keep the route short: the limit is 36,000 presents and 1,000 input
+steps after conversion. A noisy analog recording can hit the latter limit
+before the former.
 
-If you prefer to author the route by hand, save a JSON array next to the
-save and point `input_file` at it instead:
+If you prefer to author the route by hand, save a JSON array next to the save
+and point `input_file` at it instead:
 
 ```json
 [
@@ -116,44 +175,43 @@ save and point `input_file` at it instead:
 ]
 ```
 
-In JSON, axes are `[-1, 1]` with positive Y up; omitted sticks and buttons
-are neutral. Test both graphics paths from a fresh copy of the save and
-check the starting screenshots before publishing.
+In JSON, axes are `[-1, 1]` with positive Y up; omitted sticks and buttons are
+neutral. Test both graphics paths from a fresh copy of the save and check the
+starting screenshots before publishing.
 
 ## Share downloads
 
-The launcher's **Fetch save bank from GitHub** mode reads the program-ID
-folders published under `benchmark-saves/` on the docs repository's `master`
-branch. It refreshes when enabled and when **Refresh GitHub bank** is pressed.
-The cache lives under `$XDG_CACHE_HOME/eglantine/benchmark-save-bank` (normally
+The launcher's **Fetch save bank from GitHub** mode reads the program-ID folders
+published under `benchmark-saves/` on the docs repository's `master` branch. It
+refreshes when enabled and when **Refresh GitHub bank** is pressed. The cache
+lives under `$XDG_CACHE_HOME/eglantine/benchmark-save-bank` (normally
 `~/.cache/eglantine/benchmark-save-bank`). Unpublished files in a local docs
 checkout are available through local mode. Online suites use `save.target:
 "auto"` and relative paths for the game, save, and optional replay; custom
 graphics variant overrides belong in a local suite.
 
-Package each program-ID folder as its own ZIP from a tagged revision of the
-docs repository. Attach the versioned ZIP to a docs repository release, then
-link the direct download below with the game version and included scenes.
-For example, from the docs checkout:
+Package each program-ID folder as its own ZIP from a tagged revision of the docs
+repository. Attach the versioned ZIP to a docs repository release, then link
+the direct download below with the game version and included scenes. For
+example, from the docs checkout, with a tag such as `benchmark-saves-v1`:
 
 ```sh
 git archive --format=zip --output=0400486024DEC000-benchmark-saves-v1.zip \
   benchmark-saves-v1 benchmark-saves/0400486024DEC000
 ```
 
-Keep ROMs, firmware, keys,
-full NANDs, and screenshots or saves containing personal information out of
-the downloads. Share only exports you have permission to redistribute.
+Keep ROMs, firmware, keys, full NANDs, and screenshots or saves containing
+personal information out of the downloads. Share only exports you have
+permission to redistribute.
 
-| Game | Program ID | Suggested first export | Download |
+| Game | Program ID | Bank contents | Download |
 | --- | --- | --- | --- |
-| The Legend of Zelda: Ocarina of Time | `0400486024DEC000` | 15 exports, six menu entries each; default camera sweep | [Docs repository suite](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000); no ZIP release |
-| Mario Kart World | `0400C3F00006E000` | Profile ready to enter Mushroom Cup | Not published |
-| Splatoon Raiders | `0400380020056000` | Opening island after the motion-aim tutorial | Not published |
+| The Legend of Zelda: Ocarina of Time | `0400486024DEC000` | 15 exports, six load-menu entries each; default camera sweep | [Docs repository suite](https://github.com/Eglantine-Community/docs/tree/master/benchmark-saves/0400486024DEC000); no ZIP release |
+| Mario Kart World | `0400C3F00006E000` | Starter case only: profile ready to enter Mushroom Cup | Not published |
+| Splatoon Raiders | `0400380020056000` | Starter case only: opening island after the motion-aim tutorial | Not published |
 
 For Ocarina of Time, open
-`benchmark-saves/0400486024DEC000/suite.json` from the docs checkout. The
-case suffix is a load-menu position; saves may be displayed in a different
-order from their folder names, and archive names only describe the export
-as a whole. Try `oot-hyrule-field-01` and verify the start screenshot before
-running the full 180-trial matrix.
+`benchmark-saves/0400486024DEC000/suite.json` from the docs checkout, or enable
+the launcher's GitHub bank once the folder is published. Try
+`oot-hyrule-field-01` and verify the start screenshot before running the full
+180-trial matrix.
