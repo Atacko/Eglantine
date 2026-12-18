@@ -351,6 +351,28 @@ void MaxwellDMA::CopyPitchToBlockLinear() {
                      "no eligible cached image");
         }
     }
+    const bool full_overwrite = dst_params.origin.x == 0 && dst_params.origin.y == 0 &&
+                                dst_params.layer == 0 && depth == 1 && x_elements == width &&
+                                regs.line_count >= height;
+    if (full_overwrite) {
+        u8* const direct_dst = memory_manager.GetSpan(dst_addr, dst_size);
+        if (direct_dst == nullptr) {
+            write_buffer.resize_destructive(dst_size);
+        }
+        const std::span<u8> dst_span{direct_dst != nullptr ? direct_dst : write_buffer.data(),
+                                     dst_size};
+        SwizzleSubrect(dst_span, tmp_read_buffer, bytes_per_pixel, width, height, depth, x_offset,
+                       dst_params.origin.y, x_elements, regs.line_count, block_height,
+                       block_depth, src_operand.pitch, memory_manager.UsesNativeTiling(), 0,
+                       reverse_rows, dst_params.layer);
+        if (direct_dst != nullptr) {
+            memory_manager.InvalidateRegion(dst_addr, dst_size);
+        } else {
+            memory_manager.WriteBlockCached(dst_addr, write_buffer.data(), dst_size);
+            memory_manager.FlushCaching();
+        }
+        return;
+    }
     Tegra::Memory::GpuGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::SafeReadCachedWrite>
         tmp_write_buffer(memory_manager, dst_addr, dst_size, &write_buffer);
 

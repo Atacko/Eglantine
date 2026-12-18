@@ -367,3 +367,14 @@ GPU-bound iGPU.
 ## Fast and delta draws
 
 Draws that follow a draw of the same pipeline with only light changes in between keep the previous draw's views, samplers and texture-buffer bindings while resolving every buffer again; everything else bumps a serial and takes the full path. `EDEN_NX2_FAST_DRAW=0` restores full resolves for A/B runs and `EDEN_NX2_FAST_DRAW_VERIFY=1` resolves delta candidates in full and reports pipeline/view/sampler mismatches. On the Donkey Kong Bananza opening tunnel route, the verify run checked 430,189 draws with zero pipeline, view or sampler mismatches.
+
+## DMA writes that cover a whole tiled surface
+
+When a multi-line Maxwell DMA copy from pitch-linear memory covers every pixel
+of a single-layer, block-linear destination, `MaxwellDMA::CopyPitchToBlockLinear`
+swizzles the data into a write-only destination span (or a scratch buffer when
+the destination is not one host span) and invalidates the old image, instead
+of reading and flushing the existing GPU-written destination first. The old
+read could download a whole GPU texture before overwriting it. On the Donkey
+Kong Bananza opening tunnel route this raised median game FPS from 27.89 to
+43.51 and presents/s from 27.79 to 43.90 in an interleaved run.
