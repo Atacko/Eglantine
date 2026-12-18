@@ -44,12 +44,13 @@ inline constexpr std::array<const char*, static_cast<size_t>(Reason::Count)> rea
 
 inline std::atomic<bool> g_enabled{true};
 
+inline const bool g_env_enabled = [] {
+    const char* const value = std::getenv("EDEN_NX2_FAST_DRAW");
+    return value == nullptr || value[0] != '0';
+}();
+
 [[nodiscard]] inline bool Enabled() {
-    static const bool env_enabled = [] {
-        const char* const value = std::getenv("EDEN_NX2_FAST_DRAW");
-        return value == nullptr || value[0] != '0';
-    }();
-    return env_enabled && g_enabled.load(std::memory_order_relaxed);
+    return g_env_enabled && g_enabled.load(std::memory_order_relaxed);
 }
 
 inline void SetEnabledForTest(bool on) {
@@ -106,12 +107,13 @@ inline void SetDynamicVertexInputForTest(bool on) {
            DynamicStateEnabled(DynamicStateFeature::DynamicVertexInput);
 }
 
+inline const bool g_verify_enabled = [] {
+    const char* const value = std::getenv("EDEN_NX2_FAST_DRAW_VERIFY");
+    return value != nullptr && value[0] == '1';
+}();
+
 [[nodiscard]] inline bool VerifyEnabled() {
-    static const bool verify = [] {
-        const char* const value = std::getenv("EDEN_NX2_FAST_DRAW_VERIFY");
-        return value != nullptr && value[0] == '1';
-    }();
-    return verify;
+    return g_verify_enabled;
 }
 
 inline std::atomic<u64> g_serial{1};

@@ -29,12 +29,13 @@ enum : u8 {
     return start_value != Settings::GetDebugKnobAt(knob);
 }
 
+inline const bool g_nan_safe_min_max_start = [] {
+    const char* const value = std::getenv("EDEN_NX2_NAN_SAFE_MIN_MAX");
+    return value == nullptr || value[0] != '0';
+}();
+
 [[nodiscard]] inline bool NanSafeMinMaxOn() {
-    static const bool start = [] {
-        const char* const value = std::getenv("EDEN_NX2_NAN_SAFE_MIN_MAX");
-        return value == nullptr || value[0] != '0';
-    }();
-    return Live(start, NanSafeMinMax);
+    return Live(g_nan_safe_min_max_start, NanSafeMinMax);
 }
 
 [[nodiscard]] inline bool FreshBuffersOn() {

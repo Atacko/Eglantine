@@ -37,20 +37,22 @@ inline constexpr const char* SiteNames[] = {
     "buffer immediate upload", "buffer mapped upload", "claim of GPU-modified range",
     "write over GPU-modified range", "texture upload"};
 
+inline const bool g_hazard_enabled = [] {
+    const char* value = std::getenv("EDEN_NX2_HAZARD");
+    return value != nullptr && (value[0] == '1' || value[0] == '2');
+}();
+
+inline const bool g_hazard_verbose = [] {
+    const char* value = std::getenv("EDEN_NX2_HAZARD");
+    return value != nullptr && value[0] == '2';
+}();
+
 [[nodiscard]] inline bool Enabled() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("EDEN_NX2_HAZARD");
-        return value != nullptr && (value[0] == '1' || value[0] == '2');
-    }();
-    return enabled;
+    return g_hazard_enabled;
 }
 
 [[nodiscard]] inline bool Verbose() {
-    static const bool verbose = [] {
-        const char* value = std::getenv("EDEN_NX2_HAZARD");
-        return value != nullptr && value[0] == '2';
-    }();
-    return verbose;
+    return g_hazard_verbose;
 }
 
 inline std::atomic<u64> g_back_epoch{0};

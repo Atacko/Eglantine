@@ -58,17 +58,19 @@ inline constexpr std::array<const char*, static_cast<size_t>(Site::Count)> SiteN
     "lock: PrepareDraw",      "lock: inline memory",  "lock: invalidation",
     "lock: CPU write fault"};
 
+inline const bool g_bind_stats_enabled = std::getenv("EDEN_NX2_BIND_STATS") != nullptr;
+
+inline const bool g_bind_stats_hash = [] {
+    const char* value = std::getenv("EDEN_NX2_BIND_STATS");
+    return value != nullptr && value[0] == 'h';
+}();
+
 [[nodiscard]] inline bool Enabled() {
-    static const bool enabled = std::getenv("EDEN_NX2_BIND_STATS") != nullptr;
-    return enabled;
+    return g_bind_stats_enabled;
 }
 
 [[nodiscard]] inline bool HashContents() {
-    static const bool hash = [] {
-        const char* value = std::getenv("EDEN_NX2_BIND_STATS");
-        return value != nullptr && value[0] == 'h';
-    }();
-    return hash;
+    return g_bind_stats_hash;
 }
 
 struct Probe {

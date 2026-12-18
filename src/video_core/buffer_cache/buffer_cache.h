@@ -47,6 +47,7 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
     : runtime{runtime_}, device_memory{device_memory_}, memory_tracker{device_memory} {
     uniform_buffer_alignment = runtime.GetUniformBufferAlignment();
     storage_buffer_alignment = runtime.GetStorageBufferAlignment();
+    bind_memo_enabled = !IS_OPENGL && Nx2Perf::On(Nx2Perf::Opt::BindMemo);
     VideoCommon::ResetUniformStreamReuse<Runtime>();
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -3221,9 +3222,8 @@ void BufferCache<P>::ChangeRegister(BufferId buffer_id) {
 }
 
 template <class P>
-bool BufferCache<P>::BindMemoEnabled() {
-    static const bool enabled = !IS_OPENGL && Nx2Perf::On(Nx2Perf::Opt::BindMemo);
-    return enabled && !Nx2Knob::FreshBuffersOn();
+bool BufferCache<P>::BindMemoEnabled() const {
+    return bind_memo_enabled && !Nx2Knob::FreshBuffersOn();
 }
 
 template <class P>

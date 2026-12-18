@@ -617,6 +617,7 @@ public:
     Runtime& runtime;
     u32 uniform_buffer_alignment{};
     u32 storage_buffer_alignment{};
+    bool bind_memo_enabled{};
     bool any_buffer_uploaded = false;
     std::unordered_set<DAddr> native_indirect_uniforms_this_frame;
     struct NativeUniformBankState {
@@ -842,7 +843,7 @@ private:
 
     bool SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 size);
 
-    [[nodiscard]] static bool BindMemoEnabled();
+    [[nodiscard]] bool BindMemoEnabled() const;
     [[nodiscard]] bool BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer_id,
                                    DAddr device_addr, u32 size, u32 offset, const char* kind,
                                    size_t stage, u32 index);
