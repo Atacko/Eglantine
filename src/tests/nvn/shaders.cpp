@@ -463,22 +463,30 @@ std::unique_ptr<Translated> Translate(ShaderStage stage, std::span<const Instruc
 
 }
 
-TEST_CASE("NVN preserves zero depth in the MKW wave mask", "[nvn][shaders]") {
-    constexpr u32 pc = 0x2d0;
+TEST_CASE("MKW wave mask checks alternate mips and four surrounding terrain samples", "[nvn][shaders]") {
+    constexpr u32 pc = 0x190;
     constexpr u32 begin = Shader::Ampere::AmpereLocationBase + pc;
     std::array<Instruction, pc / sizeof(Instruction) + 2> code{};
     code.fill(Instruction{{0x00007918, 0, 0, 0x000fc000}});
+    code[pc / sizeof(Instruction)] = Instruction{{0x06087b60, 0x30001203, 0x019e03ff, 0x020f4200}};
     code.back() = Exit;
     const auto binary = MakeBinary(ShaderStage::Compute, code);
     const auto lowered = PrepareNvnProgram(binary.View(ShaderStage::Compute));
     REQUIRE(lowered->error.empty());
     NvnEnvironment env{lowered};
-    Shader::ObjectPool<Shader::IR::Inst> pool;
-    Shader::IR::Block block{pool};
-    u32 texture_buffer = env.TextureBoundBuffer();
-    Shader::Ampere::TranslateBlock(env, &block, code, begin, begin + sizeof(Instruction), {}, false,
-                                   texture_buffer, nullptr, true);
-    CHECK(block.empty());
+    for (const bool retry : {false, true}) {
+        Shader::ObjectPool<Shader::IR::Inst> pool;
+        Shader::IR::Block block{pool};
+        u32 texture_buffer = env.TextureBoundBuffer();
+        Shader::Ampere::TranslateBlock(env, &block, code, begin, begin + sizeof(Instruction), {},
+                                       false, texture_buffer, nullptr, retry);
+        size_t samples = 0;
+        for (auto& inst : block) {
+            samples += inst.GetOpcode() == Shader::IR::Opcode::BindlessImageSampleExplicitLod ||
+                       inst.GetOpcode() == Shader::IR::Opcode::BoundImageSampleExplicitLod;
+        }
+        CHECK(samples == (retry ? 10U : 1U));
+    }
 }
 
 TEST_CASE("NVN environment hands out synthetic handles", "[nvn][shaders]") {
