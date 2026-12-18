@@ -2016,7 +2016,7 @@ void PipelineCache::ClearSkippedGeometryIfDrawn(bool is_indexed) noexcept {
 }
 
 bool PipelineCache::DeferRuntimeBuild() {
-    if (!use_asynchronous_shaders ||
+    if (frame_count == 0 || !use_asynchronous_shaders ||
         !VideoCommon::Nx2Perf::On(VideoCommon::Nx2Perf::Opt::ShaderBuildBudget)) {
         return false;
     }
@@ -2126,7 +2126,8 @@ void PipelineCache::DrainReadyDiskPipelines() {
 }
 
 bool PipelineCache::CanSkipForDiskReplay() const noexcept {
-    if (!use_asynchronous_shaders || !maxwell3d || maxwell3d->regs.IsMeshEnabled()) {
+    if (frame_count == 0 || !use_asynchronous_shaders || !maxwell3d ||
+        maxwell3d->regs.IsMeshEnabled()) {
         return false;
     }
     if (maxwell3d->regs.zeta_enable) {
@@ -2683,7 +2684,7 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline,
         ClearSkippedGeometryIfDrawn(is_indexed);
         return pipeline;
     }
-    if (!use_asynchronous_shaders || pipeline->IsMeshPipeline()) {
+    if (frame_count == 0 || !use_asynchronous_shaders || pipeline->IsMeshPipeline()) {
         ClearSkippedGeometryIfDrawn(is_indexed);
         return pipeline;
     }
@@ -2728,7 +2729,7 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline,
 }
 
 bool PipelineCache::CanSkipDraw() noexcept {
-    if (OneTimeColorDraw()) {
+    if (frame_count == 0 || OneTimeColorDraw()) {
         return false;
     }
     const auto& regs = maxwell3d->regs;
