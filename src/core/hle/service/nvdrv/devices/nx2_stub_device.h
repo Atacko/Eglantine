@@ -36,12 +36,12 @@ inline NvResult Nx2UnknownIoctl(const char* device, Ioctl command, std::span<con
 
 class Nx2GpuMemoryRegistry {
 public:
-    using Listener = std::function<void(u64 gpu_address, u64 cpu_address, u64 size)>;
+    using Listener = std::function<bool(u64 gpu_address, u64 cpu_address, u64 size)>;
     using UnmapListener = std::function<void(u64 gpu_address, u64 size)>;
     using ReleaseListener = std::function<void(u64 cpu_address, u64 size)>;
-    using SparseListener = std::function<void(u64 gpu_address, u64 size, bool create)>;
-    using BackListener = std::function<void(u64 gpu_address, u64 cpu_address, u64 size)>;
-    using TileListener = std::function<void(u64 gpu_address, u64 cpu_address, u64 size)>;
+    using SparseListener = std::function<bool(u64 gpu_address, u64 size, bool create)>;
+    using BackListener = std::function<bool(u64 gpu_address, u64 cpu_address, u64 size)>;
+    using TileListener = std::function<bool(u64 gpu_address, u64 cpu_address, u64 size)>;
 
     static Nx2GpuMemoryRegistry& Get() {
         static Nx2GpuMemoryRegistry registry;
@@ -140,23 +140,34 @@ public:
         }
     }
 
-    void AddListener(const void* owner, Listener listener, UnmapListener unmap_listener,
-                     ReleaseListener release_listener = {}, SparseListener sparse_listener = {},
-                     BackListener back_listener = {}, TileListener tile_listener = {}) {
+    [[nodiscard]] bool AddListener(const void* owner, Listener listener,
+                                   UnmapListener unmap_listener,
+                                   ReleaseListener release_listener = {},
+                                   SparseListener sparse_listener = {},
+                                   BackListener back_listener = {},
+                                   TileListener tile_listener = {}) {
         std::scoped_lock lk{mutex};
         for (const auto& m : mappings) {
-            listener(m.gpu_address, m.cpu_address, m.size);
+            if (!listener(m.gpu_address, m.cpu_address, m.size)) {
+                return false;
+            }
         }
         if (sparse_listener) {
             for (const auto& [gpu_address, size] : sparse_regions) {
-                sparse_listener(gpu_address, size, true);
+                if (!sparse_listener(gpu_address, size, true)) {
+                    return false;
+                }
             }
         }
         for (const auto& [gpu_address, page] : sparse_pages) {
             if (page.back && back_listener) {
-                back_listener(gpu_address, page.cpu_address, page.size);
+                if (!back_listener(gpu_address, page.cpu_address, page.size)) {
+                    return false;
+                }
             } else if (!page.back && tile_listener) {
-                tile_listener(gpu_address, page.cpu_address, page.size);
+                if (!tile_listener(gpu_address, page.cpu_address, page.size)) {
+                    return false;
+                }
             }
         }
         listeners.insert_or_assign(owner, Listeners{std::move(listener), std::move(unmap_listener),
@@ -164,6 +175,7 @@ public:
                                                     std::move(sparse_listener),
                                                     std::move(back_listener),
                                                     std::move(tile_listener)});
+        return true;
     }
 
     void RemoveListener(const void* owner) {

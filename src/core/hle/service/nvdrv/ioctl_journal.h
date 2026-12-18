@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <set>
@@ -86,7 +87,13 @@ private:
     void TrackMapping(SeqKey seq, u32 handle);
     void UntrackMapping(SeqKey seq);
     void SetTaint(std::string reason);
+    void InvalidateLocked(const char* reason) noexcept;
+    void RecordLocked(DeviceFD fd, JournalDevice device, Ioctl command, u8 kind, Op op,
+                      std::span<const u8> input, std::span<const u8> inline_input,
+                      std::span<const u8> output, size_t inline_output_size, NvResult result);
     [[nodiscard]] bool DropRemapsUnder(s32 fd, u64 offset, u64 size);
+    [[nodiscard]] bool TrimRemapRange(s32 fd, u32 start_page, u64 end_page);
+    void TrimRemapsUnder(s32 fd, u64 offset, u64 size);
     [[nodiscard]] u64 NvmapHandleSize(u32 handle) const;
 
     struct NvmapObject {
@@ -120,6 +127,8 @@ private:
     std::map<std::pair<s32, u32>, AsRemapEntry> as_remaps;
     std::map<u32, NvmapObject> nvmap_handles;
     std::map<SeqKey, u32> mapping_handles;
+    std::atomic<bool> tainted{false};
+    const char* taint_reason{nullptr};
     std::string taint;
 };
 

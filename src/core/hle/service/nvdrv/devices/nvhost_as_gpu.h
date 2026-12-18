@@ -239,7 +239,7 @@ private:
     NvResult GetSyncRoMap(IoctlGetSyncRoMap& params);
     bool nx2_syncpoint_shim{};
 
-    void Nx2Map(u64 gpu_address, u64 cpu_address, u64 size);
+    bool Nx2Map(u64 gpu_address, u64 cpu_address, u64 size);
     void Nx2Unmap(u64 gpu_address, u64 size);
     NvCore::SessionId nx2_session{};
     struct Nx2DeviceRange {
@@ -251,9 +251,9 @@ private:
     std::map<std::pair<u64, u64>, Nx2DeviceRange> nx2_device_ranges;
     void Nx2Release(u64 cpu_address, u64 size);
 
-    void Nx2Sparse(u64 gpu_address, u64 size, bool create);
-    void Nx2BackSparse(u64 gpu_address, u64 cpu_address, u64 size);
-    void Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size);
+    bool Nx2Sparse(u64 gpu_address, u64 size, bool create);
+    bool Nx2BackSparse(u64 gpu_address, u64 cpu_address, u64 size);
+    bool Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size);
     std::map<u64, std::pair<u64, DAddr>> nx2_sparse_ranges;
 };
 

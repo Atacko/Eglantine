@@ -67,22 +67,24 @@ NvResult nvhost_as_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> i
         case 0x9: {
             const auto result = WrapFixed(this, &nvhost_as_gpu::AllocAsEx, input, output);
             if (result == NvResult::Success && g_nx2_driver) {
-                Nx2GpuMemoryRegistry::Get().AddListener(
-                    this,
-                    [this](u64 gpu_address, u64 cpu_address, u64 size) {
-                        Nx2Map(gpu_address, cpu_address, size);
-                    },
-                    [this](u64 gpu_address, u64 size) { Nx2Unmap(gpu_address, size); },
-                    [this](u64 cpu_address, u64 size) { Nx2Release(cpu_address, size); },
-                    [this](u64 gpu_address, u64 size, bool create) {
-                        Nx2Sparse(gpu_address, size, create);
-                    },
-                    [this](u64 gpu_address, u64 cpu_address, u64 size) {
-                        Nx2BackSparse(gpu_address, cpu_address, size);
-                    },
-                    [this](u64 gpu_address, u64 cpu_address, u64 size) {
-                        Nx2SparseTile(gpu_address, cpu_address, size);
-                    });
+                if (!Nx2GpuMemoryRegistry::Get().AddListener(
+                        this,
+                        [this](u64 gpu_address, u64 cpu_address, u64 size) {
+                            return Nx2Map(gpu_address, cpu_address, size);
+                        },
+                        [this](u64 gpu_address, u64 size) { Nx2Unmap(gpu_address, size); },
+                        [this](u64 cpu_address, u64 size) { Nx2Release(cpu_address, size); },
+                        [this](u64 gpu_address, u64 size, bool create) {
+                            return Nx2Sparse(gpu_address, size, create);
+                        },
+                        [this](u64 gpu_address, u64 cpu_address, u64 size) {
+                            return Nx2BackSparse(gpu_address, cpu_address, size);
+                        },
+                        [this](u64 gpu_address, u64 cpu_address, u64 size) {
+                            return Nx2SparseTile(gpu_address, cpu_address, size);
+                        })) {
+                    return NvResult::MemoryMapFailed;
+                }
             }
             return result;
         }
@@ -134,13 +136,13 @@ void nvhost_as_gpu::OnOpen(NvCore::SessionId session_id, DeviceFD fd) {
     nx2_session = session_id;
 }
 
-void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
+bool nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
     std::scoped_lock lock(mutex);
     auto* session = container.GetSession(nx2_session);
     if (!gmmu || session == nullptr) {
         LOG_ERROR(Service_NVDRV, "Switch 2 GPU mapping {:#x}+{:#x}: no address space or session",
                   gpu_address, size);
-        return;
+        return false;
     }
     Nx2DeviceRange range{};
     if (const auto it = nx2_device_ranges.find({cpu_address, size}); it != nx2_device_ranges.end()) {
@@ -167,7 +169,7 @@ void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
         if (range.address == 0) {
             LOG_CRITICAL(Service_NVDRV, "Switch 2 GPU memory {:#x}+{:#x}: out of SMMU space",
                          cpu_address, size);
-            return;
+            return false;
         }
     }
     const DAddr device_address = range.address;
@@ -179,6 +181,7 @@ void nvhost_as_gpu::Nx2Map(u64 gpu_address, u64 cpu_address, u64 size) {
         });
     LOG_DEBUG(Service_NVDRV, "Switch 2 GPU mapping {:#x}+{:#x} -> CPU {:#x}", gpu_address, size,
               cpu_address);
+    return true;
 }
 
 void nvhost_as_gpu::Nx2Unmap(u64 gpu_address, u64 size) {
@@ -218,17 +221,17 @@ void nvhost_as_gpu::Nx2Release(u64 cpu_address, u64 size) {
     LOG_DEBUG(Service_NVDRV, "Switch 2 released backing {:#x}+{:#x}", cpu_address, size);
 }
 
-void nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
+bool nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
     std::scoped_lock lock(mutex);
     if (!gmmu) {
-        return;
+        return false;
     }
     auto& smmu = system.Host1x().MemoryManager();
     const u64 device_size = Common::AlignUp(size, 0x20000);
     if (!create) {
         const auto it = nx2_sparse_ranges.find(gpu_address);
         if (it == nx2_sparse_ranges.end()) {
-            return;
+            return true;
         }
         const DAddr device_address = it->second.second;
         nx2_sparse_ranges.erase(it);
@@ -238,13 +241,13 @@ void nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
             smmu.Unmap(device_address, size);
             smmu.Free(device_address, device_size);
         });
-        return;
+        return true;
     }
     const DAddr device_address = smmu.Allocate(device_size);
     if (device_address == 0) {
         LOG_CRITICAL(Service_NVDRV, "Switch 2 sparse region {:#x}+{:#x}: out of SMMU space",
                      gpu_address, size);
-        return;
+        return false;
     }
     nx2_sparse_ranges[gpu_address] = {size, device_address};
     system.GPU().MapInOrder(
@@ -253,37 +256,51 @@ void nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
         });
     LOG_DEBUG(Service_NVDRV, "Switch 2 sparse region {:#x}+{:#x} -> device {:#x}", gpu_address,
               size, device_address);
+    return true;
 }
 
-void nvhost_as_gpu::Nx2BackSparse(u64 gpu_address, u64 cpu_address, u64 size) {
+bool nvhost_as_gpu::Nx2BackSparse(u64 gpu_address, u64 cpu_address, u64 size) {
     std::scoped_lock lock(mutex);
     auto it = nx2_sparse_ranges.upper_bound(gpu_address);
     auto* session = container.GetSession(nx2_session);
     if (it == nx2_sparse_ranges.begin() || session == nullptr) {
-        return;
+        LOG_ERROR(Service_NVDRV,
+                  "Switch 2 sparse backing {:#x}+{:#x}: missing sparse region or session",
+                  gpu_address, size);
+        return false;
     }
     --it;
     const auto& [start, range] = *it;
     const auto& [region_size, device_address] = range;
     if (size > region_size || gpu_address - start > region_size - size) {
-        return;
+        LOG_ERROR(Service_NVDRV,
+                  "Switch 2 sparse backing {:#x}+{:#x}: outside sparse region {:#x}+{:#x}",
+                  gpu_address, size, start, region_size);
+        return false;
     }
     system.Host1x().MemoryManager().Map(device_address + (gpu_address - start), cpu_address, size,
                                         session->asid, true);
+    return true;
 }
 
-void nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
+bool nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
     std::scoped_lock lock(mutex);
     auto it = nx2_sparse_ranges.upper_bound(gpu_address);
     auto* session = container.GetSession(nx2_session);
-    if (it == nx2_sparse_ranges.begin() || session == nullptr) {
-        return;
+    if (!gmmu || it == nx2_sparse_ranges.begin() || session == nullptr) {
+        LOG_ERROR(Service_NVDRV,
+                  "Switch 2 sparse tile {:#x}+{:#x}: missing address space, region, or session",
+                  gpu_address, size);
+        return false;
     }
     --it;
     const auto& [start, range] = *it;
     const auto& [region_size, device_address] = range;
     if (size > region_size || gpu_address - start > region_size - size) {
-        return;
+        LOG_ERROR(Service_NVDRV,
+                  "Switch 2 sparse tile {:#x}+{:#x}: outside sparse region {:#x}+{:#x}",
+                  gpu_address, size, start, region_size);
+        return false;
     }
     const DAddr device = device_address + (gpu_address - start);
     const auto canonical = cpu_address != 0
@@ -305,6 +322,7 @@ void nvhost_as_gpu::Nx2SparseTile(u64 gpu_address, u64 cpu_address, u64 size) {
             }
             memory->Map(gpu_address, device, size, Tegra::PTEKind::PITCH, false);
         });
+    return true;
 }
 
 void nvhost_as_gpu::OnClose(DeviceFD fd) {}

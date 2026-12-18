@@ -960,6 +960,7 @@ add_library(core STATIC
     hle/service/nvdrv/devices/nx2_stub_device.h
     hle/service/nvdrv/ioctl_journal.cpp
     hle/service/nvdrv/ioctl_journal.h
+    hle/service/nvdrv/ioctl_journal_boundary.cpp
     hle/service/nvdrv/nvdata.h
     hle/service/nvdrv/nvdrv.cpp
     hle/service/nvdrv/nvdrv.h
@@ -1331,6 +1332,7 @@ else()
             file_sys/extraction_boundary.cpp
             file_sys/nup_writer.cpp
             hle/service/bcat/news/builtin_news_boundary.cpp
+            hle/service/nvdrv/ioctl_journal_boundary.cpp
             launch_timestamp_cache_json.cpp
             loader/nx.cpp
             reporter_json.cpp
