@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -82,6 +83,13 @@ struct Rect {
         return width == 0 || height == 0;
     }
 };
+
+[[nodiscard]] constexpr bool IsUpscaledSize(const Rect& input,
+                                            std::span<const Rect> upscaled) noexcept {
+    return std::ranges::any_of(upscaled, [&](const Rect& output) {
+        return output.width == input.width && output.height == input.height;
+    });
+}
 
 [[nodiscard]] constexpr Backend SelectBackend(Settings::Upscaler setting, bool tensor_supported) noexcept {
     switch (setting) {

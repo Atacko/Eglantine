@@ -3269,6 +3269,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                         .block_height = layout.block.height,
                         .tile_height = layout.shape.tile_h,
                         .srgb = VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format),
+                        .native_tiling = !s.desc.maxwell_gob_layout,
                     });
                 }
                 const VkDescriptorBufferInfo input{staging.buffer, staging.offset, total};
@@ -3354,6 +3355,7 @@ bool Recorder::AstcGpuLevels(const Storage& s, const UploadPlan& plan, u64 input
             .tile_height = piece.tile_h,
             .tile_depth = piece.tile_d,
             .srgb = VideoCore::Surface::IsPixelFormatSRGB(s.host.pixel_format),
+            .native_tiling = !s.desc.maxwell_gob_layout,
         });
     }
     return !levels.empty() && plan.pieces.size() == levels.size() * s.layers;
@@ -3994,6 +3996,7 @@ bool Recorder::UploadUntileOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
             .bytes_per_block = block.bytes,
             .tile_height = piece.tile_h,
             .tile_depth = piece.tile_d,
+            .native_tiling = !s.desc.maxwell_gob_layout,
         };
         const u64 needed = UntileGpu::InputSize(gpu);
         if (!UntileGpu::Fits(gpu) || needed > untile->MaxRange() ||
@@ -4365,7 +4368,8 @@ bool PlanOverlapCopy(const Storage& source, const Storage& destination, OverlapC
     }
     const bool linear = IsLinearStorage(source.desc);
     if (linear != IsLinearStorage(destination.desc) ||
-        (linear && source.desc.stride != destination.desc.stride)) {
+        (linear && source.desc.stride != destination.desc.stride) ||
+        (!linear && source.desc.maxwell_gob_layout != destination.desc.maxwell_gob_layout)) {
         return false;
     }
     if (src_depth != dst_depth) {
@@ -5063,6 +5067,7 @@ bool CollectAliasPieces(const Storage& s, const UploadPlan& plan, u64 window_beg
                 .tile_height = piece.tile_h,
                 .tile_depth = piece.tile_d,
                 .pitch = pitch,
+                .native_tiling = !s.desc.maxwell_gob_layout,
             },
             .region{
                 .bufferOffset = tight,
@@ -7708,6 +7713,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
     const auto own_stage = impl.upscaled_stage;
     impl.ndsr_upscaled_since_present = false;
     impl.dlss_upscaled_since_present = false;
+    impl.game_dlss_outputs.clear();
     impl.upscaled_stage = VideoCore::GameFrameSize::Stage::Game;
     impl.compute_chain_count = 0;
     impl.compute_chain_next = 0;
@@ -8030,6 +8036,9 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
         return result;
     }();
     const u64 present_index = ++impl.presents_recorded;
+    std::erase_if(impl.game_fsr3, [present_index](const auto& entry) {
+        return Fsr3Gpu::IsIdle(entry.second.last_present, present_index);
+    });
     if (impl.costsplit) {
         impl.costsplit->OnPresent(present_index);
     }

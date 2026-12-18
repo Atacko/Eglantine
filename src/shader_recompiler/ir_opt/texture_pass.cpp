@@ -66,6 +66,28 @@ std::pair<IR::Value, bool> Condition(IR::Value value) {
     return {value.Resolve(), negated};
 }
 
+std::optional<bool> KnownPredicate(IR::Value guard, IR::Value predicate) {
+    const auto [condition, negated] = Condition(predicate);
+    const auto match = [&](IR::Value term) -> std::optional<bool> {
+        const auto [other, inverted] = Condition(term);
+        if (condition == other) {
+            return negated == inverted;
+        }
+        return std::nullopt;
+    };
+    if (const auto result = match(guard)) {
+        return result;
+    }
+    const auto* inst = guard.TryInstRecursive();
+    if (inst && inst->GetOpcode() == IR::Opcode::LogicalAnd) {
+        if (const auto result = match(inst->Arg(0))) {
+            return result;
+        }
+        return match(inst->Arg(1));
+    }
+    return std::nullopt;
+}
+
 IR::Value ResolveConditionalPhi(IR::Value value, const IR::Block* block) {
     if (!value.Resolve().IsPhi() || !(block = ConditionalHeader(block))) return value;
     const auto [condition, negated]{Condition(block->back().Arg(0))};
@@ -92,6 +114,28 @@ IR::Value ResolveConditionalPhi(IR::Value value, const IR::Block* block) {
             value = phi->Arg(phi->PhiBlock(0) == incoming ? 0 : 1);
         }
         block = header;
+    }
+    return value;
+}
+
+IR::Value ResolveConditionalHandle(IR::Value value, const IR::Block* block) {
+    value = ResolveConditionalPhi(value, block);
+    const auto* inst = value.TryInstRecursive();
+    if (!inst || inst->GetOpcode() != IR::Opcode::SelectU32) {
+        return value;
+    }
+    const auto* header = ConditionalHeader(block);
+    if (!header) {
+        return value;
+    }
+    const IR::Value guard = header->back().Arg(0);
+    while (inst && inst->GetOpcode() == IR::Opcode::SelectU32) {
+        const auto taken = KnownPredicate(guard, inst->Arg(0));
+        if (!taken) {
+            break;
+        }
+        value = inst->Arg(*taken ? 1 : 2);
+        inst = value.TryInstRecursive();
     }
     return value;
 }
@@ -522,7 +566,7 @@ bool ReadsCbufAtDynamicOffset(const IR::Value& value) {
 }
 
 std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {
-    const IR::Value start{ResolveConditionalPhi(value, block)};
+    const IR::Value start{ResolveConditionalHandle(value, block)};
     if (start.IsImmediate()) {
         return std::nullopt;
     }
@@ -547,7 +591,7 @@ std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, c
             continue;
         }
         for (size_t arg = inst->NumArgs(); arg--;) {
-            const IR::Value arg_value{ResolveConditionalPhi(inst->Arg(arg), block)};
+            const IR::Value arg_value{ResolveConditionalHandle(inst->Arg(arg), block)};
             if (arg_value.IsImmediate()) {
                 continue;
             }
@@ -917,7 +961,7 @@ bool BuildHandleNode(const IR::Value& value, std::vector<u32>& code, int& budget
         return load_word(inst->Arg(0).InstRecursive(), element.U32() * 4);
     }
     case IR::Opcode::Phi: {
-        const IR::Value resolved{ResolveConditionalPhi(value, block)};
+        const IR::Value resolved{ResolveConditionalHandle(value, block)};
         if (resolved.IsImmediate() || resolved.InstRecursive() != inst) {
             return BuildHandleProgram(resolved, code, budget, block);
         }
@@ -1380,7 +1424,7 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
                 const std::optional<ConstBufferAddr> legacy{IR::BreadthFirstSearch(inst.Arg(0),
                     [&env, &host_info, block](const IR::Inst* candidate) {
                         return TryGetConstBuffer(candidate, env, host_info, block);
-                    }, [&](IR::Value operand) { return ResolveConditionalPhi(operand, block); })};
+                    }, [&](IR::Value operand) { return ResolveConditionalHandle(operand, block); })};
                 if (!legacy) {
                     throw NotImplementedException("Failed to track bindless texture constant buffer (stopped at {}, budget {})",
                                                   g_handle_failure, budget);

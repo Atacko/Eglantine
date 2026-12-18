@@ -65,8 +65,8 @@ constexpr u64 NOffPreset = 0x218;
 constexpr u64 NOffOptimal = 0x21c;
 constexpr u64 NOffOutput = 0x224;
 constexpr u64 NOffSubrects = 0x22c;
-constexpr u64 NOffMax = 0x230;
-constexpr u64 NOffMin = 0x238;
+constexpr u64 NOffMin = 0x230;
+constexpr u64 NOffMax = 0x238;
 constexpr u64 NOffCurrent = 0x240;
 constexpr u64 NOffInitial = 0x248;
 constexpr u64 NOffFlags = 0x250;
@@ -103,7 +103,7 @@ void Describe(Rig& rig, s32 width, s32 height, u32 method) {
 
 struct Optimal {
     u64 result;
-    s32 optimal_w, optimal_h, max_w, max_h, min_w, min_h;
+    s32 optimal_w, optimal_h, min_w, min_h, max_w, max_h;
     float seventh;
 };
 
@@ -120,10 +120,10 @@ Optimal GetOptimal(Rig& rig) {
                          Rig::I(OUT + 24), Rig::I(OUT + 32), Rig::I(OUT + 40), Rig::I(OUT + 48)});
     o.optimal_w = rig.memory.Get<s32>(OUT);
     o.optimal_h = rig.memory.Get<s32>(OUT + 8);
-    o.max_w = rig.memory.Get<s32>(OUT + 16);
-    o.max_h = rig.memory.Get<s32>(OUT + 24);
-    o.min_w = rig.memory.Get<s32>(OUT + 32);
-    o.min_h = rig.memory.Get<s32>(OUT + 40);
+    o.min_w = rig.memory.Get<s32>(OUT + 16);
+    o.min_h = rig.memory.Get<s32>(OUT + 24);
+    o.max_w = rig.memory.Get<s32>(OUT + 32);
+    o.max_h = rig.memory.Get<s32>(OUT + 40);
     o.seventh = rig.memory.Get<float>(OUT + 48);
     return o;
 }
@@ -372,10 +372,10 @@ TEST_CASE("nvn hle dlss: optimal settings skip NULL outputs", "[nvn][dlss]") {
                     Rig::I(OUT + 32), Rig::I(OUT + 40)}) == 1);
     CHECK(rig.memory.Get<s32>(OUT) == UNTOUCHED);
     CHECK(rig.memory.Get<s32>(OUT + 8) == UNTOUCHED);
-    CHECK(rig.memory.Get<s32>(OUT + 16) == 1920);
-    CHECK(rig.memory.Get<s32>(OUT + 24) == 1080);
-    CHECK(rig.memory.Get<s32>(OUT + 32) == 640);
-    CHECK(rig.memory.Get<s32>(OUT + 40) == 360);
+    CHECK(rig.memory.Get<s32>(OUT + 16) == 640);
+    CHECK(rig.memory.Get<s32>(OUT + 24) == 360);
+    CHECK(rig.memory.Get<s32>(OUT + 32) == 1920);
+    CHECK(rig.memory.Get<s32>(OUT + 40) == 1080);
 
     CHECK(rig.Call("nvnDlssNetworkBuilderGetOptimalSettings",
                    {Rig::I(BUILDER), Rig::I(0), Rig::I(0), Rig::I(0), Rig::I(0), Rig::I(0),

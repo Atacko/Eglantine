@@ -21,6 +21,8 @@ struct ComputeBankInputs {
     std::span<const u64> textures;
     std::span<const u64> images;
     std::array<u32, 3> group_counts{};
+    std::span<const u64> separate_textures;
+    std::span<const u64> separate_samplers;
 };
 
 [[nodiscard]] u32 ComputeBankSize(const ComputeDriverLayout& layout) noexcept;

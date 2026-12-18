@@ -36,6 +36,8 @@ with wrong arithmetic, memory or binding mapping.
 
 ## Tests, tags, and files
 
+- `[nvn][compute]`, `[nvn][shaders]` and `[nvn][shader-refresh]` cover separate
+  texture and sampler table placement, samplerless reads and cache identity.
 - `src/tests/nvn/compute.cpp`: `[nvn][compute]` compute window and driver bank
   layout, legacy window equivalence, colliding storage slots.
 - `src/tests/nvn/compute_legacy.cpp`: `[nvn][compute]` legacy dynamic bank
@@ -57,6 +59,9 @@ with wrong arithmetic, memory or binding mapping.
 - `src/tests/nvn/ampere_direct_exec.cpp`: `[nvn][ampere_direct_exec]` plus
   `[amberlith]`, `[uprmt]`; direct Ampere instruction and arithmetic checks,
   skip without Vulkan device.
+- `src/tests/nvn/shaders.cpp` with `[nvn][tessellation]` checks evaluation
+  domain, spacing, winding, invalid controls and conditional texture handle
+  reuse on the CPU.
 - `src/tests/nvn/shaders.cpp`: `[nvn][shaders]` control section parsing,
   compute local memory, handle word classification/rebasing, storage slots,
   preparation, wave mask, synthetic handles, descriptors, base instance,
@@ -80,6 +85,7 @@ with wrong arithmetic, memory or binding mapping.
 
 ```sh
 ninja -C build -j"$(nproc)" tests
+./build/bin/tests "[nvn][tessellation]"
 ./build/bin/tests "[nvn][compute]"
 ./build/bin/tests "[nvn][shaders]"
 ./build/bin/tests "[nvn][mesh]"
@@ -151,6 +157,7 @@ do not build the desktop test binary.
 
 | Item | Status | Detail |
 | --- | --- | --- |
+| Evaluation control section and conditional handle selection | `verified` | CPU only |
 | Compute replay, lowering, Ampere execution | `verified` on the device that ran them; `skipped` without mesh/task, subgroup size control or bindless limits | Only `devices[0]` runs |
 | SPIR-V validation in `raw_global.cpp` | `verified` when `spirv-val` is on `PATH` | Finds `spirv-val` on `PATH`, or uses `EDEN_NVN_SPIRV_VAL` (`none` disables). Without it the test prints a Catch2 warning instead of validating |
 | `[.compute-census]` | `skipped` | Needs an external shader store under `EDEN_NVN_RESULTS_DIR/work` (default: the system temp directory) |

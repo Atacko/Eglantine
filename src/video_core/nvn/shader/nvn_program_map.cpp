@@ -38,11 +38,15 @@ constexpr u32 UnknownHandleKey = 0xFFF;
 
 Shader::Ampere::LoweringOptions MakeLoweringOptions(ShaderStage stage,
                                                     NativeTensorLowering tensor) {
+    using Shader::Ampere::TessellationStage;
     const bool compute = stage == ShaderStage::Compute;
     return {
         .geometry = stage == ShaderStage::Geometry,
         .tensor = compute && tensor != NativeTensorLowering::None,
         .compact_tensor = compute && tensor == NativeTensorLowering::Compact,
+        .tessellation_stage = stage == ShaderStage::TessControl ? TessellationStage::Control
+                              : stage == ShaderStage::TessEval ? TessellationStage::Evaluation
+                                                               : TessellationStage::None,
     };
 }
 
@@ -73,6 +77,13 @@ std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& bin
                          : control->stage_byte >= static_cast<u32>(ShaderStage::Compute)) {
         return fail(fmt::format("control: stage byte {} does not match the requested {} stage",
                                 control->stage_byte, StageName(binary.stage)));
+    }
+    if (binary.stage == ShaderStage::TessEval) {
+        const auto tessellation = ParseTessellation(binary.control, control_error);
+        if (!tessellation) {
+            return fail("control: " + control_error);
+        }
+        result->control.tessellation = *tessellation;
     }
     if (binary.code.size() != control->code_bytes) {
         return fail(fmt::format("control: code area is {:#x} bytes, control says {:#x}",
@@ -159,6 +170,51 @@ std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& bin
 
 }
 
+std::optional<TessellationMode> ParseTessellation(std::span<const u8> control,
+                                                  std::string& error) {
+    if (control.size() < MinimumControlBytes) {
+        error = fmt::format("control section is {} bytes, need at least {:#x}", control.size(),
+                            MinimumControlBytes);
+        return std::nullopt;
+    }
+    TessellationMode mode;
+    switch (const u32 domain = ReadU32(control, 0x58)) {
+    case 0x0004:
+        mode.primitive = Shader::TessPrimitive::Triangles;
+        break;
+    case 0x0007:
+        mode.primitive = Shader::TessPrimitive::Quads;
+        break;
+    case 0x8e7a:
+        mode.primitive = Shader::TessPrimitive::Isolines;
+        break;
+    default:
+        error = fmt::format("unknown tessellation domain {:#x}", domain);
+        return std::nullopt;
+    }
+    switch (const u32 spacing = ReadU32(control, 0x5c)) {
+    case 0x0202:
+        mode.spacing = Shader::TessSpacing::Equal;
+        break;
+    case 0x8e7b:
+        mode.spacing = Shader::TessSpacing::FractionalOdd;
+        break;
+    case 0x8e7c:
+        mode.spacing = Shader::TessSpacing::FractionalEven;
+        break;
+    default:
+        error = fmt::format("unknown tessellation spacing {:#x}", spacing);
+        return std::nullopt;
+    }
+    const u32 winding = ReadU32(control, 0x64);
+    if (winding != 0x0900 && winding != 0x0901) {
+        error = fmt::format("unknown tessellation winding {:#x}", winding);
+        return std::nullopt;
+    }
+    mode.clockwise = winding == 0x0900;
+    return mode;
+}
+
 bool IsMkwGrassCull(std::span<const u8> code) {
     if (code.size() == 0x1100 && ReadU32(code, 0x160) == 0x02000386U &&
         ReadU32(code, 0x1000) == 4U) {
@@ -237,19 +293,31 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
         layout.uniform_count = control[0xb1];
         layout.storage_count = control[0xb2];
         layout.texture_count = control[0xb3];
+        layout.separate_texture_count = control[0xb4];
+        layout.separate_sampler_count = control[0xb5];
         layout.image_count = control[0xb6];
         layout.declared_total = ReadU16(control, 0xba);
         layout.uniform_offset = Common::AlignUp(
             layout.push_constant_offset + layout.push_constant_words * 4, ComputeEntryTableAlign);
         layout.storage_offset = layout.uniform_offset + layout.uniform_count * 0x10;
         layout.texture_offset = layout.storage_offset + layout.storage_count * 0x10;
-        layout.image_offset = layout.texture_offset + layout.texture_count * HandleStride;
+        layout.separate_texture_offset =
+            layout.texture_offset + layout.texture_count * HandleStride;
+        layout.separate_sampler_offset =
+            layout.separate_texture_offset + layout.separate_texture_count * HandleStride;
+        layout.image_offset =
+            layout.separate_sampler_offset + layout.separate_sampler_count * HandleStride;
         layout.end_offset = layout.image_offset + layout.image_count * HandleStride;
         layout.total_matches = layout.end_offset == layout.declared_total;
         if (layout.declared_total == 0 && layout.end_offset == layout.push_constant_offset) {
             layout.storage_offset = StorageBufferBase(ShaderStage::Compute);
             layout.storage_count = StorageBufferSlots;
             layout.end_offset = layout.storage_offset + layout.storage_count * StorageBufferStride;
+        }
+        if (layout.end_offset > DriverBankBytes) {
+            error = fmt::format("compute bindings end at {:#x}, past the {:#x}-byte driver bank",
+                                layout.end_offset, DriverBankBytes);
+            return std::nullopt;
         }
     }
     if (result.stage_byte == static_cast<u32>(ShaderStage::Task) ||
@@ -429,23 +497,23 @@ u32 NvnEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
         return (low >> shift) | (high << (32 - shift));
     }
     bool handle_word = false;
+    bool sampler_word = false;
     if (cbuf_index == HandleBank) {
         handle_word = cbuf_offset >= CombinedHandleBase && cbuf_offset < HandleBankEnd;
+        sampler_word = cbuf_offset >= SeparateSamplerBase;
     } else if (cbuf_index >= FirstUniformBank) {
         handle_word = true;
     } else if (cbuf_index == DriverBank && lowered->control.has_compute_counts) {
         const auto& layout = lowered->control.compute;
-        handle_word =
-            (cbuf_offset >= layout.texture_offset &&
-             cbuf_offset < layout.texture_offset + layout.texture_count * HandleStride) ||
-            (cbuf_offset >= layout.image_offset &&
-             cbuf_offset < layout.image_offset + layout.image_count * HandleStride);
+        handle_word = cbuf_offset >= layout.texture_offset &&
+                      cbuf_offset < layout.image_offset + layout.image_count * HandleStride;
+        sampler_word = layout.HandleTables().IsSeparateSampler(cbuf_offset);
     }
     if (!handle_word) {
         return 0;
     }
     const u32 key = RecordHandle({cbuf_index, cbuf_offset});
-    if (cbuf_index == HandleBank && cbuf_offset >= SeparateSamplerBase) {
+    if (sampler_word) {
         return SeparateSamplerWord(key);
     }
     return key;
