@@ -26,7 +26,7 @@ With none of the variables below set, each hook costs one cached bool check.
 | `EDEN_NX2_DET_TRACE` | file path | Every application SVC and IPC request, one line each, in guest order |
 | `EDEN_NX2_DET_TRACE_RANGE` | `<a>-<b>` or `<a>` | Write trace records only while the present counter is in `a..b` |
 | `EDEN_NX2_DET_TRACE_MAX` | record count | Stop writing trace records after this many. Default 5000000 |
-| `EDEN_NX2_DETERMINISTIC` | `1` | Deterministic mode (below). Single-core only; ignored with a warning in multicore |
+| `EDEN_NX2_DETERMINISTIC` | `1` | Deterministic mode (below). Single-core and Vulkan only; ignored with a warning otherwise |
 | `EDEN_NX2_DETERMINISTIC_STALL_MS` | milliseconds | In deterministic mode, how long a host-thread service may take to answer, a GPU window may take to finish, or the CPU thread may wait for the GPU outside a window, before the run gives up on determinism and goes on. Default 5000, from 1 to 3600000 |
 | `EDEN_NX2_DETERMINISTIC_REPLY_US` | microseconds | In deterministic mode, the guest time between a request to a host-thread service and its reply reaching the client (more if the service paces it). Default 0, at most 10000000 |
 | `EDEN_NX2_DETERMINISTIC_GPU_US` | microseconds | In deterministic mode, the guest-time period of the GPU publish event. Default 500, from 50 to 1000000. Values outside these ranges are clamped |
@@ -170,7 +170,7 @@ processes (audio, FS, ldn, nvservices, bsdsocket, vi) answer requests on host th
 other guest thread can run, the single-core idle loop used to add 1000 ticks per pass, so guest
 time moved on by an amount that depended on how fast the host answered. Two runs then diverge at the first FS request.
 
-With `EDEN_NX2_DETERMINISTIC=1` (and `--singlecore`):
+With `EDEN_NX2_DETERMINISTIC=1` (with `--singlecore` and the Vulkan renderer):
 
 - A guest thread's synchronous request to a server that runs on host threads gets a fixed guest
   time for its reply when it is queued: now plus `EDEN_NX2_DETERMINISTIC_REPLY_US` (default 0).

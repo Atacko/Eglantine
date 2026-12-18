@@ -114,6 +114,7 @@ private:
         const u32 batch = static_cast<u32>(tasks.size() / 16);
         const bool det_mode = Core::Det::ModeActive();
         u32 write = 0;
+        u64 ticket = 0;
         {
             std::scoped_lock lk{det_cursor->mutex};
             const u32 published = memory.Read32(ring + 4);
@@ -127,6 +128,7 @@ private:
             }
             if (det_mode) {
                 det_cursor->unpublished += batch;
+                ticket = det_cursor->next_ticket++;
             }
         }
         for (size_t offset = 0; offset < tasks.size(); offset += 16) {
@@ -187,14 +189,21 @@ private:
             WriteGuest(ring + 128 + u64{write} * 64, completion.data(), completion.size());
             write = (write + 1) % capacity;
         }
-        if (!Core::Det::ModeActive()) {
+        if (!det_mode) {
             memory.Write32(ring + 4, write);
             event->Signal(system.Kernel());
         } else {
-            const auto publish = [cursor = det_cursor, &mem = memory, ring, write, batch] {
+            const auto publish = [cursor = det_cursor, &mem = memory, ring, write, batch, ticket] {
                 std::scoped_lock lk{cursor->mutex};
-                mem.Write32(ring + 4, write);
-                cursor->unpublished -= batch;
+                cursor->finished.emplace(ticket, DetCursor::Finished{write, batch});
+                for (auto it = cursor->finished.find(cursor->visible_ticket);
+                     it != cursor->finished.end();
+                     it = cursor->finished.find(cursor->visible_ticket)) {
+                    mem.Write32(ring + 4, it->second.write);
+                    cursor->unpublished -= it->second.batch;
+                    cursor->finished.erase(it);
+                    ++cursor->visible_ticket;
+                }
             };
             if (!Core::Det::DeferReplyWrite(publish)) {
                 publish();
@@ -226,8 +235,15 @@ private:
     Kernel::KEvent* event{};
     std::map<u32, Instance> instances;
     struct DetCursor {
+        struct Finished {
+            u32 write;
+            u32 batch;
+        };
         std::mutex mutex;
         u64 unpublished = 0;
+        u64 next_ticket = 0;
+        u64 visible_ticket = 0;
+        std::map<u64, Finished> finished;
     };
     std::shared_ptr<DetCursor> det_cursor = std::make_shared<DetCursor>();
 };

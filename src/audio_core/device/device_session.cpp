@@ -144,7 +144,9 @@ u64 DeviceSession::GetPlayedSampleCount() const {
 }
 
 std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
-    if (Core::Det::ModeActive() && type == Sink::StreamType::Out) {
+    const auto manager = type == Sink::StreamType::Out ? Event::Type::AudioOutManager
+                                                       : Event::Type::AudioInManager;
+    if (Core::Det::ModeActive()) {
         const s64 now = system.CoreTiming().GetGlobalTimeNs().count();
         const s64 elapsed = (std::max)(now - det_last_ns, s64{0});
         det_last_ns = now;
@@ -154,22 +156,14 @@ std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
         do {
             next = (std::min)(played + advance, det_appended.load());
         } while (!det_played.compare_exchange_weak(played, next));
-        played_sample_count = next + 240 * 5;
-        Core::Det::DeferToCpuThread([&system = system] {
-            system.AudioCore().GetAudioManager().RunManagerNow(Event::Type::AudioOutManager);
+        played_sample_count = type == Sink::StreamType::Out ? next + 240 * 5 : next;
+        Core::Det::DeferToCpuThread([&system = system, manager] {
+            system.AudioCore().GetAudioManager().RunManagerNow(manager);
         });
         return std::nullopt;
     }
     played_sample_count = stream->GetExpectedPlayedSampleCount();
-    const auto manager = type == Sink::StreamType::Out ? Event::Type::AudioOutManager
-                                                       : Event::Type::AudioInManager;
-    if (Core::Det::ModeActive()) {
-        Core::Det::DeferToCpuThread([&system = system, manager] {
-            system.AudioCore().GetAudioManager().RunManagerNow(manager);
-        });
-    } else {
-        system.AudioCore().GetAudioManager().SetEvent(manager, true);
-    }
+    system.AudioCore().GetAudioManager().SetEvent(manager, true);
     return std::nullopt;
 }
 

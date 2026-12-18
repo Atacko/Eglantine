@@ -191,7 +191,9 @@ std::atomic<bool> g_mode_active{false};
 std::atomic<bool> g_gpu_gate{false};
 
 void ActivateMode(bool multicore) {
-    const bool active = g_mode_requested && !multicore;
+    const bool vulkan =
+        Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
+    const bool active = g_mode_requested && !multicore && vulkan;
     g_mode_active.store(active, std::memory_order_relaxed);
     if (!active) {
         g_gpu_gate.store(false, std::memory_order_release);
@@ -199,6 +201,8 @@ void ActivateMode(bool multicore) {
     BeginLogRun(active);
     if (g_mode_requested && multicore) {
         LOG_WARNING(Core, "EDEN_NX2_DETERMINISTIC needs single-core mode (--singlecore); ignored");
+    } else if (g_mode_requested && !vulkan) {
+        LOG_WARNING(Core, "EDEN_NX2_DETERMINISTIC needs the Vulkan renderer; ignored");
     } else if (active) {
         LOG_INFO(Core, "Deterministic mode on (host request stall timeout {} ms)",
                  GetTracker().stall_timeout.count());

@@ -95,11 +95,11 @@ std::FILE* OpenPrivate(const char* path) {
 #ifdef _WIN32
     return std::fopen(path, "w");
 #else
-    const int fd = ::open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    const int fd = ::open(path, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
         return nullptr;
     }
-    if (::fchmod(fd, 0600) != 0) {
+    if (::fchmod(fd, 0600) != 0 || ::ftruncate(fd, 0) != 0) {
         ::close(fd);
         return nullptr;
     }
@@ -158,7 +158,7 @@ struct State {
                 mem_mode = MemMode::Full;
             } else if (mode.starts_with("sampled")) {
                 if (mode.size() > 8 && mode[7] == ':') {
-                    slices = std::max<u64>(1, std::strtoull(text + 8, nullptr, 10));
+                    slices = std::clamp<u64>(std::strtoull(text + 8, nullptr, 10), 1, 1 << 16);
                 }
             } else {
                 LOG_WARNING(Core, "EDEN_NX2_DET_LOG_MEM={} unknown, using sampled", text);
@@ -333,13 +333,23 @@ u64 HashRange(Core::Memory::Memory& memory, u64 begin, u64 end, bool sampled, u6
     if (!sampled || slices <= 1) {
         return HashPages(memory, begin, end, hash, bytes, sampled);
     }
+    if (end <= begin) {
+        return hash;
+    }
     const u64 chunk_size = u64{1} << ChunkShift;
+    const u64 last = (end - 1) >> ChunkShift;
     u64 chunk = begin >> ChunkShift;
-    chunk += (phase + slices - chunk % slices) % slices;
-    for (; (chunk << ChunkShift) < end; chunk += slices) {
+    const u64 offset = (phase + slices - chunk % slices) % slices;
+    if (offset > last - chunk) {
+        return hash;
+    }
+    for (chunk += offset;; chunk += slices) {
         const u64 from = std::max(begin, chunk << ChunkShift);
         const u64 to = std::min(end, (chunk << ChunkShift) + chunk_size);
         hash = HashPages(memory, from, to, hash, bytes, true);
+        if (slices > last - chunk) {
+            break;
+        }
     }
     return hash;
 }
