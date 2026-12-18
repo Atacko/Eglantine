@@ -17,6 +17,145 @@
 
 namespace VideoCommon {
 
+
+inline bool HandleProgramUsesStorage(std::span<const u32> code) noexcept {
+    bool storage = false;
+    for (size_t pc = 0; pc < code.size();) {
+        const auto op = static_cast<Shader::HandleOp>(code[pc++]);
+        size_t operands = 0;
+        switch (op) {
+        case Shader::HandleOp::Cbuf:
+            operands = 2;
+            break;
+        case Shader::HandleOp::Immediate:
+        case Shader::HandleOp::CbufDynamic:
+        case Shader::HandleOp::Storage:
+        case Shader::HandleOp::Tee:
+        case Shader::HandleOp::Load:
+            operands = 1;
+            break;
+        case Shader::HandleOp::Add:
+        case Shader::HandleOp::Sub:
+        case Shader::HandleOp::Mul:
+        case Shader::HandleOp::And:
+        case Shader::HandleOp::Or:
+        case Shader::HandleOp::Xor:
+        case Shader::HandleOp::Shl:
+        case Shader::HandleOp::Shr:
+        case Shader::HandleOp::Sar:
+        case Shader::HandleOp::Neg:
+        case Shader::HandleOp::Not:
+        case Shader::HandleOp::UMin:
+        case Shader::HandleOp::UMax:
+        case Shader::HandleOp::SMin:
+        case Shader::HandleOp::SMax:
+        case Shader::HandleOp::SLt:
+        case Shader::HandleOp::SLe:
+        case Shader::HandleOp::SGt:
+        case Shader::HandleOp::SGe:
+        case Shader::HandleOp::ULt:
+        case Shader::HandleOp::ULe:
+        case Shader::HandleOp::UGt:
+        case Shader::HandleOp::UGe:
+        case Shader::HandleOp::Eq:
+        case Shader::HandleOp::Ne:
+        case Shader::HandleOp::LAnd:
+        case Shader::HandleOp::LOr:
+        case Shader::HandleOp::LXor:
+        case Shader::HandleOp::LNot:
+        case Shader::HandleOp::Select:
+        case Shader::HandleOp::Index:
+            break;
+        default:
+            storage = true;
+            break;
+        }
+        if (op == Shader::HandleOp::Storage) {
+            storage = true;
+        }
+        if (pc + operands > code.size()) {
+            storage = true;
+            break;
+        }
+        pc += operands;
+    }
+    return storage;
+}
+
+inline u32 HandleProgramCbufMask(std::span<const u32> code, bool& valid) noexcept {
+    u32 mask = 0;
+    for (size_t pc = 0; pc < code.size();) {
+        const auto op = static_cast<Shader::HandleOp>(code[pc++]);
+        size_t operands = 0;
+        switch (op) {
+        case Shader::HandleOp::Cbuf: {
+            operands = 2;
+            if (pc + 2 > code.size() || code[pc] >= Shader::Info::MAX_CBUFS) {
+                valid = false;
+                return 0;
+            }
+            mask |= 1U << code[pc];
+            break;
+        }
+        case Shader::HandleOp::CbufDynamic:
+            operands = 1;
+            if (pc + 1 > code.size() || code[pc] >= Shader::Info::MAX_CBUFS) {
+                valid = false;
+                return 0;
+            }
+            mask |= 1U << code[pc];
+            break;
+        case Shader::HandleOp::Immediate:
+        case Shader::HandleOp::Storage:
+        case Shader::HandleOp::Tee:
+        case Shader::HandleOp::Load:
+            operands = 1;
+            break;
+        case Shader::HandleOp::Add:
+        case Shader::HandleOp::Sub:
+        case Shader::HandleOp::Mul:
+        case Shader::HandleOp::And:
+        case Shader::HandleOp::Or:
+        case Shader::HandleOp::Xor:
+        case Shader::HandleOp::Shl:
+        case Shader::HandleOp::Shr:
+        case Shader::HandleOp::Sar:
+        case Shader::HandleOp::Neg:
+        case Shader::HandleOp::Not:
+        case Shader::HandleOp::UMin:
+        case Shader::HandleOp::UMax:
+        case Shader::HandleOp::SMin:
+        case Shader::HandleOp::SMax:
+        case Shader::HandleOp::SLt:
+        case Shader::HandleOp::SLe:
+        case Shader::HandleOp::SGt:
+        case Shader::HandleOp::SGe:
+        case Shader::HandleOp::ULt:
+        case Shader::HandleOp::ULe:
+        case Shader::HandleOp::UGt:
+        case Shader::HandleOp::UGe:
+        case Shader::HandleOp::Eq:
+        case Shader::HandleOp::Ne:
+        case Shader::HandleOp::LAnd:
+        case Shader::HandleOp::LOr:
+        case Shader::HandleOp::LXor:
+        case Shader::HandleOp::LNot:
+        case Shader::HandleOp::Select:
+        case Shader::HandleOp::Index:
+            break;
+        default:
+            valid = false;
+            return 0;
+        }
+        if (pc + operands > code.size()) {
+            valid = false;
+            return 0;
+        }
+        pc += operands;
+    }
+    return mask;
+}
+
 template <typename Memory, typename CbufAddress>
 GPUVAddr StorageBufferBase(const Shader::Info& info, u32 binding, Memory& gpu_memory,
                            CbufAddress& cbuf_address, u64 storage_alignment) {

@@ -433,9 +433,27 @@ GraphicsPipeline::GraphicsPipeline(
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info& info = stage_infos[stage];
         u32& handles = handle_constant_buffers[stage];
+        const auto add_handle_program = [&](u32 program) {
+            if (program >= info.handle_programs.size()) {
+                block(DeltaBlocker::ComputedHandles);
+                return;
+            }
+            const std::span<const u32> code{info.handle_programs[program]};
+            if (VideoCommon::HandleProgramUsesStorage(code)) {
+                block(DeltaBlocker::ComputedHandles);
+                return;
+            }
+            bool valid = true;
+            const u32 mask = VideoCommon::HandleProgramCbufMask(code, valid);
+            if (!valid) {
+                block(DeltaBlocker::ComputedHandles);
+                return;
+            }
+            handles |= mask;
+        };
         for (const auto& desc : info.texture_buffer_descriptors) {
             if (desc.handle_program != ~0U) {
-                block(DeltaBlocker::ComputedHandles);
+                add_handle_program(desc.handle_program);
             }
             handles |= 1U << desc.cbuf_index;
             if (desc.has_secondary) {
@@ -444,13 +462,13 @@ GraphicsPipeline::GraphicsPipeline(
         }
         for (const auto& desc : info.image_buffer_descriptors) {
             if (desc.handle_program != ~0U) {
-                block(DeltaBlocker::ComputedHandles);
+                add_handle_program(desc.handle_program);
             }
             handles |= 1U << desc.cbuf_index;
         }
         for (const auto& desc : info.texture_descriptors) {
             if (desc.handle_program != ~0U) {
-                block(DeltaBlocker::ComputedHandles);
+                add_handle_program(desc.handle_program);
             }
             handles |= 1U << desc.cbuf_index;
             if (desc.has_secondary) {
@@ -459,7 +477,7 @@ GraphicsPipeline::GraphicsPipeline(
         }
         for (const auto& desc : info.image_descriptors) {
             if (desc.handle_program != ~0U) {
-                block(DeltaBlocker::ComputedHandles);
+                add_handle_program(desc.handle_program);
             }
             handles |= 1U << desc.cbuf_index;
         }
