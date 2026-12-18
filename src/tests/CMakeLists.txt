@@ -78,6 +78,7 @@ add_executable(tests
     core/nup_writer.cpp
     core/ncz_decompressor.cpp
     core/savestate_result.cpp
+    core/savestate_svci_command.cpp
     core/firmware_manager.cpp
     core/capture_album.cpp
     core/launch_params.cpp

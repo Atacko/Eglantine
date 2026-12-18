@@ -681,6 +681,12 @@ bool TryFindNamedPortOrService(Core::System& system, Kernel::KernelCore& kernel,
     }
 }
 
+bool RequestEncodesCommand(const SavedIpcRequest& req) {
+    return ServiceInventory::EncodedCommandMatches(req.cmd_buf, req.command_id, req.is_tipc != 0,
+                                                   req.is_domain_request != 0);
+}
+
+
 Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& snapshot) {
     auto* process = system.ApplicationProcess();
     if (process == nullptr) {
@@ -786,6 +792,13 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
                           n.node_id, n.name, n.request.command_id);
                 return Result::Unsupported;
             }
+            if (!RequestEncodesCommand(n.request)) {
+                LOG_ERROR(Core,
+                          "Save state: SVCI creation node {} ({} cmd {}) has a command buffer that "
+                          "doesn't encode that command",
+                          n.node_id, parent_it->second->name, n.request.command_id);
+                return Result::Corrupt;
+            }
             if (parent_it->second->kind != static_cast<u8>(Service::CreationKind::SmStubService) &&
                 !Service::IsReplayableCreationCommand(parent_it->second->name, n.request.command_id,
                                                       n.request.is_tipc != 0)) {
@@ -845,6 +858,13 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
                           "Save state: SVCI node {} setup command {} has unsupported IPC inputs",
                           n.node_id, sc.command_id);
                 return Result::Unsupported;
+            }
+            if (!RequestEncodesCommand(sc)) {
+                LOG_ERROR(Core,
+                          "Save state: SVCI node {} ({}) setup command {} has a command buffer "
+                          "that doesn't encode that command",
+                          n.node_id, handler_name, sc.command_id);
+                return Result::Corrupt;
             }
             if (!Service::IsSetupCommandForTracking(handler_name, sc.command_id, sc.is_tipc != 0)) {
                 LOG_ERROR(Core,
@@ -1143,6 +1163,11 @@ Result ReplayOneCommand(Core::System& system, Kernel::KProcess* process,
         parse_res.IsError()) {
         LOG_ERROR(Core, "Save state: SVCI failed to parse replayed IPC cmd {}: {:#x}",
                   req.command_id, parse_res.raw);
+        return Core::SaveState::Result::Corrupt;
+    }
+    if (ctx.IsTipc() != (req.is_tipc != 0) || ctx.GetCommand() != req.command_id) {
+        LOG_ERROR(Core, "Save state: SVCI replayed IPC cmd {} parsed as cmd {}", req.command_id,
+                  ctx.GetCommand());
         return Core::SaveState::Result::Corrupt;
     }
 
@@ -2218,6 +2243,54 @@ bool MayCreateTimingEvent(std::string_view name) {
 void ClearValidated() {
     std::scoped_lock lk{g_validated_mutex};
     g_validated.reset();
+}
+
+bool EncodedCommandMatches(std::span<const u32> cmd_buf, u32 command_id, bool is_tipc,
+                           bool is_domain_request) {
+    std::array<u32, IPC::COMMAND_BUFFER_LENGTH> words{};
+    std::copy_n(cmd_buf.begin(), (std::min)(cmd_buf.size(), words.size()), words.begin());
+    IPC::CommandHeader header{};
+    std::memcpy(&header, words.data(), sizeof(header));
+    if (header.IsTipc()) {
+        return is_tipc && !is_domain_request &&
+               static_cast<u32>(header.type.Value()) -
+                       static_cast<u32>(IPC::CommandType::TIPC_CommandRegion) ==
+                   command_id;
+    }
+    if (is_tipc || (header.type.Value() != IPC::CommandType::Request &&
+                             header.type.Value() != IPC::CommandType::RequestWithContext)) {
+        return false;
+    }
+    std::size_t offset = sizeof(header) / sizeof(u32);
+    if (header.enable_handle_descriptor) {
+        IPC::HandleDescriptorHeader handles{};
+        std::memcpy(&handles, &words[offset], sizeof(handles));
+        offset += 1 + (handles.send_current_pid ? 2 : 0) + handles.num_handles_to_copy +
+                  handles.num_handles_to_move;
+    }
+    offset += header.num_buf_x_descriptors * 2 +
+              (header.num_buf_a_descriptors + header.num_buf_b_descriptors +
+               header.num_buf_w_descriptors) *
+                  3;
+    offset = (offset + 3) & ~std::size_t{3};
+    if (is_domain_request) {
+        if (offset + sizeof(IPC::DomainMessageHeader) / sizeof(u32) > words.size()) {
+            return false;
+        }
+        IPC::DomainMessageHeader domain{};
+        std::memcpy(&domain, &words[offset], sizeof(domain));
+        if (domain.command.Value() != IPC::DomainMessageHeader::CommandType::SendMessage) {
+            return false;
+        }
+        offset += sizeof(domain) / sizeof(u32);
+    }
+    if (offset + sizeof(IPC::DataPayloadHeader) / sizeof(u32) >= words.size()) {
+        return false;
+    }
+    IPC::DataPayloadHeader payload{};
+    std::memcpy(&payload, &words[offset], sizeof(payload));
+    offset += sizeof(payload) / sizeof(u32);
+    return payload.magic == Common::MakeMagic('S', 'F', 'C', 'I') && words[offset] == command_id;
 }
 
 }

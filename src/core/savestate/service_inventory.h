@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <span>
 #include <string_view>
 
 #include "core/savestate/savestate.h"
@@ -21,5 +22,7 @@ Result Load(Core::System& system, Common::SaveState::Archive& ar, u32 version,
 [[nodiscard]] bool HasValidatedHandle(u32 handle, u16 class_token, std::string_view type_name);
 [[nodiscard]] bool MayCreateTimingEvent(std::string_view name);
 void ClearValidated();
+[[nodiscard]] bool EncodedCommandMatches(std::span<const u32> cmd_buf, u32 command_id, bool is_tipc,
+                                         bool is_domain_request);
 
 }
