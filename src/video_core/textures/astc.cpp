@@ -13,7 +13,10 @@
 #include <bit>
 #include <cassert>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <boost/container/static_vector.hpp>
@@ -1963,6 +1966,76 @@ static u32 PartitionModes(std::span<const u8> block, u32 low, u32 partitions, u3
     return modes;
 }
 
+namespace {
+
+constexpr u8 CLASSIFY_FALLBACK = 0xFF;
+constexpr u32 CLASSIFY_TABLE_SIZE = 1U << 17;
+using ClassifyTable = std::array<u8, CLASSIFY_TABLE_SIZE>;
+
+ClassifyTable BuildClassifyTable(u32 block_width, u32 block_height) {
+    constexpr u32 ColourModes = 0xFFC0;
+    constexpr u32 AlphaModes = (1U << 4) | (1U << 5) | (1U << 10) | (1U << 12) | (1U << 13);
+    constexpr u32 HdrModes = (1U << 2) | (1U << 3) | (1U << 7) | (1U << 11) | (1U << 14) | (1U << 15);
+    constexpr u32 Everything = static_cast<u32>(Channels::Rgba);
+    ClassifyTable table;
+    table.fill(CLASSIFY_FALLBACK);
+    const std::array<BlockModeInfo, 2048>& mode_infos = BlockModeInfos();
+    for (u32 low = 0; low < CLASSIFY_TABLE_SIZE; ++low) {
+        if ((low & 0x1800U) != 0) {
+            continue;
+        }
+        const BlockModeInfo& info = mode_infos[low & 0x7FF];
+        if (info.error || info.void_extent || info.dual_plane) {
+            continue;
+        }
+        if (info.too_many_weights || info.grid_width > block_width ||
+            info.grid_height > block_height || info.weight_bits < 24 || info.weight_bits > 96) {
+            table[low] = Everything;
+            continue;
+        }
+        const u32 mode = (low >> 13) & 0xFU;
+        const u32 modes = 1U << mode;
+        const u32 endpoint_values = ((mode >> 2) + 1) * 2;
+        const u32 colour_bits = 128 - 17 - info.weight_bits;
+        if ((modes & HdrModes) != 0 || endpoint_values > 18 || 17 + info.weight_bits > 128 ||
+            colour_bits < (13 * endpoint_values + 4) / 5) {
+            table[low] = Everything;
+            continue;
+        }
+        u8 mask = 0;
+        if ((modes & ColourModes) != 0) {
+            mask |= static_cast<u8>(Channels::Rgb);
+        }
+        if ((modes & AlphaModes) != 0) {
+            mask |= static_cast<u8>(Channels::LuminanceAlpha);
+        }
+        table[low] = mask;
+    }
+    return table;
+}
+
+const ClassifyTable& ClassifyTableFor(u32 block_width, u32 block_height) {
+    struct Entry {
+        u32 key;
+        std::unique_ptr<ClassifyTable> table;
+    };
+    static std::mutex mutex;
+    static std::vector<Entry> entries;
+    const u32 key = (block_width << 8) | block_height;
+    std::lock_guard lock{mutex};
+    for (const Entry& entry : entries) {
+        if (entry.key == key) {
+            return *entry.table;
+        }
+    }
+    auto table = std::make_unique<ClassifyTable>(BuildClassifyTable(block_width, block_height));
+    const ClassifyTable& result = *table;
+    entries.push_back({key, std::move(table)});
+    return result;
+}
+
+}
+
 bool IsOpaque(std::span<const uint8_t> data) {
     constexpr u32 AlphaModes = (1U << 4) | (1U << 5) | (1U << 10) | (1U << 12) | (1U << 13) |
                                (1U << 14) | (1U << 15);
@@ -2011,6 +2084,7 @@ Channels ClassifyChannels(std::span<const uint8_t> data, uint32_t block_width,
     constexpr u32 Alpha = static_cast<u32>(Channels::LuminanceAlpha);
     constexpr u32 Everything = static_cast<u32>(Channels::Rgba);
     const std::array<BlockModeInfo, 2048>& mode_infos = BlockModeInfos();
+    const ClassifyTable& table = ClassifyTableFor(block_width, block_height);
     if (empty != nullptr) {
         *empty = false;
     }
@@ -2020,6 +2094,15 @@ Channels ClassifyChannels(std::span<const uint8_t> data, uint32_t block_width,
         const std::span<const u8> block = data.subspan(offset, 16);
         u32 low;
         std::memcpy(&low, block.data(), sizeof(low));
+        const u8 fast = table[low & (CLASSIFY_TABLE_SIZE - 1)];
+        if (fast != CLASSIFY_FALLBACK) {
+            any_block = true;
+            found |= fast;
+            if (found == Everything) {
+                return Channels::Rgba;
+            }
+            continue;
+        }
         const BlockModeInfo& info = mode_infos[low & 0x7FF];
         if (info.error) {
             u64 high;
