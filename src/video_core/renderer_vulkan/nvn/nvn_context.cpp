@@ -914,15 +914,20 @@ void Context::Impl::Dispatch(Command& command) {
                 Debug::Get().storage_budget_bytes == 0) {
                 if (const u64 device_budget = impl.device.GetDeviceMemoryBudget();
                     device_budget != 0) {
+                    const bool limited_mkw_vram =
+                        impl.mario_kart_world && impl.device.IsNvidia() &&
+                        impl.device.GetMainHeapSize() <= (u64{8} << 30);
                     const u64 pct = device_budget <= (u64{6144} << 20) ? 45 : 60;
-                    const u64 scaled = (std::min)(device_budget * pct / 100, u64{4096} << 20);
+                    const u64 cap = (limited_mkw_vram ? u64{3072} : u64{4096}) << 20;
+                    const u64 scaled = (std::min)(device_budget * pct / 100, cap);
                     if (scaled != impl.storage_cache_budget) {
                         impl.storage_cache_budget = scaled;
                         LOG_INFO(Render_Vulkan,
                                  "[nvn] title {:#018x}: storage cache budget {} MiB ({}% of {} "
-                                 "MiB device budget; EDEN_NX2_NVN_STORAGE_BUDGET_MIB overrides)",
+                                 "MiB device budget, capped at {} MiB; "
+                                 "EDEN_NX2_NVN_STORAGE_BUDGET_MIB overrides)",
                                  c.title_id, impl.storage_cache_budget >> 20, pct,
-                                 device_budget >> 20);
+                                 device_budget >> 20, cap >> 20);
                     }
                 }
             }

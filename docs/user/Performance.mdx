@@ -125,9 +125,14 @@ parts from the vertex and fragment interfaces the game has used. These hints onl
 translation and library parts; a real draw still validates the current state and texture queries.
 When a draw reaches work already queued by lookahead, it can take over the compile immediately.
 
-On NVIDIA, Mario Kart World keeps fast-linked graphics pipelines during play to leave driver
-time for required builds. Set `EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional
-whole-pipeline optimization during play.
+On NVIDIA and AMD's proprietary Vulkan driver, Mario Kart World keeps fast-linked graphics
+pipelines during play to leave driver time for required builds. Set
+`EDEN_NX2_NVN_GPL_OPTIMIZE=1` before launch to enable optional whole-pipeline optimization
+during play.
+
+On NVIDIA devices with a main VRAM heap of up to 8 GiB, Mario Kart World skips optional
+graphics library warmup during play and caps the default NVN image cache at 3 GiB. It still
+loads saved pipeline recipes and builds pipelines as draws need them.
 
 Vulkan sparse texture residency can keep replay recording while an accepted bind completes on
 the GPU. The next GPU work waits for that bind, and its image and released pages stay alive
