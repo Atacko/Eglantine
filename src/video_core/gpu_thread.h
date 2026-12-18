@@ -91,6 +91,7 @@ struct GPUTickCommand final {};
 struct RunCommand final {
     std::function<void()> func;
     bool before_later_reads{};
+    bool touches_mappings{};
 };
 
 using CommandData =
@@ -135,7 +136,8 @@ public:
 
     void TickGPU(bool is_async);
 
-    void Run(std::function<void()>&& func, bool is_async, bool before_later_reads = false);
+    void Run(std::function<void()>&& func, bool is_async, bool before_later_reads = false,
+             bool touches_mappings = false);
 
     void NotifyShutdown();
 

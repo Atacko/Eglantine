@@ -185,7 +185,7 @@ void nvhost_as_gpu::Nx2Unmap(u64 gpu_address, u64 size) {
     if (!gmmu) {
         return;
     }
-    system.GPU().RunInOrder([gmmu = gmmu, gpu_address, size] { gmmu->Unmap(gpu_address, size); });
+    system.GPU().RunInOrder([gmmu = gmmu, gpu_address, size] { gmmu->Unmap(gpu_address, size); }, true);
     LOG_DEBUG(Service_NVDRV, "Switch 2 GPU unmapping {:#x}+{:#x}", gpu_address, size);
 }
 
@@ -213,7 +213,7 @@ void nvhost_as_gpu::Nx2Release(u64 cpu_address, u64 size) {
         }
         smmu.Unmap(range.address, size);
         smmu.Free(range.address, Common::AlignUp(size, 0x20000));
-    });
+    }, true);
     LOG_DEBUG(Service_NVDRV, "Switch 2 released backing {:#x}+{:#x}", cpu_address, size);
 }
 
@@ -236,7 +236,7 @@ void nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
             gmmu->Unmap(gpu_address, size);
             smmu.Unmap(device_address, size);
             smmu.Free(device_address, device_size);
-        });
+        }, true);
         return;
     }
     const DAddr device_address = smmu.Allocate(device_size);

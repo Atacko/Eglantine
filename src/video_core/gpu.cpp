@@ -290,8 +290,8 @@ struct GPU::Impl {
         gpu_thread.SubmitList(channel, std::move(entries), is_async && !sync_movie);
     }
 
-    void RunInOrder(std::function<void()>&& func) {
-        gpu_thread.Run(std::move(func), true);
+    void RunInOrder(std::function<void()>&& func, bool touches_mappings) {
+        gpu_thread.Run(std::move(func), true, false, touches_mappings);
     }
 
     void MapInOrder(GPUVAddr gpu_addr, u64 size, std::function<void()>&& func) {
@@ -309,7 +309,7 @@ struct GPU::Impl {
                 std::erase_if(pending_maps, [id](const PendingMap& map) { return map.id == id; });
                 pending_map_count.store(pending_maps.size(), std::memory_order_release);
             },
-            true, true);
+            true, true, true);
     }
 
     bool IsMapPending(GPUVAddr gpu_addr, u64 size) const {
@@ -717,8 +717,8 @@ void GPU::FlushRegion(DAddr addr, u64 size) {
     impl->FlushRegion(addr, size);
 }
 
-void GPU::RunInOrder(std::function<void()>&& func) {
-    impl->RunInOrder(std::move(func));
+void GPU::RunInOrder(std::function<void()>&& func, bool touches_mappings) {
+    impl->RunInOrder(std::move(func), touches_mappings);
 }
 
 void GPU::MapInOrder(GPUVAddr gpu_addr, u64 size, std::function<void()>&& func) {
