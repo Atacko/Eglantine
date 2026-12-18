@@ -3220,10 +3220,20 @@ public:
         using Table = std::array<u8, Regs::NUM_REGS>;
         using Tables = std::array<std::array<u8, Regs::NUM_REGS>, 2>;
 
+        void RebuildMethodInfo() {
+            for (size_t method = 0; method < method_info.size(); ++method) {
+                method_info[method] = static_cast<u16>(tables[0][method]) |
+                                      (static_cast<u16>(tables[1][method]) << 8);
+            }
+            method_info_valid = true;
+        }
+
         Flags flags;
         Tables tables{};
+        std::array<u16, Regs::NUM_REGS> method_info{};
         std::bitset<Regs::NUM_REGS> pipeline_state_registers{};
         bool pipeline_state_dirty{true};
+        bool method_info_valid{};
     } dirty;
 
     DrawManager draw_manager;

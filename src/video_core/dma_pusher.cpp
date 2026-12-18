@@ -805,6 +805,16 @@ void DmaPusher::CallMethod(u32 argument) {
             ReportUnboundSubchannel();
             return;
         }
+        if (auto& split = VideoCommon::GpuSplit::Get();
+            split.Active() && split.FrontMacros() &&
+            subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+            auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
+            if (maxwell3d->GetNativeMacroEngine().native_turing) {
+                maxwell3d->FrontCallMethod(system, split, dma_state.method, argument,
+                                           dma_state.is_last_call);
+                return;
+            }
+        }
         const auto engine_type = subchannel_type[dma_state.subchannel];
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
         const auto effect = engine_type == Engines::EngineTypes::MaxwellDMA ||
@@ -866,6 +876,16 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
         if (subchannel == nullptr) {
             ReportUnboundSubchannel();
             return;
+        }
+        if (auto& split = VideoCommon::GpuSplit::Get();
+            split.Active() && split.FrontMacros() &&
+            subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
+            auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannel);
+            if (maxwell3d->GetNativeMacroEngine().native_turing) {
+                maxwell3d->FrontCallMultiMethod(system, split, dma_state.method, base_start,
+                                                num_methods, dma_state.method_count);
+                return;
+            }
         }
         const auto engine_type = subchannel_type[dma_state.subchannel];
         const bool writer = IsMemoryWriter(*subchannel, engine_type, dma_state.method);
