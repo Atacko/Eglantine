@@ -495,29 +495,29 @@ s64 SaveStartWallTimeNs() {
 static Result WaitForSaveableThreads(Core::System& system) {
     constexpr int MaxTries = 200;
     for (int attempt = 0; attempt < MaxTries; ++attempt) {
-        const u64 tid = KernelState::FindThreadInMutexHandoff(system);
+        const u64 tid = KernelState::FindThreadNotReadyToSave(system);
         if (tid == 0) {
             if (attempt > 0) {
-                LOG_INFO(Core, "Save state: no mutex hand-off in progress after {} short runs",
+                LOG_INFO(Core, "Save state: every thread can be saved after {} short runs",
                          attempt);
             }
             return Result::Success;
         }
         if (attempt == 0) {
             LOG_INFO(Core,
-                     "Save state: thread {:#x} is being handed a mutex; letting the game run "
-                     "briefly before saving",
+                     "Save state: thread {:#x} is in a mutex hand-off or an svc that can't be "
+                     "saved; letting the game run briefly before saving",
                      tid);
         }
         void(system.Run());
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         void(system.Pause());
     }
-    if (KernelState::FindThreadInMutexHandoff(system) == 0) {
-        LOG_INFO(Core, "Save state: no mutex hand-off in progress after {} short runs", MaxTries);
+    if (KernelState::FindThreadNotReadyToSave(system) == 0) {
+        LOG_INFO(Core, "Save state: every thread can be saved after {} short runs", MaxTries);
         return Result::Success;
     }
-    LOG_ERROR(Core, "Save state: a thread stayed in a mutex hand-off for {} tries", MaxTries);
+    LOG_ERROR(Core, "Save state: a thread stayed unsaveable for {} tries", MaxTries);
     return Result::Unsupported;
 }
 

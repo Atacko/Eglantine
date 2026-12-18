@@ -12,7 +12,7 @@ inline constexpr u32 Version = 3;
 
 Result Save(Core::System& system, Common::SaveState::Archive& ar);
 
-u64 FindThreadInMutexHandoff(Core::System& system);
+u64 FindThreadNotReadyToSave(Core::System& system);
 
 void LogGuestThreads(Core::System& system);
 

@@ -987,7 +987,7 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
 
 }
 
-u64 FindThreadInMutexHandoff(Core::System& system) {
+u64 FindThreadNotReadyToSave(Core::System& system) {
     auto* process = system.ApplicationProcess();
     if (process == nullptr) {
         return 0;
@@ -996,9 +996,14 @@ u64 FindThreadInMutexHandoff(Core::System& system) {
     Kernel::KScopedLightLock list_lk{process->GetListLock()};
     Kernel::KScopedSchedulerLock sched_lk{kernel};
     for (auto& thread : process->GetThreadList()) {
-        const auto [wait_kind, idempotent] = ClassifyWait(
-            thread.GetState(), thread.GetSvcEntrySnapshot(), thread.IsWaitingForConditionVariable());
+        const auto& svc = thread.GetSvcEntrySnapshot();
+        const auto [wait_kind, idempotent] =
+            ClassifyWait(thread.GetState(), svc, thread.IsWaitingForConditionVariable());
         if (wait_kind == WaitKind::WaitProcessWideKeyAtomic && !idempotent) {
+            return thread.GetThreadId();
+        }
+        if (thread.GetState() == Kernel::ThreadState::Runnable && svc.valid &&
+            !IsPendingSvcReturnSupported(svc.svc_number)) {
             return thread.GetThreadId();
         }
     }
