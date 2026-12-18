@@ -786,6 +786,15 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
                           n.node_id, n.name, n.request.command_id);
                 return Result::Unsupported;
             }
+            if (parent_it->second->kind != static_cast<u8>(Service::CreationKind::SmStubService) &&
+                !Service::IsReplayableCreationCommand(parent_it->second->name, n.request.command_id,
+                                                      n.request.is_tipc != 0)) {
+                LOG_ERROR(Core,
+                          "Save state: SVCI creation node {} comes from {} cmd {}, which load "
+                          "doesn't replay",
+                          n.node_id, parent_it->second->name, n.request.command_id);
+                return Result::Unsupported;
+            }
             if (n.result_kind < static_cast<u8>(Service::IpcResultKind::DomainObject) ||
                 n.result_kind > static_cast<u8>(Service::IpcResultKind::MoveEvent)) {
                 LOG_ERROR(Core, "Save state: SVCI node {} has unknown result_kind {}", n.node_id,
@@ -826,11 +835,22 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
             return Result::Corrupt;
         }
 
+        const std::string handler_name =
+            n.kind == static_cast<u8>(Service::CreationKind::SmStubService)
+                ? fmt::format("{}{}", Service::Nx2StubPrefix, n.name)
+                : n.name;
         for (const auto& sc : n.setup_commands) {
             if (sc.has_unsupported_input != 0 || sc.cmd_buf.empty()) {
                 LOG_ERROR(Core,
                           "Save state: SVCI node {} setup command {} has unsupported IPC inputs",
                           n.node_id, sc.command_id);
+                return Result::Unsupported;
+            }
+            if (!Service::IsSetupCommandForTracking(handler_name, sc.command_id, sc.is_tipc != 0)) {
+                LOG_ERROR(Core,
+                          "Save state: SVCI node {} ({}) has setup command {}, which load doesn't "
+                          "replay",
+                          n.node_id, handler_name, sc.command_id);
                 return Result::Unsupported;
             }
         }

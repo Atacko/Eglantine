@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 #include <boost/container/static_vector.hpp>
@@ -170,6 +171,9 @@ struct CreationNode {
     CreationKind kind, std::string name, std::shared_ptr<const CreationNode> parent = nullptr,
     CapturedIpcRequest request = {}, IpcResultKind result_kind = IpcResultKind::None,
     u16 result_index = 0, u32 parent_setup_count = 0);
+
+[[nodiscard]] bool IsSetupCommandForTracking(std::string_view service_name, u32 command, bool is_tipc);
+[[nodiscard]] bool IsReplayableCreationCommand(std::string_view service_name, u32 command, bool is_tipc);
 
 class SessionRequestManager final {
 public:

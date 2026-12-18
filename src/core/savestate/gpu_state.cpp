@@ -39,6 +39,7 @@ using Common::SaveState::Archive;
 using Registry = Service::Nvidia::Devices::Nx2GpuMemoryRegistry;
 using Service::Nvidia::IoctlJournal;
 using Service::Nvidia::JournalDevice;
+using Service::Nvidia::Ioctl;
 
 constexpr std::size_t MaxChannels = 64;
 
@@ -478,6 +479,13 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
             e.inline_output_size > IoctlJournal::MaxInlineOutputSize) {
             LOG_ERROR(Core, "Save state: GPUS journal entry for fd {} is damaged", e.fd);
             return Result::Corrupt;
+        }
+        Ioctl command{};
+        command.raw = e.command;
+        if (!IoctlJournal::IsRecordable(static_cast<JournalDevice>(e.device), command, e.kind)) {
+            LOG_ERROR(Core, "Save state: GPUS journal entry for fd {} has ioctl {:08X}, which the journal "
+                      "doesn't record", e.fd, e.command);
+            return Result::Unsupported;
         }
     }
     if (ctx.phase == LoadPhase::Validate) {

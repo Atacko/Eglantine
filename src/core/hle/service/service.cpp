@@ -239,10 +239,6 @@ void ServiceFrameworkBase::InvokeRequestTipc(HLERequestContext& ctx) {
     handler_invoker(this, info->handler_callback, ctx);
 }
 
-namespace {
-constexpr std::size_t MaxCapturedBufferBytes = 64 * 1024;
-constexpr std::size_t MaxTotalCapturedBytes = 128 * 1024;
-
 bool IsSetupCommandForTracking(std::string_view service_name, u32 command, bool is_tipc) {
     if (is_tipc) {
         return false;
@@ -281,6 +277,17 @@ bool IsSetupCommandForTracking(std::string_view service_name, u32 command, bool 
     }
     return false;
 }
+
+bool IsReplayableCreationCommand(std::string_view service_name, u32 command, bool is_tipc) {
+    if (service_name == "nvdrv" || service_name.starts_with("nvdrv:") || service_name == "nx2:nvsrv") {
+        return !is_tipc && command == 4;
+    }
+    return true;
+}
+
+namespace {
+constexpr std::size_t MaxCapturedBufferBytes = 64 * 1024;
+constexpr std::size_t MaxTotalCapturedBytes = 128 * 1024;
 
 CapturedIpcRequest CaptureIncomingRequest(
     const HLERequestContext& ctx, std::string_view service_name,
