@@ -370,6 +370,7 @@ std::array<u32, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
         return u32{2} << static_cast<u32>(feature);
     };
     constexpr u32 always = 1;
+    constexpr u32 compatible = u32{1} << 31;
     std::array<u32, Regs::NUM_REGS> table{};
     const auto mark = [&](u32 begin, u32 count, u32 required) {
         for (u32 i = 0; i < count && begin + i < table.size(); ++i) {
@@ -482,6 +483,13 @@ std::array<u32, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
     const u32 dvi = feature_bit(Feature::DynamicVertexInput);
     const u32 blend_dynamic = eds3_blend | dvi;
     const u32 stencil_ops = sizeof(Regs::StencilOp) / sizeof(u32);
+    mark(MAXWELL3D_REG_INDEX(vertex_attrib_format),
+         sizeof(Regs::vertex_attrib_format) / (sizeof(u32)), compatible | dvi);
+    mark(MAXWELL3D_REG_INDEX(blend), sizeof(Regs::blend) / sizeof(u32),
+         compatible | blend_dynamic);
+    mark(MAXWELL3D_REG_INDEX(blend_per_target), sizeof(Regs::blend_per_target) / (sizeof(u32)),
+         compatible | blend_dynamic);
+    table[MAXWELL3D_REG_INDEX(blend_per_target_enabled)] = compatible | blend_dynamic;
     const auto mark_dynamic = [&](u32 method, u32 required) {
         if (method < table.size()) {
             table[method] = required;
@@ -514,15 +522,18 @@ std::array<u32, Maxwell3D::Regs::NUM_REGS> MakeFastDrawParamTable() {
     return table;
 }
 
+const std::array<u32, Maxwell3D::Regs::NUM_REGS> g_fast_draw_param_table =
+    MakeFastDrawParamTable();
+constexpr u32 kFastDrawCompatible = u32{1} << 31;
+
 }
 
 bool Maxwell3D::IsFastDrawParameter(u32 method) {
-    static const std::array<u32, Regs::NUM_REGS> table = MakeFastDrawParamTable();
-    if (method >= table.size()) {
+    if (method >= g_fast_draw_param_table.size()) {
         return false;
     }
-    const u32 required = table[method];
-    if (required == 0) {
+    const u32 required = g_fast_draw_param_table[method];
+    if (required == 0 || (required & kFastDrawCompatible) != 0) {
         return false;
     }
     const u32 active =
@@ -1037,6 +1048,11 @@ size_t Maxwell3D::CallStateMethodRun(const u64* entry, size_t max_words, bool ta
         const auto& tables1 = dirty.tables[1];
         const auto& pipeline_regs = dirty.pipeline_state_registers;
         const bool check_deferred = draw_manager.HasDeferredDraw();
+        const u32 active_features =
+            1u | (VideoCommon::Nx2FastDraw::g_dynamic_state_features.load(
+                      std::memory_order_relaxed)
+                  << 1);
+        const auto& fast_table = g_fast_draw_param_table;
         do {
             const u64 word = entry[count];
             const u32 method = static_cast<u32>((word >> 8) & 0xffff);
@@ -1053,10 +1069,18 @@ size_t Maxwell3D::CallStateMethodRun(const u64* entry, size_t max_words, bool ta
                     draw_manager.DrawDeferred(*this, true);
                     last_pair = ~u32{0};
                 }
-                if (fast_draw && previous != value && !IsFastDrawParameter(method) &&
-                    !IsFastDrawCompatibleChange(method, previous, value)) [[unlikely]] {
-                    break_needed = true;
-                    break_method = method;
+                if (fast_draw && previous != value) [[unlikely]] {
+                    const u32 required = fast_table[method];
+                    const u32 required_features = required & ~kFastDrawCompatible;
+                    bool allowed = required != 0 &&
+                                   (required_features & active_features) == required_features;
+                    if (allowed && (required & kFastDrawCompatible) != 0) {
+                        allowed = IsFastDrawCompatibleChange(method, previous, value);
+                    }
+                    if (!allowed) {
+                        break_needed = true;
+                        break_method = method;
+                    }
                 }
                 reg_array[method] = value;
                 if (pipeline_regs[method]) {
