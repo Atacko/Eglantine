@@ -125,6 +125,10 @@ std::chrono::microseconds ReadPublishPeriod() {
 }
 
 std::atomic<bool> g_replies_held{false};
+std::atomic<bool> g_gpu_stopped{false};
+std::atomic<u64> g_thread_seeds{0};
+std::mutex g_deferred_mutex;
+std::vector<std::function<void()>> g_deferred;
 
 thread_local bool t_cpu_thread = false;
 thread_local std::string t_host_wait_note;
@@ -179,12 +183,82 @@ std::atomic<bool> g_gpu_gate{false};
 void ActivateMode(bool multicore) {
     const bool active = g_mode_requested && !multicore;
     g_mode_active.store(active, std::memory_order_relaxed);
+    if (!active) {
+        g_gpu_gate.store(false, std::memory_order_release);
+    }
     if (g_mode_requested && multicore) {
         LOG_WARNING(Core, "EDEN_NX2_DETERMINISTIC needs single-core mode (--singlecore); ignored");
     } else if (active) {
         LOG_INFO(Core, "Deterministic mode on (host request stall timeout {} ms)",
                  GetTracker().stall_timeout.count());
     }
+}
+
+void Shutdown() {
+    if (!g_mode_requested) {
+        return;
+    }
+    g_gpu_gate.store(false, std::memory_order_release);
+    g_mode_active.store(false, std::memory_order_relaxed);
+    g_system.store(nullptr, std::memory_order_release);
+    std::vector<Record> dropped;
+    {
+        Tracker& tracker = GetTracker();
+        std::scoped_lock lk{tracker.mutex};
+        dropped = std::move(tracker.records);
+        tracker.records.clear();
+        tracker.in_flight.store(0, std::memory_order_relaxed);
+        tracker.next_seq = 0;
+        tracker.reply_event.reset();
+        tracker.held_seq = 0;
+        tracker.hold_start = {};
+    }
+    g_replies_held.store(false, std::memory_order_relaxed);
+    {
+        GpuGate& gate = GetGate();
+        std::scoped_lock lk{gate.mutex};
+        gate.open = false;
+        gate.pending = false;
+        gate.window = 0;
+        gate.quiesced = 0;
+        gate.quiesced_pops = 0;
+        gate.pushes.store(0, std::memory_order_relaxed);
+        gate.pops.store(0, std::memory_order_relaxed);
+        gate.resumes.store(0, std::memory_order_relaxed);
+        gate.published.fill(0);
+        gate.carried_work = 0;
+        gate.traced_windows = 0;
+        gate.publish_event.reset();
+    }
+    g_gpu_stopped.store(false, std::memory_order_release);
+    g_thread_seeds.store(0, std::memory_order_relaxed);
+    {
+        std::scoped_lock lk{g_deferred_mutex};
+        g_deferred.clear();
+    }
+    if (!dropped.empty()) {
+        LOG_INFO(Core, "Deterministic mode: {} host requests dropped at shutdown", dropped.size());
+    }
+}
+
+void DeferToCpuThread(std::function<void()>&& task) {
+    std::scoped_lock lk{g_deferred_mutex};
+    g_deferred.push_back(std::move(task));
+}
+
+void RunDeferred() {
+    std::vector<std::function<void()>> tasks;
+    {
+        std::scoped_lock lk{g_deferred_mutex};
+        tasks.swap(g_deferred);
+    }
+    for (auto& task : tasks) {
+        task();
+    }
+}
+
+u64 NextThreadSeed() {
+    return g_thread_seeds.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
 bool HostRequestQueued(const void* request, u64 client_thread_id) {
@@ -401,8 +475,11 @@ void ApplyDueReplies(Core::System& system) {
         if (!next->resolved) {
             next->resolved = true;
             if (next->due_ns > now) {
-                system.CoreTiming().ScheduleEvent(std::chrono::nanoseconds{next->due_ns},
-                                                  tracker.reply_event, true);
+                const std::chrono::nanoseconds due{next->due_ns};
+                const auto event = tracker.reply_event;
+                lk.unlock();
+                system.CoreTiming().ScheduleEvent(due, event, true);
+                lk.lock();
                 continue;
             }
         }
@@ -623,7 +700,7 @@ void PublishWindow(Core::System& system, GpuGate& gate, const char* site, u64 wo
 }
 
 bool GpuWindow(Core::System& system, const char* site) {
-    if (!GpuGateArmed() || !t_cpu_thread) {
+    if (!GpuGateArmed() || !t_cpu_thread || g_gpu_stopped.load(std::memory_order_acquire)) {
         return false;
     }
     GpuGate& gate = GetGate();
@@ -803,6 +880,16 @@ void GpuQuiescent(bool pending_channels) {
         gate.quiesced = gate.window;
         gate.open = false;
     }
+    gate.cv.notify_all();
+}
+
+void GpuThreadStopped() {
+    if (!g_mode_requested) {
+        return;
+    }
+    g_gpu_stopped.store(true, std::memory_order_release);
+    GpuGate& gate = GetGate();
+    std::scoped_lock lk{gate.mutex};
     gate.cv.notify_all();
 }
 

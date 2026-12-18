@@ -520,6 +520,7 @@ struct System::Impl {
         host1x_core.reset();
         perf_stats.reset();
         cpu_manager.Shutdown();
+        Core::Det::Shutdown();
         Core::NvnHle::Hle::Runtime::Instance().Release();
         debugger.reset();
         kernel.Shutdown();

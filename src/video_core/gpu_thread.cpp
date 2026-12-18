@@ -437,6 +437,7 @@ void ThreadManager::NotifyShutdown() {
         thread.request_stop();
         thread.join();
     }
+    Core::Det::GpuThreadStopped();
     VideoCommon::GpuSplit::Get().Stop();
 }
 

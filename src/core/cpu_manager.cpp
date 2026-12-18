@@ -38,6 +38,18 @@ CpuManager::~CpuManager() = default;
 void CpuManager::Initialize() {
     num_cores = is_multicore ? Core::Hardware::NUM_CPU_CORES : 1;
     Core::Det::ActivateMode(is_multicore);
+    det_resume_core = Core::Hardware::NUM_CPU_CORES;
+    det_resume_idle_count = 0;
+    det_hold_steps = 0;
+    det_progress = 0;
+    det_claim_progress = ~u64{};
+    det_claim_wakes = 0;
+    det_stuck_ns = -1;
+    det_stuck_since = {};
+    det_stuck_reported = {};
+    det_stuck_progress = 0;
+    det_progress_since = {};
+    det_last_path = "none";
     gpu_barrier.emplace(num_cores + 1);
     for (std::size_t core = 0; core < num_cores; core++)
         core_data[core].host_thread = std::jthread([this, core](std::stop_token token) {
@@ -279,6 +291,9 @@ void CpuManager::PreemptSingleCore(Kernel::KernelCore& kernel, bool from_running
         if (!deterministic || !Core::Det::RepliesHeld()) {
             kernel.SetIsPhantomModeForSingleCore(true);
             system.CoreTiming().Advance();
+            if (deterministic) {
+                Core::Det::RunDeferred();
+            }
             kernel.SetIsPhantomModeForSingleCore(false);
         }
     }

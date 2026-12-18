@@ -205,7 +205,12 @@ struct KernelCore::Impl {
 
     void CloseServices() {
         std::scoped_lock lk{server_lock};
-        server_managers.clear();
+        if (is_shutting_down.load(std::memory_order_relaxed)) {
+            server_managers.clear();
+            return;
+        }
+        std::erase_if(server_managers,
+                      [](const auto& manager) { return !manager->HasGuestWorkers(); });
     }
 
     void InitializePhysicalCores() {

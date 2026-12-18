@@ -3000,7 +3000,9 @@ private:
 
     void GetOutputInfo(HLERequestContext& ctx) {
         Log(ctx, "output info");
-        WaitDecodeIdle();
+        if (Core::Det::ModeActive()) {
+            NotifyWorker();
+        }
         std::optional<Output> output;
         {
             std::scoped_lock lk{m_mutex};

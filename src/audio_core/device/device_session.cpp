@@ -148,7 +148,9 @@ std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
         det_played = (std::min)(det_played + static_cast<u64>(elapsed) * 48000 / 1'000'000'000,
                                 det_appended.load());
         played_sample_count = det_played + 240 * 5;
-        system.AudioCore().GetAudioManager().RunManagerNow(Event::Type::AudioOutManager);
+        Core::Det::DeferToCpuThread([&system = system] {
+            system.AudioCore().GetAudioManager().RunManagerNow(Event::Type::AudioOutManager);
+        });
         return std::nullopt;
     }
     played_sample_count = stream->GetExpectedPlayedSampleCount();

@@ -30,6 +30,14 @@ std::optional<s64> WallSeconds(Core::System& system);
 
 void ActivateMode(bool multicore);
 
+void Shutdown();
+
+void DeferToCpuThread(std::function<void()>&& task);
+
+void RunDeferred();
+
+u64 NextThreadSeed();
+
 bool HostRequestQueued(const void* request, u64 client_thread_id);
 
 bool HostReplyReady(const void* request, std::function<void()>&& apply);
@@ -96,5 +104,6 @@ void GpuNotePop();
 void GpuNoteResume();
 bool GpuGateEnter(const std::stop_token& stop);
 void GpuQuiescent(bool pending_channels);
+void GpuThreadStopped();
 
 }

@@ -60,8 +60,7 @@ static void ResetThreadContext64(Kernel::Svc::ThreadContext& ctx, u64 stack_top,
     ctx = {};
     ctx.r[0] = arg;
     if (Core::Det::g_mode_requested) {
-        static std::atomic<u64> det_x18_counter{0};
-        u64 z = (det_x18_counter.fetch_add(1, std::memory_order_relaxed) + 1) * 0x9e3779b97f4a7c15ULL;
+        u64 z = Core::Det::NextThreadSeed() * 0x9e3779b97f4a7c15ULL;
         z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
         z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
         ctx.r[18] = (z ^ (z >> 31)) | 1;

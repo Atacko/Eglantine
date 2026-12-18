@@ -263,6 +263,11 @@ void ServerManager::StartAdditionalHostThreads(const char* name, size_t num_thre
     }
 }
 
+bool ServerManager::HasGuestWorkers() {
+    std::scoped_lock lock{m_deferred_list_mutex};
+    return m_guest_workers != 0;
+}
+
 namespace {
 std::atomic<u64> g_loops_started{};
 }
