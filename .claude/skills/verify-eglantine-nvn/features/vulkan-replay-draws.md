@@ -142,6 +142,9 @@ import and memory probes.
   `SKIP("no host query reset: occlusion queries span whole render passes")`,
   `SKIP("VK_EXT_conditional_rendering is not available")`.
 
+The CPU cases in `src/tests/nvn/draw.cpp` check that single-cube views
+select six faces and stay inside the available layers. Run them with `[nvn]`.
+
 ## Coverage status
 
 | Module | Status | Missing | Next test |

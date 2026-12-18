@@ -63,6 +63,11 @@ Run the public NVN tests or a focused tag:
 ./build/bin/tests "[nvn][recorder]"
 ```
 
+For texture binding changes, run `[nvn][compute]`, `[nvn][shaders]` and
+`[nvn][shader-refresh]`. These cover separate texture and sampler tables,
+samplerless fetches and compute cache keys. The draw tests also cover
+cubemap views that specify one cube.
+
 List tests and tags without running them:
 
 ```sh

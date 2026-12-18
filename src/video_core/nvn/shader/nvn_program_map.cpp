@@ -219,13 +219,20 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
         layout.uniform_count = control[0xb1];
         layout.storage_count = control[0xb2];
         layout.texture_count = control[0xb3];
+        layout.separate_texture_count = control[0xb4];
+        layout.separate_sampler_count = control[0xb5];
         layout.image_count = control[0xb6];
         layout.declared_total = ReadU16(control, 0xba);
         layout.uniform_offset = Common::AlignUp(
             layout.push_constant_offset + layout.push_constant_words * 4, ComputeEntryTableAlign);
         layout.storage_offset = layout.uniform_offset + layout.uniform_count * 0x10;
         layout.texture_offset = layout.storage_offset + layout.storage_count * 0x10;
-        layout.image_offset = layout.texture_offset + layout.texture_count * HandleStride;
+        layout.separate_texture_offset =
+            layout.texture_offset + layout.texture_count * HandleStride;
+        layout.separate_sampler_offset =
+            layout.separate_texture_offset + layout.separate_texture_count * HandleStride;
+        layout.image_offset =
+            layout.separate_sampler_offset + layout.separate_sampler_count * HandleStride;
         layout.end_offset = layout.image_offset + layout.image_count * HandleStride;
         layout.total_matches = layout.end_offset == layout.declared_total;
         if (layout.declared_total == 0 && layout.end_offset == layout.push_constant_offset) {
@@ -406,23 +413,23 @@ u32 NvnEnvironment::ReadCbufValue(u32 cbuf_index, u32 cbuf_offset) {
         return (low >> shift) | (high << (32 - shift));
     }
     bool handle_word = false;
+    bool sampler_word = false;
     if (cbuf_index == HandleBank) {
         handle_word = cbuf_offset >= CombinedHandleBase && cbuf_offset < HandleBankEnd;
+        sampler_word = cbuf_offset >= SeparateSamplerBase;
     } else if (cbuf_index >= FirstUniformBank) {
         handle_word = true;
     } else if (cbuf_index == DriverBank && lowered->control.has_compute_counts) {
         const auto& layout = lowered->control.compute;
-        handle_word =
-            (cbuf_offset >= layout.texture_offset &&
-             cbuf_offset < layout.texture_offset + layout.texture_count * HandleStride) ||
-            (cbuf_offset >= layout.image_offset &&
-             cbuf_offset < layout.image_offset + layout.image_count * HandleStride);
+        handle_word = cbuf_offset >= layout.texture_offset &&
+                      cbuf_offset < layout.image_offset + layout.image_count * HandleStride;
+        sampler_word = layout.HandleTables().IsSeparateSampler(cbuf_offset);
     }
     if (!handle_word) {
         return 0;
     }
     const u32 key = RecordHandle({cbuf_index, cbuf_offset});
-    if (cbuf_index == HandleBank && cbuf_offset >= SeparateSamplerBase) {
+    if (sampler_word) {
         return SeparateSamplerWord(key);
     }
     return key;

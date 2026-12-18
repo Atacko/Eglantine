@@ -2161,6 +2161,16 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
   legacy cbuf 0 (`EDEN_NX2_NVN_HLE` off): word 0 = 0x20/0x30/0x70/0xc0/0xf0 for programs whose
   tables end there, word 1 = the dispatch's x group count (18 and 10 seen; DK's legacy dispatches
   all have y = z = 1). Two DK shaders (`agl_common` 16x16x1) read c0+4; the HLE left the header 0.
+- The control section counts the tables in bytes `0xb1` uniform, `0xb2` storage, `0xb3` combined texture,
+  `0xb4` separate texture, `0xb5` separate sampler and `0xb6` image. The bank lays them out in that order,
+  16 bytes per buffer entry and 8 per handle. The declared size (`0xba`) matches this for all 61 distinct
+  layouts found in Elden Ring's memory. Without the `0xb4` and `0xb5` tables, 40 of those layouts put the
+  images at the wrong offset, so post-processing dispatches had no inputs or outputs and the 3D scene was
+  drawn in saturated green and magenta.
+- A separate texture word without a sampler word is a texel fetch or a size query. It is bound with the
+  fallback sampler, in compute and graphics programs.
+- A view whose target is a cubemap has six faces whatever layer count it names (`ViewLayerCount`). Elden
+  Ring passes a count of 1 for its environment cubes.
 - DK's tensor upscaler (agl `NDSR`, 24 compute shaders with HMMA, 8 push words, `EDEN_NX2_TENSOR` unset)
   gets its push words from `nvnCommandBufferPushComputeConstants`: `{0, 0, src_w-1, src_h-1, 0, 0,
   dst_w-1, dst_h-1}` (source and destination rectangles, e.g. 1439x809 -> 2879x1619). All 8 words are

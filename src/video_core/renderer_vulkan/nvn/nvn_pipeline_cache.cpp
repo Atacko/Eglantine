@@ -73,7 +73,8 @@ u64 HashProgramStage(std::span<const u8> control, std::span<const u8> code) {
     }
     u64 control_hash = Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), count);
     if (count > 0x56 && bytes[0x56] == STAGE_COMPUTE) {
-        constexpr std::array<size_t, 7> COMPUTE_FIELDS{0xa9, 0xb1, 0xb2, 0xb3, 0xb6, 0xba, 0xbb};
+        constexpr std::array<size_t, 9> COMPUTE_FIELDS{
+            0xa9, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xba, 0xbb};
         std::array<u8, COMPUTE_FIELDS.size() + 1> layout{};
         layout.back() = control.size() >= VC::ComputeControlBytes;
         for (size_t i = 0; i < COMPUTE_FIELDS.size(); ++i) {

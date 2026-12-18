@@ -237,6 +237,15 @@ struct ComputeHandleTables {
     u32 texture_count{};
     u32 image_offset{};
     u32 image_count{};
+    u32 separate_texture_offset{};
+    u32 separate_texture_count{};
+    u32 separate_sampler_offset{};
+    u32 separate_sampler_count{};
+
+    [[nodiscard]] constexpr bool IsSeparateSampler(u32 offset) const noexcept {
+        return offset >= separate_sampler_offset &&
+               offset < separate_sampler_offset + separate_sampler_count * HandleStride;
+    }
 };
 
 struct HandleClassification {
@@ -257,26 +266,34 @@ struct HandleClassification {
         if (compute == nullptr) {
             return unsupported("handle read from the driver bank");
         }
-        const auto in_table = [offset](u32 base, u32 count) {
-            return offset >= base && offset < base + count * HandleStride;
+        struct Table {
+            HandleSource source;
+            u32 base;
+            u32 count;
         };
-        const bool in_texture = in_table(compute->texture_offset, compute->texture_count);
-        const bool in_image = in_table(compute->image_offset, compute->image_count);
-        const bool texture_table = in_texture;
-        if (in_texture || in_image) {
-            const u32 base = texture_table ? compute->texture_offset : compute->image_offset;
-            if ((offset - base) % HandleStride != 0) {
+        const std::array<Table, 4> tables{{
+            {HandleSource::ComputeTexture, compute->texture_offset, compute->texture_count},
+            {HandleSource::SeparateTexture, compute->separate_texture_offset,
+             compute->separate_texture_count},
+            {HandleSource::SeparateSampler, compute->separate_sampler_offset,
+             compute->separate_sampler_count},
+            {HandleSource::ComputeImage, compute->image_offset, compute->image_count},
+        }};
+        for (const Table& table : tables) {
+            if (offset < table.base || offset >= table.base + table.count * HandleStride) {
+                continue;
+            }
+            if ((offset - table.base) % HandleStride != 0) {
                 return unsupported("misaligned compute handle offset");
             }
-            return {texture_table ? HandleSource::ComputeTexture : HandleSource::ComputeImage,
-                    (offset - base) / HandleStride,
-                    {}};
+            return {table.source, (offset - table.base) / HandleStride, {}};
         }
         return unsupported(fmt::format(
-            "compute handle outside the texture/image tables (textures {}x at {:#x}, images {}x at "
-            "{:#x})",
-            compute->texture_count, compute->texture_offset, compute->image_count,
-            compute->image_offset));
+            "compute handle outside the handle tables (textures {}x at {:#x}, separate textures "
+            "{}x at {:#x}, separate samplers {}x at {:#x}, images {}x at {:#x})",
+            compute->texture_count, compute->texture_offset, compute->separate_texture_count,
+            compute->separate_texture_offset, compute->separate_sampler_count,
+            compute->separate_sampler_offset, compute->image_count, compute->image_offset));
     }
     if (bank == ProgramBank) {
         return unsupported("handle read from the program constant bank");

@@ -203,6 +203,47 @@ TEST_CASE("NVN control section parsing", "[nvn][shaders]") {
         CHECK(image0.source == HandleSource::ComputeImage);
         CHECK(image0.slot == 0);
     }
+    SECTION("separate textures and samplers: the declared totals of Elden Ring's shaders") {
+        struct Case {
+            u8 uniforms, storages, separate_textures, separate_samplers, images;
+            u32 declared_total, image_offset;
+        };
+        for (const Case& c : {Case{1, 0, 2, 3, 2, 0x58, 0x48}, Case{1, 0, 4, 13, 2, 0xb8, 0xa8},
+                              Case{1, 0, 9, 10, 4, 0xd8, 0xb8}, Case{2, 1, 17, 10, 0, 0x118, 0x118},
+                              Case{14, 3, 35, 8, 0, 0x278, 0x278}}) {
+            auto control = MakeControl(5, 0x100, 0x100, 0x100);
+            control[0xb1] = c.uniforms;
+            control[0xb2] = c.storages;
+            control[0xb4] = c.separate_textures;
+            control[0xb5] = c.separate_samplers;
+            control[0xb6] = c.images;
+            control[0xba] = static_cast<u8>(c.declared_total & 0xFF);
+            control[0xbb] = static_cast<u8>(c.declared_total >> 8);
+            const auto parsed = ParseControl(control, error);
+            REQUIRE(parsed.has_value());
+            const auto& layout = parsed->compute;
+            CHECK(layout.image_offset == c.image_offset);
+            CHECK(layout.end_offset == c.declared_total);
+            CHECK(layout.total_matches);
+            const auto tables = layout.HandleTables();
+            const auto texture =
+                ClassifyHandleWord(DriverBank, layout.separate_texture_offset + 8,
+                                   HandleWant::Texture, &tables);
+            CHECK(texture.source == HandleSource::SeparateTexture);
+            CHECK(texture.slot == 1);
+            const auto sampler =
+                ClassifyHandleWord(DriverBank, layout.separate_sampler_offset + 16,
+                                   HandleWant::Texture, &tables);
+            CHECK(sampler.source == HandleSource::SeparateSampler);
+            CHECK(sampler.slot == 2);
+            if (c.images != 0) {
+                const auto image = ClassifyHandleWord(DriverBank, layout.image_offset + 8,
+                                                      HandleWant::Image, &tables);
+                CHECK(image.source == HandleSource::ComputeImage);
+                CHECK(image.slot == 1);
+            }
+        }
+    }
     SECTION("errors are reported, not thrown") {
         CHECK_FALSE(ParseControl(std::vector<u8>(0x20, 0), error));
         CHECK(error.find("control section is 32 bytes") != std::string::npos);
@@ -592,7 +633,9 @@ TEST_CASE("NVN layout reports unsupported handle words", "[nvn][shaders]") {
     CHECK(layout.bindings[0].supported);
     CHECK(layout.bindings[0].slot == 1);
     CHECK_FALSE(layout.bindings[1].supported);
-    CHECK_FALSE(layout.bindings[2].supported);
+    CHECK(layout.bindings[2].supported);
+    CHECK(layout.bindings[2].texture.source == HandleSource::SeparateTexture);
+    CHECK(layout.bindings[2].sampler.source == HandleSource::None);
     CHECK(layout.bindings[3].supported);
     CHECK(layout.bindings[3].texture.source == HandleSource::Combined);
     CHECK(layout.bindings[4].supported);
@@ -600,7 +643,7 @@ TEST_CASE("NVN layout reports unsupported handle words", "[nvn][shaders]") {
     CHECK(layout.bindings[6].supported);
     CHECK(layout.bindings[6].texture.source == HandleSource::Image);
     CHECK_FALSE(layout.bindings[7].supported);
-    CHECK(layout.unsupported_count == 4);
+    CHECK(layout.unsupported_count == 3);
     const auto continued = BuildDescriptorLayout(stages, {.first_binding = 5});
     CHECK(continued.binding_count == layout.binding_count + 5);
     REQUIRE(continued.bindings.size() == layout.bindings.size());
@@ -759,6 +802,37 @@ TEST_CASE("NVN compute layout classifies storage descriptors by driver table", "
 
     const StageInfo bare[] = {{ShaderStage::Compute, info}};
     CHECK_FALSE(BuildDescriptorLayout(bare).AllSupported());
+}
+
+TEST_CASE("NVN compute layout pairs separate textures with samplers", "[nvn][shaders]") {
+    ComputeDriverLayout compute;
+    compute.separate_texture_offset = 0x20;
+    compute.separate_texture_count = 2;
+    compute.separate_sampler_offset = 0x30;
+    compute.separate_sampler_count = 3;
+    compute.image_offset = 0x48;
+    compute.image_count = 2;
+    Shader::Info info;
+    info.texture_descriptors.push_back({Shader::TextureType::Color2D, false, false, false, true,
+                                        DriverBank, 0x28, 0, DriverBank, 0x40, 0, 1, 0});
+    info.texture_descriptors.push_back({Shader::TextureType::Color2D, false, false, false, false,
+                                        DriverBank, 0x20, 0, 0, 0, 0, 1, 0});
+    info.image_descriptors.push_back({Shader::TextureType::Color2D, Shader::ImageFormat::Typeless,
+                                      true, false, false, DriverBank, 0x50, 1, 0});
+    const StageInfo stages[] = {{ShaderStage::Compute, info, &compute}};
+    const auto layout = BuildDescriptorLayout(stages);
+    INFO(DescribeLayout(layout));
+    REQUIRE(layout.bindings.size() == 3);
+    CHECK(layout.AllSupported());
+    CHECK(layout.bindings[0].texture.source == HandleSource::SeparateTexture);
+    CHECK(layout.bindings[0].texture.slot == 1);
+    CHECK(layout.bindings[0].sampler.source == HandleSource::SeparateSampler);
+    CHECK(layout.bindings[0].sampler.slot == 2);
+    CHECK(layout.bindings[1].texture.source == HandleSource::SeparateTexture);
+    CHECK(layout.bindings[1].texture.slot == 0);
+    CHECK(layout.bindings[1].sampler.source == HandleSource::None);
+    CHECK(layout.bindings[2].texture.source == HandleSource::ComputeImage);
+    CHECK(layout.bindings[2].texture.slot == 1);
 }
 
 TEST_CASE("NVN layout rejects ambiguous uniform-buffer handle pairs", "[nvn][shaders]") {

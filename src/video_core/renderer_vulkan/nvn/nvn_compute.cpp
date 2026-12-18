@@ -51,6 +51,8 @@ void DrawContext::FillComputeBank(const VC::ComputeDriverLayout& layout, u8* out
         .textures = bound.combined,
         .images = bound.image,
         .group_counts = compute_groups,
+        .separate_textures = bound.separate_texture,
+        .separate_samplers = bound.separate_sampler,
     };
     VC::FillComputeDriverBank(layout, inputs, std::span<u8>{out, DRIVER_BANK_SIZE});
 }

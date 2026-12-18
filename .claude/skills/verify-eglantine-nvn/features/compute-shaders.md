@@ -36,6 +36,8 @@ with wrong arithmetic, memory or binding mapping.
 
 ## Tests, tags, and files
 
+- `[nvn][compute]`, `[nvn][shaders]` and `[nvn][shader-refresh]` cover separate
+  texture and sampler table placement, samplerless reads and cache identity.
 - `src/tests/nvn/compute.cpp`: `[nvn][compute]` compute window and driver bank
   layout, legacy window equivalence, colliding storage slots.
 - `src/tests/nvn/compute_legacy.cpp`: `[nvn][compute]` legacy dynamic bank

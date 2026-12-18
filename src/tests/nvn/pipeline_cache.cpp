@@ -291,6 +291,10 @@ Disk::ComputePipelineRecord MakeCompute(const Disk::ContentId& shader) {
     record.compute_layout.storage_count = 1;
     record.compute_layout.texture_offset = 0x40;
     record.compute_layout.texture_count = 3;
+    record.compute_layout.separate_texture_offset = 0x58;
+    record.compute_layout.separate_texture_count = 4;
+    record.compute_layout.separate_sampler_offset = 0x78;
+    record.compute_layout.separate_sampler_count = 5;
     record.compute_layout.image_offset = 0x58;
     record.compute_layout.image_count = 1;
     record.compute_layout.end_offset = 0x60;
@@ -447,7 +451,7 @@ TEST_CASE("Shader cache identity includes the compute driver bank layout",
     control[0x56] = static_cast<u8>(VC::ShaderStage::Compute);
     const std::vector<u8> code = PatternBytes(0x100, 9);
     const u64 base = HashOf(control, code);
-    for (const size_t offset : {0xa9, 0xb1, 0xb2, 0xb3, 0xb6, 0xba, 0xbb}) {
+    for (const size_t offset : {0xa9, 0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xba, 0xbb}) {
         INFO("control offset " << offset);
         auto changed = control;
         changed[offset] = 1;
@@ -607,6 +611,9 @@ TEST_CASE("Disk cache records round trip", "[nvn]") {
     REQUIRE(compute.shared_memory_size == 2048);
     REQUIRE(compute.compute_layout.uniform_offset == 0x10);
     REQUIRE(compute.compute_layout.image_count == 1);
+    REQUIRE(compute.compute_layout.separate_texture_count == 4);
+    REQUIRE(compute.compute_layout.separate_sampler_offset == 0x78);
+    REQUIRE(compute.compute_layout.separate_sampler_count == 5);
     REQUIRE(compute.compute_layout.total_matches);
     REQUIRE(compute.compute_layout.declared_total == 0x60);
 }

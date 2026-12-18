@@ -46,6 +46,10 @@ struct ComputeDriverLayout {
     u32 storage_count{};
     u32 texture_offset{};
     u32 texture_count{};
+    u32 separate_texture_offset{};
+    u32 separate_texture_count{};
+    u32 separate_sampler_offset{};
+    u32 separate_sampler_count{};
     u32 image_offset{};
     u32 image_count{};
     u32 end_offset{};
@@ -53,7 +57,10 @@ struct ComputeDriverLayout {
     bool total_matches{};
 
     [[nodiscard]] ComputeHandleTables HandleTables() const noexcept {
-        return {texture_offset, texture_count, image_offset, image_count};
+        return {texture_offset,          texture_count,
+                image_offset,            image_count,
+                separate_texture_offset, separate_texture_count,
+                separate_sampler_offset, separate_sampler_count};
     }
     [[nodiscard]] bool operator==(const ComputeDriverLayout&) const noexcept = default;
 };

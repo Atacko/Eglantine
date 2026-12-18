@@ -22,9 +22,9 @@ u32 TableCapacity(HandleSource source, const ComputeHandleTables* compute) {
     case HandleSource::Combined:
         return CombinedHandleSlots;
     case HandleSource::SeparateTexture:
-        return SeparateTextureSlots;
+        return compute != nullptr ? compute->separate_texture_count : SeparateTextureSlots;
     case HandleSource::SeparateSampler:
-        return SeparateSamplerSlots;
+        return compute != nullptr ? compute->separate_sampler_count : SeparateSamplerSlots;
     case HandleSource::Image:
         return ImageHandleSlots;
     case HandleSource::ComputeTexture:
@@ -86,13 +86,8 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
                                     HandleSourceName(secondary.source)));
         }
     } else {
-        switch (primary.source) {
-        case HandleSource::SeparateTexture:
-            return fail("separate texture handle without a sampler word (constant sampler id?)");
-        case HandleSource::SeparateSampler:
+        if (primary.source == HandleSource::SeparateSampler) {
             return fail("sampler word without a texture word");
-        default:
-            break;
         }
         result.texture = primary_ref;
     }

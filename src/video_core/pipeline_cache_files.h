@@ -9,7 +9,7 @@
 
 namespace VideoCommon {
 
-inline constexpr u32 NVN_PIPELINE_CACHE_VERSION = 19;
+inline constexpr u32 NVN_PIPELINE_CACHE_VERSION = 20;
 inline constexpr u32 NVN_DRIVER_CACHE_VERSION = 1;
 
 inline constexpr std::array<char, 8> NVN_PIPELINE_CACHE_MAGIC{'N', 'V', 'N', 'P',

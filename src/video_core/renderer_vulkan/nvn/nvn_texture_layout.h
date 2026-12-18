@@ -25,6 +25,17 @@ enum class TexTarget : s32 {
     Buffer = 10,
 };
 
+inline constexpr u32 CUBE_FACES = 6;
+
+[[nodiscard]] constexpr u32 ViewLayerCount(TexTarget target, bool set_layers, u32 view_layers,
+                                           u32 base_layer, u32 total_layers) noexcept {
+    const u32 available = total_layers > base_layer ? total_layers - base_layer : 1;
+    const u32 wanted = target == TexTarget::Cubemap       ? CUBE_FACES
+                       : set_layers && view_layers != 0 ? view_layers
+                                                        : total_layers;
+    return wanted < available ? wanted : available;
+}
+
 namespace TexFlag {
 constexpr s32 Image = 0x04;
 constexpr s32 Compressible = 0x08;
