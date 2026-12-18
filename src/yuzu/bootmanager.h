@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <utility>
@@ -117,18 +118,23 @@ public:
 
     void Exit();
 
+    void AdvanceGuestGeneration();
+    u64 GuestGeneration() const;
+
 public slots:
     void OnFramebufferSizeChanged();
 
 signals:
     void Closed();
     void FirstFrameDisplayed();
-    void ExecuteProgramSignal(std::size_t program_index);
-    void ExitSignal();
+    void ExecuteProgramSignal(std::size_t program_index, u64 guest_generation);
+    void ExitSignal(u64 guest_generation);
     void MouseActivity();
     void TasPlaybackStateChanged();
 
 private:
+    std::atomic<u64> guest_generation{0};
+
     void TouchBeginEvent(const QTouchEvent* event);
     void TouchUpdateEvent(const QTouchEvent* event);
     void TouchEndEvent();

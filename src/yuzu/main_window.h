@@ -235,6 +235,8 @@ public slots:
     void OnLoadComplete();
     void OnExecuteProgram(std::size_t program_index);
     void OnExit();
+    void OnGuestExecuteProgram(std::size_t program_index, u64 guest_generation);
+    void OnGuestExit(u64 guest_generation);
     void OnSaveConfig();
     void AmiiboSettingsShowDialog(const Core::Frontend::CabinetParameters& parameters,
                                   std::shared_ptr<Service::NFC::NfcDevice> nfp_device);

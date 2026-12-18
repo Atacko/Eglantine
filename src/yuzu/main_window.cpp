@@ -4761,9 +4761,15 @@ void MainWindow::StartSaveStateTask(bool is_save, const std::filesystem::path& p
 
     statusBar()->showMessage(busy_text);
 
-    savestate_watcher.setFuture(QtConcurrent::run([is_save, path] {
-        return is_save ? QtCommon::system->WriteSaveState(path)
-                       : QtCommon::system->ReadSaveState(path);
+    savestate_watcher.setFuture(QtConcurrent::run([is_save, path, window = render_window] {
+        if (is_save) {
+            return QtCommon::system->WriteSaveState(path);
+        }
+        const auto result = QtCommon::system->ReadSaveState(path);
+        if (result == Core::SaveState::Result::Success) {
+            window->AdvanceGuestGeneration();
+        }
+        return result;
     }));
 }
 
@@ -4989,6 +4995,22 @@ void MainWindow::OnExecuteProgram(std::size_t program_index) {
     LOG_DEBUG(Frontend, "ExecuteProgram booting from path: {}", filename.toStdString());
 
     BootGame(filename, params);
+}
+
+void MainWindow::OnGuestExecuteProgram(std::size_t program_index, u64 guest_generation) {
+    if (guest_generation != render_window->GuestGeneration()) {
+        LOG_INFO(Frontend, "Dropping an ExecuteProgram request from before the loaded state");
+        return;
+    }
+    OnExecuteProgram(program_index);
+}
+
+void MainWindow::OnGuestExit(u64 guest_generation) {
+    if (guest_generation != render_window->GuestGeneration()) {
+        LOG_INFO(Frontend, "Dropping an exit request from before the loaded state");
+        return;
+    }
+    OnExit();
 }
 
 void MainWindow::OnExit() {
