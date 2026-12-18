@@ -845,13 +845,15 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
                     return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
                                                                   : GPUVAddr{};
                 };
-                const u32 raw = VideoCommon::TextureHandleCache::Enabled()
+                const bool cacheable{VideoCommon::TextureHandleCache::Enabled() &&
+                                     desc.count == 1};
+                const u32 raw = cacheable
                                     ? handle_caches[stage][desc.handle_program].Evaluate(
                                           info, desc.handle_program, *gpu_memory, cbuf_address,
-                                          device.GetStorageBufferAlignment())
+                                          device.GetStorageBufferAlignment(), index)
                                     : VideoCommon::EvaluateTextureHandle(
                                           info, desc.handle_program, *gpu_memory, cbuf_address,
-                                          device.GetStorageBufferAlignment());
+                                          device.GetStorageBufferAlignment(), index);
                 return TexturePair(raw, via_header_index);
             }
             ASSERT(cbufs[desc.cbuf_index].enabled);
@@ -901,6 +903,24 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
             }
         }
         for (const auto& desc : info.texture_descriptors) {
+            if (desc.count > 1 && desc.handle_program != ~0U) {
+                const auto cbuf_address = [&](u32 cbuf) -> GPUVAddr {
+                    return cbuf < cbufs.size() && cbufs[cbuf].enabled ? cbufs[cbuf].address
+                                                                  : GPUVAddr{};
+                };
+                VideoCommon::EvaluateTextureHandles(
+                    info, desc.handle_program, *gpu_memory, cbuf_address,
+                    device.GetStorageBufferAlignment(), desc.count, [&](u32, u32 raw) {
+                        const auto handle{TexturePair(raw, via_header_index)};
+                        views.push_back({handle.first});
+                        if (handle.second != last_sampler_handle) {
+                            last_sampler_handle = handle.second;
+                            last_sampler = texture_cache.GetSamplerId(handle.second, false);
+                        }
+                        samplers.push_back(last_sampler);
+                    });
+                continue;
+            }
             for (u32 index = 0; index < desc.count; ++index) {
                 const auto handle{read_handle(desc, index)};
                 views.push_back({handle.first});
