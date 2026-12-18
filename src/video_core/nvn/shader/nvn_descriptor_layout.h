@@ -41,13 +41,18 @@ struct HandleRef {
     u32 slot{};
     u32 bank{};
     u32 byte_offset{};
+    u32 element_stride{HandleStride};
+    bool per_element{true};
 
     auto operator<=>(const HandleRef&) const = default;
 };
 
 [[nodiscard]] constexpr HandleRef HandleElement(HandleRef ref, u32 index) noexcept {
-    ref.byte_offset += index * HandleStride;
-    if (ref.source != HandleSource::UniformBuffer) {
+    if (!ref.per_element) {
+        return ref;
+    }
+    ref.byte_offset += index * ref.element_stride;
+    if (ref.source != HandleSource::UniformBuffer && ref.source != HandleSource::Program) {
         ref.slot += index;
     }
     return ref;
@@ -109,6 +114,7 @@ struct DescriptorLayout {
     bool stores_raw_global_memory{};
     bool raw_stores_written_through{};
     bool requires_guest_warp{};
+    bool uses_cooperative_matrix{};
     bool uses_bindless_table{};
     u32 bindless_types_mask{};
     u32 unsupported_count{};

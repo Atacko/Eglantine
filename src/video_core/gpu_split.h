@@ -106,6 +106,7 @@ public:
 
     using Effect = SplitWriteTracker::Effect;
     using WriteKind = SplitWriteTracker::WriteKind;
+    static constexpr u64 FastDrawNeutral = u64{1} << 63;
     static bool WritePipeEnabled();
     void StateMethodRun(Tegra::Engines::EngineInterface* engine, u32 method, const u32* arguments,
                         u32 count, Effect effect);
@@ -215,11 +216,11 @@ public:
     }
 
     template <typename Func>
-    void Defer(const Func& func, Effect effect = Effect::Unknown) {
+    void Defer(const Func& func, Effect effect = Effect::Unknown, u64 flags = 0) {
         static_assert(std::is_trivially_copyable_v<Func> && alignof(Func) <= alignof(u64));
         constexpr size_t payload = (sizeof(Func) + sizeof(u64) - 1) / sizeof(u64);
         u64* const entry = Reserve(2 + payload);
-        entry[0] = static_cast<u64>(Kind::Call) | (u64{payload} << 8);
+        entry[0] = static_cast<u64>(Kind::Call) | flags | (u64{payload} << 8);
         entry[1] = reinterpret_cast<u64>(&CallThunk<Func>);
         std::memcpy(entry + 2, &func, sizeof(Func));
         Commit(2 + payload, effect);

@@ -175,7 +175,8 @@ bool DmaPusher::Step() {
                              address = GPUVAddr{dma_state.dma_get}, bytes = words * sizeof(u32)] {
                                 engine_state->current_dirty = memory->IsMemoryDirty(address, bytes);
                             },
-                            VideoCommon::GpuSplit::Effect::None);
+                            VideoCommon::GpuSplit::Effect::None,
+                            VideoCommon::GpuSplit::FastDrawNeutral);
                     }
                 } else {
                     engine_state->current_dirty = memory_manager.IsMemoryDirty(dma_state.dma_get, words * sizeof(u32));

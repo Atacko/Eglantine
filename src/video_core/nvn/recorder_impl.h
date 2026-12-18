@@ -488,8 +488,8 @@ struct Recorder::Impl {
     static constexpr u64 BUFFER_SPAN_CHUNK_SHIFT = 20;
     static constexpr u64 BUFFER_SPAN_LARGE_LIMIT = u64{16} << 20;
     std::shared_mutex buffer_spans_mutex;
-    std::unordered_map<u64, std::vector<BufferSpan>> buffer_span_chunks;
-    std::vector<BufferSpan> buffer_spans_large;
+    std::unordered_map<u64, std::unordered_map<u64, BufferSpan>> buffer_span_chunks;
+    std::unordered_map<u64, BufferSpan> buffer_spans_large;
     [[nodiscard]] u32 BufferBytesFrom(u64 address);
     Slab<ProgramObject> programs{ObjectKind::Program};
     Slab<SyncObject> syncs{ObjectKind::Sync};

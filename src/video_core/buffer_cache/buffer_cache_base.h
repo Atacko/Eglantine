@@ -690,6 +690,17 @@ public:
     mutable std::array<ResolvedStorageAddrCacheEntry, ResolvedStorageAddrCacheSize>
         resolved_storage_addr_cache{};
 
+    struct FindMemo {
+        u64 page{~u64{0}};
+        u64 deletions{};
+        DAddr begin{};
+        DAddr end{};
+        BufferId buffer_id{};
+        bool sparse_compatible{};
+    };
+    std::array<FindMemo, 256> find_memos{};
+    u64 buffer_deletions = 0;
+
 private:
     template <typename Mask, typename Func>
     static void ForEachEnabledBit(Mask enabled_mask, Func&& func) {

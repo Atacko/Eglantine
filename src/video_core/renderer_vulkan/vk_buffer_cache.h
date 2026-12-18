@@ -130,6 +130,10 @@ public:
         return master_semaphore.CurrentTick();
     }
 
+    bool AnyVertexRepacked() const {
+        return vertex_repack_mask != 0;
+    }
+
     bool IsFree(u64 tick);
 
     void Wait(u64 tick);

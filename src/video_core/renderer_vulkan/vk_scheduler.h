@@ -157,6 +157,14 @@ public:
         return state.renderpass != VK_NULL_HANDLE;
     }
 
+    [[nodiscard]] GraphicsPipeline* BoundGraphicsPipeline() const noexcept {
+        return state.graphics_pipeline;
+    }
+
+    [[nodiscard]] u64 RenderPassSerial() const noexcept {
+        return render_pass_serial;
+    }
+
     bool UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
         if (state.graphics_pipeline == pipeline && !state.needs_state_enable_refresh) [[likely]] {
             return false;
@@ -504,6 +512,7 @@ private:
         alignas(std::max_align_t) std::array<u8, 0x8000> data{};
     };
 
+    u64 render_pass_serial{};
     struct State {
         VkRenderPass renderpass{};
         VkFramebuffer framebuffer{};
