@@ -1240,7 +1240,7 @@ bool TextureCache<P>::RescaleRenderTargets() {
             }
             check_rescale(color_buffer_id, tmp_color_images[index]);
         }
-        if (flags[Dirty::ZetaBuffer] || force) {
+        if (flags[Dirty::ZetaBuffer] || force || depth_target_padded) {
             flags[Dirty::ZetaBuffer] = false;
             BindRenderTarget(&render_targets.depth_buffer_id, FindDepthBuffer());
         }
@@ -4307,6 +4307,7 @@ ImageViewId TextureCache<P>::FindColorBuffer(size_t index) {
 template <class P>
 ImageViewId TextureCache<P>::FindDepthBuffer() {
     const auto& regs = maxwell3d->regs;
+    depth_target_padded = false;
     if (!regs.zeta_enable) {
         return ImageViewId{};
     }
@@ -4318,7 +4319,12 @@ ImageViewId TextureCache<P>::FindDepthBuffer() {
     if constexpr (requires { runtime.DepthSampleMode(regs); }) {
         samples = runtime.DepthSampleMode(regs);
     }
-    const ImageInfo info(regs.zeta, regs.zeta_size, samples);
+    ImageInfo info(regs.zeta, regs.zeta_size, samples);
+    depth_target_padded = IsPaddedSquare(info);
+    const u32 clip_right = regs.surface_clip.x.Value() + regs.surface_clip.width.Value();
+    if (depth_target_padded && clip_right <= info.size.height) {
+        info.size.width = info.size.height;
+    }
     return FindRenderTargetView(info, gpu_addr);
 }
 
