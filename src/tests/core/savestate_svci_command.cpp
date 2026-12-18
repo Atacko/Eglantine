@@ -9,6 +9,7 @@
 #include "common/common_types.h"
 #include "core/savestate/service_inventory.h"
 
+using Core::SaveState::ServiceInventory::EncodedCmifArgumentU64;
 using Core::SaveState::ServiceInventory::EncodedCommandMatches;
 
 namespace {
@@ -60,4 +61,34 @@ TEST_CASE("SVCI replay refuses control, close and malformed buffers", "[savestat
     REQUIRE_FALSE(EncodedCommandMatches(std::vector<u32>{0x00000004, 0x00000008, 0, 0, 0, 0, 0},
                                         0, false, false));
     REQUIRE_FALSE(EncodedCommandMatches(std::vector<u32>{}, 0, false, false));
+}
+
+TEST_CASE("SVCI replay refuses layouts that run past the command buffer", "[savestate]") {
+    auto c_past_end = CmifRequest(0);
+    c_past_end[1] = 0x000003ff | (2u << 10);
+    REQUIRE_FALSE(EncodedCommandMatches(c_past_end, 0, false, false));
+
+    auto c_inside = CmifRequest(0);
+    c_inside[1] = 0x00000008 | (2u << 10);
+    REQUIRE(EncodedCommandMatches(c_inside, 0, false, false));
+
+    const std::vector<u32> descriptors_past_end{0xfff00004, 0x00000008};
+    REQUIRE_FALSE(EncodedCommandMatches(descriptors_past_end, 0, false, false));
+
+    std::vector<u32> tipc_c_past_end{16 + 3, 0x000003ff | (2u << 10)};
+    REQUIRE_FALSE(EncodedCommandMatches(tipc_c_past_end, 3, true, false));
+}
+
+TEST_CASE("SVCI replay reads CMIF arguments after the command", "[savestate]") {
+    const std::vector<u32> plain{0x00000004, 0x00000010, 0, 0, Sfci, 0, 51, 0,
+                                 1,          0,          0x89abcdef, 0x01234567};
+    REQUIRE(EncodedCmifArgumentU64(plain, false, 8) == 0x0123456789abcdefULL);
+    REQUIRE(EncodedCmifArgumentU64(plain, false, 0) == 1);
+    REQUIRE_FALSE(EncodedCmifArgumentU64(plain, false, 2).has_value());
+    REQUIRE_FALSE(EncodedCmifArgumentU64(plain, false, 220).has_value());
+
+    const std::vector<u32> domain{0x00000004, 0x00000014, 0, 0, 1, 7, 0, 0, Sfci, 0, 51, 0,
+                                  1,          0,          0x89abcdef, 0x01234567};
+    REQUIRE(EncodedCmifArgumentU64(domain, true, 8) == 0x0123456789abcdefULL);
+    REQUIRE_FALSE(EncodedCmifArgumentU64(std::vector<u32>{16 + 3, 0}, false, 0).has_value());
 }

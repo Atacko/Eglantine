@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -24,5 +25,8 @@ Result Load(Core::System& system, Common::SaveState::Archive& ar, u32 version,
 void ClearValidated();
 [[nodiscard]] bool EncodedCommandMatches(std::span<const u32> cmd_buf, u32 command_id, bool is_tipc,
                                          bool is_domain_request);
+[[nodiscard]] std::optional<u64> EncodedCmifArgumentU64(std::span<const u32> cmd_buf,
+                                                        bool is_domain_request,
+                                                        std::size_t byte_offset);
 
 }

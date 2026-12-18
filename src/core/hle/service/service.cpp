@@ -282,6 +282,34 @@ bool IsReplayableCreationCommand(std::string_view service_name, u32 command, boo
     if (service_name == "nvdrv" || service_name.starts_with("nvdrv:") || service_name == "nx2:nvsrv") {
         return !is_tipc && command == 4;
     }
+    if (service_name == "fsp-srv") {
+        switch (command) {
+        case 2:
+        case 7:
+        case 18:
+        case 51:
+        case 53:
+        case 61:
+        case 62:
+        case 83:
+        case 200:
+        case 202:
+        case 203:
+        case 205:
+        case 1200:
+            return !is_tipc;
+        default:
+            return false;
+        }
+    }
+    if (service_name == "IFileSystem") {
+        return !is_tipc && (command == 8 || command == 9);
+    }
+    if (service_name == "IFile" || service_name == "IDirectory" || service_name == "IStorage" ||
+        service_name == "ISaveDataInfoReader" || service_name == "IMultiCommitManager" ||
+        service_name == "ISaveDataTransferProhibiter") {
+        return false;
+    }
     return true;
 }
 

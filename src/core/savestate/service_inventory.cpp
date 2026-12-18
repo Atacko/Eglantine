@@ -808,6 +808,19 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
                           n.node_id, parent_it->second->name, n.request.command_id);
                 return Result::Unsupported;
             }
+            if (parent_it->second->name == "fsp-srv" &&
+                (n.request.command_id == 51 || n.request.command_id == 53)) {
+                const auto save_program = EncodedCmifArgumentU64(
+                    n.request.cmd_buf, n.request.is_domain_request != 0, 8);
+                const u64 program_id = process->GetProgramId();
+                if (!save_program || (*save_program != 0 && *save_program != program_id)) {
+                    LOG_ERROR(Core,
+                              "Save state: SVCI creation node {} opens save data of program {:#x}, "
+                              "not this program {:#x}",
+                              n.node_id, save_program.value_or(0), program_id);
+                    return Result::Unsupported;
+                }
+            }
             if (n.result_kind < static_cast<u8>(Service::IpcResultKind::DomainObject) ||
                 n.result_kind > static_cast<u8>(Service::IpcResultKind::MoveEvent)) {
                 LOG_ERROR(Core, "Save state: SVCI node {} has unknown result_kind {}", n.node_id,
@@ -2174,6 +2187,74 @@ Result Save(Core::System& system, Archive& ar) {
     return result;
 }
 
+Result SyncSameBootEvents(Core::System& system, const ServiceInventorySnapshot& snapshot,
+                          bool apply) {
+    auto* process = system.ApplicationProcess();
+    if (process == nullptr) {
+        return Result::NoApplication;
+    }
+    auto& kernel = system.Kernel();
+    auto& handle_table = process->GetHandleTable();
+    const u16 event_token = Kernel::KEvent::GetStaticTypeObj().GetClassToken();
+    const u16 readable_token = Kernel::KReadableEvent::GetStaticTypeObj().GetClassToken();
+    const auto resolve = [&](u32 handle, bool is_event) -> Kernel::KEvent* {
+        if (is_event) {
+            auto event = handle_table.GetObject<Kernel::KEvent>(kernel, handle);
+            return event.IsNull() ? nullptr : event.GetPointerUnsafe();
+        }
+        auto readable = handle_table.GetObject<Kernel::KReadableEvent>(kernel, handle);
+        return readable.IsNull() ? nullptr : readable->GetParent();
+    };
+    std::vector<std::pair<Kernel::KEvent*, bool>> targets;
+    for (const auto& o : snapshot.kernel_objects) {
+        if (o.class_token != event_token && o.class_token != readable_token) {
+            continue;
+        }
+        auto* event = resolve(o.handle, o.class_token == event_token);
+        if (event == nullptr) {
+            LOG_ERROR(Core, "Save state: SVCI same-boot load: event handle {:#x} ({}) is gone",
+                      o.handle, o.type_name);
+            return Result::LayoutMismatch;
+        }
+        targets.emplace_back(event, o.is_signaled != 0);
+    }
+    for (const auto& eg : snapshot.event_groups) {
+        if (eg.handles.empty()) {
+            continue;
+        }
+        auto* event = resolve(eg.handles.front().handle, eg.handles.front().is_event != 0);
+        if (event == nullptr) {
+            LOG_ERROR(Core, "Save state: SVCI same-boot load: event handle {:#x} ({}) is gone",
+                      eg.handles.front().handle, eg.handles.front().type_name);
+            return Result::LayoutMismatch;
+        }
+        targets.emplace_back(event, eg.is_signaled != 0);
+    }
+    if (!apply) {
+        return Result::Success;
+    }
+    size_t changed = 0;
+    for (const auto& [event, signaled] : targets) {
+        bool now_signaled = false;
+        {
+            Kernel::KScopedSchedulerLock lk{kernel};
+            now_signaled = event->GetReadableEvent().IsSignaled(kernel);
+        }
+        if (now_signaled == signaled) {
+            continue;
+        }
+        ++changed;
+        if (signaled) {
+            void(event->Signal(kernel));
+        } else {
+            void(event->Clear(kernel));
+        }
+    }
+    LOG_INFO(Core, "Save state: SVCI same-boot load: {} of {} events set back to their saved state",
+             changed, targets.size());
+    return Result::Success;
+}
+
 Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& ctx) {
     ServiceInventorySnapshot snapshot{};
     if (const Result result = SerializeSnapshot(ar, snapshot, version);
@@ -2182,7 +2263,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     if (!ctx.fresh_boot) {
-        return Result::Success;
+        return SyncSameBootEvents(system, snapshot, ctx.phase != LoadPhase::Validate);
     }
 
     if (version < 2) {
@@ -2245,22 +2326,21 @@ void ClearValidated() {
     g_validated.reset();
 }
 
-bool EncodedCommandMatches(std::span<const u32> cmd_buf, u32 command_id, bool is_tipc,
-                           bool is_domain_request) {
+namespace {
+
+struct DecodedRequest {
     std::array<u32, IPC::COMMAND_BUFFER_LENGTH> words{};
+    bool is_tipc = false;
+    u32 command_id = 0;
+    std::size_t command_word = 0;
+};
+
+std::optional<DecodedRequest> DecodeRequest(std::span<const u32> cmd_buf, bool is_domain_request) {
+    DecodedRequest decoded{};
+    auto& words = decoded.words;
     std::copy_n(cmd_buf.begin(), (std::min)(cmd_buf.size(), words.size()), words.begin());
     IPC::CommandHeader header{};
     std::memcpy(&header, words.data(), sizeof(header));
-    if (header.IsTipc()) {
-        return is_tipc && !is_domain_request &&
-               static_cast<u32>(header.type.Value()) -
-                       static_cast<u32>(IPC::CommandType::TIPC_CommandRegion) ==
-                   command_id;
-    }
-    if (is_tipc || (header.type.Value() != IPC::CommandType::Request &&
-                             header.type.Value() != IPC::CommandType::RequestWithContext)) {
-        return false;
-    }
     std::size_t offset = sizeof(header) / sizeof(u32);
     if (header.enable_handle_descriptor) {
         IPC::HandleDescriptorHeader handles{};
@@ -2272,25 +2352,75 @@ bool EncodedCommandMatches(std::span<const u32> cmd_buf, u32 command_id, bool is
               (header.num_buf_a_descriptors + header.num_buf_b_descriptors +
                header.num_buf_w_descriptors) *
                   3;
+    if (offset > words.size()) {
+        return std::nullopt;
+    }
+    const auto c_flags = static_cast<u32>(header.buf_c_descriptor_flags.Value());
+    const auto inline_flags =
+        static_cast<u32>(IPC::CommandHeader::BufferDescriptorCFlag::InlineDescriptor);
+    const std::size_t c_count =
+        c_flags <= inline_flags ? 0 : (c_flags == inline_flags + 1 ? 1 : c_flags - 2);
+    if (c_count != 0 && offset + header.data_size + c_count * 2 > words.size()) {
+        return std::nullopt;
+    }
+    if (header.IsTipc()) {
+        if (is_domain_request) {
+            return std::nullopt;
+        }
+        decoded.is_tipc = true;
+        decoded.command_id = static_cast<u32>(header.type.Value()) -
+                             static_cast<u32>(IPC::CommandType::TIPC_CommandRegion);
+        return decoded;
+    }
+    if (header.type.Value() != IPC::CommandType::Request &&
+        header.type.Value() != IPC::CommandType::RequestWithContext) {
+        return std::nullopt;
+    }
     offset = (offset + 3) & ~std::size_t{3};
     if (is_domain_request) {
         if (offset + sizeof(IPC::DomainMessageHeader) / sizeof(u32) > words.size()) {
-            return false;
+            return std::nullopt;
         }
         IPC::DomainMessageHeader domain{};
         std::memcpy(&domain, &words[offset], sizeof(domain));
         if (domain.command.Value() != IPC::DomainMessageHeader::CommandType::SendMessage) {
-            return false;
+            return std::nullopt;
         }
         offset += sizeof(domain) / sizeof(u32);
     }
     if (offset + sizeof(IPC::DataPayloadHeader) / sizeof(u32) >= words.size()) {
-        return false;
+        return std::nullopt;
     }
     IPC::DataPayloadHeader payload{};
     std::memcpy(&payload, &words[offset], sizeof(payload));
     offset += sizeof(payload) / sizeof(u32);
-    return payload.magic == Common::MakeMagic('S', 'F', 'C', 'I') && words[offset] == command_id;
+    if (payload.magic != Common::MakeMagic('S', 'F', 'C', 'I')) {
+        return std::nullopt;
+    }
+    decoded.command_id = words[offset];
+    decoded.command_word = offset;
+    return decoded;
+}
+
+}
+
+bool EncodedCommandMatches(std::span<const u32> cmd_buf, u32 command_id, bool is_tipc,
+                           bool is_domain_request) {
+    const auto decoded = DecodeRequest(cmd_buf, is_domain_request);
+    return decoded && decoded->is_tipc == is_tipc && decoded->command_id == command_id;
+}
+
+std::optional<u64> EncodedCmifArgumentU64(std::span<const u32> cmd_buf, bool is_domain_request,
+                                          std::size_t byte_offset) {
+    const auto decoded = DecodeRequest(cmd_buf, is_domain_request);
+    if (!decoded || decoded->is_tipc || byte_offset % sizeof(u32) != 0) {
+        return std::nullopt;
+    }
+    const std::size_t word = decoded->command_word + 2 + byte_offset / sizeof(u32);
+    if (word + 1 >= decoded->words.size()) {
+        return std::nullopt;
+    }
+    return u64{decoded->words[word]} | (u64{decoded->words[word + 1]} << 32);
 }
 
 }
