@@ -297,6 +297,61 @@ void MemoryManager::ReportInvalidAddress(GPUVAddr gpu_addr, DAddr device_addr) {
               device_addr);
 }
 
+std::optional<DAddr> MemoryManager::TranslatePage(GPUVAddr gpu_addr) const {
+    struct alignas(32) TlbEntry {
+        u64 owner{};
+        u64 serial{};
+        u64 page{};
+        DAddr base{};
+    };
+    static constexpr size_t BigTlbSize = 512;
+    static constexpr size_t SmallTlbSize = 1024;
+    static thread_local std::array<TlbEntry, BigTlbSize> big_tlb{};
+    static thread_local std::array<TlbEntry, SmallTlbSize> small_tlb{};
+    const u64 owner = static_cast<u64>(unique_identifier) + 1;
+    const u64 serial = map_serial.load(std::memory_order_acquire);
+    const u64 big_page = gpu_addr >> big_page_bits;
+    TlbEntry& big_slot =
+        big_tlb[static_cast<size_t>((big_page ^ (big_page >> 9)) & (BigTlbSize - 1))];
+    if (big_slot.owner == owner && big_slot.serial == serial && big_slot.page == big_page) {
+        return big_slot.base + (gpu_addr & big_page_mask);
+    }
+    const u64 small_page = gpu_addr >> page_bits;
+    TlbEntry& small_slot =
+        small_tlb[static_cast<size_t>((small_page ^ (small_page >> 10)) & (SmallTlbSize - 1))];
+    if (small_slot.owner == owner && small_slot.serial == serial &&
+        small_slot.page == small_page) {
+        return small_slot.base + (gpu_addr & page_mask);
+    }
+    if (GetEntry(gpu_addr, true) == EntryType::Mapped) {
+        const size_t index = PageEntryIndex(gpu_addr, true);
+        const DAddr base = DAddr(big_page_table_dev[index]) << cpu_page_bits;
+        const DAddr device_addr = base + (gpu_addr & big_page_mask);
+        if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
+            ReportInvalidAddress(gpu_addr, device_addr);
+            return std::nullopt;
+        }
+        if (map_serial.load(std::memory_order_acquire) == serial) {
+            big_slot = {owner, serial, big_page, base};
+        }
+        return device_addr;
+    }
+    if (GetEntry(gpu_addr, false) != EntryType::Mapped) {
+        return std::nullopt;
+    }
+    const size_t index = PageEntryIndex(gpu_addr, false);
+    const DAddr base = DAddr(page_table[index]) << cpu_page_bits;
+    const DAddr device_addr = base + (gpu_addr & page_mask);
+    if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
+        ReportInvalidAddress(gpu_addr, device_addr);
+        return std::nullopt;
+    }
+    if (map_serial.load(std::memory_order_acquire) == serial) {
+        small_slot = {owner, serial, small_page, base};
+    }
+    return device_addr;
+}
+
 std::optional<DAddr> MemoryManager::CachedAddress(GPUVAddr gpu_addr, u64 serial) const {
     struct CachedPage {
         u64 owner;

@@ -271,21 +271,7 @@ private:
         return static_cast<EntryType>((word >> (2 * (page % 32))) & 3);
     }
 
-    [[nodiscard]] std::optional<DAddr> TranslatePage(GPUVAddr addr) const {
-        const bool big = GetEntry(addr, true) == EntryType::Mapped;
-        if (!big && GetEntry(addr, false) != EntryType::Mapped) {
-            return std::nullopt;
-        }
-        const size_t index = PageEntryIndex(addr, big);
-        const DAddr page = big ? big_page_table_dev[index] : page_table[index];
-        const DAddr device_addr =
-            (page << cpu_page_bits) + (addr & (big ? big_page_mask : page_mask));
-        if ((device_addr >> MaxwellDeviceMemoryManager::AS_BITS) != 0) {
-            ReportInvalidAddress(addr, device_addr);
-            return std::nullopt;
-        }
-        return device_addr;
-    }
+    [[nodiscard]] std::optional<DAddr> TranslatePage(GPUVAddr addr) const;
 
     static void ReportInvalidAddress(GPUVAddr gpu_addr, DAddr device_addr);
     [[nodiscard]] std::optional<DAddr> CachedAddress(GPUVAddr gpu_addr, u64 serial) const;
