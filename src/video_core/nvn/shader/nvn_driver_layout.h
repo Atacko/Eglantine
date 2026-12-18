@@ -19,6 +19,7 @@
 namespace VideoCommon::Nvn {
 
 constexpr u32 DriverBank = 0;
+constexpr u32 DriverBankBytes = 0x1000;
 constexpr u32 ProgramBank = 1;
 constexpr u32 HandleBank = 2;
 constexpr u32 FirstUniformBank = 3;

@@ -89,6 +89,12 @@ struct TessellationMode {
     bool clockwise{};
 };
 
+[[nodiscard]] constexpr Shader::InputTopology TessellatedTopology(
+    Shader::TessPrimitive primitive) noexcept {
+    return primitive == Shader::TessPrimitive::Isolines ? Shader::InputTopology::Lines
+                                                        : Shader::InputTopology::Triangles;
+}
+
 struct NvnControl {
     u32 magic{};
     u32 version{};

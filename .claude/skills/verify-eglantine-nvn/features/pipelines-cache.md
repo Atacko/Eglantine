@@ -113,7 +113,7 @@ other dynamic state extensions and skip those cases.
 
 | Item | Status | Detail |
 | --- | --- | --- |
-| Patch pipelines | `verified` on devices with tessellation | Skips without Vulkan tessellation |
+| Patch pipelines | `verified` on an RX 9070 XT with RADV (Mesa 26.3.2) only | `[nvn][tessellation]`; skips without Vulkan tessellation |
 | Pipeline keys, state, disk cache, GPL, shader refresh | `verified` on the device that ran them; `skipped` without GPL or dynamic state | Only `devices[0]` runs |
 | `nvn_pipeline_log.*` | `gap` | No test reads the pipeline log output |
 

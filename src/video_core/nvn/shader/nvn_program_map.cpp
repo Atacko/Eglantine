@@ -296,6 +296,11 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
             layout.storage_count = StorageBufferSlots;
             layout.end_offset = layout.storage_offset + layout.storage_count * StorageBufferStride;
         }
+        if (layout.end_offset > DriverBankBytes) {
+            error = fmt::format("compute bindings end at {:#x}, past the {:#x}-byte driver bank",
+                                layout.end_offset, DriverBankBytes);
+            return std::nullopt;
+        }
     }
     if (result.stage_byte == static_cast<u32>(ShaderStage::Task) ||
         result.stage_byte == static_cast<u32>(ShaderStage::Mesh)) {

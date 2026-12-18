@@ -17,14 +17,15 @@ struct HandleResult {
     std::string issue;
 };
 
-u32 TableCapacity(HandleSource source, const ComputeHandleTables* compute) {
-    switch (source) {
+u32 TableCapacity(const HandleRef& ref, const ComputeHandleTables* compute) {
+    const bool compute_bank = compute != nullptr && ref.bank == DriverBank;
+    switch (ref.source) {
     case HandleSource::Combined:
         return CombinedHandleSlots;
     case HandleSource::SeparateTexture:
-        return compute != nullptr ? compute->separate_texture_count : SeparateTextureSlots;
+        return compute_bank ? compute->separate_texture_count : SeparateTextureSlots;
     case HandleSource::SeparateSampler:
-        return compute != nullptr ? compute->separate_sampler_count : SeparateSamplerSlots;
+        return compute_bank ? compute->separate_sampler_count : SeparateSamplerSlots;
     case HandleSource::Image:
         return ImageHandleSlots;
     case HandleSource::ComputeTexture:
@@ -113,10 +114,11 @@ HandleResult ResolveHandles(bool has_secondary, u32 index, u32 offset, u32 shift
             if (ref->source == HandleSource::None) {
                 continue;
             }
-            const u32 capacity = TableCapacity(ref->source, compute);
-            if (capacity != ~0U && (ref->slot >= capacity || count > capacity - ref->slot)) {
+            const u32 capacity = TableCapacity(*ref, compute);
+            const u32 slots = ref->per_element ? count : 1;
+            if (capacity != ~0U && (ref->slot >= capacity || slots > capacity - ref->slot)) {
                 return fail(fmt::format("handle array {} slots from slot {} overflows its table",
-                                        count, ref->slot));
+                                        slots, ref->slot));
             }
         }
     }

@@ -979,6 +979,61 @@ TEST_CASE("NVN compute layout pairs separate textures with samplers", "[nvn][sha
     CHECK(layout.bindings[2].texture.slot == 1);
 }
 
+TEST_CASE("NVN compute arrays check the table of the bank they read", "[nvn][shaders]") {
+    ComputeDriverLayout compute;
+    compute.separate_sampler_offset = 0x20;
+    compute.separate_sampler_count = 1;
+    const auto array = [](u32 bank, u32 offset, u32 sampler_bank, u32 sampler_offset, u32 count,
+                          u32 shift) {
+        Shader::Info info;
+        Shader::TextureDescriptor texture{Shader::TextureType::Color2D, false, false, false, true,
+                                          bank, offset, 0, sampler_bank, sampler_offset, 0, count,
+                                          shift};
+        texture.handle_program = ~0U;
+        info.texture_descriptors.push_back(texture);
+        return info;
+    };
+    const auto supported = [&](const Shader::Info& info) {
+        const StageInfo stages[] = {{ShaderStage::Compute, info, &compute}};
+        const auto layout = BuildDescriptorLayout(stages);
+        INFO(DescribeLayout(layout));
+        return layout.AllSupported();
+    };
+    CHECK(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase, 2, 3)));
+    CHECK_FALSE(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase,
+                                SeparateSamplerSlots + 1, 3)));
+    CHECK(supported(array(6, 0x10, DriverBank, 0x20, 4, 4)));
+    CHECK_FALSE(supported(array(HandleBank, SeparateTextureBase, DriverBank, 0x20, 2, 3)));
+}
+
+TEST_CASE("NVN compute control rejects bindings past the driver bank", "[nvn][shaders]") {
+    auto control = MakeControl(5, 0x100, 0x100, 0x100);
+    control[0xa9] = 64;
+    control[0xb1] = 32;
+    control[0xb2] = 32;
+    control[0xb3] = 64;
+    control[0xb4] = 128;
+    control[0xb5] = 128;
+    control[0xb6] = 30;
+    std::string error;
+    const auto full = ParseControl(control, error);
+    REQUIRE(full);
+    CHECK(full->compute.end_offset == DriverBankBytes);
+    control[0xb6] = 31;
+    CHECK_FALSE(ParseControl(control, error));
+    CHECK(error.find("driver bank") != std::string::npos);
+}
+
+TEST_CASE("NVN geometry after tessellation takes its input from the domain",
+          "[nvn][shaders][tessellation]") {
+    STATIC_REQUIRE(TessellatedTopology(Shader::TessPrimitive::Isolines) ==
+                   Shader::InputTopology::Lines);
+    STATIC_REQUIRE(TessellatedTopology(Shader::TessPrimitive::Triangles) ==
+                   Shader::InputTopology::Triangles);
+    STATIC_REQUIRE(TessellatedTopology(Shader::TessPrimitive::Quads) ==
+                   Shader::InputTopology::Triangles);
+}
+
 TEST_CASE("NVN layout rejects ambiguous uniform-buffer handle pairs", "[nvn][shaders]") {
     Shader::Info info;
     info.texture_descriptors.push_back({Shader::TextureType::Color2D, false, false, false, true, 3,

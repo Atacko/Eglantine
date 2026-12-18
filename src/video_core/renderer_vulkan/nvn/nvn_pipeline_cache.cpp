@@ -910,7 +910,9 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
     default:
         break;
     }
-    info.input_topology = topology;
+    info.input_topology = nvn_stage == STAGE_GEOMETRY && tessellation
+                              ? VC::TessellatedTopology(tessellation->primitive)
+                              : topology;
     info.force_early_z = false;
     info.y_negate = false;
     return info;
