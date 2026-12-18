@@ -3473,8 +3473,10 @@ private:
                  w[6], w[7]);
         {
             std::scoped_lock lk{m_mutex};
+            if (!codec.empty() && codec != m_codec) {
+                m_parameter_sets.clear();
+            }
             m_codec = std::move(codec);
-            m_parameter_sets.clear();
             m_width = w[5];
             m_height = w[6];
             m_clock.Reset();
