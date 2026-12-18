@@ -399,15 +399,13 @@ void GpuSplit::MultiMethod(Tegra::Engines::EngineInterface* engine, u32 method, 
     }
 }
 
-void GpuSplit::DeferFunction(std::function<void()>&& func, bool touches_mappings) {
+void GpuSplit::DeferFunction(std::function<void()>&& func) {
     auto* const heap = new std::function<void()>(std::move(func));
     Defer([heap] {
         (*heap)();
         delete heap;
     }, Effect::Unknown, FastDrawNeutral);
-    if (touches_mappings) {
-        last_function_position = write_position;
-    }
+    last_function_position = write_position;
 }
 
 bool GpuSplit::NoteWrite(const Tegra::MemoryManager& memory, GPUVAddr address, u64 size,
@@ -737,7 +735,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
         }
         if ((head & Direct) != 0) {
             maxwell3d->ConsumeSink(*system);
-            maxwell3d->CallMethodBackExecutable(*system, method, argument, true);
+            maxwell3d->CallMethod(*system, method, argument, true);
         } else if (!maxwell3d->execution_mask[method]) {
             maxwell3d->method_sink.emplace_back(method, argument);
         } else {
@@ -745,8 +743,7 @@ YUZU_NO_INLINE size_t GpuSplit::ExecuteImpl(const u64* entry, size_t words) {
             if ((head & HasSegment) != 0) {
                 maxwell3d->current_dma_segment = entry[1];
             }
-            maxwell3d->CallMethodBackExecutable(*system, method, argument,
-                                                 (head & IsLast) != 0);
+            maxwell3d->CallMethod(*system, method, argument, (head & IsLast) != 0);
         }
         return (head & HasSegment) != 0 ? 2 : 1;
     }

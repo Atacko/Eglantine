@@ -225,7 +225,7 @@ public:
         std::memcpy(entry + 2, &func, sizeof(Func));
         Commit(2 + payload, effect);
     }
-    void DeferFunction(std::function<void()>&& func, bool touches_mappings = false);
+    void DeferFunction(std::function<void()>&& func);
 
     template <typename Func>
     void Run(const Func& func, DrainSite site = DrainSite::Other, u64 flags = 0) {

@@ -215,7 +215,7 @@ public:
 
     void FlushRegion(DAddr addr, u64 size);
 
-    void RunInOrder(std::function<void()>&& func, bool touches_mappings = false);
+    void RunInOrder(std::function<void()>&& func);
 
     void MapInOrder(GPUVAddr gpu_addr, u64 size, std::function<void()>&& func);
 

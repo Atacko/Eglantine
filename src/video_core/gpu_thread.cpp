@@ -273,10 +273,10 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                     if (run->before_later_reads) {
                         const VideoCommon::Nx2JobStats::Timer drain_timer{
                             VideoCommon::Nx2JobStats::Kind::FrontDrain};
-                        split.DeferFunction(std::move(run->func), true);
+                        split.DeferFunction(std::move(run->func));
                         split.Drain(VideoCommon::DrainSite::Map);
                     } else {
-                        split.DeferFunction(std::move(run->func), run->touches_mappings);
+                        split.DeferFunction(std::move(run->func));
                     }
                 } else if (const auto* flush = std::get_if<FlushRegionCommand>(&next.data)) {
                     split.Defer([rasterizer_ptr, addr = flush->addr, size = flush->size] {
@@ -346,9 +346,8 @@ void ThreadManager::TickGPU(bool is_async) {
     PushCommand(GPUTickCommand(), false, is_async);
 }
 
-void ThreadManager::Run(std::function<void()>&& func, bool is_async, bool before_later_reads,
-                        bool touches_mappings) {
-    PushCommand(RunCommand{std::move(func), before_later_reads, touches_mappings}, false, is_async);
+void ThreadManager::Run(std::function<void()>&& func, bool is_async, bool before_later_reads) {
+    PushCommand(RunCommand{std::move(func), before_later_reads}, false, is_async);
 }
 
 void ThreadManager::InvalidateRegion(DAddr addr, u64 size) {
