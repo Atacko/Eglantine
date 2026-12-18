@@ -410,6 +410,14 @@ Result Save(Core::System& system, Archive& ar) {
             LOG_ERROR(Core, "Save state: GPUS nvdrv state can't be saved: {}", error);
             return Result::Unsupported;
         }
+        const bool orphaned_nvmap = std::ranges::any_of(snapshot.journal, [](const auto& e) {
+            return e.fd < 0 && e.device == static_cast<u8>(JournalDevice::Nvmap);
+        });
+        if (orphaned_nvmap && !module->HasOpenJournalDevice(JournalDevice::Nvmap)) {
+            LOG_ERROR(Core, "Save state: GPUS nvmap objects outlive every nvmap fd, so they can't be "
+                            "rebuilt on load");
+            return Result::Unsupported;
+        }
         snapshot.nvmap_next_id = module->GetContainer().GetNvMapFile().GetNextHandleIdForSaveState();
         const auto channels = OpenChannels(*module);
         if (!channels.empty() && !Tegra::g_nx2_ampere) {

@@ -101,6 +101,7 @@ public:
     }
 
     [[nodiscard]] std::optional<JournalDevice> GetJournalDevice(DeviceFD fd) const;
+    [[nodiscard]] bool HasOpenJournalDevice(JournalDevice device) const;
 
     [[nodiscard]] bool ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries,
                                           std::string& error);

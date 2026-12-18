@@ -318,6 +318,16 @@ std::optional<JournalDevice> Module::GetJournalDevice(DeviceFD fd) const {
     return JournalKind(fd);
 }
 
+bool Module::HasOpenJournalDevice(JournalDevice device) const {
+    std::scoped_lock lk{journal_devices_mutex};
+    for (const auto& [fd, kind] : journal_devices) {
+        if (kind == device && open_files.contains(fd)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 NvResult Module::VerifyFD(DeviceFD fd) const {
     if (fd < 0) {
         LOG_ERROR(Service_NVDRV, "Invalid DeviceFD={}!", fd);

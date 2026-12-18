@@ -86,6 +86,8 @@ private:
     void TrackMapping(SeqKey seq, u32 handle);
     void UntrackMapping(SeqKey seq);
     void SetTaint(std::string reason);
+    [[nodiscard]] bool DropRemapsUnder(s32 fd, u64 offset, u64 size);
+    [[nodiscard]] u64 NvmapHandleSize(u32 handle) const;
 
     struct NvmapObject {
         s32 references{};

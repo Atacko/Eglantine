@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eglantine Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
 
@@ -456,6 +457,17 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
             it->second.remaps.push_back({buffer_offset, mapping_size, Add(make(false))});
             break;
         }
+        u64 map_size = ReadAt<u64>(input, MapBufferMappingSize);
+        if (map_size == 0) {
+            map_size = NvmapHandleSize(ReadAt<u32>(input, MapBufferHandle));
+        }
+        if (map_size == 0) {
+            SetTaint(fmt::format("MapBufferEx at {:#x} of a handle with an unknown size", offset));
+            return;
+        }
+        if (!DropRemapsUnder(fd, offset, map_size)) {
+            return;
+        }
         if (const auto it = as_maps.find(key); it != as_maps.end()) {
             Erase(it->second.map);
             for (const auto& remap : it->second.remaps) {
@@ -590,6 +602,69 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
     }
 }
 
+bool IoctlJournal::DropRemapsUnder(s32 fd, u64 offset, u64 size) {
+    auto it = as_remaps.lower_bound({fd, 0});
+    if (it == as_remaps.end() || it->first.first != fd) {
+        return true;
+    }
+    const auto bps_it = as_big_page_sizes.find(fd);
+    if (bps_it == as_big_page_sizes.end() || bps_it->second == 0) {
+        SetTaint(fmt::format("MapBufferEx on fd {} without a known big-page size", fd));
+        return false;
+    }
+    const u64 big_page_size = bps_it->second;
+    const u64 end = offset + size;
+    std::vector<std::pair<s32, u32>> covered;
+    for (; it != as_remaps.end() && it->first.first == fd; ++it) {
+        const u64 remap_start = u64{it->first.second} * big_page_size;
+        const u64 remap_end = remap_start + u64{it->second.big_pages} * big_page_size;
+        if (remap_end <= offset || remap_start >= end) {
+            continue;
+        }
+        if (remap_start < offset || remap_end > end) {
+            SetTaint(fmt::format("MapBufferEx at {:#x} partly covers a sparse remap", offset));
+            return false;
+        }
+        covered.push_back(it->first);
+    }
+    for (const auto& key : covered) {
+        const SeqKey seq = as_remaps.at(key).seq;
+        for (const auto& [other_key, other] : as_remaps) {
+            if (other.seq == seq && std::ranges::find(covered, other_key) == covered.end()) {
+                SetTaint(fmt::format("MapBufferEx at {:#x} covers part of a split sparse remap",
+                                     offset));
+                return false;
+            }
+        }
+    }
+    for (const auto& key : covered) {
+        const auto found = as_remaps.find(key);
+        if (found == as_remaps.end()) {
+            continue;
+        }
+        const SeqKey seq = found->second.seq;
+        as_remaps.erase(found);
+        const bool still_used = std::ranges::any_of(
+            as_remaps, [&](const auto& item) { return item.second.seq == seq; });
+        if (!still_used) {
+            Erase(seq);
+        }
+    }
+    return true;
+}
+
+u64 IoctlJournal::NvmapHandleSize(u32 handle) const {
+    const auto it = nvmap_handles.find(handle);
+    if (it == nvmap_handles.end() || it->second.entries.empty()) {
+        return 0;
+    }
+    const auto entry = live.find(it->second.entries.front());
+    if (entry == live.end() || entry->second.input.size() < sizeof(u32)) {
+        return 0;
+    }
+    return ReadAt<u32>(entry->second.input, 0);
+}
+
 void IoctlJournal::OnClose(DeviceFD fd, JournalDevice device) {
     std::scoped_lock lk{mutex};
     if (device == JournalDevice::Nvmap) {
@@ -599,6 +674,18 @@ void IoctlJournal::OnClose(DeviceFD fd, JournalDevice device) {
             }
         }
         return;
+    }
+    if (device == JournalDevice::AsGpu) {
+        for (const auto& [seq, e] : live) {
+            Ioctl command{};
+            command.raw = e.command;
+            if (e.fd == fd && e.kind == 1 && command.group == 'A' && command.cmd == 0x1) {
+                SetTaint(fmt::format("address space fd {} closed while a GPU channel was still "
+                                     "bound to it",
+                                     fd));
+                break;
+            }
+        }
     }
     std::vector<SeqKey> removed;
     for (auto it = live.begin(); it != live.end();) {
