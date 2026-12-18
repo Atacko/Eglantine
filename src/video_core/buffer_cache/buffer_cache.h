@@ -1318,7 +1318,8 @@ void BufferCache<P>::SynchronizeGeometryBuffer(GeometryMemo& memo, Buffer& buffe
     TouchBuffer(buffer, binding.buffer_id);
     SynchronizeBuffer(buffer, binding.device_addr, binding.size);
     if (can_memo) {
-        BindMemoNote(memo.binding, binding.buffer_id, binding.device_addr, binding.size, cpu_epoch);
+        BindMemoNote(memo.binding, binding.buffer_id, binding.device_addr, binding.size, cpu_epoch,
+                     UsageSerial(buffer));
         memo.memory_id = memory_id;
         memo.map_serial = map_serial;
     }
@@ -1724,125 +1725,140 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     if (bank_mode != '0' && has_host_buffer && size != 0 && gpu_memory != nullptr &&
         gpu_memory->UsesNativeTiling() &&
         (bank_mode == '3' || (*channel_state->uniform_buffer_sizes)[stage][index] == 0x10000)) {
-        Nx2Profile::Scope bank_scope{Nx2Profile::Zone::BindUniformBank};
-        NativeUniformBankState* shadow = nullptr;
-        std::span<u8> shadow_bytes;
-        if (CompactUniformBanksEnabled()) {
-            CompactNativeUniformBankShadow* compact = nullptr;
-            if (device_addr == compact_uniform_last_bank && compact_uniform_last_ptr != nullptr) {
-                compact = compact_uniform_last_ptr;
-            } else {
-                const size_t cache_idx = ((device_addr >> 4) ^ (device_addr >> 14) ^
-                                          (device_addr >> 24)) & (compact_uniform_cache.size() - 1);
-                auto& cached = compact_uniform_cache[cache_idx];
-                if (cached.first == device_addr && cached.second != nullptr) {
-                    compact = cached.second;
-                } else {
-                    compact = &compact_uniform_shadows[device_addr];
-                    cached = {device_addr, compact};
-                }
-                compact_uniform_last_bank = device_addr;
-                compact_uniform_last_ptr = compact;
-            }
-            const u32 check_size = (std::min<u32>)(size, 0x10000U);
-            if (compact->bytes.size() < check_size) {
-                compact->bytes.resize(check_size);
-            }
-            shadow = compact;
-            shadow_bytes = compact->bytes;
-        } else {
-            NativeUniformBankShadow* legacy = nullptr;
-            if (device_addr == native_indirect_uniform_last_bank &&
-                native_indirect_uniform_last_ptr != nullptr) [[likely]] {
-                legacy = native_indirect_uniform_last_ptr;
-            } else {
-                const size_t cache_idx = ((device_addr >> 12) ^ (device_addr >> 20)) & 7;
-                auto& cached = native_indirect_uniform_cache[cache_idx];
-                if (cached.first == device_addr && cached.second != nullptr) [[likely]] {
-                    legacy = cached.second;
-                } else {
-                    legacy = &native_indirect_uniform_shadow[device_addr];
-                    cached = {device_addr, legacy};
-                }
-                native_indirect_uniform_last_bank = device_addr;
-                native_indirect_uniform_last_ptr = legacy;
-            }
-            shadow = legacy;
-            shadow_bytes = legacy->bytes;
-        }
-        const bool once_per_frame = bank_mode != '2' && bank_mode != '3' &&
-                                    Nx2Perf::On(Nx2Perf::Opt::BankOncePerFrame);
+        static const bool once_per_frame =
+            bank_mode != '2' && bank_mode != '3' &&
+            Nx2Perf::On(Nx2Perf::Opt::BankOncePerFrame);
         const bool skip_this_frame = once_per_frame && !Nx2Perf::Verify();
-        const bool seen_this_frame = shadow->last_frame_tick == frame_tick;
-        if (skip_this_frame && seen_this_frame) {
-            if (Nx2Profile::Enabled() &&
-                shadow->last_draw_ticket != native_indirect_uniform_draw_ticket &&
-                shadow->last_skipped_draw_ticket != native_indirect_uniform_draw_ticket &&
-                !is_gpu_modified()) {
-                shadow->last_skipped_draw_ticket = native_indirect_uniform_draw_ticket;
-                Nx2Profile::Add(Nx2Profile::Counter::BankRechecksSkippedByFrame, 1);
-            }
-        } else if (!is_gpu_modified()) {
-            const bool check_late = once_per_frame && seen_this_frame;
-            shadow->last_frame_tick = frame_tick;
-            if (shadow->last_draw_ticket != native_indirect_uniform_draw_ticket) {
-                shadow->last_draw_ticket = native_indirect_uniform_draw_ticket;
-                const u32 check_size = (std::min<u32>)(size, 0x10000U);
-                const u8* const base_ptr = device_memory.template GetPointer<u8>(device_addr);
-                const bool contiguous =
-                    base_ptr != nullptr &&
-                    (check_size <= Core::DEVICE_PAGESIZE ||
-                     base_ptr + (check_size - 1) ==
-                         device_memory.template GetPointer<u8>(device_addr + check_size - 1));
-                u32 offset_in_bank = 0;
-                u32 page_idx = 0;
-                while (offset_in_bank < check_size) {
-                    const DAddr cur_addr = device_addr + offset_in_bank;
-                    const u64 page_offset = cur_addr & Core::DEVICE_PAGEMASK;
-                    const u32 chunk_size = static_cast<u32>((std::min<u64>)(
-                        Core::DEVICE_PAGESIZE - page_offset, check_size - offset_in_bank));
-                    const u8* const ptr = contiguous
-                                              ? (base_ptr + offset_in_bank)
-                                              : device_memory.template GetPointer<u8>(cur_addr);
-                    if (ptr == nullptr) {
-                        break;
+        const bool cached_this_frame =
+            skip_this_frame && uniform_bank_seen_frame[stage][index] == frame_tick &&
+            uniform_bank_seen_addr[stage][index] == device_addr;
+        bool checked_this_frame = cached_this_frame;
+        if (!cached_this_frame) {
+            Nx2Profile::Scope bank_scope{Nx2Profile::Zone::BindUniformBank};
+            NativeUniformBankState* shadow = nullptr;
+            std::span<u8> shadow_bytes;
+            if (CompactUniformBanksEnabled()) {
+                CompactNativeUniformBankShadow* compact = nullptr;
+                if (device_addr == compact_uniform_last_bank &&
+                    compact_uniform_last_ptr != nullptr) {
+                    compact = compact_uniform_last_ptr;
+                } else {
+                    const size_t cache_idx =
+                        ((device_addr >> 4) ^ (device_addr >> 14) ^ (device_addr >> 24)) &
+                        (compact_uniform_cache.size() - 1);
+                    auto& cached = compact_uniform_cache[cache_idx];
+                    if (cached.first == device_addr && cached.second != nullptr) {
+                        compact = cached.second;
+                    } else {
+                        compact = &compact_uniform_shadows[device_addr];
+                        cached = {device_addr, compact};
                     }
-                    const u32 page_bit = 1U << (page_idx & 31);
-                    const bool page_initialized = (shadow->initialized_mask & page_bit) != 0;
-                    const bool already_cpu_modified =
-                        memory_tracker.IsRegionCpuModified(cur_addr, chunk_size);
-                    u8* const shadow_dst = shadow_bytes.data() + offset_in_bank;
-                    if (!page_initialized || (!compare_dirty_banks && already_cpu_modified) ||
-                        !BufferBytesEqual(shadow_dst, ptr, chunk_size)) {
-                        if (check_late && page_initialized && !already_cpu_modified)
-                            [[unlikely]] {
-                            static std::atomic<u64> late_changes{};
-                            const u64 late =
-                                late_changes.fetch_add(1, std::memory_order_relaxed) + 1;
-                            Nx2Profile::Add(Nx2Profile::Counter::BankLateChanges, 1);
-                            if (late <= 64) {
-                                LOG_ERROR(HW_GPU,
-                                          "Nx2Perf bank_once_per_frame: bank {:#x} page {} "
-                                          "changed after the frame's first bind (frame {})",
-                                          device_addr, page_idx, frame_tick);
-                            } else if (late % 1024 == 0) {
-                                LOG_ERROR(HW_GPU,
-                                          "Nx2Perf bank_once_per_frame: {} bank pages changed "
-                                          "after the frame's first bind so far",
-                                          late);
+                    compact_uniform_last_bank = device_addr;
+                    compact_uniform_last_ptr = compact;
+                }
+                const u32 check_size = (std::min<u32>)(size, 0x10000U);
+                if (compact->bytes.size() < check_size) {
+                    compact->bytes.resize(check_size);
+                }
+                shadow = compact;
+                shadow_bytes = compact->bytes;
+            } else {
+                NativeUniformBankShadow* legacy = nullptr;
+                if (device_addr == native_indirect_uniform_last_bank &&
+                    native_indirect_uniform_last_ptr != nullptr) [[likely]] {
+                    legacy = native_indirect_uniform_last_ptr;
+                } else {
+                    const size_t cache_idx = ((device_addr >> 12) ^ (device_addr >> 20)) & 7;
+                    auto& cached = native_indirect_uniform_cache[cache_idx];
+                    if (cached.first == device_addr && cached.second != nullptr) [[likely]] {
+                        legacy = cached.second;
+                    } else {
+                        legacy = &native_indirect_uniform_shadow[device_addr];
+                        cached = {device_addr, legacy};
+                    }
+                    native_indirect_uniform_last_bank = device_addr;
+                    native_indirect_uniform_last_ptr = legacy;
+                }
+                shadow = legacy;
+                shadow_bytes = legacy->bytes;
+            }
+            const bool seen_this_frame = shadow->last_frame_tick == frame_tick;
+            if (skip_this_frame && seen_this_frame) {
+                if (Nx2Profile::Enabled() &&
+                    shadow->last_draw_ticket != native_indirect_uniform_draw_ticket &&
+                    shadow->last_skipped_draw_ticket != native_indirect_uniform_draw_ticket &&
+                    !is_gpu_modified()) {
+                    shadow->last_skipped_draw_ticket = native_indirect_uniform_draw_ticket;
+                    Nx2Profile::Add(Nx2Profile::Counter::BankRechecksSkippedByFrame, 1);
+                }
+                checked_this_frame = true;
+            } else if (!is_gpu_modified()) {
+                const bool check_late = once_per_frame && seen_this_frame;
+                shadow->last_frame_tick = frame_tick;
+                checked_this_frame = true;
+                if (shadow->last_draw_ticket != native_indirect_uniform_draw_ticket) {
+                    shadow->last_draw_ticket = native_indirect_uniform_draw_ticket;
+                    const u32 check_size = (std::min<u32>)(size, 0x10000U);
+                    const u8* const base_ptr = device_memory.template GetPointer<u8>(device_addr);
+                    const bool contiguous =
+                        base_ptr != nullptr &&
+                        (check_size <= Core::DEVICE_PAGESIZE ||
+                         base_ptr + (check_size - 1) ==
+                             device_memory.template GetPointer<u8>(device_addr + check_size - 1));
+                    u32 offset_in_bank = 0;
+                    u32 page_idx = 0;
+                    while (offset_in_bank < check_size) {
+                        const DAddr cur_addr = device_addr + offset_in_bank;
+                        const u64 page_offset = cur_addr & Core::DEVICE_PAGEMASK;
+                        const u32 chunk_size = static_cast<u32>((std::min<u64>)(
+                            Core::DEVICE_PAGESIZE - page_offset, check_size - offset_in_bank));
+                        const u8* const ptr = contiguous
+                                                  ? (base_ptr + offset_in_bank)
+                                                  : device_memory.template GetPointer<u8>(cur_addr);
+                        if (ptr == nullptr) {
+                            break;
+                        }
+                        const u32 page_bit = 1U << (page_idx & 31);
+                        const bool page_initialized = (shadow->initialized_mask & page_bit) != 0;
+                        const bool already_cpu_modified =
+                            memory_tracker.IsRegionCpuModified(cur_addr, chunk_size);
+                        u8* const shadow_dst = shadow_bytes.data() + offset_in_bank;
+                        if (!page_initialized || (!compare_dirty_banks && already_cpu_modified) ||
+                            !BufferBytesEqual(shadow_dst, ptr, chunk_size)) {
+                            if (check_late && page_initialized && !already_cpu_modified)
+                                [[unlikely]] {
+                                static std::atomic<u64> late_changes{};
+                                const u64 late =
+                                    late_changes.fetch_add(1, std::memory_order_relaxed) + 1;
+                                Nx2Profile::Add(Nx2Profile::Counter::BankLateChanges, 1);
+                                if (late <= 64) {
+                                    LOG_ERROR(HW_GPU,
+                                              "Nx2Perf bank_once_per_frame: bank {:#x} page {} "
+                                              "changed after the frame's first bind (frame {})",
+                                              device_addr, page_idx, frame_tick);
+                                } else if (late % 1024 == 0) {
+                                    LOG_ERROR(HW_GPU,
+                                              "Nx2Perf bank_once_per_frame: {} bank pages changed "
+                                              "after the frame's first bind so far",
+                                              late);
+                                }
+                            }
+                            std::memcpy(shadow_dst, ptr, chunk_size);
+                            shadow->initialized_mask |= page_bit;
+                            if (!already_cpu_modified) {
+                                memory_tracker.MarkRegionAsCpuModified(cur_addr, chunk_size);
+                                last_synced_count = 0;
                             }
                         }
-                        std::memcpy(shadow_dst, ptr, chunk_size);
-                        shadow->initialized_mask |= page_bit;
-                        if (!already_cpu_modified) {
-                            memory_tracker.MarkRegionAsCpuModified(cur_addr, chunk_size);
-                            last_synced_count = 0;
-                        }
+                        offset_in_bank += chunk_size;
+                        ++page_idx;
                     }
-                    offset_in_bank += chunk_size;
-                    ++page_idx;
                 }
             }
+        }
+        if (skip_this_frame && checked_this_frame) {
+            uniform_bank_seen_frame[stage][index] = frame_tick;
+            uniform_bank_seen_addr[stage][index] = device_addr;
         }
     }
     const bool use_fast_buffer =
@@ -1900,7 +1916,8 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
             ++channel_state->uniform_cache_hits[0];
         }
         if (memo != nullptr) {
-            BindMemoNote(*memo, binding.buffer_id, device_addr, size, cpu_epoch);
+            BindMemoNote(*memo, binding.buffer_id, device_addr, size, cpu_epoch,
+                         UsageSerial(buffer));
         }
     }
     needs_bind |= HasFastUniformBufferBound(stage, binding_index);
@@ -1920,7 +1937,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     if (!memo_hit || !memo->usage_marked) {
         buffer.MarkUsage(offset, size);
         if (memo != nullptr) {
-            BindMemoNoteUsage(*memo);
+            BindMemoNoteUsage(*memo, UsageSerial(buffer));
         }
     }
     if constexpr (NEEDS_BIND_UNIFORM_INDEX) {
@@ -2024,8 +2041,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
         const bool memo_hit =
             memo != nullptr && !is_written &&
             BindMemoHit(*memo, buffer, binding.buffer_id, binding.device_addr, binding.size,
-                        buffer.Offset(binding.device_addr), "storage", stage, index) &&
-            memo->usage_marked;
+                        buffer.Offset(binding.device_addr), "storage", stage, index);
         const u64 cpu_epoch = memory_tracker.CpuEpoch();
         if (!memo_hit) {
             TouchBuffer(buffer, binding.buffer_id);
@@ -2041,9 +2057,13 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
             if (memo != nullptr && is_written) {
                 memo->valid = false;
             } else if (memo != nullptr) {
-                BindMemoNote(*memo, binding.buffer_id, binding.device_addr, size, cpu_epoch);
-                BindMemoNoteUsage(*memo);
+                BindMemoNote(*memo, binding.buffer_id, binding.device_addr, size, cpu_epoch,
+                             UsageSerial(buffer));
+                BindMemoNoteUsage(*memo, UsageSerial(buffer));
             }
+        } else if (!memo->usage_marked) {
+            buffer.MarkUsage(offset, size);
+            BindMemoNoteUsage(*memo, UsageSerial(buffer));
         }
 
         if (is_written) {
@@ -2252,18 +2272,25 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed) {
     graphics_segments.clear();
     BufferOperations([&]() {
         if (is_indexed) {
+            Nx2Profile::Scope index_scope{Nx2Profile::Zone::UpdateIndex};
             UpdateIndexBuffer();
         }
-        UpdateVertexBuffers();
+        {
+            Nx2Profile::Scope vertex_scope{Nx2Profile::Zone::UpdateVertex};
+            UpdateVertexBuffers();
+        }
         UpdateTransformFeedbackBuffers();
         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
             if (channel_state->enabled_uniform_buffer_masks[stage] != 0) {
+                Nx2Profile::Scope storage_scope{Nx2Profile::Zone::UpdateStorage};
                 UpdateUniformBuffers(stage);
             }
             if (channel_state->enabled_storage_buffers[stage] != 0) {
+                Nx2Profile::Scope storage_scope{Nx2Profile::Zone::UpdateStorage};
                 UpdateStorageBuffers(stage);
             }
             if (channel_state->enabled_texture_buffers[stage] != 0) {
+                Nx2Profile::Scope texture_scope{Nx2Profile::Zone::UpdateTexture};
                 UpdateTextureBuffers(stage);
             }
         }
@@ -3213,8 +3240,12 @@ bool BufferCache<P>::BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer
     if constexpr (IS_OPENGL) {
         return false;
     } else {
+        const size_t memory_id = gpu_memory != nullptr ? gpu_memory->GetID() : 0;
+        const u64 map_serial = gpu_memory != nullptr ? gpu_memory->GetMapSerial() : 0;
         if (!memo.valid || memo.channel != channel_state || memo.buffer_id != buffer_id ||
-            memo.device_addr != device_addr || memo.size != size || memo.frame != frame_tick) {
+            memo.device_addr != device_addr || memo.size != size ||
+            memo.memory_id != memory_id || memo.map_serial != map_serial ||
+            memo.deletions != buffer_deletions) {
             Nx2Profile::Add(Nx2Profile::Counter::BindMemoMisses, 1);
             return false;
         }
@@ -3229,8 +3260,12 @@ bool BufferCache<P>::BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer
             memo.cpu_epoch = cpu_epoch;
             memo.gpu_epoch = gpu_epoch;
         }
-        if (const u64 tick = runtime.CurrentTick(); memo.tick != tick) {
+        const u64 tick = runtime.CurrentTick();
+        const u32 usage_serial = UsageSerial(buffer);
+        if (memo.tick != tick || memo.usage_serial != usage_serial || !memo.usage_serial_init) {
             memo.tick = tick;
+            memo.usage_serial = usage_serial;
+            memo.usage_serial_init = true;
             memo.usage_marked = false;
         }
         Nx2Profile::Add(Nx2Profile::Counter::BindMemoHits, 1);
@@ -3257,7 +3292,7 @@ bool BufferCache<P>::BindMemoHit(BindMemo& memo, Buffer& buffer, BufferId buffer
 
 template <class P>
 void BufferCache<P>::BindMemoNote(BindMemo& memo, BufferId buffer_id, DAddr device_addr, u32 size,
-                                  u64 cpu_epoch_before) {
+                                  u64 cpu_epoch_before, u32 usage_serial) {
     if constexpr (!IS_OPENGL) {
         if (memory_tracker.CpuEpoch() != cpu_epoch_before ||
             (last_sync_deduped && memory_tracker.IsRegionCpuModified(device_addr, size))) {
@@ -3268,21 +3303,27 @@ void BufferCache<P>::BindMemoNote(BindMemo& memo, BufferId buffer_id, DAddr devi
             .channel = channel_state,
             .buffer_id = buffer_id,
             .device_addr = device_addr,
+            .memory_id = gpu_memory != nullptr ? gpu_memory->GetID() : 0,
+            .map_serial = gpu_memory != nullptr ? gpu_memory->GetMapSerial() : 0,
+            .deletions = buffer_deletions,
             .size = size,
             .valid = true,
             .usage_marked = false,
             .cpu_epoch = cpu_epoch_before,
             .gpu_epoch = memory_tracker.GpuEpoch(),
             .tick = runtime.CurrentTick(),
-            .frame = frame_tick,
+            .usage_serial = usage_serial,
+            .usage_serial_init = true,
         };
     }
 }
 
 template <class P>
-void BufferCache<P>::BindMemoNoteUsage(BindMemo& memo) {
+void BufferCache<P>::BindMemoNoteUsage(BindMemo& memo, u32 usage_serial) {
     if constexpr (!IS_OPENGL) {
-        if (memo.valid && memo.tick == runtime.CurrentTick() && memo.frame == frame_tick) {
+        if (memo.valid && memo.tick == runtime.CurrentTick()) {
+            memo.usage_serial = usage_serial;
+            memo.usage_serial_init = true;
             memo.usage_marked = true;
         }
     }

@@ -69,6 +69,7 @@ public:
     void ResetUsageTracking() noexcept {
         tracker.Reset();
         last_mark_tick = ~u64{0};
+        ++usage_serial;
     }
 
     [[nodiscard]] u64 LastUsageTick() const noexcept {
@@ -100,6 +101,7 @@ private:
     u64 last_mark_epoch{};
     u64 last_mark_offset{};
     u64 last_mark_size{};
+    u32 usage_serial{};
     bool is_null{};
     bool sparse_compatible{};
 };
