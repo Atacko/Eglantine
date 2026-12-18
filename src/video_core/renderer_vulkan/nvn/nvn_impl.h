@@ -39,6 +39,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_alias_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
+#include "video_core/renderer_vulkan/nvn/nvn_scaled_copy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_quad_indirect.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_gpu.h"
@@ -377,6 +378,7 @@ struct Storage : std::enable_shared_from_this<Storage> {
     }
     u64 guest_hash{0};
     u64 sample_hash{0};
+    bool coherency_unhashed{false};
     u64 gpu_guest_sig{0};
     bool gpu_guest_sig_valid{false};
     bool gpu_takeover_armed{false};
@@ -1200,9 +1202,9 @@ struct Context::Impl {
         u64 serial;
         SparseWriteRanges ranges;
     };
-    std::unordered_map<u64, std::vector<SparseUser>> sparse_physical_users;
+    std::vector<SparseUser> sparse_physical_users;
     bool sparse_users_dirty{true};
-    [[nodiscard]] std::span<SparseUser> SparseVirtualUsers(u64 physical_serial);
+    void NotifySparseWrite(u64 address, u64 size);
     u64 sparse_verify_tick{~u64{0}};
     u32 sparse_verify_count{0};
     u32 virtual_storages_logged{0};
@@ -1337,6 +1339,9 @@ struct Context::Impl {
     std::future<std::unique_ptr<BcGpuEncoder>> bc_encoder_future;
     bool bc_encoder_failed{false};
     [[nodiscard]] BcGpuEncoder* BcEncoder();
+    std::unique_ptr<ScaledCopyGpu> scaled_copy;
+    bool scaled_copy_attempted{false};
+    [[nodiscard]] ScaledCopyGpu* ScaledCopy();
     std::unique_ptr<AstcBcTranscoder> astc_bc;
     std::future<std::unique_ptr<AstcBcTranscoder>> astc_bc_future;
     [[nodiscard]] AstcBcTranscoder* AstcBc();

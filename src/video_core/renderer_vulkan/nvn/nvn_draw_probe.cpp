@@ -262,7 +262,8 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
                 const u32 texture_word =
                     ReadBindingHandleWord(layout, binding, texture_ref,
                                           is_image ? VC::HandleWordKind::Image
-                                                   : VC::HandleWordKind::Texture)
+                                                   : VC::HandleWordKind::Texture,
+                                          i)
                         .value_or(0);
                 const u32 sampler_word =
                     sampler_ref.source != VC::HandleSource::None
@@ -337,7 +338,8 @@ void DrawContext::AppendBindingDump(std::string& text, const PipelineBase& pipe)
             for (u32 i = 0; i < binding.count; ++i) {
                 const VC::HandleRef texture_ref = VC::HandleElement(binding.texture, i);
                 const u32 texture_word =
-                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Texture)
+                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Texture,
+                                          i)
                         .value_or(0);
                 text += fmt::format("{} texel buffer slot {} handle {:#x}", head, texture_ref.slot,
                                     texture_word);

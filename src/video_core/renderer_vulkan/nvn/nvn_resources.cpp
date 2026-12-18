@@ -1164,7 +1164,7 @@ std::shared_ptr<Texture> Context::Impl::BuildTexture(const VC::TextureDesc& d) {
         const Pool& virtual_pool = *pool_it->second;
         const char* reason = "";
         if (std::shared_ptr<SparseBacking> sparse =
-                SparseBacking::Make(*storage, device, virtual_pool.size, reason)) {
+                SparseBacking::Make(*storage, device, virtual_pool.size, mario_kart_world, reason)) {
             sparse->Remap(0, layout.size, [&](u64 offset, u64 size) {
                 return VirtualRangeMapped(virtual_pool, begin + offset, size);
             });
@@ -1352,6 +1352,7 @@ void Context::Impl::DestroyNow(u64 serial) {
     if (const auto it = pools.find(serial); it != pools.end()) {
         std::shared_ptr<Pool> pool = std::move(it->second);
         pools.erase(it);
+        sparse_users_dirty = true;
         after = (std::max)(after, pool->last_use_seq);
         pool->released.store(true, std::memory_order_relaxed);
         if (!pool->split_runs.empty()) {

@@ -96,7 +96,7 @@ using VideoCommon::FileEnvironment;
 using VideoCommon::GenericEnvironment;
 using VideoCommon::GraphicsEnvironment;
 
-constexpr u32 CACHE_VERSION = 46;
+constexpr u32 CACHE_VERSION = 50;
 static_assert(CACHE_VERSION == VideoCommon::ShaderWarm::WarmCacheVersion,
               "Shader precache files use the pipeline cache version");
 constexpr u32 MIN_COMPATIBLE_CACHE_VERSION = 43;
@@ -245,6 +245,10 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
                                     const Vulkan::Device& device) {
     Shader::RuntimeInfo info;
     info.nan_safe_min_max = VideoCommon::Nx2Knob::NanSafeMinMaxOn();
+    info.mesh_has_task =
+        std::ranges::any_of(programs, [](const Shader::IR::Program& stage_program) {
+            return stage_program.stage == Shader::Stage::Task;
+        });
     if (previous_program) {
         info.previous_stage_stores = previous_program->info.stores;
         info.previous_stage_legacy_stores_mapping = previous_program->info.legacy_stores_mapping;
@@ -566,6 +570,7 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
       disk_replay_workers(device.HasBrokenParallelShaderCompiling() ? 1ULL : 2ULL,
                           "VkDiskPipelineReplay", {}, Common::ThreadPlacement::Background),
       serialization_thread(1, "VkPipelineSerialization", {}, Common::ThreadPlacement::Background) {
+    VideoCommon::SetNativeGeometryAllowed(device.SupportsExperimentalGeometry());
     if (Settings::values.use_vulkan_driver_pipeline_cache.GetValue() && !use_vulkan_pipeline_cache) {
         LOG_INFO(Render_Vulkan, "Driver keeps its own pipeline cache, not saving a Vulkan one");
     }
@@ -752,6 +757,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .single_lane_geometry_subgroups = !profile.SupportsSubgroupStage(Shader::Stage::Geometry),
     };
     host_info.ApplyDescriptorLimitPolicy();
+    host_info.support_handle_table_arrays =
+        device.IsSampledImageArrayNonUniformIndexingSupported();
     host_info.emulated_bindless_table =
         Settings::EmulatedBindlessTable() && device.IsEmulatedBindlessTableSupported();
     if (host_info.emulated_bindless_table) {

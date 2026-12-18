@@ -29,6 +29,7 @@
 #include "common/settings.h"
 #include "video_core/nvn/guest_layouts.h"
 #include "video_core/nvn/guest_memory.h"
+#include "video_core/nvn/nvn_types.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/renderer_vulkan/nvn/nvn_context.h"
@@ -1107,6 +1108,186 @@ TEST_CASE("nvn memory: a partial texel write keeps the GPU's other texels", "[nv
     REQUIRE(rig.Read(10, SIZE, SIZE) == expected);
 }
 
+TEST_CASE("nvn memory: a scaled texture copy blits into the destination region", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    Rig rig{*vulkan, true};
+    rig.context.CreateTexture(MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, 2, 2));
+    rig.context.CreateTexture(
+        MakeTexture(11, Rig::TEXTURE_POOL, 0x10000, NVN_FORMAT_RGBA8, 4, 4));
+    rig.context.CreateTexture(
+        MakeTexture(12, Rig::TEXTURE_POOL, 0x20000, NVN_FORMAT_RGBA8, 4, 4));
+    rig.context.CreateTexture(
+        MakeTexture(13, Rig::TEXTURE_POOL, 0x30000, NVN_FORMAT_RGBA8, 2, 2));
+    const auto clear = [&](u64 texture, u32 width, u32 height, float r, float g) {
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, ClearColor(texture, width, height, r, g, 0.0f, 1.0f), 0xF);
+        Run(rig.context, rig.seq, std::move(list));
+    };
+    const auto copy = [&](u64 src, u64 dst, const VC::CopyRegion& src_region,
+                          const VC::CopyRegion& dst_region, u32 flags) {
+        VC::CopyTextureToTexturePayload payload{};
+        payload.src = {.serial = src};
+        payload.src_region = src_region;
+        payload.dst = {.serial = dst};
+        payload.dst_region = dst_region;
+        payload.flags = flags;
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToTexture, payload);
+        Run(rig.context, rig.seq, std::move(list));
+    };
+    const auto check = [&](const std::vector<u8>& texels, u32 width, u32 height, auto&& is_red) {
+        for (u32 y = 0; y < height; ++y) {
+            for (u32 x = 0; x < width; ++x) {
+                const u8* p = texels.data() + (static_cast<size_t>(y) * width + x) * 4;
+                const bool red = is_red(x, y);
+                INFO("x=" << x << " y=" << y);
+                CHECK(p[0] == (red ? 255 : 0));
+                CHECK(p[1] == (red ? 0 : 255));
+                CHECK(p[2] == 0);
+                CHECK(p[3] == 255);
+            }
+        }
+    };
+    constexpr u32 LINEAR = static_cast<u32>(VC::NVNcopyFlags::LINEAR_FILTER_BIT);
+
+    clear(10, 2, 2, 1.0f, 0.0f);
+    clear(11, 4, 4, 0.0f, 1.0f);
+    copy(10, 11, {0, 0, 0, 2, 2, 1}, {0, 0, 0, 4, 4, 1}, LINEAR);
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+    check(rig.Read(11, 4, 4), 4, 4, [](u32, u32) { return true; });
+
+    clear(11, 4, 4, 0.0f, 1.0f);
+    copy(10, 11, {0, 0, 0, 2, 2, 1}, {1, 1, 0, 3, 3, 1}, 0);
+    check(rig.Read(11, 4, 4), 4, 4, [](u32 x, u32 y) { return x >= 1 && y >= 1; });
+
+    clear(12, 4, 4, 1.0f, 0.0f);
+    clear(13, 2, 2, 0.0f, 1.0f);
+    copy(12, 13, {0, 0, 0, 4, 4, 1}, {0, 0, 0, 2, 2, 1}, 0);
+    check(rig.Read(13, 2, 2), 2, 2, [](u32, u32) { return true; });
+}
+
+TEST_CASE("nvn memory: a scaled texture copy converts between host formats", "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 NVN_FORMAT_RGB10A2 = 0x3D;
+    Rig rig{*vulkan, true};
+    rig.context.CreateTexture(MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, 2, 2));
+    rig.context.CreateTexture(
+        MakeTexture(11, Rig::TEXTURE_POOL, 0x10000, NVN_FORMAT_RGB10A2, 4, 4));
+    const auto clear = [&](u64 texture, u32 width, u32 height, VC::CopyRegion region, float r,
+                           float g, float b) {
+        VC::ClearTexturePayload payload = ClearColor(texture, width, height, r, g, b, 1.0f);
+        payload.region = region;
+        std::vector<u64> list;
+        Push(list, VC::Op::ClearTexture, payload, 0xF);
+        Run(rig.context, rig.seq, std::move(list));
+    };
+    const auto copy = [&](const VC::CopyRegion& src_region, const VC::CopyRegion& dst_region,
+                          u32 flags) {
+        VC::CopyTextureToTexturePayload payload{};
+        payload.src = {.serial = 10};
+        payload.src_region = src_region;
+        payload.dst = {.serial = 11};
+        payload.dst_region = dst_region;
+        payload.flags = flags;
+        std::vector<u64> list;
+        Push(list, VC::Op::CopyTextureToTexture, payload);
+        Run(rig.context, rig.seq, std::move(list));
+    };
+    const auto texel = [](const std::vector<u8>& bytes, u32 x, u32 y, u32 width) {
+        u32 word{};
+        std::memcpy(&word, bytes.data() + (static_cast<size_t>(y) * width + x) * 4, 4);
+        return word;
+    };
+    const auto check_pixel = [&](const std::vector<u8>& bytes, u32 x, u32 y, u32 width,
+                                 u32 r, u32 g, u32 b) {
+        const u32 word = texel(bytes, x, y, width);
+        INFO("x=" << x << " y=" << y << " word=" << std::hex << word);
+        CHECK((word & 0x3ff) == r);
+        CHECK(((word >> 10) & 0x3ff) == g);
+        CHECK(((word >> 20) & 0x3ff) == b);
+        CHECK((word >> 30) == 3);
+    };
+    constexpr u32 LINEAR = static_cast<u32>(VC::NVNcopyFlags::LINEAR_FILTER_BIT);
+
+    clear(10, 2, 2, {0, 0, 0, 2, 2, 1}, 1.0f, 0.0f, 0.0f);
+    clear(11, 4, 4, {0, 0, 0, 4, 4, 1}, 0.0f, 0.0f, 1.0f);
+    copy({0, 0, 0, 2, 2, 1}, {0, 0, 0, 4, 4, 1}, LINEAR);
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+    std::vector<u8> bytes = rig.Read(11, 4, 4);
+    for (u32 y = 0; y < 4; ++y) {
+        for (u32 x = 0; x < 4; ++x) {
+            check_pixel(bytes, x, y, 4, 1023, 0, 0);
+        }
+    }
+
+    clear(10, 2, 2, {1, 0, 0, 1, 2, 1}, 0.0f, 1.0f, 0.0f);
+    clear(11, 4, 4, {0, 0, 0, 4, 4, 1}, 0.0f, 0.0f, 1.0f);
+    copy({0, 0, 0, 2, 2, 1}, {1, 1, 0, 3, 3, 1}, 0);
+    bytes = rig.Read(11, 4, 4);
+    for (u32 y = 0; y < 4; ++y) {
+        for (u32 x = 0; x < 4; ++x) {
+            if (x == 0 || y == 0) {
+                check_pixel(bytes, x, y, 4, 0, 0, 1023);
+            } else if (x == 1) {
+                check_pixel(bytes, x, y, 4, 1023, 0, 0);
+            } else {
+                check_pixel(bytes, x, y, 4, 0, 1023, 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("nvn memory: a scaled texture copy uses the texture view format over shared storage",
+          "[nvn]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    constexpr u32 NVN_FORMAT_RGB10A2 = 0x3D;
+    Rig rig{*vulkan, true};
+    rig.context.CreateTexture(MakeTexture(10, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGBA8, 2, 2));
+    VC::TextureDesc view = MakeTexture(11, Rig::TEXTURE_POOL, 0, NVN_FORMAT_RGB10A2, 2, 2);
+    view.view_of = 10;
+    view.view.set_format = 1;
+    view.view.format = NVN_FORMAT_RGB10A2;
+    rig.context.CreateTexture(view);
+    rig.context.CreateTexture(
+        MakeTexture(12, Rig::TEXTURE_POOL, 0x10000, NVN_FORMAT_RGB10A2, 4, 4));
+    std::vector<u64> clear;
+    Push(clear, VC::Op::ClearTexture, ClearColor(10, 2, 2, 1.0f, 0.0f, 0.0f, 1.0f), 0xF);
+    Run(rig.context, rig.seq, std::move(clear));
+
+    VC::CopyTextureToTexturePayload payload{};
+    payload.src = {.serial = 11};
+    payload.src_region = {0, 0, 0, 2, 2, 1};
+    payload.dst = {.serial = 12};
+    payload.dst_region = {0, 0, 0, 4, 4, 1};
+    payload.flags = static_cast<u32>(VC::NVNcopyFlags::LINEAR_FILTER_BIT);
+    std::vector<u64> list;
+    Push(list, VC::Op::CopyTextureToTexture, payload);
+    Run(rig.context, rig.seq, std::move(list));
+    CHECK(rig.context.Stats().ops_failed == 0);
+    CHECK(rig.context.Stats().ops_unsupported == 0);
+    const std::vector<u8> bytes = rig.Read(12, 4, 4);
+    for (u32 i = 0; i < 16; ++i) {
+        u32 word{};
+        std::memcpy(&word, bytes.data() + i * 4, 4);
+        INFO("texel " << i << " word=" << std::hex << word);
+        CHECK((word & 0x3ff) == 255);
+        CHECK(((word >> 10) & 0x3ff) == 0);
+        CHECK(((word >> 20) & 0x3ff) == 1008);
+        CHECK((word >> 30) == 3);
+    }
+}
+
 TEST_CASE("nvn memory: a re-created texture over rewritten bytes sees the new bytes", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -1684,9 +1865,18 @@ TEST_CASE("nvn memory: a large sparse texture is bound and uploaded tile by tile
                             .guest_address = PHYSICAL_VA + 0x30000,
                             .size = TILE,
                             .flags = POOL_CPU_CACHED});
+    if (mario_kart_world) {
+        put_tile(0x30000, b);
+        rig.context.NotifyCpuWrite(PHYSICAL_VA + 0x30000, TILE);
+        REQUIRE(read_tile(0, 0) == b);
+        put_tile(0x30000, c);
+        rig.context.NotifyCpuWrite(PHYSICAL_VA + 0x30000, TILE);
+        REQUIRE(read_tile(0, 0) == c);
+    }
+    const auto before_alias = rig.context.Stats().uploads;
     rig.context.MapVirtual(VIRTUAL_POOL, {{0, ALIAS_POOL, 0, TILE}});
     REQUIRE(read_tile(0, 0) == c);
-    CHECK(rig.context.Stats().uploads == (mario_kart_world ? 4u : 5u));
+    CHECK(rig.context.Stats().uploads == before_alias + (mario_kart_world ? 0u : 1u));
 
     put_tile(0x30000, a);
     rig.context.NotifyHostWrite(PHYSICAL_VA + 0x30000, TILE);

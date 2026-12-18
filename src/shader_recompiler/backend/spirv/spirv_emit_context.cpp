@@ -2019,9 +2019,52 @@ void EmitContext::DefineRescalingInput(const Info& info) {
             rectangle_textures_member_index = 3;
         }
         DefineRescalingInputPushConstant();
+        if (use_rectangle_mask) {
+            for (size_t index = 0; index < info.texture_descriptors.size(); ++index) {
+                if (index >= textures.size() ||
+                    info.texture_descriptors[index].type != TextureType::Color2D ||
+                    !Sirit::ValidId(textures[index].image_type)) {
+                    continue;
+                }
+                const Id image_type = textures[index].image_type;
+                const auto it = std::ranges::find_if(
+                    rectangle_normalize_funcs, [image_type](const auto& entry) {
+                        return entry.first.value == image_type.value;
+                    });
+                if (it == rectangle_normalize_funcs.end()) {
+                    DefineRectangleNormalizeFunction(image_type);
+                }
+            }
+        }
     } else {
         DefineRescalingInputUniformConstant();
     }
+}
+
+void EmitContext::DefineRectangleNormalizeFunction(Id image_type) {
+    const Id func_type{TypeFunction(F32[2], image_type, F32[2], U1)};
+    const Id func{OpFunction(F32[2], spv::FunctionControlMask::MaskNone, func_type)};
+    const Id image{OpFunctionParameter(image_type)};
+    const Id coords{OpFunctionParameter(F32[2])};
+    const Id is_rect{OpFunctionParameter(U1)};
+    AddLabel();
+    const Id result_type{TypePointer(spv::StorageClass::Function, F32[2])};
+    const Id result{AddLocalVariable(result_type, spv::StorageClass::Function)};
+    OpStore(result, coords);
+    const Id rectify_label{OpLabel()};
+    const Id merge_label{OpLabel()};
+    OpSelectionMerge(merge_label, spv::SelectionControlMask::MaskNone);
+    OpBranchConditional(is_rect, rectify_label, merge_label);
+    AddLabel(rectify_label);
+    const Id size{OpImageQuerySizeLod(U32[2], image, u32_zero_value)};
+    const Id extent{OpConvertUToF(F32[2], size)};
+    const Id scaled{OpFDiv(F32[2], coords, extent)};
+    OpStore(result, scaled);
+    OpBranch(merge_label);
+    AddLabel(merge_label);
+    OpReturnValue(OpLoad(F32[2], result));
+    OpFunctionEnd();
+    rectangle_normalize_funcs.emplace_back(image_type, func);
 }
 
 void EmitContext::DefineRescalingInputPushConstant() {
@@ -2475,6 +2518,9 @@ void EmitContext::DefineInputs(const IR::Program& program) {
     const Info& info{program.info};
     const VaryingState loads{info.loads.mask | info.passthrough.mask};
 
+    if (info.nvn_buffer_window && stage == Stage::Compute) {
+        nvn_num_workgroups = DefineInput(*this, U32[3], false, spv::BuiltIn::NumWorkgroups);
+    }
     if (info.uses_workgroup_id) {
         workgroup_id = DefineInput(*this, U32[3], false, spv::BuiltIn::WorkgroupId);
     }
@@ -2702,8 +2748,11 @@ void EmitContext::DefineMesh(const IR::Program& program) {
     }
     mesh_info = program.mesh;
     mesh_threads = program.workgroup_size[0];
-    const spv::StorageClass payload_class{as_compute ? spv::StorageClass::Workgroup
-                                                     : spv::StorageClass::TaskPayloadWorkgroupEXT};
+    const bool uses_task_payload{!as_compute &&
+                                 (stage == Stage::Task || runtime_info.mesh_has_task)};
+    const spv::StorageClass payload_class{uses_task_payload
+                                              ? spv::StorageClass::TaskPayloadWorkgroupEXT
+                                              : spv::StorageClass::Workgroup};
     const Id payload_type{TypeArray(U32[1], Const((std::max)(mesh_info.payload_words, 1U)))};
     mesh_payload = DefineVariable(*this, payload_type, std::nullopt, payload_class);
     Name(mesh_payload, "task_payload");

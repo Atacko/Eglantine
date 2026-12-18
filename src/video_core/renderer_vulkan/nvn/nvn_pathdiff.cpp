@@ -373,7 +373,8 @@ void DrawContext::PathDiffTextures(const PipelineBase& pipe, bool graphics, PD::
             const u32 texture_word =
                 ReadBindingHandleWord(pipe.descriptors, binding, texture_ref,
                                       is_image ? VC::HandleWordKind::Image
-                                               : VC::HandleWordKind::Texture)
+                                               : VC::HandleWordKind::Texture,
+                                      i)
                     .value_or(0);
             const u32 sampler_word =
                 sampler_ref.source != VC::HandleSource::None

@@ -202,15 +202,16 @@ hazard that the setting off does not have) and timed with `EDEN_NX2_NVN_GPU_PROF
 and town, 2 interleaved reps: about 0.45 ms less GPU busy time per frame of 21-26 ms, fps and p99
 unchanged at the 30 fps pace).
 
-### Dispatch ordering (`EDEN_NX2_TRY_DISPATCH_ORDER=1`, candidate)
+### Dispatch ordering (`EDEN_NX2_TRY_DISPATCH_ORDER`)
 
 NVN does not order a dispatch after the shader writes of an earlier one: the game separates
 dependent dispatches with `nvnCommandBufferBarrier` (OoT's compute queue in Kokiri: 131 dispatches,
 51 barriers, e.g. `ORDER_INDIRECT_DATA | INVALIDATE_SHADER` before each indirect dispatch whose
 arguments the previous one wrote). The replay puts a full memory barrier before every dispatch that
 follows a dispatch (`HostMarkDispatchWritten`, flushed by `PrepareOutsidePass`). With
-`ContextOptions::dispatch_order_by_barriers` (`EDEN_NX2_TRY_DISPATCH_ORDER=1`; off by default until
-the A/B) `HostFlushBarrierBeforeDispatch` leaves that barrier out when nothing but earlier dispatches
+`ContextOptions::dispatch_order_by_barriers` (on by default for titled games except Mario Kart World;
+`EDEN_NX2_TRY_DISPATCH_ORDER=1` forces it and `=0` disables it for testing)
+`HostFlushBarrierBeforeDispatch` leaves that barrier out when nothing but earlier dispatches
 wrote since the last barrier: a game `Barrier` (`HostMarkWritten`), a pass end, a copy, an upload,
 a shadow or an image transition of the replay all still emit it, and every other consumer
 (`FlushPending`: draws, passes, copies, shadow copies, readbacks) orders after the dispatches as
@@ -784,7 +785,13 @@ buffers keep their host fallback.
 - `ClearBuffer`: `vkCmdFillBuffer` (4-byte aligned).
 - Buffer<->texture copies translate `row_stride`/`image_stride` to `bufferRowLength`/
   `bufferImageHeight` (per-row regions when they do not divide).
-- `CopyTextureToTexture`: `vkCmdCopyImage`, `vkCmdResolveImage` for multisample -> single.
+- `CopyTextureToTexture`: `vkCmdCopyImage`; `vkCmdResolveImage` for multisample -> single;
+  `vkCmdBlitImage` for same-format scaled or mirrored regions when the textures' view formats
+  match their storage image formats. When a texture's view format differs from its storage format
+  or the two view formats differ, a compute shader (`nvn_scaled_copy.comp`) samples the source
+  view into a storage view of the destination, converting normalised colour formats and applying
+  `LINEAR_FILTER_BIT` or nearest filtering; image format lists are relaxed first when a view needs
+  it. Scaled copies of 3D, multisampled or BC stand-in images are unsupported.
 - A barrier (`ALL_COMMANDS`, memory write -> read|write) is emitted before an op that follows a
   write. Conservative on purpose; Phase 3 narrows it.
 - After writes to imported pools a `HOST` barrier ends the segment.
@@ -2111,11 +2118,13 @@ graphics pipeline create info), `nvn_pipeline_disk.*` (file format), `nvn_pipeli
     to creation.
   - Disk cache unchanged: shader and pipeline records as on the default path, the boot preload
     compiles them whole, the optimized compiles fill `nvn_pipelines.vkcache`. After the preload,
-    `QueueWarmShaderParts` compiles the library parts of the newest cached shader sets (one
-    record per set, at most `MAX_WARMED_SHADER_SETS`, 4 background jobs on the preload workers;
-    the loading screen does not wait): the sets are made from the cached stages (`FindShaderSetOf`
-    dedupes against run-time sets by shader record ids), so the first run-time pipeline of a known
-    set finds it (`gpl_translations_reused`) and links without compiling shaders. A failed key is
+    `QueueWarmShaderParts`, after a live fast link has opened the warmup gate, compiles the
+    library parts of the newest cached shader sets (one record per set, at most
+    `MAX_WARMED_SHADER_SETS`, 4 background jobs on the preload workers; the loading screen does
+    not wait): the sets are made from the cached stages (`FindShaderSetOf` dedupes against
+    run-time sets by shader record ids), so the first run-time pipeline of a known set finds it
+    (`gpl_translations_reused`) and links without compiling shaders. A warm driver cache that
+    serves live pipelines whole opens no gate, so it does no part warmup. A failed key is
     remembered (`failed_graphics`) and not built again per draw. Counts:
     `[nvn] pipeline libraries: N fast links (M from parts compiled already), ... optimized compiles
     swapped in (... over 50 ms, ... background)`; per pipeline `[nvn] pipeline compile: ... graphics

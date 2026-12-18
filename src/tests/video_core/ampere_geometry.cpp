@@ -3,11 +3,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "video_core/shader_environment.h"
 #include "shader_recompiler/environment.h"
 #include "shader_recompiler/frontend/ampere/control_flow.h"
 #include "shader_recompiler/frontend/ampere/instruction.h"
@@ -176,4 +178,14 @@ TEST_CASE("Ampere output instructions stay rejected outside geometry programs",
     const auto analysis = AnalyzeProgram(geometry_program);
     REQUIRE(!static_cast<bool>(analysis));
     REQUIRE(analysis.error == "unsupported native opcode");
+}
+
+TEST_CASE("Native geometry follows the driver default unless overridden", "[video_core][ampere]") {
+    if (std::getenv("EDEN_NX2_EXPERIMENTAL_GEOMETRY") != nullptr) {
+        SKIP("EDEN_NX2_EXPERIMENTAL_GEOMETRY overrides the driver default");
+    }
+    VideoCommon::SetNativeGeometryAllowed(true);
+    CHECK(VideoCommon::NativeGeometryAllowed());
+    VideoCommon::SetNativeGeometryAllowed(false);
+    CHECK_FALSE(VideoCommon::NativeGeometryAllowed());
 }

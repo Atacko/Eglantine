@@ -284,6 +284,14 @@ Id EmitGetCbufS16(EmitContext& ctx, const IR::Value& binding, const IR::Value& o
 }
 
 Id EmitGetCbufU32(EmitContext& ctx, const IR::Value& binding, const IR::Value& offset) {
+    if (ctx.nvn_num_workgroups.value && binding.IsImmediate() && binding.U32() == 0 &&
+        offset.IsImmediate()) {
+        const u32 byte = offset.U32();
+        if (byte >= 4 && byte <= 12 && byte % 4 == 0) {
+            return ctx.OpCompositeExtract(ctx.U32[1], ctx.OpLoad(ctx.U32[3], ctx.nvn_num_workgroups),
+                                          byte / 4 - 1);
+        }
+    }
     if (ctx.profile.support_descriptor_aliasing) {
         return GetCbufU32(ctx, binding, offset);
     } else {

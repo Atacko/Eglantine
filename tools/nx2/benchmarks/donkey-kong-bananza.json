@@ -1,0 +1,76 @@
+{
+  "baseline": "emulated",
+  "repeats": 2,
+  "variants": {
+    "emulated": {
+      "gpu": "emulated",
+      "ini": {
+        "Renderer": {
+          "gpu_accuracy": 0,
+          "use_asynchronous_shaders": true,
+          "astc_recompression": 2,
+          "vram_usage_mode": 0,
+          "use_reactive_flushing": true,
+          "use_vsync": 1,
+          "scaling_filter": 5,
+          "anti_aliasing": 1,
+          "fast_gpu_time": 0,
+          "sync_memory_operations": false,
+          "skip_cpu_inner_invalidation": false
+        },
+        "System": {"use_docked_mode": 1}
+      }
+    },
+    "hle": {
+      "gpu": "hle",
+      "ini": {
+        "Renderer": {
+          "gpu_accuracy": 0,
+          "use_asynchronous_shaders": true,
+          "astc_recompression": 2,
+          "vram_usage_mode": 0,
+          "use_reactive_flushing": true,
+          "use_vsync": 1,
+          "scaling_filter": 5,
+          "anti_aliasing": 1,
+          "fast_gpu_time": 0,
+          "sync_memory_operations": false,
+          "skip_cpu_inner_invalidation": false
+        },
+        "System": {"use_docked_mode": 1}
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "dk-bananza-mining-tunnel",
+      "title": "Donkey Kong Bananza",
+      "program_id": "040074A01BF12000",
+      "game": "/home/alex/Downloads/DonkeyKongBananza.nup",
+      "expected_scene": "Opening mining tunnel after the Y Punch wakeup tutorial, with Donkey Kong in control, the Explore the mining tunnel objective HUD and the Y Punch prompt; verify start.png",
+      "max_seconds": 480,
+      "timeout_s": 120,
+      "boot": [
+        {"wait_text": "options", "timeout_s": 120},
+        {"steps": [{"frames": 40, "buttons": ["A"]}]},
+        {"min_luma": 0.15, "timeout_s": 180},
+        {"max_luma": 0.06, "timeout_s": 180},
+        {"steps": [
+          {"frames": 360},
+          {"frames": 30, "buttons": ["Y"]}, {"frames": 90},
+          {"frames": 30, "buttons": ["Y"]}, {"frames": 90},
+          {"frames": 30, "buttons": ["Y"]}, {"frames": 90},
+          {"frames": 30, "buttons": ["Y"]}, {"frames": 90},
+          {"frames": 30, "buttons": ["Y"]}, {"frames": 1000}
+        ], "timeout_s": 180}
+      ],
+      "measure": [
+        {"frames": 120, "left_stick": [0, 1]},
+        {"frames": 120, "left_stick": [0, 1], "right_stick": [0.5, 0]},
+        {"frames": 120, "left_stick": [0, 1], "buttons": ["Y"]},
+        {"frames": 120, "left_stick": [0, 1], "right_stick": [-0.5, 0]},
+        {"frames": 120}
+      ]
+    }
+  ]
+}

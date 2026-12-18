@@ -463,22 +463,30 @@ std::unique_ptr<Translated> Translate(ShaderStage stage, std::span<const Instruc
 
 }
 
-TEST_CASE("NVN preserves zero depth in the MKW wave mask", "[nvn][shaders]") {
-    constexpr u32 pc = 0x2d0;
+TEST_CASE("MKW wave mask checks alternate mips and four surrounding terrain samples", "[nvn][shaders]") {
+    constexpr u32 pc = 0x190;
     constexpr u32 begin = Shader::Ampere::AmpereLocationBase + pc;
     std::array<Instruction, pc / sizeof(Instruction) + 2> code{};
     code.fill(Instruction{{0x00007918, 0, 0, 0x000fc000}});
+    code[pc / sizeof(Instruction)] = Instruction{{0x06087b60, 0x30001203, 0x019e03ff, 0x020f4200}};
     code.back() = Exit;
     const auto binary = MakeBinary(ShaderStage::Compute, code);
     const auto lowered = PrepareNvnProgram(binary.View(ShaderStage::Compute));
     REQUIRE(lowered->error.empty());
     NvnEnvironment env{lowered};
-    Shader::ObjectPool<Shader::IR::Inst> pool;
-    Shader::IR::Block block{pool};
-    u32 texture_buffer = env.TextureBoundBuffer();
-    Shader::Ampere::TranslateBlock(env, &block, code, begin, begin + sizeof(Instruction), {}, false,
-                                   texture_buffer, nullptr, true);
-    CHECK(block.empty());
+    for (const bool retry : {false, true}) {
+        Shader::ObjectPool<Shader::IR::Inst> pool;
+        Shader::IR::Block block{pool};
+        u32 texture_buffer = env.TextureBoundBuffer();
+        Shader::Ampere::TranslateBlock(env, &block, code, begin, begin + sizeof(Instruction), {},
+                                       false, texture_buffer, nullptr, retry);
+        size_t samples = 0;
+        for (auto& inst : block) {
+            samples += inst.GetOpcode() == Shader::IR::Opcode::BindlessImageSampleExplicitLod ||
+                       inst.GetOpcode() == Shader::IR::Opcode::BoundImageSampleExplicitLod;
+        }
+        CHECK(samples == (retry ? 10U : 1U));
+    }
 }
 
 TEST_CASE("NVN environment hands out synthetic handles", "[nvn][shaders]") {
@@ -669,6 +677,56 @@ TEST_CASE("NVN handle programs read the handle table from guest memory", "[nvn][
     CHECK(EvaluateHandleProgram(code, 16, uniform, small, memory) == 0u);
     const auto none = [](u32) { return HandleProgramBuffer{}; };
     CHECK(EvaluateHandleProgram(code, 16, uniform, none, memory) == 0u);
+}
+
+TEST_CASE("NVN handle program arrays keep their program and element index",
+          "[nvn][shaders]") {
+    using Op = Shader::HandleOp;
+    const HandleRef program{HandleSource::Program, 7, 0, 0};
+    const HandleRef element = HandleElement(program, 3);
+    CHECK(element.source == HandleSource::Program);
+    CHECK(element.slot == 7);
+    CHECK(element.byte_offset == 3 * HandleStride);
+    const std::vector<u32> code{static_cast<u32>(Op::Immediate), 8,
+                                static_cast<u32>(Op::Index), static_cast<u32>(Op::Add)};
+    const auto none = [](u32) { return HandleProgramBuffer{}; };
+    const auto memory = [](u64) -> std::optional<u32> { return std::nullopt; };
+    const auto uniform = [](u32, u32) -> u32 { return 0; };
+    CHECK(EvaluateHandleProgram(code, 16, uniform, none, memory, 0) == 8U);
+    CHECK(EvaluateHandleProgram(code, 16, uniform, none, memory, 5) == 13U);
+    HandleRef uniform_array{HandleSource::UniformBuffer, 3, 6, 0x10};
+    uniform_array.element_stride = 16;
+    const HandleRef fixed_sampler{HandleSource::SeparateSampler, 1, HandleBank, 0x570, 8, false};
+    CHECK(HandleElement(uniform_array, 2).byte_offset == 0x30);
+    CHECK(HandleElement(fixed_sampler, 2) == fixed_sampler);
+}
+
+TEST_CASE("NVN handle arrays keep their 16-byte cbuf stride and a fixed sampler",
+          "[nvn][shaders]") {
+    Shader::Info info;
+    Shader::TextureDescriptor texture{};
+    texture.type = Shader::TextureType::Color2D;
+    texture.has_secondary = true;
+    texture.cbuf_index = 6;
+    texture.cbuf_offset = 0x10;
+    texture.secondary_cbuf_index = 2;
+    texture.secondary_cbuf_offset = 0x570;
+    texture.count = 4;
+    texture.size_shift = 4;
+    texture.handle_program = ~0U;
+    info.texture_descriptors.push_back(texture);
+    const StageInfo stages[] = {{ShaderStage::Fragment, info}};
+    const auto layout = BuildDescriptorLayout(stages);
+    INFO(DescribeLayout(layout));
+    REQUIRE(layout.AllSupported());
+    REQUIRE(layout.bindings.size() == 1);
+    const auto& binding = layout.bindings[0];
+    CHECK(binding.texture.source == HandleSource::UniformBuffer);
+    CHECK(binding.texture.element_stride == 16);
+    CHECK(binding.sampler.source == HandleSource::SeparateSampler);
+    CHECK_FALSE(binding.sampler.per_element);
+    CHECK(HandleElement(binding.texture, 3).byte_offset == binding.texture.byte_offset + 48);
+    CHECK(HandleElement(binding.sampler, 3) == binding.sampler);
 }
 
 TEST_CASE("NVN SPIR-V emission matches the layout's binding numbering", "[nvn][shaders]") {

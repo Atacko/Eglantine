@@ -51,14 +51,6 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
         if (index >= code.size()) {
             break;
         }
-        if (mkw_zero_depth_fallback && index == (0x2d0U / sizeof(Instruction)) &&
-            !env.IsNvnHleProgram()) {
-            const IR::U32 both_zero = visitor.ir.BitwiseOr(visitor.R(8U), visitor.R(9U));
-            const IR::U1 is_empty = visitor.ir.IEqual(both_zero, visitor.ir.Imm32(0U));
-            const IR::U32 fallback = IR::U32{
-                visitor.ir.Select(is_empty, visitor.ir.Imm32(0x3f800000U), visitor.ir.Imm32(0U))};
-            visitor.R(4U, visitor.ir.BitwiseOr(visitor.R(4U), fallback));
-        }
         if (register_taps != nullptr) {
             for (const RegisterTap& tap : *register_taps) {
                 if (tap.pc == index * sizeof(Instruction)) {
@@ -326,7 +318,7 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.LDGSTS(insn, load_global);
             break;
         }
-        case 0x387: case 0x983:
+        case 0x387: case 0x983: case 0x987:
             visitor.LDL_STL(insn);
             break;
         case 0x91a:
@@ -356,6 +348,76 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
 
         case 0xb60: case 0xf60: case 0x361:
             visitor.TEX(insn);
+            if (mkw_zero_depth_fallback && index == 0x190U / sizeof(Instruction)) {
+                const auto empty = [&] {
+                    const auto pair = visitor.ir.BitwiseOr(visitor.R(8), visitor.R(9));
+                    return visitor.ir.IEqual(pair, visitor.ir.Imm32(0U));
+                };
+                const auto lod = visitor.R(3);
+                auto ground = visitor.R(8);
+                auto surface = visitor.R(9);
+                auto offshore = empty();
+                for (u32 level = 0; level < 5; ++level) {
+                    visitor.F(3, visitor.ir.Imm32(static_cast<float>(level)));
+                    visitor.TEX(insn);
+                    ground = IR::U32{visitor.ir.Select(offshore, visitor.R(8), ground)};
+                    surface = IR::U32{visitor.ir.Select(offshore, visitor.R(9), surface)};
+                    offshore = visitor.ir.LogicalAnd(offshore, empty());
+                }
+
+                const auto x = visitor.F(6);
+                const auto y = visitor.F(7);
+                visitor.F(3, visitor.ir.Imm32(4.0f));
+                const auto probe = [&](float dx, float dy) {
+                    visitor.F(6, IR::F32{visitor.ir.FPAdd(x, visitor.ir.Imm32(dx))});
+                    visitor.F(7, IR::F32{visitor.ir.FPAdd(y, visitor.ir.Imm32(dy))});
+                    visitor.TEX(insn);
+                    const auto wet = visitor.ir.FPGreaterThan(visitor.F(9), visitor.F(8));
+                    offshore = visitor.ir.LogicalAnd(offshore, visitor.ir.LogicalOr(empty(), wet));
+                };
+                constexpr float radius = 32.0f / 16000.0f;
+                probe(radius, 0);
+                probe(-radius, 0);
+                probe(0, radius);
+                probe(0, -radius);
+                visitor.F(6, x);
+                visitor.F(7, y);
+                visitor.R(8, IR::U32{visitor.ir.Select(offshore, visitor.ir.Imm32(0xbd4ccccdU),
+                                                       ground)});
+                visitor.R(9, surface);
+                visitor.R(3, lod);
+            }
+            if (mkw_zero_depth_fallback && index == 0x1a0U / sizeof(Instruction)) {
+                const auto synthetic = visitor.ir.FPLessThan(visitor.F(8), visitor.ir.Imm32(0.0f));
+                const auto x = visitor.F(6);
+                const auto y = visitor.F(7);
+                const auto strength = visitor.F(10);
+                const auto foam = visitor.F(11);
+                auto boundary = visitor.ir.Imm1(false);
+                const auto changed = [&](IR::F32 a, IR::F32 b) {
+                    const auto delta = visitor.ir.FPAbs(visitor.ir.FPAdd(a, visitor.ir.FPNeg(b)));
+                    return visitor.ir.FPGreaterThan(delta, visitor.ir.Imm32(0.0625f));
+                };
+                constexpr float step = 3.0f / 2048.0f;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (!dx && !dy) {
+                            continue;
+                        }
+                        visitor.F(6, IR::F32{visitor.ir.FPAdd(x, visitor.ir.Imm32(static_cast<float>(dx) * step))});
+                        visitor.F(7, IR::F32{visitor.ir.FPAdd(y, visitor.ir.Imm32(static_cast<float>(dy) * step))});
+                        visitor.TEX(insn);
+                        boundary = visitor.ir.LogicalOr(boundary, changed(strength, visitor.F(10)));
+                        boundary = visitor.ir.LogicalOr(boundary, changed(foam, visitor.F(11)));
+                    }
+                }
+                visitor.F(6, x);
+                visitor.F(7, y);
+                visitor.F(10, strength);
+                visitor.F(11, foam);
+                const auto shore = visitor.ir.LogicalAnd(synthetic, boundary);
+                visitor.F(8, IR::F32{visitor.ir.Select(shore, visitor.ir.Imm32(0.001f), visitor.F(8))});
+            }
             break;
         case 0x364: case 0xb63: case 0xf63:
             visitor.TLD4(insn, index);

@@ -438,13 +438,19 @@ void TranslatorVisitor::LDGSTS(const Instruction& insn, bool load_global) {
 
 void TranslatorVisitor::LDL_STL(const Instruction& insn) {
     const u32 opcode = insn.Bits(0, 12);
-    const bool store = opcode == 0x387U;
+    const bool store = opcode == 0x387U || opcode == 0x987U;
     const u32 size = insn.Bits(73, 3);
     const auto [bit_size, is_signed] = SharedLocalBitSize(size);
     const u32 ra = insn.Bits(24, 8);
     const u32 raw_off = insn.Bits(40, 24);
 
-    const IR::U32 offset = ra == 255U ? ir.Imm32(raw_off) : AddByteOffset32(ir, R(ra), raw_off);
+    IR::U32 offset = ra == 255U ? ir.Imm32(raw_off) : AddByteOffset32(ir, R(ra), raw_off);
+    if (insn.Bits(91, 1) != 0U) {
+        const u32 ureg = insn.Bits(store ? 64U : 32U, 6);
+        if (ureg != 63U) {
+            offset = IR::U32{ir.IAdd(offset, UR(ureg))};
+        }
+    }
     const IR::U32 word_offset = offset.IsImmediate()
                                     ? ir.Imm32(offset.U32() / 4U)
                                     : IR::U32{ir.ShiftRightArithmetic(offset, ir.Imm32(2U))};

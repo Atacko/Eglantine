@@ -121,6 +121,12 @@ private:
     u32 empty_blocks_{0};
 };
 
+inline bool IsMkwTerrainMap(const Storage& s) {
+    return s.layers == 1 && s.extent.width == s.extent.height &&
+           ((s.desc.format == 1 && s.extent.width == 16384 && s.levels == 6) ||
+            ((s.desc.format == 6 || s.desc.format == 18) && s.extent.width == 8192 && s.levels == 5));
+}
+
 class SparseBacking {
 public:
     enum : u8 {
@@ -137,7 +143,8 @@ public:
     };
 
     [[nodiscard]] static std::shared_ptr<SparseBacking> Make(const Storage& s, const Device& device,
-                                                             u64 pool_size, const char*& reason);
+                                                             u64 pool_size, bool terrain_windows,
+                                                             const char*& reason);
     [[nodiscard]] static std::shared_ptr<SparseBacking> FromLayout(SparseLayout layout);
     ~SparseBacking();
 
