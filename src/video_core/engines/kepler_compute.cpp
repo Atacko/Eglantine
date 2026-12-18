@@ -1519,6 +1519,29 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
         LOG_INFO(HW_GPU, "Upscale fallback for program {:#x}: {}", program,
                  known->second ? "decodes sRGB like the program" : "plain copy");
     }
+    std::array<s32, 4> src_rect{0, 0, static_cast<s32>(input->Width()), static_cast<s32>(input->Height())};
+    std::array<s32, 4> dst_rect{0, 0, static_cast<s32>(output->Width()), static_cast<s32>(output->Height())};
+    if (std::vector<u32> words; ReadConstBufferWords(0, words) && words.size() >= 12) {
+        const auto rect = [&](size_t first, const Texture::TICEntry& tic) -> std::optional<std::array<s32, 4>> {
+            const u32 x0 = words[first], y0 = words[first + 1], x1 = words[first + 2], y1 = words[first + 3];
+            if (x0 > x1 || y0 > y1 || x1 >= tic.Width() || y1 >= tic.Height()) return std::nullopt;
+            return std::array<s32, 4>{static_cast<s32>(x0), static_cast<s32>(y0), static_cast<s32>(x1 + 1),
+                                      static_cast<s32>(y1 + 1)};
+        };
+        const auto from = rect(4, *input), to = rect(8, *output);
+        if (from && to) {
+            const u64 from_w = u64((*from)[2] - (*from)[0]), from_h = u64((*from)[3] - (*from)[1]);
+            const u64 to_w = u64((*to)[2] - (*to)[0]), to_h = u64((*to)[3] - (*to)[1]);
+            const u64 cross_a = to_w * from_h, cross_b = to_h * from_w;
+            const bool partial = to_w < output->Width() || to_h < output->Height() ||
+                                 from_w < input->Width() || from_h < input->Height();
+            if (partial && from_w >= 64 && to_w >= from_w && to_w <= from_w * 4 &&
+                (cross_a > cross_b ? cross_a - cross_b : cross_b - cross_a) * 32 <= cross_a) {
+                src_rect = *from;
+                dst_rect = *to;
+            }
+        }
+    }
     const Fermi2D::Config config{
         .operation = (shared_exponent_input && output->format == Texture::TextureFormat::B10G11R11)
                          ? Fermi2D::Operation::SrcCopySquare
@@ -1526,14 +1549,14 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                                      : Fermi2D::Operation::SrcCopy,
         .filter = Fermi2D::Filter::Bilinear,
         .must_accelerate = true,
-        .dst_x0 = 0,
-        .dst_y0 = 0,
-        .dst_x1 = static_cast<s32>(output->Width()),
-        .dst_y1 = static_cast<s32>(output->Height()),
-        .src_x0 = 0,
-        .src_y0 = 0,
-        .src_x1 = static_cast<s32>(input->Width()),
-        .src_y1 = static_cast<s32>(input->Height()),
+        .dst_x0 = dst_rect[0],
+        .dst_y0 = dst_rect[1],
+        .dst_x1 = dst_rect[2],
+        .dst_y1 = dst_rect[3],
+        .src_x0 = src_rect[0],
+        .src_y0 = src_rect[1],
+        .src_x1 = src_rect[2],
+        .src_y1 = src_rect[3],
     };
     static const u32 sample_at = [] {
         const char* value = std::getenv("EDEN_NX2_SAMPLE_AT");
@@ -1645,7 +1668,9 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                  input->block_height.Value(), input->block_depth.Value(), output->Address(),
                  output->Width(), output->Height(), output->block_width.Value(),
                  output->block_height.Value(), output->block_depth.Value(), output->max_mip_level.Value(),
-                 done ? "blitted" : "not accelerated");
+                 done ? fmt::format("blitted {},{}-{},{} -> {},{}-{},{}", src_rect[0], src_rect[1], src_rect[2],
+                                    src_rect[3], dst_rect[0], dst_rect[1], dst_rect[2], dst_rect[3])
+                      : std::string{"not accelerated"});
     }
     return done;
 }
