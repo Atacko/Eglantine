@@ -15,7 +15,9 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <stop_token>
 #include <thread>
 #include <vector>
 #include <queue>
@@ -166,22 +168,25 @@ public:
         }
     }
 
-    void WaitAllFences() {
+    void WaitAllFences(std::stop_token stop) {
         if constexpr (!can_async_check) {
             TryReleasePendingFences<true>();
         } else {
-            std::mutex wait_mutex;
-            std::condition_variable wait_cv;
-            bool wait_finished = false;
-            std::function<void()> func([&] {
-                std::scoped_lock lk(wait_mutex);
-                wait_finished = true;
-                wait_cv.notify_all();
+            struct Wait {
+                std::mutex mutex;
+                std::condition_variable_any cv;
+                bool finished = false;
+            };
+            const auto wait = std::make_shared<Wait>();
+            std::function<void()> func([wait] {
+                std::scoped_lock lk(wait->mutex);
+                wait->finished = true;
+                wait->cv.notify_all();
             });
             SignalFence(std::move(func), true);
             SubmitDeferred();
-            std::unique_lock lk(wait_mutex);
-            wait_cv.wait(lk, [&wait_finished] { return wait_finished; });
+            std::unique_lock lk(wait->mutex);
+            wait->cv.wait(lk, stop, [&wait] { return wait->finished; });
         }
     }
 

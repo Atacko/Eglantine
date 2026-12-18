@@ -26,6 +26,7 @@ public:
     static void AddTask(KernelCore& kernel, WorkerType type, KWorkerTask* task);
 
     void RunDeterministicTasks(KernelCore& kernel);
+    void ReleaseDeterministicTasks(KernelCore& kernel);
 
 private:
     void AddTask(KernelCore& kernel, KWorkerTask* task);

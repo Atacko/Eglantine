@@ -49,6 +49,8 @@ void OnIpc(Core::System& system, const Kernel::KThread& requester, std::string_v
            u32 command, u32 type, u32 result, std::span<const u32> request,
            std::span<const u32> response, u64 buffers = 0);
 
+void BeginLogRun(bool deterministic);
+
 void OnPresent(Core::System& system);
 
 void OnGpuPublish(Core::System& system, u64 window, std::string_view site, u64 work,

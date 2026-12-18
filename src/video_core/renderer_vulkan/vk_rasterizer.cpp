@@ -2881,8 +2881,8 @@ void RasterizerVulkan::ReleaseFences(bool force) {
     fence_manager.WaitPendingFences(force);
 }
 
-void RasterizerVulkan::WaitAllFences() {
-    fence_manager.WaitAllFences();
+void RasterizerVulkan::WaitAllFences(std::stop_token stop) {
+    fence_manager.WaitAllFences(stop);
 }
 
 void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,

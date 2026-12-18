@@ -27,9 +27,9 @@ With none of the variables below set, each hook costs one cached bool check.
 | `EDEN_NX2_DET_TRACE_RANGE` | `<a>-<b>` or `<a>` | Write trace records only while the present counter is in `a..b` |
 | `EDEN_NX2_DET_TRACE_MAX` | record count | Stop writing trace records after this many. Default 5000000 |
 | `EDEN_NX2_DETERMINISTIC` | `1` | Deterministic mode (below). Single-core only; ignored with a warning in multicore |
-| `EDEN_NX2_DETERMINISTIC_STALL_MS` | milliseconds | In deterministic mode, how long a host-thread service may take to answer, a GPU window may take to finish, or the CPU thread may wait for the GPU outside a window, before the run gives up on determinism and goes on. Default 5000 |
-| `EDEN_NX2_DETERMINISTIC_REPLY_US` | microseconds | In deterministic mode, the guest time between a request to a host-thread service and its reply reaching the client (more if the service paces it). Default 0 |
-| `EDEN_NX2_DETERMINISTIC_GPU_US` | microseconds | In deterministic mode, the guest-time period of the GPU publish event. Default 500, at least 50 |
+| `EDEN_NX2_DETERMINISTIC_STALL_MS` | milliseconds | In deterministic mode, how long a host-thread service may take to answer, a GPU window may take to finish, or the CPU thread may wait for the GPU outside a window, before the run gives up on determinism and goes on. Default 5000, from 1 to 3600000 |
+| `EDEN_NX2_DETERMINISTIC_REPLY_US` | microseconds | In deterministic mode, the guest time between a request to a host-thread service and its reply reaching the client (more if the service paces it). Default 0, at most 10000000 |
+| `EDEN_NX2_DETERMINISTIC_GPU_US` | microseconds | In deterministic mode, the guest-time period of the GPU publish event. Default 500, from 50 to 1000000. Values outside these ranges are clamped |
 | `EDEN_NX2_DET_TRACE_SLICES` | `<from_ns>-<to_ns>` | With `EDEN_NX2_DET_TRACE`, also write a `slice` record for every guest thread run slice that starts in this guest-time window (in nanoseconds; still limited by the trace range). Keep the window short: a slice is a few microseconds |
 | `EDEN_NX2_DET_TRACE_HOST` | `1` | Also trace host threads waking guest threads (`hostwake` records). Their position in the trace is host-timed, so two traces differ there by design; use it to name the host thread behind a divergence |
 
@@ -53,7 +53,7 @@ present=812 tick=1520040960 on_core=1 threads=41 regs=... map=... data=... heap=
 | `ipc`, `nipc` | Running hash and count of the application's HLE IPC requests since the previous present: service, command, type, result, the first 16 request words and the first 16 reply words |
 | `pending`, `dropped` | IPC records still waiting for their sender's SVC, and records dropped because over 256 waited |
 | `mem_bytes` | Bytes hashed for this line |
-| `stalls` | Deterministic mode only: host requests that took longer than `EDEN_NX2_DETERMINISTIC_STALL_MS`, GPU windows that did not finish in that time, and windows the GPU thread opened itself because the CPU thread waited that long for it outside a window, so far (from the first one on, the run is not deterministic) |
+| `stalls` | Deterministic mode only: host requests that took longer than `EDEN_NX2_DETERMINISTIC_STALL_MS`, GPU windows that did not finish in that time, and windows the GPU thread opened itself because the CPU thread waited that long for it outside a window, so far in this boot (from the first one on, the run is not deterministic) |
 
 The header line records `multicore=` and `deterministic=` (whether `EDEN_NX2_DETERMINISTIC` is
 in effect); the trace starts with a `# eglantine det-trace v1 deterministic=` line.
@@ -111,10 +111,11 @@ p=0 tick=3611050 ns=115553600 hostwake sched=nx2:vi2 buffer release at=115600000
   CoreTiming event `event`. Written on the CPU thread, so its position is deterministic; a
   differing `to` names an event whose time depends on the host.
 - `slice core=<n> t=<thread> cyc=<cycles> pc=<pc> lr=<lr> hr=<halt> dc=<downcount>` (`EDEN_NX2_DET_TRACE_SLICES`):
-  a guest thread ran one slice on core `n`; `cyc` is the cycles (instructions / 6, with `rem`)
-  it used, `pc`/`lr` where it stopped, `hr` the halt reasons it stopped for (0: its budget ran
+  a guest thread ran one slice on core `n`; `cyc` is the number of instructions it ran (the change
+  in the executed-instruction count; guest time moves one tick per 6 of them, `rem` holds the rest), `pc`/`lr` where it stopped, `hr` the halt reasons it stopped for (0: its budget ran
   out) and `dc` the budget (CoreTiming downcount) it started with. Written on
-  the CPU thread after the slice, with the slice's start `ns`, so the first slice whose `cyc`
+  the CPU thread after the slice, with `ns` the guest time at the slice's end (the window above
+  picks slices by their start time), so the first slice whose `cyc`
   differs between two runs is the first place guest code took a different path.
 - `sched hp core=<n> prev=<t> new=<t> tick=<ticks>` and `sched yieldm t=<t> ...`
   (`EDEN_NX2_DET_TRACE_SLICES`, same window): a core's highest-priority thread changed, and a

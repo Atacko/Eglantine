@@ -241,7 +241,9 @@ void CoreTiming::AddExecutedCycles(u64 cycles) {
     if (exact_cycles) {
         cycles += cycle_remainder;
         cycle_remainder = cycles % Core::Hardware::NUM_CPU_CORES;
-        AddTicks(cycles / Core::Hardware::NUM_CPU_CORES);
+        const u64 ticks = cycles / Core::Hardware::NUM_CPU_CORES;
+        cpu_ticks += ticks;
+        downcount -= static_cast<s64>(ticks);
         return;
     }
     AddTicks(std::max<u64>(cycles / Core::Hardware::NUM_CPU_CORES, 1));
@@ -324,6 +326,9 @@ std::optional<s64> CoreTiming::Advance() {
     global_timer = GetGlobalTimeNs().count();
 
     while (!event_queue.empty() && event_queue.top().time <= global_timer) {
+        if (exact_cycles && Core::Det::RepliesHeld()) {
+            break;
+        }
         const Event& evt = event_queue.top();
 
         if (const auto event_type{evt.type.lock()}) {

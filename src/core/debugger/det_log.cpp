@@ -21,6 +21,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <psapi.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 #include "common/cityhash.h"
@@ -87,6 +90,22 @@ struct MemHashes {
     u64 bytes = 0;
 };
 
+std::FILE* OpenPrivate(const char* path) {
+#ifdef _WIN32
+    return std::fopen(path, "w");
+#else
+    const int fd = ::open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return nullptr;
+    }
+    std::FILE* file = ::fdopen(fd, "w");
+    if (file == nullptr) {
+        ::close(fd);
+    }
+    return file;
+#endif
+}
+
 struct State {
     std::mutex mutex;
     std::FILE* log = nullptr;
@@ -96,7 +115,7 @@ struct State {
     u64 trace_first = 0;
     u64 trace_last = ~u64{};
     u64 trace_max = 5'000'000;
-    u64 trace_records = 0;
+    std::atomic<u64> trace_records{0};
     bool trace_host = false;
     s64 slice_from = -1;
     s64 slice_to = -1;
@@ -111,24 +130,20 @@ struct State {
 
     State() {
         if (const char* path = std::getenv("EDEN_NX2_DET_LOG")) {
-            log = std::fopen(path, "w");
+            log = OpenPrivate(path);
             if (log == nullptr) {
                 LOG_ERROR(Core, "EDEN_NX2_DET_LOG: cannot open {}", path);
             }
         }
         if (const char* path = std::getenv("EDEN_NX2_DET_TRACE")) {
-            trace = std::fopen(path, "w");
+            trace = OpenPrivate(path);
             if (trace == nullptr) {
                 LOG_ERROR(Core, "EDEN_NX2_DET_TRACE: cannot open {}", path);
             } else {
                 std::setvbuf(trace, nullptr, _IOFBF, 1 << 20);
                 const char* host = std::getenv("EDEN_NX2_DET_TRACE_HOST");
                 trace_host = host != nullptr && *host != '\0' && std::strcmp(host, "0") != 0;
-                std::fputs(fmt::format("# eglantine det-trace v1 deterministic={}{}\n",
-                                       Core::Det::ModeActive() ? 1 : 0,
-                                       trace_host ? " host=1" : "")
-                               .c_str(),
-                           trace);
+                WriteTraceHeader(Core::Det::ModeActive());
             }
         }
         if (const char* text = std::getenv("EDEN_NX2_DET_LOG_MEM")) {
@@ -177,7 +192,15 @@ struct State {
         }
     }
 
+    void WriteTraceHeader(bool deterministic) {
+        std::fputs(fmt::format("# eglantine det-trace v1 deterministic={}{}\n",
+                               deterministic ? 1 : 0, trace_host ? " host=1" : "")
+                       .c_str(),
+                   trace);
+    }
+
     std::jthread flusher;
+    u64 runs = 0;
 };
 
 State& GetState() {
@@ -192,7 +215,7 @@ bool IsApplicationThread(Core::System& system, const Kernel::KThread& thread) {
 
 void MaybeFlushTrace(State& state) {
     const auto now = std::chrono::steady_clock::now();
-    if ((state.trace_records & 4095) == 0 || now - state.last_flush >= std::chrono::seconds{1}) {
+    if ((state.trace_records.load(std::memory_order_relaxed) & 4095) == 0 || now - state.last_flush >= std::chrono::seconds{1}) {
         state.last_flush = now;
         std::fflush(state.trace);
     }
@@ -200,7 +223,7 @@ void MaybeFlushTrace(State& state) {
 
 bool TraceActive(const State& state, u64 present) {
     return state.trace != nullptr && present >= state.trace_first && present <= state.trace_last &&
-           state.trace_records < state.trace_max;
+           state.trace_records.load(std::memory_order_relaxed) < state.trace_max;
 }
 
 template <typename Words>
@@ -587,13 +610,14 @@ void OnPresent(Core::System& system) {
         std::fputs(text.c_str(), state.log);
         std::fflush(state.log);
     }
+    if (TraceActive(state, present)) {
+        std::fputs(fmt::format("p={} tick={} ns={} present\n", present, tick,
+                               system.CoreTiming().GetGlobalTimeNs().count())
+                       .c_str(),
+                   state.trace);
+        ++state.trace_records;
+    }
     if (state.trace != nullptr) {
-        if (present >= state.trace_first && present <= state.trace_last) {
-            std::fputs(fmt::format("p={} tick={} ns={} present\n", present, tick,
-                                   system.CoreTiming().GetGlobalTimeNs().count())
-                           .c_str(),
-                       state.trace);
-        }
         std::fflush(state.trace);
     }
     state.svc_hash = 0;
@@ -655,9 +679,9 @@ void OnHostWake(Core::System& system, std::size_t core, const char* from) {
 
 namespace {
 
-void WriteTimeRecord(Core::System& system, std::string_view what) {
+void WriteTimeRecord(Core::System& system, std::string_view what, bool host_record = true) {
     State& state = GetState();
-    if (!state.trace_host) {
+    if (host_record && !state.trace_host) {
         return;
     }
     const u64 present = Core::g_nx2_present_count.load(std::memory_order_relaxed);
@@ -722,7 +746,27 @@ void OnSched(Core::System& system, std::string&& text) {
     if (!SliceTraceWanted(system.CoreTiming().GetGlobalTimeNs().count())) {
         return;
     }
-    WriteTimeRecord(system, fmt::format("sched {}{}", text, OnCpuThread() ? "" : " host=1"));
+    WriteTimeRecord(system, fmt::format("sched {}{}", text, OnCpuThread() ? "" : " host=1"), false);
+}
+
+void BeginLogRun(bool deterministic) {
+    State& state = GetState();
+    std::scoped_lock lk{state.mutex};
+    if (state.runs++ == 0) {
+        return;
+    }
+    state.pending.clear();
+    state.header_written = false;
+    state.trace_records.store(0, std::memory_order_relaxed);
+    state.svc_hash = 0;
+    state.ipc_hash = 0;
+    state.svc_count = 0;
+    state.ipc_count = 0;
+    state.ipc_dropped = 0;
+    if (state.trace != nullptr) {
+        state.WriteTraceHeader(deterministic);
+        std::fflush(state.trace);
+    }
 }
 
 }

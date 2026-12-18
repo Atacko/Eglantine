@@ -50,6 +50,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/k_worker_task_manager.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/nvn/bridge.h"
@@ -520,6 +521,7 @@ struct System::Impl {
         host1x_core.reset();
         perf_stats.reset();
         cpu_manager.Shutdown();
+        kernel.WorkerTaskManager().ReleaseDeterministicTasks(kernel);
         Core::Det::Shutdown();
         Core::NvnHle::Hle::Runtime::Instance().Release();
         debugger.reset();

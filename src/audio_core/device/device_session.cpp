@@ -154,10 +154,14 @@ std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
         return std::nullopt;
     }
     played_sample_count = stream->GetExpectedPlayedSampleCount();
-    if (type == Sink::StreamType::Out) {
-        system.AudioCore().GetAudioManager().SetEvent(Event::Type::AudioOutManager, true);
+    const auto manager = type == Sink::StreamType::Out ? Event::Type::AudioOutManager
+                                                       : Event::Type::AudioInManager;
+    if (Core::Det::ModeActive()) {
+        Core::Det::DeferToCpuThread([&system = system, manager] {
+            system.AudioCore().GetAudioManager().RunManagerNow(manager);
+        });
     } else {
-        system.AudioCore().GetAudioManager().SetEvent(Event::Type::AudioInManager, true);
+        system.AudioCore().GetAudioManager().SetEvent(manager, true);
     }
     return std::nullopt;
 }

@@ -1165,7 +1165,10 @@ Result KServerSession::SendReply(KernelCore& kernel, uintptr_t server_message, u
             bool handed_off = false;
             if (Core::Det::g_mode_requested) {
                 client_thread->Open(kernel);
-                handed_off = request->DetHandOffReply([&kernel, client_thread, client_result] {
+                std::shared_ptr<KThread> client_ref{
+                    client_thread, [&kernel](KThread* thread) { thread->Close(kernel); }};
+                handed_off = request->DetHandOffReply([&kernel, client_ref, client_result] {
+                    KThread* const client_thread = client_ref.get();
                     {
                         KScopedSchedulerLock sl{kernel};
                         if (client_thread->GetState() == ThreadState::Waiting &&
@@ -1180,11 +1183,7 @@ Result KServerSession::SendReply(KernelCore& kernel, uintptr_t server_message, u
                                       static_cast<u32>(client_thread->GetWaitReasonForDebugging()));
                         }
                     }
-                    client_thread->Close(kernel);
                 });
-                if (!handed_off) {
-                    client_thread->Close(kernel);
-                }
             }
             if (!handed_off) {
                 if (is_hle) {

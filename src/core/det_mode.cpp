@@ -49,16 +49,27 @@ bool ReadRequested() {
     return text != nullptr && *text != '\0' && std::strcmp(text, "0") != 0;
 }
 
+long long ReadEnvInRange(const char* name, long long fallback, long long low, long long high) {
+    const char* text = std::getenv(name);
+    if (text == nullptr || *text == '\0') {
+        return fallback;
+    }
+    char* end = nullptr;
+    const long long value = std::strtoll(text, &end, 10);
+    if (end == text) {
+        return fallback;
+    }
+    return std::clamp(value, low, high);
+}
+
 std::chrono::milliseconds ReadStallTimeout() {
-    const char* text = std::getenv("EDEN_NX2_DETERMINISTIC_STALL_MS");
-    const long long ms = text != nullptr ? std::strtoll(text, nullptr, 10) : 5000;
-    return std::chrono::milliseconds{std::max(ms, 1LL)};
+    return std::chrono::milliseconds{
+        ReadEnvInRange("EDEN_NX2_DETERMINISTIC_STALL_MS", 5000, 1, 3'600'000)};
 }
 
 std::chrono::nanoseconds ReadReplyLatency() {
-    const char* text = std::getenv("EDEN_NX2_DETERMINISTIC_REPLY_US");
-    const long long us = text != nullptr ? std::strtoll(text, nullptr, 10) : 0;
-    return std::chrono::microseconds{std::max(us, 0LL)};
+    return std::chrono::microseconds{
+        ReadEnvInRange("EDEN_NX2_DETERMINISTIC_REPLY_US", 0, 0, 10'000'000)};
 }
 
 struct Record {
@@ -119,9 +130,8 @@ void CountStall() {
 }
 
 std::chrono::microseconds ReadPublishPeriod() {
-    const char* text = std::getenv("EDEN_NX2_DETERMINISTIC_GPU_US");
-    const long long us = text != nullptr ? std::strtoll(text, nullptr, 10) : 500;
-    return std::chrono::microseconds{std::max(us, 50LL)};
+    return std::chrono::microseconds{
+        ReadEnvInRange("EDEN_NX2_DETERMINISTIC_GPU_US", 500, 50, 1'000'000)};
 }
 
 std::atomic<bool> g_replies_held{false};
@@ -186,6 +196,7 @@ void ActivateMode(bool multicore) {
     if (!active) {
         g_gpu_gate.store(false, std::memory_order_release);
     }
+    BeginLogRun(active);
     if (g_mode_requested && multicore) {
         LOG_WARNING(Core, "EDEN_NX2_DETERMINISTIC needs single-core mode (--singlecore); ignored");
     } else if (active) {
@@ -212,6 +223,12 @@ void Shutdown() {
         tracker.reply_event.reset();
         tracker.held_seq = 0;
         tracker.hold_start = {};
+        tracker.waits = 0;
+        tracker.wait_us = 0;
+        tracker.stalls = 0;
+        tracker.reported_waits = 0;
+        tracker.reported_wait_us = 0;
+        tracker.last_report = {};
     }
     g_replies_held.store(false, std::memory_order_relaxed);
     {
@@ -228,7 +245,17 @@ void Shutdown() {
         gate.published.fill(0);
         gate.carried_work = 0;
         gate.traced_windows = 0;
+        gate.host_wait_busy = 0;
         gate.publish_event.reset();
+        gate.windows = 0;
+        gate.busy_windows = 0;
+        gate.window_us = 0;
+        gate.timeouts = 0;
+        gate.rescues = 0;
+        gate.reported_windows = 0;
+        gate.reported_busy = 0;
+        gate.reported_window_us = 0;
+        gate.last_report = {};
     }
     g_gpu_stopped.store(false, std::memory_order_release);
     g_thread_seeds.store(0, std::memory_order_relaxed);
@@ -412,7 +439,7 @@ bool DeferReplyWrite(std::function<void()>&& write) {
     Tracker& tracker = GetTracker();
     std::scoped_lock lk{tracker.mutex};
     const auto it = std::find_if(tracker.records.begin(), tracker.records.end(), [](const Record& r) {
-        return r.thread_id == t_current_client && !r.ready && !r.stalled;
+        return r.thread_id == t_current_client && !r.ready;
     });
     if (it == tracker.records.end()) {
         return false;
@@ -439,6 +466,9 @@ bool PaceCurrentReply(s64& next_free_ns, s64 delay_ns) {
 }
 
 namespace {
+
+bool GpuWindowUntil(Core::System& system, const char* site,
+                    std::optional<Clock::time_point> deadline);
 
 void ApplyDueReplies(Core::System& system) {
     Tracker& tracker = GetTracker();
@@ -498,6 +528,7 @@ void ApplyDueReplies(Core::System& system) {
         if (apply) {
             apply();
         }
+        apply = nullptr;
         lk.lock();
     }
     g_replies_held.store(held, std::memory_order_relaxed);
@@ -531,6 +562,10 @@ void ServiceHeldReplies(Core::System& system) {
                 held = &r;
             }
         }
+        if (held != nullptr && tracker.held_seq != held->seq) {
+            tracker.held_seq = held->seq;
+            tracker.hold_start = start;
+        }
         if (held != nullptr && !held->ready) {
             const auto waited = start - tracker.hold_start;
             if (waited >= tracker.stall_timeout) {
@@ -556,8 +591,9 @@ void ServiceHeldReplies(Core::System& system) {
                             held->thread_id, held->stage,
                             std::chrono::duration_cast<std::chrono::milliseconds>(waited).count());
                     }
+                    const auto deadline = tracker.hold_start + tracker.stall_timeout;
                     lk.unlock();
-                    GpuWindow(system, "host-wait");
+                    GpuWindowUntil(system, "host-wait", deadline);
                     lk.lock();
                 }
                 tracker.answered.wait_for(lk, std::chrono::microseconds{100});
@@ -700,6 +736,12 @@ void PublishWindow(Core::System& system, GpuGate& gate, const char* site, u64 wo
 }
 
 bool GpuWindow(Core::System& system, const char* site) {
+    return GpuWindowUntil(system, site, std::nullopt);
+}
+
+namespace {
+bool GpuWindowUntil(Core::System& system, const char* site,
+                    std::optional<Clock::time_point> deadline) {
     if (!GpuGateArmed() || !t_cpu_thread || g_gpu_stopped.load(std::memory_order_acquire)) {
         return false;
     }
@@ -739,11 +781,14 @@ bool GpuWindow(Core::System& system, const char* site) {
         }
         window = gate.window;
         gate.cv.notify_all();
-        const auto timeout = GetTracker().stall_timeout;
+        const auto limit = deadline.value_or(start + GetTracker().stall_timeout);
         while (gate.quiesced < window) {
             gate.cv.wait_for(lk, std::chrono::milliseconds{1});
-            if (gate.quiesced < window && Clock::now() - start >= timeout) {
-                timed_out = true;
+            if (gate.quiesced >= window || g_gpu_stopped.load(std::memory_order_acquire)) {
+                break;
+            }
+            if (Clock::now() >= limit) {
+                timed_out = !deadline.has_value();
                 break;
             }
         }
@@ -806,6 +851,7 @@ bool GpuWindow(Core::System& system, const char* site) {
         PublishWindow(system, gate, site, work, pending);
     }
     return work != 0;
+}
 }
 
 void GpuNotePush() {

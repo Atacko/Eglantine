@@ -268,6 +268,11 @@ bool ServerManager::HasGuestWorkers() {
     return m_guest_workers != 0;
 }
 
+void ServerManager::RequestStop() {
+    m_stop_source.request_stop();
+    m_wakeup_event->Signal(m_system.Kernel());
+}
+
 namespace {
 std::atomic<u64> g_loops_started{};
 }
@@ -316,6 +321,9 @@ MultiWaitHolder* ServerManager::WaitSignaled() {
         }
 
         auto* selected = m_multi_wait.WaitAny(m_system.Kernel());
+        if (selected == nullptr) {
+            continue;
+        }
         if (selected == std::addressof(*m_wakeup_holder)) {
             m_wakeup_event->Clear(m_system.Kernel());
         } else {

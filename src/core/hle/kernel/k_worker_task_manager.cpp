@@ -74,4 +74,21 @@ void KWorkerTaskManager::RunDeterministicTasks(KernelCore& kernel) {
     }
 }
 
+void KWorkerTaskManager::ReleaseDeterministicTasks(KernelCore& kernel) {
+    std::vector<KWorkerTask*> tasks;
+    {
+        std::scoped_lock lk{m_det_mutex};
+        tasks.swap(m_det_tasks);
+    }
+    if (tasks.empty()) {
+        return;
+    }
+    KScopedSchedulerLock sl(kernel);
+    for (KWorkerTask* task : tasks) {
+        m_waiting_thread.QueueWork([&kernel, task]() {
+            task->DoWorkerTask(kernel);
+        });
+    }
+}
+
 }

@@ -27,9 +27,11 @@ AudioManager::AudioManager() {
             if (events.CheckAudioEventSet(Event::Type::Max)) {
                 break;
             }
-            const bool host_runs = !Core::Det::ModeActive();
+            const bool det_mode = Core::Det::ModeActive();
             for (size_t i = 0; i < buffer_events.size(); i++) {
                 const auto event_type = Event::Type(i);
+                const bool host_runs = !det_mode || (event_type != Event::Type::AudioInManager &&
+                                                     event_type != Event::Type::AudioOutManager);
                 if (host_runs && (events.CheckAudioEventSet(event_type) || timed_out)) {
                     for (const auto& registration : buffer_events[i]) {
                         if (registration.func) {

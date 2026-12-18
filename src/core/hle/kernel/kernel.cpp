@@ -209,8 +209,13 @@ struct KernelCore::Impl {
             server_managers.clear();
             return;
         }
-        std::erase_if(server_managers,
-                      [](const auto& manager) { return !manager->HasGuestWorkers(); });
+        std::erase_if(server_managers, [](const auto& manager) {
+            if (!manager->HasGuestWorkers()) {
+                return true;
+            }
+            manager->RequestStop();
+            return false;
+        });
     }
 
     void InitializePhysicalCores() {

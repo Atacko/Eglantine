@@ -186,7 +186,7 @@ u64 KScheduler::UpdateHighestPriorityThread(KernelCore& kernel, KThread* highest
             }
         }
 
-        m_state.highest_priority_thread = highest_thread;
+        std::atomic_ref{m_state.highest_priority_thread}.store(highest_thread);
         m_state.needs_scheduling = true;
         return (1ULL << m_core_id);
     } else {

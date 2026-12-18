@@ -187,7 +187,8 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
             if (det_ran) {
                 det_ran = false;
                 auto* const rasterizer_ptr = renderer.ReadRasterizer();
-                split.Run([rasterizer_ptr] { rasterizer_ptr->WaitAllFences(); });
+                const std::stop_token* const stop = &stop_token;
+                split.Run([rasterizer_ptr, stop] { rasterizer_ptr->WaitAllFences(*stop); });
                 return;
             }
             Core::Det::GpuQuiescent(scheduler.HasPendingChannels());

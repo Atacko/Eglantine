@@ -80,7 +80,7 @@ public:
 
     virtual void ReleaseFences(bool force = true) = 0;
 
-    virtual void WaitAllFences() {
+    virtual void WaitAllFences([[maybe_unused]] std::stop_token stop) {
         ReleaseFences(true);
     }
 
