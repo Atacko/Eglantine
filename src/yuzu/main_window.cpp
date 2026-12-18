@@ -3238,8 +3238,7 @@ void MainWindow::OnEmulationStopped() {
     if (!QtCommon::emu_thread || !QtCommon::emu_thread->HasStopped()) {
         return;
     }
-    queued_guest_request = QueuedGuestRequest::None;
-    queued_request_game_path.clear();
+    queued_guest_requests.clear();
     HideFullscreen();
     shutdown_timer.stop();
     emu_terminate_timer.stop();
@@ -4782,36 +4781,38 @@ void MainWindow::OnSaveStateTaskFinished() {
         }
     }
     FinishSaveStateTask();
-    if (loaded && queued_guest_request != QueuedGuestRequest::None) {
-        LOG_INFO(Frontend, "Dropping a guest request queued before the loaded state");
-        queued_guest_request = QueuedGuestRequest::None;
-        queued_request_game_path.clear();
+    if (loaded && !queued_guest_requests.empty()) {
+        LOG_INFO(Frontend, "Dropping {} guest request(s) queued before the loaded state",
+                 queued_guest_requests.size());
+        queued_guest_requests.clear();
     }
     RunQueuedGuestRequest();
 }
 
 void MainWindow::ReplayQueuedGuestRequestSoon() {
-    if (queued_guest_request != QueuedGuestRequest::None) {
+    if (!queued_guest_requests.empty()) {
         QTimer::singleShot(0, this, &MainWindow::RunQueuedGuestRequest);
     }
 }
 
 void MainWindow::RunQueuedGuestRequest() {
-    if (savestate_in_progress) {
+    if (savestate_in_progress || queued_guest_requests.empty()) {
         return;
     }
-    const auto request = std::exchange(queued_guest_request, QueuedGuestRequest::None);
-    const auto request_game_path = std::move(queued_request_game_path);
-    queued_request_game_path.clear();
-    if (request == QueuedGuestRequest::None || savestate_in_progress || !emulation_running ||
-        QtCommon::emu_thread == nullptr || QtCommon::emu_thread->HasStopped() ||
-        request_game_path != QString(current_game_path)) {
+    const auto requests = std::exchange(queued_guest_requests, {});
+    const auto& request = requests.front();
+    if (requests.size() > 1) {
+        LOG_INFO(Frontend, "Running the first queued guest request; {} later one(s) end with it",
+                 requests.size() - 1);
+    }
+    if (!emulation_running || QtCommon::emu_thread == nullptr ||
+        QtCommon::emu_thread->HasStopped() || request.game_path != QString(current_game_path)) {
         return;
     }
-    if (request == QueuedGuestRequest::Exit) {
+    if (request.kind == QueuedGuestRequestKind::Exit) {
         OnExit();
     } else {
-        OnExecuteProgram(queued_program_index);
+        OnExecuteProgram(request.program_index);
     }
 }
 
@@ -4964,9 +4965,8 @@ void MainWindow::OnLoadComplete() {
 
 void MainWindow::OnExecuteProgram(std::size_t program_index) {
     if (savestate_in_progress) {
-        queued_guest_request = QueuedGuestRequest::ExecuteProgram;
-        queued_program_index = program_index;
-        queued_request_game_path = QString(current_game_path);
+        queued_guest_requests.push_back(
+            {QueuedGuestRequestKind::ExecuteProgram, program_index, QString(current_game_path)});
         LOG_INFO(Frontend, "ExecuteProgram request queued until the save state task finishes");
         return;
     }
@@ -5015,8 +5015,8 @@ void MainWindow::OnGuestExit(u64 guest_generation) {
 
 void MainWindow::OnExit() {
     if (savestate_in_progress) {
-        queued_guest_request = QueuedGuestRequest::Exit;
-        queued_request_game_path = QString(current_game_path);
+        queued_guest_requests.push_back(
+            {QueuedGuestRequestKind::Exit, 0, QString(current_game_path)});
         LOG_INFO(Frontend, "Exit request queued until the save state task finishes");
         return;
     }

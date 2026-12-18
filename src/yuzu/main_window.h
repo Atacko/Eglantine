@@ -10,6 +10,7 @@
 #pragma once
 
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <set>
@@ -652,10 +653,13 @@ private:
     bool savestate_was_running = false;
     bool savestate_is_save = false;
     std::filesystem::path savestate_active_path;
-    enum class QueuedGuestRequest : u8 { None, Exit, ExecuteProgram };
-    QueuedGuestRequest queued_guest_request = QueuedGuestRequest::None;
-    std::size_t queued_program_index = 0;
-    QString queued_request_game_path;
+    enum class QueuedGuestRequestKind : u8 { Exit, ExecuteProgram };
+    struct QueuedGuestRequest {
+        QueuedGuestRequestKind kind;
+        std::size_t program_index;
+        QString game_path;
+    };
+    std::deque<QueuedGuestRequest> queued_guest_requests;
 
     ControllerDialog* controller_dialog = nullptr;
 
