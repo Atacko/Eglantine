@@ -8,6 +8,8 @@
 #include <array>
 #include <cstring>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <vector>
 #include <opus.h>
 #include "audio_core/opus/decoder_manager.h"
@@ -109,12 +111,23 @@ private:
             return;
         }
         const u64 ring = io + ring_offset;
-        u32 write = memory.Read32(ring + 4);
-        const u32 read = memory.Read32(ring + 0x44);
-        if (write >= capacity || read >= capacity ||
-            tasks.size() / 16 > (read + capacity - write - 1) % capacity) {
-            Reply(ctx, ResultBufferCountReached);
-            return;
+        const u32 batch = static_cast<u32>(tasks.size() / 16);
+        const bool det_mode = Core::Det::ModeActive();
+        u32 write = 0;
+        {
+            std::scoped_lock lk{det_cursor->mutex};
+            const u32 published = memory.Read32(ring + 4);
+            const u32 read = memory.Read32(ring + 0x44);
+            write = det_mode ? static_cast<u32>((u64{published} + det_cursor->unpublished) % capacity)
+                             : published;
+            if (published >= capacity || read >= capacity ||
+                batch > (read + capacity - write - 1) % capacity) {
+                Reply(ctx, ResultBufferCountReached);
+                return;
+            }
+            if (det_mode) {
+                det_cursor->unpublished += batch;
+            }
         }
         for (size_t offset = 0; offset < tasks.size(); offset += 16) {
             u64 header{};
@@ -178,7 +191,14 @@ private:
             memory.Write32(ring + 4, write);
             event->Signal(system.Kernel());
         } else {
-            WriteGuest(ring + 4, &write, sizeof(write));
+            const auto publish = [cursor = det_cursor, &mem = memory, ring, write, batch] {
+                std::scoped_lock lk{cursor->mutex};
+                mem.Write32(ring + 4, write);
+                cursor->unpublished -= batch;
+            };
+            if (!Core::Det::DeferReplyWrite(publish)) {
+                publish();
+            }
             if (!Core::Det::DeferReplyWrite(
                     [ev = event, &kernel = system.Kernel()] { ev->Signal(kernel); })) {
                 event->Signal(system.Kernel());
@@ -205,6 +225,11 @@ private:
     KernelHelpers::ServiceContext context;
     Kernel::KEvent* event{};
     std::map<u32, Instance> instances;
+    struct DetCursor {
+        std::mutex mutex;
+        u64 unpublished = 0;
+    };
+    std::shared_ptr<DetCursor> det_cursor = std::make_shared<DetCursor>();
 };
 
 class IHwacodClient final : public ServiceFramework<IHwacodClient> {

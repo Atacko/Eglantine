@@ -91,7 +91,7 @@ void DeviceSession::ClearBuffers() {
     if (stream) {
         stream->ClearQueue();
         if (Core::Det::g_mode_requested) {
-            det_appended = det_played;
+            det_played.store(det_appended.load());
         }
     }
 }
@@ -122,6 +122,9 @@ void DeviceSession::AppendBuffers(std::span<const AudioBuffer> buffers) {
 void DeviceSession::ReleaseBuffer(const AudioBuffer& buffer) const {
     if (type == Sink::StreamType::In) {
         auto samples{stream->ReleaseBuffer(buffer.size / sizeof(s16))};
+        if (Core::Det::ModeActive()) {
+            std::fill(samples.begin(), samples.end(), s16{0});
+        }
         handle->GetMemory().WriteBlockUnsafe(buffer.samples, samples.data(), buffer.size);
     }
 }
@@ -145,9 +148,13 @@ std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
         const s64 now = system.CoreTiming().GetGlobalTimeNs().count();
         const s64 elapsed = (std::max)(now - det_last_ns, s64{0});
         det_last_ns = now;
-        det_played = (std::min)(det_played + static_cast<u64>(elapsed) * 48000 / 1'000'000'000,
-                                det_appended.load());
-        played_sample_count = det_played + 240 * 5;
+        const u64 advance = static_cast<u64>(elapsed) * 48000 / 1'000'000'000;
+        u64 played = det_played.load();
+        u64 next = 0;
+        do {
+            next = (std::min)(played + advance, det_appended.load());
+        } while (!det_played.compare_exchange_weak(played, next));
+        played_sample_count = next + 240 * 5;
         Core::Det::DeferToCpuThread([&system = system] {
             system.AudioCore().GetAudioManager().RunManagerNow(Event::Type::AudioOutManager);
         });

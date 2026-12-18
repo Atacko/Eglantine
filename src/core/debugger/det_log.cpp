@@ -23,6 +23,7 @@
 #include <psapi.h>
 #else
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -94,8 +95,12 @@ std::FILE* OpenPrivate(const char* path) {
 #ifdef _WIN32
     return std::fopen(path, "w");
 #else
-    const int fd = ::open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    const int fd = ::open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
+        return nullptr;
+    }
+    if (::fchmod(fd, 0600) != 0) {
+        ::close(fd);
         return nullptr;
     }
     std::FILE* file = ::fdopen(fd, "w");
@@ -143,7 +148,6 @@ struct State {
                 std::setvbuf(trace, nullptr, _IOFBF, 1 << 20);
                 const char* host = std::getenv("EDEN_NX2_DET_TRACE_HOST");
                 trace_host = host != nullptr && *host != '\0' && std::strcmp(host, "0") != 0;
-                WriteTraceHeader(Core::Det::ModeActive());
             }
         }
         if (const char* text = std::getenv("EDEN_NX2_DET_LOG_MEM")) {
@@ -753,6 +757,9 @@ void BeginLogRun(bool deterministic) {
     State& state = GetState();
     std::scoped_lock lk{state.mutex};
     if (state.runs++ == 0) {
+        if (state.trace != nullptr) {
+            state.WriteTraceHeader(deterministic);
+        }
         return;
     }
     state.pending.clear();

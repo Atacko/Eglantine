@@ -112,7 +112,8 @@ p=0 tick=3611050 ns=115553600 hostwake sched=nx2:vi2 buffer release at=115600000
   differing `to` names an event whose time depends on the host.
 - `slice core=<n> t=<thread> cyc=<cycles> pc=<pc> lr=<lr> hr=<halt> dc=<downcount>` (`EDEN_NX2_DET_TRACE_SLICES`):
   a guest thread ran one slice on core `n`; `cyc` is the number of instructions it ran (the change
-  in the executed-instruction count; guest time moves one tick per 6 of them, `rem` holds the rest), `pc`/`lr` where it stopped, `hr` the halt reasons it stopped for (0: its budget ran
+  in the executed-instruction count: one CPU cycle per six instructions, `rem` holds the rest; the
+  trace's `tick` is the guest counter, a different unit), `pc`/`lr` where it stopped, `hr` the halt reasons it stopped for (0: its budget ran
   out) and `dc` the budget (CoreTiming downcount) it started with. Written on
   the CPU thread after the slice, with `ns` the guest time at the slice's end (the window above
   picks slices by their start time), so the first slice whose `cyc`

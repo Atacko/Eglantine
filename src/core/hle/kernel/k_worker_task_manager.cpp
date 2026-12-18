@@ -83,12 +83,15 @@ void KWorkerTaskManager::ReleaseDeterministicTasks(KernelCore& kernel) {
     if (tasks.empty()) {
         return;
     }
-    KScopedSchedulerLock sl(kernel);
-    for (KWorkerTask* task : tasks) {
-        m_waiting_thread.QueueWork([&kernel, task]() {
-            task->DoWorkerTask(kernel);
-        });
+    {
+        KScopedSchedulerLock sl(kernel);
+        for (KWorkerTask* task : tasks) {
+            m_waiting_thread.QueueWork([&kernel, task]() {
+                task->DoWorkerTask(kernel);
+            });
+        }
     }
+    m_waiting_thread.WaitForRequests();
 }
 
 }

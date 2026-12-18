@@ -405,6 +405,11 @@ u64 ThreadManager::PushCommand(CommandData&& command_data, bool block, bool is_a
         block = true;
     }
 
+    if (Core::Det::GpuGateArmed() && Core::Det::OnCpuThread()) {
+        while (state.queue.Full() && Core::Det::GpuWindow(system, "queue-full")) {
+        }
+    }
+
     std::unique_lock lk(state.write_lock);
     const u64 fence{++state.last_fence};
     if (Core::Det::g_mode_requested) {

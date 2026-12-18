@@ -68,7 +68,7 @@ void NVDRV::ServiceError(HLERequestContext& ctx, NvResult result) {
 namespace {
 void ResetOutput(Common::ScratchBuffer<u8>& buffer, std::size_t size) {
     buffer.resize_destructive(size);
-    if (Core::Det::ModeActive()) {
+    if (Core::Det::ModeActive() || Core::Det::Enabled()) {
         std::fill_n(buffer.data(), size, u8{0});
     }
 }
@@ -79,7 +79,7 @@ void NoteIoctl(const char* kind, DeviceFD fd, u32 command, const Buffers&... buf
         return;
     }
     std::string text = fmt::format("{}:fd{}:{:08x}", kind, fd, command);
-    const auto add = [&text](const auto& buffer) {
+    [[maybe_unused]] const auto add = [&text](const auto& buffer) {
         text += fmt::format(":{}b=", buffer.size());
         for (size_t i = 0; i < std::min<size_t>(buffer.size(), 64); ++i) {
             text += fmt::format("{:02x}", static_cast<u8>(buffer[i]));
@@ -106,7 +106,11 @@ void NVDRV::Ioctl1(HLERequestContext& ctx) {
     const auto input_buffer = ctx.ReadBuffer(0);
 
     const auto nv_result = nvdrv->Ioctl1(fd, command, input_buffer, output_buffer);
-    NoteIoctl("io1", fd, command.raw, output_buffer);
+    if (command.is_out != 0) {
+        NoteIoctl("io1", fd, command.raw, output_buffer);
+    } else {
+        NoteIoctl("io1", fd, command.raw);
+    }
     if (command.is_out != 0) {
         ctx.WriteBuffer(output_buffer);
     }
@@ -134,7 +138,11 @@ void NVDRV::Ioctl2(HLERequestContext& ctx) {
 
     const auto nv_result =
         nvdrv->Ioctl2(fd, command, input_buffer, input_inlined_buffer, output_buffer);
-    NoteIoctl("io2", fd, command.raw, output_buffer);
+    if (command.is_out != 0) {
+        NoteIoctl("io2", fd, command.raw, output_buffer);
+    } else {
+        NoteIoctl("io2", fd, command.raw);
+    }
     if (command.is_out != 0) {
         ctx.WriteBuffer(output_buffer);
     }
@@ -162,7 +170,11 @@ void NVDRV::Ioctl3(HLERequestContext& ctx) {
 
     const auto nv_result =
         nvdrv->Ioctl3(fd, command, input_buffer, output_buffer, inline_output_buffer);
-    NoteIoctl("io3", fd, command.raw, output_buffer, inline_output_buffer);
+    if (command.is_out != 0) {
+        NoteIoctl("io3", fd, command.raw, output_buffer, inline_output_buffer);
+    } else {
+        NoteIoctl("io3", fd, command.raw);
+    }
     if (command.is_out != 0) {
         ctx.WriteBuffer(output_buffer, 0);
         ctx.WriteBuffer(inline_output_buffer, 1);

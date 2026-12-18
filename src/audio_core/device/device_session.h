@@ -80,7 +80,7 @@ private:
     std::shared_ptr<Core::Timing::EventType> thread_event;
     bool initialized{};
     Common::ScratchBuffer<s16> tmp_samples{};
-    u64 det_played{};
+    std::atomic<u64> det_played{};
     std::atomic<u64> det_appended{};
     s64 det_last_ns{};
 };
