@@ -215,6 +215,24 @@ std::optional<TessellationMode> ParseTessellation(std::span<const u8> control,
     return mode;
 }
 
+bool IsMkwGrassCull(std::span<const u8> code) {
+    if (code.size() == 0x1100 && ReadU32(code, 0x160) == 0x02000386U &&
+        ReadU32(code, 0x1000) == 4U) {
+        std::array<Shader::Ampere::Instruction, 0xe90 / sizeof(Shader::Ampere::Instruction)> native;
+        std::memcpy(native.data(), code.data(), sizeof(native));
+        return Shader::Ampere::NativeProgramKey(native) == 0xb46b1cf95d08b796ULL;
+    }
+    if (code.size() != 0xb00 || ReadU32(code, 0xb0) != 0xff008986U ||
+        ReadU32(code, 0xa00) != 8U) {
+        return false;
+    }
+    std::array<Shader::Ampere::Instruction, 0x930 / sizeof(Shader::Ampere::Instruction)> native;
+    std::memcpy(native.data(), code.data(), sizeof(native));
+    return Shader::Ampere::NativeProgramKey(std::span{native}.first(native.size() - 1)) ==
+               0x5c18760f9c878244ULL ||
+           Shader::Ampere::NativeProgramKey(native) == 0x857e4341dbca8d36ULL;
+}
+
 std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string& error) {
     if (control.size() < MinimumControlBytes) {
         error = fmt::format("control section is {} bytes, need at least {:#x}", control.size(),
@@ -379,6 +397,11 @@ std::shared_ptr<const LoweredNvnProgram> PrepareNvnProgram(const NvnProgramBinar
         return std::shared_ptr<const LoweredNvnProgram>{std::move(result)};
     }
 
+    if (binary.stage == ShaderStage::Compute && IsMkwGrassCull(binary.code) &&
+        result->native.size() > 0x160 / sizeof(Instruction)) {
+        const size_t reset_pc = binary.code.size() == 0x1100 ? 0x160 : 0xb0;
+        result->native[reset_pc / sizeof(Instruction)] = Instruction{{0x7918, 0, 0, 0x000fc000}};
+    }
     result->texture_bound = analysis.required_texture_buffer;
     result->surface_bound = analysis.required_texture_buffer;
     result->source_size = header_bytes + analysis.source_size;

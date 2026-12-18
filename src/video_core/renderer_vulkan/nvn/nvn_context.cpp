@@ -891,15 +891,15 @@ void Context::Impl::Dispatch(Command& command) {
                     std::getenv("EDEN_NX2_TRY_BARRIER_MERGE") == nullptr) {
                     impl.barrier_merge = BarrierMergeMask(1);
                 }
-                if (!impl.options.dispatch_order_by_barriers &&
-                    std::getenv("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
-                    impl.dispatch_order_by_barriers = true;
-                }
                 if (!impl.options.ubo_mirror &&
                     std::getenv("EDEN_NX2_TRY_UBO_MIRROR") == nullptr &&
                     impl.pool_mirror_mode != 0) {
                     impl.ubo_mirror = true;
                 }
+            }
+            if (!impl.options.dispatch_order_by_barriers.has_value() &&
+                std::getenv("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
+                impl.dispatch_order_by_barriers = c.title_id != 0 && !impl.mario_kart_world;
             }
             if (c.title_id != 0 && !impl.options.storage_trim_age_presents.has_value() &&
                 std::getenv("EDEN_NX2_NVN_TRIM_AGE_PRESENTS") == nullptr &&

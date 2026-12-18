@@ -130,6 +130,8 @@ struct NvnProgramBinary {
 
 [[nodiscard]] std::optional<ShaderStage> StageFromSph(std::span<const u8> code);
 
+[[nodiscard]] bool IsMkwGrassCull(std::span<const u8> code);
+
 struct LoweredNvnProgram {
     ShaderStage stage{};
     NvnControl control;

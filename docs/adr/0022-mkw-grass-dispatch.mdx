@@ -1,0 +1,19 @@
+---
+title: "0022 Order Mario Kart World grass counter resets"
+---
+
+# 0022 Order Mario Kart World grass counter resets
+
+**Status:** Accepted
+
+## Context
+
+The grass cull and scatter shaders reset a shared counter while other workgroups can append to it. Indirect dispatch counts also become available on the GPU after the host builds the driver constant bank.
+
+## Decision
+
+Recognize the affected shaders and replace their counter stores with host-recorded ordered fills before dispatch. Resolve the three NVN compute grid words with SPIR-V NumWorkgroups. Keep implicit dispatch barriers enabled for this title and preserve explicit overrides.
+
+## Consequences
+
+The near grass pass keeps its separate initialization. The grass passes can sample the populated red channel of the streamed RG16 height map with their original samplers. Cache the guest texture ID and serial so the binding does not extend the streamed texture lifetime.

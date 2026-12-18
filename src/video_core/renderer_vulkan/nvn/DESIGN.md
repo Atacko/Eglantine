@@ -209,7 +209,7 @@ dependent dispatches with `nvnCommandBufferBarrier` (OoT's compute queue in Koki
 51 barriers, e.g. `ORDER_INDIRECT_DATA | INVALIDATE_SHADER` before each indirect dispatch whose
 arguments the previous one wrote). The replay puts a full memory barrier before every dispatch that
 follows a dispatch (`HostMarkDispatchWritten`, flushed by `PrepareOutsidePass`). With
-`ContextOptions::dispatch_order_by_barriers` (on by default for titled games;
+`ContextOptions::dispatch_order_by_barriers` (on by default for titled games except Mario Kart World;
 `EDEN_NX2_TRY_DISPATCH_ORDER=1` forces it and `=0` disables it for testing)
 `HostFlushBarrierBeforeDispatch` leaves that barrier out when nothing but earlier dispatches
 wrote since the last barrier: a game `Barrier` (`HostMarkWritten`), a pass end, a copy, an upload,

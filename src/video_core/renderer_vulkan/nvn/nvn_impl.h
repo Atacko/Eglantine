@@ -1208,9 +1208,9 @@ struct Context::Impl {
         u64 serial;
         SparseWriteRanges ranges;
     };
-    std::unordered_map<u64, std::vector<SparseUser>> sparse_physical_users;
+    std::vector<SparseUser> sparse_physical_users;
     bool sparse_users_dirty{true};
-    [[nodiscard]] std::span<SparseUser> SparseVirtualUsers(u64 physical_serial);
+    void NotifySparseWrite(u64 address, u64 size);
     u64 sparse_verify_tick{~u64{0}};
     u32 sparse_verify_count{0};
     u32 virtual_storages_logged{0};
