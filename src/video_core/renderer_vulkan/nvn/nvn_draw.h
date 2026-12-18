@@ -492,6 +492,7 @@ private:
         u32 motion_height{};
         bool game_dlss{};
         bool prefer_dlss{};
+        bool prefer_bilinear{};
         u32 viewport{};
         u32 game_method{};
         u32 game_preset{};
@@ -514,6 +515,8 @@ private:
     void EvaluateDlssOp(const VC::EvaluateDlssPayload& p);
     bool RunUpscale(const UpscaleJob& job, const char*& stage);
     bool EvaluateDlss(const UpscaleJob& job, bool dlaa,
+                      const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
+    bool EvaluateFsr3(const UpscaleJob& job,
                       const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
     bool UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr);
     bool UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_view,

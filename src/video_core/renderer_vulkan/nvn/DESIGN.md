@@ -896,9 +896,13 @@ factor is a constant of the run; at 1X nothing below exists (no twin, the push c
   Normalized-coordinate sampling needs nothing. Not scaled (as in the emulated GPU): line widths.
 - **The game's DLSS** (`Op::EvaluateDlss`). When the colour input, the depth and (for low-resolution motion
   vectors) the motion vectors are current twins and the scaled input rectangle is not larger than the output
-  rectangle, DLSS (or the FSR1 / bilinear stand-in) is evaluated on the twins: rectangles, jitter and motion
+  rectangle, DLSS (or the FSR 3.1 / FSR1 / bilinear stand-in) is evaluated on the twins: rectangles, jitter and motion
   vector scale in scaled pixels, the output stays the guest-sized texture. Otherwise every image is read
   guest-sized (`EnsureContents` downscales). The status bar's `Render:` size is the size actually evaluated.
+  Without DLSS the evaluation runs FSR 3.1 (`EvaluateFsr3`, `nvn_fsr3_gpu.cpp`) with the game's jitter, depth
+  and motion vectors; a spatial filter alone leaves the jitter visible as shaking and grain. FSR1 remains the
+  fallback. `EDEN_NX2_DLSS_REPLACEMENT=fsr` skips DLSS, `fsr1` skips FSR 3.1 as well. A game network that only
+  enlarges an image already upscaled in the same frame is replaced by a bilinear copy (`prefer_bilinear`).
 - **Failure modes.** A twin image that cannot be created makes the pass guest-sized (`RevertTargetScale`,
   logged); a failed downscale logs once and the reader sees the stale guest-sized image. Counters in the
   `rescale_*` TSV rows: scaled passes, guest-sized passes of an active setting, downscale / upscale blits,

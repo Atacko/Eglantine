@@ -37,6 +37,7 @@
 #include "video_core/upscaler.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_alias_gpu.h"
+#include "video_core/renderer_vulkan/nvn/nvn_fsr3_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
 #include "video_core/renderer_vulkan/nvn/nvn_mesh_indirect.h"
@@ -723,6 +724,11 @@ struct Context::Impl {
     std::unordered_map<u32, GameDlssViewport> game_dlss;
     u32 game_dlss_evaluations{};
     bool game_dlss_failed{};
+    std::unique_ptr<Fsr3Gpu> fsr3_gpu;
+    std::unordered_map<u32, Fsr3Gpu::Viewport> game_fsr3;
+    u32 game_fsr3_evaluations{};
+    bool game_fsr3_failed{};
+    bool game_dlss_upscaled_since_present{};
     bool ndsr_upscaled_since_present{};
     bool dlss_upscaled_since_present{};
     VideoCore::GameFrameSize::Stage upscaled_stage{VideoCore::GameFrameSize::Stage::Game};
