@@ -777,7 +777,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed, bool use_generated_indices
         if (value && std::string_view{value} == "verify") {
             return ReuseMode::Verify;
         }
-        return value && value[0] == '1' ? ReuseMode::On : ReuseMode::Off;
+        return value && value[0] == '0' ? ReuseMode::Off : ReuseMode::On;
     }();
     const bool verify_sampled = reuse_mode == ReuseMode::Verify;
     const bool use_sampled_memo = reuse_mode != ReuseMode::Off &&
