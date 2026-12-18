@@ -444,8 +444,7 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     default:
         break;
     }
-    const bool deterministic =
-        Core::Det::g_mode_requested && !Settings::values.use_multi_core.GetValue();
+    const bool deterministic = Core::Det::ModeEligible();
     if (!Settings::IsFastmemEnabled() || deterministic) {
         config.fastmem_pointer = std::nullopt;
         config.fastmem_exclusive_access = false;

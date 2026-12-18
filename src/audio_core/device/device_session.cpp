@@ -143,6 +143,12 @@ u64 DeviceSession::GetPlayedSampleCount() const {
     return played_sample_count;
 }
 
+void DeviceSession::SkipUnregisteredFrames(u64 frames) {
+    if (Core::Det::g_mode_requested && frames != 0) {
+        det_appended += frames;
+    }
+}
+
 std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
     const auto manager = type == Sink::StreamType::Out ? Event::Type::AudioOutManager
                                                        : Event::Type::AudioInManager;

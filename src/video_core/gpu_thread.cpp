@@ -259,7 +259,7 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                     det_quiesce();
                     continue;
                 }
-            } else if (Core::Det::g_mode_requested && !Settings::values.use_multi_core.GetValue()) {
+            } else if (Core::Det::ModeEligible()) {
                 if (!state.queue.TryPop(next)) {
                     std::this_thread::sleep_for(std::chrono::microseconds{200});
                     continue;

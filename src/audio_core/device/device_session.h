@@ -61,6 +61,8 @@ public:
 
     u64 GetPlayedSampleCount() const;
 
+    void SkipUnregisteredFrames(u64 frames);
+
     std::optional<std::chrono::nanoseconds> ThreadFunc();
 
     void SetRingSize(u32 ring_size);

@@ -22,6 +22,8 @@ extern const bool g_mode_requested;
 
 extern std::atomic<bool> g_mode_active;
 
+bool ModeEligible();
+
 inline bool ModeActive() {
     return g_mode_active.load(std::memory_order_relaxed);
 }

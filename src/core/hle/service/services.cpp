@@ -85,8 +85,7 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
 
     system.GetFileSystemController().CreateFactories(*system.GetFilesystem(), false);
 
-    const bool ordered_start =
-        Core::Det::g_mode_requested && !Settings::values.use_multi_core.GetValue();
+    const bool ordered_start = Core::Det::ModeEligible();
     u64 host_servers = ServerManager::LoopsStarted();
     const auto wait_started = [&](std::string_view name) {
         if (!ordered_start) {

@@ -31,7 +31,7 @@
 namespace Core::Det {
 
 std::optional<s64> WallSeconds(Core::System& system) {
-    if (!ModeActive() && !(g_mode_requested && !Settings::values.use_multi_core.GetValue())) {
+    if (!ModeActive() && !ModeEligible()) {
         return std::nullopt;
     }
     constexpr s64 Epoch = 1767225600;
@@ -189,6 +189,11 @@ GpuGate& GetGate() {
 extern const bool g_mode_requested = ReadRequested();
 std::atomic<bool> g_mode_active{false};
 std::atomic<bool> g_gpu_gate{false};
+
+bool ModeEligible() {
+    return g_mode_requested && !Settings::values.use_multi_core.GetValue() &&
+           Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
+}
 
 void ActivateMode(bool multicore) {
     const bool vulkan =
