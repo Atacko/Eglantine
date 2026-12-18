@@ -125,6 +125,8 @@ public:
                          std::array<u32, 2> render_size, std::array<f32, 2> jitter,
                          std::array<f32, 2> motion_scale);
 
+    void ResetTemporalHistory();
+
     [[nodiscard]] bool WantsTemporalUpscaleDepth() const;
 
     [[nodiscard]] bool UsesNvidiaDlss() const;
@@ -258,6 +260,7 @@ public:
         VkFormat format{};
         VkExtent2D extent{};
     } temporal_history;
+    bool temporal_history_stale{};
 
     std::optional<ASTCDecoderPass> astc_decoder_pass;
     std::optional<BcEncoderPass> bc_encoder_pass;
