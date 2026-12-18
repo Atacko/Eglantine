@@ -19,6 +19,7 @@
 #include "core/hle/kernel/k_server_session.h"
 #include "core/hle/kernel/k_session.h"
 #include "core/hle/kernel/kernel.h"
+#include "core/memory.h"
 #include "core/hle/service/hle_ipc.h"
 #include "core/hle/service/nvdrv/core/container.h"
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
@@ -30,6 +31,8 @@
 #include "core/savestate/service_state.h"
 #include "core/savestate/service_state_blobs.h"
 #include "video_core/host1x/host1x.h"
+#include "video_core/host1x/nx2_video_decoder.h"
+#include "video_core/nx2.h"
 
 namespace Core::SaveState::ServiceState {
 
@@ -277,9 +280,15 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
     case ServiceBlobs::KindNx2Gsv: {
         ServiceBlobs::Nx2GsvState state{};
         auto ar = Archive::ForRead(blob.data);
-        if (!state.Serialize(ar)) {
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
             LOG_ERROR(Core, "Save state: SVST nx2:gsv blob for handle {:#x} is damaged: {}",
                       blob.handle, ar.Error());
+            return false;
+        }
+        std::string why;
+        if (!state.CheckLayout(why)) {
+            LOG_ERROR(Core, "Save state: SVST nx2:gsv blob for handle {:#x}: {}", blob.handle,
+                      why);
             return false;
         }
         return true;
@@ -306,6 +315,12 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
         if (!state.Serialize(ar) || ar.Remaining() != 0) {
             LOG_ERROR(Core, "Save state: SVST nx2:vdecsvc blob for handle {:#x} is damaged: {}",
                       blob.handle, ar.Error());
+            return false;
+        }
+        if (!state.codec.empty() && !Tegra::Host1x::CanDetectVideoKeyframe(state.codec)) {
+            LOG_ERROR(Core,
+                      "Save state: SVST nx2:vdecsvc codec \"{}\" cannot restart at a keyframe",
+                      state.codec);
             return false;
         }
         if (state.syncpoint != ~0U && (state.syncpoint >= NumSyncpoints ||
@@ -356,6 +371,15 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
         if (!state.Serialize(ar) || ar.Remaining() != 0) {
             LOG_ERROR(Core, "Save state: SVST nx2:gpu blob for handle {:#x} is damaged: {}",
                       blob.handle, ar.Error());
+            return false;
+        }
+        const ServiceBlobs::Nx2GpuState::Limits limits{
+            Core::Memory::YUZU_PAGESIZE, Tegra::Nx2SparseTileSize, Tegra::Nx2MaxSemaphoreRegions,
+            Tegra::Nx2MaxSemaphoreRegions * (0x1000 / 4 / 64)};
+        std::string why;
+        if (!state.CheckLayout(limits, why)) {
+            LOG_ERROR(Core, "Save state: SVST nx2:gpu blob for handle {:#x}: {}", blob.handle,
+                      why);
             return false;
         }
         return true;
@@ -561,26 +585,16 @@ Result ApplySnapshot(Core::System& system, const Snapshot& snapshot) {
     return Result::Success;
 }
 
-std::vector<SavedBlob> CaptureBlobs(Core::System& system, Kernel::KProcess* process,
-                                    std::string& refusal) {
-    std::vector<SavedBlob> blobs;
+template <typename Visit>
+void ForEachSessionHandler(Core::System& system, Kernel::KProcess* process, Visit&& visit) {
     auto& kernel = system.Kernel();
     const auto& handle_table = process->GetHandleTable();
     const auto client_token = Kernel::KClientSession::GetStaticTypeObj().GetClassToken();
     std::unordered_set<const Service::SessionRequestHandler*> seen;
-    auto capture = [&](Service::SessionRequestHandler& handler, u32 handle, u32 object_id) {
-        if (!seen.insert(&handler).second) {
-            return;
+    auto capture = [&](Service::SessionRequestHandlerPtr handler, u32 handle, u32 object_id) {
+        if (seen.insert(handler.get()).second) {
+            visit(std::move(handler), handle, object_id);
         }
-        Service::SessionRequestHandler::SaveStateBlob runtime{};
-        if (!handler.CaptureSaveState(runtime)) {
-            if (!runtime.refusal.empty() && refusal.empty()) {
-                refusal = fmt::format("{}: {}", handler.HandlerName(), runtime.refusal);
-            }
-            return;
-        }
-        blobs.push_back(SavedBlob{handle, object_id, handler.HandlerName(), runtime.kind,
-                                           std::move(runtime.data)});
     };
     for (std::size_t i = 0; i < handle_table.GetTableSize(); ++i) {
         Kernel::Handle handle = 0;
@@ -600,13 +614,30 @@ std::vector<SavedBlob> CaptureBlobs(Core::System& system, Kernel::KProcess* proc
         if (mgr->IsDomain()) {
             for (std::size_t d = 0; d < mgr->DomainHandlerCount(); ++d) {
                 if (auto handler = mgr->DomainHandler(d).lock()) {
-                    capture(*handler, handle, static_cast<u32>(d + 1));
+                    capture(std::move(handler), handle, static_cast<u32>(d + 1));
                 }
             }
         } else if (mgr->HasSessionHandler()) {
-            capture(mgr->SessionHandler(), handle, 0);
+            capture(mgr->SessionHandlerPtr(), handle, 0);
         }
     }
+}
+
+std::vector<SavedBlob> CaptureBlobs(Core::System& system, Kernel::KProcess* process,
+                                    std::string& refusal) {
+    std::vector<SavedBlob> blobs;
+    ForEachSessionHandler(system, process, [&](Service::SessionRequestHandlerPtr handler,
+                                               u32 handle, u32 object_id) {
+        Service::SessionRequestHandler::SaveStateBlob runtime{};
+        if (!handler->CaptureSaveState(runtime)) {
+            if (!runtime.refusal.empty() && refusal.empty()) {
+                refusal = fmt::format("{}: {}", handler->HandlerName(), runtime.refusal);
+            }
+            return;
+        }
+        blobs.push_back(SavedBlob{handle, object_id, handler->HandlerName(), runtime.kind,
+                                  std::move(runtime.data)});
+    });
     return blobs;
 }
 
@@ -781,6 +812,42 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     return Result::Success;
 }
 
+}
+
+ServiceHold::~ServiceHold() {
+    Release();
+}
+
+bool ServiceHold::Acquire(Core::System& system, std::string& refusal) {
+    auto* process = system.ApplicationProcess();
+    if (process == nullptr) {
+        return true;
+    }
+    bool ok = true;
+    ForEachSessionHandler(system, process, [&](Service::SessionRequestHandlerPtr handler, u32,
+                                               u32) {
+        if (!ok) {
+            return;
+        }
+        std::string why;
+        if (!handler->HoldForSaveState(why)) {
+            refusal = fmt::format("{}: {}", handler->HandlerName(), why);
+            ok = false;
+            return;
+        }
+        m_held.push_back(std::move(handler));
+    });
+    if (!ok) {
+        Release();
+    }
+    return ok;
+}
+
+void ServiceHold::Release() {
+    for (auto it = m_held.rbegin(); it != m_held.rend(); ++it) {
+        (*it)->ReleaseSaveStateHold();
+    }
+    m_held.clear();
 }
 
 Result Save(Core::System& system, Archive& ar) {

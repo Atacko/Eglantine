@@ -159,13 +159,14 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     if (ctx.phase == LoadPhase::Validate) {
+        decltype(g_validated_thread_ids) ids;
+        ids.reserve(records.size());
+        for (const auto& rec : records) {
+            ids.insert(rec.thread_id);
+        }
         std::scoped_lock lock{g_handoff_mutex};
         g_has_validated_threads = true;
-        g_validated_thread_ids.clear();
-        g_validated_thread_ids.reserve(records.size());
-        for (const auto& rec : records) {
-            g_validated_thread_ids.insert(rec.thread_id);
-        }
+        g_validated_thread_ids.swap(ids);
         return Result::Success;
     }
 
@@ -178,12 +179,13 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     }
 
     {
-        std::scoped_lock lock{g_handoff_mutex};
-        g_saved_contexts.clear();
-        g_saved_contexts.reserve(records.size());
+        decltype(g_saved_contexts) contexts;
+        contexts.reserve(records.size());
         for (const auto& rec : records) {
-            g_saved_contexts.emplace(rec.thread_id, rec.context);
+            contexts.emplace(rec.thread_id, rec.context);
         }
+        std::scoped_lock lock{g_handoff_mutex};
+        g_saved_contexts.swap(contexts);
     }
 
     auto& kernel = system.Kernel();

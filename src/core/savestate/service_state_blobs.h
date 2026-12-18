@@ -4,13 +4,12 @@
 #pragma once
 
 #include <array>
-
+#include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "common/common_types.h"
-#include <string>
-#include <vector>
 
 #include "common/savestate/archive.h"
 
@@ -97,7 +96,7 @@ struct AudioRendererState {
 };
 
 struct Nx2VideoState {
-    static constexpr u32 Version = 2;
+    static constexpr u32 Version = 3;
 
     struct Input {
         std::vector<u8> data;
@@ -142,6 +141,7 @@ struct Nx2VideoState {
     std::vector<Fence> release_fences;
     std::vector<Output> outputs;
     u32 syncpoint_value = 0;
+    std::vector<u32> completed_free;
 
     static void DoInput(Common::SaveState::Archive& ar, Input& in) {
         ar.Do(in.data);
@@ -195,6 +195,9 @@ struct Nx2VideoState {
         ar.Do(outputs);
         if (version >= 2) {
             ar.Do(syncpoint_value);
+        }
+        if (version >= 3) {
+            ar.Do(completed_free);
         }
         return ar.Ok();
     }
@@ -263,10 +266,39 @@ struct Nx2GsvState {
         ar.Do(images);
         return ar.Ok();
     }
+
+    bool CheckLayout(std::string& why) const {
+        std::unordered_set<u32> ids;
+        for (const auto& memory : memories) {
+            if (memory.id == 0 || memory.id >= next_memory || !ids.insert(memory.id).second) {
+                why = "native memory " + std::to_string(memory.id) +
+                      " is zero, repeated or not below next_memory " +
+                      std::to_string(next_memory);
+                return false;
+            }
+        }
+        ids.clear();
+        for (const auto& image : images) {
+            if (image.id == 0 || image.id >= next_image || !ids.insert(image.id).second) {
+                why = "native image " + std::to_string(image.id) +
+                      " is zero, repeated or not below next_image " + std::to_string(next_image);
+                return false;
+            }
+        }
+        return true;
+    }
 };
 
 struct Nx2GpuState {
     static constexpr u32 Version = 3;
+    static constexpr u64 RegionBlockSize = 4ULL << 20;
+
+    struct Limits {
+        u64 page_size;
+        u64 video_tile_size;
+        size_t semaphore_slots;
+        size_t semaphore_words;
+    };
 
     struct Memory {
         u32 handle;
@@ -382,6 +414,62 @@ struct Nx2GpuState {
             ar.Do(qmd_states);
         }
         return ar.Ok();
+    }
+
+    bool CheckLayout(const Limits& limits, std::string& why) const {
+        const auto ceil_div = [](u64 value, u64 unit) {
+            return value / unit + (value % unit != 0 ? 1 : 0);
+        };
+        u64 block_pos = 0;
+        u64 page_pos = 0;
+        for (const auto& region : regions) {
+            if (region.size == 0) {
+                why = "sparse region " + std::to_string(region.start) + " has size zero";
+                return false;
+            }
+            block_pos += ceil_div(region.size, RegionBlockSize);
+            if (region.tiles != 0) {
+                page_pos += ceil_div(ceil_div(region.size, limits.page_size), 8);
+            }
+            if (block_pos > region_blocks.size() || page_pos > region_tile_pages.size()) {
+                why = "sparse region " + std::to_string(region.start) + " block data is short";
+                return false;
+            }
+        }
+        u64 bit_pos = 0;
+        for (const auto& video : video_regions) {
+            if (video.size == 0 || video.block_size == 0) {
+                why = "video_core region " + std::to_string(video.start) + " has no size";
+                return false;
+            }
+            const u64 written = ceil_div(video.size, video.block_size);
+            const u64 mapped = ceil_div(video.size, limits.video_tile_size);
+            if (video.written_count != written ||
+                (video.mapped_count != 0 && video.mapped_count != mapped)) {
+                why = "video_core region " + std::to_string(video.start) +
+                      " bit counts do not match its geometry";
+                return false;
+            }
+            bit_pos += ceil_div(video.written_count, 8) + ceil_div(video.mapped_count, 8);
+            if (bit_pos > video_bits.size()) {
+                why = "video_core region " + std::to_string(video.start) + " data is short";
+                return false;
+            }
+        }
+        if (block_pos != region_blocks.size() || page_pos != region_tile_pages.size() ||
+            bit_pos != video_bits.size()) {
+            why = "region data has trailing bytes";
+            return false;
+        }
+        if (version >= 3 && (semaphore_regions.size() != limits.semaphore_slots ||
+                             semaphore_direct.size() != limits.semaphore_words)) {
+            why = "semaphore mirror table has " + std::to_string(semaphore_regions.size()) +
+                  " slots and " + std::to_string(semaphore_direct.size()) + " words, expected " +
+                  std::to_string(limits.semaphore_slots) + " and " +
+                  std::to_string(limits.semaphore_words);
+            return false;
+        }
+        return true;
     }
 
     static void PackBits(std::vector<u8>& out, const std::vector<bool>& bits) {

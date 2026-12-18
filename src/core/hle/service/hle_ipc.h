@@ -100,6 +100,11 @@ public:
         (void)why;
         return true;
     }
+    virtual bool HoldForSaveState(std::string& why) {
+        (void)why;
+        return true;
+    }
+    virtual void ReleaseSaveStateHold() {}
 
 protected:
     Kernel::KernelCore& kernel;

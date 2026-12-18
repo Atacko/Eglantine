@@ -311,7 +311,6 @@ public:
             }
             auto& request = m_requests[saved.slot];
             Cancel(request);
-            event->Clear(system.Kernel());
             request.syncpoint = saved.syncpoint;
             request.value = saved.value;
             Register(saved.slot, request, event);
@@ -496,9 +495,15 @@ public:
             m_next_memory_handle != 1) {
             return false;
         }
+        static_assert(SparseBlockSize == State::RegionBlockSize);
         State state{};
         auto ar = Common::SaveState::Archive::ForRead(blob.data);
-        if (!state.Serialize(ar)) {
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
+            return false;
+        }
+        std::string why;
+        if (!state.CheckLayout(SaveStateLimits(), why)) {
+            LOG_ERROR(Service, "nx2:gpu save state: {}", why);
             return false;
         }
         std::scoped_lock lk{m_region_mutex};
@@ -544,27 +549,6 @@ public:
         Tegra::Nx2SparseSnapshot video{state.sparse_low, state.sparse_high, {}};
         size_t bit_pos = 0;
         for (const auto& v : state.video_regions) {
-            if (v.size == 0 || v.block_size == 0) {
-                LOG_ERROR(Service,
-                          "nx2:gpu save state: video_core region {:#x} has invalid geometry "
-                          "(size {:#x}, block_size {:#x})",
-                          v.start, v.size, v.block_size);
-                return false;
-            }
-            const u64 expected_written =
-                v.size / v.block_size + (v.size % v.block_size != 0 ? 1 : 0);
-            const u64 expected_mapped =
-                v.size / Tegra::Nx2SparseTileSize +
-                (v.size % Tegra::Nx2SparseTileSize != 0 ? 1 : 0);
-            if (v.written_count != expected_written ||
-                (v.mapped_count != 0 && v.mapped_count != expected_mapped)) {
-                LOG_ERROR(Service,
-                          "nx2:gpu save state: video_core region {:#x} counts ({}/{}) do not match "
-                          "geometry ({}/{})",
-                          v.start, v.written_count, v.mapped_count, expected_written,
-                          expected_mapped);
-                return false;
-            }
             Tegra::Nx2SparseRegionState region{v.size, v.block_size, {}, {}};
             if (!State::UnpackBits(state.video_bits, bit_pos, v.written_count, region.written) ||
                 !State::UnpackBits(state.video_bits, bit_pos, v.mapped_count, region.mapped)) {
@@ -580,15 +564,6 @@ public:
             return false;
         }
         const bool exact_semaphores = state.version >= 3;
-        if (exact_semaphores &&
-            (state.semaphore_regions.size() != Tegra::Nx2MaxSemaphoreRegions ||
-             state.semaphore_direct.size() != Tegra::Nx2MaxSemaphoreRegions * (0x1000 / 4 / 64))) {
-            LOG_ERROR(Service, "nx2:gpu save state: semaphore mirror table has {} slots and {} "
-                               "words; this build has {} slots",
-                      state.semaphore_regions.size(), state.semaphore_direct.size(),
-                      Tegra::Nx2MaxSemaphoreRegions);
-            return false;
-        }
 
         m_next_memory_handle = state.next_memory_handle;
         for (u32 id = 0; id < m_devices.size(); ++id) {
@@ -682,6 +657,11 @@ public:
         return true;
     }
 
+    static Core::SaveState::ServiceBlobs::Nx2GpuState::Limits SaveStateLimits() {
+        return {Core::Memory::YUZU_PAGESIZE, Tegra::Nx2SparseTileSize,
+                Tegra::Nx2MaxSemaphoreRegions, Tegra::Nx2MaxSemaphoreRegions * (0x1000 / 4 / 64)};
+    }
+
 private:
     std::optional<Core::SaveState::ServiceBlobs::Nx2GpuState> MatchSameBootLayout(
         const SaveStateBlob& blob, std::string& why) {
@@ -701,12 +681,7 @@ private:
                               saved.version, State::Version);
             return std::nullopt;
         }
-        if (saved.semaphore_regions.size() != Tegra::Nx2MaxSemaphoreRegions ||
-            saved.semaphore_direct.size() != Tegra::Nx2MaxSemaphoreRegions * (0x1000 / 4 / 64)) {
-            why = fmt::format("the saved semaphore mirror table has {} slots and {} words; this "
-                              "build has {} slots",
-                              saved.semaphore_regions.size(), saved.semaphore_direct.size(),
-                              Tegra::Nx2MaxSemaphoreRegions);
+        if (!saved.CheckLayout(SaveStateLimits(), why)) {
             return std::nullopt;
         }
         SaveStateBlob live_blob{};
@@ -3172,6 +3147,7 @@ public:
                 state.refused = {refused->data, refused->pts, static_cast<u8>(refused->end ? 1 : 0)};
             }
             state.free_images.assign(m_free.begin(), m_free.end());
+            state.completed_free.assign(m_completed_free.begin(), m_completed_free.end());
             state.registered.assign(m_registered.begin(), m_registered.end());
             for (const auto& [image, fence] : m_release_fences) {
                 state.release_fences.push_back({image, fence.syncpoint, fence.value});
@@ -3204,6 +3180,45 @@ public:
         return true;
     }
 
+    bool HoldForSaveState(std::string& why) override {
+        std::unique_lock lk{m_mutex};
+        m_save_hold = true;
+        if (m_worker.joinable() &&
+            !m_idle_cv.wait_for(lk, std::chrono::seconds{2}, [&] { return m_idle; })) {
+            m_save_hold = false;
+            lk.unlock();
+            m_cv.notify_all();
+            why = "the video decoder thread didn't stop";
+            return false;
+        }
+        return true;
+    }
+
+    bool CanRestoreSaveStateSameBoot(const SaveStateBlob& blob, std::string& why) override {
+        if (blob.kind != Core::SaveState::ServiceBlobs::KindNx2Video) {
+            return true;
+        }
+        Core::SaveState::ServiceBlobs::Nx2VideoState state{};
+        auto ar = Common::SaveState::Archive::ForRead(blob.data);
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
+            why = "the saved video decoder state is damaged";
+            return false;
+        }
+        if (!state.codec.empty() && !Tegra::Host1x::CanDetectVideoKeyframe(state.codec)) {
+            why = fmt::format("codec \"{}\" cannot restart at a keyframe", state.codec);
+            return false;
+        }
+        return true;
+    }
+
+    void ReleaseSaveStateHold() override {
+        {
+            std::scoped_lock lk{m_mutex};
+            m_save_hold = false;
+        }
+        m_cv.notify_all();
+    }
+
     SameBootPolicy SaveStateSameBootPolicy() const override {
         return SameBootPolicy::Restore;
     }
@@ -3229,6 +3244,7 @@ public:
             m_inputs.Clear();
             m_decoded.clear();
             m_free.clear();
+            m_completed_free.clear();
             m_registered.clear();
             m_release_fences.clear();
             m_outputs.clear();
@@ -3244,7 +3260,7 @@ public:
         }
         Core::SaveState::ServiceBlobs::Nx2VideoState state{};
         auto ar = Common::SaveState::Archive::ForRead(blob.data);
-        if (!state.Serialize(ar)) {
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
             return false;
         }
         if (!state.codec.empty() && !Tegra::Host1x::CanDetectVideoKeyframe(state.codec)) {
@@ -3283,6 +3299,14 @@ public:
             }
             m_inputs.RestoreForSaveState(std::move(inputs), std::move(refused), state.pending_ends);
             m_free.assign(state.free_images.begin(), state.free_images.end());
+            m_completed_free.clear();
+            for (const u32 image : state.completed_free) {
+                if (std::find(m_free.begin(), m_free.end(), image) != m_free.end()) {
+                    m_completed_free.insert(image);
+                }
+            }
+            m_writing = false;
+            m_writing_completed = false;
             m_registered = std::set<u32>(state.registered.begin(), state.registered.end());
             m_release_fences.clear();
             for (const auto& f : state.release_fences) {
@@ -3701,8 +3725,10 @@ private:
         std::unique_lock lk{m_mutex};
         while (true) {
             const auto has_work = [&] {
-                return m_quit || m_flush || (!m_decoded.empty() && !m_free.empty()) ||
-                       (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead);
+                return m_quit ||
+                       (!m_save_hold &&
+                        (m_flush || (!m_decoded.empty() && !m_free.empty()) ||
+                         (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead)));
             };
             if (!has_work()) {
                 m_idle = true;
@@ -3973,6 +3999,7 @@ private:
     bool m_flush{};
     bool m_quit{};
     bool m_idle{};
+    bool m_save_hold{};
     std::condition_variable m_idle_cv;
     bool m_wait_keyframe{};
     u64 m_keyframe_drops{};
@@ -4688,7 +4715,12 @@ private:
         }
         State state{};
         auto ar = Common::SaveState::Archive::ForRead(blob.data);
-        if (!state.Serialize(ar)) {
+        if (!state.Serialize(ar) || ar.Remaining() != 0) {
+            return false;
+        }
+        std::string why;
+        if (!state.CheckLayout(why)) {
+            LOG_ERROR(Service, "nx2:gsv save state: {}", why);
             return false;
         }
         std::scoped_lock lk{m_objects->mutex};

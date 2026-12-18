@@ -3,9 +3,16 @@
 
 #pragma once
 
+#include <memory>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "core/savestate/savestate.h"
+
+namespace Service {
+class SessionRequestHandler;
+}
 
 namespace Core::SaveState::ServiceState {
 
@@ -16,6 +23,20 @@ Result Save(Core::System& system, Common::SaveState::Archive& ar);
 
 Result Load(Core::System& system, Common::SaveState::Archive& ar, u32 version,
             const LoadContext& ctx);
+
+class ServiceHold {
+public:
+    ServiceHold() = default;
+    ~ServiceHold();
+    ServiceHold(const ServiceHold&) = delete;
+    ServiceHold& operator=(const ServiceHold&) = delete;
+
+    [[nodiscard]] bool Acquire(Core::System& system, std::string& refusal);
+    void Release();
+
+private:
+    std::vector<std::shared_ptr<Service::SessionRequestHandler>> m_held;
+};
 
 [[nodiscard]] bool MayCreateTimingEvent(std::string_view name);
 void ClearValidated();

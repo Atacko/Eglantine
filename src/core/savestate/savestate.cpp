@@ -520,6 +520,11 @@ static Result SaveBody(Core::System& system, Common::SaveState::FileHeader& out_
     if (const Result handoff = WaitForSaveableThreads(system); handoff != Result::Success) {
         return handoff;
     }
+    ServiceState::ServiceHold hold;
+    if (std::string refusal; !hold.Acquire(system, refusal)) {
+        LOG_ERROR(Core, "Save state: {} before saving memory", refusal);
+        return Result::Unsupported;
+    }
     if (const Result drained = GpuState::DrainBeforeSave(system); drained != Result::Success) {
         return drained;
     }
