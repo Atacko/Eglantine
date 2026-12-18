@@ -1521,6 +1521,7 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
     }
     std::array<s32, 4> src_rect{0, 0, static_cast<s32>(input->Width()), static_cast<s32>(input->Height())};
     std::array<s32, 4> dst_rect{0, 0, static_cast<s32>(output->Width()), static_cast<s32>(output->Height())};
+    bool partial_rect = false;
     if (std::vector<u32> words; ReadConstBufferWords(0, words) && words.size() >= 12) {
         const auto rect = [&](size_t first, const Texture::TICEntry& tic) -> std::optional<std::array<s32, 4>> {
             const u32 x0 = words[first], y0 = words[first + 1], x1 = words[first + 2], y1 = words[first + 3];
@@ -1535,10 +1536,12 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
             const u64 cross_a = to_w * from_h, cross_b = to_h * from_w;
             const bool partial = to_w < output->Width() || to_h < output->Height() ||
                                  from_w < input->Width() || from_h < input->Height();
-            if (partial && from_w >= 64 && to_w >= from_w && to_w <= from_w * 4 &&
+            if (partial && from_w >= 64 && to_w >= from_w && to_w <= from_w * 4 && to_h >= from_h &&
+                to_h <= from_h * 4 &&
                 (cross_a > cross_b ? cross_a - cross_b : cross_b - cross_a) * 32 <= cross_a) {
                 src_rect = *from;
                 dst_rect = *to;
+                partial_rect = true;
             }
         }
     }
@@ -1637,8 +1640,8 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
     if (shared_exponent_input) {
         VideoCommon::g_blit_source_format = VideoCore::Surface::PixelFormat::E5B9G9R9_FLOAT;
     }
-    const bool done = upscale_temporally() ||
-                      rasterizer->AccelerateSurfaceCopy(source, surface(*output), config);
+    const bool temporal = !partial_rect && upscale_temporally();
+    const bool done = temporal || rasterizer->AccelerateSurfaceCopy(source, surface(*output), config);
     VideoCommon::g_blit_source_format.reset();
     if (static u32 checked{}; checked++ == sample_at) {
         const u64 size = u64{output->Width()} * output->Height() * 4;
@@ -1668,9 +1671,11 @@ bool KeplerCompute::UpscaleInsteadOfNativeProgram() {
                  input->block_height.Value(), input->block_depth.Value(), output->Address(),
                  output->Width(), output->Height(), output->block_width.Value(),
                  output->block_height.Value(), output->block_depth.Value(), output->max_mip_level.Value(),
-                 done ? fmt::format("blitted {},{}-{},{} -> {},{}-{},{}", src_rect[0], src_rect[1], src_rect[2],
-                                    src_rect[3], dst_rect[0], dst_rect[1], dst_rect[2], dst_rect[3])
-                      : std::string{"not accelerated"});
+                 temporal ? std::string{"temporal upscale of the full image"}
+                 : done   ? fmt::format("blitted {},{}-{},{} -> {},{}-{},{}", src_rect[0], src_rect[1],
+                                        src_rect[2], src_rect[3], dst_rect[0], dst_rect[1], dst_rect[2],
+                                        dst_rect[3])
+                          : std::string{"not accelerated"});
     }
     return done;
 }
