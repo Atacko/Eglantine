@@ -106,8 +106,10 @@ struct SaveStateAccess {
         if (!pending.data.empty()) {
             std::memcpy(upload.inner_buffer.data(), pending.data.data(), pending.data.size());
         }
-        std::memset(upload.inner_buffer.data() + pending.data.size(), 0,
-                    buffer_size - pending.data.size());
+        if (buffer_size > pending.data.size()) {
+            std::memset(upload.inner_buffer.data() + pending.data.size(), 0,
+                        buffer_size - pending.data.size());
+        }
     }
 
     static bool Channel(Core::System* system, Control::ChannelState& channel, Archive& ar,
