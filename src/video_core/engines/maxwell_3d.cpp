@@ -812,6 +812,16 @@ bool IsStoreOnlyExecutable(u32 method) {
 
 }
 
+void Maxwell3D::CallMethodBackExecutable(Core::System& system, u32 method, u32 method_argument,
+                                         bool is_last_call) {
+    if (executing_macro == 0 && method < MacroRegistersStart && !VideoCommon::Nx2Perf::Verify() &&
+        method != MAXWELL3D_REG_INDEX(shadow_ram_control)) {
+        CallMethodFast(method, method_argument, is_last_call);
+        return;
+    }
+    CallMethod(system, method, method_argument, is_last_call);
+}
+
 void Maxwell3D::CallMethodFast(u32 method, u32 method_argument, bool is_last_call) {
     const u32 argument = ProcessShadowRam(method, method_argument);
     if (!execution_mask[method]) {
@@ -937,10 +947,21 @@ void Maxwell3D::ReplayConstBufferWords(Core::System& system, std::span<const u64
         }
         return;
     }
-    for (const u64 entry : entries) {
+    const auto control = shadow_state.shadow_ram_control;
+    const bool tracked =
+        control == Regs::ShadowRamControl::Track ||
+        control == Regs::ShadowRamControl::TrackWithFilter;
+    const bool replay_control = control == Regs::ShadowRamControl::Replay;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const u64 entry = entries[i];
         const u32 method = method_of(entry);
-        ProcessDirtyRegisters(method, ProcessShadowRam(method, argument_of(entry)));
+        const u32 argument = argument_of(entry);
+        if (tracked) {
+            shadow_state.reg_array[method] = argument;
+        }
+        regs.reg_array[method] = replay_control ? shadow_state.reg_array[method] : values[i];
     }
+    dirty.flags[0] = true;
     if (VideoCommon::Nx2FastDraw::Enabled()) {
         NoteFastDrawConstantData(address + offset, address + offset + bytes);
     }

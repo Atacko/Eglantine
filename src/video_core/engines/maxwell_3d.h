@@ -3172,6 +3172,8 @@ public:
     } root_tables;
 
     void CallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call) override;
+    void CallMethodBackExecutable(Core::System& system, u32 method, u32 method_argument,
+                                  bool is_last_call);
 
     void CallStateMethod(Core::System& system, u32 method, u32 argument) override;
 
