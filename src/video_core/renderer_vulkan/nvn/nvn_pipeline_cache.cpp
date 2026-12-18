@@ -279,6 +279,7 @@ u64 HashProfile(const Shader::Profile& profile, const Shader::HostTranslateInfo&
     buf.Add(host.compute_storage64);
     buf.Add(host.support_float16);
     buf.Add(host.support_int64);
+    buf.Add(host.support_handle_table_arrays);
     buf.Add(host.max_per_stage_descriptor_sampled_images);
     buf.Add(host.max_per_stage_resources);
     buf.Add(host.max_descriptor_set_samplers);

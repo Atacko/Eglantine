@@ -1343,7 +1343,10 @@ TextureInst MakeInst(Environment& env, IR::Block* block, IR::Inst& inst, const H
             IR::Value index{};
             const bool sampled{!IsStorageImageOpcode(IndexedInstruction(inst)) &&
                                inst.Flags<IR::TextureInstInfo>().type != TextureType::Buffer};
-            if (!built && g_handle_programs && sampled && host_info.support_handle_table_arrays) {
+            const bool handle_arrays_allowed{
+                host_info.support_handle_table_arrays &&
+                (!host_info.nvn_bindless_table || env.ShaderStage() == Stage::Compute)};
+            if (!built && g_handle_programs && sampled && handle_arrays_allowed) {
                 code.clear();
                 budget = 4096;
                 g_handle_index = IR::Value{};

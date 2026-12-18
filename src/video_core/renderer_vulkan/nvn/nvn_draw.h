@@ -685,7 +685,8 @@ private:
     [[nodiscard]] std::optional<u32> ReadBindingHandleWord(const VC::DescriptorLayout& layout,
                                                            const VC::DescriptorBinding& binding,
                                                            const VC::HandleRef& ref,
-                                                           VC::HandleWordKind kind) const;
+                                                           VC::HandleWordKind kind,
+                                                           u32 element = 0) const;
     [[nodiscard]] BufferBinding ResolveStorageBinding(const VC::DescriptorBinding& binding,
                                                       u32 element) const;
     struct TextureSlot {

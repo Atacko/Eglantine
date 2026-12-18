@@ -1079,6 +1079,8 @@ Shader::HostTranslateInfo MakeHostInfo(const Device& device, const Shader::Profi
                              std::getenv("EDEN_NX2_TRY_COMPUTE_STORAGE64")[0] == '1',
         .skip_rescaling_pass = !Settings::values.resolution_info.active,
     };
+    host_info.support_handle_table_arrays =
+        device.IsSampledImageArrayNonUniformIndexingSupported();
     host_info.ApplyDescriptorLimitPolicy();
     return host_info;
 }
