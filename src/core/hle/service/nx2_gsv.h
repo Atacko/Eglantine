@@ -3026,7 +3026,7 @@ private:
     }
 
     void NotifyWorker() {
-        {
+        if (Core::Det::ModeActive()) {
             std::scoped_lock lk{m_mutex};
             m_idle = false;
         }
@@ -3071,7 +3071,9 @@ private:
             };
             while (!has_work()) {
                 m_idle = true;
-                m_idle_cv.notify_all();
+                if (Core::Det::ModeActive()) {
+                    m_idle_cv.notify_all();
+                }
                 m_cv.wait(lk);
             }
             m_idle = false;
@@ -3635,7 +3637,7 @@ private:
         if (m_syncpt_memory == nullptr) {
             return;
         }
-        if (!Core::Det::HostRequestsUnresolved()) {
+        if (Core::Det::GpuGateArmed() && !Core::Det::HostRequestsUnresolved()) {
             Core::Det::GpuWindow(system, "nx2-syncpt-poll");
         }
         UpdateSyncptValues();

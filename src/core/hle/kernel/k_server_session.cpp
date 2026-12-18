@@ -1162,9 +1162,10 @@ Result KServerSession::SendReply(KernelCore& kernel, uintptr_t server_message, u
 
             event->Signal(kernel);
         } else {
-            client_thread->Open(kernel);
-            const bool handed_off =
-                request->DetHandOffReply([&kernel, client_thread, client_result] {
+            bool handed_off = false;
+            if (Core::Det::g_mode_requested) {
+                client_thread->Open(kernel);
+                handed_off = request->DetHandOffReply([&kernel, client_thread, client_result] {
                     {
                         KScopedSchedulerLock sl{kernel};
                         if (client_thread->GetState() == ThreadState::Waiting &&
@@ -1181,8 +1182,11 @@ Result KServerSession::SendReply(KernelCore& kernel, uintptr_t server_message, u
                     }
                     client_thread->Close(kernel);
                 });
+                if (!handed_off) {
+                    client_thread->Close(kernel);
+                }
+            }
             if (!handed_off) {
-                client_thread->Close(kernel);
                 if (is_hle) {
                     HoldHleReply(kernel, client_thread);
                 }

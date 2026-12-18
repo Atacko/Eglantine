@@ -213,7 +213,9 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                     Profile::Scope scope{Profile::Zone::ResumePending};
                     if (scheduler.ResumePending(system.GPU())) {
                         last_progress = std::chrono::steady_clock::now();
-                        Core::Det::GpuNoteResume();
+                        if (Core::Det::g_mode_requested) {
+                            Core::Det::GpuNoteResume();
+                        }
                         det_ran = true;
                         if (pending_wake) [[unlikely]] {
                             const s64 latch_ns = Tegra::Nx2PendingWake::last_latch_ns.exchange(
@@ -268,7 +270,9 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
             if (stop_token.stop_requested() || system.IsStopRequested()) {
                 break;
             }
-            Core::Det::GpuNotePop();
+            if (Core::Det::g_mode_requested) {
+                Core::Det::GpuNotePop();
+            }
             det_ran = true;
             if (!std::holds_alternative<GPUTickCommand>(next.data)) {
                 last_progress = std::chrono::steady_clock::now();
@@ -402,7 +406,9 @@ u64 ThreadManager::PushCommand(CommandData&& command_data, bool block, bool is_a
 
     std::unique_lock lk(state.write_lock);
     const u64 fence{++state.last_fence};
-    Core::Det::GpuNotePush();
+    if (Core::Det::g_mode_requested) {
+        Core::Det::GpuNotePush();
+    }
     state.queue.EmplaceWait(std::move(command_data), fence, block);
     if (Tegra::Nx2PendingWake::On()) [[unlikely]] {
         Tegra::Nx2PendingWake::Wake(Tegra::Nx2PendingWake::push_seq, Tegra::Nx2PendingWake::ByPush);

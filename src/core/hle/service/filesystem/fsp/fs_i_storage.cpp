@@ -57,12 +57,14 @@ Result IStorage::Read(
                                                process ? process->GetProgramId() : 0, override_mbps);
     if (timing.megabytes_per_second > 0) {
         const s64 requested = (std::min)(length, static_cast<s64>(out_bytes.size()));
-        if (!Core::Det::PaceCurrentReply(det_next_free_ns, timing.Delay(requested).count())) {
+        const auto delay = timing.Delay(requested);
+        if (!Core::Det::ModeActive() ||
+            !Core::Det::PaceCurrentReply(det_next_free_ns, delay.count())) {
             const auto now = std::chrono::steady_clock::now();
             if (now < next_read_tick) {
                 std::this_thread::sleep_until(next_read_tick);
             }
-            next_read_tick = std::chrono::steady_clock::now() + timing.Delay(requested);
+            next_read_tick = std::chrono::steady_clock::now() + delay;
         }
     }
 

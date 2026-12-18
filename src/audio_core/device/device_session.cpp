@@ -72,7 +72,9 @@ void DeviceSession::Finalize() {
 void DeviceSession::Start() {
     if (stream) {
         stream->Start();
-        det_last_ns = system.CoreTiming().HostSafeNow().count();
+        if (Core::Det::g_mode_requested) {
+            det_last_ns = system.CoreTiming().HostSafeNow().count();
+        }
         system.CoreTiming().ScheduleLoopingEvent(std::chrono::nanoseconds::zero(), INCREMENT_TIME,
                                                  thread_event);
     }
@@ -88,7 +90,9 @@ void DeviceSession::Stop() {
 void DeviceSession::ClearBuffers() {
     if (stream) {
         stream->ClearQueue();
-        det_appended = det_played;
+        if (Core::Det::g_mode_requested) {
+            det_appended = det_played;
+        }
     }
 }
 
@@ -100,7 +104,9 @@ void DeviceSession::AppendBuffers(std::span<const AudioBuffer> buffers) {
             .tag = buffer.tag,
             .consumed = false,
         };
-        det_appended += new_buffer.frames;
+        if (Core::Det::g_mode_requested) {
+            det_appended += new_buffer.frames;
+        }
 
         tmp_samples.resize_destructive(buffer.size / sizeof(s16));
         if (type == Sink::StreamType::In) {

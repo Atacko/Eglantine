@@ -237,12 +237,12 @@ public:
     }
 
     bool DetHandOffReply(std::function<void()>&& apply) {
-        return m_det_tracked.exchange(false, std::memory_order_acq_rel) &&
+        return Core::Det::g_mode_requested && m_det_tracked.exchange(false, std::memory_order_acq_rel) &&
                Core::Det::HostReplyReady(this, std::move(apply));
     }
 
     void DetUntrack() {
-        if (m_det_tracked.exchange(false, std::memory_order_acq_rel)) {
+        if (Core::Det::g_mode_requested && m_det_tracked.exchange(false, std::memory_order_acq_rel)) {
             Core::Det::HostRequestDone(this);
         }
     }

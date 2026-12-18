@@ -174,10 +174,15 @@ private:
             WriteGuest(ring + 128 + u64{write} * 64, completion.data(), completion.size());
             write = (write + 1) % capacity;
         }
-        WriteGuest(ring + 4, &write, sizeof(write));
-        if (!Core::Det::DeferReplyWrite(
-                [ev = event, &kernel = system.Kernel()] { ev->Signal(kernel); })) {
+        if (!Core::Det::ModeActive()) {
+            memory.Write32(ring + 4, write);
             event->Signal(system.Kernel());
+        } else {
+            WriteGuest(ring + 4, &write, sizeof(write));
+            if (!Core::Det::DeferReplyWrite(
+                    [ev = event, &kernel = system.Kernel()] { ev->Signal(kernel); })) {
+                event->Signal(system.Kernel());
+            }
         }
         Reply(ctx, ResultSuccess);
     }

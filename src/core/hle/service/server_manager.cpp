@@ -414,7 +414,9 @@ Result ServerManager::CompleteSyncRequest(Session* session) {
 
         ASSERT_MSG(m_deferral_event != nullptr, "Request deferred without a deferral event");
 
-        server_session->DetUntrackCurrentRequest(m_system.Kernel());
+        if (Core::Det::g_mode_requested) {
+            server_session->DetUntrackCurrentRequest(m_system.Kernel());
+        }
 
         server_session->SetClientClosedEvent(m_system.Kernel(), m_deferral_event);
 
