@@ -2651,6 +2651,7 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         return false;
 
     fresh_savestate_token.reset();
+    fresh_savestate_fatal_pending = false;
     const bool strict_savestate = std::exchange(launch_savestate_strict, false);
     if (pending_savestate.has_value()) {
         fresh_savestate_token = std::make_shared<int>(0);
@@ -2755,6 +2756,9 @@ bool MainWindow::SelectAndSetCurrentUser(
 void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                           StartGameType type, bool allow_recommended_settings_prompt,
                           std::optional<std::filesystem::path> pending_savestate) {
+    SCOPE_EXIT {
+        launch_savestate_strict = false;
+    };
 #ifdef EGLANTINE_NX_TOOLS
     if (nx_write_in_progress) {
         QMessageBox::information(
@@ -3067,9 +3071,8 @@ void MainWindow::OnFreshSavestateLoaded(const std::shared_ptr<int>& token,
         QString::fromStdString(std::string(Core::SaveState::ResultToString(result)));
     if (result == Core::SaveState::Result::ApplyFailed ||
         (strict && result != Core::SaveState::Result::Success)) {
-        if (emulation_running && !savestate_in_progress) {
-            ShutdownGame();
-        }
+        fresh_savestate_fatal_pending = true;
+        ShutdownAfterFatalFreshLoad();
         QMessageBox::critical(
             this, tr("Error loading save state!"),
             tr("Failed to apply save state: %1\nEmulation cannot continue.").arg(msg));
@@ -4412,7 +4415,25 @@ bool MainWindow::CanRunSaveStateTask() const {
            !close_pending && !close_confirming && !emu_thread_abandoned && !savestate_in_progress;
 }
 
+void MainWindow::ShutdownAfterFatalFreshLoad() {
+    if (!fresh_savestate_fatal_pending) {
+        return;
+    }
+    if (savestate_in_progress) {
+        QTimer::singleShot(100, this, &MainWindow::ShutdownAfterFatalFreshLoad);
+        return;
+    }
+    fresh_savestate_fatal_pending = false;
+    if (emulation_running) {
+        ShutdownGame();
+    }
+}
+
 void MainWindow::ResumeAfterSaveState(bool was_running) {
+    if (fresh_savestate_fatal_pending) {
+        ShutdownAfterFatalFreshLoad();
+        return;
+    }
     if (!emulation_running || QtCommon::emu_thread == nullptr ||
         QtCommon::system->IsShuttingDown() || close_pending) {
         UpdateMenuState();

@@ -498,6 +498,7 @@ private:
     QString SaveStatesDisabledText() const;
     bool CanRunSaveStateTask() const;
     void ResumeAfterSaveState(bool was_running);
+    void ShutdownAfterFatalFreshLoad();
     bool ConfirmBootWithSaveState(u64 program_id, const QString& game_path,
                                   const QString& default_prompt);
     void StartSaveStateTask(bool is_save, const std::filesystem::path& path, bool was_running);
@@ -620,6 +621,7 @@ private:
     QString current_game_path;
     std::shared_ptr<int> fresh_savestate_token;
     bool launch_savestate_strict = false;
+    bool fresh_savestate_fatal_pending = false;
     bool user_flag_cmd_line = false;
 
     bool auto_paused = false;
