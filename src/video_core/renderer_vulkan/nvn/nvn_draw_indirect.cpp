@@ -373,7 +373,6 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
         }
     }
     OrderIndirectArguments(args, args_size, count, counted, nullptr);
-    EndPass(BreakCause::MeshIndirectConvert);
     const BufferRef converted =
         AllocArena(static_cast<u64>(call.max_draws) * MESH_TASKS_3D_COMMAND_SIZE,
                    impl.device.GetStorageBufferAlignment(), nullptr);
@@ -381,13 +380,14 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
     const u64 alignment = (std::max)(impl.device.GetUniformBufferAlignment(), storage_alignment);
     const BufferRef bank = AllocArena(bank_size, alignment, &bank_cpu);
     if (!converted.buffer) {
+        EndPass(BreakCause::MeshIndirectConvert);
         host->HostFailed(call.op, "no arena space for the converted arguments");
         return;
     }
-    host->HostMarkWritten();
-    host->HostFlushBarrier();
-    if (Debug::Tracing()) {
-        DebugReadbackIndirect(p.indirect, args, command_size, counted ? &count : nullptr);
+    if (!bank.buffer) {
+        EndPass(BreakCause::MeshIndirectConvert);
+        host->HostFailed(call.op, "no arena space for the mesh indirect bank");
+        return;
     }
     const auto& limits = impl.device.MeshShaderProperties();
     const auto program = impl.programs.find(stages[STAGE_TASK].program_serial);
@@ -396,10 +396,48 @@ void DrawContext::DrawMeshTasksIndirect(const VC::DrawMeshTasksPayload& p) {
     const u32 largest_group_count =
         task ? (std::min)(limits.maxTaskWorkGroupCount[0], limits.maxTaskWorkGroupTotalCount)
              : (std::min)(limits.maxMeshWorkGroupCount[0], limits.maxMeshWorkGroupTotalCount);
-    converter->Convert(host->HostCmd(), args.buffer, args.offset, call.stride, call.max_draws,
-                       p.dims, largest_group_count, converted.buffer, converted.offset,
-                       bank.buffer, bank.offset + VC::DriverMeshIndirectTable);
-    host->HostMarkWritten();
+    bool converted_in_pass = false;
+    if (pass_open && pass_render_pass != VK_NULL_HANDLE && !Debug::Tracing()) {
+        converted_in_pass = converter->RecordGraphicsConvert(
+            host->HostCmd(), pass_render_pass, pass_color_attachments, pass_samples, args.buffer,
+            args.offset, call.stride, call.max_draws, p.dims, largest_group_count,
+            converted.buffer, converted.offset, bank.buffer,
+            bank.offset + VC::DriverMeshIndirectTable);
+    }
+    if (converted_in_pass) {
+        const VkMemoryBarrier barrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_SHADER_READ_BIT |
+                             VK_ACCESS_UNIFORM_READ_BIT,
+        };
+        host->HostCmd().PipelineBarrier(
+            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+            VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_TASK_SHADER_BIT_EXT |
+                VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT,
+            0, barrier);
+        bound_pipeline = VK_NULL_HANDLE;
+        bound_state.Reset();
+        dynamic_dirty = ~0u;
+        vertex_input_set = false;
+        fixed_state_set = false;
+        patch_control_points_set = false;
+        blend_state_set = false;
+        alpha_to_coverage_set = false;
+        vertex_dirty = true;
+    } else {
+        EndPass(BreakCause::MeshIndirectConvert);
+        host->HostMarkWritten();
+        host->HostFlushBarrier();
+        if (Debug::Tracing()) {
+            DebugReadbackIndirect(p.indirect, args, command_size, counted ? &count : nullptr);
+        }
+        converter->Convert(host->HostCmd(), args.buffer, args.offset, call.stride, call.max_draws,
+                           p.dims, largest_group_count, converted.buffer, converted.offset,
+                           bank.buffer, bank.offset + VC::DriverMeshIndirectTable);
+        host->HostMarkWritten();
+    }
     if (!host->HostBeginRenderCondition()) {
         return;
     }

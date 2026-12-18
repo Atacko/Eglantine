@@ -391,6 +391,15 @@ void Context::Impl::DetectGuestChange(Storage& s, u64 seq) {
         schedule_unchanged(s.dynamic);
         return;
     }
+    if (s.coherency_unhashed) {
+        s.coherency_unhashed = false;
+        s.cpu_trusted_gen = 0;
+        s.page_hashes.clear();
+        s.dynamic = true;
+        s.force_upload = true;
+        stats.cpu_changes.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     const u64 first_page = check_offset / Pool::MIRROR_PAGE;
     const u64 last_page = (check_offset + size - 1) / Pool::MIRROR_PAGE;
     const auto page_hash = [&](const u8* data, u64 page) {
@@ -2827,6 +2836,7 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
     s.linear_writeback_seq = 0;
     s.guest_hash = HashGuestBytes(storage_bytes, storage_size);
     s.sample_hash = SampleGuestBytes(storage_bytes, storage_size, mario_kart_world);
+    s.coherency_unhashed = false;
     s.cpu_trusted_gen = 0;
     s.page_hashes.clear();
     s.unchanged_checks = 0;

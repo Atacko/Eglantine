@@ -262,6 +262,47 @@ public:
         return IsBuilt() && !pipeline;
     }
 
+    [[nodiscard]] bool WritesStorage() const noexcept {
+        return writes_storage;
+    }
+
+    [[nodiscard]] bool WritesImages() const noexcept {
+        return writes_images;
+    }
+
+    [[nodiscard]] bool TakesDeltaDraws() const noexcept {
+        return delta_blocker == DeltaBlocker::None && delta_views_valid &&
+               depth_feedback == VideoCommon::DepthFeedback::None;
+    }
+
+    enum class DeltaBlocker : u8 {
+        None,
+        WritesImages,
+        Mesh,
+        ComputedHandles,
+        NotConfigured,
+        Count,
+    };
+    [[nodiscard]] DeltaBlocker DeltaDrawBlocker() const noexcept {
+        return delta_blocker != DeltaBlocker::None ? delta_blocker
+               : delta_views_valid                 ? DeltaBlocker::None
+                                                   : DeltaBlocker::NotConfigured;
+    }
+
+    [[nodiscard]] const std::array<u32, NUM_STAGES>& HandleConstantBuffers() const noexcept {
+        return handle_constant_buffers;
+    }
+
+    bool ConfigureDelta(bool is_indexed);
+
+    void CaptureNextDelta(bool verify) noexcept {
+        capture_delta = true;
+        verify_delta = verify;
+    }
+    [[nodiscard]] bool DeltaMismatch() const noexcept {
+        return delta_mismatch;
+    }
+
     [[nodiscard]] VkPipeline Handle() const noexcept {
         return is_built.load(std::memory_order::acquire) ? *pipeline : VK_NULL_HANDLE;
     }
@@ -373,6 +414,18 @@ private:
     u8 color_slots{};
     u32 color_output_mask{};
     bool writes_storage{};
+    bool writes_images{};
+
+    DeltaBlocker delta_blocker{};
+    bool delta_views_valid{};
+    bool capture_delta{};
+    bool verify_delta{};
+    bool delta_mismatch{};
+    std::array<bool, NUM_STAGES> configured_stages{};
+    std::array<u32, NUM_STAGES> handle_constant_buffers{};
+    std::vector<VideoCommon::ImageViewInOut> delta_views;
+    std::vector<VideoCommon::SamplerId> delta_samplers;
+    std::vector<VideoCommon::ImageViewInOut> delta_draw_views;
     bool has_render_area_push_constants{};
 
     std::shared_ptr<const PipelineLayouts> layouts;

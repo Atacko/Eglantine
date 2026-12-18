@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <mutex>
 #include <span>
@@ -25,11 +26,13 @@
 #include "core/hle/nvn/hle_runtime.h"
 #include "core/hle/nvn/present_pacing.h"
 #include "core/hle/service/nx2_frame_interval_driver.h"
+#include "core/hle/service/nx2_oot_time.h"
 #include "core/perf_stats.h"
 
 namespace Core::NvnHle::Hle {
 namespace {
 
+Service::Nx2OotTime::FrameDelta oot_frame_delta;
 constexpr u64 WbDevice = 0x08;
 constexpr u64 WbTextureCount = 0x10;
 constexpr u64 WbActiveTextureCount = 0x14;
@@ -744,6 +747,12 @@ void nvnQueuePresentTexture(Call& c) {
         perf.EndGameFrame();
         perf.BeginSystemFrame();
         LogPresentStats(entered, paced);
+        if (const auto* const process = c.system->ApplicationProcess(); process != nullptr) {
+            if (const u64 address = process->GetOotDeltaAddress(); address != 0) {
+                c.system->ApplicationMemory().Write32(
+                    address, std::bit_cast<u32>(oot_frame_delta.Update(entered)));
+            }
+        }
     }
 }
 

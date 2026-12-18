@@ -23,7 +23,8 @@ template <typename ReadUniform, typename Storage, typename ReadMemory>
 [[nodiscard]] std::optional<u32> EvaluateHandleProgram(std::span<const u32> code,
                                                        u64 storage_alignment,
                                                        ReadUniform&& read_uniform, Storage&& storage,
-                                                       ReadMemory&& read_memory) {
+                                                       ReadMemory&& read_memory,
+                                                       u32 element = 0) {
     const u64 alignment = (std::max)(storage_alignment, u64{1});
     return Shader::EvaluateHandleProgram(
         code,
@@ -39,7 +40,8 @@ template <typename ReadUniform, typename Storage, typename ReadMemory>
                 return 0;
             }
             return read_memory(base + offset).value_or(0);
-        });
+        },
+        element);
 }
 
 }

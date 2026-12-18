@@ -125,7 +125,7 @@ struct Nx2VideoState {
     u8 configured = 0;
     u8 stream_ended = 0;
     u8 has_refused = 0;
-    u8 reserved = 0;
+    u8 stopped = 0;
     u64 submitted = 0;
     u32 syncpoint = ~0U;
     u32 sync_base = 0;
@@ -162,7 +162,7 @@ struct Nx2VideoState {
         ar.Do(configured);
         ar.Do(stream_ended);
         ar.Do(has_refused);
-        ar.Do(reserved);
+        ar.Do(stopped);
         ar.Do(submitted);
         ar.Do(syncpoint);
         ar.Do(sync_base);

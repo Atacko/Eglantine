@@ -70,7 +70,7 @@ inline const std::map<u64, GamePreset> game_presets{
        {"astc_recompression", AstcRecompression::Bc3},
        {"vram_usage_mode", VramUsageMode::Conservative},
        {"use_reactive_flushing", true},
-       {"use_vsync", VSyncMode::FifoRelaxed},
+       {"use_vsync", VSyncMode::Mailbox},
        {"use_docked_mode", ConsoleMode::Docked},
        {"scaling_filter", ScalingFilter::ScaleForce},
        {"anti_aliasing", AntiAliasing::Fxaa}}}},

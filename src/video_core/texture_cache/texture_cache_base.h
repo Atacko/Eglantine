@@ -49,6 +49,7 @@
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/render_targets.h"
 #include "video_core/texture_cache/types.h"
+#include "video_core/texture_cache/util.h"
 #include "video_core/textures/texture.h"
 
 namespace Tegra {
@@ -332,6 +333,10 @@ public:
                                  std::span<const SamplerId> samplers);
     void FinishReusedSampledBindings(std::span<ImageViewInOut> views);
 
+    [[nodiscard]] bool FeedbackReplaced() const noexcept {
+        return feedback_replaced;
+    }
+
     void ReplaceAttachmentFeedbackViews(std::span<ImageViewInOut> views,
                                         DepthFeedback depth_feedback = DepthFeedback::None);
 
@@ -520,6 +525,8 @@ private:
 
     [[nodiscard]] ImageViewId FindDepthBuffer();
 
+    [[nodiscard]] bool UsePaddedTargetWidths() const;
+    void ClipPaddedTarget(ImageInfo& info) const;
     [[nodiscard]] ImageViewId FindRenderTargetView(const ImageInfo& info, GPUVAddr gpu_addr);
 
     template <typename Func>
@@ -617,8 +624,11 @@ private:
     [[nodiscard]] std::optional<DAddr> ImageCpuAddress(GPUVAddr gpu_addr, size_t size) const;
 
     bool has_deleted_images = false;
+    bool feedback_replaced = false;
     bool clearing_render_targets = false;
     bool is_rescaling = false;
+    bool depth_target_padded = false;
+    RenderTargetClip render_target_clip;
     u64 total_used_memory = 0;
     u64 minimum_memory;
     u64 expected_memory;

@@ -1187,6 +1187,44 @@ TEST_CASE("nvn recorder: BufferBytesFrom tracks overlapping spans across initial
     CHECK(draw_count_at(POOL2_VA + 0x1500) == 0x100);
 }
 
+TEST_CASE("nvn recorder: buffer spans crossing chunks and crowded chunks finalize",
+          "[nvn]") {
+    Fixture f;
+    constexpr u64 CROSS_POOL_VA = 0x4000'0000'0000ULL + 0xFF000ULL;
+    REQUIRE(f.recorder.MemoryPoolInitialize(Obj(10), CROSS_POOL_VA, 0x20000, 0));
+    REQUIRE(f.recorder.BufferInitialize(Obj(20), Obj(10), 0x800, 0x1000));
+    REQUIRE(f.recorder.BufferInitialize(Obj(21), Obj(10), 0x1000, 0x400));
+    for (u32 i = 0; i < 48; ++i) {
+        REQUIRE(f.recorder.BufferInitialize(Obj(40 + i), Obj(10), 0x12000 + i * 0x400, 0x800));
+    }
+    const auto draw_count_at = [&](u64 index_address) {
+        const u64 h = f.Record(0, [&] {
+            f.recorder.DrawElementsIndirect(Fixture::CMD, 4, 2, index_address,
+                                            CROSS_POOL_VA + 0x18000);
+        });
+        REQUIRE(f.recorder.QueueSubmitCommands(Fixture::QUEUE, std::array{h}) != 0);
+        const auto* hdr = FindRecord(f.sink.submissions.back().lists.at(0), Op::DrawIndexed, 0);
+        REQUIRE(hdr != nullptr);
+        return RecordPayload<DrawIndexedPayload>(hdr)->count;
+    };
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x800) == 0x1000);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1000) == 0x800);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1400) == 0x400);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x12000) == 0x800);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x12000 + 40 * 0x400) == 0x800);
+    f.recorder.BufferFinalize(Obj(20));
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x800) == 0);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1000) == 0x400);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1400) == 0);
+    for (u32 i = 0; i < 48; ++i) {
+        f.recorder.BufferFinalize(Obj(40 + i));
+    }
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x12000) == 0);
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x12000 + 40 * 0x400) == 0);
+    f.recorder.BufferFinalize(Obj(21));
+    CHECK(draw_count_at(CROSS_POOL_VA + 0x1000) == 0);
+}
+
 TEST_CASE("nvn recorder: finalized textures and samplers stay alive while registered in descriptor pools",
           "[nvn]") {
     Fixture f;

@@ -182,7 +182,8 @@ void WriteLayout(Writer& w, const VC::DescriptorLayout& layout) {
     w.U8(layout.uses_render_area ? 1 : 0);
     w.U8((layout.uses_raw_global_memory ? 1 : 0) | (layout.stores_raw_global_memory ? 2 : 0) |
          (layout.raw_stores_written_through ? 4 : 0) | (layout.requires_guest_warp ? 8 : 0) |
-         (layout.uses_bindless_table ? 16 : 0) | (layout.bindless_types_mask != 0 ? 32 : 0));
+         (layout.uses_bindless_table ? 16 : 0) | (layout.bindless_types_mask != 0 ? 32 : 0) |
+         (layout.uses_cooperative_matrix ? 64 : 0));
     if (layout.bindless_types_mask != 0) {
         w.U32(layout.bindless_types_mask);
     }
@@ -225,6 +226,7 @@ bool ReadLayout(Reader& r, VC::DescriptorLayout& out) {
     out.raw_stores_written_through = (raw_global & 4) != 0;
     out.requires_guest_warp = (raw_global & 8) != 0;
     out.uses_bindless_table = (raw_global & 16) != 0;
+    out.uses_cooperative_matrix = (raw_global & 64) != 0;
     if ((raw_global & 32) != 0) {
         out.bindless_types_mask = r.U32();
     } else if (out.uses_bindless_table) {

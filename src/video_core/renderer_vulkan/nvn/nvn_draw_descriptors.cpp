@@ -343,7 +343,8 @@ BufferBinding DrawContext::ResolveStorageBinding(const VC::DescriptorBinding& bi
 std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout& layout,
                                                       const VC::DescriptorBinding& binding,
                                                       const VC::HandleRef& ref,
-                                                      VC::HandleWordKind kind) const {
+                                                      VC::HandleWordKind kind,
+                                                      u32 element) const {
     const u32 stage = static_cast<u32>(binding.stage);
     if (ref.source != VC::HandleSource::Program) {
         return ReadHandleWord(stage, ref, kind);
@@ -373,7 +374,8 @@ std::optional<u32> DrawContext::ReadBindingHandleWord(const VC::DescriptorLayout
                 return std::nullopt;
             }
             return value;
-        });
+        },
+        element);
     if (!word) {
         return std::nullopt;
     }
@@ -1448,7 +1450,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                         ? static_cast<u32>(stages[stage].combined[texture_ref.slot])
                         : ReadBindingHandleWord(layout, binding, texture_ref,
                                                 is_image ? VC::HandleWordKind::Image
-                                                         : VC::HandleWordKind::Texture)
+                                                         : VC::HandleWordKind::Texture,
+                                                i)
                               .value_or(0);
                 const u32 sampler_word =
                     sampler_ref.source != VC::HandleSource::None
@@ -1782,7 +1785,8 @@ bool DrawContext::BuildDescriptors(PipelineBase& pipe, DrawPlan& plan, bool grap
                 texture_ref.slot += i;
                 texture_ref.byte_offset += i * VC::HandleStride;
                 const u32 texture_word =
-                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Texture)
+                    ReadBindingHandleWord(layout, binding, texture_ref, VC::HandleWordKind::Texture,
+                                          i)
                         .value_or(0);
                 const std::shared_ptr<Texture>& texture =
                     TextureOfId(VC::TextureIdOf(texture_word));
@@ -2198,23 +2202,22 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             need = true;
         }
     }
-    for (const DrawPlan::RangeUse& use : plan.ranges) {
-        if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported &&
-            host->HostMirrorNeedsUpload(*use.pool, use.offset, use.size)) {
-            if (!need) {
+    if (!need) {
+        for (const DrawPlan::RangeUse& use : plan.ranges) {
+            if (use.pool->backing == Pool::Backing::Mirror && !use.direct_imported &&
+                host->HostMirrorNeedsUpload(*use.pool, use.offset, use.size)) {
                 cause = BreakCause::MirrorUpload;
-            }
-            need = true;
-        }
-    }
-    if (plan.raw_global && !impl.raw_table.mirror_pools.empty()) {
-        for (Pool* const mp : impl.raw_table.mirror_pools) {
-            if (host->HostMirrorNeedsUpload(*mp, 0, mp->size)) {
-                if (!need) {
-                    cause = BreakCause::MirrorUpload;
-                }
                 need = true;
                 break;
+            }
+        }
+        if (!need && plan.raw_global && !impl.raw_table.mirror_pools.empty()) {
+            for (Pool* const mp : impl.raw_table.mirror_pools) {
+                if (host->HostMirrorNeedsUpload(*mp, 0, mp->size)) {
+                    cause = BreakCause::MirrorUpload;
+                    need = true;
+                    break;
+                }
             }
         }
     }

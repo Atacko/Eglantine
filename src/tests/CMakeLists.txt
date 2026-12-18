@@ -13,6 +13,7 @@ add_executable(tests
     audio_core/output_underrun.cpp
     common/test_shader_cache_isolation.cpp
     core/nx2_frame_interval.cpp
+    core/nx2_video_ready.cpp
     core/vfs_vector.cpp
     video_core/upload_batch.cpp
     video_core/free_frame_queue.cpp
@@ -93,6 +94,11 @@ add_executable(tests
     video_core/frame_dump_schedule.cpp
     video_core/resource_trace.cpp
     video_core/framebuffer_limits.cpp
+    video_core/texture_alias_ticks.cpp
+    video_core/padded_square.cpp
+    video_core/blit_dither.cpp
+    video_core/texture_handles.cpp
+    video_core/fast_draw.cpp
     video_core/memory_tracker.cpp
     video_core/nx2_perf.cpp
     video_core/nx2_perf_draw_binds.cpp

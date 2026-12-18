@@ -326,7 +326,7 @@ void TranslateBlock(Environment& env, IR::Block* block, std::span<const Instruct
             visitor.LDGSTS(insn, load_global);
             break;
         }
-        case 0x387: case 0x983:
+        case 0x387: case 0x983: case 0x987:
             visitor.LDL_STL(insn);
             break;
         case 0x91a:

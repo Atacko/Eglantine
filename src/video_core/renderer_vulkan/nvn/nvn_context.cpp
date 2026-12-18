@@ -416,6 +416,19 @@ BcGpuEncoder* Context::Impl::BcEncoder() {
     return bc_encoder.get();
 }
 
+ScaledCopyGpu* Context::Impl::ScaledCopy() {
+    if (!scaled_copy && !scaled_copy_attempted) {
+        scaled_copy_attempted = true;
+        try {
+            scaled_copy = std::make_unique<ScaledCopyGpu>(device);
+        } catch (const std::exception& exception) {
+            LOG_ERROR(Render_Vulkan, "[nvn] scaled texture copy pipeline unavailable: {}",
+                      exception.what());
+        }
+    }
+    return scaled_copy.get();
+}
+
 std::shared_ptr<BcScratch> Context::Impl::AcquireBcScratchFrom(std::shared_ptr<BcScratch>& slot,
                                                                u64 budget, u32 width, u32 height,
                                                                u32 layers) {
@@ -884,10 +897,6 @@ void Context::Impl::Dispatch(Command& command) {
                     impl.pool_mirror_mode != 0) {
                     impl.ubo_mirror = true;
                 }
-            }
-            if (!impl.options.dispatch_order_by_barriers.has_value() &&
-                std::getenv("EDEN_NX2_TRY_DISPATCH_ORDER") == nullptr) {
-                impl.dispatch_order_by_barriers = impl.mario_kart_world;
             }
             if (c.title_id != 0 && !impl.options.storage_trim_age_presents.has_value() &&
                 std::getenv("EDEN_NX2_NVN_TRIM_AGE_PRESENTS") == nullptr &&

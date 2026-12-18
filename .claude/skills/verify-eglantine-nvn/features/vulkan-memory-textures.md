@@ -9,8 +9,8 @@
   `nvn_write_back.h`, `nvn_alias_gpu.cpp`, `nvn_gpu_writes.h`,
   `nvn_backing_log.h`, `nvn_line_guard.cpp`, `nvn_line_guard.h`
 - Texture formats and layouts: `nvn_texture_layout.cpp`,
-  `nvn_texture_layout.h`, `nvn_format.cpp`, `nvn_format.h`,
-  `nvn_untile_gpu.cpp`, `nvn_untile_gpu.h`, `nvn_untile_staging.h`,
+  `nvn_texture_layout.h`, `nvn_format.cpp`, `nvn_format.h`, `nvn_scaled_copy.cpp`,
+  `nvn_scaled_copy.h`, `nvn_untile_gpu.cpp`, `nvn_untile_gpu.h`, `nvn_untile_staging.h`,
   `nvn_astc_gpu.cpp`, `nvn_astc_gpu.h`, `nvn_bc_encode.cpp`,
   `nvn_bc_encode.h`, `nvn_sampler_aniso.h`
 - Sparse and virtual memory: `nvn_sparse.cpp`, `nvn_sparse.h`,
@@ -51,8 +51,9 @@ produce correct-looking commands with wrong pixels or hangs.
   `[nvn][pool]`, `[nvn][rescale]`, `[nvn][screenshot]`, hidden
   `[.vram-stress]` and `[.mkw-filter-capture]`. Covers write overlaps, storage
   trim, staging, block-linear unswizzle, mip/layer ranges, ASTC/BC upload
-  decode, CPU/GPU visibility, host writes, sparse residency, aliases and
-  mirror paths.
+  decode, CPU/GPU visibility, host writes, sparse residency, aliases, scaled
+  same-format and cross-format texture copies, view-format overrides and mirror
+  paths.
 - `src/tests/nvn/astc_bc.cpp`: `[nvn]` and `[nvn][nvn-bc-mips]` GPU ASTC
   stand-in, BC format rules, block edges, mip tails, encoding/decoding on GPU,
   smart BC classifier, BC4/BC5 swizzles and optional encoder base SPIR-V case.
