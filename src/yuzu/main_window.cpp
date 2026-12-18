@@ -4088,7 +4088,7 @@ void MainWindow::OnMenuRecentFile() {
 }
 
 void MainWindow::OnStartGame() {
-    if (savestate_in_progress) {
+    if (savestate_in_progress && !savestate_delete_confirming) {
         return;
     }
     PreventOSSleep();

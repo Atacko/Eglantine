@@ -83,6 +83,11 @@ JournalDevice IoctlJournal::DeviceFor(std::string_view name) {
     return JournalDevice::Other;
 }
 
+bool IoctlJournal::IsRecordable(JournalDevice device, Ioctl command, u8 kind) {
+    const Op op = Classify(device, command, kind);
+    return op != Op::Stateless && op != Op::Taint;
+}
+
 IoctlJournal::Op IoctlJournal::Classify(JournalDevice device, Ioctl command, u8 kind) {
     const u32 group = command.group;
     const u32 cmd = command.cmd;

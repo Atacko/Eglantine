@@ -56,6 +56,8 @@ public:
 
     [[nodiscard]] bool Empty() const;
 
+    [[nodiscard]] static bool IsRecordable(JournalDevice device, Ioctl command, u8 kind);
+
 private:
     enum class Op : u8 {
         Stateless,

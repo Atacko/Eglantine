@@ -229,6 +229,11 @@ bool Module::ReplayIoctlJournal(std::span<const IoctlJournal::Entry> entries, st
         }
         Ioctl command{};
         command.raw = entry.command;
+        if (!IoctlJournal::IsRecordable(device, command, entry.kind)) {
+            error = fmt::format("entry {}: fd {} ioctl {:08X} is not one the journal records",
+                                index, entry.fd, entry.command);
+            return false;
+        }
         if ((entry.kind != 3 && entry.inline_output_size != 0) ||
             entry.inline_output_size > IoctlJournal::MaxInlineOutputSize) {
             error = fmt::format("entry {}: invalid inline output size {}", index,
