@@ -410,25 +410,44 @@ TEST_CASE("NVN evaluation shaders specify their tessellation mode", "[nvn][shade
         Put32(control, 0x58, domain);
         Put32(control, 0x5c, spacing);
         Put32(control, 0x64, winding);
-        return ParseControl(control, error);
+        return ParseTessellation(control, error);
     };
     const auto tri = parse(4, 0x8e7b, 0x900);
     REQUIRE(tri);
-    CHECK(tri->tessellation.primitive == Shader::TessPrimitive::Triangles);
-    CHECK(tri->tessellation.spacing == Shader::TessSpacing::FractionalOdd);
-    CHECK(tri->tessellation.clockwise);
+    CHECK(tri->primitive == Shader::TessPrimitive::Triangles);
+    CHECK(tri->spacing == Shader::TessSpacing::FractionalOdd);
+    CHECK(tri->clockwise);
     const auto quad = parse(7, 0x8e7c, 0x901);
     REQUIRE(quad);
-    CHECK(quad->tessellation.primitive == Shader::TessPrimitive::Quads);
-    CHECK(quad->tessellation.spacing == Shader::TessSpacing::FractionalEven);
-    CHECK_FALSE(quad->tessellation.clockwise);
+    CHECK(quad->primitive == Shader::TessPrimitive::Quads);
+    CHECK(quad->spacing == Shader::TessSpacing::FractionalEven);
+    CHECK_FALSE(quad->clockwise);
     const auto lines = parse(0x8e7a, 0x202, 0x901);
     REQUIRE(lines);
-    CHECK(lines->tessellation.primitive == Shader::TessPrimitive::Isolines);
-    CHECK(lines->tessellation.spacing == Shader::TessSpacing::Equal);
+    CHECK(lines->primitive == Shader::TessPrimitive::Isolines);
+    CHECK(lines->spacing == Shader::TessSpacing::Equal);
     CHECK_FALSE(parse(0, 0x202, 0x901));
     CHECK_FALSE(parse(4, 0, 0x901));
     CHECK_FALSE(parse(4, 0x202, 0));
+}
+
+TEST_CASE("NVN tessellation mode follows the program stage, not the control stage byte",
+          "[nvn][shaders][tessellation]") {
+    const std::array<Instruction, 1> program{Exit};
+    auto fragment = MakeBinary(ShaderStage::Fragment, program);
+    fragment.control[0x56] = static_cast<u8>(ShaderStage::TessEval);
+    CHECK(PrepareNvnProgram(fragment.View(ShaderStage::Fragment))->error.empty());
+
+    auto evaluation = MakeBinary(ShaderStage::TessEval, program);
+    CHECK_FALSE(PrepareNvnProgram(evaluation.View(ShaderStage::TessEval))->error.empty());
+    evaluation.control[0x56] = static_cast<u8>(ShaderStage::Vertex);
+    Put32(evaluation.control, 0x58, 7);
+    Put32(evaluation.control, 0x5c, 0x202);
+    Put32(evaluation.control, 0x64, 0x900);
+    const auto prepared = PrepareNvnProgram(evaluation.View(ShaderStage::TessEval));
+    REQUIRE(prepared->error.empty());
+    CHECK(prepared->control.tessellation.primitive == Shader::TessPrimitive::Quads);
+    CHECK(prepared->control.tessellation.clockwise);
 }
 
 TEST_CASE("NVN preparation matches direct Ampere analysis", "[nvn][shaders]") {

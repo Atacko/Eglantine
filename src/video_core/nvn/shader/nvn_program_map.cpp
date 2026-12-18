@@ -78,6 +78,13 @@ std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& bin
         return fail(fmt::format("control: stage byte {} does not match the requested {} stage",
                                 control->stage_byte, StageName(binary.stage)));
     }
+    if (binary.stage == ShaderStage::TessEval) {
+        const auto tessellation = ParseTessellation(binary.control, control_error);
+        if (!tessellation) {
+            return fail("control: " + control_error);
+        }
+        result->control.tessellation = *tessellation;
+    }
     if (binary.code.size() != control->code_bytes) {
         return fail(fmt::format("control: code area is {:#x} bytes, control says {:#x}",
                                 binary.code.size(), control->code_bytes));
@@ -163,6 +170,51 @@ std::shared_ptr<LoweredNvnProgram> CaptureNvnProgram(const NvnProgramBinary& bin
 
 }
 
+std::optional<TessellationMode> ParseTessellation(std::span<const u8> control,
+                                                  std::string& error) {
+    if (control.size() < MinimumControlBytes) {
+        error = fmt::format("control section is {} bytes, need at least {:#x}", control.size(),
+                            MinimumControlBytes);
+        return std::nullopt;
+    }
+    TessellationMode mode;
+    switch (const u32 domain = ReadU32(control, 0x58)) {
+    case 0x0004:
+        mode.primitive = Shader::TessPrimitive::Triangles;
+        break;
+    case 0x0007:
+        mode.primitive = Shader::TessPrimitive::Quads;
+        break;
+    case 0x8e7a:
+        mode.primitive = Shader::TessPrimitive::Isolines;
+        break;
+    default:
+        error = fmt::format("unknown tessellation domain {:#x}", domain);
+        return std::nullopt;
+    }
+    switch (const u32 spacing = ReadU32(control, 0x5c)) {
+    case 0x0202:
+        mode.spacing = Shader::TessSpacing::Equal;
+        break;
+    case 0x8e7b:
+        mode.spacing = Shader::TessSpacing::FractionalOdd;
+        break;
+    case 0x8e7c:
+        mode.spacing = Shader::TessSpacing::FractionalEven;
+        break;
+    default:
+        error = fmt::format("unknown tessellation spacing {:#x}", spacing);
+        return std::nullopt;
+    }
+    const u32 winding = ReadU32(control, 0x64);
+    if (winding != 0x0900 && winding != 0x0901) {
+        error = fmt::format("unknown tessellation winding {:#x}", winding);
+        return std::nullopt;
+    }
+    mode.clockwise = winding == 0x0900;
+    return mode;
+}
+
 std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string& error) {
     if (control.size() < MinimumControlBytes) {
         error = fmt::format("control section is {} bytes, need at least {:#x}", control.size(),
@@ -209,43 +261,6 @@ std::optional<NvnControl> ParseControl(std::span<const u8> control, std::string&
         error = fmt::format("c1 offset {:#x} is inside the instructions ({:#x} bytes)",
                             result.c1_offset, result.inst_bytes);
         return std::nullopt;
-    }
-    if (result.stage_byte == static_cast<u32>(ShaderStage::TessEval)) {
-        auto& mode = result.tessellation;
-        switch (const u32 domain = ReadU32(control, 0x58)) {
-        case 0x0004:
-            mode.primitive = Shader::TessPrimitive::Triangles;
-            break;
-        case 0x0007:
-            mode.primitive = Shader::TessPrimitive::Quads;
-            break;
-        case 0x8e7a:
-            mode.primitive = Shader::TessPrimitive::Isolines;
-            break;
-        default:
-            error = fmt::format("unknown tessellation domain {:#x}", domain);
-            return std::nullopt;
-        }
-        switch (const u32 spacing = ReadU32(control, 0x5c)) {
-        case 0x0202:
-            mode.spacing = Shader::TessSpacing::Equal;
-            break;
-        case 0x8e7b:
-            mode.spacing = Shader::TessSpacing::FractionalOdd;
-            break;
-        case 0x8e7c:
-            mode.spacing = Shader::TessSpacing::FractionalEven;
-            break;
-        default:
-            error = fmt::format("unknown tessellation spacing {:#x}", spacing);
-            return std::nullopt;
-        }
-        const u32 winding = ReadU32(control, 0x64);
-        if (winding != 0x0900 && winding != 0x0901) {
-            error = fmt::format("unknown tessellation winding {:#x}", winding);
-            return std::nullopt;
-        }
-        mode.clockwise = winding == 0x0900;
     }
     if (result.stage_byte == static_cast<u32>(ShaderStage::Compute)) {
         if (control.size() < ComputeControlBytes) {

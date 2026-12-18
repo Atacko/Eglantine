@@ -111,6 +111,8 @@ struct NvnControl {
     MeshControl mesh;
 };
 
+[[nodiscard]] std::optional<TessellationMode> ParseTessellation(std::span<const u8> control,
+                                                                std::string& error);
 [[nodiscard]] std::optional<NvnControl> ParseControl(std::span<const u8> control,
                                                      std::string& error);
 
