@@ -89,9 +89,11 @@ void Fiber::Exit() {
 void Fiber::YieldTo(std::weak_ptr<Fiber> weak_from, Fiber& to) {
     to.impl->guard.lock();
     to.impl->previous_fiber = weak_from.lock();
+    Fiber* const from = to.impl->previous_fiber.get();
+    weak_from.reset();
 
     auto transfer = boost::context::detail::jump_fcontext(to.impl->context, &to);
-    if (auto from = weak_from.lock()) {
+    if (from != nullptr) {
         if (from->impl->previous_fiber == nullptr) {
             ASSERT(false && "previous_fiber is nullptr!");
         } else {
