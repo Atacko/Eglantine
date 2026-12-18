@@ -47,8 +47,8 @@ present=812 tick=1520040960 on_core=1 threads=41 regs=... map=... data=... heap=
 | `threads`, `regs` | Thread count and a hash of every application thread, sorted by thread id: id, priority, state, and the saved context (X0-X28, FP, LR, SP, PC, PSTATE, V0-V31, FPCR, FPSR, TPIDR). The thread that presents through NVN HLE is read live from its core |
 | `map` | Hash of the memory layout: base, size, state, permission and attributes of every mapped block |
 | `data` | Every page of every module's `.data` and `.bss` (`CodeData`, `AliasCodeData`), every present |
-| `heap` | Other readable, non-code memory that is not device-shared or GPU-accessible: heap, stacks, TLS, shared memory |
-| `gpu` | Device-shared or GPU-accessible memory. The GPU writes it from its own thread, so it can diverge before anything else |
+| `heap` | Other readable, non-code memory that is not device-shared or GPU-accessible: heap, stacks, TLS, shared memory. Host service threads write reply buffers here while the guest waits, so in deterministic mode two runs can differ at a single present and agree again at the next; the run has diverged only if `svc`, `ipc`, `regs` or `data` differ too |
+| `gpu` | Device-shared or GPU-accessible memory. The GPU writes it from its own thread, so it can diverge before anything else, and in deterministic mode it can differ at a single present like `heap` |
 | `svc`, `nsvc` | Running hash and count of the application's SVCs since the previous present: number, thread id, the 8 argument registers on entry and on return |
 | `ipc`, `nipc` | Running hash and count of the application's HLE IPC requests since the previous present: service, command, type, result, the first 16 request words and the first 16 reply words |
 | `pending`, `dropped` | IPC records still waiting for their sender's SVC, and records dropped because over 256 waited |
