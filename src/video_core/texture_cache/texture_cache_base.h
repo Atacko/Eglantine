@@ -49,6 +49,7 @@
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/render_targets.h"
 #include "video_core/texture_cache/types.h"
+#include "video_core/texture_cache/util.h"
 #include "video_core/textures/texture.h"
 
 namespace Tegra {
@@ -524,6 +525,7 @@ private:
 
     [[nodiscard]] ImageViewId FindDepthBuffer();
 
+    void ClipPaddedTarget(ImageInfo& info) const;
     [[nodiscard]] ImageViewId FindRenderTargetView(const ImageInfo& info, GPUVAddr gpu_addr);
 
     template <typename Func>
@@ -625,6 +627,7 @@ private:
     bool clearing_render_targets = false;
     bool is_rescaling = false;
     bool depth_target_padded = false;
+    RenderTargetClip render_target_clip;
     u64 total_used_memory = 0;
     u64 minimum_memory;
     u64 expected_memory;
