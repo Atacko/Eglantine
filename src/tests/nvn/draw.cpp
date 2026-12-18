@@ -623,6 +623,7 @@ TEST_CASE("NVN draw: a masked clear on a 3D texture slice only touches that slic
 }
 
 TEST_CASE("NVN draw: viewport and winding rules of the window origin", "[nvn]") {
+    using Vulkan::Nvn::PresentFlipsY;
     using Vulkan::Nvn::ToVulkanViewport;
     using Vulkan::Nvn::ViewportRect;
     using Vulkan::Nvn::VulkanFrontFaceCcw;
@@ -650,6 +651,9 @@ TEST_CASE("NVN draw: viewport and winding rules of the window origin", "[nvn]") 
 
     CHECK(VulkanFrontFaceCcw(true));
     CHECK_FALSE(VulkanFrontFaceCcw(false));
+
+    CHECK(PresentFlipsY(0));
+    CHECK_FALSE(PresentFlipsY(1));
     CHECK_FALSE(VulkanFrontFaceCcw(true, true));
 }
 

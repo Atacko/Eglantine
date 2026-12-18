@@ -161,6 +161,7 @@ struct PresentRequest {
     u32 window_slot;
     u32 present_interval;
     PresentCrop crop{};
+    u32 window_origin{};
 };
 
 enum class EventCpuChange : u32 {
