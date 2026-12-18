@@ -2080,6 +2080,41 @@ void DrawContext::PruneFreshFeedback(DrawPlan& plan) {
     });
 }
 
+bool DrawContext::WritesOrderedPassReads(const DrawPlan& plan) const {
+    if (!pass_reads.AnyOrdered()) {
+        return false;
+    }
+    if (plan.raw_global_writes) {
+        return true;
+    }
+    if (plan.buffer_writes &&
+        std::ranges::any_of(plan.ranges, [&](const DrawPlan::RangeUse& use) {
+            return use.write &&
+                   pass_reads.WriteConflicts(use.pool, use.offset, use.offset + use.size);
+        })) {
+        return true;
+    }
+    return plan.image_writes &&
+           std::ranges::any_of(plan.images, [&](const DrawPlan::ImageUse& use) {
+               return use.write &&
+                      pass_reads.WriteConflicts(use.storage, 0, PassReadTracker::WHOLE);
+           });
+}
+
+void DrawContext::NotePassReads(const DrawPlan& plan) {
+    for (const DrawPlan::RangeUse& use : plan.ranges) {
+        pass_reads.NoteRead(use.pool, use.offset, use.offset + use.size);
+    }
+    for (const DrawPlan::ImageUse& use : plan.images) {
+        if (use.is_storage_image) {
+            pass_reads.NoteRead(use.storage, 0, PassReadTracker::WHOLE);
+        }
+    }
+    if (plan.raw_global) {
+        pass_reads.NoteUnknownRead();
+    }
+}
+
 bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
     bool need = false;
     BreakCause cause = BreakCause::FeedbackCopy;
@@ -2251,6 +2286,10 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
             need = true;
         }
     }
+    if (!need && pass_open && WritesOrderedPassReads(plan)) {
+        cause = BreakCause::Barrier;
+        need = true;
+    }
     if (need && pass_open && Debug::Tracing()) {
         ++dbg.break_reasons[BreakCauseName(cause)];
     }
@@ -2385,6 +2424,9 @@ bool DrawContext::PrepareOutsidePass(DrawPlan& plan) {
         pass_shader_writes = true;
         host->HostNoteRawGlobalWrite(plan.raw_stores_written_through);
         impl.MirrorInvalidateReadOnly(plan.raw_stores_written_through);
+    }
+    if (plan.graphics) {
+        NotePassReads(plan);
     }
     return true;
 }

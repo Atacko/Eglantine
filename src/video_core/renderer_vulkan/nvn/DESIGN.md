@@ -223,7 +223,18 @@ What a game barrier waits for (`nvn_barrier.h`, from the methods the NVN driver 
 only `ORDER_PRIMITIVES` (WAIT_FOR_IDLE) and `ORDER_INDIRECT_DATA` (end of the GPFIFO segment) wait
 for all earlier work, which in Vulkan is ALL_COMMANDS to ALL_COMMANDS; no narrower stage mask is
 correct for them. `ORDER_FRAGMENTS` / `ORDER_FRAGMENTS_TILED` order pixel work only and the
-`INVALIDATE_*` bits are `_NO_WFI` cache invalidations. With the setting on, such a barrier outside a
+`INVALIDATE_*` bits are `_NO_WFI` cache invalidations.
+
+A game barrier inside an open render pass ends the pass when a shader has already written in it.
+When the pass has only read, the barrier is kept without a pass end, and `PassReadTracker`
+(`nvn_barrier_track.h`) remembers what the draws before it read: one covering range per pool, and
+each storage image. A later draw of the same pass that writes any of it ends the pass first
+(`BreakCause::Barrier`), so the write waits for those reads. Xenoblade Chronicles 2 needs this: each
+mesh writes its skinning matrices from slot 0 of one shared storage buffer (points without a fragment
+shader), then draws with them, with a barrier on either side. Without the write-after-read order the
+next mesh's matrices replaced the ones still being read, and vertices stretched to another character.
+
+With the setting on, such a barrier outside a
 pass records nothing (TSV row `game barriers outside a pass without a wait for earlier work`; a
 dispatch after it counts in `dispatches after a dispatch with no barrier between`, with the setting
 off it does not): the last pass end is behind the pending barrier already, and dispatches before it

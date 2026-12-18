@@ -178,6 +178,7 @@ void DrawContext::OnSegmentBegin(bool keep_shadows) {
     pass_open = false;
     pass_shader_writes = false;
     pass_buffer_writes = false;
+    pass_reads.Clear();
     pass_has_color = false;
     pass_has_depth = false;
     pipeline_dirty = true;
@@ -377,6 +378,9 @@ bool DrawContext::Handle(const VC::RecordHeader* header) {
                 } else {
                     if (NvnBarrierOrders(bits) && host->HostReportsPending()) {
                         host->HostMarkReportsOrdered();
+                    }
+                    if (NvnBarrierOrders(bits)) {
+                        pass_reads.OnBarrier();
                     }
                     ++counters.barriers_kept;
                 }
@@ -1430,6 +1434,10 @@ void DrawContext::EndPass(BreakCause cause) {
         ++counters.pass_breaks;
         ++counters.break_causes[static_cast<size_t>(cause)];
         host->HostMarkPassWritten(had_color, had_depth, had_shader);
+        if (pass_reads.AnyOrdered()) {
+            host->HostMarkWritten();
+        }
+        pass_reads.Clear();
         bound_pipeline = VK_NULL_HANDLE;
         bound_state.Reset();
         host->HostPassEnded();

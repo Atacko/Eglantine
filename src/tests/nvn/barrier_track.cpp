@@ -16,6 +16,7 @@ namespace {
 using Vulkan::Nvn::BarrierMergeMask;
 using Vulkan::Nvn::BarrierTracker;
 using Vulkan::Nvn::BufferAccess;
+using Vulkan::Nvn::PassReadTracker;
 
 VkBuffer Buffer(std::uintptr_t value) {
     return reinterpret_cast<VkBuffer>(value);
@@ -201,4 +202,48 @@ TEST_CASE("NVN barrier merge: the switch's values select the parts", "[nvn][barr
     CHECK(BarrierMergeMask(3) == BARRIER_MERGE_INLINE);
     CHECK(BarrierMergeMask(4) == BARRIER_MERGE_ADJACENT);
     CHECK(BarrierMergeMask(7) == ALL);
+}
+
+TEST_CASE("NVN pass reads: a write over slots read before a kept barrier needs a pass end",
+          "[nvn][barrier]") {
+    const int pool{};
+    const int other{};
+    PassReadTracker reads;
+    reads.NoteRead(&pool, 0x3d0, 0x3d0 + 0x5dc00);
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0x3d0, 0x400));
+    reads.OnBarrier();
+    CHECK(reads.AnyOrdered());
+    CHECK(reads.WriteConflicts(&pool, 0x3d0, 0x400));
+    CHECK(reads.WriteConflicts(&pool, 0x400, 0x5dfd0));
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0, 0x3d0));
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0x5dfd0, 0x60000));
+    CHECK_FALSE(reads.WriteConflicts(&other, 0x3d0, 0x400));
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0x3d0, 0x3d0));
+}
+
+TEST_CASE("NVN pass reads: reads after the last barrier stay unordered", "[nvn][barrier]") {
+    const int pool{};
+    PassReadTracker reads;
+    reads.OnBarrier();
+    CHECK_FALSE(reads.AnyOrdered());
+    reads.NoteRead(&pool, 0, 64);
+    reads.OnBarrier();
+    reads.NoteRead(&pool, 256, 512);
+    CHECK(reads.WriteConflicts(&pool, 0, 64));
+    CHECK_FALSE(reads.WriteConflicts(&pool, 256, 512));
+    reads.OnBarrier();
+    CHECK(reads.WriteConflicts(&pool, 256, 512));
+}
+
+TEST_CASE("NVN pass reads: unknown reads conflict with every write, a new pass forgets them",
+          "[nvn][barrier]") {
+    const int pool{};
+    PassReadTracker reads;
+    reads.NoteUnknownRead();
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0, 64));
+    reads.OnBarrier();
+    CHECK(reads.WriteConflicts(&pool, 0, 64));
+    reads.Clear();
+    CHECK_FALSE(reads.AnyOrdered());
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0, 64));
 }

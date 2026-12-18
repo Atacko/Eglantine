@@ -830,6 +830,9 @@ private:
     FeedbackEpoch render_target_epoch;
     bool pass_shader_writes{false};
     bool pass_buffer_writes{false};
+    PassReadTracker pass_reads;
+    [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan) const;
+    void NotePassReads(const DrawPlan& plan);
     bool targets_dirty{true};
     bool pipeline_dirty{true};
     bool vertex_dirty{true};
