@@ -72,10 +72,11 @@ bool TimelineOn() {
 
 class Runtime::ProcessMemory final : public VideoCommon::Nvn::GuestMemory {
 public:
-    ProcessMemory(Core::Memory::Memory& memory_, Common::HostMemory& host_memory_,
-                  const std::atomic<bool>& stopped_)
-        : memory{memory_}, host_memory{host_memory_}, stopped{stopped_} {
-        memory.MarkHostReferenced();
+    ProcessMemory(Kernel::KernelCore& kernel_, Kernel::KProcess& process_,
+                  Common::HostMemory& host_memory_, const std::atomic<bool>& stopped_)
+        : kernel{kernel_}, process{process_}, memory{process_.GetMemory()},
+          host_memory{host_memory_}, stopped{stopped_} {
+        process.Open(kernel);
     }
 
     ~ProcessMemory() override {
@@ -83,7 +84,7 @@ public:
             cold_worker->ClearRequests();
             cold_worker.reset();
         }
-        memory.ReleaseHostReference();
+        process.Close(kernel);
     }
 
     bool Read(u64 va, void* dst, size_t size) override {
@@ -239,6 +240,8 @@ private:
         return *cold_worker;
     }
 
+    Kernel::KernelCore& kernel;
+    Kernel::KProcess& process;
     Core::Memory::Memory& memory;
     Common::HostMemory& host_memory;
     const std::atomic<bool>& stopped;
@@ -342,7 +345,7 @@ bool Runtime::EnsureRecorder(Core::System& system) {
     }
     sink->SetTitleId(system.GetApplicationProcessProgramID(), system.GetApplicationProcessBuildID());
     if (!Start(*sink,
-               std::make_unique<ProcessMemory>(system.ApplicationMemory(),
+               std::make_unique<ProcessMemory>(system.Kernel(), *system.ApplicationProcess(),
                                                system.DeviceMemory().buffer, stopped),
                &system.Kernel())) {
         created.store(true, std::memory_order_release);
