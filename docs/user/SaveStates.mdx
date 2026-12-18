@@ -42,7 +42,7 @@ Default hotkeys can be changed in **Emulation → Configure → Hotkeys** under 
 
 The SDL command-line app (`eden-cli`) supports save-state workflows through environment variables. Setting any of the first four enables save states for that run without changing your saved configuration:
 
-- `EDEN_NX2_SAVESTATE_LOAD=<file>`: boots the title and loads `<file>` into the fresh application process right before its main thread starts. Stops emulation whenever the state cannot be loaded (including missing or invalid files, build mismatches, validation failures, and failures while applying).
+- `EDEN_NX2_SAVESTATE_LOAD=<file>`: boots the title and loads `<file>` into the fresh application process right before its main thread starts. The desktop app does the same when it is started with a game path on the command line. Stops emulation whenever the state cannot be loaded (including missing or invalid files, build mismatches, validation failures, and failures while applying).
 - `EDEN_NX2_SAVESTATE_TEST=<present>:<file>`: once `<present>` presents have been shown, pauses, saves to `<file>`, loads the state back into the running session, logs both results, and resumes. If the save fails, no load is attempted and the load is logged as skipped. If the load fails during Apply, `eden-cli` stops with an error instead of resuming.
 - `EDEN_NX2_SAVESTATE_REWIND=<save present>:<load present>:<file>`: saves at `<save present>`, keeps running, and loads that state at `<load present>`.
 - `EDEN_NX2_SAVESTATE_RETRY=<presents>`: when a rewind save is refused (`save state contains unsupported objects or state`), retries every `<presents>` presents (up to 30 times) and shifts the load target by the same delay.

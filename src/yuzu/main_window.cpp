@@ -563,8 +563,13 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     }
 
     if (!lp.filepath.empty()) {
+        std::optional<std::filesystem::path> launch_savestate;
+        if (const char* load = std::getenv("EDEN_NX2_SAVESTATE_LOAD");
+            load != nullptr && load[0] != '\0') {
+            launch_savestate = std::filesystem::path{load};
+        }
         BootGame(QString::fromStdString(lp.filepath), ApplicationAppletParameters(),
-                 StartGameType::Normal, false);
+                 StartGameType::Normal, false, launch_savestate);
     } else if (lp.launch_setup) {
         LaunchFirmwareApplet(u64(Service::AM::AppletProgramId::Starter), std::nullopt);
     } else if (lp.launch_qlaunch) {
