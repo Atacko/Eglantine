@@ -624,7 +624,8 @@ bool ValidateBlockListIntegrity(const Snapshot& s) {
             for (u32 r = 0; r < blk.phys_run_count; ++r) {
                 const auto& run = s.phys_runs[blk.phys_run_start + r];
                 if (run.size == 0 || !Common::IsAligned(run.phys_addr, PageSize) ||
-                    !Common::IsAligned(run.size, PageSize)) {
+                    !Common::IsAligned(run.size, PageSize) || run.size > blk.size - run_bytes ||
+                    run.phys_addr + run.size < run.phys_addr) {
                     return false;
                 }
                 run_bytes += run.size;

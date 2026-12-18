@@ -1028,6 +1028,25 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
                       o.handle, o.type_name, o.node_id);
             return Result::LayoutMismatch;
         }
+        const auto* node = node_by_id[o.node_id];
+        const auto kind = static_cast<Service::IpcResultKind>(node->result_kind);
+        const bool kind_matches =
+            node->kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
+            (o.class_token == kreadable_token
+                 ? (kind == Service::IpcResultKind::CopyReadableEvent ||
+                    kind == Service::IpcResultKind::MoveReadableEvent)
+             : o.class_token == kshmem_token
+                 ? (kind == Service::IpcResultKind::CopySharedMemory ||
+                    kind == Service::IpcResultKind::MoveSharedMemory)
+                 : (kind == Service::IpcResultKind::CopyEvent ||
+                    kind == Service::IpcResultKind::MoveEvent));
+        if (!kind_matches) {
+            LOG_ERROR(Core,
+                      "Save state: SVCI kernel object handle {:#x} ({}) points to node {} that "
+                      "creates a different kind of object ({})",
+                      o.handle, o.type_name, o.node_id, node->result_kind);
+            return Result::LayoutMismatch;
+        }
         if (!register_validated_handle(o.handle, o.class_token, o.type_name)) {
             return Result::LayoutMismatch;
         }
@@ -1693,7 +1712,9 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
 
     for (const auto& o : snapshot.kernel_objects) {
         auto& st = states[o.node_id];
-        if (st.object == nullptr) {
+        if (st.object == nullptr || st.object->GetTypeObj().GetClassToken() != o.class_token) {
+            LOG_ERROR(Core, "Save state: SVCI replay for {} handle {:#x} made no object of that type",
+                      o.type_name, o.handle);
             return Result::LayoutMismatch;
         }
         if (const auto rnode_it = runtime_nodes.find(o.node_id); rnode_it != runtime_nodes.end()) {

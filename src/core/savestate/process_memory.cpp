@@ -44,8 +44,11 @@ bool AllChunksDecompress(std::span<const PendingChunk> chunks) {
     const unsigned workers = static_cast<unsigned>(std::min<size_t>(max_workers, chunks.size()));
     std::atomic<size_t> next{0};
     std::atomic<bool> ok{true};
-    const auto work = [&] {
-        std::vector<u8> buffer(ChunkSize);
+    std::vector<std::vector<u8>> buffers(workers);
+    for (auto& buffer : buffers) {
+        buffer.resize(ChunkSize);
+    }
+    const auto work = [&](std::vector<u8>& buffer) {
         for (size_t i = next.fetch_add(1); i < chunks.size() && ok.load(std::memory_order_relaxed);
              i = next.fetch_add(1)) {
             const std::span<u8> data{buffer.data(), chunks[i].size};
@@ -59,7 +62,7 @@ bool AllChunksDecompress(std::span<const PendingChunk> chunks) {
         std::vector<std::jthread> threads;
         threads.reserve(workers - 1);
         for (unsigned t = 1; t < workers; ++t) {
-            auto thread = TryStartWorker(work);
+            auto thread = TryStartWorker([&work, &buffer = buffers[t]] { work(buffer); });
             if (!thread) {
                 LOG_WARNING(Core, "Save state: decompression worker {} did not start; the "
                                   "remaining chunks run on fewer threads", t);
@@ -67,7 +70,7 @@ bool AllChunksDecompress(std::span<const PendingChunk> chunks) {
             }
             threads.push_back(std::move(*thread));
         }
-        work();
+        work(buffers[0]);
     }
     return ok.load();
 }

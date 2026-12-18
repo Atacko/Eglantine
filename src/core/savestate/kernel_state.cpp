@@ -433,7 +433,7 @@ void ApplyPendingSvcReturn(const SavedThreadRecord& rec, Kernel::Svc::ThreadCont
         if (rec.wait_result == Kernel::ResultSessionClosed.raw) {
             ctx.r[0] = 0;
         }
-        ctx.r[1] = static_cast<u64>(static_cast<s64>(rec.synced_index));
+        ctx.r[1] = static_cast<u32>(rec.synced_index);
     }
     LOG_INFO(Core, "Save state: thread {:#x} returns from svc {:#x} with result {:#x}",
              rec.thread_id, rec.svc_number, rec.wait_result);
@@ -497,7 +497,9 @@ void PatchContextForSvcReexecution(bool is_64bit, const SavedThreadRecord& rec, 
 
     std::array<u64, 8> args = rec.svc_args;
     if (rec.abs_deadline_tick > 0) {
-        const s64 remaining_ns = (std::max)(s64{1}, rec.abs_deadline_tick - saved_global_tick);
+        const s64 remaining_ns = rec.abs_deadline_tick > saved_global_tick
+                                     ? rec.abs_deadline_tick - saved_global_tick
+                                     : s64{1};
         PatchTimeoutArg(static_cast<Kernel::Svc::SvcId>(rec.svc_number), is_64bit, remaining_ns,
                         args);
     }
@@ -560,6 +562,10 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
     if (version >= 2 && snapshot.plr_address != 0 && snapshot.plr_address != live_plr) {
         LOG_ERROR(Core, "Save state: process local region mismatch (saved {:#x}, current {:#x})",
                   snapshot.plr_address, live_plr);
+        return false;
+    }
+    if (snapshot.saved_global_tick < 0) {
+        LOG_ERROR(Core, "Save state: negative saved kernel tick {}", snapshot.saved_global_tick);
         return false;
     }
 

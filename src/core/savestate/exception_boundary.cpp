@@ -8,6 +8,18 @@
 
 namespace Core::SaveState {
 
+namespace {
+
+void RecordFailure(std::string& error, const char* text) noexcept {
+    try {
+        error = text;
+    } catch (...) {
+        error.clear();
+    }
+}
+
+}
+
 std::optional<std::jthread> TryStartWorker(std::function<void()> work) try {
     return std::jthread{std::move(work)};
 } catch (...) {
@@ -18,10 +30,10 @@ bool RunCatchingExceptions(const std::function<void()>& work, std::string& error
     work();
     return true;
 } catch (const std::exception& failure) {
-    error = failure.what();
+    RecordFailure(error, failure.what());
     return false;
 } catch (...) {
-    error = "unknown exception";
+    RecordFailure(error, "unknown exception");
     return false;
 }
 

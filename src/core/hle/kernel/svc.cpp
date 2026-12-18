@@ -2613,6 +2613,14 @@ void Call(Core::System& system, u32 imm) {
             }
         }
     }
+    if (save_states) {
+        auto& returning_thread = GetCurrentThread(kernel);
+        returning_thread.ClearSvcEntrySnapshot();
+        std::array<uint64_t, 8> override_args;
+        if (returning_thread.TakeSvcReturnOverride(override_args)) {
+            args = override_args;
+        }
+    }
     if (svc_trace) {
         LOG_INFO(Kernel_SVC, "svc {:#04x} out t{} [0]={:#x} [1]={:#x} [2]={:#x}", imm,
                  GetCurrentThread(kernel).GetThreadId(), GetArg64(args, 0), GetArg64(args, 1),
@@ -2625,15 +2633,6 @@ void Call(Core::System& system, u32 imm) {
             .in = svc_in,
             .out = {GetArg64(args, 0), GetArg64(args, 1), GetArg64(args, 2)},
         });
-    }
-    if (save_states) {
-        auto& returning_thread = GetCurrentThread(kernel);
-        returning_thread.ClearSvcEntrySnapshot();
-        std::array<uint64_t, 8> override_args;
-        if (returning_thread.TakeSvcReturnOverride(override_args)) {
-            kernel.CurrentPhysicalCore().LoadSvcArguments(process, override_args);
-            return;
-        }
     }
     kernel.CurrentPhysicalCore().LoadSvcArguments(process, args);
 }

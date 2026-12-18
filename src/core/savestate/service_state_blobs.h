@@ -287,6 +287,10 @@ struct Nx2GsvState {
     }
 
     bool CheckLayout(std::string& why) const {
+        if (next_memory == 0 || next_image == 0) {
+            why = "native object counters must start at 1";
+            return false;
+        }
         std::unordered_set<u32> ids;
         for (const auto& memory : memories) {
             if (memory.id == 0 || memory.id >= next_memory || !ids.insert(memory.id).second) {

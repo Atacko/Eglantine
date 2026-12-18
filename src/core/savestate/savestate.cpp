@@ -407,34 +407,57 @@ struct TempWriteFile {
     }
 };
 
-bool SyncParentDirectory(const std::filesystem::path& path) {
+class ParentDirectory {
+public:
+    ParentDirectory() = default;
+    ParentDirectory(const ParentDirectory&) = delete;
+    ParentDirectory& operator=(const ParentDirectory&) = delete;
+
+    ~ParentDirectory() {
 #ifdef __linux__
-    const std::filesystem::path parent =
-        path.has_parent_path() ? path.parent_path() : std::filesystem::path{"."};
-    const int dir_fd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY);
-    if (dir_fd < 0) {
-        LOG_ERROR(Core, "Save state: failed to open directory {}: {}", parent.string(),
-                  std::strerror(errno));
-        return false;
-    }
-    int sync_rc = 0;
-    int sync_err = 0;
-    while ((sync_rc = ::fsync(dir_fd)) != 0 && errno == EINTR) {
-    }
-    if (sync_rc != 0) {
-        sync_err = errno;
-    }
-    ::close(dir_fd);
-    if (sync_rc != 0) {
-        LOG_ERROR(Core, "Save state: failed to sync directory {}: {}", parent.string(),
-                  std::strerror(sync_err));
-        return false;
-    }
-#else
-    (void)path;
+        if (dir_fd >= 0) {
+            ::close(dir_fd);
+        }
 #endif
-    return true;
-}
+    }
+
+    bool Open(const std::filesystem::path& path) {
+#ifdef __linux__
+        parent = path.has_parent_path() ? path.parent_path() : std::filesystem::path{"."};
+        dir_fd = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY);
+        if (dir_fd < 0) {
+            LOG_ERROR(Core, "Save state: failed to open directory {}: {}", parent.string(),
+                      std::strerror(errno));
+            return false;
+        }
+#else
+        (void)path;
+#endif
+        return true;
+    }
+
+    bool Sync() {
+#ifdef __linux__
+        int sync_rc = 0;
+        while ((sync_rc = ::fsync(dir_fd)) != 0 && errno == EINTR) {
+        }
+        if (sync_rc != 0) {
+            LOG_ERROR(Core,
+                      "Save state: the slot was replaced, but syncing directory {} failed ({}), "
+                      "so it may not survive a crash",
+                      parent.string(), std::strerror(errno));
+            return false;
+        }
+#endif
+        return true;
+    }
+
+private:
+#ifdef __linux__
+    std::filesystem::path parent;
+    int dir_fd = -1;
+#endif
+};
 
 }
 
@@ -633,6 +656,10 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
         !out.WriteSpan(std::span<const u8>{body}) || !out.Commit() || !out.Close()) {
         return Result::IoError;
     }
+    ParentDirectory parent;
+    if (!parent.Open(path)) {
+        return Result::IoError;
+    }
     std::error_code rename_ec;
     std::filesystem::rename(out.path, path, rename_ec);
     if (rename_ec) {
@@ -641,7 +668,7 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
         return Result::IoError;
     }
     out.committed = true;
-    if (!SyncParentDirectory(path)) {
+    if (!parent.Sync()) {
         return Result::IoError;
     }
     LOG_INFO(Core, "Save state written: {} ({} MiB)", path.string(),

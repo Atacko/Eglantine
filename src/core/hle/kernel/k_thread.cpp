@@ -1141,7 +1141,8 @@ namespace Kernel {
             this->StartTermination(kernel);
         }
 
-        if (cur_state == ThreadState::Waiting && m_svc_entry_snapshot.valid) {
+        if ((cur_state == ThreadState::Waiting || cur_state == ThreadState::Runnable) &&
+            m_svc_entry_snapshot.valid) {
             s32 num_handles = 0;
             const auto svc_id = static_cast<Svc::SvcId>(m_svc_entry_snapshot.svc_number);
             if (svc_id == Svc::SvcId::WaitSynchronization ||
