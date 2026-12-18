@@ -114,8 +114,8 @@ ninja -C build -j"$(nproc)" tests
 ./build/bin/tests "[nvn]"
 ```
 
-Use `run-nvn-test.sh` for a logged run, for example
-`scripts/run-nvn-test.sh "[nvn][bridge]"`.
+Use `nvn-verify.py test` for a logged run, for example
+`python3 scripts/nvn-verify.py test "[nvn][bridge]"`.
 
 ## Fixtures and prerequisites
 

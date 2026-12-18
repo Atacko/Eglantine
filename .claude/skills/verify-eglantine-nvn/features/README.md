@@ -6,7 +6,7 @@ platform notes, GPU capability gates, gaps and evidence. Use them with
 `.claude/skills/verify-eglantine-nvn/SKILL.md`.
 
 Every GPU-backed test can return success while a case reports `SKIP`. Treat a
-skip as unverified coverage and record the skip text. `nvn-doctor.sh` prints
+skip as unverified coverage and record the skip text. `nvn-verify.py doctor` prints
 the current count. Hidden tests carry only their hidden tag (`[.vram-stress]`,
 `[.bc-encode-bench]`, ...), so `"[nvn]"` never runs them; the doctor fails if one
 also carries `[nvn]`.

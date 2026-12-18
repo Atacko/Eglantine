@@ -51,7 +51,7 @@ loader and driver visibility.
 
 ## Tests, tags, and files
 
-- `[nvn]` tests: `nvn-doctor.sh` prints the count and fails if a hidden test
+- `[nvn]` tests: `nvn-verify.py doctor` prints the count and fails if a hidden test
   also carries `[nvn]`. The feature files group them by ownership.
 - Hidden tests: `[.compute-census]`, `[.coverage]`, `[.coverage-worker]`,
   `[.write-back-bench]`, `[.vram-stress]`, `[.mkw-filter-capture]`,
@@ -104,7 +104,7 @@ loader and driver visibility.
 
 ```sh
 ninja -C build -j"$(nproc)" tests
-.claude/skills/verify-eglantine-nvn/scripts/nvn-doctor.sh
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py doctor
 ./build/bin/tests --list-tests "[nvn]"
 ./build/bin/tests --list-tags
 ./build/bin/tests "[nvn]"
@@ -187,9 +187,9 @@ List capability-gated tests before running:
 
 ## Evidence
 
-Use `run-nvn-test.sh` to capture `command.txt`, `environment.txt`, `test.log`
+Use `nvn-verify.py test` to capture `command.txt`, `environment.txt`, `test.log`
 and `exit-code` under `/tmp/eglantine-nvn-run/evidence` or another directory
-outside the checkout. Use `run-nvn-all-devices.sh` to exercise every device
+outside the checkout. Use `nvn-verify.py all-devices` to exercise every device
 reported by `vulkaninfo --summary`, keeping one run directory and
 `evidence/device-report.json` per device. Include the doctor output,
 OS/architecture, compiler, configure options, GPU device/driver/API version,

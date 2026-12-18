@@ -190,7 +190,7 @@ import and memory probes.
 | `nvn_vertex_stage_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `VertexStageGpu::Copy` compares unaligned regions, non-zero source and task offsets, first task, zero count and a task table past 65,535 against the CPU staging reference | `-` |
 | `nvn_alias_gpu.*` | `verified` on NVIDIA GeForce RTX 4070 SUPER (NVIDIA 620.85.02) and AMD RADV RAPHAEL_MENDOCINO (Mesa 26.3.2) | `AliasTransferGpu` scatter and gather compare block-linear, pitch-linear, clipped, slow-path bpp and tile-aligned pieces against a CPU reference and CPU `SwizzleTexture` | `-` |
 | `nvn_pathdiff.cpp`, `nvn_diag_textures.*`, `nvn_draw_log.cpp` | `gap` | Diagnostic paths run only in live sessions | Parse/format units where they have pure logic; otherwise record as diagnostic-only |
-| Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO; `skipped` where the capability is missing | `draw.cpp` and `indirect.cpp` use the shared fixture and `EDEN_TEST_VK_DEVICE`; only `vulkan_fixture.cpp` enumerates devices | Run every device with `run-nvn-all-devices.sh` after GPU test changes |
+| Draws, clears, passes, indirect, present, screenshot, rescale | `verified` on RTX 4070 SUPER and RADV RAPHAEL_MENDOCINO; `skipped` where the capability is missing | `draw.cpp` and `indirect.cpp` use the shared fixture and `EDEN_TEST_VK_DEVICE`; only `vulkan_fixture.cpp` enumerates devices | Run every device with `nvn-verify.py all-devices` after GPU test changes |
 
 ## Known gaps
 
@@ -211,4 +211,4 @@ runs. For a draw or present change include the focused test names that ran on
 the GPU, the device/driver lines from `vulkaninfo` or the log, and whether
 BC4/query/timestamp/conditional capabilities were present. Do not claim a
 skipped GPU case passed. Evidence stays outside the checkout; run
-`run-nvn-all-devices.sh` to capture every local device.
+`nvn-verify.py all-devices` to capture every local device.

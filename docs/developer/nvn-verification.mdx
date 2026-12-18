@@ -101,10 +101,13 @@ test) and `broken` (known failure with an issue). The index also lists the
 open gaps, such as Streamline DLSS evaluation on Linux builds and the
 diagnostic modules.
 
-`scripts/nvn-doctor.sh` prints the build options, the `[nvn]` test count and
-every Vulkan device on the machine. `scripts/run-nvn-test.sh <tags>` runs a tag
-expression and keeps the command, environment, log, exit code and skip summary
-outside the checkout.
+`scripts/nvn-verify.py` is one Python 3 helper for Linux and Windows
+(`python3` on Linux, `py -3` on Windows). `nvn-verify.py doctor` prints the
+build options, the `[nvn]` test count and every Vulkan device on the machine.
+`nvn-verify.py test <tags>` runs a tag expression and keeps the command,
+environment, log, exit code and skip summary outside the checkout, in the
+system temporary directory unless `--run-dir` or `EGLANTINE_NVN_RUN_DIR` says
+otherwise.
 
 ## Local hardware and skips
 
@@ -135,11 +138,11 @@ plain `[nvn]` invocation without an environment variable.
 To run one tag expression on every local device:
 
 ```sh
-.claude/skills/verify-eglantine-nvn/scripts/run-nvn-all-devices.sh "[nvn][pass_state]"
+python3 .claude/skills/verify-eglantine-nvn/scripts/nvn-verify.py all-devices "[nvn][pass_state]"
 ```
 
-The script enumerates `GPU<n>` lines from `vulkaninfo --summary`, runs
-`run-nvn-test.sh` in a separate directory per device with
+It enumerates `GPU<n>` lines from `vulkaninfo --summary`, runs the `test`
+command in a separate directory per device with
 `EDEN_TEST_VK_DEVICE=<n>` and `EDEN_TEST_VK_REPORT` pointing into that run's
 `evidence` directory, prints a status/skip summary per device, and exits
 non-zero if any device fails.
