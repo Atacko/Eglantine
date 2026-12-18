@@ -302,8 +302,8 @@ TEST_CASE("nvn sdk dlss layout: the network layouts of the three SDK generations
     CHECK(sdk20->optimal == 0x1E4);
     CHECK(sdk20->output == 0x1EC);
     CHECK(sdk20->output_subrects == 0x1F4);
-    CHECK(sdk20->max_render == 0x1F8);
-    CHECK(sdk20->min_render == 0x200);
+    CHECK(sdk20->min_render == 0x1F8);
+    CHECK(sdk20->max_render == 0x200);
     CHECK(sdk20->current_output == 0x208);
     CHECK(sdk20->initial_output == 0x210);
     CHECK(sdk20->flags == 0x218);
@@ -318,7 +318,7 @@ TEST_CASE("nvn sdk dlss layout: the network layouts of the three SDK generations
         INFO(l.sdk);
         CHECK(l.size <= MaxDlssNetworkSize);
         for (const u32 end : {l.storage_size + 8, l.flags + 4, l.current_output + 8,
-                              l.min_render + 8, l.output_subrects + 4}) {
+                              l.min_render + 8, l.max_render + 8, l.output_subrects + 4}) {
             CHECK(end <= l.size);
         }
         if (l.initial_output != 0) {

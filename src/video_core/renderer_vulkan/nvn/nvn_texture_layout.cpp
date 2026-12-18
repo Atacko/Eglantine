@@ -352,6 +352,7 @@ std::optional<BlockViewAlias> BlockViewAliasOf(const TextureLayoutDesc& base, s3
         .levels = 1,
         .stride = 0,
         .pkg_block_h = static_cast<s32>(tile_h | tile_d << 4) + 1,
+        .maxwell_gob_layout = base.maxwell_gob_layout,
     };
     alias.offset = static_cast<u64>(layer) * ComputeTextureLayout(base).layer_size +
                    TextureLevelOffset(base, level);

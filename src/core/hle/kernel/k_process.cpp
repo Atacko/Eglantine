@@ -165,6 +165,7 @@ void KProcess::Finalize(KernelCore& kernel) {
         interface.reset();
     }
     m_exclusive_monitor.reset();
+    m_memory.Release();
 
     KSynchronizationObject::Finalize(kernel);
 }

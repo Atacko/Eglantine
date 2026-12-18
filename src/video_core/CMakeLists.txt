@@ -243,6 +243,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_viewport_scale.h
     renderer_vulkan/nvn/nvn_alias_gpu.cpp
     renderer_vulkan/nvn/nvn_alias_gpu.h
+    renderer_vulkan/nvn/nvn_fsr3_gpu.cpp
+    renderer_vulkan/nvn/nvn_fsr3_gpu.h
     renderer_vulkan/nvn/nvn_astc_gpu.cpp
     renderer_vulkan/nvn/nvn_astc_gpu.h
     renderer_vulkan/nvn/nvn_backing_log.h

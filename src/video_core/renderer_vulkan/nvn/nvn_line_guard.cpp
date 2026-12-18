@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 
 #include "video_core/renderer_vulkan/nvn/nvn_line_guard.h"
@@ -32,10 +33,12 @@ void MirrorLineGuard::Release(const Token& token) {
     {
         std::scoped_lock lock{mutex};
         for (const auto& [first, last] : token.observing) {
-            for (u64 page = first; page <= last; ++page) {
-                if (Bit(armed, page)) {
-                    SetBit(ready, page);
-                }
+            for (u64 page = first; page <= last;) {
+                const u64 end = (std::min)(last, page | u64{63});
+                const u64 word = page / 64;
+                const u64 mask = (~u64{0} << (page % 64)) & (~u64{0} >> (63 - end % 64));
+                ready[word] |= armed[word] & mask;
+                page = end + 1;
             }
         }
         if (token.pages.empty()) {
@@ -89,15 +92,11 @@ void MirrorLineGuard::RecordInto(Recording& recording, u64 begin, u64 end, bool 
     const u64 last_page = (end - 1) / PAGE;
     for (u64 page = begin / PAGE; page <= last_page;) {
         const u64 last = (std::min)(last_page, page | u64{63});
-        const u64 mask = (~u64{0} << (page % 64)) & (~u64{0} >> (63 - last % 64));
-        const bool line = Bit(ready, page);
-        u64 next = last + 1;
-        if ((ready[page / 64] & mask) != mask) {
-            next = page + 1;
-            while (next <= last && Bit(ready, next) == line) {
-                ++next;
-            }
-        }
+        const u64 word = page / 64;
+        const u64 bits = ready[word] >> (page % 64);
+        const bool line = (bits & 1) != 0;
+        const u64 run = line ? std::countr_one(bits) : std::countr_zero(bits);
+        const u64 next = (std::min)(page + run, last + 1);
         const u64 from = (std::max)(begin, page * PAGE);
         const u64 to = (std::min)(end, next * PAGE);
         if (recording.runs.empty() || recording.runs.back().lines != line) {
@@ -113,13 +112,19 @@ void MirrorLineGuard::RecordInto(Recording& recording, u64 begin, u64 end, bool 
             append(active.pages, page, next - 1);
             line_bytes += to - from;
         } else {
-            for (u64 i = page; i < next; ++i) {
-                if (!Bit(armed, i) && !Bit(hot, i)) {
-                    append(recording.arm, i, i);
-                    append(token().observing, i, i);
-                    SetBit(armed, i);
-                    ++armed_now;
-                }
+            const u64 mask = (~u64{0} << (page % 64)) & (~u64{0} >> (63 - (next - 1) % 64));
+            u64 to_arm = mask & ~(armed[word] | hot[word]);
+            armed_now += std::popcount(to_arm);
+            while (to_arm != 0) {
+                const u64 first = std::countr_zero(to_arm);
+                const u64 count = std::countr_one(to_arm >> first);
+                const u64 first_page = word * 64 + first;
+                const u64 last_page_in_run = first_page + count - 1;
+                append(recording.arm, first_page, last_page_in_run);
+                append(token().observing, first_page, last_page_in_run);
+                const u64 run_mask = (~u64{0} << first) & (~u64{0} >> (64 - first - count));
+                armed[word] |= run_mask;
+                to_arm &= ~run_mask;
             }
         }
         page = next;

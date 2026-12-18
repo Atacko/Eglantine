@@ -868,6 +868,7 @@ TEST_CASE("NVN pass state: state ops keep the pass, the provoking vertex too",
     namespace VC = VideoCommon::Nvn;
     CHECK(DrawContext::OpKeepsPass(VC::Op::SetSampleMask));
     CHECK(DrawContext::OpKeepsPass(VC::Op::DrawMeshTasks));
+    CHECK(DrawContext::OpKeepsPass(VC::Op::SetPatchSize));
     CHECK(DrawContext::OpKeepsPass(VC::Op::SetProvokingVertex));
     CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::Dispatch));
     CHECK_FALSE(DrawContext::OpKeepsPass(VC::Op::EvaluateDlss));
@@ -976,4 +977,15 @@ TEST_CASE("NVN barrier: only ORDER_PRIMITIVES and ORDER_INDIRECT_DATA wait for a
         CHECK_FALSE(NvnBarrierOrdersAllWork(bits));
         CHECK_FALSE(NvnBarrierOrders(bits));
     }
+}
+
+TEST_CASE("NVN pass reads: a sampled image is tracked when a write keeps its layout",
+          "[nvn][barrier]") {
+    Vulkan::Nvn::DrawPlan::ImageUse use;
+    use.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    CHECK_FALSE(use.ReadNeedsTracking());
+    use.layout = VK_IMAGE_LAYOUT_GENERAL;
+    CHECK(use.ReadNeedsTracking());
+    use.is_storage_image = true;
+    CHECK(use.ReadNeedsTracking());
 }

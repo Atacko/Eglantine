@@ -43,7 +43,7 @@ struct DumpTicket;
 namespace Vulkan::Nvn {
 
 inline constexpr u32 BIND_STAGES = 8;
-inline constexpr u32 DRIVER_BANK_SIZE = 0x1000;
+inline constexpr u32 DRIVER_BANK_SIZE = VideoCommon::Nvn::DriverBankBytes;
 inline constexpr u32 MESH_DRAW_MODE = ~0u;
 
 struct BufferBinding {
@@ -277,7 +277,7 @@ public:
         }
         const u16 value = static_cast<u16>(op);
         return value >= static_cast<u16>(Op::SetRenderTargets) &&
-               value <= static_cast<u16>(Op::SetProvokingVertex);
+               value <= static_cast<u16>(Op::SetPatchSize);
     }
 
     bool PrepareDraw(u32 mode, u32 element_count, const IndexRange* index, PreparedDraw& out,
@@ -492,6 +492,7 @@ private:
         u32 motion_height{};
         bool game_dlss{};
         bool prefer_dlss{};
+        bool prefer_bilinear{};
         u32 viewport{};
         u32 game_method{};
         u32 game_preset{};
@@ -514,6 +515,8 @@ private:
     void EvaluateDlssOp(const VC::EvaluateDlssPayload& p);
     bool RunUpscale(const UpscaleJob& job, const char*& stage);
     bool EvaluateDlss(const UpscaleJob& job, bool dlaa,
+                      const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
+    bool EvaluateFsr3(const UpscaleJob& job,
                       const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
     bool UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr);
     bool UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_view,
@@ -834,6 +837,10 @@ private:
     FeedbackEpoch render_target_epoch;
     bool pass_shader_writes{false};
     bool pass_buffer_writes{false};
+    PassReadTracker pass_reads;
+    [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan) const;
+    void NotePassReads(const DrawPlan& plan);
+    void NoteIndirectReads(const BufferRef* args, u64 args_size, const BufferRef* count);
     bool targets_dirty{true};
     bool pipeline_dirty{true};
     bool vertex_dirty{true};

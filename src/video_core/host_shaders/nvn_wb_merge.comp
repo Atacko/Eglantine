@@ -39,8 +39,6 @@ const uint FLAG_LINES = 1u;
 const uint MAX_UNITS_PER_GROUP = 32u;
 
 shared uint line_changed[MAX_UNITS_PER_GROUP];
-shared uint line_inside[MAX_UNITS_PER_GROUP];
-shared uint line_special[MAX_UNITS_PER_GROUP];
 
 uint changed_bits(uint i, out uint after) {
     uint mask = 0xFFFFFFFFu;
@@ -108,19 +106,10 @@ void main() {
     }
     if (lane == 0u) {
         line_changed[line] = 0u;
-        line_inside[line] = 0u;
-        line_special[line] = 0u;
     }
     barrier();
     if (changed != 0u) {
         atomicAdd(line_changed[line], 1u);
-    }
-    if (inside) {
-        atomicAdd(line_inside[line], 1u);
-        if ((i == 0u && pc.head_mask != 0xFFFFFFFFu) ||
-            (i == pc.words - 1u && pc.tail_mask != 0xFFFFFFFFu)) {
-            atomicOr(line_special[line], 1u);
-        }
     }
     barrier();
     const uint count = line_changed[line];
@@ -131,8 +120,13 @@ void main() {
         atomicAdd(stats[2u * pc.stat_slot], count);
         atomicAdd(stats[2u * pc.stat_slot + 1u], 1u);
     }
+    const uint line_begin = v - lane;
+    const uint range_end = pc.line_phase + pc.words;
+    const uint line_end = line_begin + unit_words;
     const bool whole_line = (pc.flags & FLAG_LINES) != 0u && count >= 2u &&
-                            line_inside[line] == unit_words && line_special[line] == 0u;
+                            line_begin >= pc.line_phase && line_end <= range_end &&
+                            (line_begin != pc.line_phase || pc.head_mask == 0xFFFFFFFFu) &&
+                            (line_end != range_end || pc.tail_mask == 0xFFFFFFFFu);
     if (!whole_line) {
         if (inside) {
             store_changed(i, after, changed);

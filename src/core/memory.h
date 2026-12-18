@@ -69,6 +69,7 @@ public:
     static constexpr bool HAS_FLUSH_INVALIDATION = false;
 
     void Reset();
+    void Release();
 
     void SetCurrentPageTable(Kernel::KProcess& process);
 

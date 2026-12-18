@@ -25,8 +25,8 @@ struct DlssNetworkLayout {
     u32 optimal;
     u32 output;
     u32 output_subrects;
-    u32 max_render;
     u32 min_render;
+    u32 max_render;
     u32 current_output;
     u32 initial_output;
     u32 flags;

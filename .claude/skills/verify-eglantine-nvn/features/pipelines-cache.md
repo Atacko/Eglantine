@@ -33,6 +33,7 @@ up as wrong rendering or state bleeding, not a test crash.
 
 ## Tests, tags, and files
 
+- `src/tests/nvn/pipeline_cache.cpp` with `[nvn][tessellation]` checks paired patch stages and winding changes on Vulkan devices with `IsTessellationSupported()`.
 - `src/tests/nvn/pipeline_cache.cpp`: mostly `[nvn]` with focused tags
   `[nvn][pipeline-lookahead]`, `[shader-refresh]`,
   `[nvn-mkw-preload-order]`, `[nvn-preload-demand]`, `[nvn-query-bank]`,
@@ -57,6 +58,7 @@ up as wrong rendering or state bleeding, not a test crash.
 
 ```sh
 ninja -C build -j"$(nproc)" tests
+./build/bin/tests "[nvn][tessellation]"
 ./build/bin/tests "[nvn][pipeline-lookahead]"
 ./build/bin/tests "[nvn][shader-refresh]"
 ./build/bin/tests "[nvn][portable-discovery]"
@@ -111,6 +113,7 @@ other dynamic state extensions and skip those cases.
 
 | Item | Status | Detail |
 | --- | --- | --- |
+| Patch pipelines | `verified` on an RX 9070 XT with RADV (Mesa 26.3.2) only | `[nvn][tessellation]`; skips without Vulkan tessellation |
 | Pipeline keys, state, disk cache, GPL, shader refresh | `verified` on the device that ran them; `skipped` without GPL or dynamic state | Only `devices[0]` runs |
 | `nvn_pipeline_log.*` | `gap` | No test reads the pipeline log output |
 

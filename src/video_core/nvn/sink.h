@@ -59,6 +59,7 @@ struct TextureDesc {
     u8 layout[8];
     u8 set_swizzle;
     u8 stencil;
+    u8 maxwell_gob_layout;
     u16 swizzle;
     u64 pkg_data;
     u64 serial;

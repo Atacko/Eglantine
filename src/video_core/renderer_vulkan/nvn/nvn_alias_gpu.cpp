@@ -26,8 +26,9 @@ struct PushConstants {
     u32 tile_height;
     u32 tile_depth;
     u32 pitch;
+    u32 native_tiling;
 };
-static_assert(sizeof(PushConstants) == 48);
+static_assert(sizeof(PushConstants) == 52);
 
 constexpr u32 GROUP_X = 16;
 constexpr u32 GROUP_Y = 8;
@@ -168,6 +169,7 @@ void AliasTransferGpu::Dispatch(vk::CommandBuffer cmd, Mode mode, u32 window_off
         .tile_height = piece.tile_height,
         .tile_depth = piece.tile_depth,
         .pitch = piece.pitch,
+        .native_tiling = piece.native_tiling ? 1u : 0u,
     };
     cmd.PushConstants(*pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, constants);
     cmd.Dispatch(gx, gy, gz);

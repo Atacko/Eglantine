@@ -324,6 +324,7 @@ public:
     void SetRasterizerDiscard(u64 cmd_va, bool enable);
     void SetSampleMask(u64 cmd_va, u32 mask);
     void SetProvokingVertexMode(u64 cmd_va, u32 mode);
+    void SetPatchSize(u64 cmd_va, u32 vertices);
     void SetPointSize(u64 cmd_va, f32 size);
     void SetLineWidth(u64 cmd_va, f32 width);
     void SetRenderEnable(u64 cmd_va, bool enable);
