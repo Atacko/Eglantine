@@ -357,6 +357,13 @@ void FileSystemController::SetPackedUpdate(ProcessId process_id, FileSys::Virtua
     it->second.romfs_factory->SetPackedUpdate(std::move(update_raw));
 }
 
+bool FileSystemController::SaveDataExists(ProcessId process_id, FileSys::SaveDataSpaceId space,
+                                          const FileSys::SaveDataAttribute& attribute) {
+    std::scoped_lock lk{registration_lock};
+    const auto it = registrations.find(process_id);
+    return it != registrations.end() && it->second.save_data_factory->Exists(space, attribute);
+}
+
 std::shared_ptr<SaveDataController> FileSystemController::OpenSaveDataController() {
     return std::make_shared<SaveDataController>(system, CreateSaveDataFactory(ProgramId{}));
 }

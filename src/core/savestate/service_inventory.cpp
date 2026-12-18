@@ -20,7 +20,9 @@
 
 #include "common/logging.h"
 #include "common/scope_exit.h"
+#include "common/uuid.h"
 #include "core/core.h"
+#include "core/file_sys/fs_save_data_types.h"
 #include "core/hle/ipc.h"
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/k_client_port.h"
@@ -48,6 +50,8 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/svc_common.h"
 #include "core/hle/result.h"
+#include "core/hle/service/acc/profile_manager.h"
+#include "core/hle/service/filesystem/filesystem.h"
 #include "core/hle/service/hle_ipc.h"
 #include "core/hle/service/nx2_streamplay.h"
 #include "core/hle/service/nx2_stub_interface.h"
@@ -681,6 +685,51 @@ bool TryFindNamedPortOrService(Core::System& system, Kernel::KernelCore& kernel,
     }
 }
 
+bool SaveOpenIsInScope(Core::System& system, Kernel::KProcess& process,
+                       const SavedIpcRequest& request) {
+    constexpr std::size_t AttributeOffset = 8;
+    const auto bytes =
+        EncodedCmifArgumentBytes(request.cmd_buf, request.is_domain_request != 0, 0,
+                                 AttributeOffset + sizeof(FileSys::SaveDataAttribute));
+    if (!bytes) {
+        return false;
+    }
+    const auto space = static_cast<FileSys::SaveDataSpaceId>((*bytes)[0]);
+    FileSys::SaveDataAttribute attribute{};
+    std::memcpy(&attribute, bytes->data() + AttributeOffset, sizeof(attribute));
+    if (space != FileSys::SaveDataSpaceId::User && space != FileSys::SaveDataSpaceId::SdUser &&
+        space != FileSys::SaveDataSpaceId::Temporary) {
+        return false;
+    }
+    if (attribute.program_id != 0 && attribute.program_id != process.GetProgramId()) {
+        return false;
+    }
+    if (attribute.system_save_data_id != 0) {
+        return false;
+    }
+    switch (attribute.type) {
+    case FileSys::SaveDataType::Account: {
+        Common::UUID user{};
+        std::memcpy(user.uuid.data(), &attribute.user_id, sizeof(attribute.user_id));
+        if (!system.GetProfileManager().UserExists(user)) {
+            return false;
+        }
+        break;
+    }
+    case FileSys::SaveDataType::Device:
+    case FileSys::SaveDataType::Temporary:
+    case FileSys::SaveDataType::Cache:
+        if (attribute.user_id != FileSys::InvalidUserId) {
+            return false;
+        }
+        break;
+    default:
+        return false;
+    }
+    return system.GetFileSystemController().SaveDataExists(process.GetProcessId(), space,
+                                                           attribute);
+}
+
 bool RequestEncodesCommand(const SavedIpcRequest& req) {
     return ServiceInventory::EncodedCommandMatches(req.cmd_buf, req.command_id, req.is_tipc != 0,
                                                    req.is_domain_request != 0);
@@ -810,14 +859,11 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
             }
             if (parent_it->second->name == "fsp-srv" &&
                 (n.request.command_id == 51 || n.request.command_id == 53)) {
-                const auto save_program = EncodedCmifArgumentU64(
-                    n.request.cmd_buf, n.request.is_domain_request != 0, 8);
-                const u64 program_id = process->GetProgramId();
-                if (!save_program || (*save_program != 0 && *save_program != program_id)) {
+                if (!SaveOpenIsInScope(system, *process, n.request)) {
                     LOG_ERROR(Core,
-                              "Save state: SVCI creation node {} opens save data of program {:#x}, "
-                              "not this program {:#x}",
-                              n.node_id, save_program.value_or(0), program_id);
+                              "Save state: SVCI creation node {} opens save data that isn't this "
+                              "program's existing user save",
+                              n.node_id);
                     return Result::Unsupported;
                 }
             }
@@ -2410,17 +2456,35 @@ bool EncodedCommandMatches(std::span<const u32> cmd_buf, u32 command_id, bool is
     return decoded && decoded->is_tipc == is_tipc && decoded->command_id == command_id;
 }
 
-std::optional<u64> EncodedCmifArgumentU64(std::span<const u32> cmd_buf, bool is_domain_request,
-                                          std::size_t byte_offset) {
+std::optional<std::vector<u8>> EncodedCmifArgumentBytes(std::span<const u32> cmd_buf,
+                                                        bool is_domain_request,
+                                                        std::size_t byte_offset,
+                                                        std::size_t byte_count) {
     const auto decoded = DecodeRequest(cmd_buf, is_domain_request);
     if (!decoded || decoded->is_tipc || byte_offset % sizeof(u32) != 0) {
         return std::nullopt;
     }
-    const std::size_t word = decoded->command_word + 2 + byte_offset / sizeof(u32);
-    if (word + 1 >= decoded->words.size()) {
+    const std::size_t first_byte = (decoded->command_word + 2) * sizeof(u32) + byte_offset;
+    const std::size_t buffer_bytes = decoded->words.size() * sizeof(u32);
+    if (first_byte > buffer_bytes || byte_count > buffer_bytes - first_byte) {
         return std::nullopt;
     }
-    return u64{decoded->words[word]} | (u64{decoded->words[word + 1]} << 32);
+    std::vector<u8> bytes(byte_count);
+    std::memcpy(bytes.data(), reinterpret_cast<const u8*>(decoded->words.data()) + first_byte,
+                byte_count);
+    return bytes;
+}
+
+std::optional<u64> EncodedCmifArgumentU64(std::span<const u32> cmd_buf, bool is_domain_request,
+                                          std::size_t byte_offset) {
+    const auto bytes =
+        EncodedCmifArgumentBytes(cmd_buf, is_domain_request, byte_offset, sizeof(u64));
+    if (!bytes) {
+        return std::nullopt;
+    }
+    u64 value{};
+    std::memcpy(&value, bytes->data(), sizeof(value));
+    return value;
 }
 
 }

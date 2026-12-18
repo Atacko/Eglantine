@@ -6,6 +6,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "core/savestate/savestate.h"
 
@@ -25,6 +26,10 @@ Result Load(Core::System& system, Common::SaveState::Archive& ar, u32 version,
 void ClearValidated();
 [[nodiscard]] bool EncodedCommandMatches(std::span<const u32> cmd_buf, u32 command_id, bool is_tipc,
                                          bool is_domain_request);
+[[nodiscard]] std::optional<std::vector<u8>> EncodedCmifArgumentBytes(std::span<const u32> cmd_buf,
+                                                                      bool is_domain_request,
+                                                                      std::size_t byte_offset,
+                                                                      std::size_t byte_count);
 [[nodiscard]] std::optional<u64> EncodedCmifArgumentU64(std::span<const u32> cmd_buf,
                                                         bool is_domain_request,
                                                         std::size_t byte_offset);

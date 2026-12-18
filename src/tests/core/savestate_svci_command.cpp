@@ -9,6 +9,7 @@
 #include "common/common_types.h"
 #include "core/savestate/service_inventory.h"
 
+using Core::SaveState::ServiceInventory::EncodedCmifArgumentBytes;
 using Core::SaveState::ServiceInventory::EncodedCmifArgumentU64;
 using Core::SaveState::ServiceInventory::EncodedCommandMatches;
 
@@ -91,4 +92,20 @@ TEST_CASE("SVCI replay reads CMIF arguments after the command", "[savestate]") {
                                   1,          0,          0x89abcdef, 0x01234567};
     REQUIRE(EncodedCmifArgumentU64(domain, true, 8) == 0x0123456789abcdefULL);
     REQUIRE_FALSE(EncodedCmifArgumentU64(std::vector<u32>{16 + 3, 0}, false, 0).has_value());
+}
+
+TEST_CASE("SVCI replay reads whole CMIF arguments only inside the command buffer", "[savestate]") {
+    const std::vector<u32> plain{0x00000004, 0x00000010, 0, 0, Sfci,       0,
+                                 51,         0,          1, 0, 0x89abcdef, 0x01234567};
+    const auto attribute = EncodedCmifArgumentBytes(plain, false, 0, 0x48);
+    REQUIRE(attribute.has_value());
+    REQUIRE(attribute->size() == 0x48);
+    REQUIRE((*attribute)[0] == 1);
+    REQUIRE((*attribute)[8] == 0xef);
+    REQUIRE((*attribute)[0x47] == 0);
+    REQUIRE(EncodedCmifArgumentBytes(plain, false, 0, 56 * 4).has_value());
+    REQUIRE_FALSE(EncodedCmifArgumentBytes(plain, false, 0, 56 * 4 + 1).has_value());
+    REQUIRE_FALSE(EncodedCmifArgumentBytes(plain, false, 224, 1).has_value());
+    REQUIRE_FALSE(EncodedCmifArgumentBytes(plain, false, 2, 8).has_value());
+    REQUIRE_FALSE(EncodedCmifArgumentBytes(std::vector<u32>{16 + 3, 0}, false, 0, 1).has_value());
 }
