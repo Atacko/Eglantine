@@ -1,0 +1,19 @@
+---
+title: "0021 Keep Mario Kart World sparse terrain coherent"
+---
+
+# 0021 Keep Mario Kart World sparse terrain coherent
+
+**Status:** Accepted
+
+## Context
+
+Small terrain windows and large terrain maps can share physical sparse pages. A mapped tile can also be written through an overlapping pool or produced on the GPU before a CPU snapshot reflects the write.
+
+## Decision
+
+Allow qualifying single-level terrain windows to use sparse backing. Translate writes by guest address so all overlapping pool mappings can see the update. For large terrain maps, use the physical GPU buffer for tile uploads when the CPU snapshot is empty or the mirror has pending GPU writes.
+
+## Consequences
+
+Matching ordinary images can supply newer data through overlap resolution. Sparse peers already share pages, so copying between those images would duplicate writes to the same backing.
