@@ -85,6 +85,7 @@ private:
     std::atomic<u64> det_played{};
     std::atomic<u64> det_appended{};
     s64 det_last_ns{};
+    u64 det_frame_remainder{};
 };
 
 }

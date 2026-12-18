@@ -86,20 +86,12 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
     system.GetFileSystemController().CreateFactories(*system.GetFilesystem(), false);
 
     const bool ordered_start = Core::Det::ModeEligible();
-    u64 host_servers = ServerManager::LoopsStarted();
-    const auto wait_started = [&](std::string_view name) {
+    const auto wait_started = [&](std::string_view name, Common::Event& started) {
         if (!ordered_start) {
             return;
         }
-        ++host_servers;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
-        while (ServerManager::LoopsStarted() < host_servers) {
-            if (std::chrono::steady_clock::now() >= deadline) {
-                LOG_ERROR(Service, "Deterministic mode: server {} did not start in 5 s", name);
-                host_servers = ServerManager::LoopsStarted();
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        if (!started.WaitFor(std::chrono::seconds{5})) {
+            LOG_ERROR(Service, "Deterministic mode: server {} did not start in 5 s", name);
         }
     };
     const auto start_audio_vi = [&] {
@@ -115,8 +107,20 @@ Services::Services(std::shared_ptr<SM::ServiceManager>& sm, Core::System& system
         {"nvservices", &Nvidia::LoopProcess},
         {"bsdsocket",  &Sockets::LoopProcess},
     }) {
-        kernel.RunOnHostCoreProcess(std::string(e.first), [&system, f = e.second] { f(system); }).detach();
-        wait_started(e.first);
+        auto started = std::make_shared<Common::Event>();
+        kernel
+            .RunOnHostCoreProcess(std::string(e.first),
+                                  [&system, f = e.second, started, ordered_start] {
+                                      if (ordered_start) {
+                                          ServerManager::SetThreadStartSignal(started);
+                                      }
+                                      f(system);
+                                      if (ordered_start) {
+                                          ServerManager::SetThreadStartSignal(nullptr);
+                                      }
+                                  })
+            .detach();
+        wait_started(e.first, *started);
     }
     if (!ordered_start) {
         kernel.RunOnHostCoreProcess("vi", [&, token] { VI::LoopProcess(system, token); }).detach();

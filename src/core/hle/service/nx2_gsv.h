@@ -2124,7 +2124,7 @@ private:
                    ++slices > MaxSlices;
         };
         WaitForFrameInGuest(fence_id, fence_value, std::chrono::steady_clock::time_point::max(),
-                            abort, std::chrono::milliseconds{1});
+                            abort, std::chrono::milliseconds{1}, unless_gpu_waits);
         return syncpoints.IsReadyGuest(fence_id, fence_value);
     }
 
@@ -2149,7 +2149,7 @@ private:
     template <typename Abort>
     void WaitForFrameInGuest(u32 fence_id, u32 fence_value,
                              const std::chrono::steady_clock::time_point& deadline, Abort& abort,
-                             std::chrono::nanoseconds poll) {
+                             std::chrono::nanoseconds poll, bool exit_on_suspended = true) {
         auto& syncpoints = system.Host1x().GetSyncpointManager();
         auto& waiter = *m_frame_waiter;
         if (waiter.event == nullptr) {
@@ -2170,7 +2170,8 @@ private:
                                            });
         }
         while (!syncpoints.IsReadyGuest(fence_id, fence_value)) {
-            if (abort() || (m_host_while_suspended && system.GPU().HasSuspendedChannels())) {
+            if (abort() || (exit_on_suspended && m_host_while_suspended &&
+                            system.GPU().HasSuspendedChannels())) {
                 return;
             }
             const auto now = std::chrono::steady_clock::now();
@@ -2638,6 +2639,7 @@ public:
                               const char* name)
         : ServiceFramework{system_, name}, m_context{system_, name},
           m_objects{std::move(objects_)} {
+        m_release_wake->owner = this;
         RegisterHandlersTipc({
             {1, &INx2VideoSession::CreateDecoderService, "CreateVideoDecoderSession"},
             {3, &INx2VideoSession::GetEvent, "GetInputEvent"},
@@ -2661,6 +2663,11 @@ public:
 
     ~INx2VideoSession() override {
         m_ready->SetRunning(system.Kernel(), false);
+        {
+            std::scoped_lock lk{m_release_wake->mutex};
+            m_release_wake->alive = false;
+            m_release_wake->owner = nullptr;
+        }
         if (m_worker.joinable()) {
             {
                 std::scoped_lock lk{m_mutex};
@@ -2832,6 +2839,8 @@ private:
                      GetServiceName(), m_syncpoint, m_sync_base);
         }
         u32 value;
+        std::optional<std::pair<u32, u32>> advance;
+        std::unique_lock sp_lk{m_syncpoint_mutex};
         {
             std::scoped_lock lk{m_mutex};
             if (release_fence) {
@@ -2857,10 +2866,14 @@ private:
             } else {
                 value = m_sync_base + ++m_handed;
                 if (release_fence && !m_ready->IsRunning()) {
-                    CompleteHandedFences();
+                    advance = TakeHandedFences();
                 }
             }
         }
+        if (advance) {
+            AdvanceSyncpoint(*advance);
+        }
+        sp_lk.unlock();
         NotifyWorker();
         return {~m_syncpoint, 0, value, 0};
     }
@@ -2925,6 +2938,8 @@ private:
         if (ctx.GetCommand() == 207) {
             m_ready->SetRunning(system.Kernel(), false);
         }
+        std::optional<std::pair<u32, u32>> advance;
+        std::unique_lock sp_lk{m_syncpoint_mutex};
         {
             std::scoped_lock lk{m_mutex};
             m_inputs.Clear();
@@ -2933,9 +2948,13 @@ private:
             m_clock.Reset();
             m_ready->room.store(true, std::memory_order_relaxed);
             if (ctx.GetCommand() == 207) {
-                CompleteHandedFences();
+                advance = TakeHandedFences();
             }
         }
+        if (advance) {
+            AdvanceSyncpoint(*advance);
+        }
+        sp_lk.unlock();
         NotifyWorker();
         TipcReplyWords(ctx, {});
     }
@@ -2943,11 +2962,17 @@ private:
     void Finalize(HLERequestContext& ctx) {
         Log(ctx, "finalize");
         m_ready->SetRunning(system.Kernel(), false);
+        std::optional<std::pair<u32, u32>> advance;
+        std::unique_lock sp_lk{m_syncpoint_mutex};
         {
             std::scoped_lock lk{m_mutex};
-            CompleteHandedFences();
+            advance = TakeHandedFences();
             m_clock.Reset();
         }
+        if (advance) {
+            AdvanceSyncpoint(*advance);
+        }
+        sp_lk.unlock();
         TipcReplyWords(ctx, {});
     }
 
@@ -2999,17 +3024,20 @@ private:
         return m_registered.size() > ours ? m_registered.size() - ours : 0;
     }
 
-    void CompleteHandedFences() {
+    std::optional<std::pair<u32, u32>> TakeHandedFences() {
         if (m_syncpoint == NoSyncpoint) {
-            return;
+            return std::nullopt;
         }
         m_completed_free.insert(m_free.begin(), m_free.end());
         m_writing_completed |= m_writing;
+        return std::pair{m_syncpoint, m_sync_base + m_handed};
+    }
+
+    void AdvanceSyncpoint(std::pair<u32, u32> fence) {
         auto& syncpoints = system.Host1x().GetSyncpointManager();
-        const u32 target = m_sync_base + m_handed;
-        u32 current = static_cast<u32>(syncpoints.GetGuestSyncpointValue(m_syncpoint));
-        while (static_cast<s32>(target - current) > 0) {
-            syncpoints.IncrementGuest(m_syncpoint);
+        u32 current = static_cast<u32>(syncpoints.GetGuestSyncpointValue(fence.first));
+        while (static_cast<s32>(fence.second - current) > 0) {
+            syncpoints.IncrementGuest(fence.first);
             ++current;
         }
     }
@@ -3082,12 +3110,37 @@ private:
         std::vector<Tegra::Host1x::Nx2Picture> pictures;
         std::vector<u8> bytes;
         std::unique_lock lk{m_mutex};
+        u32 armed_syncpoint{HostSyncpoints};
+        u32 armed_value{};
         while (true) {
             const auto has_work = [&] {
                 return m_quit || m_flush || (!m_decoded.empty() && FreeImageReady()) ||
                        (!m_inputs.Empty() && m_decoded.size() < MaxDecodedAhead);
             };
             while (!has_work()) {
+                if (Core::Det::ModeActive() && !m_decoded.empty() && !m_free.empty()) {
+                    if (const auto it = m_release_fences.find(m_free.front());
+                        it != m_release_fences.end() && it->second.syncpoint < HostSyncpoints &&
+                        (armed_syncpoint != it->second.syncpoint ||
+                         armed_value != it->second.value)) {
+                        const Fence fence = it->second;
+                        armed_syncpoint = fence.syncpoint;
+                        armed_value = fence.value;
+                        lk.unlock();
+                        system.Host1x().GetSyncpointManager().RegisterGuestAction(
+                            fence.syncpoint, fence.value, [wake = m_release_wake] {
+                                std::scoped_lock wake_lk{wake->mutex};
+                                if (wake->alive && wake->owner != nullptr) {
+                                    {
+                                        std::scoped_lock owner_lk{wake->owner->m_mutex};
+                                    }
+                                    wake->owner->m_cv.notify_all();
+                                }
+                            });
+                        lk.lock();
+                        continue;
+                    }
+                }
                 m_idle = true;
                 if (Core::Det::ModeActive()) {
                     m_idle_cv.notify_all();
@@ -3133,6 +3186,7 @@ private:
                     WaitForRelease(*fence);
                 }
                 const auto [width, height] = WriteImage(decoder.get(), image, frame, bytes);
+                std::unique_lock sp_lk{m_syncpoint_mutex};
                 lk.lock();
                 if (!m_flush && frame.picture && frame.picture->frame &&
                     MkwMovieActivity::IsLargeMovie(m_movie_program_id, frame.picture->width)) {
@@ -3147,9 +3201,8 @@ private:
                 }
                 m_writing = false;
                 fence_passed |= m_writing_completed;
-                if (!fence_passed) {
-                    system.Host1x().GetSyncpointManager().IncrementGuest(m_syncpoint);
-                }
+                const bool increment_sync = !fence_passed;
+                const u32 syncpoint = m_syncpoint;
                 ++m_frames_out;
                 if (m_frames_out == 1 || (m_frames_out % 600) == 0 || frame.end) {
                     LOG_INFO(Service,
@@ -3158,6 +3211,12 @@ private:
                              GetServiceName(), m_frames_out, width, height, frame.pts,
                              frame.end ? ", end of stream" : "", image, m_frames_dropped,
                              ClientHeldImages(), m_registered.size());
+                }
+                if (increment_sync) {
+                    lk.unlock();
+                    system.Host1x().GetSyncpointManager().IncrementGuest(syncpoint);
+                    sp_lk.unlock();
+                    lk.lock();
                 }
                 continue;
             }
@@ -3311,6 +3370,13 @@ private:
     u32 m_sync_base{};
     std::vector<u8> m_tiled;
 
+    struct ReleaseWake {
+        std::mutex mutex;
+        bool alive{true};
+        INx2VideoSession* owner{};
+    };
+    std::shared_ptr<ReleaseWake> m_release_wake = std::make_shared<ReleaseWake>();
+    std::mutex m_syncpoint_mutex;
     std::mutex m_mutex;
     std::condition_variable m_cv;
     std::condition_variable m_idle_cv;

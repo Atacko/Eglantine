@@ -129,6 +129,22 @@ void CountStall() {
     ++tracker.stalls;
 }
 
+void MarkStalledLocked(Tracker& tracker, Record& record) {
+    record.stalled = true;
+    tracker.in_flight.fetch_sub(1, std::memory_order_relaxed);
+    if (tracker.stalls++ < 32) {
+        static constexpr const char* Stages[] = {"still queued", "in its handler",
+                                                 "handler returned without a reply"};
+        LOG_ERROR(Core,
+                  "Deterministic mode: request from thread {} ({} command {}, served by "
+                  "{}, {}) unanswered after {} ms, guest time runs on (no longer "
+                  "deterministic from here)",
+                  record.thread_id, record.service.empty() ? "-" : record.service,
+                  record.command, record.server != nullptr ? record.server : "-",
+                  Stages[record.stage], tracker.stall_timeout.count());
+    }
+}
+
 std::chrono::microseconds ReadPublishPeriod() {
     return std::chrono::microseconds{
         ReadEnvInRange("EDEN_NX2_DETERMINISTIC_GPU_US", 500, 50, 1'000'000)};
@@ -341,6 +357,11 @@ bool HostReplyReady(const void* request, std::function<void()>&& apply) {
                                      });
         if (it == tracker.records.end()) {
             return false;
+        }
+        if (!it->stalled && g_replies_held.load(std::memory_order_relaxed) &&
+            tracker.held_seq == it->seq &&
+            Clock::now() >= tracker.hold_start + tracker.stall_timeout) {
+            ++tracker.stalls;
         }
         if (it->stalled) {
             auto writes = std::move(it->writes);
@@ -578,19 +599,7 @@ void ServiceHeldReplies(Core::System& system) {
         if (held != nullptr && !held->ready) {
             const auto waited = start - tracker.hold_start;
             if (waited >= tracker.stall_timeout) {
-                held->stalled = true;
-                tracker.in_flight.fetch_sub(1, std::memory_order_relaxed);
-                if (tracker.stalls++ < 32) {
-                    static constexpr const char* Stages[] = {"still queued", "in its handler",
-                                                             "handler returned without a reply"};
-                    LOG_ERROR(Core,
-                              "Deterministic mode: request from thread {} ({} command {}, served by "
-                              "{}, {}) unanswered after {} ms, guest time runs on (no longer "
-                              "deterministic from here)",
-                              held->thread_id, held->service.empty() ? "-" : held->service,
-                              held->command, held->server != nullptr ? held->server : "-",
-                              Stages[held->stage], tracker.stall_timeout.count());
-                }
+                MarkStalledLocked(tracker, *held);
             } else {
                 if (waited >= Long) {
                     if (Core::Det::Enabled()) {
@@ -663,10 +672,11 @@ WaitStats GetWaitStats() {
 void MarkCpuThread(Core::System& system) {
     t_cpu_thread = true;
     g_system.store(&system, std::memory_order_release);
-    if (!ModeActive()) {
+    const bool active = ModeActive();
+    system.CoreTiming().SetExactCycles(active);
+    if (!active) {
         return;
     }
-    system.CoreTiming().SetExactCycles(true);
     GetTracker().reply_event = Core::Timing::CreateEvent(
         "det:HostReply",
         [&system](s64, std::chrono::nanoseconds) -> std::optional<std::chrono::nanoseconds> {
@@ -930,8 +940,9 @@ void GpuQuiescent(bool pending_channels) {
     GpuGate& gate = GetGate();
     {
         std::scoped_lock lk{gate.mutex};
-        gate.pending = pending_channels;
-        gate.quiesced_pops = gate.pops.load(std::memory_order_relaxed);
+        const u64 pops = gate.pops.load(std::memory_order_relaxed);
+        gate.quiesced_pops = pops;
+        gate.pending = pending_channels || gate.pushes.load(std::memory_order_acquire) != pops;
         gate.quiesced = gate.window;
         gate.open = false;
     }

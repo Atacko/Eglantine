@@ -101,7 +101,7 @@ public:
     }
 
     u64 ExecutedCycles() const {
-        return cpu_ticks * 6 + cycle_remainder;
+        return cpu_ticks.load(std::memory_order_relaxed) * 6 + cycle_remainder;
     }
 
     void ResetTicks();
@@ -148,7 +148,7 @@ public:
 #endif
     u64 event_fifo_id = 0;
     std::atomic<s64> pause_end_time{};
-    u64 cpu_ticks{};
+    std::atomic<u64> cpu_ticks{};
     s64 downcount{};
     u64 cycle_remainder{};
     bool exact_cycles{};

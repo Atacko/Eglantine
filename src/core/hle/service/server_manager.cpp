@@ -275,14 +275,22 @@ void ServerManager::RequestStop() {
 
 namespace {
 std::atomic<u64> g_loops_started{};
+thread_local std::shared_ptr<Common::Event> t_start_signal;
 }
 
 u64 ServerManager::LoopsStarted() {
     return g_loops_started.load(std::memory_order_acquire);
 }
 
+void ServerManager::SetThreadStartSignal(std::shared_ptr<Common::Event> signal) {
+    t_start_signal = std::move(signal);
+}
+
 Result ServerManager::LoopProcess() {
     g_loops_started.fetch_add(1, std::memory_order_release);
+    if (auto signal = std::exchange(t_start_signal, nullptr)) {
+        signal->Set();
+    }
     SCOPE_EXIT {
         std::vector<std::jthread> workers;
         {

@@ -64,6 +64,7 @@ public:
 
     static void RunServer(std::unique_ptr<ServerManager>&& server);
     static u64 LoopsStarted();
+    static void SetThreadStartSignal(std::shared_ptr<Common::Event> signal);
 
 private:
     void LinkToDeferredList(MultiWaitHolder* holder);

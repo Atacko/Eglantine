@@ -165,9 +165,17 @@ ThreadManager::ThreadManager(Core::System& system_)
 
 ThreadManager::~ThreadManager() = default;
 
-void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Frontend::GraphicsContext& context, Tegra::Control::Scheduler& scheduler) {
+void ThreadManager::StartThread(VideoCore::RendererBase& renderer,
+                                Core::Frontend::GraphicsContext& context,
+                                Tegra::Control::Scheduler& scheduler,
+                                std::function<void()> on_exit) {
     rasterizer = renderer.ReadRasterizer();
-    thread = std::jthread([&](std::stop_token stop_token) {
+    thread = std::jthread([&, on_exit = std::move(on_exit)](std::stop_token stop_token) {
+        SCOPE_EXIT {
+            if (on_exit) {
+                on_exit();
+            }
+        };
         Common::SetCurrentThreadName("GPU");
         Core::Det::SetThreadTag("gpu");
         VideoCommon::GpuSplit::MarkGpuThread();
@@ -397,7 +405,9 @@ void ThreadManager::FlushAndInvalidateRegion(DAddr addr, u64 size, bool is_async
             auto& gpu = system.GPU();
             const u64 fence = gpu.RequestFlush(addr, size);
             TickGPU(is_async);
-            gpu.WaitForSyncOperation(fence);
+            if (!gpu.WaitForSyncOperation(fence)) {
+                return;
+            }
         }
     }
     rasterizer->OnCacheInvalidation(addr, size);

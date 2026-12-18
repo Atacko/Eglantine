@@ -74,6 +74,7 @@ void DeviceSession::Start() {
         stream->Start();
         if (Core::Det::g_mode_requested) {
             det_last_ns = system.CoreTiming().HostSafeNow().count();
+            det_frame_remainder = 0;
         }
         system.CoreTiming().ScheduleLoopingEvent(std::chrono::nanoseconds::zero(), INCREMENT_TIME,
                                                  thread_event);
@@ -156,7 +157,9 @@ std::optional<std::chrono::nanoseconds> DeviceSession::ThreadFunc() {
         const s64 now = system.CoreTiming().GetGlobalTimeNs().count();
         const s64 elapsed = (std::max)(now - det_last_ns, s64{0});
         det_last_ns = now;
-        const u64 advance = static_cast<u64>(elapsed) * 48000 / 1'000'000'000;
+        const u64 scaled = static_cast<u64>(elapsed) * 48000 + det_frame_remainder;
+        const u64 advance = scaled / 1'000'000'000;
+        det_frame_remainder = scaled % 1'000'000'000;
         u64 played = det_played.load();
         u64 next = 0;
         do {

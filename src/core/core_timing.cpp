@@ -72,7 +72,7 @@ void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
     stop_requested.store(false, std::memory_order_release);
     on_thread_init = std::move(on_thread_init_);
     event_fifo_id = 0;
-    cpu_ticks = 0;
+    cpu_ticks.store(0, std::memory_order_relaxed);
     cycle_remainder = 0;
     if (is_multicore) {
         timer_thread = std::jthread([this](std::stop_token stop_token) {
@@ -233,7 +233,7 @@ static u64 GetNextTickCount(u64 next_ticks) {
 
 void CoreTiming::AddTicks(u64 ticks_to_add) {
     const u64 ticks = GetNextTickCount(ticks_to_add);
-    cpu_ticks += ticks;
+    cpu_ticks.store(cpu_ticks.load(std::memory_order_relaxed) + ticks, std::memory_order_relaxed);
     downcount -= static_cast<s64>(ticks);
 }
 
@@ -242,7 +242,8 @@ void CoreTiming::AddExecutedCycles(u64 cycles) {
         cycles += cycle_remainder;
         cycle_remainder = cycles % Core::Hardware::NUM_CPU_CORES;
         const u64 ticks = cycles / Core::Hardware::NUM_CPU_CORES;
-        cpu_ticks += ticks;
+        cpu_ticks.store(cpu_ticks.load(std::memory_order_relaxed) + ticks,
+                        std::memory_order_relaxed);
         downcount -= static_cast<s64>(ticks);
         return;
     }
@@ -267,11 +268,12 @@ bool CoreTiming::SkipToNextEvent() {
         return true;
     }
     using Ratio = Common::WallClock::CPUTickToNsRatio;
+    const u64 current_ticks = cpu_ticks.load(std::memory_order_relaxed);
     u64 ticks = (static_cast<u64>(next - now) * Ratio::den + Ratio::num - 1) / Ratio::num;
-    while (static_cast<s64>(Common::WallClock::CPUTickToNS(cpu_ticks + ticks)) < next) {
+    while (static_cast<s64>(Common::WallClock::CPUTickToNS(current_ticks + ticks)) < next) {
         ++ticks;
     }
-    cpu_ticks += ticks;
+    cpu_ticks.store(current_ticks + ticks, std::memory_order_relaxed);
     downcount -= static_cast<s64>(ticks);
     return true;
 }
@@ -298,7 +300,10 @@ void CoreTiming::ResetTicks() {
 }
 
 u64 CoreTiming::GetClockTicks() const {
-    u64 fres = is_multicore ? Common::g_wall_clock.GetCNTPCT() : Common::g_wall_clock.CPUTickToGuestCNTPCT(cpu_ticks);
+    u64 fres = is_multicore
+                   ? Common::g_wall_clock.GetCNTPCT()
+                   : Common::g_wall_clock.CPUTickToGuestCNTPCT(
+                         cpu_ticks.load(std::memory_order_relaxed));
     if (const u32 target = CpuClockTargetMhz(Settings::values.cpu_clock.GetValue());
         target != CPU_CLOCK_BASE_MHZ && !Settings::CurrentProgramIsSwitch2()) {
         fres = fres * target / CPU_CLOCK_BASE_MHZ;
@@ -314,7 +319,7 @@ u64 CoreTiming::GetClockTicks() const {
 u64 CoreTiming::GetGPUTicks() const {
     return is_multicore
         ? Common::g_wall_clock.GetGPUTick()
-        : Common::WallClock::CPUTickToGPUTick(cpu_ticks);
+        : Common::WallClock::CPUTickToGPUTick(cpu_ticks.load(std::memory_order_relaxed));
 }
 
 std::optional<s64> CoreTiming::Advance() {
@@ -397,13 +402,15 @@ void CoreTiming::Reset() {
 std::chrono::nanoseconds CoreTiming::GetGlobalTimeNs() const noexcept {
     return is_multicore
         ? Common::g_wall_clock.GetTimeNS()
-        : std::chrono::nanoseconds{Common::WallClock::CPUTickToNS(cpu_ticks)};
+        : std::chrono::nanoseconds{
+              Common::WallClock::CPUTickToNS(cpu_ticks.load(std::memory_order_relaxed))};
 }
 
 std::chrono::microseconds CoreTiming::GetGlobalTimeUs() const noexcept {
     return is_multicore
         ? Common::g_wall_clock.GetTimeUS()
-        : std::chrono::microseconds{Common::WallClock::CPUTickToUS(cpu_ticks)};
+        : std::chrono::microseconds{
+              Common::WallClock::CPUTickToUS(cpu_ticks.load(std::memory_order_relaxed))};
 }
 
 #ifdef _WIN32
