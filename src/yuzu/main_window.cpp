@@ -2050,6 +2050,7 @@ void MainWindow::ConnectWidgetEvents() {
             &MainWindow::OnSaveStateTaskFinished);
 
     if (const auto thresholds = ParseGuiSaveStateTest(std::getenv("EDEN_NX2_GUI_SS_TEST"))) {
+        savestate_gui_test = true;
         const u64 save_at = thresholds->first;
         const u64 load_at = thresholds->second;
         struct GuiSaveStateTest {
@@ -4819,6 +4820,17 @@ void MainWindow::RunQueuedGuestRequest() {
     }
 }
 
+void MainWindow::ShowSaveStateSaveFailed(const QString& text) {
+    statusBar()->showMessage(text, 8000);
+    if (savestate_gui_test) {
+        return;
+    }
+    auto* box = new QMessageBox(QMessageBox::Warning, tr("Save state not saved"), text,
+                                QMessageBox::Ok, this);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
+}
+
 void MainWindow::FinishSaveStateTask() {
     if (savestate_progress != nullptr) {
         savestate_progress->close();
@@ -4851,9 +4863,8 @@ void MainWindow::FinishSaveStateTask() {
         savestate_in_progress = false;
         ResumeAfterSaveState(was_running);
         if (result == Core::SaveState::Result::Unsupported) {
-            statusBar()->showMessage(
-                tr("Cannot save state right now (%1). Try again in a moment.").arg(result_text),
-                8000);
+            ShowSaveStateSaveFailed(
+                tr("Cannot save state right now (%1). Try again in a moment.").arg(result_text));
         } else if (result == Core::SaveState::Result::Success) {
             statusBar()->showMessage(tr("State saved (%1)").arg(result_text), 5000);
         } else if (result == Core::SaveState::Result::SyncFailed) {
@@ -4862,7 +4873,7 @@ void MainWindow::FinishSaveStateTask() {
                     .arg(result_text),
                 8000);
         } else {
-            statusBar()->showMessage(tr("Save state failed: %1").arg(result_text), 8000);
+            ShowSaveStateSaveFailed(tr("Save state failed: %1").arg(result_text));
         }
         return;
     }

@@ -347,6 +347,7 @@ private slots:
     void OnNextSaveSlot();
     void OnDeleteSaveSlot();
     void OnSaveStateTaskFinished();
+    void ShowSaveStateSaveFailed(const QString& text);
     void FinishSaveStateTask();
     void RunQueuedGuestRequest();
     void ReplayQueuedGuestRequestSoon();
@@ -655,6 +656,7 @@ private:
     u64 emulation_stop_count = 0;
     bool savestate_was_running = false;
     bool savestate_is_save = false;
+    bool savestate_gui_test = false;
     std::filesystem::path savestate_active_path;
     enum class QueuedGuestRequestKind : u8 { Exit, ExecuteProgram };
     struct QueuedGuestRequest {
