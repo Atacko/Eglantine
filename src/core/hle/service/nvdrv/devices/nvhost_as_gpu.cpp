@@ -234,8 +234,11 @@ void nvhost_as_gpu::RollbackNx2Init() {
     std::vector<std::pair<std::pair<u64, u64>, Nx2DeviceRange>> to_free;
     to_free.reserve(old_devices.size());
     for (const auto& [key, range] : old_devices) {
-        if (!range.shared ||
-            Nx2GpuMemoryRegistry::Get().ReleaseDeviceRange(range.asid, key.first, key.second)) {
+        if (!range.shared) {
+            Nx2GpuMemoryRegistry::Get().ForgetDeviceRange(key.first, range.address);
+            to_free.emplace_back(key, range);
+        } else if (Nx2GpuMemoryRegistry::Get().ReleaseDeviceRange(range.asid, key.first,
+                                                                  key.second)) {
             to_free.emplace_back(key, range);
         }
     }

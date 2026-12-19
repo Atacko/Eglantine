@@ -149,25 +149,26 @@ public:
                                    BackListener back_listener = {},
                                    TileListener tile_listener = {}) {
         std::scoped_lock lk{mutex};
+        const bool strict = Core::SaveState::Enabled();
         for (const auto& m : mappings) {
-            if (!listener(m.gpu_address, m.cpu_address, m.size)) {
+            if (!listener(m.gpu_address, m.cpu_address, m.size) && strict) {
                 return false;
             }
         }
         if (sparse_listener) {
             for (const auto& [gpu_address, size] : sparse_regions) {
-                if (!sparse_listener(gpu_address, size, true)) {
+                if (!sparse_listener(gpu_address, size, true) && strict) {
                     return false;
                 }
             }
         }
         for (const auto& [gpu_address, page] : sparse_pages) {
             if (page.back && back_listener) {
-                if (!back_listener(gpu_address, page.cpu_address, page.size)) {
+                if (!back_listener(gpu_address, page.cpu_address, page.size) && strict) {
                     return false;
                 }
             } else if (!page.back && tile_listener) {
-                if (!tile_listener(gpu_address, page.cpu_address, page.size)) {
+                if (!tile_listener(gpu_address, page.cpu_address, page.size) && strict) {
                     return false;
                 }
             }
@@ -306,6 +307,14 @@ public:
     void ForgetDeviceRanges(size_t asid) {
         std::scoped_lock lk{device_mutex};
         std::erase_if(shared_ranges, [asid](const auto& entry) { return entry.first.asid == asid; });
+    }
+
+    void ForgetDeviceRange(u64 cpu_address, u64 device_address) {
+        std::scoped_lock lk{device_mutex};
+        if (const auto dev = device_ranges.find(cpu_address);
+            dev != device_ranges.end() && dev->second.second == device_address) {
+            device_ranges.erase(dev);
+        }
     }
 
     void RecordDeviceRange(u64 cpu_address, u64 size, u64 device_address) {
