@@ -159,6 +159,20 @@ Result RunLoadPass(Core::System& system, std::span<const u8> body, const LoadCon
     return Result::Success;
 }
 
+Result ExplainOtherBuildRefusal(const Common::SaveState::FileHeader& header, Result result) {
+    const bool format_refusal = result == Result::Corrupt || result == Result::UnknownSection ||
+                                result == Result::MissingSection;
+    const std::string_view written_by = Common::SaveState::ViewString(header.build_revision);
+    if (!format_refusal || written_by == Common::g_scm_rev) {
+        return result;
+    }
+    LOG_ERROR(Core,
+              "Save state: refused ({}); it was written by build {}, so it is most likely not "
+              "compatible with this build",
+              ResultToString(result), written_by);
+    return Result::BuildMismatch;
+}
+
 Result ValidateHeader(Core::System& system, const Common::SaveState::FileHeader& header,
                       bool any_build) {
     const auto check = Common::SaveState::CheckFileHeader(
@@ -241,7 +255,7 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         return Result::IoError;
     }
     if (framed != Result::Success) {
-        return framed;
+        return ExplainOtherBuildRefusal(header, framed);
     }
     if (!fresh_boot) {
         Result drained = Result::Success;
@@ -264,7 +278,7 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         return Result::IoError;
     }
     if (result != Result::Success) {
-        return result;
+        return ExplainOtherBuildRefusal(header, result);
     }
     ServiceState::ServiceHold hold;
     bool held = true;
