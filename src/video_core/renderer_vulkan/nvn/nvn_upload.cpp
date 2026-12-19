@@ -108,15 +108,20 @@ private:
     };
 
     static void Work(Job& job) {
+        size_t completed = 0;
         for (;;) {
-            const size_t index = job.next.fetch_add(1);
+            const size_t index = job.next.fetch_add(1, std::memory_order_relaxed);
             if (index >= job.count) {
-                return;
+                break;
             }
             (*job.fn)(index);
+            ++completed;
+        }
+        if (completed != 0) {
             std::scoped_lock lock{job.mutex};
-            if (++job.finished == job.count) {
-                job.done_condition.notify_all();
+            job.finished += completed;
+            if (job.finished == job.count) {
+                job.done_condition.notify_one();
             }
         }
     }
@@ -261,10 +266,12 @@ u32 DecodedTexelBytes(const HostFormat& host) {
 }
 
 void DecodeBlocks(const HostFormat& host, const BlockInfo& block, std::span<const u8> blocks,
-                  u32 width, u32 height, u32 slices, std::span<u8> out) {
+                  u32 width, u32 height, u32 slices, std::span<u8> out,
+                  bool parallel) {
     if (VideoCore::Surface::IsPixelFormatASTC(host.pixel_format)) {
         Tegra::Texture::ASTC::Decompress(blocks, width, height, slices, block.width, block.height,
-                                         out, VideoCore::Surface::IsPixelFormatSRGB(host.pixel_format));
+                                         out, VideoCore::Surface::IsPixelFormatSRGB(host.pixel_format),
+                                         parallel);
         return;
     }
     VideoCommon::BufferImageCopy copy{};
@@ -377,7 +384,7 @@ UploadPlan PlanStorageUpload(const Storage& s, u64 guest_size) {
 }
 
 void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest, u64 guest_size,
-                       u8* staging, UploadStats* stats) {
+                       u8* staging, UploadStats* stats, bool parallel) {
     const BlockInfo block = FormatBlockInfo(s.desc.format);
     const auto begin = std::chrono::steady_clock::now();
     const auto fill = [&](size_t index) {
@@ -422,12 +429,13 @@ void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest
         }
         if (plan.decode != UploadPlan::Decode::None) {
             DecodeBlocks(s.host, block, blocks, piece.width, piece.height, piece.slices,
-                         std::span<u8>{destination, static_cast<size_t>(piece.staging_size)});
+                         std::span<u8>{destination, static_cast<size_t>(piece.staging_size)},
+                         parallel);
             DumpDecodedLevel(s, plan, piece, destination);
         }
     };
     const bool heavy = plan.decode != UploadPlan::Decode::None || plan.staging_size >= (u64{1} << 20);
-    if (heavy) {
+    if (heavy && parallel) {
         RunParallel(plan.pieces.size(), fill);
     } else {
         for (size_t i = 0; i < plan.pieces.size(); ++i) {

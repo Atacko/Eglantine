@@ -3027,7 +3027,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
     const u64 tail_bytes = layout.TailSize();
     const auto align = [](u64 value) { return (value + 63) / 64 * 64; };
     constexpr u64 STAGING_BUDGET = u64{32} << 20;
-    const u64 estimated_tile_bytes = two_pass ? SPARSE_TILE_BYTES : decoded_bytes;
+    const u64 estimated_tile_bytes = direct || two_pass ? SPARSE_TILE_BYTES : decoded_bytes;
     const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(estimated_tile_bytes) +
                           static_cast<u64>(uploads.tails.size()) * align(tail_plan.staging_size);
     const bool bulk_upload = est_bytes > STAGING_BUDGET && !draw.PassOpen() && !condition_open;
@@ -3111,10 +3111,18 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
         std::vector<u64> hashes(tile_offsets.size());
         const auto log_begin = std::chrono::steady_clock::now();
-        RunParallel(tile_offsets.size(), [&](size_t i) {
+        const auto tracked_copy = [&](size_t i) {
+            return compressed && sources[i].generation != 0 && sources[i].physical->host;
+        };
+        const auto fill_tile = [&](size_t i) {
             const u32 id = uploads.tiles[first_tile + i];
-            thread_local std::vector<u8> bytes;
             const auto& source = sources[i];
+            u8* const destination = staging.pointer + tile_offsets[i];
+            if (tracked_copy(i)) {
+                std::memcpy(destination, source.physical->host + source.offset, SPARSE_TILE_BYTES);
+                return;
+            }
+            thread_local std::vector<u8> bytes;
             if (source.generation != 0 && source.physical->host) {
                 const u8* const begin = source.physical->host + source.offset;
                 bytes.assign(begin, begin + SPARSE_TILE_BYTES);
@@ -3125,13 +3133,20 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
             }
             hashes[i] =
                 Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            u8* const destination = staging.pointer + tile_offsets[i];
             if (compressed) {
                 std::memcpy(destination, bytes.data(), bytes.size());
             } else {
-                DecodeSparseTile(s, layout, bytes, {destination, static_cast<size_t>(tile_bytes)});
+                DecodeSparseTile(s, layout, bytes, {destination, static_cast<size_t>(tile_bytes)},
+                                 tile_offsets.size() < 4);
             }
-        });
+        };
+        if (compressed && tile_offsets.size() < 4) {
+            for (size_t i = 0; i < tile_offsets.size(); ++i) {
+                fill_tile(i);
+            }
+        } else {
+            RunParallel(tile_offsets.size(), fill_tile);
+        }
         std::vector<VkBufferImageCopy> regions;
         regions.reserve(tile_offsets.size() + tail_offsets.size() * tail_plan.pieces.size());
         for (size_t i = 0; i < tile_offsets.size(); ++i) {
@@ -3152,20 +3167,36 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 .imageExtent = {rect.width, rect.height, 1},
             });
             const auto& source = sources[i];
+            if (tracked_copy(i)) {
+                sparse.GuestSnapshot(id).CaptureOverwrite(impl, source);
+                continue;
+            }
             sparse.GuestSnapshot(id) = {.hash = hashes[i],
                                         .pool_serial = source.physical ? source.physical->serial : 0,
                                         .generation = source.generation,
                                         .has_hash = true};
         }
-        for (size_t i = 0; i < tail_offsets.size(); ++i) {
+        const bool batch_tails = tail_offsets.size() >= 4;
+        const auto fill_tail = [&](size_t i) {
             const u32 layer = uploads.tails[first_tail + i];
-            std::vector<u8> bytes(static_cast<size_t>(tail_bytes), 0);
+            thread_local std::vector<u8> bytes;
+            bytes.assign(static_cast<size_t>(tail_bytes), 0);
             impl.GatherVirtual(pool,
                                s.pool_offset + static_cast<u64>(layer) * layout.layer_size +
                                    layout.tail_offset,
                                tail_bytes, bytes.data());
             FillStorageUpload(s, tail_plan, bytes.data(), bytes.size(),
-                              staging.pointer + tail_offsets[i]);
+                              staging.pointer + tail_offsets[i], nullptr, !batch_tails);
+        };
+        if (batch_tails) {
+            RunParallel(tail_offsets.size(), fill_tail);
+        } else {
+            for (size_t i = 0; i < tail_offsets.size(); ++i) {
+                fill_tail(i);
+            }
+        }
+        for (size_t i = 0; i < tail_offsets.size(); ++i) {
+            const u32 layer = uploads.tails[first_tail + i];
             for (VkBufferImageCopy region :
                  MakeUploadRegions(s, tail_plan, staging.offset + tail_offsets[i])) {
                 region.imageSubresource.baseArrayLayer = layer;

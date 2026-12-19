@@ -42,6 +42,28 @@ namespace {
 using namespace Vulkan::Nvn;
 using VideoCore::Surface::PixelFormat;
 
+TEST_CASE("NVN batched ASTC decode matches row workers across slices", "[nvn][astc]") {
+    constexpr u32 width = 129;
+    constexpr u32 height = 65;
+    constexpr u32 depth = 2;
+    std::vector<u8> blocks(17 * 9 * depth * 16, 0xff);
+    for (size_t i = 0; i < blocks.size(); i += 16) {
+        blocks[i] = 0xfc;
+        blocks[i + 1] = 0xfd;
+        blocks[i + 9] = static_cast<u8>(i / 16);
+    }
+    std::vector<u8> expected(width * height * depth * 4);
+    std::vector<u8> decoded(expected.size());
+    for (bool srgb : {false, true}) {
+        std::ranges::fill(decoded, 0);
+        Tegra::Texture::ASTC::Decompress(blocks, width, height, depth, 8, 8, expected, srgb);
+        Tegra::Texture::ASTC::Decompress(blocks, width, height, depth, 8, 8, decoded, srgb, false);
+        CHECK(decoded == expected);
+        CHECK(decoded.front() != decoded[width * height * 4]);
+        CHECK(decoded.back() == 0xff);
+    }
+}
+
 HostFormat AstcRgba8StandIn(PixelFormat pixel_format, bool srgb) {
     HostFormat host{};
     host.format = srgb ? VK_FORMAT_A8B8G8R8_SRGB_PACK32 : VK_FORMAT_A8B8G8R8_UNORM_PACK32;

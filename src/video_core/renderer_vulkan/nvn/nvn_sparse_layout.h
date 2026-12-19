@@ -94,7 +94,8 @@ struct SparseLayout {
 [[nodiscard]] u64 SparseTileStagingBytes(const Storage& s, const SparseLayout& layout);
 
 void DecodeSparseTile(const Storage& s, const SparseLayout& layout,
-                      std::span<const u8> guest, std::span<u8> out);
+                      std::span<const u8> guest, std::span<u8> out,
+                      bool parallel = true);
 
 [[nodiscard]] UploadPlan PlanSparseTail(const Storage& s, const SparseLayout& layout);
 

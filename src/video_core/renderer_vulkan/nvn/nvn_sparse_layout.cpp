@@ -108,10 +108,11 @@ u64 SparseTileStagingBytes(const Storage& s, const SparseLayout& layout) {
 }
 
 void DecodeSparseTile(const Storage& s, const SparseLayout& layout, std::span<const u8> guest,
-                      std::span<u8> out) {
+                      std::span<u8> out,
+                      bool parallel) {
     const u32 bytes = layout.block.bytes;
     const u64 block_bytes = static_cast<u64>(layout.shape.tile_cols) * layout.shape.tile_rows * bytes;
-    std::vector<u8> blocks;
+    thread_local std::vector<u8> blocks;
     std::span<u8> destination = out;
     if (s.host.needs_transcode) {
         blocks.resize(static_cast<size_t>(block_bytes));
@@ -121,7 +122,8 @@ void DecodeSparseTile(const Storage& s, const SparseLayout& layout, std::span<co
                                      bytes, layout.shape.tile_cols, layout.shape.tile_rows, 1,
                                      layout.shape.tile_h, 0, 0, !s.desc.maxwell_gob_layout);
     if (s.host.needs_transcode) {
-        DecodeBlocks(s.host, layout.block, blocks, layout.tile_width, layout.tile_height, 1, out);
+        DecodeBlocks(s.host, layout.block, blocks, layout.tile_width, layout.tile_height, 1, out,
+                     parallel);
     }
 }
 
