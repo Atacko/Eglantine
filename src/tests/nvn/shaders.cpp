@@ -782,6 +782,33 @@ TEST_CASE("NVN layout resolves textures whose handle is a program", "[nvn][shade
     CHECK(layout.unsupported_count == 1);
 }
 
+TEST_CASE("NVN handle programs use the fragment driver storage range", "[nvn][shaders]") {
+    using Op = Shader::HandleOp;
+    constexpr std::array<HandleProgramBuffer, 2> storage{{{}, {0x100020008ull, 0x100}}};
+    const auto uniform = [&](u32 bank, u32 offset) {
+        return bank == DriverBank ? ReadStorageTableWord(ShaderStage::Fragment, storage, offset) : 0u;
+    };
+    CHECK(uniform(0, 0x520) == 0x20008);
+    CHECK(uniform(0, 0x524) == 1);
+    CHECK(uniform(0, 0x528) == 0x100);
+    CHECK(uniform(0, 0x52c) == 0);
+    CHECK(uniform(0, 0x530) == 0);
+    CHECK(uniform(0, 0x508) == 0);
+    CHECK(uniform(0, 0x521) == 0);
+    const std::vector<u32> code{
+        static_cast<u32>(Op::Cbuf), 0, 0x528, static_cast<u32>(Op::Immediate), 5,
+        static_cast<u32>(Op::Shr), static_cast<u32>(Op::Immediate), 5,
+        static_cast<u32>(Op::Shl), static_cast<u32>(Op::Immediate), 16,
+        static_cast<u32>(Op::Sub), static_cast<u32>(Op::Cbuf), 0, 0x520,
+        static_cast<u32>(Op::Immediate), 15, static_cast<u32>(Op::And),
+        static_cast<u32>(Op::Add), static_cast<u32>(Op::Storage), 1};
+    const auto memory = [](u64 address) -> std::optional<u32> {
+        return address == 0x1000200f8ull ? 0x00501234u : 0u;
+    };
+    CHECK(EvaluateHandleProgram(code, 16, uniform, [&](u32 i) { return storage.at(i); }, memory) ==
+          0x00501234u);
+}
+
 TEST_CASE("NVN handle programs read the handle table from guest memory", "[nvn][shaders]") {
     using Op = Shader::HandleOp;
     const std::vector<u32> code{

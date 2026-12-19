@@ -1454,6 +1454,7 @@ struct Context::Impl {
         };
         std::vector<Entry> entries;
         std::vector<Mark> marks;
+        std::chrono::steady_clock::time_point ready_since{};
         bool batching{false};
     } submit_batch;
     void FlushSubmitBatch();

@@ -50,7 +50,7 @@ bool HasChain(const T* data, u32 count) {
 }
 
 template <typename T>
-const T* Copy(std::byte*& dst, const T* src, u32 count) {
+const T* Copy(std::byte*& dst, const T* src, size_t count) {
     static_assert(std::is_trivially_copyable_v<T> && alignof(T) <= 8);
     if (!count) {
         return nullptr;
@@ -560,6 +560,26 @@ void CommandStream::Drain() {
     if (auto* const stream = Impl::current) {
         stream->queue.Drain();
     }
+}
+
+bool CommandStream::QueueTemplate(const vk::DeviceDispatch& direct, VkCommandBuffer cmd,
+                                  VkDescriptorUpdateTemplate update_template, VkPipelineLayout layout,
+                                  std::span<const VkDescriptorBufferInfo> buffers,
+                                  std::span<const VkDescriptorImageInfo> images,
+                                  std::span<const VkBufferView> views) {
+    auto* const stream = Impl::current;
+    const size_t bytes = buffers.size_bytes() + images.size_bytes() + views.size_bytes();
+    if (!stream || &stream->direct != &direct || bytes == 0 || bytes > MAX_DATA ||
+        !direct.vkCmdPushDescriptorSetWithTemplateKHR) {
+        return false;
+    }
+    const auto fn = direct.vkCmdPushDescriptorSetWithTemplateKHR;
+    auto* dst = stream->queue.Record(
+        [=](const std::byte* p) { fn(cmd, update_template, layout, 0, p); }, bytes);
+    Copy(dst, buffers.data(), buffers.size());
+    Copy(dst, images.data(), images.size());
+    Copy(dst, views.data(), views.size());
+    return true;
 }
 
 void CommandStream::PushTemplate(vk::CommandBuffer cmd, VkDescriptorUpdateTemplate update_template,

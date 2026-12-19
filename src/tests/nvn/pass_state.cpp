@@ -111,6 +111,26 @@ TEST_CASE("NVN uniform lookup rechecks the live snapshot after drops and collisi
     CHECK(view.Find(0x9000, ~u64{0}) == missing);
     CHECK(view.DropAll() == 1);
     CHECK(view.Find(0x9000, 1) == missing);
+    CHECK(view.DropAll() == 0);
+}
+
+TEST_CASE("NVN uniform invalidation counts each live range only once",
+          "[nvn][pass_state][nvn-uniform]") {
+    Vulkan::Nvn::UniformSnapshotView view;
+    VideoCommon::Nvn::UniformSnapshot snap;
+    snap.ranges = {{0x1000, 0x1100, 0}, {0x9000, 0x9800, 0x100}};
+    snap.bytes.resize(0x900);
+    view.Reset(&snap, 5);
+    CHECK(view.Drop(0, 0x1000) == 0);
+    CHECK(view.Drop(0x9800, 0x9900) == 0);
+    CHECK(view.DropOverlapping({{0x1000, 0x1010}}) == 1);
+    CHECK(view.Drop(0x1000, 0x1100) == 0);
+    CHECK(view.Find(0x9000, 1) == 1);
+    CHECK(view.Drop(0x9700, 0x9801) == 1);
+    CHECK(view.DropAll() == 0);
+    CHECK(view.Layer(0x9000, snap.bytes.data(), 1) == 0);
+    view.Reset(&snap, 6);
+    CHECK(view.DropAll() == 2);
 }
 
 TEST_CASE("NVN uniform uploads are only reused for a live aligned range",
@@ -415,6 +435,20 @@ TEST_CASE("NVN pass state: a feedback scratch serves only what it copied", "[nvn
     REQUIRE_FALSE(cube.Covers({0, 3, 2, 6}));
     REQUIRE_FALSE(cube.Covers({1, 3, 1, 6}));
     REQUIRE_FALSE(cube.Covers({1, 3, 2, 7}));
+}
+
+TEST_CASE("NVN pass state: cube faces share one 2D source until invalidation",
+          "[nvn][pass_state]") {
+    using namespace Vulkan::Nvn;
+    FeedbackEpoch epoch;
+    FeedbackSnapshot<int> snapshot;
+    const auto source = std::make_shared<int>(1);
+    const SubresourceSpan slice{0, 1, 0, 1};
+    snapshot.Record(source, &epoch, epoch.value, slice);
+    CHECK(snapshot.Serves(source, &epoch, epoch.value, slice));
+    CHECK_FALSE(snapshot.Serves(source, &epoch, epoch.value, {0, 1, 0, 6}));
+    epoch.OnBarrier();
+    CHECK_FALSE(snapshot.Serves(source, &epoch, epoch.value, slice));
 }
 
 TEST_CASE("NVN pass state: a mip chain copies the freshly rendered mip, repeat draws do not",
@@ -912,6 +946,38 @@ TEST_CASE("NVN draw plan: collisions preserve separate images and merge repeated
     CHECK(plan.UseImage(images.back(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true) == 0);
     REQUIRE(plan.images.size() == 1);
     CHECK(plan.images.front().sample_only);
+}
+
+TEST_CASE("NVN draw plan tracks mirror uploads and image hazards per draw", "[nvn][pass_state]") {
+    using Vulkan::Nvn::DrawPlan;
+    using Vulkan::Nvn::Pool;
+    using Vulkan::Nvn::Storage;
+
+    Pool pool;
+    DrawPlan plan;
+    pool.backing = Pool::Backing::Imported;
+    plan.UseRange(&pool, 0, 128, false);
+    CHECK_FALSE(plan.mirror_ranges);
+    plan.Clear();
+    pool.backing = Pool::Backing::Mirror;
+    plan.UseRange(&pool, 0, 128, false, DrawPlan::RangeUse::NO_INFO, false, false, true);
+    CHECK_FALSE(plan.mirror_ranges);
+    plan.UseRange(&pool, 128, 128, false);
+    CHECK(plan.mirror_ranges);
+
+    const auto image = std::make_shared<Storage>();
+    plan.UseImage(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true);
+    CHECK_FALSE(plan.tracked_images);
+    plan.UseImage(image, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, true);
+    CHECK(plan.tracked_images);
+    plan.Clear();
+    CHECK_FALSE(plan.mirror_ranges);
+    CHECK_FALSE(plan.tracked_images);
+    plan.UseImage(image, VK_IMAGE_LAYOUT_GENERAL, true);
+    CHECK(plan.tracked_images);
+    plan.Clear();
+    plan.UseImage(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false, false, false, true);
+    CHECK(plan.tracked_images);
 }
 
 TEST_CASE("NVN draw plan: borrow only images pinned by this submission", "[nvn][pass_state]") {

@@ -663,6 +663,23 @@ TEST_CASE("nvn memory: mip chains and layers get one piece each", "[nvn]") {
     const Nvn::UploadPlan partial =
         Nvn::PlanStorageUpload(s, Nvn::TextureLevelOffset(s.desc, 2));
     REQUIRE(partial.pieces.size() == 2);
+
+    s.layers = 6;
+    const u64 limit = 4 * s.layout.layer_size + Nvn::TextureLevelOffset(s.desc, 2);
+    const auto layered = Nvn::PlanStorageUpload(s, limit);
+    REQUIRE(layered.pieces.size() == 18);
+    u64 end = 0;
+    for (size_t i = 0; i < layered.pieces.size(); ++i) {
+        const auto& piece = layered.pieces[i];
+        const auto& mip = plan.pieces[i % 4];
+        CHECK(piece.layer == i / 4);
+        CHECK(piece.level == mip.level);
+        CHECK(piece.guest_offset == (i / 4) * s.layout.layer_size + mip.guest_offset);
+        CHECK(piece.staging_size == mip.staging_size);
+        CHECK(piece.staging_offset == (end + 63) / 64 * 64);
+        end = piece.staging_offset + piece.staging_size;
+    }
+    CHECK(layered.staging_size == end);
 }
 
 TEST_CASE("nvn memory: ASTC blocks decode to RGBA8 on upload", "[nvn]") {

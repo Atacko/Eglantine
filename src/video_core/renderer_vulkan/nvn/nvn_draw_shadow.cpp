@@ -26,7 +26,7 @@ constexpr u64 MONITOR_MAX_ENTRY_BYTES = u64{32} << 20;
 
 }
 
-DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
+DrawContext::ShadowDecision DrawContext::ClassifyShadows(DrawPlan& plan) {
     ShadowDecision decision;
     decision.any =
         plan.shadow_candidates || (plan.raw_global && impl.try_storage_vram);
@@ -44,10 +44,12 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
         decision.any = true;
         return decision;
     }
-    for (const DrawPlan::RangeUse& use : plan.ranges) {
+    static_assert(MAX_LIVE_SHADOWS < 0xFF);
+    for (DrawPlan::RangeUse& use : plan.ranges) {
         if (use.pool->backing != Pool::Backing::Imported) {
             continue;
         }
+        use.shadow_index = NO_SHADOW;
         const u64 use_end = use.offset + use.size;
         for (u8 i = FirstShadow(*use.pool); i != NO_SHADOW; i = shadow_next[i]) {
             const Shadow& shadow = shadows[i];
@@ -57,7 +59,11 @@ DrawContext::ShadowDecision DrawContext::ClassifyShadows(const DrawPlan& plan) {
             decision.any = true;
             const bool inside = use.info_index != DrawPlan::RangeUse::NO_INFO &&
                                 use.offset >= shadow.begin && use_end <= shadow.end;
-            if (!inside) {
+            if (inside) {
+                if (use.shadow_index == NO_SHADOW) {
+                    use.shadow_index = i;
+                }
+            } else {
                 const bool mirror_ro =
                     shadow.mirror && use.shadowable && !use.write &&
                     use.info_index != DrawPlan::RangeUse::NO_INFO &&
@@ -202,6 +208,16 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             impl.stats.vram_write_bytes.fetch_add(pool->size, std::memory_order_relaxed);
         }
     }
+    const auto matching_shadow = [&](const DrawPlan::RangeUse& use) {
+        if (shadows.empty()) {
+            return shadows.size();
+        }
+        if (!allow_create && !plan.raw_global && use.shadow_index <= NO_SHADOW) {
+            return use.shadow_index == NO_SHADOW ? shadows.size()
+                                                 : static_cast<size_t>(use.shadow_index);
+        }
+        return FindShadow(*use.pool, use.offset, use.offset + use.size);
+    };
     const auto host_write_overlaps = [&](const DrawPlan::RangeUse& use) {
         for (const DrawPlan::RangeUse& other : plan.ranges) {
             if (&other != &use && other.write && other.pool == use.pool && !other.redirected &&
@@ -220,7 +236,7 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
             continue;
         }
         const u64 use_end = use.offset + use.size;
-        if (const size_t index = FindShadow(*use.pool, use.offset, use_end); index != shadows.size()) {
+        if (const size_t index = matching_shadow(use); index != shadows.size()) {
             serve_entry(use, shadows[index]);
             continue;
         }
@@ -318,8 +334,7 @@ void DrawContext::ApplyMirrors(DrawPlan& plan, bool allow_create) {
         if (!use.shadowable || use.write) {
             continue;
         }
-        const u64 use_end = use.offset + use.size;
-        if (const size_t index = FindShadow(*use.pool, use.offset, use_end); index != shadows.size()) {
+        if (const size_t index = matching_shadow(use); index != shadows.size()) {
             serve_entry(use, shadows[index]);
             continue;
         }
