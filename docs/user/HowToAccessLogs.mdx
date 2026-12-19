@@ -4,6 +4,13 @@ Use this when you need to review logs to investigate an issue or provide them to
 
 **[See here](https://evilperson1337.notion.site/How-to-Access-Logs-2b057c2edaf68105a281fe1688a332d4) for an illustrated guide.**
 
+Repeated unmapped memory writes are sampled by access type. The log includes the first
+1,000 occurrences and then one every 100,000. The number in parentheses starts at zero.
+For NVN titles the log reports the detected SDK buffer pool field offset. A nonzero offset
+means the emulator also writes the pool pointer into the guest buffer for direct reads.
+Missing texture messages include the shader, slot and pool information for the first
+few zero and nonzero texture IDs in each boot.
+
 ## Log locations
 
 The main log file is `eden_log.txt` in the application's `log` directory. Its parent data directory depends on the platform and whether a portable `user` directory is present:

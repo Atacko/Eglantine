@@ -23,6 +23,8 @@ namespace Core::NvnHle {
                                                std::span<const std::string> proc_names,
                                                std::span<const u64> tables, std::string_view name);
 
+[[nodiscard]] u32 SdkBufferPoolOffset(std::span<const u8> image, u64 address);
+
 [[nodiscard]] bool SdkTextureHandleNullForTextureZero(std::span<const u8> image, u64 address);
 
 }
