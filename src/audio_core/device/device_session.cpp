@@ -141,7 +141,7 @@ void DeviceSession::SetVolume(f32 volume) const {
 }
 
 u64 DeviceSession::GetStreamPlayedSampleCountForSaveState() const {
-    if (Core::Det::g_mode_requested) {
+    if (Core::Det::ModeActive()) {
         return det_played.load();
     }
     return stream ? stream->GetPlayedSampleCountForSaveState() : 0;
