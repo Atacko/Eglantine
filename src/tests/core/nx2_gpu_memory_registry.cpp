@@ -9,6 +9,7 @@
 
 #include "common/scope_exit.h"
 #include "core/hle/service/nvdrv/devices/nx2_stub_device.h"
+#include "core/savestate/enabled.h"
 
 TEST_CASE("NX2 sparse aliases cover the entire tile backing", "[nx2_memory]") {
     auto& registry = Service::Nvidia::Devices::Nx2GpuMemoryRegistry::Get();
@@ -111,6 +112,31 @@ TEST_CASE("NX2 listener replay orders sparse regions before pages and propagates
     SCOPE_EXIT {
         registry.RemoveListener(&order);
     };
+    const bool save_states_were_enabled = Core::SaveState::Detail::g_enabled;
+    SCOPE_EXIT {
+        Core::SaveState::Detail::g_enabled = save_states_were_enabled;
+    };
+
+    Core::SaveState::Detail::g_enabled = false;
+    CHECK(registry.AddListener(
+        &order, [](u64, u64, u64) { return true; }, [](u64, u64) {}, {},
+        [&](u64, u64, bool) {
+            order.push_back('s');
+            return false;
+        },
+        [&](u64, u64, u64) {
+            order.push_back('b');
+            return true;
+        },
+        [&](u64, u64, u64) {
+            order.push_back('t');
+            return true;
+        }));
+    CHECK(order == std::vector<char>{'s', 'b', 't'});
+    registry.RemoveListener(&order);
+
+    order.clear();
+    Core::SaveState::Detail::g_enabled = true;
     CHECK_FALSE(registry.AddListener(
         &order, [](u64, u64, u64) { return true; }, [](u64, u64) {}, {},
         [&](u64, u64, bool) {
