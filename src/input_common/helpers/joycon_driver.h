@@ -7,6 +7,8 @@
 #include <functional>
 #include <mutex>
 #include <span>
+#include <string>
+#include <string_view>
 #include <thread>
 
 #include "common/threadsafe_queue.h"
@@ -32,7 +34,7 @@ public:
     ~JoyconDriver();
 
     Common::Input::DriverResult RequestDeviceAccess(SDL_hid_device_info* device_info);
-    Common::Input::DriverResult InitializeDevice();
+    Common::Input::DriverResult InitializeDevice(const JoyconCallbacks& callbacks);
     void Stop();
 
     bool IsConnected() const;
@@ -44,7 +46,7 @@ public:
     ControllerType GetDeviceType() const;
     ControllerType GetHandleDeviceType() const;
     SerialNumber GetSerialNumber() const;
-    SerialNumber GetHandleSerialNumber() const;
+    bool IsConnectedAt(std::string_view path) const;
 
     Common::Input::DriverResult SetVibration(const VibrationValue& vibration);
     Common::Input::DriverResult SetLedConfig(u8 led_pattern);
@@ -62,13 +64,8 @@ public:
                                                std::span<MifareReadData> out_data);
     Common::Input::DriverResult WriteMifareData(std::span<const MifareWriteChunk> request);
 
-    void SetCallbacks(const JoyconCallbacks& callbacks);
-
     static Common::Input::DriverResult GetDeviceType(SDL_hid_device_info* device_info,
                                                      ControllerType& controller_type);
-
-    static Common::Input::DriverResult GetSerialNumber(SDL_hid_device_info* device_info,
-                                                       SerialNumber& serial_number);
 
 private:
     struct SupportedFeatures {
@@ -114,12 +111,13 @@ private:
     u8 leds{};
     ReportMode mode{};
     bool input_only_device{};
-    bool passive_enabled{};
+    std::atomic<bool> passive_enabled{};
     bool hidbus_enabled{};
     bool irs_enabled{};
     bool motion_enabled{};
     bool nfc_enabled{};
-    bool vibration_enabled{};
+    std::atomic<bool> vibration_enabled{};
+    bool keep_alive{};
 
     GyroSensitivity gyro_sensitivity{};
     GyroPerformance gyro_performance{};
@@ -136,16 +134,17 @@ private:
     ControllerType device_type{};
     ControllerType handle_device_type{};
     SerialNumber serial_number{};
-    SerialNumber handle_serial_number{};
+    std::string device_path;
     SupportedFeatures supported_features{};
 
-    Common::Input::DriverResult last_vibration_result{Common::Input::DriverResult::Success};
+    std::mutex vibration_mutex;
+    std::atomic<Common::Input::DriverResult> last_vibration_result{
+        Common::Input::DriverResult::Success};
     Common::SPSCQueue<VibrationValue> vibration_queue;
 
     mutable std::mutex mutex;
     std::jthread input_thread;
-    bool input_thread_running{};
-    bool disable_input_thread{};
+    std::atomic<bool> disable_input_thread{};
 };
 
 }

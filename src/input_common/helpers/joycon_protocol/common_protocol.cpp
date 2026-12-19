@@ -78,27 +78,26 @@ Common::Input::DriverResult JoyconCommonProtocol::GetSubCommandResponse(
     SubCommand sc, SubCommandResponse& output) {
     constexpr int timeout_mili = 66;
     constexpr int MaxTries = 10;
-    int tries = 0;
-
-    do {
-        int result = SDL_hid_read_timeout(hidapi_handle->handle, reinterpret_cast<u8*>(&output),
-                                          sizeof(SubCommandResponse), timeout_mili);
-
-        if (result < 1) {
-            LOG_ERROR(Input, "No response from joycon");
+    for (int tries = 0; tries < MaxTries; ++tries) {
+        const int result = SDL_hid_read_timeout(hidapi_handle->handle, reinterpret_cast<u8*>(&output),
+                                                sizeof(SubCommandResponse), timeout_mili);
+        if (result < 0) {
+            break;
         }
-        if (tries++ > MaxTries) {
-            return Common::Input::DriverResult::Timeout;
+        if (result > static_cast<int>(offsetof(SubCommandResponse, sub_command)) &&
+            output.input_report.report_mode == ReportMode::SUBCMD_REPLY &&
+            output.sub_command == sc) {
+            return Common::Input::DriverResult::Success;
         }
-    } while (output.input_report.report_mode != ReportMode::SUBCMD_REPLY &&
-             output.sub_command != sc);
-
-    return Common::Input::DriverResult::Success;
+    }
+    LOG_ERROR(Input, "No matching Joy-Con response for command {}", static_cast<u8>(sc));
+    return Common::Input::DriverResult::Timeout;
 }
 
 Common::Input::DriverResult JoyconCommonProtocol::SendSubCommand(SubCommand sc,
                                                                  std::span<const u8> buffer,
                                                                  SubCommandResponse& output) {
+    std::scoped_lock lock{hidapi_handle->report_mutex};
     SubCommandPacket packet{
         .output_report = OutputReport::RUMBLE_AND_SUBCMD,
         .packet_counter = GetCounter(),

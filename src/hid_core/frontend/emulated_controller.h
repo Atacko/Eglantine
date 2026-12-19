@@ -402,6 +402,7 @@ private:
     std::atomic<HID::NpadStyleIndex> npad_type{HID::NpadStyleIndex::None};
     std::atomic<HID::NpadStyleIndex> original_npad_type{HID::NpadStyleIndex::None};
     std::atomic<HID::NpadStyleIndex> npad_type_in_settings{HID::NpadStyleIndex::None};
+    std::atomic<bool> suspended_single{false};
     std::atomic<bool> connected_in_settings{false};
     std::atomic<HID::NpadStyleIndex> tmp_npad_type{HID::NpadStyleIndex::None};
     std::atomic<bool> tmp_is_connected{false};

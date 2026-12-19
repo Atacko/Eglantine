@@ -516,40 +516,26 @@ std::shared_ptr<SDLJoystick> SDLDriver::GetSDLJoystickByGamepadID(SDL_JoystickID
 }
 
 void SDLDriver::InitJoystick(SDL_JoystickID joystick_id) {
-    SDL_Joystick* sdl_joystick = SDL_OpenJoystick(joystick_id);
-    SDL_Gamepad* sdl_gamecontroller = nullptr;
-    int battery_percent = -1;
-    SDL_PowerState battery_state = SDL_POWERSTATE_UNKNOWN;
-
-    if (SDL_IsGamepad(joystick_id)) {
-        sdl_gamecontroller = SDL_OpenGamepad(joystick_id);
+    const auto vendor = SDL_GetJoystickVendorForID(joystick_id);
+    const auto product = SDL_GetJoystickProductForID(joystick_id);
+    if (vendor == 0x057e &&
+        ((Settings::values.enable_joycon_driver && (product == 0x2006 || product == 0x2007)) ||
+         (Settings::values.enable_procon_driver && product == 0x2009))) {
+        LOG_INFO(Input, "Leaving Nintendo device {:04X} to the native driver", product);
+        return;
     }
 
+    SDL_Joystick* sdl_joystick = SDL_OpenJoystick(joystick_id);
     if (!sdl_joystick) {
         LOG_ERROR(Input, "Failed to open joystick {}", joystick_id);
         return;
     }
 
-    battery_state = SDL_GetJoystickPowerInfo(sdl_joystick, &battery_percent);
-
+    SDL_Gamepad* sdl_gamecontroller =
+        SDL_IsGamepad(joystick_id) ? SDL_OpenGamepad(joystick_id) : nullptr;
+    int battery_percent = -1;
+    const auto battery_state = SDL_GetJoystickPowerInfo(sdl_joystick, &battery_percent);
     const auto guid = GetGUID(sdl_joystick);
-
-    if (Settings::values.enable_joycon_driver) {
-        if (guid.uuid[5] == 0x05 && guid.uuid[4] == 0x7e &&
-            (guid.uuid[8] == 0x06 || guid.uuid[8] == 0x07)) {
-            LOG_WARNING(Input, "Preferring joycon driver for device index {}", joystick_id);
-            SDL_CloseJoystick(sdl_joystick);
-            return;
-        }
-    }
-
-    if (Settings::values.enable_procon_driver) {
-        if (guid.uuid[5] == 0x05 && guid.uuid[4] == 0x7e && guid.uuid[8] == 0x09) {
-            LOG_WARNING(Input, "Preferring joycon driver for device index {}", joystick_id);
-            SDL_CloseJoystick(sdl_joystick);
-            return;
-        }
-    }
 
     auto renhdrum_pad = RenHDrumPad::Create(sdl_joystick, sdl_gamecontroller);
 
@@ -680,7 +666,9 @@ void SDLDriver::HandleGameControllerEvent(const SDL_Event& event) {
     }
     case SDL_EVENT_JOYSTICK_REMOVED:
         LOG_DEBUG(Input, "Controller removed with Instance_ID {}", event.jdevice.which);
-        CloseJoystick(SDL_GetJoystickFromID(event.jdevice.which));
+        if (auto* joystick = SDL_GetJoystickFromID(event.jdevice.which)) {
+            CloseJoystick(joystick);
+        }
         break;
     case SDL_EVENT_JOYSTICK_ADDED:
         LOG_DEBUG(Input, "Controller connected with device index {}", event.jdevice.which);
