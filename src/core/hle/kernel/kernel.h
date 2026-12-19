@@ -173,6 +173,8 @@ public:
 
     std::jthread RunOnHostCoreThread(std::string&& thread_name, std::function<void()> func);
 
+    void RunOnGuestCoreThread(std::function<void()> func);
+
     KObjectNameGlobalData& ObjectNameGlobalData();
 
     KMemoryManager& MemoryManager();

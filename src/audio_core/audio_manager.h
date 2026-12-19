@@ -40,6 +40,8 @@ public:
 
     void SetEvent(Event::Type type, bool signalled);
 
+    void RunManagerNow(Event::Type type);
+
 private:
     bool needs_update{};
     Event events{};

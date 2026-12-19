@@ -17,6 +17,7 @@
 #include "common/logging.h"
 #include "common/scope_exit.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/nvdrv/core/container.h"
 #include "core/hle/service/nvdrv/core/syncpoint_manager.h"
@@ -152,6 +153,7 @@ NvResult nvhost_ctrl::IocCtrlEventWait(IocCtrlEventWaitParams& params, bool is_a
     const auto check_failing = [&]() {
         if (events[slot].fails > 2) {
             VideoCommon::Nx2GpuLatency::NoteGuestWait();
+            Core::Det::GpuWaitPoint(system, "nvhost-ctrl-wait");
             {
                 auto lk = system.StallApplication();
                 host1x_syncpoint_manager.WaitHost(fence_id, target_value);

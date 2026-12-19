@@ -1,0 +1,313 @@
+---
+title: NX2 Determinism Log
+---
+
+# Determinism log
+
+The determinism log checks whether two runs of the same game executed the same guest work. At
+every guest present it writes one line with hashes of the application's state. Compare two
+logs line by line: the first line that differs is the first present where the runs diverged.
+The column that differs says what diverged.
+
+It is written for single-core runs (`--singlecore`, or `use_multi_core=false`). There, all
+guest cores run in turn on one host thread, so the order of SVCs and thread switches is a
+function of executed instructions. In multicore mode the log still works, but the SVC/IPC order
+and the thread contexts depend on host thread timing, so two runs always differ. The log's
+header line records which mode was used.
+
+With none of the variables below set, each hook costs one cached bool check.
+
+## Variables
+
+| Variable | Value | Effect |
+| --- | --- | --- |
+| `EDEN_NX2_DET_LOG` | file path | One line per present (format below) |
+| `EDEN_NX2_DET_LOG_MEM` | `none`, `sampled`, `sampled:<N>`, `full` | How much guest memory to hash per present. Default `sampled:256`. `sampled` skips pages the host has paged out, so its `data`, `heap` and `gpu` hashes can differ under host memory pressure; `full` reads every page (slow, and it brings never-touched pages into memory) |
+| `EDEN_NX2_DET_TRACE` | file path | Every application SVC and IPC request, one line each, in guest order |
+| `EDEN_NX2_DET_TRACE_RANGE` | `<a>-<b>` or `<a>` | Write trace records only while the present counter is in `a..b` |
+| `EDEN_NX2_DET_TRACE_MAX` | record count | Stop writing trace records after this many. Default 5000000 |
+| `EDEN_NX2_DETERMINISTIC` | `1` | Deterministic mode (below). Single-core and Vulkan only; ignored with a warning otherwise |
+| `EDEN_NX2_DETERMINISTIC_STALL_MS` | milliseconds | In deterministic mode, how long a host-thread service may take to answer, a GPU window may take to finish, or the CPU thread may wait for the GPU outside a window, before the run gives up on determinism and goes on. Default 5000, from 1 to 3600000 |
+| `EDEN_NX2_DETERMINISTIC_REPLY_US` | microseconds | In deterministic mode, the guest time between a request to a host-thread service and its reply reaching the client (more if the service paces it). Default 0, at most 10000000 |
+| `EDEN_NX2_DETERMINISTIC_GPU_US` | microseconds | In deterministic mode, the guest-time period of the GPU publish event. Default 500, from 50 to 1000000. Values outside these ranges are clamped |
+| `EDEN_NX2_DET_TRACE_SLICES` | `<from_ns>-<to_ns>` | With `EDEN_NX2_DET_TRACE`, also write a `slice` record for every guest thread run slice that starts in this guest-time window (in nanoseconds; still limited by the trace range). Keep the window short: a slice is a few microseconds |
+| `EDEN_NX2_DET_TRACE_HOST` | `1` | Also trace host threads waking guest threads (`hostwake` records). Their position in the trace is host-timed, so two traces differ there by design; use it to name the host thread behind a divergence |
+
+## Log line
+
+```
+present=812 tick=1520040960 on_core=1 threads=41 regs=... map=... data=... heap=... gpu=... svc=... nsvc=2210 ipc=... nipc=35 pending=0 dropped=0 mem_bytes=36700160
+```
+
+| Field | Meaning |
+| --- | --- |
+| `present` | Present counter (`Core::g_nx2_present_count`, both the `nx2:vi2` and the NVN HLE present paths) |
+| `tick` | Guest tick (`CoreTiming::GetClockTicks`); in single-core it comes from executed cycles |
+| `on_core` | 1 when the present ran on the guest core thread. 0 means a host service thread (for example the `am:video` workers) or multicore: then the hashes race the running guest |
+| `threads`, `regs` | Thread count and a hash of every application thread, sorted by thread id: id, priority, state, and the saved context (X0-X28, FP, LR, SP, PC, PSTATE, V0-V31, FPCR, FPSR, TPIDR). The thread that presents through NVN HLE is read live from its core |
+| `map` | Hash of the memory layout: base, size, state, permission and attributes of every mapped block |
+| `data` | Every page of every module's `.data` and `.bss` (`CodeData`, `AliasCodeData`), every present |
+| `heap` | Other readable, non-code memory that is not device-shared or GPU-accessible: heap, stacks, TLS, shared memory. Host service threads write reply buffers here while the guest waits, so in deterministic mode two runs can differ at a single present and agree again at the next; the run has diverged only if `svc`, `ipc`, `regs` or `data` differ too |
+| `gpu` | Device-shared or GPU-accessible memory. The GPU writes it from its own thread, so it can diverge before anything else, and in deterministic mode it can differ at a single present like `heap` |
+| `svc`, `nsvc` | Running hash and count of the application's SVCs since the previous present: number, thread id, the 8 argument registers on entry and on return |
+| `ipc`, `nipc` | Running hash and count of the application's HLE IPC requests since the previous present: service, command, type, result, the first 16 request words and the first 16 reply words |
+| `pending`, `dropped` | IPC records still waiting for their sender's SVC, and records dropped because over 256 waited |
+| `mem_bytes` | Bytes hashed for this line |
+| `stalls` | Deterministic mode only: host requests that took longer than `EDEN_NX2_DETERMINISTIC_STALL_MS`, GPU windows that did not finish in that time, and windows the GPU thread opened itself because the CPU thread waited that long for it outside a window, so far in this boot (from the first one on, the run is not deterministic) |
+
+The header line records `multicore=` and `deterministic=` (whether `EDEN_NX2_DETERMINISTIC` is
+in effect); the trace starts with a `# eglantine det-trace v1 deterministic=` line.
+
+Hashes are CityHash64 and reset at each present, so a difference stays local to one line.
+
+### Memory modes
+
+Hashing all guest memory (several GB) at every present costs hundreds of milliseconds, so the
+default is a sample:
+
+- `sampled:<N>` hashes `.data`/`.bss` in full and, of the rest, the 64 KiB chunks whose index
+  is `present % N`. All memory is covered once every `N` presents, and the chunks chosen depend
+  only on addresses and the present number, so two runs hash the same chunks. A write is seen
+  up to `N` presents late, or not at all if it is undone before its chunk comes round. With
+  several GB mapped, the default `N=256` hashes a few tens of MB per present.
+- `full` hashes every readable non-code page every present. Use it with a short run, or to
+  narrow down a divergence that `sampled` found.
+- `none` skips memory (thread contexts and SVC/IPC only).
+
+## Trace
+
+The trace has one line per record:
+
+```
+p=812 tick=1520033211 ns=48641062752 svc=18 t=88 in=...,... out=...,...
+p=812 tick=1520035002 ns=48641120064 ipc=nx2:vi2:229 type=16 t=88 res=0 req=...,... rsp=...,...
+p=812 tick=1520040960 ns=48641310720 present
+```
+
+In deterministic mode two more record types can appear:
+
+```
+p=0 tick=3610210 ns=115526720 gpub=idle win=41 work=3 pend=0 sp=5:2c,9:11
+p=0 tick=3610980 ns=115551360 hostwake core=3 from=FS running=0
+p=0 tick=3611002 ns=115552064 skip to=115560000 event=det:GpuPublish
+p=0 tick=3611050 ns=115553600 hostwake sched=nx2:vi2 buffer release at=115600000 from=gpu
+```
+
+- `gpub`: a GPU window (below) that ran work or moved a guest syncpoint. A window opened while
+  the CPU thread waited 20 ms of host time for a reply (`host-wait`, only in slow runs) has no
+  record of its own: its work and syncpoints are reported by the next window, so a slow and a
+  fast run trace the same. `gpub=` names the
+  publish point (`publish`, `idle`, `host-reply`, `host-wait`, `nx2-syncpt-poll`, `nx2-present`,
+  `blocking-command`, `sync-operation`, `nx2-back-thread`, `nvhost-ctrl-wait`), `win` the window number, `work` the
+  commands and channel resumes it ran, `pend` whether channels still wait on semaphores, and
+  `sp` the guest syncpoints it moved as `id:value` (hex), the values the guest sees from then on.
+  `tick` is the guest tick the window ran at.
+- `hostwake` (only with `EDEN_NX2_DET_TRACE_HOST=1`): a host thread woke a guest thread on
+  `core`; `from` is the host thread (the host service process, `gpu`, or `host`), `running` a
+  hex mask of the cores running a guest thread at that moment (a racy hint). With `running=0`
+  guest time was frozen; otherwise the wake landed at a host-timed point of those threads.
+  Written when it happens, so these lines are host-timed.
+- `skip` (same switch): every core was idle and guest time jumped to `to`, the time of the next
+  CoreTiming event `event`. Written on the CPU thread, so its position is deterministic; a
+  differing `to` names an event whose time depends on the host.
+- `slice core=<n> t=<thread> cyc=<cycles> pc=<pc> lr=<lr> hr=<halt> dc=<downcount>` (`EDEN_NX2_DET_TRACE_SLICES`):
+  a guest thread ran one slice on core `n`; `cyc` is the number of instructions it ran (the change
+  in the executed-instruction count: one CPU cycle per six instructions, `rem` holds the rest; the
+  trace's `tick` is the guest counter, a different unit), `pc`/`lr` where it stopped, `hr` the halt reasons it stopped for (0: its budget ran
+  out) and `dc` the budget (CoreTiming downcount) it started with. Written on
+  the CPU thread after the slice, with `ns` the guest time at the slice's end (the window above
+  picks slices by their start time), so the first slice whose `cyc`
+  differs between two runs is the first place guest code took a different path.
+- `sched hp core=<n> prev=<t> new=<t> tick=<ticks>` and `sched yieldm t=<t> ...`
+  (`EDEN_NX2_DET_TRACE_SLICES`, same window): a core's highest-priority thread changed, and a
+  yield with core migration (`SleepThread(-1)`) decided (`next` is the thread queued next, `sugg`
+  a migrated thread, `count` the process schedule count, `skip` when the yield did nothing).
+  ` host=1` marks a decision made on a host thread. Use them when two runs have the same slices
+  but a different thread runs next.
+- `hostwake gpuwin work= req= t= stage= waited_ms= sp=` (same switch): a GPU window opened while
+  the CPU thread waited for a held host reply (after 20 ms of host time) ran GPU work; `req` is the
+  held request and `sp` the guest syncpoints moved since the last traced window. Host-timed (only
+  slow runs have it) and dropped by the `hostwake` filter; the run log's 10 s window report also
+  counts these windows.
+- `hostwake sched=` (same switch): a host thread scheduled CoreTiming event `sched` for guest
+  time `at`. Such an event's time (when relative to "now") and its order among events of the
+  same time depend on when the host thread ran. Host-timed like `hostwake`, and dropped by the
+  same filter.
+
+`ns` is guest time in nanoseconds, about one emulated CPU cycle per step; `tick` (the guest
+counter) moves only every ~32 ns, so a small drift shows in `ns` long before it shows in `tick`.
+IPC records end with `buf=`, a hash of the bytes the handler wrote to the client's output
+buffers (absent when it wrote none), and, for `nvdrv` ioctls, `note=` with the ioctl
+(`io1`/`io2`/`io3`, file descriptor, command) and the first 64 bytes of each output buffer.
+SVC and IPC records also carry `rem`, the instructions counted short of the next CPU cycle in
+deterministic mode (0 to 5; six instructions make one cycle): `ns` and `rem` together pin guest
+time to the instruction. The same `rem` with `ns` one apart means a whole cycle came from
+somewhere other than executed instructions (a time skip); a different `rem` means a different
+number of instructions ran.
+
+IPC requests are often handled on a host service thread (FS, nvservices, audio, vi), while the
+guest core keeps running other threads. So that the order does not depend on that thread's
+timing, an IPC record is written just before the record of its sender's next SVC (the send that
+carried it, once it returns), not when the service handled it.
+
+The trace is flushed every 4096 records and every half second on a timer, so a run that hangs
+still leaves its last records. In deterministic mode the emulator log also gets an error line,
+at most every 10 s, when guest time has not moved for a second or no guest thread has run for
+two seconds: it lists the last idle-path branch, the next CoreTiming event, the held and pending
+host requests, each core's state and every application thread's state and wait reason.
+
+Compare two traces of the same present range to find the first differing record. Its service
+or SVC names the host channel that leaked into the guest.
+
+Only the application process is recorded. NVN HLE calls (`EDEN_NX2_NVN_HLE`) do not go through
+SVCs and are not in the stream; their present is.
+
+## Deterministic mode
+
+Even single-core, guest time is not a function of executed instructions alone. Six service
+processes (audio, FS, ldn, nvservices, bsdsocket, vi) answer requests on host threads, and so does
+`am` once it starts its `am:video` workers (outside deterministic mode, below). While a guest thread waits for such a reply and no
+other guest thread can run, the single-core idle loop used to add 1000 ticks per pass, so guest
+time moved on by an amount that depended on how fast the host answered. Two runs then diverge at the first FS request.
+
+With `EDEN_NX2_DETERMINISTIC=1` (with `--singlecore` and the Vulkan renderer):
+
+- A guest thread's synchronous request to a server that runs on host threads gets a fixed guest
+  time for its reply when it is queued: now plus `EDEN_NX2_DETERMINISTIC_REPLY_US` (default 0).
+  The server's reply does not wake the client; the CPU thread does, from a CoreTiming event at
+  that guest time. If the server has not answered by then, no guest instruction runs and guest
+  time stays put until it has; guest-core service threads (host code) keep running, since the
+  server may need one of them to answer. So the client becomes runnable at the same guest instant
+  in every run, also when other guest threads run meanwhile. A session opened on such a server's port counts as host-served
+  from the moment the client connects, so its first request is held too. A request the server
+  defers until a guest event, or one dropped by a session close, is released then (still
+  host-timed).
+- What the server writes into the client's output buffers is held with the reply and written to
+  guest memory right before the client wakes. Written when the server got there, other guest
+  threads could see the data at a host-timed moment.
+- Output buffers start zeroed in deterministic mode: an `nvdrv` ioctl or a CMIF out-buffer
+  handler that writes less than the whole buffer would otherwise send host heap bytes to the
+  guest.
+- A server can ask for more guest time for a reply. The FS storage read pacing (Age of
+  Imprisonment 100 MB/s, other Switch 2 titles unpaced, `EDEN_NX2_FS_READ_MBPS`) uses this: a read
+  is answered no sooner than the storage is free in guest time, and keeps it busy for
+  size/rate after that, instead of sleeping on the host clock.
+- When every core is idle, guest time jumps straight to the next scheduled CoreTiming event
+  (which includes the reply events above) instead of advancing in 1000-tick steps. A core that
+  claims work again with no thread run and no host wake since its last claim is ignored once as a
+  stale hint.
+- A request unanswered after `EDEN_NX2_DETERMINISTIC_STALL_MS` is given up on and logged as an
+  error naming the service, the command, the server thread and how far it got (still queued, in
+  its handler, or handler returned without a reply), so a server that waits on the guest cannot
+  hang the emulator; its reply then wakes the
+  client directly. Such a run is no longer deterministic (the log's `stalls` field says so). After
+  20 ms of host time the wait also opens GPU windows (the server may wait for the GPU; not
+  deterministic if those wake other guest threads). The log reports every 10 s how often and how
+  long the CPU thread waited for replies.
+- Guest time counts executed instructions exactly. The single-core scheduler makes one tick of
+  every six instructions; it used to round each JIT run down on its own (and count at least one
+  tick per run), so the same instructions gave a different time when a run was cut in two. The
+  remainder now carries over.
+- A host thread that wakes a guest thread no longer interrupts a core: no JIT stop in the
+  middle of the running thread's slice and no interrupt flag (which made the core skip a run or
+  end one early, depending on when the host acted). The CPU thread requests scheduling on every
+  core's turn anyway and picks the woken thread up there; its scheduler state still changes when
+  the host thread acts.
+- GPU strict alternation: the GPU thread runs only in windows that the CPU thread opens and
+  waits for with guest time frozen. A window runs every queued command and every channel that can
+  resume, then waits for the host GPU and the fence callbacks, and polls the channels once more.
+  Windows open from a CoreTiming event every `EDEN_NX2_DETERMINISTIC_GPU_US` of guest time, at
+  the `nx2:gsv` syncpoint poll, when every core is idle (these three not while a host request has
+  not reached its reply time with the reply in hand: its server may still queue GPU work), when the
+  client of a host-thread request resumes (so it sees the same GPU state however fast the host
+  answered), while the CPU thread has waited 20 ms of host time for a host reply (its server may
+  wait for the GPU; not deterministic if the window wakes other guest threads), and where the CPU thread waits for the GPU
+  (blocking GPU commands, GPU sync operations, the `nx2:vi2` present's frame fence, the back-thread
+  wait, an `nvhost-ctrl` host wait). Syncpoint increments and their guest page, events the GPU
+  signals, semaphore and query writes, downloads and GPU timestamps therefore land at the same
+  guest tick in every run. The present's frame-fence wait sleeps in the guest in 1 ms guest-time
+  slices (at most 15 s of guest time) instead of on wall-clock deadlines. Host service threads
+  that wait for the GPU wait for the CPU thread's next window.
+- A server that runs on a guest core and asks for worker threads (`am`, which also serves
+  `nx2:gsv`, `nx2:vi2` and the video decoder, starts two when the game opens a video decoder)
+  gets guest-core service threads instead of host threads. With host workers, the first movie
+  froze the game: a present or decoder request handled on a host worker waits for GPU windows,
+  timer events and other guest-side progress that only the CPU thread's guest time brings, while
+  the held reply kept guest time frozen, so every such request ran into the stall timeout. On
+  guest cores those waits use the deterministic paths (GPU windows, guest-time sleeps), and a
+  blocking present still leaves a worker free for the decoder.
+- Audio out runs on guest time. The played-sample count that the 5 ms `AudioOutSampleTick`
+  event reads comes from frames appended and guest time elapsed (48 kHz) instead of from the host
+  sink, and that tick releases played buffers itself (signalling the buffer event) on the CPU
+  thread; the audio manager's host thread no longer releases buffers in this mode. Before, the
+  release came from the host audio thread at a host-timed point, and `GetReleasedAudioOutBuffers`
+  answered with a different count in two runs. Host sound still plays from the sink.
+- A CoreTiming event that a host thread schedules relative to "now" is placed relative to the
+  guest time of the request that thread is serving (its held reply's time), or to the current
+  guest time when it serves none, instead of to whatever guest time the CPU thread has reached.
+- A request whose reply is already due when it is registered holds guest code from then on, not
+  from the reply event's turn, so no guest thread runs ahead while the server works.
+- While a held reply keeps guest code from running, the round-robin still visits every core
+  (so guest-core service threads can answer), but it resumes at the first core whose guest turn
+  it skipped once the hold ends. Before, how many turns the wait took depended on host speed, and
+  the guest slices after a host reply ran in a different core order.
+- A guest thread's exit is finished (thread signalled, waiters woken) on the CPU thread between
+  guest turns, as soon as the thread runs on no core, instead of on the kernel's host worker
+  thread, which woke the waiters at a host-timed point.
+- `nx2:vi2` presents are paced to the vblank on guest time, as in multicore mode. The
+  single-core path measured the gap to the next vblank on the host clock and slept the presenting
+  thread that long, so the present returned at a host-dependent guest time.
+- Every hold on a host reply first goes once around all cores before the reply is applied.
+  Switching to a thread can finish an SVC it waited in (its return path runs then); with a fast
+  server the reply used to be applied before the rotation reached the other cores, with a slow one
+  after, so threads continued in a different order.
+- Trace records `sched sw core= from= to=` / `sched sw-retry` (thread switches) and `sched hreq`,
+  `hready`, `hhold`, `happly` (host request queued, answered on the host, holding, applied) are
+  written in the `EDEN_NX2_DET_TRACE_SLICES` range.
+- While a host reply is held, CoreTiming events do not run. Events due at the same guest time
+  (timer wakes) ran before or after the reply's wake depending on how long the server took; now
+  the reply's client is woken first and the events run at the next turn. `skip` records with no
+  time jump are no longer written.
+- Movie decoding (`nx2:vdec`): every request that hands the decode thread work (submit, release,
+  flush) or reads its output waits until that thread has done all it can, so decoded frames, image
+  writes and the frame syncpoint land at the request's guest time. The decode thread fills an image
+  only once its release fence is reached (checked at request time, not polled for 100 ms of host
+  time), and frame dropping and the large-movie (Mario Kart World) and video-playing (Yoshi)
+  checks use guest time.
+- A GPU channel waiting on a semaphore releases delayed fences on every poll instead of once per
+  millisecond of host time, so which window the release lands in does not depend on host speed.
+- Fastmem is off, so guest memory access does not go through host page faults. With it on, one
+  run pair stopped a JIT block 22 cycles apart on the same cycle budget (present 1219). Whether
+  fastmem caused that is not proven, and runs still differ elsewhere.
+- Host-thread servers FS, ldn, nvservices and bsdsocket start one at a time at boot, each
+  reaching its request loop before the next starts; audio and vi, whose setup waits for
+  guest-core servers, start after those are made. Started together, their kernel objects and
+  thread IDs came in a host-timed order: the same service thread had a different ID in each run.
+- If a window does not finish in `EDEN_NX2_DETERMINISTIC_STALL_MS` (for example the GPU waits for
+  something only guest code would do), the guest goes on while the GPU finishes; if the CPU thread
+  stops moving that long while GPU work waits (it waits for the GPU somewhere that opens no
+  window), the GPU thread opens a window itself. Both are logged and counted in `stalls`. The log
+  reports every 10 s how many windows ran and how long they took.
+- The guest's wall clock is a function of guest time: 2026-01-01 00:00:00 UTC (plus the custom RTC
+  offset, if one is set) plus the guest seconds elapsed. The system time seeded at boot, the
+  steady clock's base time and the time services' wall-clock reads use it instead of the host's
+  wall-clock seconds, which differ from run to run (and split runs when a second boundary fell
+  between them). The steady-clock update runs on the CPU thread at its CoreTiming time.
+- Audio in from the microphone (the raw input device or the default source) returns silence: what the host
+  device captured is not reproducible.
+- The `hwacod` Opus service writes its output, the completion record and the ring's write index
+  into guest memory, and signals its event, together with the reply, at the reply's guest time.
+- Compute pipelines are rebuilt and their preloaded variants swapped in at a point that does not
+  depend on how far the background build got: rebuilds are synchronous and a ready variant is
+  used when it is present.
+
+The GPU no longer overlaps guest code, so this mode is slower than plain single-core. Turn off
+asynchronous shader compilation for comparable runs: draws skipped while a pipeline compiles
+depend on host speed.
+
+Not covered yet: wakes from host threads that are not replies to synchronous requests (vsync
+composed on the vi thread, audio in, event signals from the FS and nvservices threads, deferred
+replies) still land at host-timed points; which of a host server's threads takes a request is
+host-timed (no guest-visible effect seen); CoreTiming events
+that host threads schedule (traced as `hostwake sched=`) have host-timed times and order; NVN HLE
+paths are not gated.
