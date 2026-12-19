@@ -3872,7 +3872,7 @@ std::string ApplySaveStateImpl(
                 object->fence_seq.store(sync.fence_seq);
                 if (sync.fence_seq == 0) {
                     im.sink.ClearSync(sync.serial);
-                } else if (sync.fence_seq != SYNC_SIGNALED_WITHOUT_FENCE &&
+                } else if (sync.fence_seq == SYNC_SIGNALED_WITHOUT_FENCE ||
                            sync.fence_seq <= saved.completed_seq) {
                     im.sink.RestoreCompletedSync(sync.serial);
                 }
@@ -4755,8 +4755,8 @@ std::string Recorder::ApplyFreshSaveState(
         for (const RecorderSaveState::Sync& sync : saved.syncs) {
             if (SyncObject* object = im.syncs.Get(sync.serial)) {
                 object->fence_seq.store(sync.fence_seq);
-                if (sync.fence_seq != 0 && sync.fence_seq != SYNC_SIGNALED_WITHOUT_FENCE &&
-                    sync.fence_seq <= saved.completed_seq) {
+                if (sync.fence_seq == SYNC_SIGNALED_WITHOUT_FENCE ||
+                    (sync.fence_seq != 0 && sync.fence_seq <= saved.completed_seq)) {
                     im.sink.RestoreCompletedSync(sync.serial);
                 }
             }
