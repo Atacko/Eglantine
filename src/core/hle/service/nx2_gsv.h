@@ -1106,7 +1106,7 @@ private:
                     region.cpu_address, *region.pages, Kernel::KMemoryState::IoMemory))) {
                 LOG_ERROR(Service, "nx2:gpu could not unmap GPU-only backing {:#x}+{:#x}",
                           region.cpu_address, region.size);
-                return false;
+                return true;
             }
             region.pages->Close(system.Kernel());
             m_gpu_only_bytes -= region.size;

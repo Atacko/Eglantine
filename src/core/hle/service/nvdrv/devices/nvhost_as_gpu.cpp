@@ -82,7 +82,8 @@ NvResult nvhost_as_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> i
                         },
                         [this](u64 gpu_address, u64 cpu_address, u64 size) {
                             return Nx2SparseTile(gpu_address, cpu_address, size);
-                        })) {
+                        }) &&
+                    Core::SaveState::Enabled()) {
                     RollbackNx2Init();
                     return NvResult::MemoryMapFailed;
                 }
