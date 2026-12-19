@@ -1842,7 +1842,8 @@ static void DecompressBlock(std::span<const u8, 16> inBuf, const u32 blockWidth,
 }
 
 void Decompress(std::span<const uint8_t> data, uint32_t width, uint32_t height, uint32_t depth,
-                uint32_t block_width, uint32_t block_height, std::span<uint8_t> output, bool srgb) {
+                uint32_t block_width, uint32_t block_height, std::span<uint8_t> output, bool srgb,
+                bool parallel) {
     const u32 rows = Common::DivideUp(height, block_height);
     const u32 cols = Common::DivideUp(width, block_width);
 
@@ -1870,9 +1871,12 @@ void Decompress(std::span<const uint8_t> data, uint32_t width, uint32_t height, 
     };
 
     constexpr u64 INLINE_TEXELS = 32 * 32;
-    if (depth == 1 && static_cast<u64>(rows) * cols * block_width * block_height <= INLINE_TEXELS) {
-        for (u32 y = 0; y < rows; ++y) {
-            decode_row(0, y);
+    const u64 texels = static_cast<u64>(rows) * cols * block_width * block_height;
+    if (!parallel || (depth == 1 && texels <= INLINE_TEXELS)) {
+        for (u32 z = 0; z < depth; ++z) {
+            for (u32 y = 0; y < rows; ++y) {
+                decode_row(z, y);
+            }
         }
         return;
     }

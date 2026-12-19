@@ -27,6 +27,7 @@
 #include "core/core.h"
 #include "core/device_memory.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/cpu_manager.h"
 #include "core/hardware_properties.h"
 #include "core/hle/kernel/init/init_slab_setup.h"
@@ -204,7 +205,17 @@ struct KernelCore::Impl {
 
     void CloseServices() {
         std::scoped_lock lk{server_lock};
-        server_managers.clear();
+        if (is_shutting_down.load(std::memory_order_relaxed)) {
+            server_managers.clear();
+            return;
+        }
+        std::erase_if(server_managers, [](const auto& manager) {
+            if (!manager->HasGuestWorkers()) {
+                return true;
+            }
+            manager->RequestStop();
+            return false;
+        });
     }
 
     void InitializePhysicalCores() {
@@ -977,6 +988,7 @@ static std::jthread RunHostThreadFunc(KernelCore& kernel, KProcess* process, std
 
     return std::jthread([&kernel, thread, thread_name_{std::move(thread_name)}, func_{std::move(func)}] {
         Common::SetCurrentThreadName(thread_name_.c_str());
+        Core::Det::SetThreadTag(thread_name_.c_str());
 
         kernel.RegisterHostThread(thread);
 
@@ -1006,6 +1018,25 @@ std::jthread KernelCore::RunOnHostCoreThread(std::string&& thread_name,
     KProcess* process = GetCurrentProcessPointer(*this);
 
     return RunHostThreadFunc(*this, process, std::move(thread_name), std::move(func));
+}
+
+void KernelCore::RunOnGuestCoreThread(std::function<void()> func) {
+    constexpr s32 ServiceThreadPriority = 16;
+    constexpr s32 ServiceThreadCore = 3;
+    KProcess* process = GetCurrentProcessPointer(*this);
+
+    KScopedResourceReservation thread_reservation(*this, process, LimitableResource::ThreadCountMax);
+    ASSERT(thread_reservation.Succeeded());
+
+    KThread* thread = KThread::Create(*this);
+    ASSERT(R_SUCCEEDED(KThread::InitializeServiceThread(
+        System(), thread, std::move(func), ServiceThreadPriority, ServiceThreadCore, process)));
+
+    thread_reservation.Commit();
+
+    KThread::Register(*this, thread);
+
+    ASSERT(R_SUCCEEDED(thread->Run(*this)));
 }
 
 void KernelCore::RunOnGuestCoreProcess(std::string&& process_name, std::function<void()> func) {

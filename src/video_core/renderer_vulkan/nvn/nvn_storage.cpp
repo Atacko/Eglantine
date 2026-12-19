@@ -564,7 +564,9 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
     if (!will_overwrite && StorageCurrent(s, seq, scaled_ok)) {
         return false;
     }
-    if (s.sparse && s.image && !will_overwrite && s.checked_seq == seq && !s.sparse->HasWork()) {
+    const bool terrain = s.sparse && mario_kart_world && IsMkwTerrainMap(s);
+    if (!terrain && s.sparse && s.image && !will_overwrite && s.checked_seq == seq &&
+        !s.sparse->HasWork()) {
         return false;
     }
     if (!(scaled_ok && !will_overwrite && s.HasNewerTwin()) && !EnsureImage(s)) {
@@ -583,6 +585,22 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
         if (s.checked_seq != seq) {
             VerifySparse(s);
             s.checked_seq = seq;
+        }
+        if (terrain) {
+            const auto it = storage_index.find(s.pool_serial);
+            if (it != storage_index.end() && it->second.write_gen != s.pool_gen_seen) {
+                const auto& index = it->second;
+                const u64 end = s.pool_offset + s.layout.size;
+                for (auto img = index.images.lower_bound(index.ScanFrom(s.pool_offset));
+                     img != index.images.end() && img->first < end; ++img) {
+                    const Storage& src = *img->second;
+                    if (!src.sparse && src.image && src.gpu_write_gen > s.sync_gen &&
+                        src.host.format == s.host.format && img->first + src.layout.size > s.pool_offset) {
+                        return true;
+                    }
+                }
+                s.pool_gen_seen = index.write_gen;
+            }
         }
         return s.sparse->HasWork();
     }
@@ -1180,7 +1198,7 @@ void Context::Impl::MapVirtualNow(u64 pool_serial, const std::vector<VC::Virtual
 
 void Context::Impl::VerifySparse(Storage& s) {
     SparseBacking& sparse = *s.sparse;
-    if (s.origin == StorageOrigin::Gpu) {
+    if (s.origin == StorageOrigin::Gpu && !mario_kart_world) {
         return;
     }
     const auto pool_it = pools.find(s.pool_serial);
@@ -1315,7 +1333,10 @@ bool Context::Impl::SparseShareEnabled() {
     return *sparse_share_enabled;
 }
 
-std::span<Context::Impl::SparseUser> Context::Impl::SparseVirtualUsers(u64 physical_serial) {
+void Context::Impl::NotifySparseWrite(u64 address, u64 size) {
+    if (size == 0 || size > ~u64{0} - address) {
+        return;
+    }
     if (sparse_users_dirty) {
         sparse_physical_users.clear();
         for (const u64 serial : sparse_virtual_pools) {
@@ -1323,22 +1344,51 @@ std::span<Context::Impl::SparseUser> Context::Impl::SparseVirtualUsers(u64 physi
             if (found == pools.end()) {
                 continue;
             }
+            auto& user = sparse_physical_users.emplace_back(SparseUser{serial, {}});
             for (const auto& [offset, run] : found->second->virtual_runs) {
-                auto& users = sparse_physical_users[run.physical_serial];
-                if (users.empty() || users.back().serial != serial) {
-                    users.push_back({serial, {}});
+                const auto source = pools.find(run.physical_serial);
+                if (source == pools.end() || source->second->IsVirtual()) {
+                    continue;
                 }
-                users.back().ranges.Add(run.physical_offset, run.size, offset);
+                const Pool& physical = *source->second;
+                if (run.physical_offset > physical.size ||
+                    run.size > physical.size - run.physical_offset ||
+                    run.physical_offset > ~u64{0} - physical.address) {
+                    continue;
+                }
+                user.ranges.Add(physical.address + run.physical_offset, run.size, offset);
             }
         }
         sparse_users_dirty = false;
     }
-    const auto found = sparse_physical_users.find(physical_serial);
-    return found != sparse_physical_users.end() ? std::span<SparseUser>{found->second}
-                                                 : std::span<SparseUser>{};
+    for (auto& user : sparse_physical_users) {
+        const PoolIndex* index = nullptr;
+        user.ranges.ForEachOverlap(address, address + size, [&](u64 from, u64 to) {
+            if (!index) {
+                const auto found = storage_index.find(user.serial);
+                if (found == storage_index.end()) {
+                    return;
+                }
+                index = &found->second;
+                stats.sparse_write_pool_checks.fetch_add(1, std::memory_order_relaxed);
+            }
+            auto it = index->images.lower_bound(index->ScanFrom(from));
+            for (; it != index->images.end() && it->first < to; ++it) {
+                Storage& storage = *it->second;
+                const u64 image_end = it->first + storage.layout.size;
+                if (storage.sparse && image_end > from) {
+                    storage.sparse->ContentChanged((std::max)(from, it->first) - it->first,
+                                                   (std::min)(to, image_end) - it->first);
+                }
+            }
+        });
+    }
 }
 
 void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
+    if (!sparse_virtual_pools.empty()) {
+        NotifySparseWrite(address, size);
+    }
     auto pool_it = pools_by_address.upper_bound(address);
     if (pool_it == pools_by_address.begin()) {
         return;
@@ -1398,27 +1448,6 @@ void Context::Impl::NotifyCpuWriteNow(u64 address, u64 size, bool host_write) {
     }
     for (const auto& [run_begin, run_end] : runs) {
         MirrorInvalidate(pool, run_begin, run_end - run_begin);
-    }
-    if (!sparse_virtual_pools.empty() && !pool.IsVirtual()) {
-        for (auto& user : SparseVirtualUsers(pool.serial)) {
-            stats.sparse_write_pool_checks.fetch_add(1, std::memory_order_relaxed);
-            const auto index_it = storage_index.find(user.serial);
-            if (index_it == storage_index.end()) {
-                continue;
-            }
-            const PoolIndex& index = index_it->second;
-            user.ranges.ForEachOverlap(begin, end, [&](u64 from, u64 to) {
-                auto it = index.images.lower_bound(index.ScanFrom(from));
-                for (; it != index.images.end() && it->first < to; ++it) {
-                    Storage& storage = *it->second;
-                    const u64 image_end = it->first + storage.layout.size;
-                    if (storage.sparse && image_end > from) {
-                        storage.sparse->ContentChanged((std::max)(from, it->first) - it->first,
-                                                        (std::min)(to, image_end) - it->first);
-                    }
-                }
-            });
-        }
     }
     const auto index_it = storage_index.find(pool.serial);
     if (index_it == storage_index.end()) {
@@ -2812,7 +2841,8 @@ void Context::Impl::FlushTextureNow(CmdFlushTexture& command) {
             }
             Tegra::Texture::SwizzleTexture(std::span<u8>{target, static_cast<size_t>(needed)},
                                            source, block.bytes, piece.cols, piece.rows,
-                                           piece.slices, piece.tile_h, piece.tile_d, 0, true);
+                                           piece.slices, piece.tile_h, piece.tile_d, 0,
+                                           !s.desc.maxwell_gob_layout);
             if (!padded.empty()) {
                 std::memcpy(storage_bytes + piece.guest_offset, padded.data(),
                             static_cast<size_t>(available));

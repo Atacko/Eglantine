@@ -23,6 +23,7 @@
 #include "shader_recompiler/host_translate_info.h"
 #include "shader_recompiler/object_pool.h"
 #include "shader_recompiler/profile.h"
+#include "shader_recompiler/runtime_info.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/nvn/shader/nvn_driver_layout.h"
 
@@ -46,6 +47,10 @@ struct ComputeDriverLayout {
     u32 storage_count{};
     u32 texture_offset{};
     u32 texture_count{};
+    u32 separate_texture_offset{};
+    u32 separate_texture_count{};
+    u32 separate_sampler_offset{};
+    u32 separate_sampler_count{};
     u32 image_offset{};
     u32 image_count{};
     u32 end_offset{};
@@ -53,7 +58,10 @@ struct ComputeDriverLayout {
     bool total_matches{};
 
     [[nodiscard]] ComputeHandleTables HandleTables() const noexcept {
-        return {texture_offset, texture_count, image_offset, image_count};
+        return {texture_offset,          texture_count,
+                image_offset,            image_count,
+                separate_texture_offset, separate_texture_count,
+                separate_sampler_offset, separate_sampler_count};
     }
     [[nodiscard]] bool operator==(const ComputeDriverLayout&) const noexcept = default;
 };
@@ -75,6 +83,18 @@ struct MeshControl {
 [[nodiscard]] std::array<u32, 3> MeshRegisters(const MeshControl* task,
                                                const MeshControl& mesh) noexcept;
 
+struct TessellationMode {
+    Shader::TessPrimitive primitive{};
+    Shader::TessSpacing spacing{};
+    bool clockwise{};
+};
+
+[[nodiscard]] constexpr Shader::InputTopology TessellatedTopology(
+    Shader::TessPrimitive primitive) noexcept {
+    return primitive == Shader::TessPrimitive::Isolines ? Shader::InputTopology::Lines
+                                                        : Shader::InputTopology::Triangles;
+}
+
 struct NvnControl {
     u32 magic{};
     u32 version{};
@@ -93,9 +113,12 @@ struct NvnControl {
     bool has_compute_counts{};
     std::array<u8, 0x14> compute_raw{};
     ComputeDriverLayout compute;
+    TessellationMode tessellation;
     MeshControl mesh;
 };
 
+[[nodiscard]] std::optional<TessellationMode> ParseTessellation(std::span<const u8> control,
+                                                                std::string& error);
 [[nodiscard]] std::optional<NvnControl> ParseControl(std::span<const u8> control,
                                                      std::string& error);
 
@@ -106,6 +129,8 @@ struct NvnProgramBinary {
 };
 
 [[nodiscard]] std::optional<ShaderStage> StageFromSph(std::span<const u8> code);
+
+[[nodiscard]] bool IsMkwGrassCull(std::span<const u8> code);
 
 struct LoweredNvnProgram {
     ShaderStage stage{};

@@ -35,14 +35,16 @@ size_t UniformSnapshotView::Find(u64 address, u64 size) const {
         return npos;
     }
     const auto& ranges = snapshot->ranges;
-    size_t& index = recent[(address >> 8) % recent.size()];
-    if (index >= ranges.size() || address < ranges[index].begin || address >= ranges[index].end) {
-        index = First(address);
-        if (index >= ranges.size() || address < ranges[index].begin) {
-            return npos;
-        }
+    if (address < ranges.front().begin || address >= ranges.back().end) {
+        return npos;
     }
-    return dropped[index] == 0 && size <= ranges[index].end - address ? index : npos;
+    size_t& index = recent[((address >> 8) ^ (address >> 16)) % recent.size()];
+    if (index >= ranges.size() || address >= ranges[index].end ||
+        (address < ranges[index].begin && index != 0 && address < ranges[index - 1].end)) {
+        index = First(address);
+    }
+    const auto& range = ranges[index];
+    return address >= range.begin && !dropped[index] && size <= range.end - address ? index : npos;
 }
 
 u32 UniformSnapshotView::Drop(u64 begin, u64 end) {

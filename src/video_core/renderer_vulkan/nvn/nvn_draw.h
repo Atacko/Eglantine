@@ -43,7 +43,7 @@ struct DumpTicket;
 namespace Vulkan::Nvn {
 
 inline constexpr u32 BIND_STAGES = 8;
-inline constexpr u32 DRIVER_BANK_SIZE = 0x1000;
+inline constexpr u32 DRIVER_BANK_SIZE = VideoCommon::Nvn::DriverBankBytes;
 inline constexpr u32 MESH_DRAW_MODE = ~0u;
 
 struct BufferBinding {
@@ -277,7 +277,7 @@ public:
         }
         const u16 value = static_cast<u16>(op);
         return value >= static_cast<u16>(Op::SetRenderTargets) &&
-               value <= static_cast<u16>(Op::SetProvokingVertex);
+               value <= static_cast<u16>(Op::SetPatchSize);
     }
 
     bool PrepareDraw(u32 mode, u32 element_count, const IndexRange* index, PreparedDraw& out,
@@ -436,16 +436,23 @@ private:
     void PrefetchMirrors();
     void WriteBackMirrorEntries(std::span<const Shadow> entries, std::atomic<u64> DrawCounters::*cause);
     std::vector<Shadow> shadows;
-    u64 shadow_pools{};
+    static constexpr u8 NO_SHADOW = MAX_LIVE_SHADOWS;
+    struct ShadowBucket {
+        u8 first{NO_SHADOW};
+        u8 last{NO_SHADOW};
+    };
+    mutable std::array<ShadowBucket, 128> shadow_buckets{};
+    mutable std::array<u8, MAX_LIVE_SHADOWS> shadow_next{};
+    mutable size_t indexed_shadows{};
     void AddShadow(const Shadow& shadow) {
         if (shadows.empty()) {
-            shadow_pools = 0;
+            indexed_shadows = 0;
         }
-        shadow_pools |= u64{1} << (shadow.pool->serial & 63);
         shadows.push_back(shadow);
     }
+    [[nodiscard]] u8 FirstShadow(const Pool& pool) const;
     [[nodiscard]] bool MayHaveShadow(const Pool& pool) const {
-        return !shadows.empty() && (shadow_pools & (u64{1} << (pool.serial & 63))) != 0;
+        return FirstShadow(pool) != NO_SHADOW;
     }
     std::vector<DrawPlan::RangeUse> extra_uses;
     std::set<std::tuple<u64, u64, u64>> shadow_logged;
@@ -492,6 +499,7 @@ private:
         u32 motion_height{};
         bool game_dlss{};
         bool prefer_dlss{};
+        bool prefer_bilinear{};
         u32 viewport{};
         u32 game_method{};
         u32 game_preset{};
@@ -514,6 +522,8 @@ private:
     void EvaluateDlssOp(const VC::EvaluateDlssPayload& p);
     bool RunUpscale(const UpscaleJob& job, const char*& stage);
     bool EvaluateDlss(const UpscaleJob& job, bool dlaa,
+                      const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
+    bool EvaluateFsr3(const UpscaleJob& job,
                       const VideoCore::Upscaler::Rect* input_rect_override = nullptr);
     bool UpscaleWithoutDlss(const UpscaleJob& job, bool use_fsr);
     bool UpscaleDecodeSrgb(const UpscaleJob& job, VkImageView source_view,
@@ -743,6 +753,7 @@ private:
     std::set<u64> placeholder_logged;
     GraphicsFixedState fixed{};
     std::array<VC::BufferRange, MAX_VERTEX_STREAMS> vertex_buffers{};
+    std::array<CachedBuffer, MAX_VERTEX_STREAMS + 1> vertex_cache{};
     struct StencilFace {
         u32 value_mask{0xFF};
         u32 write_mask{0xFF};
@@ -834,6 +845,10 @@ private:
     FeedbackEpoch render_target_epoch;
     bool pass_shader_writes{false};
     bool pass_buffer_writes{false};
+    PassReadTracker pass_reads;
+    [[nodiscard]] bool WritesOrderedPassReads(const DrawPlan& plan) const;
+    void NotePassReads(const DrawPlan& plan);
+    void NoteIndirectReads(const BufferRef* args, u64 args_size, const BufferRef* count);
     bool targets_dirty{true};
     bool pipeline_dirty{true};
     bool vertex_dirty{true};
@@ -860,11 +875,21 @@ private:
         u64 size;
         VkBuffer buffer;
         u64 offset;
-        const Pool* pool;
-        u64 pool_offset;
+        u64 pool_serial;
+        u64 source_address;
         bool mirror{};
+
+        [[nodiscard]] bool Matches(const Pool& pool, u64 pool_offset) const {
+            return pool_serial == pool.serial && source_address == pool.address + pool_offset;
+        }
     };
     Common::unordered_map<u64, StagedRange> staged_vertex;
+    StagedVertexPages staged_pages;
+    void ClearStagedVertex() {
+        staged_vertex.clear();
+        staged_pages.Clear();
+        stage_covered_end = nullptr;
+    }
     struct StageOutcome {
         VtxCov reason;
         u64 size;
@@ -899,6 +924,8 @@ private:
     std::vector<StageRun> stage_runs;
     std::vector<VertexStageTask> stage_tasks;
     std::vector<VkBufferCopy> stage_regions;
+    [[nodiscard]] bool StagedMirrorCurrent(const StagedRange& staged, Pool& pool, u64 offset,
+                                           u64 size);
     void StageVertexRanges();
     void VtxCovNoteScan(std::span<const u64> ahead);
     VtxCov VtxCovServeOrMiss(BufferRef& ref, u64 address, u64 size, bool indirect_index,

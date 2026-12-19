@@ -76,7 +76,8 @@ void nvnSyncWait(Call& c) {
                               fmt::format("completed={}", rec.CompletedSeq()));
     }
     {
-        signaled = c.WaitUntil([&rec, fence] { return rec.CompletedSeq() >= fence; }, wait);
+        signaled = c.runtime.WaitUntil(c.system, [&rec, fence] { return rec.CompletedSeq() >= fence; },
+                                       wait, std::source_location::current(), 0, fence);
     }
     if (timeline) {
         Runtime::TimelineNote("guest_wait_end", fence);

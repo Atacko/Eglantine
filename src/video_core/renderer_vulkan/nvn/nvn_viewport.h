@@ -23,6 +23,10 @@ struct ViewportRect {
     return {rect.x, rect.y + rect.height, rect.width, -rect.height};
 }
 
+[[nodiscard]] constexpr bool PresentFlipsY(u32 window_origin) {
+    return window_origin == 0;
+}
+
 [[nodiscard]] constexpr bool VulkanFrontFaceCcw(bool nvn_ccw, bool invert = false) {
     return nvn_ccw != invert;
 }

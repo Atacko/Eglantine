@@ -16,6 +16,7 @@ namespace {
 using Vulkan::Nvn::BarrierMergeMask;
 using Vulkan::Nvn::BarrierTracker;
 using Vulkan::Nvn::BufferAccess;
+using Vulkan::Nvn::PassReadTracker;
 
 VkBuffer Buffer(std::uintptr_t value) {
     return reinterpret_cast<VkBuffer>(value);
@@ -83,6 +84,25 @@ TEST_CASE("NVN barrier track: ranges that share no byte need no barrier", "[nvn]
     CHECK_FALSE(Conflicts(tracker, {Write(2, 100, 200)}));
     CHECK_FALSE(Conflicts(tracker, {Read(2, 0, 1000), Write(3, 0, 1000)}));
     CHECK(Conflicts(tracker, {Write(2, 0, 10), Read(1, 150, 151)}));
+}
+
+TEST_CASE("NVN buffer barriers preserve separate ranges across bucket collisions",
+          "[nvn][barrier]") {
+    BarrierTracker tracker;
+    for (std::uintptr_t i = 1; i <= BarrierTracker::MAX_RANGES; ++i) {
+        Note(tracker, {Write(i << 24, i, i + 1)});
+    }
+    CHECK_FALSE(tracker.Saturated());
+    for (std::uintptr_t i = 1; i <= BarrierTracker::MAX_RANGES; ++i) {
+        CHECK(Conflicts(tracker, {Read(i << 24, i, i + 1)}));
+        CHECK_FALSE(Conflicts(tracker, {Read(i << 24, i + 1, i + 2)}));
+    }
+    Note(tracker, {Write(1 << 24, 2, 3)});
+    CHECK_FALSE(tracker.Saturated());
+    CHECK(Conflicts(tracker, {Read(1 << 24, 2, 3)}));
+    tracker.Clear();
+    Note(tracker, {Read(2 << 24, 2, 3)});
+    CHECK_FALSE(Conflicts(tracker, {Read(2 << 24, 2, 3)}));
 }
 
 TEST_CASE("NVN barrier track: a barrier forgets everything before it", "[nvn][barrier]") {
@@ -201,4 +221,68 @@ TEST_CASE("NVN barrier merge: the switch's values select the parts", "[nvn][barr
     CHECK(BarrierMergeMask(3) == BARRIER_MERGE_INLINE);
     CHECK(BarrierMergeMask(4) == BARRIER_MERGE_ADJACENT);
     CHECK(BarrierMergeMask(7) == ALL);
+}
+
+TEST_CASE("NVN pass reads: a write over slots read before a kept barrier needs a pass end",
+          "[nvn][barrier]") {
+    const int pool{};
+    const int other{};
+    PassReadTracker reads;
+    reads.NoteRead(&pool, 0x3d0, 0x3d0 + 0x5dc00);
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0x3d0, 0x400));
+    reads.OnBarrier();
+    CHECK(reads.AnyOrdered());
+    CHECK(reads.WriteConflicts(&pool, 0x3d0, 0x400));
+    CHECK(reads.WriteConflicts(&pool, 0x400, 0x5dfd0));
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0, 0x3d0));
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0x5dfd0, 0x60000));
+    CHECK_FALSE(reads.WriteConflicts(&other, 0x3d0, 0x400));
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0x3d0, 0x3d0));
+}
+
+TEST_CASE("NVN pass reads: reads after the last barrier stay unordered", "[nvn][barrier]") {
+    const int pool{};
+    PassReadTracker reads;
+    reads.OnBarrier();
+    CHECK_FALSE(reads.AnyOrdered());
+    reads.NoteRead(&pool, 0, 64);
+    reads.OnBarrier();
+    reads.NoteRead(&pool, 256, 512);
+    CHECK(reads.WriteConflicts(&pool, 0, 64));
+    CHECK_FALSE(reads.WriteConflicts(&pool, 256, 512));
+    reads.OnBarrier();
+    CHECK(reads.WriteConflicts(&pool, 256, 512));
+}
+
+TEST_CASE("NVN pass reads: unknown reads conflict with every write, a new pass forgets them",
+          "[nvn][barrier]") {
+    const int pool{};
+    PassReadTracker reads;
+    reads.NoteUnknownRead();
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0, 64));
+    reads.OnBarrier();
+    CHECK(reads.WriteConflicts(&pool, 0, 64));
+    reads.Clear();
+    CHECK_FALSE(reads.AnyOrdered());
+    CHECK_FALSE(reads.WriteConflicts(&pool, 0, 64));
+}
+
+TEST_CASE("NVN pass reads: indexed resources remain distinct across growth and pass resets",
+          "[nvn][barrier]") {
+    int pools[257]{};
+    PassReadTracker reads;
+    for (size_t i = 0; i < 257; ++i) {
+        reads.NoteRead(&pools[i], i, i + 1);
+    }
+    reads.OnBarrier();
+    for (size_t i = 0; i < 257; ++i) {
+        reads.NoteRead(&pools[i], i + 1, i + 2);
+        CHECK(reads.WriteConflicts(&pools[i], i, i + 1));
+        CHECK_FALSE(reads.WriteConflicts(&pools[i], i + 1, i + 2));
+    }
+    reads.Clear();
+    reads.NoteRead(&pools[256], 1, 2);
+    reads.OnBarrier();
+    CHECK_FALSE(reads.WriteConflicts(&pools[0], 0, 1));
+    CHECK(reads.WriteConflicts(&pools[256], 1, 2));
 }

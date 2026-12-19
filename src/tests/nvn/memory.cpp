@@ -69,6 +69,16 @@ constexpr u32 POOL_CPU_CACHED = 4;
 constexpr u32 POOL_VIRTUAL = 0x200;
 constexpr u32 POOL_CPU_NO_ACCESS = 1;
 
+TEST_CASE("NVN parallel upload completes every layer exactly once before returning", "[nvn]") {
+    for (const size_t count : {0u, 1u, 2u, 4u, 68u, 101u, 4139u}) {
+        std::vector<std::atomic<u32>> visits(count);
+        Nvn::RunParallel(count, [&](size_t layer) {
+            visits.at(layer).fetch_add(1, std::memory_order_relaxed);
+        });
+        CHECK(std::ranges::all_of(visits, [](const auto& n) { return n.load() == 1; }));
+    }
+}
+
 TEST_CASE("NVN physical writes find every sparse alias and clip to the written bytes",
           "[nvn][nvn-storage-pressure]") {
     Nvn::SparseWriteRanges ranges;
@@ -1894,9 +1904,18 @@ TEST_CASE("nvn memory: a large sparse texture is bound and uploaded tile by tile
                             .guest_address = PHYSICAL_VA + 0x30000,
                             .size = TILE,
                             .flags = POOL_CPU_CACHED});
+    if (mario_kart_world) {
+        put_tile(0x30000, b);
+        rig.context.NotifyCpuWrite(PHYSICAL_VA + 0x30000, TILE);
+        REQUIRE(read_tile(0, 0) == b);
+        put_tile(0x30000, c);
+        rig.context.NotifyCpuWrite(PHYSICAL_VA + 0x30000, TILE);
+        REQUIRE(read_tile(0, 0) == c);
+    }
+    const auto before_alias = rig.context.Stats().uploads;
     rig.context.MapVirtual(VIRTUAL_POOL, {{0, ALIAS_POOL, 0, TILE}});
     REQUIRE(read_tile(0, 0) == c);
-    CHECK(rig.context.Stats().uploads == (mario_kart_world ? 4u : 5u));
+    CHECK(rig.context.Stats().uploads == before_alias + (mario_kart_world ? 0u : 1u));
 
     put_tile(0x30000, a);
     rig.context.NotifyHostWrite(PHYSICAL_VA + 0x30000, TILE);
@@ -2898,6 +2917,7 @@ TEST_CASE("NVN presentation area filter averages the cropped picture",
     if (!vulkan) {
         SKIP("no Vulkan device");
     }
+    const u32 window_origin = GENERATE(0u, 1u);
     constexpr u32 SOURCE = 8;
     constexpr u32 OUTPUT = 3;
     auto target =
@@ -2931,7 +2951,8 @@ TEST_CASE("NVN presentation area filter averages the cropped picture",
                          .queue = 0,
                          .texture_serial = 10,
                          .present_interval = 1,
-                         .crop = {.x = 2, .y = 2, .width = 5, .height = 5}});
+                         .crop = {.x = 2, .y = 2, .width = 5, .height = 5},
+                         .window_origin = window_origin});
     REQUIRE(ready.wait_for(20s) == std::future_status::ready);
     const auto filtered = ready.get();
     REQUIRE(rig.context.Wait(rig.seq, 20s));
@@ -2939,11 +2960,12 @@ TEST_CASE("NVN presentation area filter averages the cropped picture",
 
     constexpr std::array expected{102, 51, 0};
     for (u32 y = 0; y < OUTPUT; ++y) {
+        const u32 blue_row = window_origin == 0 ? y : OUTPUT - 1 - y;
         for (u32 x = 0; x < OUTPUT; ++x) {
             const u8* pixel = filtered.data() + (y * OUTPUT + x) * 4;
             CHECK(pixel[0] <= 1);
             CHECK(std::abs(static_cast<int>(pixel[1]) - expected[x]) <= 10);
-            CHECK(std::abs(static_cast<int>(pixel[2]) - expected[OUTPUT - 1 - y]) <= 10);
+            CHECK(std::abs(static_cast<int>(pixel[2]) - expected[blue_row]) <= 10);
             CHECK(pixel[3] == 255);
         }
     }

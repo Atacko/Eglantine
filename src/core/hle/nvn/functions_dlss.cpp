@@ -500,10 +500,10 @@ void nvnDlssNetworkBuilderGetOptimalSettings(Call& c) {
     const Builder b = LoadBuilder(c, c.args.NextPointer(), c.runtime.device.GetDlssLayout());
     const u64 optimal_w = c.args.NextPointer();
     const u64 optimal_h = c.args.NextPointer();
-    const u64 max_w = c.args.NextPointer();
-    const u64 max_h = c.args.NextPointer();
     const u64 min_w = c.args.NextPointer();
     const u64 min_h = c.args.NextPointer();
+    const u64 max_w = c.args.NextPointer();
+    const u64 max_h = c.args.NextPointer();
 
     const std::optional<RenderSizes> sizes = RenderSizesFor(b.method, b.width, b.height);
     if (!sizes) {
@@ -517,10 +517,10 @@ void nvnDlssNetworkBuilderGetOptimalSettings(Call& c) {
     };
     put(optimal_w, sizes->optimal[0]);
     put(optimal_h, sizes->optimal[1]);
-    put(max_w, sizes->max[0]);
-    put(max_h, sizes->max[1]);
     put(min_w, sizes->min[0]);
     put(min_h, sizes->min[1]);
+    put(max_w, sizes->max[0]);
+    put(max_h, sizes->max[1]);
     c.ret.SetBool(true);
 }
 

@@ -37,7 +37,7 @@ jobs:
       CPM_SOURCE_CACHE: ${{ github.workspace }}/.cache/cpm
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -67,7 +67,7 @@ jobs:
           true
 
       - name: Restore ccache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
           key: dynarmic-tests-${{ github.sha }}
@@ -75,7 +75,7 @@ jobs:
 
       - name: Restore dependency sources
         id: cpm
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .cache/cpm
           # Exact key only: CPMUtil does not recheck a cached source's URL or hash.
@@ -116,14 +116,14 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && github.ref == 'refs/heads/nx2' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .ccache
           key: dynarmic-tests-${{ github.sha }}
 
       - name: Save dependency sources
         if: ${{ always() && github.ref == 'refs/heads/nx2' && steps.cpm.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .cache/cpm
           key: cpm-${{ hashFiles('cpmfile.json', 'CMakeModules/**', '.patch/**') }}

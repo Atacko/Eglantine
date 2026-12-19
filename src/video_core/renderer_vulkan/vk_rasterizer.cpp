@@ -3201,6 +3201,10 @@ void RasterizerVulkan::ReleaseFences(bool force) {
     fence_manager.WaitPendingFences(force);
 }
 
+void RasterizerVulkan::WaitAllFences(std::stop_token stop) {
+    fence_manager.WaitAllFences(stop);
+}
+
 void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,
                                                 VideoCommon::CacheType which) {
     if (Settings::IsGPULevelHigh()) {
@@ -3423,6 +3427,11 @@ std::optional<VideoCore::GameDlssProbe> RasterizerVulkan::ProbeGameDlssOutput(
     const Tegra::Engines::Fermi2D::Surface& src, const Tegra::Engines::Fermi2D::Surface& dst) {
     std::scoped_lock lock{texture_cache.mutex};
     return texture_cache.ProbeGameDlssOutput(dst, src);
+}
+
+void RasterizerVulkan::ResetTemporalUpscaleHistory() {
+    std::scoped_lock lock{texture_cache.mutex};
+    texture_cache_runtime.ResetTemporalHistory();
 }
 
 bool RasterizerVulkan::AccelerateTemporalUpscale(

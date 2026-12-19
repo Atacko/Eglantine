@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "common/assert.h"
+#include "common/frame_stats.h"
 #include "common/logging.h"
 #include "common/progress_counter.h"
 #include "common/thread.h"
@@ -109,11 +110,13 @@ public:
 
     void Drain() {
         if (!done.Reached(tail)) {
+            const Common::FrameStats::Scope wait{Common::FrameStats::Cause::EncodeWait};
             done.WaitFor(tail);
         }
         if (cursor) {
             auto& chunk = chunks[tail % CHUNKS];
             chunk.used = std::exchange(cursor, 0);
+            const Common::FrameStats::Scope execute{Common::FrameStats::Cause::EncodeInline};
             chunk.Execute();
         }
     }
@@ -123,6 +126,7 @@ private:
         chunks[tail % CHUNKS].used = std::exchange(cursor, 0);
         published.Advance(++tail);
         if (tail >= CHUNKS && !done.Reached(tail - CHUNKS + 1)) {
+            const Common::FrameStats::Scope wait{Common::FrameStats::Cause::EncodeWait};
             done.WaitFor(tail - CHUNKS + 1);
         }
     }
@@ -193,6 +197,50 @@ struct CommandStream::Impl {
                                      const VkImageCopy* regions) {
         Array<&DispatchTable::vkCmdCopyImage>(count, regions, cmd, src, src_layout, dst,
                                               dst_layout);
+    }
+
+    static void VKAPI_CALL ResolveImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
+                                        VkImage dst, VkImageLayout dst_layout, u32 count,
+                                        const VkImageResolve* regions) {
+        Array<&DispatchTable::vkCmdResolveImage>(count, regions, cmd, src, src_layout, dst,
+                                                 dst_layout);
+    }
+
+    static void VKAPI_CALL BlitImage(VkCommandBuffer cmd, VkImage src, VkImageLayout src_layout,
+                                     VkImage dst, VkImageLayout dst_layout, u32 count,
+                                     const VkImageBlit* regions, VkFilter filter) {
+        const auto fn = current->direct.vkCmdBlitImage;
+        if (count > MAX_DATA / sizeof(VkImageBlit)) {
+            current->queue.Drain();
+            fn(cmd, src, src_layout, dst, dst_layout, count, regions, filter);
+            return;
+        }
+        auto* data = current->queue.Record(
+            [=](const std::byte* p) {
+                fn(cmd, src, src_layout, dst, dst_layout, count,
+                   reinterpret_cast<const VkImageBlit*>(p), filter);
+            },
+            count * sizeof(VkImageBlit));
+        Copy(data, regions, count);
+    }
+
+    template <auto Field, typename Value>
+    static void VKAPI_CALL ClearImage(VkCommandBuffer cmd, VkImage image, VkImageLayout layout,
+                                      const Value* value, u32 count,
+                                      const VkImageSubresourceRange* ranges) {
+        const auto fn = current->direct.*Field;
+        if (count > MAX_DATA / sizeof(VkImageSubresourceRange)) {
+            current->queue.Drain();
+            fn(cmd, image, layout, value, count, ranges);
+            return;
+        }
+        auto* data = current->queue.Record(
+            [=, clear = *value](const std::byte* p) {
+                fn(cmd, image, layout, &clear, count,
+                   reinterpret_cast<const VkImageSubresourceRange*>(p));
+            },
+            count * sizeof(VkImageSubresourceRange));
+        Copy(data, ranges, count);
     }
 
     static void VKAPI_CALL CopyBufferToImage(VkCommandBuffer cmd, VkBuffer src, VkImage dst,
@@ -464,6 +512,12 @@ struct CommandStream::Impl {
         set(&DispatchTable::vkCmdBeginRenderPass, BeginPass);
         set(&DispatchTable::vkCmdBindDescriptorSets, BindSets);
         set(&DispatchTable::vkCmdBindVertexBuffers, BindVertex);
+        set(&DispatchTable::vkCmdBlitImage, BlitImage);
+        set(&DispatchTable::vkCmdResolveImage, ResolveImage);
+        set(&DispatchTable::vkCmdClearColorImage,
+            &ClearImage<&DispatchTable::vkCmdClearColorImage, VkClearColorValue>);
+        set(&DispatchTable::vkCmdClearDepthStencilImage,
+            &ClearImage<&DispatchTable::vkCmdClearDepthStencilImage, VkClearDepthStencilValue>);
         set(&DispatchTable::vkCmdCopyBuffer, CopyBuffer);
         set(&DispatchTable::vkCmdCopyBufferToImage, CopyBufferToImage);
         set(&DispatchTable::vkCmdCopyImage, CopyImage);

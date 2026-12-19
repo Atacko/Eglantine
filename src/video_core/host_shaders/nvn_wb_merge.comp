@@ -3,6 +3,11 @@
 
 #version 450
 
+#ifdef NVN_WB_SUBGROUP
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_vote : require
+#endif
 
 layout(local_size_x = 256) in;
 
@@ -36,11 +41,12 @@ layout(push_constant) uniform PushConstants {
 
 const uint NO_STAT = 0xFFFFFFFFu;
 const uint FLAG_LINES = 1u;
+
+#ifndef NVN_WB_SUBGROUP
 const uint MAX_UNITS_PER_GROUP = 32u;
 
 shared uint line_changed[MAX_UNITS_PER_GROUP];
-shared uint line_inside[MAX_UNITS_PER_GROUP];
-shared uint line_special[MAX_UNITS_PER_GROUP];
+#endif
 
 uint changed_bits(uint i, out uint after) {
     uint mask = 0xFFFFFFFFu;
@@ -83,6 +89,11 @@ void store_changed(uint i, uint after, uint changed) {
     atomicOr(guest[pc.guest_word + i], after & bytes);
 }
 
+void record_changed_words(uint count) {
+    atomicAdd(stats[2u * pc.stat_slot], count);
+    atomicAdd(stats[2u * pc.stat_slot + 1u], 1u);
+}
+
 void main() {
     if (pc.flags == 0u && pc.stat_slot == NO_STAT) {
         const uint i = gl_GlobalInvocationID.x;
@@ -96,43 +107,66 @@ void main() {
 
     const uint unit_words = 1u << max((pc.flags >> 8) & 15u, 3u);
     const uint t = gl_LocalInvocationIndex;
-    const uint line = t / unit_words;
     const uint lane = t % unit_words;
     const uint v = gl_WorkGroupID.x * gl_WorkGroupSize.x + t;
     const bool inside = v >= pc.line_phase && v - pc.line_phase < pc.words;
     const uint i = v - pc.line_phase;
+    const uint line_begin = v - lane;
+    const uint range_end = pc.line_phase + pc.words;
+    const uint line_end = line_begin + unit_words;
     uint after = 0u;
     uint changed = 0u;
     if (inside) {
         changed = changed_bits(i, after);
     }
+#ifdef NVN_WB_SUBGROUP
+    const uint first_lane = gl_SubgroupInvocationID - lane;
+    const uint shift = first_lane % 32u;
+    const uint mask = (0xFFFFFFFFu >> (32u - unit_words)) << shift;
+    const uvec4 active_lanes = subgroupBallot(true);
+    const uvec4 changed_lanes = subgroupBallot(changed != 0u);
+    const bool contiguous = subgroupAllEqual(t - gl_SubgroupInvocationID);
+    if (!contiguous || first_lane >= gl_SubgroupSize || shift + unit_words > 32u ||
+        (active_lanes[first_lane / 32u] & mask) != mask) {
+        if (inside) {
+            store_changed(i, after, changed);
+        }
+        if (pc.stat_slot != NO_STAT && lane == 0u) {
+            uint count = 0u;
+            const uint end = min(line_end, range_end);
+            for (uint word = max(line_begin, pc.line_phase); word < end; ++word) {
+                uint value;
+                count += uint(changed_bits(word - pc.line_phase, value) != 0u);
+            }
+            if (count != 0u) {
+                record_changed_words(count);
+            }
+        }
+        return;
+    }
+    const uint count = uint(bitCount(changed_lanes[first_lane / 32u] & mask));
+#else
+    const uint line = t / unit_words;
     if (lane == 0u) {
         line_changed[line] = 0u;
-        line_inside[line] = 0u;
-        line_special[line] = 0u;
     }
     barrier();
     if (changed != 0u) {
         atomicAdd(line_changed[line], 1u);
     }
-    if (inside) {
-        atomicAdd(line_inside[line], 1u);
-        if ((i == 0u && pc.head_mask != 0xFFFFFFFFu) ||
-            (i == pc.words - 1u && pc.tail_mask != 0xFFFFFFFFu)) {
-            atomicOr(line_special[line], 1u);
-        }
-    }
     barrier();
     const uint count = line_changed[line];
+#endif
     if (count == 0u) {
         return;
     }
     if (pc.stat_slot != NO_STAT && lane == 0u) {
-        atomicAdd(stats[2u * pc.stat_slot], count);
-        atomicAdd(stats[2u * pc.stat_slot + 1u], 1u);
+        record_changed_words(count);
     }
     const bool whole_line = (pc.flags & FLAG_LINES) != 0u && count >= 2u &&
-                            line_inside[line] == unit_words && line_special[line] == 0u;
+                            line_begin >= pc.line_phase && line_end <= range_end &&
+                            (line_begin != pc.line_phase || pc.head_mask == 0xFFFFFFFFu) &&
+                            (line_end != range_end || pc.tail_mask == 0xFFFFFFFFu);
     if (!whole_line) {
         if (inside) {
             store_changed(i, after, changed);
@@ -140,9 +174,8 @@ void main() {
         return;
     }
     uint out_word = after;
-    if (count < unit_words) {
-        const uint current = guest[pc.guest_word + i];
-        out_word = changed != 0u ? after : current;
+    if (changed == 0u) {
+        out_word = guest[pc.guest_word + i];
     }
     guest[pc.guest_word + i] = out_word;
 }

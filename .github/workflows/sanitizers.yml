@@ -37,7 +37,7 @@ jobs:
       code_changed: ${{ steps.filter.outputs.code_changed }}
       ids: ${{ steps.ids.outputs.ids }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
       # TSan is slow and still noisy, so pull requests run only ASan + UBSan; TSan runs on pushes,
@@ -88,7 +88,7 @@ jobs:
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Install dependencies
         run: |
@@ -104,7 +104,7 @@ jobs:
       # Pull requests only read the caches; nx2 pushes and the weekly run write them, so every PR
       # starts from a warm nx2 cache instead of each one storing its own copy.
       - name: Restore ccache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
           key: sanitizers-${{ matrix.id }}-${{ github.sha }}
@@ -125,7 +125,7 @@ jobs:
 
       - name: Restore dependency sources
         id: cpm
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .cache/cpm
           # Exact key only: CPMUtil does not recheck a cached source's URL or hash, so a broad
@@ -170,14 +170,14 @@ jobs:
 
       - name: Save ccache
         if: ${{ always() && github.ref == 'refs/heads/nx2' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .ccache
           key: sanitizers-${{ matrix.id }}-${{ github.sha }}
 
       - name: Save dependency sources
         if: ${{ always() && github.ref == 'refs/heads/nx2' && steps.cpm.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .cache/cpm
           key: cpm-${{ hashFiles('cpmfile.json', 'CMakeModules/**', '.patch/**') }}

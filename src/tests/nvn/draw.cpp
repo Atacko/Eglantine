@@ -250,6 +250,18 @@ bool Near(u8 value, int expected) {
 
 }
 
+TEST_CASE("NVN cubemap views cover six faces whatever layer count they name", "[nvn][draw]") {
+    using Vulkan::Nvn::TexTarget;
+    using Vulkan::Nvn::ViewLayerCount;
+    CHECK(ViewLayerCount(TexTarget::Cubemap, true, 1, 0, 6) == 6);
+    CHECK(ViewLayerCount(TexTarget::Cubemap, false, 0, 0, 6) == 6);
+    CHECK(ViewLayerCount(TexTarget::Cubemap, true, 1, 6, 12) == 6);
+    CHECK(ViewLayerCount(TexTarget::Cubemap, true, 1, 2, 6) == 4);
+    CHECK(ViewLayerCount(TexTarget::Dim2DArray, true, 1, 0, 6) == 1);
+    CHECK(ViewLayerCount(TexTarget::Dim2DArray, true, 4, 3, 6) == 3);
+    CHECK(ViewLayerCount(TexTarget::Dim2DArray, false, 0, 2, 6) == 4);
+}
+
 TEST_CASE("NVN draw: a render target pass clears with a scissor", "[nvn]") {
     auto vulkan = MakeHeadlessVulkan();
     if (!vulkan) {
@@ -611,6 +623,7 @@ TEST_CASE("NVN draw: a masked clear on a 3D texture slice only touches that slic
 }
 
 TEST_CASE("NVN draw: viewport and winding rules of the window origin", "[nvn]") {
+    using Vulkan::Nvn::PresentFlipsY;
     using Vulkan::Nvn::ToVulkanViewport;
     using Vulkan::Nvn::ViewportRect;
     using Vulkan::Nvn::VulkanFrontFaceCcw;
@@ -638,6 +651,9 @@ TEST_CASE("NVN draw: viewport and winding rules of the window origin", "[nvn]") 
 
     CHECK(VulkanFrontFaceCcw(true));
     CHECK_FALSE(VulkanFrontFaceCcw(false));
+
+    CHECK(PresentFlipsY(0));
+    CHECK_FALSE(PresentFlipsY(1));
     CHECK_FALSE(VulkanFrontFaceCcw(true, true));
 }
 

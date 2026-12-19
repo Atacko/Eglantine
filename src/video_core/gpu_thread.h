@@ -123,7 +123,7 @@ public:
     ~ThreadManager();
 
     void StartThread(VideoCore::RendererBase& renderer, Core::Frontend::GraphicsContext& context,
-                     Tegra::Control::Scheduler& scheduler);
+                     Tegra::Control::Scheduler& scheduler, std::function<void()> on_exit = {});
 
     void SubmitList(s32 channel, Tegra::CommandList&& entries, bool is_async);
 

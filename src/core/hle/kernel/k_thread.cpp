@@ -22,6 +22,7 @@
 #include "common/settings.h"
 #include "common/random.h"
 #include "core/core.h"
+#include "core/det_mode.h"
 #include "core/cpu_manager.h"
 #include "core/hardware_properties.h"
 #include "core/hle/kernel/k_condition_variable.h"
@@ -58,7 +59,14 @@ static void ResetThreadContext32(Kernel::Svc::ThreadContext& ctx, u64 stack_top,
 static void ResetThreadContext64(Kernel::Svc::ThreadContext& ctx, u64 stack_top, u64 entry_point, u64 arg) {
     ctx = {};
     ctx.r[0] = arg;
-    ctx.r[18] = Common::Random::Random64(0) | 1;
+    if (Core::Det::g_mode_requested) {
+        u64 z = Core::Det::NextThreadSeed() * 0x9e3779b97f4a7c15ULL;
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        ctx.r[18] = (z ^ (z >> 31)) | 1;
+    } else {
+        ctx.r[18] = Common::Random::Random64(0) | 1;
+    }
     ctx.pc = entry_point;
     ctx.sp = stack_top;
     ctx.fpcr = 0;

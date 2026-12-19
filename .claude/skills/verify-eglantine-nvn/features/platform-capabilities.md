@@ -43,6 +43,8 @@ loader and driver visibility.
 - Cache isolation test: `src/tests/common/test_shader_cache_isolation.cpp`
   tagged `[test-cache-isolation]`.
 - Capability skip families across `src/tests/nvn/`:
+  - Patch pipelines require `IsTessellationSupported()` or report
+    `SKIP("no Vulkan device with tessellation")`.
   - Device presence: `SKIP("no Vulkan device")`.
   - Timestamps/query reset: `SKIP("the device cannot do timestamps or host query
     reset")`, `SKIP("no host query reset: occlusion queries span whole render

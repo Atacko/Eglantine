@@ -170,6 +170,9 @@ void OnPresent(std::chrono::steady_clock::time_point now) {
             state.csv << ',' << delta[i] / 1000;
         }
         state.csv << '\n';
+        if (state.presents % 8 == 0 || dt_us > 33'333) {
+            state.csv.flush();
+        }
     }
     if (state.window.size() >= WindowPresents) {
         FlushWindow(state);

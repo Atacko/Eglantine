@@ -77,6 +77,7 @@ void nvnDeviceInitialize(Call& c) {
     c.runtime.device.flags = c.Load<u32>(builder + BuilderFlagsOffset);
     c.runtime.device.window_origin_mode = 0;
     c.runtime.device.depth_mode = 0;
+    c.rec.SetDeviceModes(0, 0);
     LOG_INFO(Core, "[nvn] DeviceInitialize {:#x} flags={:#x}", device,
              c.runtime.device.flags.load());
     c.ret.SetBool(true);

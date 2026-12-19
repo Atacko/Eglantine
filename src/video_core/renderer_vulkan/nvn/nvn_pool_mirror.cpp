@@ -31,6 +31,9 @@ bool MirrorPages::AllValid(u64 offset, u64 length) const {
     if (!PageSpan(offset, length, first, last)) {
         return false;
     }
+    if (first == last) {
+        return (valid[first / 64] & (u64{1} << (first % 64))) != 0;
+    }
     for (u64 page = first; page <= last;) {
         const u64 word = page / 64;
         const u64 bit = page % 64;
@@ -68,6 +71,15 @@ bool MirrorPages::Set(u64 offset, u64 length) {
     u64 last = 0;
     if (!PageSpan(offset, length, first, last)) {
         return false;
+    }
+    if (first == last) {
+        u64& word = valid[first / 64];
+        const u64 bit = u64{1} << (first % 64);
+        if (word & bit) {
+            return false;
+        }
+        word |= bit;
+        return true;
     }
     bool changed = false;
     for (u64 page = first; page <= last;) {
@@ -159,7 +171,9 @@ void MirrorPages::TakeInvalid(u64 offset, u64 length, std::vector<std::pair<u64,
                 }
             }
         }
-        valid[word] |= mask;
+        if (invalid != 0) {
+            valid[word] |= mask;
+        }
         page += count;
     }
     if (in_run) {
@@ -182,7 +196,10 @@ void Context::Impl::AttachStorageState(Pool& pool, PoolMirror& mirror) {
         mirror.monitor->address = pool.address;
         mirror.monitor->size = pool.size;
     }
-    if (debug.try_wb_lines != 0 && !mirror.line_guard && memory != nullptr &&
+    const bool exact = PreferExactMirrorWrites(mario_kart_world,
+                                               (pool.flags & PoolFlag::CpuCached) != 0, pool.size) &&
+                       std::getenv("EDEN_NX2_TRY_WB_LINES") == nullptr;
+    if (!exact && debug.try_wb_lines != 0 && !mirror.line_guard && memory != nullptr &&
         memory->SupportsAccessTraps()) {
         mirror.line_guard = std::make_shared<MirrorLineGuard>(
             pool.size, line_guard_stats, replay_thread.get_id());

@@ -66,6 +66,12 @@ public:
         return m_current_thread.load() == m_idle_thread;
     }
 
+    bool HasWork() {
+        const KThread* next = std::atomic_ref{m_state.highest_priority_thread}.load();
+        return !IsIdle() || m_state.needs_scheduling.load() ||
+               (next != nullptr && next != m_idle_thread);
+    }
+
     KThread* GetPreviousThread() const {
         return m_state.prev_thread;
     }

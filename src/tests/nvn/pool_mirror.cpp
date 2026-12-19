@@ -196,6 +196,13 @@ TEST_CASE("NVN pool mirror: MarkWanted tracks wanted_dirty cleanly", "[nvn][pool
     mirror.wanted_dirty = false;
     mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE);
     CHECK_FALSE(mirror.wanted_dirty);
+    mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE, true);
+    CHECK_FALSE(mirror.wanted_dirty);
+    mirror.pages.Set(3 * PAGE, PAGE);
+    mirror.MarkWanted(16 * PAGE, 3 * PAGE, PAGE, true);
+    CHECK(mirror.wanted_dirty);
+    CHECK(mirror.wanted->AllValid(3 * PAGE, PAGE));
+    mirror.wanted_dirty = false;
 
     mirror.pages.Invalidate(2 * PAGE, PAGE);
     mirror.MarkWanted(16 * PAGE, 2 * PAGE, PAGE);
@@ -279,4 +286,13 @@ TEST_CASE("NVN mirror prefetch consumes writes published during repeated drains"
     observed |= group.Drain(true);
     CHECK(observed == ~u64{0});
     CHECK(group.Drain(true) == 0);
+}
+
+TEST_CASE("NVN Mario Kart World uses exact writes for small CPU-cached mirrors", "[nvn]") {
+    using Vulkan::Nvn::PreferExactMirrorWrites;
+    CHECK(PreferExactMirrorWrites(true, true, 4 * PAGE));
+    CHECK(PreferExactMirrorWrites(true, true, 16 * PAGE));
+    CHECK_FALSE(PreferExactMirrorWrites(true, true, 16 * PAGE + 1));
+    CHECK_FALSE(PreferExactMirrorWrites(false, true, 4 * PAGE));
+    CHECK_FALSE(PreferExactMirrorWrites(true, false, 4 * PAGE));
 }

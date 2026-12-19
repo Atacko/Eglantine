@@ -18,6 +18,7 @@
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/object_pool.h"
 #include "video_core/renderer_vulkan/nvn/nvn_draw_plan.h"
+#include "video_core/renderer_vulkan/nvn/nvn_fsr3_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_impl.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pass_state.h"
 #include "video_core/renderer_vulkan/nvn/nvn_rescale.h"
@@ -594,6 +595,43 @@ TEST_CASE("Rescale: a 2/3 shader uses signed floor for fetches and inverse sizes
     const auto* extent_times_three = inverse->Arg(0).Inst();
     REQUIRE(extent_times_three->GetOpcode() == Opcode::IMul32);
     CHECK(extent_times_three->Arg(1).U32() == 3);
+}
+
+TEST_CASE("Upscaler: only an input of the game DLSS output size counts as upscaled",
+          "[nvn][upscale]") {
+    using VideoCore::Upscaler::IsUpscaledSize;
+    using VideoCore::Upscaler::Rect;
+    const std::array<Rect, 2> outputs{{{0, 0, 2560, 1440}, {64, 32, 640, 360}}};
+    CHECK(IsUpscaledSize({0, 0, 2560, 1440}, outputs));
+    CHECK(IsUpscaledSize({0, 0, 640, 360}, outputs));
+    CHECK_FALSE(IsUpscaledSize({0, 0, 1920, 1080}, outputs));
+    CHECK_FALSE(IsUpscaledSize({0, 0, 2560, 360}, outputs));
+    CHECK_FALSE(IsUpscaledSize({0, 0, 2560, 1440}, {}));
+}
+
+TEST_CASE("Upscaler: FSR 3.1 needs images with a full mip pyramid", "[nvn][upscale]") {
+    CHECK(Fsr3Gpu::PyramidLevels({3840, 2160}) == 11);
+    CHECK(Fsr3Gpu::PyramidLevels({64, 36}) == 6);
+    CHECK(Fsr3Gpu::PyramidLevels({48, 48}) == 5);
+    CHECK(Fsr3Gpu::PyramidLevels({2, 2}) == 1);
+    CHECK(Fsr3Gpu::SupportsSize({1280, 720}, {1920, 1080}));
+    CHECK(Fsr3Gpu::SupportsSize({32, 32}, {64, 64}));
+    CHECK_FALSE(Fsr3Gpu::SupportsSize({32, 32}, {48, 48}));
+    CHECK_FALSE(Fsr3Gpu::SupportsSize({1, 720}, {1920, 1080}));
+}
+
+TEST_CASE("Upscaler: FSR 3.1 ignores an unusable pre-exposure", "[nvn][upscale]") {
+    CHECK(Fsr3Gpu::UsablePreExposure(2.0f) == 2.0f);
+    CHECK(Fsr3Gpu::UsablePreExposure(0.0f) == 1.0f);
+    CHECK(Fsr3Gpu::UsablePreExposure(-1.0f) == 1.0f);
+    CHECK(Fsr3Gpu::UsablePreExposure(std::numeric_limits<f32>::infinity()) == 1.0f);
+    CHECK(Fsr3Gpu::UsablePreExposure(std::numeric_limits<f32>::quiet_NaN()) == 1.0f);
+}
+
+TEST_CASE("Upscaler: an FSR 3.1 history is dropped once no present used it", "[nvn][upscale]") {
+    CHECK_FALSE(Fsr3Gpu::IsIdle(100, 100));
+    CHECK_FALSE(Fsr3Gpu::IsIdle(100, 100 + Fsr3Gpu::IDLE_PRESENTS));
+    CHECK(Fsr3Gpu::IsIdle(100, 101 + Fsr3Gpu::IDLE_PRESENTS));
 }
 
 TEST_CASE("Rescale: OoT's scene twin is taken by the upscaler at 2X and 3X", "[nvn][rescale][dlaa]") {

@@ -59,6 +59,7 @@ struct TextureDesc {
     u8 layout[8];
     u8 set_swizzle;
     u8 stencil;
+    u8 maxwell_gob_layout;
     u16 swizzle;
     u64 pkg_data;
     u64 serial;
@@ -160,6 +161,7 @@ struct PresentRequest {
     u32 window_slot;
     u32 present_interval;
     PresentCrop crop{};
+    u32 window_origin{};
 };
 
 enum class EventCpuChange : u32 {

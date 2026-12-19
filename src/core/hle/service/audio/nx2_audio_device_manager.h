@@ -28,6 +28,7 @@
 #include "common/string_util.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/audio/errors.h"
 #include "core/hle/service/ipc_helpers.h"
@@ -618,11 +619,12 @@ private:
         const u32 free_frames = capacity - 1 - filled;
         const u32 want = (std::min)(owed, free_frames);
         const bool microphone = stream.source.empty() || stream.source == RawInputDevice;
-        if (!want || (microphone && !stream.sink)) {
+        const bool det_silence = microphone && Core::Det::ModeActive();
+        if (!want || (microphone && !det_silence && !stream.sink)) {
             return filled;
         }
         std::vector<s16> frames(u64{want} * stream.channels, 0);
-        if (microphone) {
+        if (microphone && !det_silence) {
             const u32 device_channels = (std::max)(stream.sink->GetDeviceChannels(), 1u);
             stream.sink->Start();
             const std::vector<s16> captured =
@@ -645,7 +647,7 @@ private:
                     }
                 }
             }
-        } else {
+        } else if (!microphone) {
             auto& source = LoopbackUsesOutputMix() ? state.loopback : state.mic_tail;
             for (u32 frame = 0; frame < want; ++frame) {
                 s16 sample{};

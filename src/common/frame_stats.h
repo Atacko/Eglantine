@@ -29,7 +29,13 @@ enum class Cause : u32 {
     PresentBlit,
     PresentIdle,
     PresentAcquire,
+    DrawPipeline,
+    BuildDescriptors,
+    PreparePass,
+    MirrorWriteback,
     PresentHandOver,
+    EncodeWait,
+    EncodeInline,
     Count,
 };
 
@@ -37,7 +43,8 @@ constexpr std::array<const char*, static_cast<size_t>(Cause::Count)> CauseNames{
     "guest_acquire", "guest_syncwait", "guest_pace",     "legacy_fence", "legacy_composite",
     "pipeline",      "pool_backing",   "raw_table",      "tex_upload",   "coherency",
     "held_back",     "replay_exec",    "queue_submit",   "present_blit", "present_idle",
-    "present_acquire", "present_handover",
+    "present_acquire", "draw_pipeline", "descriptors", "prepare_pass", "mirror_writeback",
+    "present_handover", "encode_wait", "encode_inline",
 };
 
 namespace Detail {

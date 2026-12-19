@@ -37,6 +37,7 @@
 #include "video_core/upscaler.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_alias_gpu.h"
+#include "video_core/renderer_vulkan/nvn/nvn_fsr3_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_bc_encode.h"
 #include "video_core/renderer_vulkan/nvn/nvn_scaled_copy.h"
@@ -725,6 +726,10 @@ struct Context::Impl {
     std::unordered_map<u32, GameDlssViewport> game_dlss;
     u32 game_dlss_evaluations{};
     bool game_dlss_failed{};
+    std::unique_ptr<Fsr3Gpu> fsr3_gpu;
+    std::unordered_map<u32, Fsr3Gpu::Viewport> game_fsr3;
+    bool game_fsr3_failed{};
+    std::vector<VideoCore::Upscaler::Rect> game_dlss_outputs;
     bool ndsr_upscaled_since_present{};
     bool dlss_upscaled_since_present{};
     VideoCore::GameFrameSize::Stage upscaled_stage{VideoCore::GameFrameSize::Stage::Game};
@@ -921,6 +926,8 @@ struct Context::Impl {
     std::atomic<u64> pool_import_fallbacks{0};
     std::string capture_directory;
     u64 presents_recorded{0};
+    u64 last_present_indirect_draws{};
+    u64 last_present_mesh_draws{};
     u64 capture_skip_frames_captured{0};
     std::vector<u64> capture_after_frames;
     u64 watch_pool_logged{0};
@@ -1138,6 +1145,7 @@ struct Context::Impl {
         s32 identity;
         u32 vk_format;
         u32 host_caps;
+        bool maxwell_gob_layout;
         auto operator<=>(const StorageKey&) const = default;
     };
     std::map<StorageKey, std::shared_ptr<Storage>> storage_cache;
@@ -1202,9 +1210,9 @@ struct Context::Impl {
         u64 serial;
         SparseWriteRanges ranges;
     };
-    std::unordered_map<u64, std::vector<SparseUser>> sparse_physical_users;
+    std::vector<SparseUser> sparse_physical_users;
     bool sparse_users_dirty{true};
-    [[nodiscard]] std::span<SparseUser> SparseVirtualUsers(u64 physical_serial);
+    void NotifySparseWrite(u64 address, u64 size);
     u64 sparse_verify_tick{~u64{0}};
     u32 sparse_verify_count{0};
     u32 virtual_storages_logged{0};

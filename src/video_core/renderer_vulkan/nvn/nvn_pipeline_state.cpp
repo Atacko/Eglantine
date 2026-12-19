@@ -732,7 +732,7 @@ void StripDynamicKeyState(GraphicsFixedState& state, const DynamicStateCaps& cap
     if (caps.provoking_vertex) {
         state.provoking_first = 0;
     }
-    if (caps.patch_control_points && has_tessellation) {
+    if (caps.fixed && caps.patch_control_points && has_tessellation) {
         state.patch_vertices = 0;
     }
     if (caps.alpha_to_coverage) {
@@ -807,10 +807,20 @@ void MakeKeyState(GraphicsFixedState& state, VertexInputMode mode,
                   bool must_emulate_scaled_formats) {
     state.vertex_types.fill(0);
     if (mode == VertexInputMode::Dynamic) {
+        static const auto types = [] {
+            std::array<std::array<u8, 256>, 2> table{};
+            for (size_t scaled = 0; scaled < table.size(); ++scaled) {
+                for (u32 format = 0; format < table[scaled].size(); ++format) {
+                    table[scaled][format] =
+                        static_cast<u8>(ResolveVertexFormat(scaled != 0, format).type);
+                }
+            }
+            return table;
+        }();
+        const auto& formats = types[must_emulate_scaled_formats];
         for (u32 location = 0; location < MAX_VERTEX_ATTRIBUTES; ++location) {
-            const u32 format = VCN::VertexAttribState::Format(state.attributes[location]);
             state.vertex_types[location] =
-                static_cast<u8>(ResolveVertexFormat(must_emulate_scaled_formats, format).type);
+                formats[VCN::VertexAttribState::Format(state.attributes[location])];
         }
     }
     Disk::CanonicalizeState(state, mode);
@@ -1177,7 +1187,8 @@ void DescribeGraphicsPipeline(const Device& device, const GraphicsPipelineParams
         issues.push_back("primitive restart: not supported for this topology on the device");
     }
     u32 patch_points = state.patch_vertices;
-    if (topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST && patch_points == 0) {
+    if (!dynamic_patch_control_points && topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST &&
+        patch_points == 0) {
         issues.push_back("tessellation: patch size 0 (1 used)");
         patch_points = 1;
     }

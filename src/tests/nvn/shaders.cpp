@@ -203,6 +203,47 @@ TEST_CASE("NVN control section parsing", "[nvn][shaders]") {
         CHECK(image0.source == HandleSource::ComputeImage);
         CHECK(image0.slot == 0);
     }
+    SECTION("separate textures and samplers: the declared totals of Elden Ring's shaders") {
+        struct Case {
+            u8 uniforms, storages, separate_textures, separate_samplers, images;
+            u32 declared_total, image_offset;
+        };
+        for (const Case& c : {Case{1, 0, 2, 3, 2, 0x58, 0x48}, Case{1, 0, 4, 13, 2, 0xb8, 0xa8},
+                              Case{1, 0, 9, 10, 4, 0xd8, 0xb8}, Case{2, 1, 17, 10, 0, 0x118, 0x118},
+                              Case{14, 3, 35, 8, 0, 0x278, 0x278}}) {
+            auto control = MakeControl(5, 0x100, 0x100, 0x100);
+            control[0xb1] = c.uniforms;
+            control[0xb2] = c.storages;
+            control[0xb4] = c.separate_textures;
+            control[0xb5] = c.separate_samplers;
+            control[0xb6] = c.images;
+            control[0xba] = static_cast<u8>(c.declared_total & 0xFF);
+            control[0xbb] = static_cast<u8>(c.declared_total >> 8);
+            const auto parsed = ParseControl(control, error);
+            REQUIRE(parsed.has_value());
+            const auto& layout = parsed->compute;
+            CHECK(layout.image_offset == c.image_offset);
+            CHECK(layout.end_offset == c.declared_total);
+            CHECK(layout.total_matches);
+            const auto tables = layout.HandleTables();
+            const auto texture =
+                ClassifyHandleWord(DriverBank, layout.separate_texture_offset + 8,
+                                   HandleWant::Texture, &tables);
+            CHECK(texture.source == HandleSource::SeparateTexture);
+            CHECK(texture.slot == 1);
+            const auto sampler =
+                ClassifyHandleWord(DriverBank, layout.separate_sampler_offset + 16,
+                                   HandleWant::Texture, &tables);
+            CHECK(sampler.source == HandleSource::SeparateSampler);
+            CHECK(sampler.slot == 2);
+            if (c.images != 0) {
+                const auto image = ClassifyHandleWord(DriverBank, layout.image_offset + 8,
+                                                      HandleWant::Image, &tables);
+                CHECK(image.source == HandleSource::ComputeImage);
+                CHECK(image.slot == 1);
+            }
+        }
+    }
     SECTION("errors are reported, not thrown") {
         CHECK_FALSE(ParseControl(std::vector<u8>(0x20, 0), error));
         CHECK(error.find("control section is 32 bytes") != std::string::npos);
@@ -362,6 +403,53 @@ TEST_CASE("NVN storage buffer slot math", "[nvn][shaders]") {
     CHECK(StorageBufferSlot(0x40, 0x70) == 3u);
 }
 
+TEST_CASE("NVN evaluation shaders specify their tessellation mode", "[nvn][shaders][tessellation]") {
+    auto control = MakeControl(static_cast<u32>(ShaderStage::TessEval), 0x180, 0x200, 0x240);
+    std::string error;
+    const auto parse = [&](u32 domain, u32 spacing, u32 winding) {
+        Put32(control, 0x58, domain);
+        Put32(control, 0x5c, spacing);
+        Put32(control, 0x64, winding);
+        return ParseTessellation(control, error);
+    };
+    const auto tri = parse(4, 0x8e7b, 0x900);
+    REQUIRE(tri);
+    CHECK(tri->primitive == Shader::TessPrimitive::Triangles);
+    CHECK(tri->spacing == Shader::TessSpacing::FractionalOdd);
+    CHECK(tri->clockwise);
+    const auto quad = parse(7, 0x8e7c, 0x901);
+    REQUIRE(quad);
+    CHECK(quad->primitive == Shader::TessPrimitive::Quads);
+    CHECK(quad->spacing == Shader::TessSpacing::FractionalEven);
+    CHECK_FALSE(quad->clockwise);
+    const auto lines = parse(0x8e7a, 0x202, 0x901);
+    REQUIRE(lines);
+    CHECK(lines->primitive == Shader::TessPrimitive::Isolines);
+    CHECK(lines->spacing == Shader::TessSpacing::Equal);
+    CHECK_FALSE(parse(0, 0x202, 0x901));
+    CHECK_FALSE(parse(4, 0, 0x901));
+    CHECK_FALSE(parse(4, 0x202, 0));
+}
+
+TEST_CASE("NVN tessellation mode follows the program stage, not the control stage byte",
+          "[nvn][shaders][tessellation]") {
+    const std::array<Instruction, 1> program{Exit};
+    auto fragment = MakeBinary(ShaderStage::Fragment, program);
+    fragment.control[0x56] = static_cast<u8>(ShaderStage::TessEval);
+    CHECK(PrepareNvnProgram(fragment.View(ShaderStage::Fragment))->error.empty());
+
+    auto evaluation = MakeBinary(ShaderStage::TessEval, program);
+    CHECK_FALSE(PrepareNvnProgram(evaluation.View(ShaderStage::TessEval))->error.empty());
+    evaluation.control[0x56] = static_cast<u8>(ShaderStage::Vertex);
+    Put32(evaluation.control, 0x58, 7);
+    Put32(evaluation.control, 0x5c, 0x202);
+    Put32(evaluation.control, 0x64, 0x900);
+    const auto prepared = PrepareNvnProgram(evaluation.View(ShaderStage::TessEval));
+    REQUIRE(prepared->error.empty());
+    CHECK(prepared->control.tessellation.primitive == Shader::TessPrimitive::Quads);
+    CHECK(prepared->control.tessellation.clockwise);
+}
+
 TEST_CASE("NVN preparation matches direct Ampere analysis", "[nvn][shaders]") {
     SECTION("EXIT-only program") {
         const std::array<Instruction, 1> program{Exit};
@@ -463,22 +551,30 @@ std::unique_ptr<Translated> Translate(ShaderStage stage, std::span<const Instruc
 
 }
 
-TEST_CASE("NVN preserves zero depth in the MKW wave mask", "[nvn][shaders]") {
-    constexpr u32 pc = 0x2d0;
+TEST_CASE("MKW wave mask checks alternate mips and four surrounding terrain samples", "[nvn][shaders]") {
+    constexpr u32 pc = 0x190;
     constexpr u32 begin = Shader::Ampere::AmpereLocationBase + pc;
     std::array<Instruction, pc / sizeof(Instruction) + 2> code{};
     code.fill(Instruction{{0x00007918, 0, 0, 0x000fc000}});
+    code[pc / sizeof(Instruction)] = Instruction{{0x06087b60, 0x30001203, 0x019e03ff, 0x020f4200}};
     code.back() = Exit;
     const auto binary = MakeBinary(ShaderStage::Compute, code);
     const auto lowered = PrepareNvnProgram(binary.View(ShaderStage::Compute));
     REQUIRE(lowered->error.empty());
     NvnEnvironment env{lowered};
-    Shader::ObjectPool<Shader::IR::Inst> pool;
-    Shader::IR::Block block{pool};
-    u32 texture_buffer = env.TextureBoundBuffer();
-    Shader::Ampere::TranslateBlock(env, &block, code, begin, begin + sizeof(Instruction), {}, false,
-                                   texture_buffer, nullptr, true);
-    CHECK(block.empty());
+    for (const bool retry : {false, true}) {
+        Shader::ObjectPool<Shader::IR::Inst> pool;
+        Shader::IR::Block block{pool};
+        u32 texture_buffer = env.TextureBoundBuffer();
+        Shader::Ampere::TranslateBlock(env, &block, code, begin, begin + sizeof(Instruction), {},
+                                       false, texture_buffer, nullptr, retry);
+        size_t samples = 0;
+        for (auto& inst : block) {
+            samples += inst.GetOpcode() == Shader::IR::Opcode::BindlessImageSampleExplicitLod ||
+                       inst.GetOpcode() == Shader::IR::Opcode::BoundImageSampleExplicitLod;
+        }
+        CHECK(samples == (retry ? 10U : 1U));
+    }
 }
 
 TEST_CASE("NVN environment hands out synthetic handles", "[nvn][shaders]") {
@@ -513,6 +609,53 @@ TEST_CASE("NVN environment hands out synthetic handles", "[nvn][shaders]") {
     CHECK(env.HandleRecords().size() == 3);
     CHECK_FALSE(env.HandleKeyOverflow());
     CHECK_THROWS_AS(env.ReadInstruction(0x1000), Shader::RuntimeError);
+}
+
+TEST_CASE("NVN texture tracking follows the predicate guarding a reused handle",
+          "[nvn][shaders][tessellation]") {
+    namespace IR = Shader::IR;
+    const auto binary = MakeBinary(ShaderStage::Fragment, std::array{Exit});
+    NvnEnvironment env{PrepareNvnProgram(binary.View(ShaderStage::Fragment))};
+    Shader::ObjectPool<IR::Inst> pool;
+    IR::Block header{pool}, body{pool}, merge{pool};
+    header.AddBranch(&body);
+    header.AddBranch(&merge);
+    body.AddBranch(&merge);
+    IR::IREmitter ir{header};
+    const auto load = [&](u32 offset) { return ir.GetCbuf(ir.Imm32(HandleBank), ir.Imm32(offset)); };
+    const auto flag = ir.IEqual(ir.GetCbuf(ir.Imm32(3), ir.Imm32(0)), ir.Imm32(0));
+    const auto enabled = ir.LogicalNot(flag);
+    const auto previous = ir.BitwiseOr(load(0x168), load(0x568));
+    const IR::U32 texture{ir.Select(enabled, load(0x170), previous)};
+    const auto handle = ir.Select(enabled, ir.BitwiseOr(texture, load(0x570)), texture);
+    bool use_previous = false;
+    SECTION("same predicate") {
+        ir.ConditionRef(enabled);
+    }
+    SECTION("predicate required by a conjunction") {
+        const auto other = ir.IEqual(ir.GetCbuf(ir.Imm32(3), ir.Imm32(4)), ir.Imm32(1));
+        ir.ConditionRef(ir.LogicalAnd(other, enabled));
+    }
+    SECTION("opposite predicate") {
+        use_previous = true;
+        ir.ConditionRef(flag);
+    }
+    IR::IREmitter sample{body};
+    IR::TextureInstInfo flags{};
+    flags.type.Assign(Shader::TextureType::Color3D);
+    const auto zero = sample.Imm32(0.0f);
+    const auto coords = sample.CompositeConstruct(zero, zero, zero);
+    (void)sample.ImageSampleExplicitLod(handle, coords, zero, {}, flags);
+    IR::Program program;
+    program.stage = Shader::Stage::Fragment;
+    program.blocks = {&header, &body, &merge};
+    program.post_order_blocks = {&merge, &body, &header};
+    Shader::Optimization::TexturePass(env, program, MakeReferenceHostInfo());
+    REQUIRE(program.info.texture_descriptors.size() == 1);
+    const auto& descriptor = program.info.texture_descriptors.front();
+    CHECK(descriptor.cbuf_offset == (use_previous ? 0x168u : 0x170u));
+    CHECK(descriptor.has_secondary);
+    CHECK(descriptor.secondary_cbuf_offset == (use_previous ? 0x568u : 0x570u));
 }
 
 TEST_CASE("NVN translation yields the expected descriptors and bindings", "[nvn][shaders]") {
@@ -592,7 +735,9 @@ TEST_CASE("NVN layout reports unsupported handle words", "[nvn][shaders]") {
     CHECK(layout.bindings[0].supported);
     CHECK(layout.bindings[0].slot == 1);
     CHECK_FALSE(layout.bindings[1].supported);
-    CHECK_FALSE(layout.bindings[2].supported);
+    CHECK(layout.bindings[2].supported);
+    CHECK(layout.bindings[2].texture.source == HandleSource::SeparateTexture);
+    CHECK(layout.bindings[2].sampler.source == HandleSource::None);
     CHECK(layout.bindings[3].supported);
     CHECK(layout.bindings[3].texture.source == HandleSource::Combined);
     CHECK(layout.bindings[4].supported);
@@ -600,7 +745,7 @@ TEST_CASE("NVN layout reports unsupported handle words", "[nvn][shaders]") {
     CHECK(layout.bindings[6].supported);
     CHECK(layout.bindings[6].texture.source == HandleSource::Image);
     CHECK_FALSE(layout.bindings[7].supported);
-    CHECK(layout.unsupported_count == 4);
+    CHECK(layout.unsupported_count == 3);
     const auto continued = BuildDescriptorLayout(stages, {.first_binding = 5});
     CHECK(continued.binding_count == layout.binding_count + 5);
     REQUIRE(continued.bindings.size() == layout.bindings.size());
@@ -809,6 +954,92 @@ TEST_CASE("NVN compute layout classifies storage descriptors by driver table", "
 
     const StageInfo bare[] = {{ShaderStage::Compute, info}};
     CHECK_FALSE(BuildDescriptorLayout(bare).AllSupported());
+}
+
+TEST_CASE("NVN compute layout pairs separate textures with samplers", "[nvn][shaders]") {
+    ComputeDriverLayout compute;
+    compute.separate_texture_offset = 0x20;
+    compute.separate_texture_count = 2;
+    compute.separate_sampler_offset = 0x30;
+    compute.separate_sampler_count = 3;
+    compute.image_offset = 0x48;
+    compute.image_count = 2;
+    Shader::Info info;
+    info.texture_descriptors.push_back({Shader::TextureType::Color2D, false, false, false, true,
+                                        DriverBank, 0x28, 0, DriverBank, 0x40, 0, 1, 0});
+    info.texture_descriptors.push_back({Shader::TextureType::Color2D, false, false, false, false,
+                                        DriverBank, 0x20, 0, 0, 0, 0, 1, 0});
+    info.image_descriptors.push_back({Shader::TextureType::Color2D, Shader::ImageFormat::Typeless,
+                                      true, false, false, DriverBank, 0x50, 1, 0});
+    const StageInfo stages[] = {{ShaderStage::Compute, info, &compute}};
+    const auto layout = BuildDescriptorLayout(stages);
+    INFO(DescribeLayout(layout));
+    REQUIRE(layout.bindings.size() == 3);
+    CHECK(layout.AllSupported());
+    CHECK(layout.bindings[0].texture.source == HandleSource::SeparateTexture);
+    CHECK(layout.bindings[0].texture.slot == 1);
+    CHECK(layout.bindings[0].sampler.source == HandleSource::SeparateSampler);
+    CHECK(layout.bindings[0].sampler.slot == 2);
+    CHECK(layout.bindings[1].texture.source == HandleSource::SeparateTexture);
+    CHECK(layout.bindings[1].texture.slot == 0);
+    CHECK(layout.bindings[1].sampler.source == HandleSource::None);
+    CHECK(layout.bindings[2].texture.source == HandleSource::ComputeImage);
+    CHECK(layout.bindings[2].texture.slot == 1);
+}
+
+TEST_CASE("NVN compute arrays check the table of the bank they read", "[nvn][shaders]") {
+    ComputeDriverLayout compute;
+    compute.separate_sampler_offset = 0x20;
+    compute.separate_sampler_count = 1;
+    const auto array = [](u32 bank, u32 offset, u32 sampler_bank, u32 sampler_offset, u32 count,
+                          u32 shift) {
+        Shader::Info info;
+        Shader::TextureDescriptor texture{Shader::TextureType::Color2D, false, false, false, true,
+                                          bank, offset, 0, sampler_bank, sampler_offset, 0, count,
+                                          shift};
+        texture.handle_program = ~0U;
+        info.texture_descriptors.push_back(texture);
+        return info;
+    };
+    const auto supported = [&](const Shader::Info& info) {
+        const StageInfo stages[] = {{ShaderStage::Compute, info, &compute}};
+        const auto layout = BuildDescriptorLayout(stages);
+        INFO(DescribeLayout(layout));
+        return layout.AllSupported();
+    };
+    CHECK(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase, 2, 3)));
+    CHECK_FALSE(supported(array(HandleBank, SeparateTextureBase, HandleBank, SeparateSamplerBase,
+                                SeparateSamplerSlots + 1, 3)));
+    CHECK(supported(array(6, 0x10, DriverBank, 0x20, 4, 4)));
+    CHECK_FALSE(supported(array(HandleBank, SeparateTextureBase, DriverBank, 0x20, 2, 3)));
+}
+
+TEST_CASE("NVN compute control rejects bindings past the driver bank", "[nvn][shaders]") {
+    auto control = MakeControl(5, 0x100, 0x100, 0x100);
+    control[0xa9] = 64;
+    control[0xb1] = 32;
+    control[0xb2] = 32;
+    control[0xb3] = 64;
+    control[0xb4] = 128;
+    control[0xb5] = 128;
+    control[0xb6] = 30;
+    std::string error;
+    const auto full = ParseControl(control, error);
+    REQUIRE(full);
+    CHECK(full->compute.end_offset == DriverBankBytes);
+    control[0xb6] = 31;
+    CHECK_FALSE(ParseControl(control, error));
+    CHECK(error.find("driver bank") != std::string::npos);
+}
+
+TEST_CASE("NVN geometry after tessellation takes its input from the domain",
+          "[nvn][shaders][tessellation]") {
+    STATIC_REQUIRE(TessellatedTopology(Shader::TessPrimitive::Isolines) ==
+                   Shader::InputTopology::Lines);
+    STATIC_REQUIRE(TessellatedTopology(Shader::TessPrimitive::Triangles) ==
+                   Shader::InputTopology::Triangles);
+    STATIC_REQUIRE(TessellatedTopology(Shader::TessPrimitive::Quads) ==
+                   Shader::InputTopology::Triangles);
 }
 
 TEST_CASE("NVN layout rejects ambiguous uniform-buffer handle pairs", "[nvn][shaders]") {
