@@ -42,6 +42,14 @@ void DrawContext::DrawMeshTasks(const VC::DrawMeshTasksPayload& p) {
     PreparedDraw prepared;
     HostIndex host_index;
     dbg_call = {static_cast<u32>(groups), 1, p.first, false};
+    if (impl.debug_capture) [[unlikely]] {
+        capture_call = {.mode = MESH_DRAW_MODE,
+                        .mesh = true,
+                        .first = p.first,
+                        .count = static_cast<u32>((std::min<u64>)(groups, ~u32{0})),
+                        .mesh_groups = {p.x, p.y, p.z},
+                        .mesh_dims = p.dims};
+    }
     if (impl.gpu_profiler) {
         prof_units = groups;
     }

@@ -52,6 +52,7 @@ struct TranslationSwitches {
     bool ro_mirror_exact{};
     bool storage_raw_write_through{};
     bool strong_global_fence{};
+    bool strict_fp_contraction{};
     [[nodiscard]] bool operator==(const TranslationSwitches&) const = default;
 };
 [[nodiscard]] u64 TrySwitchesHash();

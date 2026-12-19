@@ -122,6 +122,7 @@ struct RuntimeInfo {
     bool dual_source_blend{};
 
     bool nan_safe_min_max{};
+    bool strict_fp_contraction{};
     bool compute_global_load_output_parameters{};
 
     bool mesh_as_compute{};

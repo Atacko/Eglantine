@@ -13,6 +13,8 @@
 
 #include "common/scope_exit.h"
 #include "video_core/nvn/recorder_impl.h"
+#include "video_core/nvn/submit_hashes.h"
+#include "video_core/nvn_draw_probe.h"
 #include "video_core/textures/texture.h"
 
 namespace VideoCommon::Nvn {
@@ -761,6 +763,11 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
         for (size_t offset : list->index.uniforms) {
             uniforms->Add(reinterpret_cast<const RecordHeader*>(&list->words[offset]));
         }
+        if (uniforms->storage) {
+            for (size_t offset : list->index.storages) {
+                uniforms->AddStorage(reinterpret_cast<const RecordHeader*>(&list->words[offset]));
+            }
+        }
     }
     if (depth && !lookup.plain.empty() && batch_command_copies.load(std::memory_order_relaxed)) {
         out.insert(out.end(), lookup.plain.begin(), lookup.plain.end());
@@ -816,6 +823,8 @@ bool Recorder::Impl::ExpandLocked(u64 handle, std::vector<u64>& out, std::vector
                 ResolveDeferred(&out[start]);
                 if (uniforms && op == Op::BindUniformBuffers) {
                     uniforms->Add(reinterpret_cast<const RecordHeader*>(&out[start]));
+                } else if (uniforms && uniforms->storage && op == Op::BindStorageBuffers) {
+                    uniforms->AddStorage(reinterpret_cast<const RecordHeader*>(&out[start]));
                 }
             }
         }
@@ -1219,6 +1228,9 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     std::optional<UniformBindingCollector> uniforms;
     if (UniformSnapshotEnabled() && !impl->snapshot_pools.empty()) {
         uniforms.emplace(impl->snapshot_scratch, impl->snapshot_totals);
+        uniforms->storage = VideoCommon::NvnDrawProbe::GetSwitches()[static_cast<size_t>(
+                                VideoCommon::NvnDrawProbe::Switch::StorageSnapshot)]
+                                .value_or(false);
     }
     {
         std::lock_guard lists_lock{impl->lists_mutex};
@@ -1250,6 +1262,11 @@ u64 Recorder::QueueSubmitCommands(u64 queue_va, std::span<const u64> handles) {
     }
     if (uniforms) {
         impl->CaptureUniformsLocked(submission);
+    }
+    if (VideoCommon::NvnDrawProbe::GetSwitches()[static_cast<size_t>(
+            VideoCommon::NvnDrawProbe::Switch::SubmitHashes)]
+            .value_or(false)) {
+        submission.submit_hashes = CaptureSubmitHashes(submission.lists, impl->memory);
     }
     return impl->FinishSubmitLocked(*queue, std::move(submission), std::move(actions),
                                     std::move(refs));

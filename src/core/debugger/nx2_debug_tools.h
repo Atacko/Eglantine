@@ -55,7 +55,31 @@ private:
 [[nodiscard]] nlohmann::json NvnStatsFromLog(std::span<const std::string> lines,
                                              size_t census_lines);
 
+[[nodiscard]] nlohmann::json ApplyNvnDrawSkip(const nlohmann::json& params);
+
+enum class AstcFusionOutcome { NotVulkan, VtxHle, Queued, Done };
+
+struct AstcFusionState {
+    bool supported{};
+    bool enabled{};
+    size_t marked_for_refresh{};
+};
+
+[[nodiscard]] nlohmann::json AstcFusionReply(AstcFusionOutcome outcome, std::optional<bool> enable,
+                                             std::optional<AstcFusionState> state);
+
 [[nodiscard]] std::vector<u8> ParseHexBytes(std::string_view text);
+
+struct CaptureOptions {
+    bool sampled{};
+    bool buffers{};
+    u64 sampled_max_mib{};
+    bool sampled_tics{};
+};
+
+[[nodiscard]] nlohmann::json CaptureFrameResult(const std::filesystem::path& directory,
+                                                bool vtx_hle, const CaptureOptions& options,
+                                                size_t manifest_lines);
 
 [[nodiscard]] nlohmann::json FormatMemory(std::span<const u8> bytes, std::string_view as);
 

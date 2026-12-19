@@ -30,12 +30,15 @@
 #include "common/hdr.h"
 #include "common/scratch_buffer.h"
 #include "video_core/game_frame_size.h"
+#include "video_core/nvn_draw_probe.h"
+#include "video_core/nx2_debug_control.h"
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/queue_sync.h"
 #include "video_core/nvn/sink.h"
 #include "video_core/pathdiff.h"
 #include "video_core/upscaler.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
+#include "video_core/renderer_vulkan/nvn/nvn_debug_capture.h"
 #include "video_core/renderer_vulkan/nvn/nvn_alias_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_fsr3_gpu.h"
 #include "video_core/renderer_vulkan/nvn/nvn_astc_gpu.h"
@@ -483,6 +486,7 @@ struct InFlight {
 
     u64 seq{};
     bool submitted{false};
+    std::atomic<bool> replay_processed{false};
     bool is_present{};
     bool queue_finish_marker{};
     bool queue_finish_observed{};
@@ -532,8 +536,32 @@ struct InFlight {
         bool to_environment_directory{false};
         std::filesystem::path request_directory;
         std::filesystem::path gpu_capture_png;
+        u64 debug_id{};
+        std::filesystem::path debug_directory;
+        std::string debug_manifest;
+        std::string debug_summary;
+        u64 debug_after_draws{};
+        double debug_seconds{};
+        vk::Buffer debug_raw_buffer;
+        DebugCaptureRaw debug_raw;
+        std::shared_ptr<DebugCaptureFrame> debug_frame;
     };
     std::optional<Capture> capture;
+
+    struct DebugImage {
+        vk::Buffer buffer;
+        std::shared_ptr<DebugCaptureFrame> frame;
+        size_t index{};
+        size_t bytes{};
+    };
+    std::vector<DebugImage> debug_images;
+
+    struct DebugBuffer {
+        vk::Buffer buffer;
+        std::shared_ptr<DebugCaptureFrame> frame;
+        std::vector<std::tuple<size_t, u64, u64>> slices;
+    };
+    std::vector<DebugBuffer> debug_buffers;
 
     struct Screenshot {
         vk::Buffer buffer;
@@ -929,9 +957,31 @@ struct Context::Impl {
     u64 capture_skip_frames_captured{0};
     std::vector<u64> capture_after_frames;
     u64 watch_pool_logged{0};
-    void WriteCapture(const InFlight::Capture& capture) const;
+    void WriteCapture(const InFlight::Capture& capture, bool gpu_complete) const;
+    struct DebugCapture {
+        u64 ticket{};
+        std::filesystem::path directory;
+        u64 census{};
+        bool collecting{};
+        std::shared_ptr<DebugCaptureFrame> frame;
+    };
+    std::optional<DebugCapture> debug_capture;
+    [[nodiscard]] DebugCaptureFrame* CollectingCapture() const noexcept {
+        return debug_capture && debug_capture->collecting ? debug_capture->frame.get() : nullptr;
+    }
+    [[nodiscard]] std::shared_ptr<DebugCaptureFrame> CollectingCaptureShared() const {
+        return debug_capture && debug_capture->collecting ? debug_capture->frame : nullptr;
+    }
+    void NoteDebugCapturePresent();
+    VideoCore::Nx2Debug::ConsumerScope debug_consumer{VideoCore::Nx2Debug::Consumer::Nvn};
+    std::unique_ptr<DebugCaptureWriter> debug_writer{std::make_unique<DebugCaptureWriter>()};
+    void ServiceDebugRequests();
+    void DropDebugCapture();
+    [[nodiscard]] VideoCore::Nx2Debug::GpuReadResult ReadDebugGpuMemory(u64 address, u64 size);
+    [[nodiscard]] bool TakeDueDebugCapture(InFlight::Capture& capture);
+    void QueueDebugCapture(const InFlight::Capture& capture) const;
     std::atomic<VideoCore::RendererSettings*> screenshot_requests{nullptr};
-    void DeliverScreenshot(InFlight& flight);
+    void DeliverScreenshot(InFlight& flight, bool gpu_complete);
     std::thread screenshot_thread;
     std::mutex wait_mutex;
     std::condition_variable wait_cv;
@@ -956,6 +1006,14 @@ struct Context::Impl {
     VkBufferUsageFlags pool_usage{POOL_BUFFER_USAGE};
 
     bool mario_kart_world{};
+    bool mkw_lazy_raw{true};
+    bool storage_snapshot{};
+    std::atomic<bool> sync_replay{false};
+    bool storage_mirror{true};
+    bool state_cache{true};
+    std::atomic<bool> sync_gpu{false};
+    std::atomic<u64> last_submit_seq{0};
+    std::atomic<u32> sync_gpu_timeouts{0};
     std::optional<bool> sparse_share_enabled;
     bool SparseShareEnabled();
     u64 sparse_prepare_epoch{0};
@@ -1298,6 +1356,11 @@ struct Context::Impl {
     bool ubo_mirror{false};
     bool vtx_mirror{false};
     u32 vtxcov{0};
+    std::array<bool, VideoCommon::NvnDrawProbe::SwitchCount> live_switch_startup{};
+    u32 live_vtxcov_startup{0};
+    u64 live_switch_generation{0};
+    bool live_switch_published{false};
+    void ApplyLiveSwitches();
     bool vtxcov_diag{false};
     std::array<std::array<std::atomic<u64>, VTXCOV_REASONS>, 2> vtxcov_binds{};
     std::array<std::array<std::atomic<u64>, VTXCOV_REASONS>, 2> vtxcov_bytes{};

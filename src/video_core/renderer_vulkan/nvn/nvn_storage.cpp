@@ -89,7 +89,8 @@ bool Context::Impl::TakePoolCpuWrites(Pool& pool) {
         pool.split_raw_epoch_unaliased_seen = unaliased_epoch;
         if (raw_epoch != pool.split_raw_epoch_seen) {
             pool.split_raw_epoch_seen = raw_epoch;
-            if (!mario_kart_world && (!pool.raw_written_through || unaliased_changed)) {
+            if ((!mario_kart_world || !mkw_lazy_raw) &&
+                (!pool.raw_written_through || unaliased_changed)) {
                 pool.ClearAllMirrorTrusted();
             }
             pool.raw_write_gen = ++pool.cpu_write_gen;

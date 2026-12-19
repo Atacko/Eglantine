@@ -9,6 +9,7 @@
 
 #include "video_core/nvn/record.h"
 #include "video_core/nvn/uniform_snapshot.h"
+#include "video_core/nvn_draw_probe.h"
 
 namespace VideoCommon::Nvn {
 namespace {
@@ -391,6 +392,25 @@ UniformBindingCollector::UniformBindingCollector(UniformSnapshotScratch& scratch
     ranges.clear();
 }
 
+void UniformBindingCollector::AddStorage(const RecordHeader* header) {
+    if (RecordPayloadSize(header) < sizeof(BindBuffersPayload)) {
+        return;
+    }
+    const auto* payload = RecordPayload<BindBuffersPayload>(header);
+    const u32 available = static_cast<u32>(
+        (RecordPayloadSize(header) - sizeof(BindBuffersPayload)) / sizeof(BufferRange));
+    const BufferRange* bound = TrailingArray<BufferRange>(payload);
+    const u32 count = (std::min)(payload->count, available);
+    for (u32 i = 0; i < count; ++i) {
+        const u64 begin = bound[i].address;
+        const u64 size = bound[i].size;
+        if (begin == 0 || size == 0 || size > STORAGE_SNAPSHOT_MAX_BINDING) {
+            continue;
+        }
+        ranges.push_back({begin, begin + size});
+    }
+}
+
 void UniformBindingCollector::Add(const RecordHeader* header) {
     if (RecordPayloadSize(header) < sizeof(BindBuffersPayload)) {
         return;
@@ -427,11 +447,16 @@ std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
     UniformSnapshotCpuPages& cpu, const UniformSnapshotShared& shared, GuestMemory& memory,
     u64 completed_seq, UniformSnapshotScratch& scratch, UniformSnapshotTotals& totals) {
     UniformBindingCollector collector{scratch, totals};
+    collector.storage =
+        NvnDrawProbe::GetSwitches()[static_cast<size_t>(NvnDrawProbe::Switch::StorageSnapshot)]
+            .value_or(false);
     for (const auto& list : lists) {
         RecordReader reader{list.data(), list.size()};
         while (const auto* header = reader.Next()) {
             if (RecordOp(header) == Op::BindUniformBuffers) {
                 collector.Add(header);
+            } else if (collector.storage && RecordOp(header) == Op::BindStorageBuffers) {
+                collector.AddStorage(header);
             }
         }
     }
@@ -448,7 +473,12 @@ std::shared_ptr<UniformSnapshot> CaptureUniformSnapshot(
     }
     SortRanges(ranges, scratch.sort_tmp);
     AssignPools(ranges, pools);
-    totals.not_cpu += KeepCpuWritten(ranges, pools, cpu, memory, scratch.runs);
+    const bool keep_all =
+        NvnDrawProbe::GetSwitches()[static_cast<size_t>(NvnDrawProbe::Switch::UboSnapshotAll)]
+            .value_or(false);
+    if (!keep_all) {
+        totals.not_cpu += KeepCpuWritten(ranges, pools, cpu, memory, scratch.runs);
+    }
     totals.gpu_written += shared.ExcludeGpuWritten(ranges);
     MergeRanges(ranges);
     if (ranges.empty()) {

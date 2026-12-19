@@ -109,8 +109,9 @@ VideoCore::Nx2Debug::GpuReadResult ReadGpuMemory(std::span<Tegra::MemoryManager*
     for (Tegra::MemoryManager* const space : spaces) {
         if (space->IsFullyMappedRange(address, size)) {
             result.bytes.resize(size);
-            space->ReadBlockUnsafe(address, result.bytes.data(), size);
+            space->ReadBlock(address, result.bytes.data(), size);
             result.address_space = space->GetID();
+            result.source = "flushed";
             return result;
         }
     }
@@ -3222,58 +3223,66 @@ void RasterizerVulkan::FlushCommands() {
     }
 }
 
+void RasterizerVulkan::ServiceNx2DebugRequests() {
+    if (!VideoCore::Nx2Debug::HasRequests()) {
+        return;
+    }
+    if (auto request = VideoCore::Nx2Debug::TakeAstcFusion()) {
+        const bool supported = texture_cache_runtime.SupportsAstcFusion();
+        size_t marked = 0;
+        try {
+            if (supported && request->enable &&
+                *request->enable != texture_cache_runtime.AstcFusionEnabled()) {
+                std::scoped_lock lock{texture_cache.mutex};
+                texture_cache_runtime.SetAstcFusion(*request->enable);
+                marked = texture_cache.InvalidateAstcTranscodes();
+                LOG_INFO(Render_Vulkan, "ASTC fusion {}: {} cached images marked for refresh",
+                         *request->enable ? "enabled" : "disabled", marked);
+            }
+            request->result.set_value({supported,
+                                       supported && texture_cache_runtime.AstcFusionEnabled(),
+                                       marked});
+        } catch (...) {
+            request->result.set_exception(std::current_exception());
+        }
+    }
+    if (auto capture =
+            VideoCore::Nx2Debug::TakeCapture(VideoCore::Nx2Debug::Consumer::EmulatedGpu)) {
+        frame_dump.Arm(std::move(capture->directory), capture->sampled, capture->buffers,
+                       capture->ticket, capture->sampled_max_bytes,
+                       std::move(capture->sampled_tics));
+    }
+    if (const auto change = VideoCore::Nx2Debug::TakeRejectChange()) {
+        pipeline_cache.EvictPipelinesUsing(
+            pipeline_cache.RefreshDebugRejections(change->unrejected));
+        if (change->unrejected) {
+            VideoCore::Nx2Debug::NoteUnrejectApplied();
+        }
+        VideoCore::Nx2Debug::NoteRejectApplied(change->generation);
+    }
+    while (const auto read = VideoCore::Nx2Debug::TakeGpuRead(
+               VideoCore::Nx2Debug::Consumer::EmulatedGpu)) {
+        std::vector<Tegra::MemoryManager*> spaces;
+        if (gpu_memory != nullptr) {
+            spaces.push_back(gpu_memory);
+        }
+        {
+            std::scoped_lock lock{config_mutex};
+            for (const auto& [id, space] : address_spaces) {
+                if (space.gpu_memory != gpu_memory) {
+                    spaces.push_back(space.gpu_memory);
+                }
+            }
+        }
+        VideoCore::Nx2Debug::FinishGpuRead(
+            read->ticket, ReadGpuMemory(spaces, read->gpu_address, read->size));
+    }
+}
+
 void RasterizerVulkan::TickFrame() {
     VideoCommon::ResourceTrace::TickFrame();
     draw_counter = 0;
-    if (VideoCore::Nx2Debug::HasRequests()) {
-        if (auto request = VideoCore::Nx2Debug::TakeAstcFusion()) {
-            const bool supported = texture_cache_runtime.SupportsAstcFusion();
-            size_t marked = 0;
-            try {
-                if (supported && request->enable &&
-                    *request->enable != texture_cache_runtime.AstcFusionEnabled()) {
-                    std::scoped_lock lock{texture_cache.mutex};
-                    texture_cache_runtime.SetAstcFusion(*request->enable);
-                    marked = texture_cache.InvalidateAstcTranscodes();
-                    LOG_INFO(Render_Vulkan, "ASTC fusion {}: {} cached images marked for refresh",
-                             *request->enable ? "enabled" : "disabled", marked);
-                }
-                request->result.set_value({supported,
-                                           supported && texture_cache_runtime.AstcFusionEnabled(),
-                                           marked});
-            } catch (...) {
-                request->result.set_exception(std::current_exception());
-            }
-        }
-        if (auto capture = VideoCore::Nx2Debug::TakeCapture()) {
-            frame_dump.Arm(std::move(capture->directory), capture->sampled, capture->buffers,
-                           capture->id, capture->sampled_max_bytes, std::move(capture->sampled_tics));
-        }
-        if (const auto change = VideoCore::Nx2Debug::TakeRejectChange()) {
-            pipeline_cache.EvictPipelinesUsing(
-                pipeline_cache.RefreshDebugRejections(change->unrejected));
-            if (change->unrejected) {
-                VideoCore::Nx2Debug::NoteUnrejectApplied();
-            }
-            VideoCore::Nx2Debug::NoteRejectApplied(change->generation);
-        }
-        while (const auto read = VideoCore::Nx2Debug::TakeGpuRead()) {
-            std::vector<Tegra::MemoryManager*> spaces;
-            if (gpu_memory != nullptr) {
-                spaces.push_back(gpu_memory);
-            }
-            {
-                std::scoped_lock lock{config_mutex};
-                for (const auto& [id, space] : address_spaces) {
-                    if (space.gpu_memory != gpu_memory) {
-                        spaces.push_back(space.gpu_memory);
-                    }
-                }
-            }
-            VideoCore::Nx2Debug::FinishGpuRead(
-                read->id, ReadGpuMemory(spaces, read->gpu_address, read->size));
-        }
-    }
+    ServiceNx2DebugRequests();
     if (fast_draw_on) {
         ReportFastDraws();
         VideoCommon::Nx2FastDraw::Break(VideoCommon::Nx2FastDraw::Reason::Frame);

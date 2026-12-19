@@ -15,6 +15,7 @@
 #include "common/game_presets.h"
 #include "common/hdr.h"
 #include "common/logging.h"
+#include "common/nx2_sampler.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -723,6 +724,7 @@ void nvnQueuePresentTexture(Call& c) {
         LOG_INFO(Core, "[nvn] present #{} (window {:#x}, slot {})", presents, window, slot);
     }
     Core::g_nx2_present_count.fetch_add(1, std::memory_order_relaxed);
+    Nx2Sampler::NotePresent();
     WaitPresentDepth(c, present_seq);
     if (c.system != nullptr) {
         const auto entered = std::chrono::steady_clock::now();

@@ -2924,6 +2924,9 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
     if (runtime_info.convert_depth_mode || info.stores.AnyComponent(IR::Attribute::PositionX) ||
         stage == Stage::VertexB) {
         output_position = DefineOutput(*this, F32[4], invocations, spv::BuiltIn::Position);
+        if (runtime_info.strict_fp_contraction) {
+            Decorate(output_position, spv::Decoration::Invariant);
+        }
         const auto& capture =
             runtime_info.xfb_varyings[static_cast<size_t>(IR::Attribute::PositionX)];
         if (capture.components == 4) {

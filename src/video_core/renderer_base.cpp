@@ -29,9 +29,14 @@ bool RendererBase::IsScreenshotPending() const {
     return renderer_settings.screenshot_requested;
 }
 
+bool RendererBase::CancelScreenshot() {
+    return renderer_settings.CancelScreenshot();
+}
+
 void RendererBase::RequestScreenshot(void* data, std::function<void(bool)> callback,
                                      const Layout::FramebufferLayout& layout,
-                                     Service::Nvnflinger::LayerStackId layer_stack) {
+                                     Service::Nvnflinger::LayerStackId layer_stack,
+                                     std::function<void(std::string)> failed) {
     if (renderer_settings.screenshot_requested) {
         LOG_ERROR(Render, "A screenshot is already requested or in progress, ignoring the request");
         return;
@@ -42,6 +47,7 @@ void RendererBase::RequestScreenshot(void* data, std::function<void(bool)> callb
     }};
     renderer_settings.screenshot_bits = data;
     renderer_settings.screenshot_complete_callback = async_callback;
+    renderer_settings.screenshot_failed_callback = std::move(failed);
     renderer_settings.screenshot_framebuffer_layout = layout;
     renderer_settings.screenshot_layer_stack = layer_stack;
     renderer_settings.screenshot_requested = true;

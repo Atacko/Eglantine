@@ -213,6 +213,7 @@ add_executable(tests
     nvn/shaders_position.cpp
     nvn/sparse_layout.cpp
     nvn/sparse_writes.cpp
+    nvn/submit_hashes.cpp
     nvn/timestamps.cpp
     nvn/types.cpp
     nvn/uniform_snapshot.cpp

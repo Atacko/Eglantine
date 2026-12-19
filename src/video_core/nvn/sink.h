@@ -14,6 +14,7 @@
 
 #include "common/common_types.h"
 #include "video_core/nvn/guest_memory.h"
+#include "video_core/nvn/submit_hashes.h"
 
 namespace VideoCommon::Nvn {
 
@@ -145,6 +146,7 @@ struct Submission {
     IdSnapshot texture_pool_snapshot;
     IdSnapshot sampler_pool_snapshot;
     std::shared_ptr<UniformSnapshot> uniform_snapshot;
+    std::shared_ptr<const SubmitHashList> submit_hashes;
 };
 
 struct PresentCrop {

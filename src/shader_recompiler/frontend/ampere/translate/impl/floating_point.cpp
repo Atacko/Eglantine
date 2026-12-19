@@ -5,6 +5,7 @@
 #include <bit>
 #include <cstdlib>
 
+#include "common/settings.h"
 #include "shader_recompiler/frontend/ampere/control_flow.h"
 #include "shader_recompiler/frontend/ampere/translate/impl/impl.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/common_funcs.h"
@@ -18,7 +19,7 @@ namespace {
         const char* value = std::getenv("EDEN_NX2_STRICT_FP_CONTRACT");
         return value != nullptr && value[0] == '1';
     }();
-    return enabled;
+    return enabled || Settings::GetDebugKnobAt(15);
 }
 
 [[nodiscard]] IR::FpControl MakeFpControl(u32 rnd_bits, bool ftz, bool strict_fp_contraction) {

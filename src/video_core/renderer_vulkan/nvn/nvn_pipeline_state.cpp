@@ -20,6 +20,7 @@
 #include "video_core/nvn/shader/nvn_program_map.h"
 #include "video_core/native_tensor_programs.h"
 #include "video_core/nvn/state_layouts.h"
+#include "video_core/nx2_knobs.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_state.h"
@@ -1506,6 +1507,7 @@ TranslationSwitches CurrentTranslationSwitches() {
     switches.ro_mirror_exact = Common::DiagRequest::TrySwitchEnabled("TRY_RO_MIRROR_EXACT");
     switches.storage_raw_write_through =
         Common::DiagRequest::TrySwitchEnabled("TRY_STORAGE_RAW_WRITE_THROUGH");
+    switches.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     return switches;
 }
 u64 TrySwitchesHash() {
@@ -1516,7 +1518,9 @@ u64 TrySwitchesHash() {
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_ATOMIC_RESERVE")} << 3) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_RO_MIRROR_EXACT")} << 4) |
            (u64{Common::DiagRequest::TrySwitchDiffersFromDefault("TRY_STORAGE_RAW_WRITE_THROUGH")}
-            << 5);
+            << 5) |
+           (u64{Debug::Get().equal_lequal} << 6) |
+           (u64{VideoCommon::Nx2Knob::StrictFpContractionOn()} << 7);
 }
 
 u64 HashTranslationSwitches(const TranslationSwitches& switches) {
@@ -1535,6 +1539,9 @@ u64 HashTranslationSwitches(const TranslationSwitches& switches) {
     }
     if (switches.strong_global_fence) {
         key += " strong_fence=1";
+    }
+    if (switches.strict_fp_contraction) {
+        key += " strict_fp=1";
     }
     if (switches.resolution_scaling_active) {
         key += fmt::format(" scale={}/{}/{:08x}/{:08x}", switches.resolution_up_scale,

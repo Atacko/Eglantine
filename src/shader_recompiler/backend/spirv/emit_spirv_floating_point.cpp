@@ -14,7 +14,7 @@ namespace Shader::Backend::SPIRV {
 namespace {
 Id Decorate(EmitContext& ctx, IR::Inst* inst, Id op) {
     const auto flags{inst->Flags<IR::FpControl>()};
-    if (flags.no_contraction) {
+    if (flags.no_contraction || ctx.runtime_info.strict_fp_contraction) {
         ctx.Decorate(op, spv::Decoration::NoContraction);
     }
     return op;

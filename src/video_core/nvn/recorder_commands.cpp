@@ -155,6 +155,8 @@ u64* Recorder::Impl::AllocRecord(CommandBufferObject& cb, Op op, u16 flags, u32 
         }
     } else if (op == Op::BindUniformBuffers && index < cb.index.end) {
         cb.index.uniforms.push_back(index);
+    } else if (op == Op::BindStorageBuffers && index < cb.index.end) {
+        cb.index.storages.push_back(index);
     } else if (op == Op::End) {
         cb.index.end = (std::min)(index, cb.index.end);
     }

@@ -245,6 +245,7 @@ Shader::RuntimeInfo MakeRuntimeInfo(std::span<const Shader::IR::Program> program
                                     const Vulkan::Device& device) {
     Shader::RuntimeInfo info;
     info.nan_safe_min_max = VideoCommon::Nx2Knob::NanSafeMinMaxOn();
+    info.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     info.mesh_has_task =
         std::ranges::any_of(programs, [](const Shader::IR::Program& stage_program) {
             return stage_program.stage == Shader::Stage::Task;
@@ -4146,6 +4147,7 @@ ComputePipelineCacheEntry PipelineCache::CreateComputePipeline(ShaderPools& pool
     }
     Shader::RuntimeInfo runtime_info;
     runtime_info.nan_safe_min_max = VideoCommon::Nx2Knob::NanSafeMinMaxOn();
+    runtime_info.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     if (driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
         Settings::GetCurrentProgramID() == Common::GameIds::OcarinaOfTimeProgramId) {
         if (const auto native = env.NativeAmpereProgram()) {

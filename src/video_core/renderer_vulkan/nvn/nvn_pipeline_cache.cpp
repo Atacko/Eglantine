@@ -39,6 +39,7 @@
 #include "shader_recompiler/frontend/maxwell/translate_program.h"
 #include "shader_recompiler/program_header.h"
 #include "video_core/nvn/state_layouts.h"
+#include "video_core/nx2_knobs.h"
 #include "video_core/renderer_vulkan/nvn/nvn_debug.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_cache.h"
 #include "video_core/renderer_vulkan/nvn/nvn_pipeline_disk.h"
@@ -241,6 +242,7 @@ ByteBuffer RuntimeKey(u32 nvn_stage, const Shader::RuntimeInfo& info,
         buf.Add(static_cast<u8>(type));
     }
     buf.Add(info.dual_source_blend);
+    buf.Add(info.strict_fp_contraction);
     return buf;
 }
 
@@ -858,6 +860,7 @@ Shader::RuntimeInfo PipelineCache::Impl::MakeRuntimeInfo(
     info.previous_stage_legacy_stores_mapping = previous.legacy;
     info.per_primitive_generics = previous.per_primitive;
     info.mesh_has_task = program.stage == Shader::Stage::Mesh && has_task;
+    info.strict_fp_contraction = VideoCommon::Nx2Knob::StrictFpContractionOn();
     if (translation == nullptr) {
         return info;
     }
