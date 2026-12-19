@@ -312,9 +312,13 @@ void DeferToBoundary(std::function<void()>&& task) {
 namespace {
 thread_local std::optional<Clock::time_point> t_boundary_deadline;
 
-void RunBoundaryDeferred(Clock::time_point deadline) {
+void RunBoundaryDeferred(std::optional<Clock::time_point> deadline) {
     const auto outer = t_boundary_deadline;
-    t_boundary_deadline = outer.has_value() ? std::min(*outer, deadline) : deadline;
+    if (outer.has_value() && deadline.has_value()) {
+        t_boundary_deadline = std::min(*outer, *deadline);
+    } else if (deadline.has_value()) {
+        t_boundary_deadline = deadline;
+    }
     SCOPE_EXIT {
         t_boundary_deadline = outer;
     };
@@ -343,7 +347,7 @@ void NoteBoundaryStall() {
 }
 
 void RunDeferred() {
-    RunBoundaryDeferred(Clock::now() + GetTracker().stall_timeout);
+    RunBoundaryDeferred(std::nullopt);
     std::vector<std::function<void()>> tasks;
     {
         std::scoped_lock lk{g_deferred_mutex};
