@@ -261,7 +261,15 @@ void nvhost_as_gpu::RollbackNx2Init() {
             }
         });
     }
-    vm = {};
+    vm.big_page_allocator.reset();
+    vm.small_page_allocator.reset();
+    vm.big_page_size = VM::DEFAULT_BIG_PAGE_SIZE;
+    vm.big_page_size_bits = static_cast<u32>(std::countr_zero<u32>(VM::DEFAULT_BIG_PAGE_SIZE));
+    vm.va_range_start = u64{VM::DEFAULT_BIG_PAGE_SIZE} << VM::VA_START_SHIFT;
+    vm.va_range_split = VM::DEFAULT_VA_SPLIT;
+    vm.va_range_end = VM::DEFAULT_VA_RANGE;
+    vm.initialised = false;
+    vm.absolute_big_page_limit = false;
 }
 
 bool nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {

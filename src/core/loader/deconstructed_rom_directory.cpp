@@ -641,20 +641,20 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
         };
         const auto bounds = [&]() -> CodeBounds {
             using Type = Kernel::KAddressSpaceInfo::Type;
-            const u64 title_id = metadata.GetTitleID();
+            const u64 layout_program_id = metadata.GetTitleID();
             switch (metadata.GetAddressSpaceType()) {
             case FileSys::ProgramAddressSpaceType::Is39Bit: {
                 const u64 start =
                     Kernel::KAddressSpaceInfo::GetAddressSpaceStart(39, Type::Map39Bit);
                 const u64 size =
-                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Map39Bit, title_id);
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Map39Bit, layout_program_id);
                 return {0x8000'0000ULL, start, start + size, true};
             }
             case FileSys::ProgramAddressSpaceType::Is36Bit: {
                 const u64 start =
                     Kernel::KAddressSpaceInfo::GetAddressSpaceStart(36, Type::MapSmall);
                 const u64 size =
-                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(36, Type::MapSmall, title_id);
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(36, Type::MapSmall, layout_program_id);
                 return {0x800'0000ULL, start, start + size, false};
             }
             case FileSys::ProgramAddressSpaceType::Is32Bit:
@@ -662,7 +662,7 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
                 const u64 start =
                     Kernel::KAddressSpaceInfo::GetAddressSpaceStart(32, Type::MapSmall);
                 const u64 size =
-                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(32, Type::MapSmall, title_id);
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(32, Type::MapSmall, layout_program_id);
                 return {0x20'0000ULL, start, start + size, false};
             }
             }
@@ -677,29 +677,29 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
                          *pinned <= static_cast<u64>(std::numeric_limits<std::uintptr_t>::max());
         if (valid_pin && bounds.is_39bit) {
             using Type = Kernel::KAddressSpaceInfo::Type;
-            const u64 title_id = metadata.GetTitleID();
+            const u64 layout_program_id = metadata.GetTitleID();
             constexpr u64 as_end = 1ULL << 39;
             const u64 code_address = bounds.code_base + *pinned;
             const u64 process_code_start =
-                Common::AlignDown(code_address, Kernel::KPageTableBase::RegionAlignment);
+                Common::AlignDown(code_address, Kernel::KernelAslrAlignment);
             const u64 process_code_end =
                 Common::AlignUp(code_address + code_size_u64,
-                                Kernel::KPageTableBase::RegionAlignment);
+                                Kernel::KernelAslrAlignment);
             const u64 alloc_size =
                 process_code_end <= as_end
                     ? (std::max)(process_code_start - bounds.region_start,
                                  as_end - process_code_end)
                     : 0;
             u64 alias_size =
-                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Alias, title_id);
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Alias, layout_program_id);
             if (metadata.IsSwitch2() && alias_size != 0) {
                 alias_size += as_end >> 3;
             }
             const u64 needed_size =
                 alias_size +
-                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Heap, title_id) +
-                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Stack, title_id) +
-                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::MapSmall, title_id);
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Heap, layout_program_id) +
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Stack, layout_program_id) +
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::MapSmall, layout_program_id);
             valid_pin = alloc_size >= needed_size;
         }
         if (!valid_pin) {

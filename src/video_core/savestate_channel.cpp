@@ -26,6 +26,10 @@ namespace Tegra {
 using Common::SaveState::Archive;
 
 struct SaveStateAccess {
+    static bool HasNativeMacroContext(const Engines::Maxwell3D& m3d) {
+        return m3d.native_macro_context != nullptr;
+    }
+
     template <typename Array>
     static void DoArray(Archive& ar, Array& array) {
         ar.DoBytes(array.data(), array.size() * sizeof(array[0]));
@@ -590,7 +594,7 @@ bool RestoreMacros(Control::ChannelState& channel, std::span<const u8> data, std
         error = "channel is not initialized";
         return false;
     }
-    if (!channel.payload->maxwell_3d.native_macro_context) {
+    if (!SaveStateAccess::HasNativeMacroContext(channel.payload->maxwell_3d)) {
         error = "the channel has no Switch 2 macro context";
         return false;
     }
