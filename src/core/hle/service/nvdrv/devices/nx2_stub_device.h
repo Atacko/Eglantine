@@ -57,7 +57,9 @@ public:
         TrimMappings(gpu_address, size);
         mappings.push_back({gpu_address, cpu_address, size});
         for (auto& [owner, listener] : listeners) {
-            listener.map(gpu_address, cpu_address, size);
+            if (!listener.map(gpu_address, cpu_address, size)) {
+                MarkUnsaveableLocked("GPU mapping listener rejected a live update");
+            }
         }
     }
 
@@ -91,8 +93,8 @@ public:
         std::scoped_lock lk{mutex};
         sparse_regions[gpu_address] = size;
         for (auto& [owner, listener] : listeners) {
-            if (listener.sparse) {
-                listener.sparse(gpu_address, size, true);
+            if (listener.sparse && !listener.sparse(gpu_address, size, true)) {
+                MarkUnsaveableLocked("GPU sparse listener rejected a live create");
             }
         }
     }
@@ -119,8 +121,8 @@ public:
             }
         }
         for (auto& [owner, listener] : listeners) {
-            if (listener.back) {
-                listener.back(gpu_address, cpu_address, size);
+            if (listener.back && !listener.back(gpu_address, cpu_address, size)) {
+                MarkUnsaveableLocked("GPU sparse backing listener rejected a live update");
             }
         }
     }
@@ -134,8 +136,8 @@ public:
             }
         }
         for (auto& [owner, listener] : listeners) {
-            if (listener.tile) {
-                listener.tile(gpu_address, cpu_address, size);
+            if (listener.tile && !listener.tile(gpu_address, cpu_address, size)) {
+                MarkUnsaveableLocked("GPU sparse tile listener rejected a live update");
             }
         }
     }
@@ -243,10 +245,18 @@ public:
         }
         return true;
     }
+    [[nodiscard]] bool HasSaveStateError(std::string& reason) {
+        std::scoped_lock lk{mutex};
+        if (!unsaveable) {
+            return false;
+        }
+        reason = unsaveable_reason;
+        return true;
+    }
     bool IsPristine() {
         std::scoped_lock lk{mutex};
         return mappings.empty() && sparse_regions.empty() && sparse_pages.empty() &&
-               listeners.empty();
+               listeners.empty() && !unsaveable;
     }
 
     void Reset() {
@@ -259,6 +269,8 @@ public:
         mappings.clear();
         sparse_regions.clear();
         sparse_pages.clear();
+        unsaveable = false;
+        unsaveable_reason.clear();
     }
 
     u64 AcquireDeviceRange(size_t asid, u64 cpu_address, u64 size,
@@ -282,7 +294,12 @@ public:
         if (it == shared_ranges.end() || --it->second.references != 0) {
             return false;
         }
+        const u64 freed_address = it->second.device_address;
         shared_ranges.erase(it);
+        if (const auto dev = device_ranges.find(cpu_address);
+            dev != device_ranges.end() && dev->second.second == freed_address) {
+            device_ranges.erase(dev);
+        }
         return true;
     }
 
@@ -400,7 +417,21 @@ private:
             }
         }
     }
+    void MarkUnsaveableLocked(std::string reason) {
+        if (unsaveable) {
+            return;
+        }
+        unsaveable = true;
+        unsaveable_reason = std::move(reason);
+        LOG_WARNING(Service_NVDRV,
+                    "Save states: GPU memory registry diverged from a listener ({}); saving is "
+                    "refused until reset",
+                    unsaveable_reason);
+    }
+
     std::map<const void*, Listeners> listeners;
+    bool unsaveable{false};
+    std::string unsaveable_reason;
 };
 
 class nx2_stub_device final : public nvdevice {

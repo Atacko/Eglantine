@@ -6,11 +6,13 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 #include "audio_core/common/common.h"
 #include "audio_core/device/audio_buffer.h"
+#include "audio_core/device/audio_buffers.h"
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_client_session.h"
@@ -66,11 +68,12 @@ struct Snapshot {
 };
 
 struct Validated {
-    std::unordered_set<std::string> timing_events;
+    std::unordered_map<std::string, u32> timing_events;
     u64 vi2_releases = 0;
 };
 std::mutex g_validated_mutex;
 std::optional<Validated> g_validated;
+std::vector<Service::SessionRequestHandlerPtr> g_pending_finish;
 
 Result Serialize(Archive& ar, Snapshot& snapshot) {
     for (auto& value : snapshot.guest_values) {
@@ -185,7 +188,6 @@ Service::SessionRequestHandlerPtr FindHandler(Core::System& system, u32 handle, 
 }
 
 bool ValidateAudioOutLayout(Archive& ar, u32 version) {
-    constexpr s32 limit = static_cast<s32>(AudioCore::BufferCount);
     u8 started = 0;
     f32 volume = 1.0f;
     ar.Do(started);
@@ -215,20 +217,9 @@ bool ValidateAudioOutLayout(Archive& ar, u32 version) {
     if (!ar.Ok()) {
         return false;
     }
-    if (append_limit != AudioCore::BufferCount) {
-        ar.Fail("audio buffer ring append_limit is out of range");
-        return false;
-    }
-    u64 total = 0;
-    for (size_t i = 0; i < 3; ++i) {
-        if (index[i] < 0 || index[i] >= limit || count[i] < 0) {
-            ar.Fail("audio buffer ring index or count is out of range");
-            return false;
-        }
-        total += static_cast<u64>(count[i]);
-    }
-    if (total > append_limit) {
-        ar.Fail("audio buffer ring total count exceeds append_limit");
+    if (!AudioCore::ValidateAudioBufferRingState(buffers, index[0], count[0], index[1], count[1],
+                                                   index[2], count[2], append_limit,
+                                                   static_cast<u32>(AudioCore::BufferCount), ar)) {
         return false;
     }
     if (ar.Remaining() != 0) {
@@ -265,7 +256,7 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
                           snapshot.guest_values[state.release_syncpoint]);
                 return false;
             }
-            out.timing_events.emplace(ServiceBlobs::Nx2Vi2State::ReleaseEventName);
+            ++out.timing_events[std::string{ServiceBlobs::Nx2Vi2State::ReleaseEventName}];
             out.vi2_releases += ahead;
         }
         return true;
@@ -278,10 +269,16 @@ bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& ou
                       blob.handle, ar.Error());
             return false;
         }
+        std::unordered_set<u32> slots;
         for (const auto& request : state.pending) {
             if (request.syncpoint >= NumSyncpoints) {
                 LOG_ERROR(Core, "Save state: SVST nx2:syncpt slot {:#x} waits on syncpoint {}",
                           request.slot, request.syncpoint);
+                return false;
+            }
+            if (!slots.insert(request.slot).second) {
+                LOG_ERROR(Core, "Save state: SVST nx2:syncpt slot {:#x} appears more than once",
+                          request.slot);
                 return false;
             }
         }
@@ -472,6 +469,14 @@ Result ValidateSnapshot(Core::System& system, const Snapshot& snapshot) {
                       blob.handler_name, blob.handle);
             return Result::LayoutMismatch;
         }
+        if (!ServiceInventory::HasValidatedSessionObject(blob.handle, blob.object_id,
+                                                         blob.handler_name)) {
+            LOG_ERROR(Core,
+                      "Save state: SVST state of {} belongs to handle {:#x} object {}, which SVCI "
+                      "does not bind to that handler",
+                      blob.handler_name, blob.handle, blob.object_id);
+            return Result::LayoutMismatch;
+        }
         if (!ValidateBlob(snapshot, blob, validated)) {
             return Result::Unsupported;
         }
@@ -558,6 +563,8 @@ Result ApplySnapshot(Core::System& system, const Snapshot& snapshot) {
         host1x.AdvanceForSaveState(id, snapshot.guest_values[id], snapshot.host_values[id]);
     }
 
+    std::vector<Service::SessionRequestHandlerPtr> pending_finish;
+    pending_finish.reserve(snapshot.blobs.size());
     for (const auto& blob : snapshot.blobs) {
         bool is_domain = false;
         auto handler = FindHandler(system, blob.handle, blob.object_id, is_domain);
@@ -577,6 +584,11 @@ Result ApplySnapshot(Core::System& system, const Snapshot& snapshot) {
                       blob.handler_name, blob.handle);
             return Result::LayoutMismatch;
         }
+        pending_finish.push_back(std::move(handler));
+    }
+    {
+        std::scoped_lock lk{g_validated_mutex};
+        g_pending_finish = std::move(pending_finish);
     }
 
     u32 reserved = 0;
@@ -785,6 +797,13 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
                       host1x.GetHostSyncpointValue(id), snapshot.host_values[id]);
             return Result::Unsupported;
         }
+        if (host_back != 0 && host1x.HasPendingHostActions(id)) {
+            LOG_ERROR(Core,
+                      "Save state: SVST same-boot load refused: syncpoint {} has pending host "
+                      "actions across a rewind from {} to {}",
+                      id, host1x.GetHostSyncpointValue(id), snapshot.host_values[id]);
+            return Result::Unsupported;
+        }
     }
     if (ctx.phase == LoadPhase::Validate) {
         Validated validated{};
@@ -814,6 +833,8 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     std::stable_partition(restores.begin(), restores.end(), [](const Change& change) {
         return change.saved->kind != ServiceBlobs::KindNx2Syncpt;
     });
+    std::vector<Service::SessionRequestHandlerPtr> pending_finish;
+    pending_finish.reserve(restores.size());
     for (const auto& change : restores) {
         const Service::SessionRequestHandler::SaveStateBlob blob{change.saved->kind,
                                                                  change.saved->data};
@@ -822,6 +843,11 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
                          change.saved->handler_name);
             return Result::LayoutMismatch;
         }
+        pending_finish.push_back(change.handler);
+    }
+    {
+        std::scoped_lock lk{g_validated_mutex};
+        g_pending_finish = std::move(pending_finish);
     }
     LOG_INFO(Core,
              "Save state: SVST same-boot load: {} service states unchanged, {} restored, {} kept",
@@ -847,6 +873,11 @@ bool ServiceHold::Acquire(Core::System& system, std::string& refusal) {
             return;
         }
         std::string why;
+        if (m_held.size() == m_held.capacity()) {
+            const std::size_t current = m_held.capacity();
+            const std::size_t next = current < 16 ? 16 : current + current / 2;
+            m_held.reserve(next > current ? next : current + 1);
+        }
         if (!handler->HoldForSaveState(why)) {
             refusal = fmt::format("{}: {}", handler->HandlerName(), why);
             ok = false;
@@ -938,9 +969,13 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
     return ApplySnapshot(system, snapshot);
 }
 
-bool MayCreateTimingEvent(std::string_view name) {
+u32 MayCreateTimingEventCount(std::string_view name) {
     std::scoped_lock lk{g_validated_mutex};
-    return g_validated.has_value() && g_validated->timing_events.contains(std::string{name});
+    if (!g_validated.has_value()) {
+        return 0;
+    }
+    const auto it = g_validated->timing_events.find(std::string{name});
+    return it != g_validated->timing_events.end() ? it->second : 0;
 }
 
 std::optional<u64> ExpectedTimingEvents(std::string_view name) {
@@ -951,9 +986,21 @@ std::optional<u64> ExpectedTimingEvents(std::string_view name) {
     return g_validated->vi2_releases;
 }
 
+void FinishRestore() {
+    std::vector<Service::SessionRequestHandlerPtr> pending;
+    {
+        std::scoped_lock lk{g_validated_mutex};
+        pending.swap(g_pending_finish);
+    }
+    for (const auto& handler : pending) {
+        handler->FinishSaveStateRestore();
+    }
+}
+
 void ClearValidated() {
     std::scoped_lock lk{g_validated_mutex};
     g_validated.reset();
+    g_pending_finish.clear();
 }
 
 }

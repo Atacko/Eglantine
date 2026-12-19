@@ -75,10 +75,15 @@ TEST_CASE("H264 recovery keyframes get the kept parameter sets", "[video_core][s
     Tegra::Host1x::PrependVideoParameterSets(Avc, sets, prefixed);
     REQUIRE(prefixed == LengthPrefixed({&Sps, &Pps, &Idr}));
 
-    Bytes already = AnnexB({&Sps, &Idr});
-    const Bytes before = already;
-    Tegra::Host1x::PrependVideoParameterSets(Avc, sets, already);
-    REQUIRE(already == before);
+    const Bytes updated_sps{0x67, 0x64, 0x00, 0x20, 0xac};
+    Bytes sps_only = AnnexB({&updated_sps, &Idr});
+    Tegra::Host1x::PrependVideoParameterSets(Avc, sets, sps_only);
+    REQUIRE(sps_only == AnnexB({&updated_sps, &Pps, &Idr}));
+
+    Bytes complete = AnnexB({&updated_sps, &Pps, &Idr});
+    const Bytes before = complete;
+    Tegra::Host1x::PrependVideoParameterSets(Avc, sets, complete);
+    REQUIRE(complete == before);
 }
 
 TEST_CASE("Syncpoints advance to saved values in one step", "[video_core][savestate]") {

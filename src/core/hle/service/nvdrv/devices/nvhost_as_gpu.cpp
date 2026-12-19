@@ -83,6 +83,7 @@ NvResult nvhost_as_gpu::Ioctl1(DeviceFD fd, Ioctl command, std::span<const u8> i
                         [this](u64 gpu_address, u64 cpu_address, u64 size) {
                             return Nx2SparseTile(gpu_address, cpu_address, size);
                         })) {
+                    RollbackNx2Init();
                     return NvResult::MemoryMapFailed;
                 }
             }
@@ -219,6 +220,48 @@ void nvhost_as_gpu::Nx2Release(u64 cpu_address, u64 size) {
         smmu.Free(range.address, Common::AlignUp(size, 0x20000));
     });
     LOG_DEBUG(Service_NVDRV, "Switch 2 released backing {:#x}+{:#x}", cpu_address, size);
+}
+
+void nvhost_as_gpu::RollbackNx2Init() {
+    std::scoped_lock lock(mutex);
+    auto& smmu = system.Host1x().MemoryManager();
+    auto* session = container.GetSession(nx2_session);
+    auto* const mapper = session != nullptr ? session->mapper.get() : nullptr;
+    auto old_gmmu = std::exchange(gmmu, nullptr);
+    auto old_sparse = std::exchange(nx2_sparse_ranges, {});
+    auto old_devices = std::exchange(nx2_device_ranges, {});
+    std::vector<std::pair<std::pair<u64, u64>, Nx2DeviceRange>> to_free;
+    to_free.reserve(old_devices.size());
+    for (const auto& [key, range] : old_devices) {
+        if (!range.shared ||
+            Nx2GpuMemoryRegistry::Get().ReleaseDeviceRange(range.asid, key.first, key.second)) {
+            to_free.emplace_back(key, range);
+        }
+    }
+    if (old_gmmu || !old_sparse.empty() || !to_free.empty()) {
+        system.GPU().RunInOrder([old_gmmu = std::move(old_gmmu), &smmu, mapper,
+                                 old_sparse = std::move(old_sparse),
+                                 to_free = std::move(to_free)] {
+            for (const auto& [gpu_address, range] : old_sparse) {
+                if (old_gmmu) {
+                    old_gmmu->Unmap(gpu_address, range.first);
+                }
+                smmu.Unmap(range.second, range.first);
+                smmu.Free(range.second, Common::AlignUp(range.first, 0x20000));
+            }
+            for (const auto& [key, range] : to_free) {
+                if (range.heap) {
+                    if (mapper != nullptr) {
+                        mapper->Unmap(key.first, key.second);
+                    }
+                } else {
+                    smmu.Unmap(range.address, key.second);
+                    smmu.Free(range.address, Common::AlignUp(key.second, 0x20000));
+                }
+            }
+        });
+    }
+    vm = {};
 }
 
 bool nvhost_as_gpu::Nx2Sparse(u64 gpu_address, u64 size, bool create) {
@@ -440,7 +483,7 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
                       *forced, params.pages);
             return NvResult::BadValue;
         }
-        allocator.AllocateFixed(static_cast<u32>(*forced >> page_size_bits), params.pages);
+        allocator.AllocateReplayed(static_cast<u32>(*forced >> page_size_bits), params.pages);
         params.offset = *forced;
     } else {
         params.offset = static_cast<u64>(allocator.Allocate(params.pages)) << page_size_bits;
@@ -682,7 +725,7 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
                 nvmap.UnpinHandle(params.handle);
                 return NvResult::BadValue;
             }
-            allocator.AllocateFixed(u32(*forced >> page_size_bits), pages);
+            allocator.AllocateReplayed(u32(*forced >> page_size_bits), pages);
             params.offset = *forced;
         } else {
             params.offset = u64(allocator.Allocate(pages)) << page_size_bits;

@@ -249,6 +249,21 @@ bool SameMappings(const std::vector<Registry::SavedMapping>& a,
     return true;
 }
 
+Result ValidateBlobs(const Snapshot& snapshot) {
+    std::string error;
+    for (const auto& saved : snapshot.channels) {
+        if (!Tegra::SaveState::ValidateChannel(saved.data, error)) {
+            LOG_ERROR(Core, "Save state: GPUS channel fd {}: {}", saved.fd, error);
+            return Result::Corrupt;
+        }
+    }
+    if (!snapshot.macros.empty() && !Tegra::SaveState::ValidateMacros(snapshot.macros, error)) {
+        LOG_ERROR(Core, "Save state: GPUS macro RAM: {}", error);
+        return Result::Corrupt;
+    }
+    return Result::Success;
+}
+
 struct RestoreResult {
     std::mutex mutex;
     std::condition_variable cv;
@@ -267,6 +282,10 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     }
     auto& registry = Registry::Get();
     std::string why;
+    if (registry.HasSaveStateError(why)) {
+        LOG_ERROR(Core, "Save state: GPUS same-boot load refused: {}", why);
+        return Result::Unsupported;
+    }
     if (registry.HasSparseRegions() || !snapshot.sparse_regions.empty() ||
         !snapshot.sparse_pages.empty()) {
         LOG_ERROR(Core, "Save state: GPUS same-boot load: sparse GPU regions exist now or in the "
@@ -315,6 +334,9 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
         }
     }
     if (ctx.phase == LoadPhase::Validate) {
+        if (const Result valid = ValidateBlobs(snapshot); valid != Result::Success) {
+            return valid;
+        }
         Snapshot ignored;
         if (!DrainAndCapture(system, channels, ignored, why)) {
             LOG_ERROR(Core, "Save state: GPUS same-boot load: the GPU didn't get idle: {}", why);
@@ -402,6 +424,11 @@ Result Save(Core::System& system, Archive& ar) {
     Snapshot snapshot{};
     auto module = FindNvdrvModule(system);
     auto& registry = Registry::Get();
+    std::string registry_error;
+    if (registry.HasSaveStateError(registry_error)) {
+        LOG_ERROR(Core, "Save state: GPUS registry state can't be saved: {}", registry_error);
+        return Result::Unsupported;
+    }
     snapshot.mappings = registry.SnapshotMappings();
     registry.SnapshotSparse(snapshot.sparse_regions, snapshot.sparse_pages);
     if (module) {
@@ -496,6 +523,14 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         if (module && !module->GetIoctlJournal().Empty()) {
             LOG_ERROR(Core, "Save state: GPUS this boot already ran state-building nvdrv ioctls");
             return Result::LayoutMismatch;
+        }
+        if (const Result valid = ValidateBlobs(snapshot); valid != Result::Success) {
+            return valid;
+        }
+        if (!snapshot.macros.empty() && snapshot.channels.empty()) {
+            LOG_ERROR(Core,
+                      "Save state: GPUS macro RAM saved without a channel to restore it into");
+            return Result::Corrupt;
         }
         return Result::Success;
     }

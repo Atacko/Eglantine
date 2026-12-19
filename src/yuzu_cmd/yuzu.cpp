@@ -1046,16 +1046,16 @@ static const std::optional<SaveStateRewindPlan>& GetSaveStateRewindPlan() {
     return plan;
 }
 
-static const std::optional<u64>& GetSaveStateRetryEvery() {
-    static const std::optional<u64> retry_every = []() -> std::optional<u64> {
+static u64 GetSaveStateRetryEvery() {
+    static const u64 retry_every = []() -> u64 {
         const char* value = std::getenv("EDEN_NX2_SAVESTATE_RETRY");
         if (value == nullptr || value[0] == '\0') {
-            return u64{0};
+            return 0;
         }
         u64 parsed = 0;
         if (!ParseSaveStatePresent(value, parsed)) {
             LOG_ERROR(Frontend, "Ignoring invalid EDEN_NX2_SAVESTATE_RETRY: {}", value);
-            return std::nullopt;
+            return 0;
         }
         return parsed;
     }();
@@ -1076,8 +1076,8 @@ static bool SameSaveStateFile(const std::filesystem::path& a, const std::filesys
 static void RunSaveStateRewind(Core::System& system) {
     static int step = 0;
     const auto& plan = GetSaveStateRewindPlan();
-    const auto& retry_every = GetSaveStateRetryEvery();
-    if (!plan || !retry_every || step >= 2) {
+    const u64 retry_every = GetSaveStateRetryEvery();
+    if (!plan || step >= 2) {
         return;
     }
     static u64 save_at = plan ? plan->save_at : 0;
@@ -1101,12 +1101,12 @@ static void RunSaveStateRewind(Core::System& system) {
     if (step == 0) {
         if (result == Core::SaveState::Result::Success) {
             step = 1;
-        } else if (result == Core::SaveState::Result::Unsupported && *retry_every != 0 &&
+        } else if (result == Core::SaveState::Result::Unsupported && retry_every != 0 &&
                    retries < 30) {
             ++retries;
             const u64 after = Core::g_nx2_present_count.load();
             const u64 max_u64 = (std::numeric_limits<u64>::max)();
-            save_at = after > max_u64 - *retry_every ? max_u64 : after + *retry_every;
+            save_at = after > max_u64 - retry_every ? max_u64 : after + retry_every;
             const u64 delay = save_at - plan->save_at;
             load_at = plan->load_at > max_u64 - delay ? max_u64 : plan->load_at + delay;
             LOG_INFO(Frontend, "Save state rewind: trying the save again at present {}", save_at);
@@ -1174,11 +1174,17 @@ static void RunThreadDump(Core::System& system) {
 }
 
 static void RunSaveStateTest(Core::System& system) {
+    if (savestate_apply_failed || restart_requested) {
+        return;
+    }
     RunSaveStateRewind(system);
-    if (savestate_apply_failed) {
+    if (savestate_apply_failed || restart_requested) {
         return;
     }
     RunThreadDump(system);
+    if (savestate_apply_failed || restart_requested) {
+        return;
+    }
     static bool done = false;
     static const auto request = []() -> std::optional<std::pair<u64, std::string>> {
         const char* value = std::getenv("EDEN_NX2_SAVESTATE_TEST");
@@ -1194,7 +1200,7 @@ static void RunSaveStateTest(Core::System& system) {
             return std::nullopt;
         }
         std::string file{text.substr(colon + 1)};
-        if (const auto& rewind = GetSaveStateRewindPlan(); rewind && GetSaveStateRetryEvery()) {
+        if (const auto& rewind = GetSaveStateRewindPlan(); rewind) {
             if (SameSaveStateFile(rewind->file, file)) {
                 LOG_ERROR(Frontend,
                           "Ignoring EDEN_NX2_SAVESTATE_TEST: it shares its file with "
@@ -1237,8 +1243,16 @@ static void RunSaveStateTest(Core::System& system) {
 
 extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
     SdlState *state = (SdlState *)appstate;
+    if (savestate_apply_failed) {
+        return SDL_APP_FAILURE;
+    }
     RunKeyScript(state->input_subsystem, state->system);
-    RunSaveStateTest(state->system);
+    if (savestate_apply_failed) {
+        return SDL_APP_FAILURE;
+    }
+    if (!restart_requested) {
+        RunSaveStateTest(state->system);
+    }
     if (savestate_apply_failed) {
         return SDL_APP_FAILURE;
     }
@@ -1246,7 +1260,7 @@ extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
     if (state->mcp_host) {
         state->mcp_host->DrainMainThread();
         if (state->mcp_host->QuitRequested()) {
-            return SDL_APP_SUCCESS;
+            return savestate_apply_failed ? SDL_APP_FAILURE : SDL_APP_SUCCESS;
         }
     }
 #endif

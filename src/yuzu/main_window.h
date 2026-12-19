@@ -504,10 +504,13 @@ private:
     void UpdateDeleteSaveSlotAction();
     QString SaveStatesDisabledText() const;
     bool CanRunSaveStateTask() const;
+    bool IsSaveStateSessionCurrent(u64 expected_guest_generation, u64 expected_stop_count) const;
     void ResumeAfterSaveState(bool was_running);
     void ShutdownAfterFatalFreshLoad();
     bool ConfirmBootWithSaveState(u64 program_id, const QString& game_path,
-                                  const QString& default_prompt);
+                                  const QString& default_prompt,
+                                  std::optional<u64> expected_guest_generation = std::nullopt,
+                                  std::optional<u64> expected_stop_count = std::nullopt);
     void StartSaveStateTask(bool is_save, const std::filesystem::path& path, bool was_running);
     bool ConfirmShutdownGame();
 

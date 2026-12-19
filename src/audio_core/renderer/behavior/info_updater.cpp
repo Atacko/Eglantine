@@ -7,6 +7,8 @@
 // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <vector>
+
 #include "audio_core/common/feature_support.h"
 #include "audio_core/renderer/behavior/behavior_info.h"
 #include "audio_core/renderer/behavior/info_updater.h"
@@ -396,15 +398,46 @@ Result InfoUpdater::UpdateMixes(MixContext& mix_context, const u32 mix_buffer_co
     std::span<const MixInfo::InParameter> in_params{
         reinterpret_cast<const MixInfo::InParameter*>(input), static_cast<size_t>(mix_count)};
 
-    u32 total_buffer_count{0};
-    for (s32 i = 0; i < mix_count; i++) {
-        const auto& params{in_params[i]};
-
-        if (params.in_use) {
-            total_buffer_count += params.buffer_count;
-            if (params.dest_mix_id > static_cast<s32>(mix_context.GetCount()) &&
-                params.dest_mix_id != UnusedMixId && params.mix_id != FinalMixId) {
+    const bool dirty_only{behaviour.IsMixInParameterDirtyOnlyUpdateSupported()};
+    const s32 total_mixes{mix_context.GetCount()};
+    u64 total_buffer_count{0};
+    if (dirty_only) {
+        std::vector<u32> active_buffers(static_cast<size_t>(total_mixes));
+        for (s32 i = 0; i < total_mixes; i++) {
+            const auto* mix_info{mix_context.GetInfo(i)};
+            active_buffers[i] =
+                mix_info->in_use && mix_info->buffer_count > 0
+                    ? static_cast<u32>(mix_info->buffer_count)
+                    : 0;
+        }
+        for (s32 i = 0; i < mix_count; i++) {
+            const auto& params{in_params[i]};
+            if (params.mix_id < 0 || params.mix_id >= total_mixes) {
                 return Service::Audio::ResultInvalidUpdateInfo;
+            }
+            if (params.in_use) {
+                if (params.dest_mix_id > total_mixes && params.dest_mix_id != UnusedMixId &&
+                    params.mix_id != FinalMixId) {
+                    return Service::Audio::ResultInvalidUpdateInfo;
+                }
+                active_buffers[params.mix_id] = params.buffer_count;
+            } else {
+                active_buffers[params.mix_id] = 0;
+            }
+        }
+        for (const u32 count : active_buffers) {
+            total_buffer_count += count;
+        }
+    } else {
+        for (s32 i = 0; i < mix_count; i++) {
+            const auto& params{in_params[i]};
+
+            if (params.in_use) {
+                total_buffer_count += params.buffer_count;
+                if (params.dest_mix_id > total_mixes && params.dest_mix_id != UnusedMixId &&
+                    params.mix_id != FinalMixId) {
+                    return Service::Audio::ResultInvalidUpdateInfo;
+                }
             }
         }
     }

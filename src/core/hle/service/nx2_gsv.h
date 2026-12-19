@@ -313,9 +313,13 @@ public:
         if (!state.Serialize(ar) || ar.Remaining() != 0) {
             return false;
         }
-        return std::ranges::all_of(state.pending, [](const auto& saved) {
-            return saved.syncpoint < HostSyncpoints;
-        });
+        std::set<u32> slots;
+        for (const auto& saved : state.pending) {
+            if (saved.syncpoint >= HostSyncpoints || !slots.insert(saved.slot).second) {
+                return false;
+            }
+        }
+        return true;
     }
 
     bool ApplySyncptState(const Core::SaveState::ServiceBlobs::Nx2SyncptState& state) {
@@ -3346,7 +3350,8 @@ public:
         }
         m_ready->SetRunning(system.Kernel(), state.stopped == 0);
         if (state.configured != 0) {
-            m_worker = std::thread{[this] { DecodeLoop(); }};
+            std::scoped_lock lk{m_mutex};
+            m_pending_worker_start = true;
         }
         LOG_INFO(Service,
                  "{} save state restored: codec \"{}\" {}x{}, {} inputs, {} images free, {} "
@@ -3356,7 +3361,25 @@ public:
         return true;
     }
 
+    void FinishSaveStateRestore() override {
+        bool start = false;
+        {
+            std::scoped_lock lk{m_mutex};
+            if (m_pending_worker_start && !m_quit && !m_worker.joinable()) {
+                m_pending_worker_start = false;
+                start = true;
+            }
+        }
+        if (start) {
+            m_worker = std::thread{[this] { DecodeLoop(); }};
+        }
+    }
+
     void StopWorker() {
+        {
+            std::scoped_lock lk{m_mutex};
+            m_pending_worker_start = false;
+        }
         if (m_worker.joinable()) {
             {
                 std::scoped_lock lk{m_mutex};
@@ -4039,6 +4062,7 @@ private:
                       Core::SaveState::ServiceBlobs::Nx2VideoState::MaxParameterSets &&
                   Tegra::Host1x::MaxVideoParameterSetSize ==
                       Core::SaveState::ServiceBlobs::Nx2VideoState::MaxParameterSetSize);
+    bool m_pending_worker_start{};
     std::thread m_worker;
 };
 

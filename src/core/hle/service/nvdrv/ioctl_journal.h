@@ -91,6 +91,7 @@ private:
     void RecordLocked(DeviceFD fd, JournalDevice device, Ioctl command, u8 kind, Op op,
                       std::span<const u8> input, std::span<const u8> inline_input,
                       std::span<const u8> output, size_t inline_output_size, NvResult result);
+    void OnCloseLocked(DeviceFD fd, JournalDevice device);
     [[nodiscard]] bool DropRemapsUnder(s32 fd, u64 offset, u64 size);
     [[nodiscard]] bool TrimRemapRange(s32 fd, u32 start_page, u64 end_page);
     void TrimRemapsUnder(s32 fd, u64 offset, u64 size);

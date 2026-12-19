@@ -250,6 +250,7 @@ private:
     };
     std::map<std::pair<u64, u64>, Nx2DeviceRange> nx2_device_ranges;
     void Nx2Release(u64 cpu_address, u64 size);
+    void RollbackNx2Init();
 
     bool Nx2Sparse(u64 gpu_address, u64 size, bool create);
     bool Nx2BackSparse(u64 gpu_address, u64 cpu_address, u64 size);

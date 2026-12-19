@@ -23,6 +23,7 @@ enum class Result : u32 {
     NotPaused,
     NoApplication,
     IoError,
+    SyncFailed,
     BadFile,
     BuildMismatch,
     ProgramMismatch,

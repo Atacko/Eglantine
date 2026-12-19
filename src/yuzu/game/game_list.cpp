@@ -48,10 +48,13 @@
 #ifdef EGLANTINE_NX_TOOLS
 #include "yuzu/nx_tools.h"
 #endif
+#include "core/file_sys/card_image.h"
 #include "core/file_sys/common_funcs.h"
 #include "core/file_sys/content_archive.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/registered_cache.h"
+#include "core/file_sys/submission_package.h"
+#include "core/hle/service/am/am_types.h"
 #include "core/loader/loader.h"
 #include "core/loader/nx.h"
 #include "qt_common/config/uisettings.h"
@@ -1151,13 +1154,58 @@ QModelIndex GameList::FindGame(const QString& path) const {
 
 namespace {
 
+bool HasBootableApplicationProgram(const FileSys::VirtualFile& file, Loader::FileType file_type,
+                                   u64 launch_program_id, std::size_t launch_program_index,
+                                   u64 target_program_id) {
+    const auto has_nsp_program = [&](const FileSys::NSP& nsp) {
+        if (nsp.GetStatus() != Loader::ResultStatus::Success) {
+            return false;
+        }
+        if (nsp.IsExtractedType()) {
+            return nsp.GetExtractedTitleID() == target_program_id &&
+                   Loader::IsBootableGameContainer(file, file_type, launch_program_id,
+                                                   launch_program_index);
+        }
+        return nsp.GetProgramTitleID() == target_program_id &&
+               nsp.GetProgramStatus() == Loader::ResultStatus::Success &&
+               nsp.GetNCA(target_program_id, FileSys::ContentRecordType::Program,
+                          FileSys::TitleType::Application) != nullptr;
+    };
+    if (file_type == Loader::FileType::NSP || file_type == Loader::FileType::NSZ) {
+        const FileSys::NSP nsp{file, launch_program_id, launch_program_index};
+        return has_nsp_program(nsp);
+    }
+    if (file_type == Loader::FileType::XCI || file_type == Loader::FileType::XCZ) {
+        const FileSys::XCI xci{file, launch_program_id, launch_program_index};
+        if (xci.GetStatus() == Loader::ResultStatus::Success) {
+            const auto secure_nsp = xci.GetSecurePartitionNSP();
+            if (secure_nsp != nullptr && secure_nsp->GetStatus() == Loader::ResultStatus::Success) {
+                return has_nsp_program(*secure_nsp);
+            }
+        }
+        if (file_type == Loader::FileType::XCZ) {
+            const FileSys::NSP nsp{file, launch_program_id, launch_program_index};
+            return has_nsp_program(nsp);
+        }
+        return false;
+    }
+    return Loader::IsBootableGameContainer(file, file_type, launch_program_id,
+                                           launch_program_index);
+}
+
 bool IsBootableCandidate(Core::System& system, const FileSys::VirtualFilesystem& vfs,
                          const QString& candidate_path, u64 program_id) {
     const auto file = Core::GetGameFileFromPath(vfs, candidate_path.toUtf8().constData());
     if (!file) {
         return false;
     }
-    const auto loader = Loader::GetLoader(system, file, program_id, 0);
+    u64 launch_program_id = program_id;
+    std::size_t launch_program_index = 0;
+    if (program_id > static_cast<u64>(Service::AM::AppletProgramId::MaxProgramId)) {
+        launch_program_id = FileSys::GetBaseTitleID(program_id);
+        launch_program_index = static_cast<std::size_t>(program_id - launch_program_id);
+    }
+    const auto loader = Loader::GetLoader(system, file, launch_program_id, launch_program_index);
     if (!loader) {
         return false;
     }
@@ -1165,7 +1213,15 @@ bool IsBootableCandidate(Core::System& system, const FileSys::VirtualFilesystem&
     if (file_type == Loader::FileType::Error || file_type == Loader::FileType::Unknown) {
         return false;
     }
+    u64 selected_program_id = 0;
+    if (loader->ReadProgramId(selected_program_id) != Loader::ResultStatus::Success ||
+        selected_program_id != program_id) {
+        return false;
+    }
     if (file_type == Loader::FileType::NCA) {
+        if (Loader::IdentifyFile(file) != Loader::FileType::NCA) {
+            return true;
+        }
         const FileSys::NCA nca{file};
         if (nca.GetStatus() != Loader::ResultStatus::Success ||
             nca.GetType() != FileSys::NCAContentType::Program) {
@@ -1182,7 +1238,8 @@ bool IsBootableCandidate(Core::System& system, const FileSys::VirtualFilesystem&
         return exefs != nullptr;
     }
     if (Loader::IsContainerType(file_type)) {
-        return Loader::IsBootableGameContainer(file, file_type, program_id, 0);
+        return HasBootableApplicationProgram(file, file_type, launch_program_id,
+                                             launch_program_index, program_id);
     }
     return true;
 }

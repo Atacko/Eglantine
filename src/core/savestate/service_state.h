@@ -39,8 +39,9 @@ private:
     std::vector<std::shared_ptr<Service::SessionRequestHandler>> m_held;
 };
 
-[[nodiscard]] bool MayCreateTimingEvent(std::string_view name);
+[[nodiscard]] u32 MayCreateTimingEventCount(std::string_view name);
 [[nodiscard]] std::optional<u64> ExpectedTimingEvents(std::string_view name);
+void FinishRestore();
 void ClearValidated();
 
 }

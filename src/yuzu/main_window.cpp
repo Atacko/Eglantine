@@ -2523,7 +2523,7 @@ void MainWindow::SetupPrepareForSleep() {
 }
 
 void MainWindow::OnPrepareForSleep(bool prepare_sleep) {
-    if (QtCommon::emu_thread == nullptr || savestate_in_progress)
+    if (QtCommon::emu_thread == nullptr || (savestate_in_progress && !savestate_delete_confirming))
         return;
 
     if (prepare_sleep) {
@@ -2954,12 +2954,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     QtCommon::system->RegisterExecuteProgramCallback(
         [this](std::size_t program_index_) { render_window->ExecuteProgram(program_index_); });
 
-    QtCommon::system->RegisterExitCallback([this] {
-        if (!savestate_in_progress) {
-            QtCommon::emu_thread->ForceStop();
-        }
-        render_window->Exit();
-    });
+    QtCommon::system->RegisterExitCallback([this] { render_window->Exit(); });
 
     QtCommon::system->RegisterApplicationChangedCallback([this](u64 changed_program_id) {
         if (QtCommon::emu_thread)
@@ -4409,6 +4404,15 @@ bool MainWindow::CanRunSaveStateTask() const {
            !close_pending && !close_confirming && !emu_thread_abandoned && !savestate_in_progress;
 }
 
+bool MainWindow::IsSaveStateSessionCurrent(u64 expected_guest_generation,
+                                           u64 expected_stop_count) const {
+    return emulation_running && render_window != nullptr &&
+           render_window->GuestGeneration() == expected_guest_generation &&
+           emulation_stop_count == expected_stop_count && QtCommon::system != nullptr &&
+           QtCommon::system->IsPoweredOn() && !QtCommon::system->IsShuttingDown() &&
+           !close_pending && !emu_thread_abandoned;
+}
+
 void MainWindow::ShutdownAfterFatalFreshLoad() {
     if (!fresh_savestate_fatal_pending) {
         return;
@@ -4450,13 +4454,20 @@ void MainWindow::ResumeAfterSaveState(bool was_running) {
 }
 
 bool MainWindow::ConfirmBootWithSaveState(u64 program_id, const QString& game_path,
-                                          const QString& default_prompt) {
+                                          const QString& default_prompt,
+                                          std::optional<u64> expected_guest_generation,
+                                          std::optional<u64> expected_stop_count) {
     const bool need_enable = !IsSaveStatesEnabledForGame(program_id, game_path);
     const QString prompt =
         need_enable ? tr("Save states are off for this game. Turn them on for this game and "
                          "restart with this state?")
                     : default_prompt;
     if (!question(this, tr("Load Save State"), prompt)) {
+        return false;
+    }
+    if (expected_guest_generation.has_value() && expected_stop_count.has_value() &&
+        !IsSaveStateSessionCurrent(*expected_guest_generation, *expected_stop_count)) {
+        LOG_INFO(Frontend, "Session changed during save state restart confirmation; aborting");
         return false;
     }
     if (need_enable && !EnableSaveStatesForGame(program_id, game_path)) {
@@ -4831,13 +4842,13 @@ void MainWindow::FinishSaveStateTask() {
     const bool is_save = savestate_is_save;
     const bool was_running = savestate_was_running;
     const std::filesystem::path state_path = savestate_active_path;
-    savestate_in_progress = false;
 
     const QString result_text = SaveStateResultQString(result);
     LOG_INFO(Frontend, "Save state {} {}: {}", is_save ? "save to" : "load from",
              Common::FS::PathToUTF8String(state_path), Core::SaveState::ResultToString(result));
 
     if (is_save) {
+        savestate_in_progress = false;
         ResumeAfterSaveState(was_running);
         if (result == Core::SaveState::Result::Unsupported) {
             statusBar()->showMessage(
@@ -4845,6 +4856,11 @@ void MainWindow::FinishSaveStateTask() {
                 8000);
         } else if (result == Core::SaveState::Result::Success) {
             statusBar()->showMessage(tr("State saved (%1)").arg(result_text), 5000);
+        } else if (result == Core::SaveState::Result::SyncFailed) {
+            statusBar()->showMessage(
+                tr("State saved to slot, but durability could not be confirmed (%1).")
+                    .arg(result_text),
+                8000);
         } else {
             statusBar()->showMessage(tr("Save state failed: %1").arg(result_text), 8000);
         }
@@ -4852,6 +4868,7 @@ void MainWindow::FinishSaveStateTask() {
     }
 
     if (result == Core::SaveState::Result::ApplyFailed) {
+        savestate_in_progress = false;
         play_time_manager->Stop();
         if (QtCommon::emu_thread) {
             QtCommon::emu_thread->ForceStop();
@@ -4865,6 +4882,7 @@ void MainWindow::FinishSaveStateTask() {
     }
 
     if (result == Core::SaveState::Result::Success) {
+        savestate_in_progress = false;
         ResumeAfterSaveState(was_running);
         statusBar()->showMessage(tr("State loaded (%1)").arg(result_text), 5000);
         return;
@@ -4875,7 +4893,7 @@ void MainWindow::FinishSaveStateTask() {
         result == Core::SaveState::Result::ProgramMismatch) {
         QString target_game_path = current_game_path;
         u64 target_program_id = QtCommon::system->GetApplicationProcessProgramID();
-        bool can_restart = !target_game_path.isEmpty();
+        bool can_restart = !target_game_path.isEmpty() && render_window != nullptr;
 
         if (result == Core::SaveState::Result::ProgramMismatch) {
             Common::SaveState::FileHeader header{};
@@ -4883,30 +4901,43 @@ void MainWindow::FinishSaveStateTask() {
             if (ReadSaveStateHeader(state_path, header, header_error)) {
                 target_program_id = header.program_id;
                 target_game_path = game_list->FindGamePathByProgramId(header.program_id);
-                can_restart = !target_game_path.isEmpty();
+                can_restart = !target_game_path.isEmpty() && render_window != nullptr;
             } else {
                 can_restart = false;
             }
         }
 
-        if (can_restart &&
-            ConfirmBootWithSaveState(
+        if (can_restart) {
+            const u64 expected_guest_generation = render_window->GuestGeneration();
+            const u64 expected_stop_count = emulation_stop_count;
+            const bool confirmed = ConfirmBootWithSaveState(
                 target_program_id, target_game_path,
                 tr("This save state cannot be loaded while the game is running (%1).\n\n"
                    "Restart the game and load this state?")
-                    .arg(result_text))) {
-            UpdateMenuState();
-            auto params = ApplicationAppletParameters();
-            SetProgramLaunchParams(params, target_program_id);
-            BootGame(target_game_path, params, StartGameType::Normal, false, state_path);
-            if (was_running && emulation_running && QtCommon::emu_thread != nullptr &&
-                !QtCommon::emu_thread->IsRunning()) {
-                ResumeAfterSaveState(true);
+                    .arg(result_text),
+                expected_guest_generation, expected_stop_count);
+            const bool session_current =
+                IsSaveStateSessionCurrent(expected_guest_generation, expected_stop_count);
+            savestate_in_progress = false;
+            if (!session_current) {
+                UpdateMenuState();
+                return;
             }
-            return;
+            if (confirmed) {
+                UpdateMenuState();
+                auto params = ApplicationAppletParameters();
+                SetProgramLaunchParams(params, target_program_id);
+                BootGame(target_game_path, params, StartGameType::Normal, false, state_path);
+                if (was_running && emulation_running && QtCommon::emu_thread != nullptr &&
+                    !QtCommon::emu_thread->IsRunning()) {
+                    ResumeAfterSaveState(true);
+                }
+                return;
+            }
         }
     }
 
+    savestate_in_progress = false;
     ResumeAfterSaveState(was_running);
     statusBar()->showMessage(tr("Load state failed: %1").arg(result_text), 8000);
 }

@@ -18,6 +18,7 @@
 #include <mutex>
 #include <string_view>
 #include <utility>
+#include "common/alignment.h"
 #include "common/logging.h"
 #include "common/random.h"
 #include "common/settings.h"
@@ -28,6 +29,7 @@
 #include "core/file_sys/patch_manager.h"
 #include "core/file_sys/romfs.h"
 #include "core/file_sys/romfs_factory.h"
+#include "core/hle/kernel/k_address_space_info.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/service/filesystem/filesystem.h"
@@ -631,23 +633,76 @@ AppLoader_DeconstructedRomDirectory::LoadResult AppLoader_DeconstructedRomDirect
          << 12) &
         0xfff000;
     if (const auto pinned = system.TakeFreshBootCodeAslrOffset(metadata.GetTitleID())) {
-        const auto [code_base, as_end] = [&]() -> std::pair<u64, u64> {
+        struct CodeBounds {
+            u64 code_base{};
+            u64 region_start{};
+            u64 region_end{};
+            bool is_39bit{};
+        };
+        const auto bounds = [&]() -> CodeBounds {
+            using Type = Kernel::KAddressSpaceInfo::Type;
+            const u64 title_id = metadata.GetTitleID();
             switch (metadata.GetAddressSpaceType()) {
-            case FileSys::ProgramAddressSpaceType::Is39Bit:
-                return {0x8000'0000ULL, 1ULL << 39};
-            case FileSys::ProgramAddressSpaceType::Is36Bit:
-                return {0x800'0000ULL, 1ULL << 36};
-            case FileSys::ProgramAddressSpaceType::Is32Bit:
-            case FileSys::ProgramAddressSpaceType::Is32BitNoMap:
-                return {0x20'0000ULL, 1ULL << 32};
+            case FileSys::ProgramAddressSpaceType::Is39Bit: {
+                const u64 start =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceStart(39, Type::Map39Bit);
+                const u64 size =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Map39Bit, title_id);
+                return {0x8000'0000ULL, start, start + size, true};
             }
-            return {0, 0};
+            case FileSys::ProgramAddressSpaceType::Is36Bit: {
+                const u64 start =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceStart(36, Type::MapSmall);
+                const u64 size =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(36, Type::MapSmall, title_id);
+                return {0x800'0000ULL, start, start + size, false};
+            }
+            case FileSys::ProgramAddressSpaceType::Is32Bit:
+            case FileSys::ProgramAddressSpaceType::Is32BitNoMap: {
+                const u64 start =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceStart(32, Type::MapSmall);
+                const u64 size =
+                    Kernel::KAddressSpaceInfo::GetAddressSpaceSize(32, Type::MapSmall, title_id);
+                return {0x20'0000ULL, start, start + size, false};
+            }
+            }
+            return {};
         }();
         const u64 code_size_u64 = static_cast<u64>(code_size);
-        if ((*pinned & (Kernel::PageSize - 1)) != 0 || code_size_u64 == 0 ||
-            as_end <= code_base || code_size_u64 > as_end - code_base ||
-            *pinned > as_end - code_base - code_size_u64 ||
-            *pinned > static_cast<u64>(std::numeric_limits<std::uintptr_t>::max())) {
+        bool valid_pin = (*pinned & (Kernel::PageSize - 1)) == 0 && code_size_u64 != 0 &&
+                         bounds.code_base >= bounds.region_start &&
+                         bounds.region_end > bounds.code_base &&
+                         code_size_u64 <= bounds.region_end - bounds.code_base &&
+                         *pinned <= bounds.region_end - bounds.code_base - code_size_u64 &&
+                         *pinned <= static_cast<u64>(std::numeric_limits<std::uintptr_t>::max());
+        if (valid_pin && bounds.is_39bit) {
+            using Type = Kernel::KAddressSpaceInfo::Type;
+            const u64 title_id = metadata.GetTitleID();
+            constexpr u64 as_end = 1ULL << 39;
+            const u64 code_address = bounds.code_base + *pinned;
+            const u64 process_code_start =
+                Common::AlignDown(code_address, Kernel::KPageTableBase::RegionAlignment);
+            const u64 process_code_end =
+                Common::AlignUp(code_address + code_size_u64,
+                                Kernel::KPageTableBase::RegionAlignment);
+            const u64 alloc_size =
+                process_code_end <= as_end
+                    ? (std::max)(process_code_start - bounds.region_start,
+                                 as_end - process_code_end)
+                    : 0;
+            u64 alias_size =
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Alias, title_id);
+            if (metadata.IsSwitch2() && alias_size != 0) {
+                alias_size += as_end >> 3;
+            }
+            const u64 needed_size =
+                alias_size +
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Heap, title_id) +
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::Stack, title_id) +
+                Kernel::KAddressSpaceInfo::GetAddressSpaceSize(39, Type::MapSmall, title_id);
+            valid_pin = alloc_size >= needed_size;
+        }
+        if (!valid_pin) {
             LOG_WARNING(Loader,
                         "Save state code ASLR offset {:#x} is invalid for this title; booting "
                         "with a normal offset, so the save state will be refused",

@@ -243,7 +243,14 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         return framed;
     }
     if (!fresh_boot) {
-        if (const Result drained = GpuState::DrainBeforeSave(system); drained != Result::Success) {
+        Result drained = Result::Success;
+        if (!RunPreApply(pre_apply_error,
+                         [&] { drained = GpuState::DrainBeforeSave(system); })) {
+            LOG_ERROR(Core, "Save state: failed to drain the GPU before applying: {}",
+                      pre_apply_error);
+            return Result::IoError;
+        }
+        if (drained != Result::Success) {
             return drained;
         }
     }
@@ -259,7 +266,18 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
         return result;
     }
     ServiceState::ServiceHold hold;
-    if (std::string refusal; !fresh_boot && !hold.Acquire(system, refusal)) {
+    bool held = true;
+    std::string refusal;
+    if (!RunPreApply(pre_apply_error, [&] {
+            if (!fresh_boot) {
+                held = hold.Acquire(system, refusal);
+            }
+        })) {
+        hold.Release();
+        LOG_ERROR(Core, "Save state: failed to hold services before applying: {}", pre_apply_error);
+        return Result::IoError;
+    }
+    if (!held) {
         LOG_ERROR(Core, "Save state: {} before loading", refusal);
         return Result::Unsupported;
     }
@@ -286,6 +304,7 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
                            "CoreTiming", spent.count() / 1'000'000);
         }
     }
+    ServiceState::FinishRestore();
     return Result::Success;
 }
 
@@ -510,6 +529,8 @@ std::string_view ResultToString(Result result) {
         return "no application process";
     case Result::IoError:
         return "file could not be read or written";
+    case Result::SyncFailed:
+        return "save state replaced the slot, but directory sync failed";
     case Result::BadFile:
         return "not a valid save state";
     case Result::BuildMismatch:
@@ -698,7 +719,7 @@ Result SaveToFile(Core::System& system, const std::filesystem::path& path) {
     }
     out.committed = true;
     if (!parent.Sync()) {
-        return Result::IoError;
+        return Result::SyncFailed;
     }
     LOG_INFO(Core, "Save state written: {} ({} MiB)", path.string(),
              (sizeof(header) + body.size()) >> 20);

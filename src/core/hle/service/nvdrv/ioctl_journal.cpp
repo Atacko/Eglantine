@@ -195,14 +195,7 @@ u64 IoctlJournal::NvmapHandleSize(u32 handle) const {
     return ReadAt<u32>(entry->second.input, 0);
 }
 
-void IoctlJournal::OnClose(DeviceFD fd, JournalDevice device) {
-    if (tainted.load(std::memory_order_acquire)) {
-        return;
-    }
-    std::scoped_lock lk{mutex};
-    if (tainted.load(std::memory_order_relaxed) || !taint.empty()) {
-        return;
-    }
+void IoctlJournal::OnCloseLocked(DeviceFD fd, JournalDevice device) {
     if (device == JournalDevice::Nvmap) {
         for (auto& [seq, entry] : live) {
             if (entry.fd == fd) {

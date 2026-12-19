@@ -611,6 +611,15 @@ bool System::CheckVoicesForSaveState(const VoiceSaveState& in, std::string& erro
                             memory_pool_count, sizeof(VoiceInfo), sizeof(VoiceState));
         return false;
     }
+    for (u32 i = 0; i < count; ++i) {
+        VoiceInfo info;
+        std::memcpy(&info, in.infos.data() + size_t{i} * sizeof(VoiceInfo), sizeof(VoiceInfo));
+        if (!info.RelocatePoolsForSaveState(static_cast<uintptr_t>(in.pool_base),
+                                            memory_pool_workbuffer.data(), memory_pool_count)) {
+            error = fmt::format("voice {} refers to a memory pool out of range", i);
+            return false;
+        }
+    }
     return true;
 }
 

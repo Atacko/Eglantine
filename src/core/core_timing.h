@@ -142,6 +142,8 @@ public:
     [[nodiscard]] static std::shared_ptr<EventType> FindEventType(std::string_view name,
                                                                   std::size_t instance_index = 0);
 
+    [[nodiscard]] static std::size_t CountEventTypes(std::string_view name);
+
 #ifdef _WIN32
     void SetTimerResolutionNs(std::chrono::nanoseconds ns);
 #endif

@@ -180,12 +180,19 @@ struct ValidatedHandleInfo {
     std::string type_name;
 };
 
+struct ValidatedSessionBinding {
+    bool is_domain = false;
+    std::string session_handler_name;
+    std::unordered_map<u32, std::string> domain_handlers;
+};
+
 struct ValidatedState {
     std::unordered_map<u32, ValidatedHandleInfo> handles;
-    bool has_audio_out = false;
-    bool has_audsmx_session = false;
-    bool has_nx2_vi2_event = false;
-    bool has_gsv_syncpt = false;
+    std::unordered_map<u32, ValidatedSessionBinding> sessions;
+    u32 audio_out_events = 0;
+    u32 audsmx_events = 0;
+    u32 nx2_vi2_events = 0;
+    u32 gsv_syncpt_events = 0;
     u32 vdec_events = 0;
 };
 
@@ -778,10 +785,10 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
 
     std::unordered_map<u32, const SavedCreationNode*> node_by_id;
     node_by_id.reserve(snapshot.creation_nodes.size());
-    bool has_audio_out = false;
-    bool has_audsmx_session = false;
-    bool has_nx2_vi2_event = false;
-    bool has_gsv_syncpt = false;
+    u32 audio_out_events = 0;
+    u32 audsmx_events = 0;
+    u32 nx2_vi2_events = 0;
+    u32 gsv_syncpt_events = 0;
     u32 vdec_events = 0;
     u32 needed_sessions = 0;
 
@@ -796,20 +803,20 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         }
 
         if (n.name == "IAudioOut") {
-            has_audio_out = true;
+            ++audio_out_events;
         }
         if (n.name == "nx2:audsmx:u:session") {
-            has_audsmx_session = true;
+            ++audsmx_events;
         }
         if (n.name == "nx2:vi2" && n.kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
             n.request.is_tipc != 0 &&
             (n.request.command_id == 31 || n.request.command_id == 32)) {
-            has_nx2_vi2_event = true;
+            ++nx2_vi2_events;
         }
         if (n.kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
             n.request.is_tipc != 0 && n.request.command_id == 204 &&
             n.name.starts_with("nx2:gsv")) {
-            has_gsv_syncpt = true;
+            ++gsv_syncpt_events;
         }
         if (n.kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
             n.request.is_tipc != 0 && n.request.command_id == 3 &&
@@ -968,10 +975,40 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         return true;
     };
 
+    const auto is_session_node = [](const SavedCreationNode* node) {
+        if (node == nullptr) {
+            return false;
+        }
+        const auto kind = static_cast<Service::CreationKind>(node->kind);
+        if (kind == Service::CreationKind::NamedPort ||
+            kind == Service::CreationKind::SmService ||
+            kind == Service::CreationKind::SmStubService) {
+            return true;
+        }
+        if (kind != Service::CreationKind::IpcCommand) {
+            return false;
+        }
+        const auto rk = static_cast<Service::IpcResultKind>(node->result_kind);
+        return rk == Service::IpcResultKind::MoveSession ||
+               rk == Service::IpcResultKind::CopySession;
+    };
+    std::unordered_map<u32, const SessionEntry*> session_entry_by_handle;
+    session_entry_by_handle.reserve(snapshot.sessions.size());
+    for (const auto& s : snapshot.sessions) {
+        session_entry_by_handle.emplace(s.handle, &s);
+    }
+    std::unordered_map<u32, ValidatedSessionBinding> validated_sessions;
+
     for (const auto& g : snapshot.session_groups) {
         if (g.root_node_id == 0 || !node_by_id.contains(g.root_node_id)) {
             LOG_ERROR(Core, "Save state: SVCI session group {} missing root node {}", g.group_id,
                       g.root_node_id);
+            return Result::LayoutMismatch;
+        }
+        if (!is_session_node(node_by_id[g.root_node_id])) {
+            LOG_ERROR(Core,
+                      "Save state: SVCI session group {} root node {} does not produce a session",
+                      g.group_id, g.root_node_id);
             return Result::LayoutMismatch;
         }
         u32 primary_instance_id = 0;
@@ -985,6 +1022,13 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         for (const auto& sh : g.handles) {
             if (sh.node_id != 0 && !node_by_id.contains(sh.node_id)) {
                 LOG_ERROR(Core, "Save state: SVCI handle {:#x} references missing node {}",
+                          sh.handle, sh.node_id);
+                return Result::LayoutMismatch;
+            }
+            if (sh.node_id != 0 && !is_session_node(node_by_id[sh.node_id])) {
+                LOG_ERROR(Core,
+                          "Save state: SVCI session handle {:#x} references node {} that does not "
+                          "produce a session",
                           sh.handle, sh.node_id);
                 return Result::LayoutMismatch;
             }
@@ -1003,6 +1047,7 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
                       g.group_id, g.domain_handler_count, MaxDomainHandlers);
             return Result::Corrupt;
         }
+        std::unordered_map<u32, std::string> domain_handlers;
         for (const auto& d : g.domain_objects) {
             if (d.object_id == 0 || d.object_id > g.domain_handler_count) {
                 LOG_ERROR(Core,
@@ -1016,6 +1061,23 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
                           d.object_id, d.node_id, g.group_id);
                 return Result::LayoutMismatch;
             }
+            if (g.is_domain != 0 &&
+                !domain_handlers.emplace(d.object_id, d.handler_name).second) {
+                LOG_ERROR(Core, "Save state: SVCI domain object {} is repeated for group {}",
+                          d.object_id, g.group_id);
+                return Result::Corrupt;
+            }
+        }
+        for (const auto& sh : g.handles) {
+            ValidatedSessionBinding binding{};
+            binding.is_domain = g.is_domain != 0;
+            if (binding.is_domain) {
+                binding.domain_handlers = domain_handlers;
+            } else if (const auto it = session_entry_by_handle.find(sh.handle);
+                       it != session_entry_by_handle.end() && it->second->is_domain == 0) {
+                binding.session_handler_name = it->second->handler_name;
+            }
+            validated_sessions.emplace(sh.handle, std::move(binding));
         }
     }
 
@@ -1142,10 +1204,11 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         std::scoped_lock lk{g_validated_mutex};
         g_validated = ValidatedState{
             .handles = std::move(validated_handles),
-            .has_audio_out = has_audio_out,
-            .has_audsmx_session = has_audsmx_session,
-            .has_nx2_vi2_event = has_nx2_vi2_event,
-            .has_gsv_syncpt = has_gsv_syncpt,
+            .sessions = std::move(validated_sessions),
+            .audio_out_events = audio_out_events,
+            .audsmx_events = audsmx_events,
+            .nx2_vi2_events = nx2_vi2_events,
+            .gsv_syncpt_events = gsv_syncpt_events,
             .vdec_events = vdec_events,
         };
     }
@@ -2366,27 +2429,46 @@ bool HasValidatedHandle(u32 handle, u16 class_token, std::string_view type_name)
     return it->second.class_token == class_token && it->second.type_name == type_name;
 }
 
-bool MayCreateTimingEvent(std::string_view name) {
+bool HasValidatedSessionObject(u32 handle, u32 object_id, std::string_view handler_name) {
     std::scoped_lock lk{g_validated_mutex};
-    if (!g_validated.has_value()) {
+    if (!g_validated.has_value() || handler_name.empty()) {
         return false;
     }
+    const auto it = g_validated->sessions.find(handle);
+    if (it == g_validated->sessions.end()) {
+        return false;
+    }
+    if (object_id == 0) {
+        return !it->second.is_domain && it->second.session_handler_name == handler_name;
+    }
+    if (!it->second.is_domain) {
+        return false;
+    }
+    const auto dom_it = it->second.domain_handlers.find(object_id);
+    return dom_it != it->second.domain_handlers.end() && dom_it->second == handler_name;
+}
+
+u32 MayCreateTimingEventCount(std::string_view name) {
+    std::scoped_lock lk{g_validated_mutex};
+    if (!g_validated.has_value()) {
+        return 0;
+    }
     if (name == "AudioOutSampleTick") {
-        return g_validated->has_audio_out;
+        return g_validated->audio_out_events;
     }
     if (name == "nx2:audsmx:u drain") {
-        return g_validated->has_audsmx_session;
+        return g_validated->audsmx_events;
     }
     if (name == "nx2:vi2 vsync") {
-        return g_validated->has_nx2_vi2_event;
+        return g_validated->nx2_vi2_events;
     }
     if (name == "nx2:gsv:SyncptPoll") {
-        return g_validated->has_gsv_syncpt;
+        return g_validated->gsv_syncpt_events;
     }
     if (name == "nx2:vdec ready") {
-        return g_validated->vdec_events != 0;
+        return g_validated->vdec_events;
     }
-    return false;
+    return 0;
 }
 
 void ClearValidated() {

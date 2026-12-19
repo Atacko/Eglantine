@@ -16,6 +16,7 @@
 #include "core/savestate/enabled.h"
 #include "core/savestate/savestate.h"
 #include "tests/core/system_test_context.h"
+#include "tests/temp_path.h"
 
 using namespace Core::SaveState;
 
@@ -96,9 +97,8 @@ TEST_CASE("SaveState refuses while the setting is off", "[core][savestate]") {
     CHECK(LoadFromBuffer(system, junk) == Result::Unsupported);
     CHECK(LoadIntoFreshProcessBuffer(system, junk) == Result::Unsupported);
 
-    const auto path = std::filesystem::temp_directory_path() / "eglantine-savestate-off.egss";
-    std::error_code error;
-    std::filesystem::remove(path, error);
+    const Tests::TempDir dir{"eglantine-savestate-off"};
+    const auto path = dir.Path() / "state.egss";
     CHECK(SaveToFile(system, path) == Result::Unsupported);
     CHECK_FALSE(std::filesystem::exists(path));
     CHECK(LoadFromFile(system, path) == Result::Unsupported);
@@ -117,10 +117,8 @@ TEST_CASE("SaveState refuses without a running game", "[core][savestate]") {
     CHECK(LoadFromBuffer(system, junk) == Result::NotPoweredOn);
     CHECK(LoadIntoFreshProcessBuffer(system, junk) == Result::NotPoweredOn);
 
-    const auto missing =
-        std::filesystem::temp_directory_path() / "eglantine-savestate-missing-file.egss";
-    std::error_code error;
-    std::filesystem::remove(missing, error);
+    const Tests::TempDir dir{"eglantine-savestate-missing-file"};
+    const auto missing = dir.Path() / "state.egss";
     CHECK(LoadFromFile(system, missing) == Result::IoError);
     CHECK(LoadIntoFreshProcess(system, missing) == Result::IoError);
 }

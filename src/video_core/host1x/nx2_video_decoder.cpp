@@ -131,24 +131,57 @@ void PrependVideoParameterSets(std::string_view mime, const std::vector<std::vec
     if (sets.empty() || !IsH264(mime, packet)) {
         return;
     }
-    bool has_sets = false;
-    ForEachH264Nal(packet, [&](std::span<const u8> nal) { has_sets |= IsParameterSetNal(nal); });
-    if (has_sets) {
+    bool has_sps = false;
+    bool has_pps = false;
+    size_t last_sps_end = 0;
+    ForEachH264Nal(packet, [&](std::span<const u8> nal) {
+        if (nal.empty()) {
+            return;
+        }
+        const u8 type = nal[0] & 0x1F;
+        if (type == 7) {
+            has_sps = true;
+            last_sps_end = static_cast<size_t>(nal.data() - packet.data()) + nal.size();
+        } else if (type == 8) {
+            has_pps = true;
+        }
+    });
+    if (has_sps && has_pps) {
         return;
     }
     const bool annex_b = IsAnnexB(packet);
-    std::vector<u8> out;
-    for (const auto& set : sets) {
+    const auto append_set = [annex_b](std::vector<u8>& dst, const std::vector<u8>& set) {
         const u32 size = static_cast<u32>(set.size());
         if (annex_b) {
-            out.insert(out.end(), {0, 0, 0, 1});
+            dst.insert(dst.end(), {0, 0, 0, 1});
         } else {
-            out.insert(out.end(), {static_cast<u8>(size >> 24), static_cast<u8>(size >> 16),
+            dst.insert(dst.end(), {static_cast<u8>(size >> 24), static_cast<u8>(size >> 16),
                                    static_cast<u8>(size >> 8), static_cast<u8>(size)});
         }
-        out.insert(out.end(), set.begin(), set.end());
+        dst.insert(dst.end(), set.begin(), set.end());
+    };
+    std::vector<u8> prefix;
+    std::vector<u8> after_sps;
+    for (const auto& set : sets) {
+        if (set.empty()) {
+            continue;
+        }
+        const u8 type = set[0] & 0x1F;
+        if (type == 7 && !has_sps) {
+            append_set(prefix, set);
+        } else if (type == 8 && !has_pps) {
+            append_set(has_sps ? after_sps : prefix, set);
+        }
     }
-    out.insert(out.end(), packet.begin(), packet.end());
+    if (prefix.empty() && after_sps.empty()) {
+        return;
+    }
+    std::vector<u8> out;
+    out.reserve(prefix.size() + after_sps.size() + packet.size());
+    out.insert(out.end(), prefix.begin(), prefix.end());
+    out.insert(out.end(), packet.begin(), packet.begin() + static_cast<ptrdiff_t>(last_sps_end));
+    out.insert(out.end(), after_sps.begin(), after_sps.end());
+    out.insert(out.end(), packet.begin() + static_cast<ptrdiff_t>(last_sps_end), packet.end());
     packet = std::move(out);
 }
 

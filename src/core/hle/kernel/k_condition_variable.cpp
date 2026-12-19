@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+
 #include "common/alignment.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
@@ -213,32 +215,44 @@ void KConditionVariable::Signal(u64 cv_key, s32 count) {
         KScopedSchedulerLock sl(m_system.Kernel());
 
         auto it = m_tree.nfind_key({cv_key, -1});
-        while ((it != m_tree.end()) && (count <= 0 || num_waiters < count) && (it->GetConditionVariableKey() == cv_key)) {
-            KThread* target_thread = std::addressof(*it);
+        const auto rw = m_restore_waiters.empty() ? m_restore_waiters.end()
+                                                  : m_restore_waiters.find(cv_key);
+        auto next_unsignaled = [&]() -> RestoreWaiter* {
+            if (rw == m_restore_waiters.end()) {
+                return nullptr;
+            }
+            for (auto& waiter : rw->second) {
+                if (!waiter.signaled) {
+                    return std::addressof(waiter);
+                }
+            }
+            return nullptr;
+        };
+        while (count <= 0 || num_waiters < count) {
+            const bool has_tree = (it != m_tree.end()) && (it->GetConditionVariableKey() == cv_key);
+            RestoreWaiter* pending = next_unsignaled();
+            if (!has_tree && pending == nullptr) {
+                break;
+            }
+            if (pending != nullptr && (!has_tree || pending->priority < it->GetPriority())) {
+                pending->signaled = true;
+                LOG_INFO(Kernel,
+                         "Save state: cv {:#x} signalled before restored waiter {:#x} "
+                         "(prio {}) re-entered; kept for it",
+                         cv_key, pending->thread_id, pending->priority);
+            } else {
+                KThread* target_thread = std::addressof(*it);
 
-            it = m_tree.erase(it);
-            target_thread->ClearConditionVariable();
+                it = m_tree.erase(it);
+                target_thread->ClearConditionVariable();
 
-            this->SignalImpl(m_system.Kernel(), target_thread);
+                this->SignalImpl(m_system.Kernel(), target_thread);
+            }
 
             ++num_waiters;
         }
 
-        bool restore_waiters_left = false;
-        if (const auto rw = m_restore_waiters.empty() ? m_restore_waiters.end()
-                                                      : m_restore_waiters.find(cv_key);
-            rw != m_restore_waiters.end()) {
-            s32& kept = m_restore_signals[cv_key];
-            const s32 room = rw->second - kept;
-            const s32 want = count <= 0 ? room : (std::min)(room, count - num_waiters);
-            if (want > 0) {
-                kept += want;
-                LOG_INFO(Kernel, "Save state: cv {:#x} signalled before {} restored waiter(s) "
-                                 "re-entered; kept for them",
-                         cv_key, want);
-            }
-            restore_waiters_left = rw->second > kept;
-        }
+        const bool restore_waiters_left = next_unsignaled() != nullptr;
 
         if ((it == m_tree.end() || it->GetConditionVariableKey() != cv_key) &&
             !restore_waiters_left) {
@@ -264,16 +278,21 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
 
         bool handed_off = false;
         if (cur_thread->TakeCvWaitRestorePending()) {
+            bool was_signaled = false;
             if (const auto rw = m_restore_waiters.find(key); rw != m_restore_waiters.end()) {
-                if (--rw->second <= 0) {
-                    m_restore_waiters.erase(rw);
+                const u64 tid = cur_thread->GetThreadId();
+                const auto entry = std::find_if(
+                    rw->second.begin(), rw->second.end(),
+                    [tid](const RestoreWaiter& waiter) { return waiter.thread_id == tid; });
+                if (entry != rw->second.end()) {
+                    was_signaled = entry->signaled;
+                    rw->second.erase(entry);
+                    if (rw->second.empty()) {
+                        m_restore_waiters.erase(rw);
+                    }
                 }
             }
-            if (const auto rs = m_restore_signals.find(key);
-                rs != m_restore_signals.end() && rs->second > 0) {
-                if (--rs->second == 0) {
-                    m_restore_signals.erase(rs);
-                }
+            if (was_signaled) {
                 LOG_INFO(Kernel,
                          "Save state: thread {:#x} re-entered cv {:#x} and takes the signal kept "
                          "for it",
@@ -355,11 +374,18 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
 
 void KConditionVariable::BeginSaveStateRestore() {
     m_restore_waiters.clear();
-    m_restore_signals.clear();
 }
 
-void KConditionVariable::AddSaveStateRestoreWaiter(u64 cv_key) {
-    ++m_restore_waiters[Common::AlignDown(cv_key, sizeof(u32))];
+void KConditionVariable::AddSaveStateRestoreWaiter(u64 cv_key, u64 thread_id, s32 priority) {
+    auto& waiters = m_restore_waiters[Common::AlignDown(cv_key, sizeof(u32))];
+    const auto pos = std::lower_bound(
+        waiters.begin(), waiters.end(), priority,
+        [](const RestoreWaiter& waiter, s32 prio) { return waiter.priority < prio; });
+    waiters.insert(pos, RestoreWaiter{
+                            .thread_id = thread_id,
+                            .priority = priority,
+                            .signaled = false,
+                        });
 }
 
 }

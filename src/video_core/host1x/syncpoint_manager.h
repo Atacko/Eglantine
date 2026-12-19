@@ -75,6 +75,8 @@ public:
 
     void AdvanceForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value);
 
+    bool HasPendingHostActions(u32 syncpoint_id) const;
+
     void WaitGuest(u32 syncpoint_id, u32 expected_value);
 
     void WaitHost(u32 syncpoint_id, u32 expected_value);
@@ -106,7 +108,7 @@ private:
     std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> guest_action_storage;
     std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> host_action_storage;
 
-    std::mutex guard;
+    mutable std::mutex guard;
     GuestMirror guest_mirror;
     std::condition_variable wait_guest_cv;
     std::condition_variable wait_host_cv;

@@ -263,11 +263,48 @@ bool BlocksMatchIdentically(const SavedBlock& a, const SavedBlock& b) {
            a.device_use_count == b.device_use_count;
 }
 
-bool HasIdenticalBlock(const Snapshot& target, const SavedBlock& needle) {
+std::optional<size_t> FindIdenticalBlockIndex(const Snapshot& target, const SavedBlock& needle) {
     const auto it = std::lower_bound(
         target.blocks.begin(), target.blocks.end(), needle.address,
         [](const SavedBlock& blk, u64 addr) { return blk.address < addr; });
-    return it != target.blocks.end() && BlocksMatchIdentically(*it, needle);
+    if (it != target.blocks.end() && BlocksMatchIdentically(*it, needle)) {
+        return static_cast<size_t>(it - target.blocks.begin());
+    }
+    return std::nullopt;
+}
+
+bool HasIdenticalBlock(const Snapshot& target, const SavedBlock& needle) {
+    return FindIdenticalBlockIndex(target, needle).has_value();
+}
+
+bool PhysicalRunsMatch(const Snapshot& a, const SavedBlock& ab, const Snapshot& b,
+                       const SavedBlock& bb) {
+    if (ab.phys_run_count == 0 || ab.phys_run_count != bb.phys_run_count) {
+        return false;
+    }
+    for (u32 r = 0; r < ab.phys_run_count; ++r) {
+        const auto& ar = a.phys_runs[ab.phys_run_start + r];
+        const auto& br = b.phys_runs[bb.phys_run_start + r];
+        if (ar.phys_addr != br.phys_addr || ar.size != br.size) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool TransferSourcesMatch(const Snapshot& saved, const ResolutionPlan& plan, size_t saved_idx,
+                          const Snapshot& current, size_t current_idx) {
+    const auto& sav_alias = plan.saved_aliases[saved_idx];
+    const auto& cur_alias = plan.current_aliases[current_idx];
+    if (sav_alias.matched != cur_alias.matched) {
+        return false;
+    }
+    if (sav_alias.matched) {
+        return sav_alias.src_address == cur_alias.src_address &&
+               saved.blocks[sav_alias.src_block_index].Permission() ==
+                   current.blocks[cur_alias.src_block_index].Permission();
+    }
+    return PhysicalRunsMatch(saved, saved.blocks[saved_idx], current, current.blocks[current_idx]);
 }
 
 bool OverlappingCurrentHasPermissionLockMismatch(const Snapshot& current,
@@ -865,7 +902,13 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
             break;
         case Svc::MemoryState::Transferred:
         case Svc::MemoryState::SharedTransferred:
-            if (HasIdenticalBlock(current, blk)) {
+            if (const auto cur_idx = FindIdenticalBlockIndex(current, blk)) {
+                if (TransferSourcesMatch(saved, plan, i, current, *cur_idx)) {
+                    break;
+                }
+                RecordUnsupported(unsupported, blk,
+                                  "TransferMemory mapping matches destination but has a different "
+                                  "source than current process");
                 break;
             }
             if (plan.saved_aliases[i].matched &&
@@ -1061,8 +1104,9 @@ bool ReconcileAliasRegion(Kernel::KernelCore& kernel, KProcess& process,
         const auto cur_it = find_at(current, pos);
         const auto sav_it = find_at(saved, pos);
         const u64 next = (std::min)({alias_end, cur_it->EndAddress(), sav_it->EndAddress()});
+        const auto sav_state = sav_it->MemoryState();
         if (cur_it->MemoryState() == KMemoryState::Normal &&
-            sav_it->MemoryState() == KMemoryState::Free) {
+            (sav_state == KMemoryState::Free || sav_state == KMemoryState::Stack)) {
             if (unmap_size == 0) {
                 unmap_start = pos;
             }
@@ -1305,7 +1349,8 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
             continue;
         }
         const auto& dst = saved.blocks[i];
-        if (HasIdenticalBlock(current, dst)) {
+        if (const auto cur_idx = FindIdenticalBlockIndex(current, dst);
+            cur_idx && TransferSourcesMatch(saved, plan, i, current, *cur_idx)) {
             continue;
         }
         const auto& src = saved.blocks[plan.saved_aliases[i].src_block_index];

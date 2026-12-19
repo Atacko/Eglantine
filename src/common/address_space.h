@@ -99,6 +99,8 @@ public:
 
     void AllocateFixed(VaType virt, VaType size);
 
+    void AllocateReplayed(VaType virt, VaType size);
+
     void Free(VaType virt, VaType size);
 
     VaType GetVAStart() const {

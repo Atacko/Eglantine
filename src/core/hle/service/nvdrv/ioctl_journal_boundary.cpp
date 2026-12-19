@@ -157,6 +157,33 @@ void IoctlJournal::Record(DeviceFD fd, JournalDevice device, Ioctl command, u8 k
     }
 }
 
+void IoctlJournal::OnClose(DeviceFD fd, JournalDevice device) {
+    if (tainted.load(std::memory_order_acquire)) {
+        return;
+    }
+    bool failed = false;
+    {
+        std::scoped_lock lk{mutex};
+        if (tainted.load(std::memory_order_relaxed) || !taint.empty()) {
+            return;
+        }
+        try {
+            OnCloseLocked(fd, device);
+        } catch (...) {
+            InvalidateLocked("journal close failed");
+            failed = true;
+        }
+    }
+    if (failed) {
+        try {
+            LOG_WARNING(Service_NVDRV,
+                        "Save states: nvdrv ioctl journal close cleanup failed; saving is refused "
+                        "until the next boot");
+        } catch (...) {
+        }
+    }
+}
+
 void IoctlJournal::RecordLocked(DeviceFD fd, JournalDevice device, Ioctl command, u8 kind, Op op,
                                 std::span<const u8> input, std::span<const u8> inline_input,
                                 std::span<const u8> output, size_t inline_output_size,
@@ -336,6 +363,13 @@ void IoctlJournal::RecordLocked(DeviceFD fd, JournalDevice device, Ioctl command
             }
             const s64 buffer_offset = ReadAt<s64>(input, MapBufferBufferOffset);
             const u64 mapping_size = ReadAt<u64>(input, MapBufferMappingSize);
+            if (buffer_offset < 0 || static_cast<u64>(buffer_offset) > it->second.size ||
+                mapping_size > it->second.size - static_cast<u64>(buffer_offset)) {
+                SetTaint(fmt::format("MapBufferEx remap at {:#x} (offset {:#x}, size {:#x}) "
+                                     "extends past mapping size {:#x}",
+                                     offset, buffer_offset, mapping_size, it->second.size));
+                return;
+            }
             std::erase_if(it->second.remaps, [&](const AsMapRemap& old) {
                 if (Covers(buffer_offset, mapping_size, old.buffer_offset, old.size)) {
                     Erase(old.seq);
@@ -354,9 +388,33 @@ void IoctlJournal::RecordLocked(DeviceFD fd, JournalDevice device, Ioctl command
             SetTaint(fmt::format("MapBufferEx at {:#x} of a handle with an unknown size", offset));
             return;
         }
+        if (map_size > (std::numeric_limits<u64>::max)() - offset) {
+            SetTaint(fmt::format("MapBufferEx at {:#x}+{:#x} overflows address range", offset,
+                                 map_size));
+            return;
+        }
         if (const auto it = as_maps.find(key); it != as_maps.end() && map_size < it->second.size) {
             SetTaint(fmt::format("MapBufferEx at {:#x} replaced a larger mapping and left its tail",
                                  offset));
+            return;
+        }
+        const u64 end = offset + map_size;
+        const auto overlap_it = as_maps.lower_bound(key);
+        if (overlap_it != as_maps.begin()) {
+            const auto prev = std::prev(overlap_it);
+            if (prev->first.first == fd && prev->second.size > offset - prev->first.second) {
+                SetTaint(fmt::format("MapBufferEx at {:#x}+{:#x} overlaps mapping at {:#x}",
+                                     offset, map_size, prev->first.second));
+                return;
+            }
+        }
+        auto next = overlap_it;
+        if (next != as_maps.end() && next->first == key) {
+            ++next;
+        }
+        if (next != as_maps.end() && next->first.first == fd && next->first.second < end) {
+            SetTaint(fmt::format("MapBufferEx at {:#x}+{:#x} overlaps mapping at {:#x}", offset,
+                                 map_size, next->first.second));
             return;
         }
         if (!DropRemapsUnder(fd, offset, map_size)) {

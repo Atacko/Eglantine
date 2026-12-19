@@ -102,6 +102,7 @@ struct SavedThreadRecord {
     std::array<u8, Kernel::Svc::ThreadLocalRegionSize> tls_bytes{};
     u32 wait_result = 0;
     s32 synced_index = -1;
+    u8 wait_in_condvar_tree = 0;
 };
 
 struct KernelSnapshot {
@@ -125,6 +126,8 @@ constexpr size_t MinSerializedThreadBytesV1 =
     sizeof(s64) + sizeof(u8) + sizeof(u32) + sizeof(std::array<u64, 8>);
 constexpr size_t MinSerializedThreadBytesV2 =
     MinSerializedThreadBytesV1 + sizeof(u32) + sizeof(u64) + sizeof(u64);
+constexpr size_t MinSerializedThreadBytesV4 =
+    MinSerializedThreadBytesV2 + sizeof(u32) + sizeof(s32) + sizeof(u8);
 
 constexpr std::array GuestSuspendTypes{
     Kernel::SuspendType::Process,
@@ -345,8 +348,9 @@ Result SerializeSnapshot(Archive& ar, KernelSnapshot& snapshot, u32 version) {
         }
     }
 
-    const size_t min_thread_bytes =
-        version >= 2 ? MinSerializedThreadBytesV2 : MinSerializedThreadBytesV1;
+    const size_t min_thread_bytes = version >= 4   ? MinSerializedThreadBytesV4
+                                    : version >= 2 ? MinSerializedThreadBytesV2
+                                                   : MinSerializedThreadBytesV1;
     u64 thread_count = snapshot.threads.size();
     ar.Do(thread_count);
     if (!ar.Ok()) {
@@ -397,6 +401,9 @@ Result SerializeSnapshot(Archive& ar, KernelSnapshot& snapshot, u32 version) {
         if (version >= 3) {
             ar.Do(rec.wait_result);
             ar.Do(rec.synced_index);
+        }
+        if (version >= 4) {
+            ar.Do(rec.wait_in_condvar_tree);
         }
     }
 
@@ -524,7 +531,7 @@ void ApplyGuestSuspendMask(Kernel::KernelCore& kernel, Kernel::KThread* thread,
 
 s32 PickValidInitialCore(const Kernel::KProcess& process, u64 affinity_mask, s32 ideal_core) {
     const u64 valid_mask = affinity_mask & process.GetCoreMask();
-    if (ideal_core >= 0 && ideal_core < static_cast<s32>(Core::Hardware::NUM_CPU_CORES) &&
+    if (ideal_core >= 0 && ideal_core < static_cast<s32>(Core::Hardware::NumVirtualCores) &&
         ((1ULL << ideal_core) & valid_mask) != 0) {
         return ideal_core;
     }
@@ -543,16 +550,16 @@ s32 PickValidTerminatedPriority(const Kernel::KProcess& process) {
 }
 
 bool ValidateCoreAndAffinity(const Kernel::KProcess& process, const SavedThreadRecord& rec) {
-    if (rec.virtual_affinity_mask == 0 ||
-        (rec.virtual_affinity_mask & process.GetCoreMask()) == 0) {
+    const u64 process_mask = process.GetCoreMask();
+    if (rec.virtual_affinity_mask == 0 || (rec.virtual_affinity_mask & process_mask) == 0) {
         return false;
     }
     if (rec.virtual_ideal_core_id == Kernel::Svc::IdealCoreDontCare) {
         return true;
     }
     return rec.virtual_ideal_core_id >= 0 &&
-           rec.virtual_ideal_core_id < static_cast<s32>(Core::Hardware::NUM_CPU_CORES) &&
-           ((1ULL << rec.virtual_ideal_core_id) & rec.virtual_affinity_mask) != 0;
+           rec.virtual_ideal_core_id < static_cast<s32>(Core::Hardware::NumVirtualCores) &&
+           ((1ULL << rec.virtual_ideal_core_id) & rec.virtual_affinity_mask & process_mask) != 0;
 }
 
 bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u32 version,
@@ -866,6 +873,48 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
                           WaitKindName(rec.wait_kind), rec.thread_id);
                 return false;
             }
+            const auto svc_id = static_cast<Kernel::Svc::SvcId>(rec.svc_number);
+            if (svc_id == Kernel::Svc::SvcId::WaitProcessWideKeyAtomic) {
+                if (version < 4) {
+                    LOG_ERROR(Core,
+                              "Save state: thread {:#x} waits in svc {:#x}; KRNL v{} lacks "
+                              "condition-variable wait phase, please re-save",
+                              rec.thread_id, rec.svc_number, version);
+                    return false;
+                }
+                if (rec.wait_in_condvar_tree != 1) {
+                    LOG_ERROR(Core,
+                              "Save state: thread {:#x} is not in condition-variable wait phase "
+                              "for svc {:#x}",
+                              rec.thread_id, rec.svc_number);
+                    return false;
+                }
+            }
+            const Kernel::KThread::SvcEntrySnapshot saved_svc{
+                .svc_number = rec.svc_number,
+                .args = rec.svc_args,
+                .valid = true,
+            };
+            const auto [expected_kind, expected_idempotent] =
+                ClassifyWait(saved_state, saved_svc, rec.wait_in_condvar_tree == 1);
+            if (static_cast<WaitKind>(rec.wait_kind) != expected_kind || !expected_idempotent) {
+                LOG_ERROR(Core,
+                          "Save state: thread {:#x} wait record disagrees with capture policy "
+                          "(saved kind={}, expected kind={}, svc={:#x}, idempotent={})",
+                          rec.thread_id, WaitKindName(rec.wait_kind),
+                          WaitKindName(static_cast<u8>(expected_kind)), rec.svc_number,
+                          expected_idempotent);
+                return false;
+            }
+        }
+
+        if (saved_state != Kernel::ThreadState::Terminated &&
+            !ValidateCoreAndAffinity(process, rec)) {
+            LOG_ERROR(Core,
+                      "Save state: thread {:#x} core/affinity (core={}, mask={:#x}) is "
+                      "invalid for process",
+                      rec.thread_id, rec.virtual_ideal_core_id, rec.virtual_affinity_mask);
+            return false;
         }
 
         if (has_cpu_threads && !CpuState::HasValidatedThread(rec.thread_id)) {
@@ -934,13 +983,6 @@ bool ValidateReconcile(Kernel::KernelCore& kernel, Kernel::KProcess& process, u3
                     LOG_ERROR(Core,
                               "Save state: thread {:#x} saved base priority {} is not permitted",
                               rec.thread_id, rec.base_priority);
-                    return false;
-                }
-                if (!ValidateCoreAndAffinity(process, rec)) {
-                    LOG_ERROR(Core,
-                              "Save state: thread {:#x} core/affinity (core={}, mask={:#x}) is "
-                              "invalid for process",
-                              rec.thread_id, rec.virtual_ideal_core_id, rec.virtual_affinity_mask);
                     return false;
                 }
             }
@@ -1181,6 +1223,8 @@ Result Save(Core::System& system, Archive& ar) {
                 .argument = static_cast<u64>(thread.GetArgument()),
                 .wait_result = thread.GetWaitResult().raw,
                 .synced_index = thread.GetSyncedIndex(),
+                .wait_in_condvar_tree =
+                    static_cast<u8>(thread.IsWaitingForConditionVariable() ? 1 : 0),
             };
             if (rec.tls_address != 0 &&
                 !process->GetMemory().ReadBlock(rec.tls_address, rec.tls_bytes.data(),
@@ -1366,27 +1410,34 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         const auto& rec = *item.rec;
         Kernel::KThread* thread = item.thread.GetPointerUnsafe();
 
-        s32 cur_ideal_core = 0;
-        u64 cur_affinity_mask = 0;
-        thread->GetCoreMask(kernel, &cur_ideal_core, &cur_affinity_mask);
-        if (cur_ideal_core != rec.virtual_ideal_core_id ||
-            cur_affinity_mask != rec.virtual_affinity_mask) {
-            if (rec.virtual_affinity_mask != 0) {
+        const auto saved_state = static_cast<Kernel::ThreadState>(rec.state);
+        if (saved_state != Kernel::ThreadState::Terminated) {
+            s32 cur_ideal_core = 0;
+            u64 cur_affinity_mask = 0;
+            thread->GetCoreMask(kernel, &cur_ideal_core, &cur_affinity_mask);
+            if (cur_ideal_core != rec.virtual_ideal_core_id ||
+                cur_affinity_mask != rec.virtual_affinity_mask) {
+                if (rec.virtual_affinity_mask == 0) {
+                    LOG_ERROR(Core, "Save state: zero virtual affinity mask on thread {:#x}",
+                              rec.thread_id);
+                    if (has_saved_running_thread) {
+                        process->DecrementRunningThreadCount(kernel);
+                    }
+                    return Result::LayoutMismatch;
+                }
                 const ::Result res = thread->SetCoreMask(kernel, rec.virtual_ideal_core_id,
                                                          rec.virtual_affinity_mask);
                 if (res.IsError()) {
-                    LOG_WARNING(Core,
-                                "Save state: SetCoreMask failed on thread {:#x} ({:#x})",
-                                rec.thread_id, res.raw);
+                    LOG_ERROR(Core, "Save state: SetCoreMask failed on thread {:#x} ({:#x})",
+                              rec.thread_id, res.raw);
+                    if (has_saved_running_thread) {
+                        process->DecrementRunningThreadCount(kernel);
+                    }
+                    return Result::LayoutMismatch;
                 }
-            } else {
-                LOG_WARNING(Core,
-                            "Save state: skipping zero virtual affinity mask on thread {:#x}",
-                            rec.thread_id);
             }
         }
 
-        const auto saved_state = static_cast<Kernel::ThreadState>(rec.state);
         if (thread->GetState() == Kernel::ThreadState::Initialized &&
             IsRunningLifecycleState(saved_state)) {
             if (keep_system_suspended) {
@@ -1417,7 +1468,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                 thread->SetCvWaitRestorePending(static_cast<WaitKind>(rec.wait_kind) ==
                                                 WaitKind::WaitProcessWideKeyAtomic);
                 if (static_cast<WaitKind>(rec.wait_kind) == WaitKind::WaitProcessWideKeyAtomic) {
-                    process->GetConditionVariableForSaveState().AddSaveStateRestoreWaiter(rec.svc_args[1]);
+                    process->GetConditionVariableForSaveState().AddSaveStateRestoreWaiter(rec.svc_args[1], rec.thread_id, rec.priority);
                 }
 
                 for (size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; ++core) {
@@ -1574,14 +1625,25 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
         }
 
         if (!is_terminated) {
-            if (rec.virtual_affinity_mask != 0) {
-                const ::Result mask_res = raw_thread->SetCoreMask(
-                    kernel, rec.virtual_ideal_core_id, rec.virtual_affinity_mask);
-                if (mask_res.IsError()) {
-                    LOG_WARNING(Core,
-                                "Save state: SetCoreMask failed on recreated thread {:#x} ({:#x})",
-                                rec.thread_id, mask_res.raw);
+            if (rec.virtual_affinity_mask == 0) {
+                LOG_ERROR(Core,
+                          "Save state: zero virtual affinity mask on recreated thread {:#x}",
+                          rec.thread_id);
+                if (has_saved_running_thread) {
+                    process->DecrementRunningThreadCount(kernel);
                 }
+                return Result::LayoutMismatch;
+            }
+            const ::Result mask_res = raw_thread->SetCoreMask(
+                kernel, rec.virtual_ideal_core_id, rec.virtual_affinity_mask);
+            if (mask_res.IsError()) {
+                LOG_ERROR(Core,
+                          "Save state: SetCoreMask failed on recreated thread {:#x} ({:#x})",
+                          rec.thread_id, mask_res.raw);
+                if (has_saved_running_thread) {
+                    process->DecrementRunningThreadCount(kernel);
+                }
+                return Result::LayoutMismatch;
             }
 
             if (keep_system_suspended) {
@@ -1596,7 +1658,7 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                     raw_thread->SetCvWaitRestorePending(static_cast<WaitKind>(rec.wait_kind) ==
                                                           WaitKind::WaitProcessWideKeyAtomic);
                     if (static_cast<WaitKind>(rec.wait_kind) == WaitKind::WaitProcessWideKeyAtomic) {
-                        process->GetConditionVariableForSaveState().AddSaveStateRestoreWaiter(rec.svc_args[1]);
+                        process->GetConditionVariableForSaveState().AddSaveStateRestoreWaiter(rec.svc_args[1], rec.thread_id, rec.priority);
                     }
                 }
                 ApplyGuestSuspendMask(kernel, raw_thread, rec.suspend_request_mask);

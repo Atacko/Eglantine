@@ -93,6 +93,11 @@ void SyncpointManager::RewindForSaveState(u32 syncpoint_id, u32 guest_value, u32
     rewind(syncpoints_host[syncpoint_id], host_action_storage[syncpoint_id], host_value);
 }
 
+bool SyncpointManager::HasPendingHostActions(u32 syncpoint_id) const {
+    std::scoped_lock lk(guard);
+    return !host_action_storage[syncpoint_id].empty();
+}
+
 void SyncpointManager::AdvanceForSaveState(u32 syncpoint_id, u32 guest_value, u32 host_value) {
     std::scoped_lock lk(guard);
     const auto run_due = [](std::list<RegisteredAction>& actions, u32 value) {

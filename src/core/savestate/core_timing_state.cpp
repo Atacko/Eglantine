@@ -184,10 +184,15 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
 
     for (const auto& evt : snapshot.events) {
         if (!Core::Timing::CoreTiming::FindEventType(evt.name, evt.instance_index)) {
-            if (ctx.phase == LoadPhase::Validate && ctx.fresh_boot &&
-                (ServiceInventory::MayCreateTimingEvent(evt.name) ||
-                 ServiceState::MayCreateTimingEvent(evt.name))) {
-                continue;
+            if (ctx.phase == LoadPhase::Validate && ctx.fresh_boot) {
+                const u64 live = Core::Timing::CoreTiming::CountEventTypes(evt.name);
+                const u64 creatable =
+                    static_cast<u64>(ServiceInventory::MayCreateTimingEventCount(evt.name)) +
+                    static_cast<u64>(ServiceState::MayCreateTimingEventCount(evt.name));
+                if (creatable > 0 && evt.instance_index >= live &&
+                    evt.instance_index - live < creatable) {
+                    continue;
+                }
             }
             LOG_ERROR(Core, "Save state: CoreTiming event '{}' (#{}) is not registered", evt.name,
                       evt.instance_index);

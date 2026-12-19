@@ -105,6 +105,7 @@ public:
         return true;
     }
     virtual void ReleaseSaveStateHold() {}
+    virtual void FinishSaveStateRestore() {}
 
 protected:
     Kernel::KernelCore& kernel;

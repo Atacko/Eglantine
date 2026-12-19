@@ -446,6 +446,10 @@ struct Nx2GpuState {
         const auto ceil_div = [](u64 value, u64 unit) {
             return value / unit + (value % unit != 0 ? 1 : 0);
         };
+        if (next_memory_handle == 0) {
+            why = "next memory handle is zero";
+            return false;
+        }
         std::unordered_set<u32> handles;
         for (const auto& entry : memory) {
             if (entry.handle == 0 || !handles.insert(entry.handle).second) {
@@ -467,9 +471,15 @@ struct Nx2GpuState {
         }
         u64 block_pos = 0;
         u64 page_pos = 0;
+        std::unordered_set<u64> region_starts;
+        region_starts.reserve(regions.size());
         for (const auto& region : regions) {
             if (region.size == 0) {
                 why = "sparse region " + std::to_string(region.start) + " has size zero";
+                return false;
+            }
+            if (!region_starts.insert(region.start).second) {
+                why = "sparse region " + std::to_string(region.start) + " is repeated";
                 return false;
             }
             block_pos += ceil_div(region.size, RegionBlockSize);
@@ -482,9 +492,15 @@ struct Nx2GpuState {
             }
         }
         u64 bit_pos = 0;
+        std::unordered_set<u64> video_starts;
+        video_starts.reserve(video_regions.size());
         for (const auto& video : video_regions) {
             if (video.size == 0 || video.block_size == 0) {
                 why = "video_core region " + std::to_string(video.start) + " has no size";
+                return false;
+            }
+            if (!video_starts.insert(video.start).second) {
+                why = "video_core region " + std::to_string(video.start) + " is repeated";
                 return false;
             }
             const u64 written = ceil_div(video.size, video.block_size);
