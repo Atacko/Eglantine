@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <vector>
 
@@ -52,6 +53,7 @@ private:
     Core::System& m_system;
     ThreadTree m_tree{};
     std::map<u64, std::vector<RestoreWaiter>> m_restore_waiters{};
+    std::atomic<bool> m_has_restore_waiters{false};
 };
 
 inline void BeforeUpdatePriority(KernelCore& kernel, KConditionVariable::ThreadTree* tree,

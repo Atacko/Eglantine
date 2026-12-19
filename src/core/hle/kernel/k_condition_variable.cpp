@@ -5,11 +5,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <optional>
 
 #include "common/alignment.h"
 #include "core/arm/exclusive_monitor.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_condition_variable.h"
+#include "core/hle/kernel/k_light_lock.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_scoped_scheduler_lock_and_sleep.h"
@@ -212,12 +214,16 @@ void KConditionVariable::SignalImpl(KernelCore& kernel, KThread* thread) {
 void KConditionVariable::Signal(u64 cv_key, s32 count) {
     s32 num_waiters{};
     {
+        std::optional<KScopedLightLock> list_lock;
+        if (m_has_restore_waiters.load(std::memory_order_acquire)) {
+            list_lock.emplace(GetCurrentProcess(m_system.Kernel()).GetListLock());
+        }
         KScopedSchedulerLock sl(m_system.Kernel());
 
         auto it = m_tree.nfind_key({cv_key, -1});
         const auto rw = m_restore_waiters.empty() ? m_restore_waiters.end()
                                                   : m_restore_waiters.find(cv_key);
-        if (rw != m_restore_waiters.end()) {
+        if (rw != m_restore_waiters.end() && list_lock) {
             for (auto& thread : GetCurrentProcess(m_system.Kernel()).GetThreadList()) {
                 const u64 tid = thread.GetThreadId();
                 for (auto& waiter : rw->second) {
@@ -300,6 +306,8 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
                     rw->second.erase(entry);
                     if (rw->second.empty()) {
                         m_restore_waiters.erase(rw);
+                        m_has_restore_waiters.store(!m_restore_waiters.empty(),
+                                                    std::memory_order_release);
                     }
                 }
             }
@@ -385,6 +393,7 @@ Result KConditionVariable::Wait(KProcessAddress addr, u64 key, u32 value, s64 ti
 
 void KConditionVariable::BeginSaveStateRestore() {
     m_restore_waiters.clear();
+    m_has_restore_waiters.store(false, std::memory_order_release);
 }
 
 void KConditionVariable::AddSaveStateRestoreWaiter(u64 cv_key, u64 thread_id, s32 priority) {
@@ -397,6 +406,7 @@ void KConditionVariable::AddSaveStateRestoreWaiter(u64 cv_key, u64 thread_id, s3
                             .priority = priority,
                             .signaled = false,
                         });
+    m_has_restore_waiters.store(true, std::memory_order_release);
 }
 
 }

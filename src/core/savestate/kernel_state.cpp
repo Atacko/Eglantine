@@ -542,13 +542,17 @@ u64 EffectiveAllowedCoreMask(const Kernel::KProcess& process) {
 }
 
 s32 PickValidInitialCore(const Kernel::KProcess& process, u64 affinity_mask, s32 ideal_core) {
-    const u64 valid_mask = affinity_mask & EffectiveAllowedCoreMask(process);
+    const u64 raw_mask = process.GetCoreMask();
+    const u64 valid_mask = affinity_mask & raw_mask;
     if (ideal_core >= 0 && ideal_core < static_cast<s32>(Core::Hardware::NumVirtualCores) &&
         ((1ULL << ideal_core) & valid_mask) != 0) {
         return ideal_core;
     }
     if (valid_mask != 0) {
         return static_cast<s32>(std::countr_zero(valid_mask));
+    }
+    if (raw_mask != 0) {
+        return static_cast<s32>(std::countr_zero(raw_mask));
     }
     return process.GetIdealCoreId();
 }
