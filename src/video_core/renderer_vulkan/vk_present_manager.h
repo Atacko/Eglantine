@@ -10,6 +10,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <boost/container/deque.hpp>
@@ -45,6 +46,7 @@ struct Frame {
     bool storage_capable{};
     Common::Hdr::Encoding source_encoding{Common::Hdr::Encoding::Srgb};
     bool renderer_paced{true};
+    std::chrono::steady_clock::time_point light_frame_arrival{};
     bool is_generated{};
     u32 generation_index{};
     u32 generation_count{};

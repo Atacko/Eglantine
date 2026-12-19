@@ -933,6 +933,7 @@ private:
     std::vector<MirrorUploadSpan> condition_upload_scratch;
     bool host_barrier_needed{false};
     bool segment_signaled{false};
+    bool has_sync_fence{false};
 
     enum class RenderState { Enabled, Disabled, Conditional };
     RenderState render_state{RenderState::Enabled};
@@ -6420,6 +6421,7 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
 }
 
 void Recorder::FenceSync(const VC::FenceSyncPayload& p) {
+    has_sync_fence = true;
     impl.NoteUse(p.sync_serial, flight.seq);
     impl.syncs[p.sync_serial] =
         SyncPoint{*queue.timeline, segments.back().signal_value, queue_index};
@@ -6516,6 +6518,13 @@ void Recorder::Suspend() {
         return;
     }
     SubmitPiece();
+    const auto& entries = impl.submit_batch.entries;
+    if (impl.mario_kart_world && impl.mkw_coalesce_early_submit && impl.options.early_submit &&
+        SubmitAtEventWait(entries.size(), impl.gpu_submitted_seq.load(std::memory_order_relaxed),
+                          impl.gpu_completed_seq.load(std::memory_order_relaxed)) &&
+        std::ranges::any_of(entries, [](const auto& entry) { return entry.has_gpu_work; })) {
+        impl.FlushSubmitBatch();
+    }
     if (Debug::Timeline()) {
         Debug::TimelineEvent("event_wait", flight.seq);
     }
@@ -8353,6 +8362,9 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
     finished = true;
     if (impl.submit_batch.batching && binary_signals.empty() && !impl.submit_batch.entries.empty()) {
         impl.submit_batch.marks.push_back({&flight, *queue.timeline, segments.back().signal_value});
+        if (has_sync_fence && impl.mario_kart_world) {
+            impl.FlushSubmitBatch();
+        }
     } else {
         impl.MarkSubmitted(flight, *queue.timeline, segments.back().signal_value);
     }
@@ -8580,8 +8592,8 @@ void Recorder::MaybeSubmitEarly() {
     if (impl.mkw_coalesce_early_submit) {
         const u64 done = impl.gpu_completed_seq.load(std::memory_order_relaxed);
         const u64 busy_until = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
-        const u64 busy_wait_us = impl.mario_kart_world ? 8000 : 4000;
-        if (done < busy_until && busy_until < flight.seq && elapsed < busy_wait_us) {
+        if (done < busy_until && busy_until < flight.seq &&
+            elapsed < BusySubmitDelayUs(impl.mario_kart_world, busy_until - done)) {
             return;
         }
         if (!CoalescedEarlySubmitDue(early_pieces, elapsed, normal_us, config.early_pass_us,
@@ -9048,6 +9060,18 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
             for (Frame* extra : generated) {
                 present_target->PresentFrame(extra);
             }
+            const u64 draws = stats.indirect_draws.load(std::memory_order_relaxed);
+            const u64 mesh_draws = stats.mesh_task_draws.load(std::memory_order_relaxed);
+            const bool light = mario_kart_world && mesh_draws == last_present_mesh_draws &&
+                               draws - last_present_indirect_draws < 64 &&
+                               !Settings::values.frame_gen.GetValue() &&
+                               !Settings::values.mkw_30fps.GetValue() &&
+                               Settings::values.use_speed_limit.GetValue() &&
+                               Settings::SpeedLimit() == 100;
+            last_present_indirect_draws = draws;
+            last_present_mesh_draws = mesh_draws;
+            frame->light_frame_arrival = light ? std::chrono::steady_clock::now()
+                                               : std::chrono::steady_clock::time_point{};
             present_target->PresentFrame(frame);
         }
         if (draw_resources) {

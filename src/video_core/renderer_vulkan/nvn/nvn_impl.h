@@ -926,6 +926,8 @@ struct Context::Impl {
     std::atomic<u64> pool_import_fallbacks{0};
     std::string capture_directory;
     u64 presents_recorded{0};
+    u64 last_present_indirect_draws{};
+    u64 last_present_mesh_draws{};
     u64 capture_skip_frames_captured{0};
     std::vector<u64> capture_after_frames;
     u64 watch_pool_logged{0};

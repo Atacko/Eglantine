@@ -73,11 +73,11 @@ public:
         return failed.load(std::memory_order_acquire);
     }
 
-    void WakeWaiters();
+    void WakeWaiters(u64 completed = ~u64{0});
     void WakeQueueFinish(u64 seq);
     bool WaitUntil(Core::System* system, const std::function<bool()>& ready,
                    std::chrono::nanoseconds timeout, const std::source_location& where,
-                   u64 queue_finish_seq = 0);
+                   u64 queue_finish_seq = 0, u64 fence_seq = 0);
     void SetWaitHook(WaitHook hook) {
         wait_hook = std::move(hook);
     }
@@ -157,6 +157,7 @@ private:
     struct Waiter {
         Kernel::KThread* thread;
         u64 queue_finish_seq;
+        u64 fence_seq;
     };
     std::vector<Waiter> waiters;
     std::atomic<u32> waiter_count{};
