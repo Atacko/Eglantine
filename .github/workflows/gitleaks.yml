@@ -24,7 +24,7 @@ jobs:
     steps:
       # Full history so the weekly and manual runs scan every commit, not just the latest.
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 

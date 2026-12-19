@@ -87,6 +87,11 @@ NVN textures over the same Vulkan image can share matching views. Draws can reus
 pipeline when only dynamic settings change, such as vertex offsets on devices with
 dynamic vertex input. Replay still binds the current values for each draw.
 
+The Vulkan NVN renderer checks that a cached vertex or index buffer still refers to
+the current memory range and that any VRAM mirror is up to date. If a write has
+invalidated the mirror, the draw can read from the resolved buffer while the cache
+refreshes on a later pass.
+
 On supported Vulkan devices, a draw can sample its depth attachment while the pass
 keeps depth and stencil read-only. A subsequent write ends that read-only pass.
 
@@ -109,6 +114,42 @@ Hard pressure continues to use physical memory usage.
 NVN keeps images used by in-flight submissions alive through GPU completion. Under
 memory pressure, trimming favors cold images and can release a redundant copy of a
 scaled texture while preserving the current contents.
+
+On the default Mario Kart World path, the renderer submits completed command batches
+at a sync fence. At a blocked event it can send four or more pending segments with
+GPU work when the queue is short. This lets the GPU start while the next commands
+are being prepared. Custom early-submit intervals override the event policy.
+
+At normal speed in Mario Kart World, the presentation thread can buffer light
+scenes that sustain about 60 FPS for 30 intervals without mesh task draws.
+This smooths short gaps between
+frames and can add up to 26 ms of display latency. Heavier scenes, 30 FPS mode and
+frame generation bypass this pacing. The `light_holds` count in `PresentCadence`
+shows how often the thread waited. The frame CSV measures arrivals before this wait.
+
+Compressed sparse texture tiles with active host write tracking copy directly
+into staging memory. The renderer uses the tracked generation and offset to
+detect changes. Untracked tiles still use content hashes.
+
+When you enable `EDEN_NX2_FRAME_STATS`, the CSV includes CPU timings in microseconds
+for graphics pipeline selection (`draw_pipeline`), descriptor building (`descriptors`),
+pass preparation (`prepare_pass`) and recording mirror write-back (`mirror_writeback`).
+The `encode_wait` column measures waits for the Vulkan recording worker and
+`encode_inline` measures queued commands executed directly during a drain.
+These timings can overlap with each other and with `replay_exec`. The recorder flushes
+the CSV every eight presents and after intervals longer than 33.333 ms.
+
+Mario Kart World uses exact changed-word writes for CPU-cached storage mirrors up to
+64 KiB. This avoids making the guest CPU wait for line writes on these small buffers.
+Larger mirrors still use guarded line writes. Setting `EDEN_NX2_TRY_WB_LINES` explicitly
+overrides this size policy. The renderer also prepares batches of four or more sparse
+texture mip tails across upload workers, preserving layer order for the GPU copies.
+
+On Vulkan devices whose default compute subgroup has at least 32 invocations
+and supports ballot and vote operations, NVN can count changed words within a
+subgroup during mirrored buffer write-back. This removes two workgroup barriers
+and shared-memory atomics from the merge. Devices without these features use
+the workgroup merge, as do devices that cannot create the subgroup pipeline.
 
 On the Vulkan NVN path, a required draw or compute dispatch can immediately prepare its
 matching saved native pipeline recipe. It can also join preparation already in progress for that

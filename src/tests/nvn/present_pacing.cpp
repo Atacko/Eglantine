@@ -171,6 +171,21 @@ TEST_CASE("MKW adaptive present only shortens the two-vblank gameplay interval",
     REQUIRE(AdaptivePresentInterval(3, true, false) == 3);
 }
 
+TEST_CASE("NVN short Mario Kart queues can feed a pending fence earlier", "[nvn][mkw]") {
+    using Vulkan::Nvn::BusySubmitDelayUs;
+    using Vulkan::Nvn::SubmitAtEventWait;
+    CHECK_FALSE(SubmitAtEventWait(3, 10, 10));
+    CHECK(SubmitAtEventWait(4, 10, 10));
+    CHECK(SubmitAtEventWait(4, 10, 11));
+    CHECK(SubmitAtEventWait(4, 13, 10));
+    CHECK_FALSE(SubmitAtEventWait(4, 14, 10));
+    CHECK(BusySubmitDelayUs(true, 1) == 2000);
+    CHECK(BusySubmitDelayUs(true, 3) == 2000);
+    CHECK(BusySubmitDelayUs(true, 4) == 8000);
+    CHECK(BusySubmitDelayUs(false, 1) == 4000);
+    CHECK(BusySubmitDelayUs(false, 4) == 4000);
+}
+
 TEST_CASE("NVN early submits maintain overlap without frequent splits of passes and shadows",
           "[nvn][mkw]") {
     using Vulkan::Nvn::CoalescedEarlySubmitDue;

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "common/common_types.h"
 #include "video_core/renderer_vulkan/nvn/nvn_write_back.h"
@@ -214,8 +215,15 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
         SKIP("the device has no push descriptors");
     }
 
+    const auto kernel = GENERATE(WriteBackMerge::Kernel::Workgroup, WriteBackMerge::Kernel::Subgroup);
+    const bool subgroup = kernel == WriteBackMerge::Kernel::Subgroup;
+    if (subgroup && !WriteBackMerge::SupportsSubgroup(device)) {
+        SKIP("the device does not support the write-back subgroup kernel");
+    }
+    CAPTURE(subgroup);
+
     constexpr u64 BUFFER_SIZE = 64 * 1024;
-    constexpr u64 GUEST_OFF = 0x101;
+    constexpr u64 GUEST_OFF = 0x115;
     constexpr u64 RESULT_OFF = 0x2005;
     constexpr u64 SNAPSHOT_OFF = 0x109;
     constexpr u64 SIZE = 0x8002;
@@ -289,7 +297,7 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
         vk::Buffer guest_buffer = make(guest, MemoryUsage::Download);
 
         WriteBackMerge merge;
-        REQUIRE(merge.Init(device));
+        REQUIRE(merge.Init(device, kernel));
         REQUIRE(merge.Ready());
         vk::Buffer stats_buffer = allocator.CreateBuffer(
             VkBufferCreateInfo{
@@ -305,16 +313,20 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
             MemoryUsage::Download);
         std::memset(stats_buffer.Mapped().data(), 0, 64);
         stats_buffer.Flush();
-        merge.SetStats(*stats_buffer);
 
         struct Mode {
             u32 unit;
             bool range_lines;
+            bool monitor;
         };
-        for (const auto [unit, range_lines] : {Mode{0, false}, Mode{8, false}, Mode{8, true},
-                                               Mode{32, false}, Mode{32, true}}) {
-            INFO("unit words " << unit << " range lines " << range_lines);
+        for (const auto [unit, range_lines, monitor] : {
+                 Mode{0, false, false}, Mode{8, true, false}, Mode{32, true, false},
+                 Mode{0, false, true}, Mode{8, false, true}, Mode{8, true, true},
+                 Mode{32, false, true}, Mode{32, true, true},
+             }) {
+            INFO("unit words " << unit << " range lines " << range_lines << " monitor " << monitor);
             merge.SetLineMode(unit != 0, unit);
+            merge.SetStats(monitor ? *stats_buffer : VK_NULL_HANDLE);
             std::memcpy(guest_buffer.Mapped().data(), guest.data(), BUFFER_SIZE);
             guest_buffer.Flush();
             std::memset(stats_buffer.Mapped().data(), 0, 64);
@@ -422,8 +434,8 @@ TEST_CASE("NVN write-back merge: the GPU merge writes what the CPU merge writes"
             std::memcpy(counters, stats_buffer.Mapped().data(), sizeof(counters));
             CHECK(counters[0] == 0);
             CHECK(counters[1] == 0);
-            CHECK(counters[2] == expected_words);
-            CHECK(counters[3] == expected_groups);
+            CHECK(counters[2] == (monitor ? expected_words : 0));
+            CHECK(counters[3] == (monitor ? expected_groups : 0));
         }
     }
     vmaDestroyAllocator(vma);
@@ -438,6 +450,11 @@ TEST_CASE("NVN write-back merge: bench", "[.write-back-bench]") {
     const Device& device = *vulkan->device;
     if (!WriteBackMerge::Supported(device)) {
         SKIP("the device has no push descriptors");
+    }
+    const auto kernel = GENERATE(WriteBackMerge::Kernel::Workgroup, WriteBackMerge::Kernel::Subgroup);
+    const bool subgroup = kernel == WriteBackMerge::Kernel::Subgroup;
+    if (subgroup && !WriteBackMerge::SupportsSubgroup(device)) {
+        SKIP("the device does not support the write-back subgroup kernel");
     }
     constexpr u64 SIZE = 16u << 20;
     constexpr u32 WORDS = static_cast<u32>(SIZE / 4);
@@ -563,8 +580,9 @@ TEST_CASE("NVN write-back merge: bench", "[.write-back-bench]") {
         vk::Buffer local_guest = buffer_of(STORAGE, MemoryUsage::DeviceLocal);
 
         WriteBackMerge merge;
-        REQUIRE(merge.Init(device));
-        std::printf("write-back merge bench, 16 MiB range, %d merges per measurement\n", REPEATS);
+        REQUIRE(merge.Init(device, kernel));
+        std::printf("write-back merge bench, %s kernel, 16 MiB range, %d merges per measurement\n",
+                    subgroup ? "subgroup" : "workgroup", REPEATS);
         for (const Pattern& pattern : patterns) {
             upload(pattern.result, result_buffer);
             for (const bool host : {true, false}) {

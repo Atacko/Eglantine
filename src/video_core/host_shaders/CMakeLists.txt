@@ -201,6 +201,18 @@ foreach(SOURCE_FILE IN ITEMS ${SHADER_FILES})
     endif()
 endforeach()
 
+set(NVN_WB_MERGE_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/nvn_wb_merge.comp)
+set(NVN_WB_MERGE_SUBGROUP_HEADER ${SHADER_DIR}/nvn_wb_merge_subgroup_comp_spv.h)
+add_custom_command(
+    OUTPUT ${NVN_WB_MERGE_SUBGROUP_HEADER}
+    COMMAND
+        ${GLSLANGVALIDATOR} -V ${QUIET_FLAG} ${GLSL_FLAGS} -DNVN_WB_SUBGROUP=1
+        --variable-name NVN_WB_MERGE_SUBGROUP_COMP_SPV -o ${NVN_WB_MERGE_SUBGROUP_HEADER}
+        ${NVN_WB_MERGE_SOURCE} --target-env ${SPIR_V_VERSION}
+    DEPENDS ${NVN_WB_MERGE_SOURCE}
+)
+list(APPEND SHADER_HEADERS ${NVN_WB_MERGE_SUBGROUP_HEADER})
+
 foreach(FILENAME IN ITEMS astc_decoder.comp astc_bc.comp)
     string(REPLACE "." "_" SHADER_NAME "nvn_${FILENAME}")
     string(TOUPPER "${SHADER_NAME}_SPV" SPIRV_VARIABLE_NAME)

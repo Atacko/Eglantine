@@ -47,7 +47,7 @@ struct UploadStats {
 [[nodiscard]] UploadPlan PlanStorageUpload(const Storage& s, u64 guest_size);
 
 void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest, u64 guest_size,
-                       u8* staging, UploadStats* stats = nullptr);
+                       u8* staging, UploadStats* stats = nullptr, bool parallel = true);
 
 [[nodiscard]] std::vector<VkBufferImageCopy> MakeUploadRegions(const Storage& s,
                                                                 const UploadPlan& plan,
@@ -56,7 +56,8 @@ void FillStorageUpload(const Storage& s, const UploadPlan& plan, const u8* guest
 [[nodiscard]] u32 DecodedTexelBytes(const HostFormat& host);
 
 void DecodeBlocks(const HostFormat& host, const BlockInfo& block, std::span<const u8> blocks,
-                  u32 width, u32 height, u32 slices, std::span<u8> out);
+                  u32 width, u32 height, u32 slices, std::span<u8> out,
+                  bool parallel = true);
 
 void RunParallel(size_t count, const std::function<void(size_t)>& fn);
 

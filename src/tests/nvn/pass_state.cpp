@@ -25,6 +25,24 @@ namespace {
 
 using Vulkan::Nvn::PassBoundState;
 
+TEST_CASE("NVN staged input rejects distant writes and keeps physical aliases", "[nvn][vertex]") {
+    Vulkan::Nvn::StagedVertexPages pages;
+    constexpr u64 base = 0x3217520000ULL;
+    CHECK_FALSE(pages.MayOverlap(base, 4));
+    pages.Note(base, 1);
+    CHECK(pages.MayOverlap(base, 1));
+    CHECK_FALSE(pages.MayOverlap(base + 0x1000000, 64));
+    pages.Note(base - 1, 0x100000);
+    for (u64 i = 0; i < 0x100000; i += 4096) {
+        CHECK(pages.MayOverlap(base - 1 + i, 1));
+    }
+    CHECK(pages.MayOverlap(base - 0x200000, 0x200000));
+    CHECK(pages.MayOverlap(base + 0xffffe, 2));
+    CHECK_FALSE(pages.MayOverlap(base, 0));
+    pages.Clear();
+    CHECK_FALSE(pages.MayOverlap(base, 4));
+}
+
 template <typename T>
 T Handle(std::uintptr_t value) {
     return reinterpret_cast<T>(value);

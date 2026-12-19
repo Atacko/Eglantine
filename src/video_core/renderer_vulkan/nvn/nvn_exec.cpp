@@ -933,6 +933,7 @@ private:
     std::vector<MirrorUploadSpan> condition_upload_scratch;
     bool host_barrier_needed{false};
     bool segment_signaled{false};
+    bool has_sync_fence{false};
 
     enum class RenderState { Enabled, Disabled, Conditional };
     RenderState render_state{RenderState::Enabled};
@@ -3027,7 +3028,7 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
     const u64 tail_bytes = layout.TailSize();
     const auto align = [](u64 value) { return (value + 63) / 64 * 64; };
     constexpr u64 STAGING_BUDGET = u64{32} << 20;
-    const u64 estimated_tile_bytes = two_pass ? SPARSE_TILE_BYTES : decoded_bytes;
+    const u64 estimated_tile_bytes = direct || two_pass ? SPARSE_TILE_BYTES : decoded_bytes;
     const u64 est_bytes = static_cast<u64>(uploads.tiles.size()) * align(estimated_tile_bytes) +
                           static_cast<u64>(uploads.tails.size()) * align(tail_plan.staging_size);
     const bool bulk_upload = est_bytes > STAGING_BUDGET && !draw.PassOpen() && !condition_open;
@@ -3111,10 +3112,18 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
         }
         std::vector<u64> hashes(tile_offsets.size());
         const auto log_begin = std::chrono::steady_clock::now();
-        RunParallel(tile_offsets.size(), [&](size_t i) {
+        const auto tracked_copy = [&](size_t i) {
+            return compressed && sources[i].generation != 0 && sources[i].physical->host;
+        };
+        const auto fill_tile = [&](size_t i) {
             const u32 id = uploads.tiles[first_tile + i];
-            thread_local std::vector<u8> bytes;
             const auto& source = sources[i];
+            u8* const destination = staging.pointer + tile_offsets[i];
+            if (tracked_copy(i)) {
+                std::memcpy(destination, source.physical->host + source.offset, SPARSE_TILE_BYTES);
+                return;
+            }
+            thread_local std::vector<u8> bytes;
             if (source.generation != 0 && source.physical->host) {
                 const u8* const begin = source.physical->host + source.offset;
                 bytes.assign(begin, begin + SPARSE_TILE_BYTES);
@@ -3125,13 +3134,20 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
             }
             hashes[i] =
                 Common::CityHash64(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            u8* const destination = staging.pointer + tile_offsets[i];
             if (compressed) {
                 std::memcpy(destination, bytes.data(), bytes.size());
             } else {
-                DecodeSparseTile(s, layout, bytes, {destination, static_cast<size_t>(tile_bytes)});
+                DecodeSparseTile(s, layout, bytes, {destination, static_cast<size_t>(tile_bytes)},
+                                 tile_offsets.size() < 4);
             }
-        });
+        };
+        if (compressed && tile_offsets.size() < 4) {
+            for (size_t i = 0; i < tile_offsets.size(); ++i) {
+                fill_tile(i);
+            }
+        } else {
+            RunParallel(tile_offsets.size(), fill_tile);
+        }
         std::vector<VkBufferImageCopy> regions;
         regions.reserve(tile_offsets.size() + tail_offsets.size() * tail_plan.pieces.size());
         for (size_t i = 0; i < tile_offsets.size(); ++i) {
@@ -3152,20 +3168,36 @@ void Recorder::SyncSparse(Storage& s, bool will_overwrite, bool used_in_flight) 
                 .imageExtent = {rect.width, rect.height, 1},
             });
             const auto& source = sources[i];
+            if (tracked_copy(i)) {
+                sparse.GuestSnapshot(id).CaptureOverwrite(impl, source);
+                continue;
+            }
             sparse.GuestSnapshot(id) = {.hash = hashes[i],
                                         .pool_serial = source.physical ? source.physical->serial : 0,
                                         .generation = source.generation,
                                         .has_hash = true};
         }
-        for (size_t i = 0; i < tail_offsets.size(); ++i) {
+        const bool batch_tails = tail_offsets.size() >= 4;
+        const auto fill_tail = [&](size_t i) {
             const u32 layer = uploads.tails[first_tail + i];
-            std::vector<u8> bytes(static_cast<size_t>(tail_bytes), 0);
+            thread_local std::vector<u8> bytes;
+            bytes.assign(static_cast<size_t>(tail_bytes), 0);
             impl.GatherVirtual(pool,
                                s.pool_offset + static_cast<u64>(layer) * layout.layer_size +
                                    layout.tail_offset,
                                tail_bytes, bytes.data());
             FillStorageUpload(s, tail_plan, bytes.data(), bytes.size(),
-                              staging.pointer + tail_offsets[i]);
+                              staging.pointer + tail_offsets[i], nullptr, !batch_tails);
+        };
+        if (batch_tails) {
+            RunParallel(tail_offsets.size(), fill_tail);
+        } else {
+            for (size_t i = 0; i < tail_offsets.size(); ++i) {
+                fill_tail(i);
+            }
+        }
+        for (size_t i = 0; i < tail_offsets.size(); ++i) {
+            const u32 layer = uploads.tails[first_tail + i];
             for (VkBufferImageCopy region :
                  MakeUploadRegions(s, tail_plan, staging.offset + tail_offsets[i])) {
                 region.imageSubresource.baseArrayLayer = layer;
@@ -6389,6 +6421,7 @@ void Recorder::CopyTextureToTexture(const VC::CopyTextureToTexturePayload& p) {
 }
 
 void Recorder::FenceSync(const VC::FenceSyncPayload& p) {
+    has_sync_fence = true;
     impl.NoteUse(p.sync_serial, flight.seq);
     impl.syncs[p.sync_serial] =
         SyncPoint{*queue.timeline, segments.back().signal_value, queue_index};
@@ -6485,6 +6518,13 @@ void Recorder::Suspend() {
         return;
     }
     SubmitPiece();
+    const auto& entries = impl.submit_batch.entries;
+    if (impl.mario_kart_world && impl.mkw_coalesce_early_submit && impl.options.early_submit &&
+        SubmitAtEventWait(entries.size(), impl.gpu_submitted_seq.load(std::memory_order_relaxed),
+                          impl.gpu_completed_seq.load(std::memory_order_relaxed)) &&
+        std::ranges::any_of(entries, [](const auto& entry) { return entry.has_gpu_work; })) {
+        impl.FlushSubmitBatch();
+    }
     if (Debug::Timeline()) {
         Debug::TimelineEvent("event_wait", flight.seq);
     }
@@ -8322,6 +8362,9 @@ void Recorder::Finish(std::span<const VkSemaphore> binary_signals) {
     finished = true;
     if (impl.submit_batch.batching && binary_signals.empty() && !impl.submit_batch.entries.empty()) {
         impl.submit_batch.marks.push_back({&flight, *queue.timeline, segments.back().signal_value});
+        if (has_sync_fence && impl.mario_kart_world) {
+            impl.FlushSubmitBatch();
+        }
     } else {
         impl.MarkSubmitted(flight, *queue.timeline, segments.back().signal_value);
     }
@@ -8549,8 +8592,8 @@ void Recorder::MaybeSubmitEarly() {
     if (impl.mkw_coalesce_early_submit) {
         const u64 done = impl.gpu_completed_seq.load(std::memory_order_relaxed);
         const u64 busy_until = impl.gpu_submitted_seq.load(std::memory_order_relaxed);
-        const u64 busy_wait_us = impl.mario_kart_world ? 8000 : 4000;
-        if (done < busy_until && busy_until < flight.seq && elapsed < busy_wait_us) {
+        if (done < busy_until && busy_until < flight.seq &&
+            elapsed < BusySubmitDelayUs(impl.mario_kart_world, busy_until - done)) {
             return;
         }
         if (!CoalescedEarlySubmitDue(early_pieces, elapsed, normal_us, config.early_pass_us,
@@ -9017,6 +9060,18 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
             for (Frame* extra : generated) {
                 present_target->PresentFrame(extra);
             }
+            const u64 draws = stats.indirect_draws.load(std::memory_order_relaxed);
+            const u64 mesh_draws = stats.mesh_task_draws.load(std::memory_order_relaxed);
+            const bool light = mario_kart_world && mesh_draws == last_present_mesh_draws &&
+                               draws - last_present_indirect_draws < 64 &&
+                               !Settings::values.frame_gen.GetValue() &&
+                               !Settings::values.mkw_30fps.GetValue() &&
+                               Settings::values.use_speed_limit.GetValue() &&
+                               Settings::SpeedLimit() == 100;
+            last_present_indirect_draws = draws;
+            last_present_mesh_draws = mesh_draws;
+            frame->light_frame_arrival = light ? std::chrono::steady_clock::now()
+                                               : std::chrono::steady_clock::time_point{};
             present_target->PresentFrame(frame);
         }
         if (draw_resources) {

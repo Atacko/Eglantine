@@ -30,7 +30,7 @@ jobs:
       actions: read
     steps:
       - name: Check out source
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       # build-mode none reads the sources without compiling the emulator, which keeps this to a few
       # minutes instead of a full build.

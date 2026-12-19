@@ -8,6 +8,17 @@
 
 namespace Vulkan::Nvn {
 
+[[nodiscard]] constexpr bool SubmitAtEventWait(u64 entries, u64 submitted, u64 completed) {
+    return entries >= 4 && (submitted <= completed || submitted - completed <= 3);
+}
+
+[[nodiscard]] constexpr u64 BusySubmitDelayUs(bool mario_kart_world, u64 backlog) {
+    if (!mario_kart_world) {
+        return 4000;
+    }
+    return backlog <= 3 ? 2000 : 8000;
+}
+
 [[nodiscard]] constexpr bool CoalescedEarlySubmitDue(u32 pieces, u64 elapsed_us, u64 normal_us,
                                                       u64 pass_us, bool pass_open, bool shadows) {
     if (pieces >= 2) {

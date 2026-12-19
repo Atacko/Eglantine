@@ -807,10 +807,20 @@ void MakeKeyState(GraphicsFixedState& state, VertexInputMode mode,
                   bool must_emulate_scaled_formats) {
     state.vertex_types.fill(0);
     if (mode == VertexInputMode::Dynamic) {
+        static const auto types = [] {
+            std::array<std::array<u8, 256>, 2> table{};
+            for (size_t scaled = 0; scaled < table.size(); ++scaled) {
+                for (u32 format = 0; format < table[scaled].size(); ++format) {
+                    table[scaled][format] =
+                        static_cast<u8>(ResolveVertexFormat(scaled != 0, format).type);
+                }
+            }
+            return table;
+        }();
+        const auto& formats = types[must_emulate_scaled_formats];
         for (u32 location = 0; location < MAX_VERTEX_ATTRIBUTES; ++location) {
-            const u32 format = VCN::VertexAttribState::Format(state.attributes[location]);
             state.vertex_types[location] =
-                static_cast<u8>(ResolveVertexFormat(must_emulate_scaled_formats, format).type);
+                formats[VCN::VertexAttribState::Format(state.attributes[location])];
         }
     }
     Disk::CanonicalizeState(state, mode);

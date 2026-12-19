@@ -86,6 +86,25 @@ TEST_CASE("NVN barrier track: ranges that share no byte need no barrier", "[nvn]
     CHECK(Conflicts(tracker, {Write(2, 0, 10), Read(1, 150, 151)}));
 }
 
+TEST_CASE("NVN buffer barriers preserve separate ranges across bucket collisions",
+          "[nvn][barrier]") {
+    BarrierTracker tracker;
+    for (std::uintptr_t i = 1; i <= BarrierTracker::MAX_RANGES; ++i) {
+        Note(tracker, {Write(i << 24, i, i + 1)});
+    }
+    CHECK_FALSE(tracker.Saturated());
+    for (std::uintptr_t i = 1; i <= BarrierTracker::MAX_RANGES; ++i) {
+        CHECK(Conflicts(tracker, {Read(i << 24, i, i + 1)}));
+        CHECK_FALSE(Conflicts(tracker, {Read(i << 24, i + 1, i + 2)}));
+    }
+    Note(tracker, {Write(1 << 24, 2, 3)});
+    CHECK_FALSE(tracker.Saturated());
+    CHECK(Conflicts(tracker, {Read(1 << 24, 2, 3)}));
+    tracker.Clear();
+    Note(tracker, {Read(2 << 24, 2, 3)});
+    CHECK_FALSE(Conflicts(tracker, {Read(2 << 24, 2, 3)}));
+}
+
 TEST_CASE("NVN barrier track: a barrier forgets everything before it", "[nvn][barrier]") {
     BarrierTracker tracker;
     Note(tracker, {Write(1, 0, 4096), Read(2, 0, 4096)});
@@ -246,4 +265,24 @@ TEST_CASE("NVN pass reads: unknown reads conflict with every write, a new pass f
     reads.Clear();
     CHECK_FALSE(reads.AnyOrdered());
     CHECK_FALSE(reads.WriteConflicts(&pool, 0, 64));
+}
+
+TEST_CASE("NVN pass reads: indexed resources remain distinct across growth and pass resets",
+          "[nvn][barrier]") {
+    int pools[257]{};
+    PassReadTracker reads;
+    for (size_t i = 0; i < 257; ++i) {
+        reads.NoteRead(&pools[i], i, i + 1);
+    }
+    reads.OnBarrier();
+    for (size_t i = 0; i < 257; ++i) {
+        reads.NoteRead(&pools[i], i + 1, i + 2);
+        CHECK(reads.WriteConflicts(&pools[i], i, i + 1));
+        CHECK_FALSE(reads.WriteConflicts(&pools[i], i + 1, i + 2));
+    }
+    reads.Clear();
+    reads.NoteRead(&pools[256], 1, 2);
+    reads.OnBarrier();
+    CHECK_FALSE(reads.WriteConflicts(&pools[0], 0, 1));
+    CHECK(reads.WriteConflicts(&pools[256], 1, 2));
 }
