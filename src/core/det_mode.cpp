@@ -310,7 +310,14 @@ void DeferToBoundary(std::function<void()>&& task) {
 }
 
 namespace {
-void RunBoundaryDeferred() {
+thread_local std::optional<Clock::time_point> t_boundary_deadline;
+
+void RunBoundaryDeferred(Clock::time_point deadline) {
+    const auto outer = t_boundary_deadline;
+    t_boundary_deadline = outer.has_value() ? std::min(*outer, deadline) : deadline;
+    SCOPE_EXIT {
+        t_boundary_deadline = outer;
+    };
     while (true) {
         std::vector<std::function<void()>> tasks;
         {
@@ -327,8 +334,16 @@ void RunBoundaryDeferred() {
 }
 }
 
+std::optional<std::chrono::steady_clock::time_point> BoundaryDeadline() {
+    return t_boundary_deadline;
+}
+
+void NoteBoundaryStall() {
+    CountStall();
+}
+
 void RunDeferred() {
-    RunBoundaryDeferred();
+    RunBoundaryDeferred(Clock::now() + GetTracker().stall_timeout);
     std::vector<std::function<void()>> tasks;
     {
         std::scoped_lock lk{g_deferred_mutex};
@@ -813,17 +828,18 @@ bool GpuWindowUntil(Core::System& system, const char* site,
     bool pending = false;
     u64 timeouts = 0;
     const bool host_timed = std::strcmp(site, "host-wait") == 0;
+    const auto limit = deadline.value_or(start + GetTracker().stall_timeout);
     {
         std::unique_lock lk{gate.mutex};
         if (!gate.open && !gate.pending &&
             gate.pushes.load(std::memory_order_acquire) == gate.quiesced_pops) {
             if (host_timed || gate.carried_work == 0) {
                 lk.unlock();
-                RunBoundaryDeferred();
+                RunBoundaryDeferred(limit);
                 return false;
             }
             lk.unlock();
-            RunBoundaryDeferred();
+            RunBoundaryDeferred(limit);
             PublishWindow(system, gate, site, 0, false);
             return false;
         }
@@ -833,7 +849,6 @@ bool GpuWindowUntil(Core::System& system, const char* site,
         }
         window = gate.window;
         gate.cv.notify_all();
-        const auto limit = deadline.value_or(start + GetTracker().stall_timeout);
         while (gate.quiesced < window) {
             gate.cv.wait_for(lk, std::chrono::milliseconds{1});
             if (gate.quiesced >= window || g_gpu_stopped.load(std::memory_order_acquire)) {
@@ -871,7 +886,7 @@ bool GpuWindowUntil(Core::System& system, const char* site,
         }
     }
     if (!timed_out && !g_gpu_stopped.load(std::memory_order_acquire)) {
-        RunBoundaryDeferred();
+        RunBoundaryDeferred(limit);
     }
     if (timed_out) {
         CountStall();

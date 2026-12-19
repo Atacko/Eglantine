@@ -3087,10 +3087,24 @@ private:
         if (!Core::Det::ModeActive() || !m_worker.joinable()) {
             return;
         }
+        auto limit = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        const auto boundary = Core::Det::BoundaryDeadline();
+        const bool bounded = boundary.has_value() && *boundary < limit;
+        if (bounded) {
+            limit = *boundary;
+        }
         std::unique_lock lk{m_mutex};
-        if (!m_idle_cv.wait_for(lk, std::chrono::seconds{5}, [this] { return m_idle; })) {
-            LOG_ERROR(Service, "{} decode thread still busy after 5 s (deterministic mode)",
-                      GetServiceName());
+        if (!m_idle_cv.wait_until(lk, limit, [this] { return m_idle; })) {
+            if (bounded) {
+                Core::Det::NoteBoundaryStall();
+                LOG_WARNING(Service,
+                            "{} decode thread still busy at the held request deadline "
+                            "(deterministic mode)",
+                            GetServiceName());
+            } else {
+                LOG_ERROR(Service, "{} decode thread still busy after 5 s (deterministic mode)",
+                          GetServiceName());
+            }
         }
     }
 

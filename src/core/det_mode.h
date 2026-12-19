@@ -4,6 +4,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <optional>
@@ -39,6 +40,10 @@ void DeferToCpuThread(std::function<void()>&& task);
 void DeferToBoundary(std::function<void()>&& task);
 
 void RunDeferred();
+
+std::optional<std::chrono::steady_clock::time_point> BoundaryDeadline();
+
+void NoteBoundaryStall();
 
 u64 NextThreadSeed();
 
