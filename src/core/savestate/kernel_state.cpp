@@ -1498,8 +1498,8 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
             } else if (saved_state == Kernel::ThreadState::Runnable) {
                 if (cur_state == Kernel::ThreadState::Waiting) {
                     thread->CancelWait(kernel, Kernel::ResultCancelled, true);
-                    thread->ClearWaitCancelled();
                 }
+                thread->ClearWaitCancelled();
                 if (NeedsPendingSvcReturn(rec) &&
                     (!ctx.fresh_boot || !thread->GetSvcEntrySnapshot().valid)) {
                     ApplyPendingSvcReturn(rec, thread->GetContext());

@@ -141,6 +141,9 @@ void DeviceSession::SetVolume(f32 volume) const {
 }
 
 u64 DeviceSession::GetStreamPlayedSampleCountForSaveState() const {
+    if (Core::Det::g_mode_requested) {
+        return det_played.load();
+    }
     return stream ? stream->GetPlayedSampleCountForSaveState() : 0;
 }
 
@@ -149,8 +152,7 @@ void DeviceSession::SetPlayedSampleCountForSaveState(u64 count) {
         stream->SetPlayedSampleCountForSaveState(count);
     }
     if (Core::Det::g_mode_requested) {
-        const u64 lead = type == Sink::StreamType::Out ? u64{240 * 5} : u64{0};
-        det_played.store(count > lead ? count - lead : 0);
+        det_played.store(count);
         det_appended.store(count);
     }
     played_sample_count = count;
