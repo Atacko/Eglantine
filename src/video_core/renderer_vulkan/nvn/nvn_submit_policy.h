@@ -12,6 +12,11 @@ namespace Vulkan::Nvn {
     return entries >= 4 && (submitted <= completed || submitted - completed <= 3);
 }
 
+[[nodiscard]] constexpr bool ReadyBatchDue(u64 age_us, u64 submitted, u64 completed,
+                                             u64 first_us, u64 interval_us) {
+    return age_us >= (submitted <= completed ? first_us : interval_us);
+}
+
 [[nodiscard]] constexpr u64 BusySubmitDelayUs(bool mario_kart_world, u64 backlog) {
     if (!mario_kart_world) {
         return 4000;

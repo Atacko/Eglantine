@@ -93,6 +93,16 @@ std::optional<u64> SdkImplOffset(std::span<const u8> image,
     return found;
 }
 
+u32 SdkBufferPoolOffset(std::span<const u8> image, u64 address) {
+    constexpr u32 LdrX0 = 0xf9400000;
+    for (const u32 offset : {0x10u, 0x28u}) {
+        if (IsAccessor(image, address, LdrX0 | ((offset / 8) << 10))) {
+            return offset;
+        }
+    }
+    return 0;
+}
+
 bool SdkTextureHandleNullForTextureZero(std::span<const u8> image, u64 address) {
     constexpr u32 MaxInstructions = 8;
     constexpr u32 CmpW1Zero = 0x7100003f;

@@ -47,6 +47,10 @@ Resolution scaling ranges from 0.25x to 8x; the UI marks 0.25x, 0.5x, 0.75x, 1.2
 
 VTX-HLE applies the resolution multiplier to compatible raster targets. At 1× the game uses its own render-target dimensions and can still adjust them dynamically. Compute outputs and incompatible targets stay at the dimensions the game requests.
 
+When uploading a layered texture, VTX-HLE calculates the mip layout once and reuses it for the remaining layers. This reduces CPU work during texture loading.
+
+VTX-HLE uses the current storage buffer address and size when a shader looks up a texture in a table. This happens automatically and works with existing cached shaders.
+
 VTX-HLE can render tessellated effects when the Vulkan device supports tessellation and the game supplies both control and evaluation shaders. This works automatically.
 
 **GPU Clocks** affects how Switch 2 games measure GPU work on VTX-HLE. At **Normal**, the game sees the measured GPU time. **Boost** reports one quarter of the elapsed time between reports in a frame, and **Overclock** reports one sixteenth. This can reduce resolution drops in games that adjust detail based on GPU time. The game still chooses its render size, and keeping more detail can increase GPU load.

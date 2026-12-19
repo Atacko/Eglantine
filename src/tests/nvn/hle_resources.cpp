@@ -392,6 +392,17 @@ TEST_CASE("nvn hle buffer: initialize writes tag, offset and size; address follo
     CHECK(rig.Call("nvnBufferGetAddress", {Rig::I(BUFFER)}) == 0);
 }
 
+TEST_CASE("nvn hle buffer: guest copies include the SDK memory pool field", "[nvn][sdk_pool]") {
+    Rig rig;
+    REQUIRE(InitPool(rig, POOL, STORAGE, STORAGE_SIZE, 0));
+    rig.runtime.device.buffer_pool_offset = 0x10;
+    REQUIRE(InitBuffer(rig, BUFFER, POOL, 0x1000, 0x200));
+    const u64 pool = rig.memory.Get<u64>(BUFFER + 0x10);
+    REQUIRE(pool == POOL);
+    REQUIRE(InitBuffer(rig, BUFFER_COPY, pool, 0, 0x680));
+    CHECK(rig.Call("nvnBufferMap", {Rig::I(BUFFER_COPY)}) == STORAGE);
+}
+
 TEST_CASE("nvn hle buffer: CPU-inaccessible pools map to NULL, bad pools fail", "[nvn]") {
     Rig rig;
     REQUIRE(InitPool(rig, POOL, STORAGE, STORAGE_SIZE, 0x1));

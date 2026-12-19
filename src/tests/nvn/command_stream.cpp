@@ -52,6 +52,38 @@ struct Order {
     }
 };
 
+TEST_CASE("NVN command stream packs mixed template sections before returning", "[nvn][nvn-encode]") {
+    struct Payload {
+        VkDescriptorBufferInfo buffer;
+        VkDescriptorImageInfo image;
+        VkBufferView view;
+        static void VKAPI_CALL Push(VkCommandBuffer cmd, VkDescriptorUpdateTemplate,
+                                    VkPipelineLayout, u32, const void* data) {
+            std::memcpy(reinterpret_cast<Payload*>(cmd), data, sizeof(Payload));
+        }
+    };
+    Payload result{};
+    const auto raw = reinterpret_cast<VkCommandBuffer>(&result);
+    vk::DeviceDispatch direct{};
+    direct.vkCmdPushDescriptorSetWithTemplateKHR = Payload::Push;
+    VkDescriptorBufferInfo buffer{.offset = 321, .range = 16};
+    VkDescriptorImageInfo image{.imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+    VkBufferView view = reinterpret_cast<VkBufferView>(&result);
+    REQUIRE_FALSE(CommandStream::QueueTemplate(direct, raw, {}, {}, {&buffer, 1}, {}, {}));
+    CommandStream stream{direct};
+    REQUIRE_FALSE(CommandStream::QueueTemplate(direct, raw, {}, {}, {}, {}, {}));
+    REQUIRE_FALSE(CommandStream::QueueTemplate(CommandStream::Dispatch(direct), raw, {}, {},
+                                               {&buffer, 1}, {}, {}));
+    REQUIRE(CommandStream::QueueTemplate(direct, raw, {}, {}, {&buffer, 1}, {&image, 1}, {&view, 1}));
+    buffer = {};
+    image = {};
+    view = {};
+    CommandStream::Drain();
+    CHECK(result.buffer.offset == 321);
+    CHECK(result.image.imageLayout == VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(result.view != VK_NULL_HANDLE);
+}
+
 TEST_CASE("NVN command stream owns payloads and drains before direct calls", "[nvn][nvn-encode]") {
     Order order;
     const auto raw = reinterpret_cast<VkCommandBuffer>(&order);

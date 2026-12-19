@@ -1082,6 +1082,10 @@ void Recorder::Abort() {
     }
     std::erase_if(impl.submit_batch.entries,
                   [&](const Context::Impl::SubmitBatch::Entry& e) { return e.flight_seq == flight.seq; });
+    if (std::ranges::none_of(impl.submit_batch.entries,
+                             [](const auto& entry) { return entry.has_gpu_work; })) {
+        impl.submit_batch.ready_since = {};
+    }
     std::erase_if(impl.submit_batch.marks,
                   [&](const Context::Impl::SubmitBatch::Mark& m) { return m.flight == &flight; });
     if (flight.gpu_submitted_value != 0) {
@@ -3393,7 +3397,7 @@ bool Recorder::AstcGpuLevels(const Storage& s, const UploadPlan& plan, u64 input
     }
     const BlockInfo block = FormatBlockInfo(s.desc.format);
     levels.clear();
-    levels.reserve(plan.pieces.size());
+    levels.reserve((std::min<size_t>)(s.levels, plan.pieces.size()));
     for (const UploadPiece& piece : plan.pieces) {
         if (piece.layer != 0) {
             continue;
@@ -3502,6 +3506,9 @@ bool Recorder::UploadAstcBcOnGpu(Storage& s, const UploadPlan& plan, Pool& pool,
     std::vector<BcChunk> chunks;
     std::vector<AstcGpuDecoder::Level> chunk_levels;
     std::vector<u64> chunk_bytes;
+    chunks.reserve(levels.size());
+    chunk_levels.reserve(levels.size());
+    chunk_bytes.reserve(levels.size());
     for (const AstcGpuDecoder::Level& level : levels) {
         const u32 width = (std::max)(s.extent.width >> level.level, 1u);
         const u32 height = (std::max)(s.extent.height >> level.level, 1u);
@@ -8412,6 +8419,11 @@ void Recorder::SubmitSegments(std::span<const VkSemaphore> binary_signals) {
             entry.queue_timeline = *queue.timeline;
             entry.queue_signal_value = segment.signal_value;
             entry.has_gpu_work = segment.has_gpu_work;
+            auto& ready = impl.submit_batch.ready_since;
+            if (segment.has_gpu_work && ready == std::chrono::steady_clock::time_point{} &&
+                impl.mario_kart_world && impl.mkw_coalesce_early_submit && impl.options.early_submit) {
+                ready = std::chrono::steady_clock::now();
+            }
             impl.submit_batch.entries.push_back(std::move(entry));
         }
         submitted_segments = segments.size();
@@ -8581,11 +8593,29 @@ void Recorder::WaitForSegment(u64 value) {
 
 void Recorder::MaybeSubmitEarly() {
     const Debug::Config& config = Debug::Get();
-    if (config.early_interval_us == 0 || !impl.options.early_submit || finished || condition_open ||
-        (!draw.PassOpen() && (draw.HasInlineUpdates() || draw.HasPendingClears()))) {
+    if (config.early_interval_us == 0 || !impl.options.early_submit || finished) {
+        return;
+    }
+    const auto ready = impl.submit_batch.ready_since;
+    const bool can_split = !condition_open &&
+                           (draw.PassOpen() || (!draw.HasInlineUpdates() && !draw.HasPendingClears()));
+    if (!can_split && ready == std::chrono::steady_clock::time_point{}) {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
+    if (ready != std::chrono::steady_clock::time_point{}) {
+        const auto age = std::chrono::duration_cast<std::chrono::microseconds>(now - ready);
+        if (ReadyBatchDue(static_cast<u64>(age.count()),
+                          impl.gpu_submitted_seq.load(std::memory_order_relaxed),
+                          impl.gpu_completed_seq.load(std::memory_order_relaxed),
+                          config.early_first_us, config.early_interval_us)) {
+            impl.FlushSubmitBatch();
+            return;
+        }
+    }
+    if (!can_split) {
+        return;
+    }
     const u64 elapsed = static_cast<u64>(
         std::chrono::duration_cast<std::chrono::microseconds>(now - piece_start).count());
     const u64 normal_us = early_pieces == 0 ? config.early_first_us : config.early_interval_us;
@@ -8794,6 +8824,7 @@ void Context::Impl::FlushSubmitBatch() {
     if (submit_batch.entries.empty() && submit_batch.marks.empty()) {
         return;
     }
+    submit_batch.ready_since = {};
     auto entries = std::move(submit_batch.entries);
     auto marks = std::move(submit_batch.marks);
     submit_batch.entries.clear();

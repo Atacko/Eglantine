@@ -83,6 +83,11 @@ Vulkan replay can prepare the next draw while a worker records earlier commands.
 worker preserves command order and finishes before submission. Presentation stays on
 the replay thread. If the worker cannot start, replay records commands directly.
 
+When a shader samples a 2D texture as a cube, the Vulkan renderer copies all six faces
+in one command. Draws in the same pass can reuse that copy until a barrier, a target
+change or a pending source update requires fresh contents. The same checks apply to
+2D textures sampled as single-slice volumes.
+
 NVN textures over the same Vulkan image can share matching views. Draws can reuse a
 pipeline when only dynamic settings change, such as vertex offsets on devices with
 dynamic vertex input. Replay still binds the current values for each draw.
@@ -117,8 +122,10 @@ scaled texture while preserving the current contents.
 
 On the default Mario Kart World path, the renderer submits completed command batches
 at a sync fence. At a blocked event it can send four or more pending segments with
-GPU work when the queue is short. This lets the GPU start while the next commands
-are being prepared. Custom early-submit intervals override the event policy.
+GPU work when the queue is short. The renderer tracks the age of recorded GPU
+work across event waits. While recording later commands, it can submit the ready
+batch after 0.3 ms on an idle queue or 1.5 ms on a busy queue, without ending
+the current render pass. Custom early-submit intervals override this policy.
 
 At normal speed in Mario Kart World, the presentation thread can buffer light
 scenes that sustain about 60 FPS for 30 intervals without mesh task draws.
@@ -138,6 +145,12 @@ The `encode_wait` column measures waits for the Vulkan recording worker and
 `encode_inline` measures queued commands executed directly during a drain.
 These timings can overlap with each other and with `replay_exec`. The recorder flushes
 the CSV every eight presents and after intervals longer than 33.333 ms.
+
+NVN replay caches imported storage buffer lookups by guest address and size when
+the shader gets its buffer address from a uniform. Pool, mapping and alias changes
+invalidate the lookup. Replay still checks each draw for writes and overlapping
+ranges. Inside an open render pass it reuses the matching shadow range found
+during that draw's conflict check. Closing the pass forces a fresh lookup.
 
 Mario Kart World uses exact changed-word writes for CPU-cached storage mirrors up to
 64 KiB. This avoids making the guest CPU wait for line writes on these small buffers.

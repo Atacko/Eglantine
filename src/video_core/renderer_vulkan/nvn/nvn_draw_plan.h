@@ -45,6 +45,7 @@ struct DrawPlan {
         bool redirected{false};
         bool creates_mirror{false};
         bool direct_imported{false};
+        u8 shadow_index{0xFF};
     };
     struct ImageBinding {
         u32 index;
@@ -98,6 +99,8 @@ struct DrawPlan {
     bool raw_stores_written_through{false};
     bool image_writes{false};
     bool buffer_writes{};
+    bool mirror_ranges{};
+    bool tracked_images{};
     bool flush_inline{false};
     bool images_resolved{};
     Rescale::Words rescale_words;
@@ -120,6 +123,8 @@ struct DrawPlan {
         shadow_candidates = false;
         image_writes = false;
         buffer_writes = false;
+        mirror_ranges = false;
+        tracked_images = false;
         flush_inline = false;
         images_resolved = false;
         rescale_words.Clear();
@@ -129,6 +134,7 @@ struct DrawPlan {
                   bool is_storage_img = false, VkFormat view_fmt = VK_FORMAT_UNDEFINED,
                   bool layout_only = false, bool from_bindless_prime = false) {
         image_writes |= write;
+        tracked_images |= is_storage_img || layout == VK_IMAGE_LAYOUT_GENERAL;
         const u64 bit = u64{1} << ((reinterpret_cast<uintptr_t>(storage.get()) >> 6) & 63);
         if (image_mask & bit) {
             for (u32 i = 0; i < images.size(); ++i) {
@@ -137,6 +143,7 @@ struct DrawPlan {
                     if (use.layout != layout) {
                         images_resolved = false;
                         use.layout = VK_IMAGE_LAYOUT_GENERAL;
+                        tracked_images = true;
                     }
                     use.sample_only = use.sample_only && sample_only;
                     use.write |= write;
@@ -180,6 +187,7 @@ struct DrawPlan {
                   bool direct_imported = false) {
         if (pool != nullptr) {
             buffer_writes |= write;
+            mirror_ranges |= !direct_imported && pool->backing == Pool::Backing::Mirror;
             ranges.push_back({pool, offset, size, write, shadowable, info_index, false,
                               creates_mirror, direct_imported});
         }

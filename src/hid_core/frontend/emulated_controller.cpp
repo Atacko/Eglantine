@@ -1584,6 +1584,9 @@ void EmulatedController::SetGyroscopeZeroDriftMode(GyroscopeZeroDriftMode mode) 
 void EmulatedController::SetSupportedNpadStyleTag(NpadStyleTag supported_styles) {
     supported_style_tag = supported_styles;
     if (!is_connected) {
+        if (suspended_single && !is_configuring && IsControllerSupported()) {
+            Connect();
+        }
         return;
     }
 
@@ -1604,6 +1607,11 @@ void EmulatedController::SetSupportedNpadStyleTag(NpadStyleTag supported_styles)
     }
 
     Disconnect();
+
+    if (npad_type == NpadStyleIndex::JoyconLeft || npad_type == NpadStyleIndex::JoyconRight) {
+        suspended_single = true;
+        return;
+    }
 
     if (IsControllerFullkey() && supported_style_tag.fullkey) {
         LOG_WARNING(Service_HID, "Reconnecting controller type {} as Pro controller", npad_type.load());
@@ -1664,6 +1672,11 @@ bool EmulatedController::IsControllerSupported(bool use_temporary_value) const {
 void EmulatedController::Connect(bool use_temporary_value) {
     if (!IsControllerSupported(use_temporary_value)) {
         const auto type = is_configuring.load() && use_temporary_value ? tmp_npad_type.load() : npad_type.load();
+        if (!is_configuring && (type == NpadStyleIndex::JoyconLeft ||
+                                type == NpadStyleIndex::JoyconRight)) {
+            suspended_single = true;
+            return;
+        }
         LOG_ERROR(Service_HID, "Controller type {} is not supported", type);
         return;
     }
@@ -1679,6 +1692,7 @@ void EmulatedController::Connect(bool use_temporary_value) {
         trigger_guard.Cancel();
         return;
     }
+    suspended_single = false;
     is_connected = true;
 }
 
@@ -1690,6 +1704,7 @@ void EmulatedController::Disconnect() {
         tmp_is_connected = false;
         return;
     }
+    suspended_single = false;
     if (!is_connected) {
         trigger_guard.Cancel();
         return;
@@ -1732,6 +1747,7 @@ void EmulatedController::SetNpadStyleIndex(NpadStyleIndex npad_type_) {
     if (is_connected) {
         LOG_WARNING(Service_HID, "Controller {} type changed while it's connected", Service::HID::NpadIdTypeToIndex(npad_id_type));
     }
+    suspended_single = false;
     npad_type = npad_type_;
 }
 

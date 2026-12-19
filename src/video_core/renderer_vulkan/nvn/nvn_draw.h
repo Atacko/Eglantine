@@ -404,7 +404,7 @@ private:
         bool need_outside_pass{false};
         bool any{false};
     };
-    [[nodiscard]] ShadowDecision ClassifyShadows(const DrawPlan& plan);
+    [[nodiscard]] ShadowDecision ClassifyShadows(DrawPlan& plan);
     void ApplyShadows(DrawPlan& plan, bool allow_create);
     [[nodiscard]] size_t FindShadow(const Pool& pool, u64 begin, u64 end) const;
     [[nodiscard]] bool ShadowIsAloneIn(const DrawPlan& plan,
@@ -746,6 +746,7 @@ private:
     };
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> uniform_cache{};
     std::array<std::array<CachedBuffer, 32>, BIND_STAGES> storage_cache{};
+    std::array<CachedBuffer, 128> indirect_storage_cache{};
     u32 texture_pool_base{};
     u32 sampler_pool_base{};
     std::array<std::vector<u32>, 2> pool_bases_logged;

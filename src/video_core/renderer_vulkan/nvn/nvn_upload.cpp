@@ -344,39 +344,58 @@ UploadPlan PlanStorageUpload(const Storage& s, u64 guest_size) {
     }
     const u32 layer_count = plan.linear ? 1 : s.layers;
     const u32 level_count = plan.linear ? 1 : s.levels;
+    if (layer_count == 0 || guest_size == 0) {
+        return plan;
+    }
+    plan.pieces.reserve((std::min<u64>)(u64{layer_count} * level_count, 4096));
     u64 total = 0;
-    for (u32 layer = 0; layer < layer_count; ++layer) {
-        for (u32 level = 0; level < level_count; ++level) {
-            UploadPiece piece{};
-            piece.level = level;
-            piece.layer = layer;
-            piece.width = Mip(s.extent.width, level);
-            piece.height = Mip(s.extent.height, level);
-            piece.depth = s.type == VK_IMAGE_TYPE_3D ? Mip(s.extent.depth, level) : 1u;
-            piece.cols = CeilDiv(piece.width, block.width);
-            piece.rows = CeilDiv(piece.height, block.height);
-            piece.slices = piece.depth;
-            piece.guest_offset = static_cast<u64>(layer) * s.layout.layer_size +
-                                 (plan.linear ? 0 : TextureLevelOffset(s.desc, level));
-            if (piece.guest_offset >= guest_size) {
-                continue;
+    const auto append = [&](UploadPiece piece) {
+        total = (total + 63) / 64 * 64;
+        piece.staging_offset = total;
+        total += piece.staging_size;
+        plan.pieces.push_back(piece);
+    };
+    for (u32 level = 0; level < level_count; ++level) {
+        UploadPiece piece{};
+        piece.level = level;
+        piece.layer = 0;
+        piece.width = Mip(s.extent.width, level);
+        piece.height = Mip(s.extent.height, level);
+        piece.depth = s.type == VK_IMAGE_TYPE_3D ? Mip(s.extent.depth, level) : 1u;
+        piece.cols = CeilDiv(piece.width, block.width);
+        piece.rows = CeilDiv(piece.height, block.height);
+        piece.slices = piece.depth;
+        piece.guest_offset = plan.linear ? 0 : TextureLevelOffset(s.desc, level);
+        if (piece.guest_offset >= guest_size) {
+            continue;
+        }
+        TextureLevelTiles(s.desc, level, piece.tile_h, piece.tile_d);
+        switch (plan.decode) {
+        case UploadPlan::Decode::None:
+            piece.staging_size = static_cast<u64>(piece.cols) * block.bytes * piece.rows *
+                                 piece.slices;
+            break;
+        case UploadPlan::Decode::Astc:
+        case UploadPlan::Decode::Bcn:
+            piece.staging_size = static_cast<u64>(piece.width) * piece.height * piece.slices *
+                                 converted_bytes;
+            break;
+        }
+        append(piece);
+    }
+    const size_t mip_count = plan.pieces.size();
+    for (u32 layer = 1; layer < layer_count && mip_count != 0; ++layer) {
+        const u64 base = u64{layer} * s.layout.layer_size;
+        if (base >= guest_size) {
+            break;
+        }
+        for (size_t i = 0; i < mip_count; ++i) {
+            UploadPiece piece = plan.pieces[i];
+            if (piece.guest_offset < guest_size - base) {
+                piece.layer = layer;
+                piece.guest_offset += base;
+                append(piece);
             }
-            TextureLevelTiles(s.desc, level, piece.tile_h, piece.tile_d);
-            switch (plan.decode) {
-            case UploadPlan::Decode::None:
-                piece.staging_size = static_cast<u64>(piece.cols) * block.bytes * piece.rows *
-                                     piece.slices;
-                break;
-            case UploadPlan::Decode::Astc:
-            case UploadPlan::Decode::Bcn:
-                piece.staging_size = static_cast<u64>(piece.width) * piece.height * piece.slices *
-                                     converted_bytes;
-                break;
-            }
-            total = (total + 63) / 64 * 64;
-            piece.staging_offset = total;
-            total += piece.staging_size;
-            plan.pieces.push_back(piece);
         }
     }
     plan.staging_size = total;

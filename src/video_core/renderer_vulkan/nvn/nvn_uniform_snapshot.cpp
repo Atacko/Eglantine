@@ -18,6 +18,7 @@ void UniformSnapshotView::Reset(VC::UniformSnapshot* snapshot_, u64 seq_) {
     snapshot = snapshot_ != nullptr && !snapshot_->ranges.empty() ? snapshot_ : nullptr;
     seq = snapshot != nullptr ? seq_ : 0;
     const size_t count = snapshot != nullptr ? snapshot->ranges.size() : 0;
+    live_ranges = count;
     dropped.assign(count, 0);
     uploads.assign(count, Upload{});
 }
@@ -31,7 +32,7 @@ size_t UniformSnapshotView::First(u64 address) const {
 }
 
 size_t UniformSnapshotView::Find(u64 address, u64 size) const {
-    if (snapshot == nullptr || size == 0) {
+    if (live_ranges == 0 || size == 0) {
         return npos;
     }
     const auto& ranges = snapshot->ranges;
@@ -48,7 +49,8 @@ size_t UniformSnapshotView::Find(u64 address, u64 size) const {
 }
 
 u32 UniformSnapshotView::Drop(u64 begin, u64 end) {
-    if (snapshot == nullptr || end <= begin) {
+    if (live_ranges == 0 || end <= begin || begin >= snapshot->ranges.back().end ||
+        end <= snapshot->ranges.front().begin) {
         return 0;
     }
     u32 count = 0;
@@ -59,11 +61,13 @@ u32 UniformSnapshotView::Drop(u64 begin, u64 end) {
             ++count;
         }
     }
+    live_ranges -= count;
     return count;
 }
 
 u32 UniformSnapshotView::Layer(u64 address, const u8* data, u64 size) {
-    if (snapshot == nullptr || size == 0) {
+    if (live_ranges == 0 || size == 0 || address >= snapshot->ranges.back().end ||
+        address + size <= snapshot->ranges.front().begin) {
         return 0;
     }
     const u64 end = address + size;
@@ -85,16 +89,17 @@ u32 UniformSnapshotView::Layer(u64 address, const u8* data, u64 size) {
 }
 
 u32 UniformSnapshotView::DropAll() {
-    if (snapshot == nullptr) {
+    if (live_ranges == 0) {
         return 0;
     }
-    const u32 live = static_cast<u32>(std::count(dropped.begin(), dropped.end(), u8{0}));
+    const u32 live = static_cast<u32>(live_ranges);
+    live_ranges = 0;
     std::fill(dropped.begin(), dropped.end(), u8{1});
     return live;
 }
 
 u32 UniformSnapshotView::DropOverlapping(const std::vector<std::pair<u64, u64>>& sorted) {
-    if (snapshot == nullptr) {
+    if (live_ranges == 0 || sorted.empty()) {
         return 0;
     }
     u32 count = 0;
@@ -109,6 +114,7 @@ u32 UniformSnapshotView::DropOverlapping(const std::vector<std::pair<u64, u64>>&
             ++count;
         }
     }
+    live_ranges -= count;
     return count;
 }
 

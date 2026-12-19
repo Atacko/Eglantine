@@ -41,6 +41,7 @@ struct DeviceState {
     std::atomic<u32> sdk_proc_names{0};
     std::atomic<s32> sdk_api_minor{-1};
     static constexpr s32 NewestKnownOlderApiMinor = 30;
+    std::atomic<u32> buffer_pool_offset{0};
     std::atomic<bool> texture_zero_null_handle{false};
 
     [[nodiscard]] bool OlderSdk() const {
