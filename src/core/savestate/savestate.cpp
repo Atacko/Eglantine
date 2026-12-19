@@ -165,9 +165,10 @@ Result ValidateHeader(Core::System& system, const Common::SaveState::FileHeader&
         header, any_build ? std::string_view{} : std::string_view{Common::g_scm_rev});
     if (any_build && check == Common::SaveState::FileCheck::Ok &&
         Common::SaveState::ViewString(header.build_revision) != Common::g_scm_rev) {
-        LOG_WARNING(
-            Core, "Save state: written by build {}, loading anyway (EDEN_NX2_SAVESTATE_ANY_BUILD)",
-            Common::SaveState::ViewString(header.build_revision));
+        LOG_WARNING(Core,
+                    "Save state: written by build {} (this is {}); loading it anyway. If it is "
+                    "refused or the game misbehaves, the state is not compatible with this build",
+                    Common::SaveState::ViewString(header.build_revision), Common::g_scm_rev);
     }
     if (check != Common::SaveState::FileCheck::Ok) {
         LOG_ERROR(Core, "Save state: {} (written by {})",
@@ -521,8 +522,8 @@ private:
 
 bool AllowAnyBuild() {
     static const bool any_build = [] {
-        const char* value = std::getenv("EDEN_NX2_SAVESTATE_ANY_BUILD");
-        return value != nullptr && value[0] != '\0' && value[0] != '0';
+        const char* value = std::getenv("EDEN_NX2_SAVESTATE_SAME_BUILD");
+        return value == nullptr || value[0] == '\0' || value[0] == '0';
     }();
     return any_build;
 }

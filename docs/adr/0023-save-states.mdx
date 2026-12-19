@@ -64,10 +64,12 @@ save latency for little gain. On read, `MaxBodySize` caps accepted bodies at
 16 GiB, and zstd decompression validates declared sizes and streams in 1 MiB
 chunks (`src/common/zstd_compression.cpp`) before allocating the full buffer.
 
-`CheckFileHeader` requires `build_revision` to match `Common::g_scm_rev`
-exactly because internal section layouts can change between builds. Setting
-`EDEN_NX2_SAVESTATE_ANY_BUILD` bypasses the revision check for cross-build
-testing while keeping section version and layout checks active.
+A state written by another build is loaded with a warning: the file format
+version and per-section versions decide compatibility, and Validate refuses
+a state the running system can't take before Apply changes anything. Cross-
+build loads were exercised between PR builds and between MSVC and clang
+builds. Setting `EDEN_NX2_SAVESTATE_SAME_BUILD` restores the exact
+`build_revision` match.
 
 ### Two-phase loading and boot modes
 
