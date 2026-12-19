@@ -120,6 +120,11 @@ private:
     u64 pages{};
 };
 
+[[nodiscard]] constexpr bool PreferExactMirrorWrites(bool mario_kart_world, bool cpu_cached,
+                                                      u64 size) {
+    return mario_kart_world && cpu_cached && size <= MirrorLineGuard::MAX_HOT_PAGES * MirrorPages::PAGE;
+}
+
 struct MirrorMonitor {
     u64 address{};
     u64 size{};
@@ -202,12 +207,12 @@ struct PoolMirror {
         }
     }
 
-    void MarkWanted(u64 pool_size, u64 offset, u64 size) {
+    void MarkWanted(u64 pool_size, u64 offset, u64 size, bool current = false) {
         prefetch = true;
         if (!wanted) {
             wanted = std::make_unique<MirrorPages>(pool_size);
         }
-        if (wanted->Set(offset, size) || !pages.AllValid(offset, size)) {
+        if (wanted->Set(offset, size) || (!current && !pages.AllValid(offset, size))) {
             InvalidateWanted();
         }
     }

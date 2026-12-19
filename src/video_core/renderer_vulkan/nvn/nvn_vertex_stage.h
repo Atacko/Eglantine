@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bitset>
 #include <span>
 #include <vector>
 
@@ -31,6 +32,53 @@ inline constexpr VertexStageLimits VERTEX_STAGE_LIMITS{
 };
 
 inline constexpr u64 VTX_MIRROR_COPY_BYTES = u64{4} << 20;
+
+class StagedVertexPages {
+public:
+    void Clear() {
+        pages.reset();
+    }
+
+    void Note(u64 address, u64 size) {
+        if (!size) {
+            return;
+        }
+        const u64 first = address >> SHIFT;
+        const u64 last = (address + size - 1) >> SHIFT;
+        if (last - first >= COUNT) {
+            pages.set();
+            return;
+        }
+        for (u64 page = first; page <= last; ++page) {
+            pages[Slot(page)] = true;
+        }
+    }
+
+    [[nodiscard]] bool MayOverlap(u64 address, u64 size) const {
+        if (!size) {
+            return false;
+        }
+        const u64 first = address >> SHIFT;
+        const u64 last = (address + size - 1) >> SHIFT;
+        if (last - first >= 32) {
+            return true;
+        }
+        for (u64 page = first; page <= last; ++page) {
+            if (pages[Slot(page)]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+private:
+    static constexpr u32 SHIFT = 18;
+    static constexpr size_t COUNT = 2048;
+    static constexpr size_t Slot(u64 page) {
+        return (page ^ (page >> 11)) % COUNT;
+    }
+    std::bitset<COUNT> pages;
+};
 
 struct VertexStageScan {
     std::vector<VideoCommon::Nvn::BufferRange> ranges;

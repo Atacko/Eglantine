@@ -436,16 +436,23 @@ private:
     void PrefetchMirrors();
     void WriteBackMirrorEntries(std::span<const Shadow> entries, std::atomic<u64> DrawCounters::*cause);
     std::vector<Shadow> shadows;
-    u64 shadow_pools{};
+    static constexpr u8 NO_SHADOW = MAX_LIVE_SHADOWS;
+    struct ShadowBucket {
+        u8 first{NO_SHADOW};
+        u8 last{NO_SHADOW};
+    };
+    mutable std::array<ShadowBucket, 128> shadow_buckets{};
+    mutable std::array<u8, MAX_LIVE_SHADOWS> shadow_next{};
+    mutable size_t indexed_shadows{};
     void AddShadow(const Shadow& shadow) {
         if (shadows.empty()) {
-            shadow_pools = 0;
+            indexed_shadows = 0;
         }
-        shadow_pools |= u64{1} << (shadow.pool->serial & 63);
         shadows.push_back(shadow);
     }
+    [[nodiscard]] u8 FirstShadow(const Pool& pool) const;
     [[nodiscard]] bool MayHaveShadow(const Pool& pool) const {
-        return !shadows.empty() && (shadow_pools & (u64{1} << (pool.serial & 63))) != 0;
+        return FirstShadow(pool) != NO_SHADOW;
     }
     std::vector<DrawPlan::RangeUse> extra_uses;
     std::set<std::tuple<u64, u64, u64>> shadow_logged;
@@ -746,6 +753,7 @@ private:
     std::set<u64> placeholder_logged;
     GraphicsFixedState fixed{};
     std::array<VC::BufferRange, MAX_VERTEX_STREAMS> vertex_buffers{};
+    std::array<CachedBuffer, MAX_VERTEX_STREAMS + 1> vertex_cache{};
     struct StencilFace {
         u32 value_mask{0xFF};
         u32 write_mask{0xFF};
@@ -867,11 +875,21 @@ private:
         u64 size;
         VkBuffer buffer;
         u64 offset;
-        const Pool* pool;
-        u64 pool_offset;
+        u64 pool_serial;
+        u64 source_address;
         bool mirror{};
+
+        [[nodiscard]] bool Matches(const Pool& pool, u64 pool_offset) const {
+            return pool_serial == pool.serial && source_address == pool.address + pool_offset;
+        }
     };
     Common::unordered_map<u64, StagedRange> staged_vertex;
+    StagedVertexPages staged_pages;
+    void ClearStagedVertex() {
+        staged_vertex.clear();
+        staged_pages.Clear();
+        stage_covered_end = nullptr;
+    }
     struct StageOutcome {
         VtxCov reason;
         u64 size;
@@ -906,6 +924,8 @@ private:
     std::vector<StageRun> stage_runs;
     std::vector<VertexStageTask> stage_tasks;
     std::vector<VkBufferCopy> stage_regions;
+    [[nodiscard]] bool StagedMirrorCurrent(const StagedRange& staged, Pool& pool, u64 offset,
+                                           u64 size);
     void StageVertexRanges();
     void VtxCovNoteScan(std::span<const u64> ahead);
     VtxCov VtxCovServeOrMiss(BufferRef& ref, u64 address, u64 size, bool indirect_index,

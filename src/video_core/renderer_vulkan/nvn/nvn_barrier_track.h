@@ -5,6 +5,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -58,7 +61,8 @@ public:
             if (access.end == access.begin) {
                 continue;
             }
-            for (const BufferAccess& noted : ranges) {
+            for (auto i = buckets[Bucket(access.buffer)].first; i != 0; i = next[i - 1]) {
+                const BufferAccess& noted = ranges[i - 1];
                 if (noted.buffer == access.buffer && noted.begin < access.end &&
                     access.begin < noted.end && (noted.write || access.write)) {
                     return true;
@@ -82,7 +86,10 @@ public:
     }
 
     void Clear() noexcept {
-        ranges.clear();
+        if (!ranges.empty()) {
+            buckets.fill({});
+            ranges.clear();
+        }
         saturated = false;
     }
 
@@ -94,11 +101,24 @@ public:
     }
 
 private:
+    using Index = std::uint16_t;
+    struct Chain {
+        Index first{};
+        Index last{};
+    };
+    static constexpr size_t BUCKETS = 64;
+    static size_t Bucket(VkBuffer buffer) noexcept {
+        const u64 key = std::bit_cast<u64>(buffer);
+        return ((key >> 4) ^ (key >> 10) ^ (key >> 16)) % BUCKETS;
+    }
+
     void Add(BufferAccess access) {
         if (saturated) {
             return;
         }
-        for (BufferAccess& noted : ranges) {
+        auto& chain = buckets[Bucket(access.buffer)];
+        for (auto i = chain.first; i != 0; i = next[i - 1]) {
+            BufferAccess& noted = ranges[i - 1];
             if (noted.buffer == access.buffer && noted.write == access.write &&
                 noted.begin <= access.end && access.begin <= noted.end) {
                 noted.begin = (std::min)(noted.begin, access.begin);
@@ -111,8 +131,18 @@ private:
             return;
         }
         ranges.push_back(access);
+        const auto index = static_cast<Index>(ranges.size());
+        if (chain.first == 0) {
+            chain.first = index;
+        } else {
+            next[chain.last - 1] = index;
+        }
+        chain.last = index;
+        next[index - 1] = 0;
     }
 
+    std::array<Chain, BUCKETS> buckets{};
+    std::array<Index, MAX_RANGES> next{};
     std::vector<BufferAccess> ranges;
     bool saturated{false};
 };
@@ -125,13 +155,16 @@ public:
         if (begin >= end) {
             return;
         }
-        for (Reads& reads : resources) {
+        const size_t bucket = Bucket(resource);
+        for (size_t i = heads[bucket]; i != 0; i = resources[i - 1].next) {
+            Reads& reads = resources[i - 1];
             if (reads.resource == resource) {
                 reads.recent.Join(begin, end);
                 return;
             }
         }
-        resources.push_back({resource, {begin, end}, {}});
+        resources.push_back({resource, {begin, end}, {}, heads[bucket]});
+        heads[bucket] = resources.size();
     }
 
     void NoteUnknownRead() noexcept {
@@ -162,7 +195,8 @@ public:
         if (unknown_ordered) {
             return true;
         }
-        for (const Reads& reads : resources) {
+        for (size_t i = heads[Bucket(resource)]; i != 0; i = resources[i - 1].next) {
+            const Reads& reads = resources[i - 1];
             if (reads.resource == resource) {
                 return reads.ordered.begin < end && begin < reads.ordered.end;
             }
@@ -171,7 +205,10 @@ public:
     }
 
     void Clear() noexcept {
-        resources.clear();
+        if (!resources.empty()) {
+            heads.fill(0);
+            resources.clear();
+        }
         unknown_recent = false;
         unknown_ordered = false;
         any_ordered = false;
@@ -199,8 +236,16 @@ private:
         const void* resource{};
         Span recent;
         Span ordered;
+        size_t next{};
     };
 
+    static constexpr size_t BUCKETS = 64;
+    static size_t Bucket(const void* resource) noexcept {
+        const auto key = reinterpret_cast<std::uintptr_t>(resource);
+        return ((key >> 4) ^ (key >> 12)) % BUCKETS;
+    }
+
+    std::array<size_t, BUCKETS> heads{};
     std::vector<Reads> resources;
     bool unknown_recent{false};
     bool unknown_ordered{false};
