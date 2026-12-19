@@ -145,8 +145,12 @@ public:
                 ++disarmed_pages;
             }
         }
+        if (auto after_disarm = std::exchange(after_disarm_written, {})) {
+            after_disarm();
+        }
     }
     u64 disarmed_pages{};
+    std::function<void()> after_disarm_written;
     std::shared_ptr<const std::atomic<u64>> WriteEpoch(u64 id) override {
         return trackers.at(id - 1).epoch;
     }
@@ -4034,6 +4038,42 @@ TEST_CASE("NVN vertex mirror: a vertex range comes from a read-only mirror that 
         }
         REQUIRE(rig.context.Stats().ops_failed == 0);
     }
+}
+
+TEST_CASE("NVN vertex mirror: a write after staging keeps the draw on imported memory",
+          "[nvn][compute][mirror]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    VertexMirrorRig rig(*vulkan, true, false, Vulkan::Nvn::VTXCOV_INPASS);
+    constexpr u64 other_page = 0x2000;
+    for (u32 i = 0; i < 3; ++i) {
+        rig.SetVertex(i, F32_ONE_64TH);
+        rig.SetVertex(other_page / 4 + i, F32_ONE_64TH);
+    }
+    const auto bind_vertices = [](std::vector<u64>& list) { VertexMirrorRig::BindVertices(list); };
+    if (!rig.WarmUp(PROGRAM_ATTRIBUTE, 3, 1, 3, bind_vertices)) {
+        SKIP("pool mirrors are unavailable on this device (no host import / write tracking)");
+    }
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, [](std::vector<u64>& list) {
+        VertexMirrorRig::BindVertices(list);
+        VertexMirrorRig::BindVertexBuffer(list, other_page);
+    }) == 3);
+    const auto before = rig.context.Stats();
+
+    rig.CpuSetVertex(other_page + 4, F32_FIVE);
+    rig.memory.after_disarm_written = [&rig] { rig.CpuSetVertex(4, F32_FIVE); };
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, bind_vertices) == 2);
+    const auto after = rig.context.Stats();
+    const size_t stale = static_cast<size_t>(Vulkan::Nvn::VtxCov::MirrorStale);
+    CHECK_FALSE(rig.memory.after_disarm_written);
+    CHECK(after.vtxcov_binds[stale] == before.vtxcov_binds[stale] + 1);
+    CHECK(after.vram_copy_in_bytes == before.vram_copy_in_bytes);
+
+    REQUIRE(rig.Draw(PROGRAM_ATTRIBUTE, 3, 1, bind_vertices) == 2);
+    CHECK(rig.context.Stats().vram_copy_in_bytes == before.vram_copy_in_bytes + 4096);
+    CHECK(rig.context.Stats().ops_failed == 0);
 }
 
 TEST_CASE("NVN vertex mirror: a raw global store makes the read-only mirror stale",

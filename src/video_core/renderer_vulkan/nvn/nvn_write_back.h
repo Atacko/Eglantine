@@ -32,14 +32,17 @@ struct MergeRange {
 
 class WriteBackMerge {
 public:
+    enum class Kernel { Auto, Workgroup, Subgroup };
+
     [[nodiscard]] static bool Supported(const Device& device);
+    [[nodiscard]] static bool SupportsSubgroup(const Device& device);
 
     WriteBackMerge();
     ~WriteBackMerge();
     WriteBackMerge(const WriteBackMerge&) = delete;
     WriteBackMerge& operator=(const WriteBackMerge&) = delete;
 
-    bool Init(const Device& device);
+    bool Init(const Device& device, Kernel kernel = Kernel::Auto);
     void SetStats(VkBuffer buffer) noexcept {
         stats = buffer;
     }
@@ -61,7 +64,7 @@ private:
 
     vk::DescriptorSetLayout set_layout;
     vk::PipelineLayout pipeline_layout;
-    vk::ShaderModule module;
+    vk::DescriptorUpdateTemplate update_template;
     vk::Pipeline pipeline;
     u64 alignment{};
     u64 part_bytes{};
