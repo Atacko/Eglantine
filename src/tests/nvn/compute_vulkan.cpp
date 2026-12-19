@@ -981,6 +981,60 @@ TEST_CASE("MKW first color attachment load preserves channels outside a masked c
     }
 }
 
+TEST_CASE("NVN rescale: an overlapping texture reads what a scaled target wrote without a "
+          "native image",
+          "[nvn][compute][rescale][overlap]") {
+    auto vulkan = MakeHeadlessVulkan();
+    if (!vulkan) {
+        SKIP("no Vulkan device");
+    }
+    const auto saved = Settings::values.resolution_info;
+    SCOPE_EXIT {
+        Settings::values.resolution_info = saved;
+    };
+    Settings::TranslateResolutionInfo(Settings::ResolutionSetup::Res2X,
+                                      Settings::values.resolution_info);
+    FakeMemory memory;
+    u8* data = memory.Add(POOL_VA, 512_KiB);
+    std::memset(data, 0, 512_KiB);
+    memory.Add(TEXTURE_POOL_VA, 2_MiB);
+    Vulkan::Nvn::Context context(*vulkan->device, vulkan->submit_mutex, nullptr, {});
+    context.SetGuestMemory(&memory);
+    context.CreatePool({.serial = 1, .guest_address = POOL_VA, .size = 512_KiB,
+                        .flags = POOL_CPU_CACHED});
+    context.CreatePool({.serial = 2, .guest_address = TEXTURE_POOL_VA, .size = 2_MiB,
+                        .flags = 1 });
+    constexpr u32 SIZE = 320;
+    constexpr u32 WHITE = std::bit_cast<u32>(1.0f);
+    context.CreateTexture({.target = 1, .format = 0x25, .width = SIZE, .height = SIZE,
+                           .depth = 1, .levels = 1, .serial = 10, .pool_serial = 2});
+    context.CreateTexture({.target = 1, .format = 0x38, .width = SIZE, .height = SIZE,
+                           .depth = 1, .levels = 1, .serial = 11, .pool_serial = 2});
+    std::vector<u64> list;
+    const VC::RenderTargetRef color{.texture = {.serial = 10}};
+    Push(list, VC::Op::SetRenderTargets, VC::SetRenderTargetsPayload{1, 0},
+         {reinterpret_cast<const u8*>(&color), sizeof(color)});
+    Push(list, VC::Op::ClearColor,
+         VC::ClearColorPayload{.index = 0, .mask = 0xF, .color = {WHITE, WHITE, WHITE, WHITE}});
+    VC::CopyBufferTexturePayload readback{};
+    readback.buffer = POOL_VA;
+    readback.texture = {.serial = 11};
+    readback.region = {0, 0, 0, SIZE, SIZE, 1};
+    Push(list, VC::Op::CopyTextureToBuffer, readback);
+    PushEnd(list);
+    context.Submit(MakeSubmission(1, std::move(list), {10, 11, 1, 2}));
+    REQUIRE(context.Wait(1, 60s));
+    CHECK(context.Stats().ops_failed == 0);
+    CHECK(context.Stats().ops_unsupported == 0);
+    size_t wrong = 0;
+    for (size_t i = 0; i < static_cast<size_t>(SIZE) * SIZE; ++i) {
+        if (WordAt(data, i * sizeof(u32)) != 0xFFFFFFFFu) {
+            ++wrong;
+        }
+    }
+    REQUIRE(wrong == 0);
+}
+
 TEST_CASE("MKW graphics lookahead preserves live attachments across passes and lists",
           "[nvn][pipeline-lookahead]") {
     auto vulkan = MakeHeadlessVulkan();

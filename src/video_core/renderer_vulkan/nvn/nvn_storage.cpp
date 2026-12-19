@@ -629,7 +629,7 @@ bool Context::Impl::StorageNeedsCommands(Storage& s, bool will_overwrite, u64 se
     const u64 begin = s.pool_offset;
     const u64 end = begin + s.layout.size;
     const u64 scan_from = index.ScanFrom(begin);
-    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
+    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
          ++it) {
         const Storage& other = *it->second;
         if (&other != &s && (other.image || Rescale::NativeIsStale(other.scale_state)) &&

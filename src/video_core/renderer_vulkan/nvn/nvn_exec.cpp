@@ -4802,7 +4802,7 @@ void Recorder::ResolveOverlaps(Storage& s) {
     const u64 end = begin + s.layout.size;
     std::vector<Storage*> sources;
     const u64 scan_from = index.ScanFrom(begin);
-    for (auto it = index.images.lower_bound(scan_from); it != index.images.end() && it->first < end;
+    for (auto it = index.spans.lower_bound(scan_from); it != index.spans.end() && it->first < end;
          ++it) {
         Storage* const other = it->second;
         if (s.sparse && (other->sparse || other->host.format != s.host.format || !other->image ||
