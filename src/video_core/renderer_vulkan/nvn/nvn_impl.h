@@ -69,6 +69,10 @@
 #include "video_core/buffer_cache/raw_coverage.h"
 #include "video_core/renderer_vulkan/vk_raw_coverage.h"
 
+namespace Common {
+class HostMemory;
+}
+
 namespace Vulkan {
 class FSR;
 class FSR3;
@@ -243,8 +247,14 @@ struct Pool {
         u64 size{};
         ImportedBuffer imported;
         u64 device_address{};
+        Common::HostMemory* pin_memory{};
+        const void* pin_host{};
+        u64 pin_size{};
     };
     std::vector<SplitRun> split_runs;
+    Common::HostMemory* pin_memory{};
+    const void* pin_host{};
+    u64 pin_size{};
     [[nodiscard]] const SplitRun* FindSplitRun(u64 offset, u64 range_size) const noexcept {
         if (range_size == 0) {
             return nullptr;
@@ -1552,6 +1562,9 @@ struct Context::Impl {
     };
     bool UploadPoolRanges(std::span<const PoolUpload> ranges, bool in_use);
     VkResult ImportPoolBuffer(Pool& pool, u8* host, std::string& error);
+    void PinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size,
+                         const void* range_host, u64 range_size);
+    void UnpinImportedHost(Common::HostMemory*& memory, const void*& host, u64& size);
     void CreateTextureNow(const VC::TextureDesc& desc);
     [[nodiscard]] std::shared_ptr<Texture> BuildTexture(const VC::TextureDesc& desc);
     [[nodiscard]] std::shared_ptr<Texture> TargetAlias(const Texture& texture,

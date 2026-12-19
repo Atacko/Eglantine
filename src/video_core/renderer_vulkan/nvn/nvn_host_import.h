@@ -11,6 +11,10 @@
 struct VmaAllocator_T;
 using VmaAllocator = VmaAllocator_T*;
 
+namespace Common {
+class HostMemory;
+}
+
 namespace Vulkan {
 class Device;
 }
@@ -41,6 +45,9 @@ struct ImportedChunk {
     u64 guest_base{};
     vk::Buffer address_buffer;
     u64 device_address{};
+    Common::HostMemory* pin_memory{};
+    const void* pin_host{};
+    u64 pin_size{};
 };
 
 class HostImporter {

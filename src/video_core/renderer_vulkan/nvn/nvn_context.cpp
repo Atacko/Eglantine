@@ -733,10 +733,24 @@ Context::Impl::~Impl() {
     textures.clear();
     target_aliases.clear();
     pools_by_address.clear();
+    for (const auto& [serial, pool] : pools) {
+        static_cast<void>(serial);
+        if (pool) {
+            UnpinImportedHost(pool->pin_memory, pool->pin_host, pool->pin_size);
+            for (Pool::SplitRun& run : pool->split_runs) {
+                UnpinImportedHost(run.pin_memory, run.pin_host, run.pin_size);
+            }
+        }
+    }
     pools.clear();
     if (sparse_pages) {
         ASSERT_MSG(sparse_pages.use_count() == 1, "a sparse backing outlives the context");
         sparse_pages.reset();
+    }
+    for (const auto& chunk : import_chunks) {
+        if (chunk) {
+            UnpinImportedHost(chunk->pin_memory, chunk->pin_host, chunk->pin_size);
+        }
     }
     import_chunks.clear();
     {

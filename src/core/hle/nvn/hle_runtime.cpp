@@ -93,6 +93,9 @@ public:
     u8* Pointer(u64 va) override {
         return stopped.load(std::memory_order_relaxed) ? nullptr : memory.GetPointerSilent(va);
     }
+    Common::HostMemory* HostMemoryBacking() override {
+        return &host_memory;
+    }
 
     bool TryReadNormalPage(u64 va, void* dst, size_t size) override {
         return !stopped.load(std::memory_order_acquire) &&

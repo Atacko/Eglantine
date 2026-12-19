@@ -52,8 +52,12 @@
 #endif
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <iterator>
+#include <map>
 #include <mutex>
+#include <utility>
 #include <random>
 #include <utility>
 #include <thread>
@@ -723,10 +727,20 @@ private:
 
 #endif
 
+class HostMemory::PinState {
+public:
+    std::mutex mutex;
+    std::map<std::pair<size_t, size_t>, u32> counts;
+    std::map<size_t, size_t> merged;
+    bool dirty{false};
+    std::atomic<bool> has_pins{false};
+};
+
 HostMemory::HostMemory(size_t backing_size_, size_t virtual_size_)
     : backing_size(backing_size_)
     , virtual_size(virtual_size_)
     , num_granules(Common::DivCeil(backing_size_, size_t{1} << GranuleShift))
+    , pin_state(std::make_unique<PinState>())
 {
     granules = std::make_unique<std::atomic<u8>[]>(num_granules);
 #if defined(__OPENORBIS__) || defined(__managarm__)
@@ -970,6 +984,104 @@ ColdHintAction HostMemory::HintCold(size_t physical_offset, size_t length,
     return page_out ? ColdHintAction::PagedOut : ColdHintAction::MarkedCold;
 }
 
+bool HostMemory::PinHostRange(const void* host, size_t length) {
+    if (host == nullptr || length == 0 || backing_base == nullptr) {
+        return false;
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(backing_base);
+    const uintptr_t address = reinterpret_cast<uintptr_t>(host);
+    if (address < base || address - base >= backing_size) {
+        return false;
+    }
+    const uintptr_t end = address + length;
+    if (end < address || end - base > backing_size) {
+        return false;
+    }
+    PinBackingRange(static_cast<size_t>(address - base), length);
+    return true;
+}
+
+void HostMemory::UnpinHostRange(const void* host, size_t length) {
+    if (host == nullptr || length == 0 || backing_base == nullptr) {
+        return;
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(backing_base);
+    const uintptr_t address = reinterpret_cast<uintptr_t>(host);
+    if (address < base || address - base >= backing_size) {
+        return;
+    }
+    const uintptr_t end = address + length;
+    if (end < address || end - base > backing_size) {
+        return;
+    }
+    UnpinBackingRange(static_cast<size_t>(address - base), length);
+}
+
+void HostMemory::PinBackingRange(size_t physical_offset, size_t length) {
+    if (pin_state == nullptr || length == 0 || physical_offset >= backing_size) {
+        return;
+    }
+    length = (std::min)(length, backing_size - physical_offset);
+    std::scoped_lock lock{pin_state->mutex};
+    ++pin_state->counts[{physical_offset, physical_offset + length}];
+    pin_state->dirty = true;
+    pin_state->has_pins.store(true, std::memory_order_release);
+}
+
+void HostMemory::UnpinBackingRange(size_t physical_offset, size_t length) {
+    if (pin_state == nullptr || length == 0 || physical_offset >= backing_size) {
+        return;
+    }
+    length = (std::min)(length, backing_size - physical_offset);
+    std::scoped_lock lock{pin_state->mutex};
+    const auto it = pin_state->counts.find({physical_offset, physical_offset + length});
+    if (it == pin_state->counts.end()) {
+        return;
+    }
+    if (--it->second == 0) {
+        pin_state->counts.erase(it);
+    }
+    pin_state->dirty = true;
+    if (pin_state->counts.empty()) {
+        pin_state->merged.clear();
+        pin_state->dirty = false;
+        pin_state->has_pins.store(false, std::memory_order_release);
+    }
+}
+
+bool HostMemory::IsBackingPinned(size_t begin, size_t end) {
+    if (pin_state == nullptr || !pin_state->has_pins.load(std::memory_order_acquire) ||
+        begin >= end) {
+        return false;
+    }
+    std::scoped_lock lock{pin_state->mutex};
+    if (pin_state->dirty) {
+        pin_state->merged.clear();
+        for (const auto& [range, count] : pin_state->counts) {
+            if (count == 0) {
+                continue;
+            }
+            if (!pin_state->merged.empty()) {
+                const auto last = std::prev(pin_state->merged.end());
+                if (range.first <= last->second) {
+                    last->second = (std::max)(last->second, range.second);
+                    continue;
+                }
+            }
+            pin_state->merged.emplace(range.first, range.second);
+        }
+        pin_state->dirty = false;
+    }
+    auto it = pin_state->merged.upper_bound(begin);
+    if (it != pin_state->merged.begin()) {
+        const auto previous = std::prev(it);
+        if (previous->second > begin) {
+            return true;
+        }
+    }
+    return it != pin_state->merged.end() && it->first < end;
+}
+
 void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 fill_value) {
     if (length == 0) {
         return;
@@ -996,7 +1108,9 @@ void HostMemory::ClearBackingRegion(size_t physical_offset, size_t length, u32 f
             const bool whole = offset == granule_begin && clear_end == granule_end;
             bool cleared = false;
 #ifdef __linux__
-            cleared = whole && punch && impl && impl->PunchHole(granule_begin, granule_end - granule_begin);
+            cleared = whole && punch && impl &&
+                      !IsBackingPinned(granule_begin, granule_end) &&
+                      impl->PunchHole(granule_begin, granule_end - granule_begin);
 #endif
             if (!cleared) {
                 std::memset(backing_base + offset, 0, clear_end - offset);
