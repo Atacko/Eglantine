@@ -249,8 +249,34 @@ bool SameMappings(const std::vector<Registry::SavedMapping>& a,
     return true;
 }
 
+template <typename T, typename Key>
+bool HasDuplicateKey(const std::vector<T>& items, Key key) {
+    std::vector<std::invoke_result_t<Key, const T&>> keys;
+    keys.reserve(items.size());
+    for (const auto& item : items) {
+        keys.push_back(key(item));
+    }
+    std::ranges::sort(keys);
+    return std::ranges::adjacent_find(keys) != keys.end();
+}
+
 Result ValidateBlobs(const Snapshot& snapshot) {
     std::string error;
+    if (snapshot.channels.empty() != snapshot.macros.empty()) {
+        LOG_ERROR(Core, "Save state: GPUS channels and macro RAM must be saved together");
+        return Result::Corrupt;
+    }
+    if (HasDuplicateKey(snapshot.channels, [](const SavedChannel& c) { return c.fd; })) {
+        LOG_ERROR(Core, "Save state: GPUS a channel fd is saved twice");
+        return Result::Corrupt;
+    }
+    if (HasDuplicateKey(snapshot.sparse_regions,
+                        [](const Registry::SavedSparseRegion& r) { return r.gpu_address; }) ||
+        HasDuplicateKey(snapshot.sparse_pages,
+                        [](const Registry::SavedSparsePage& p) { return p.gpu_address; })) {
+        LOG_ERROR(Core, "Save state: GPUS duplicate sparse mapping start address");
+        return Result::Corrupt;
+    }
     for (const auto& saved : snapshot.channels) {
         if (!Tegra::SaveState::ValidateChannel(saved.data, error)) {
             LOG_ERROR(Core, "Save state: GPUS channel fd {}: {}", saved.fd, error);

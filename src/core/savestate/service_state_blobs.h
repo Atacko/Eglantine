@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <string_view>
@@ -516,6 +517,33 @@ struct Nx2GpuState {
                 why = "video_core region " + std::to_string(video.start) + " data is short";
                 return false;
             }
+        }
+        std::unordered_set<u64> only_range_starts;
+        for (const auto& range : gpu_only_ranges) {
+            if (!only_range_starts.insert(range.address).second) {
+                why = "GPU-only range " + std::to_string(range.address) + " is repeated";
+                return false;
+            }
+        }
+        std::unordered_set<u64> only_tile_starts;
+        for (const auto& tile : gpu_only_tiles) {
+            if (!only_tile_starts.insert(tile.address).second) {
+                why = "GPU-only tile " + std::to_string(tile.address) + " is repeated";
+                return false;
+            }
+        }
+        const auto has_repeated_owner = [](const auto& owners) {
+            std::vector<std::pair<u32, u64>> keys;
+            keys.reserve(owners.size());
+            for (const auto& owner : owners) {
+                keys.emplace_back(owner.handle, owner.offset);
+            }
+            std::sort(keys.begin(), keys.end());
+            return std::adjacent_find(keys.begin(), keys.end()) != keys.end();
+        };
+        if (has_repeated_owner(gpu_only_memory) || has_repeated_owner(shared_memory)) {
+            why = "GPU memory owner table repeats a handle and offset";
+            return false;
         }
         if (block_pos != region_blocks.size() || page_pos != region_tile_pages.size() ||
             bit_pos != video_bits.size()) {

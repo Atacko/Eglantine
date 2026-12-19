@@ -4858,7 +4858,7 @@ void MainWindow::FinishSaveStateTask() {
             statusBar()->showMessage(tr("State saved (%1)").arg(result_text), 5000);
         } else if (result == Core::SaveState::Result::SyncFailed) {
             statusBar()->showMessage(
-                tr("State saved to slot, but durability could not be confirmed (%1).")
+                tr("State saved, but durability could not be confirmed (%1).")
                     .arg(result_text),
                 8000);
         } else {

@@ -102,6 +102,93 @@ bool IsParameterSetNal(std::span<const u8> nal) {
     return type == 7 || type == 8;
 }
 
+std::vector<u8> UnescapeNalHead(std::span<const u8> nal) {
+    std::vector<u8> out;
+    out.reserve(64);
+    size_t zeros = 0;
+    for (size_t i = 1; i < nal.size() && out.size() < 64; ++i) {
+        if (zeros >= 2 && nal[i] == 3) {
+            zeros = 0;
+            continue;
+        }
+        zeros = nal[i] == 0 ? zeros + 1 : 0;
+        out.push_back(nal[i]);
+    }
+    return out;
+}
+
+class UeReader {
+public:
+    explicit UeReader(std::span<const u8> data) : m_data{data} {}
+
+    std::optional<u32> Next() {
+        u32 zeros = 0;
+        while (true) {
+            const auto bit = ReadBit();
+            if (!bit) {
+                return std::nullopt;
+            }
+            if (*bit) {
+                break;
+            }
+            if (++zeros > 31) {
+                return std::nullopt;
+            }
+        }
+        u32 value = 0;
+        for (u32 i = 0; i < zeros; ++i) {
+            const auto bit = ReadBit();
+            if (!bit) {
+                return std::nullopt;
+            }
+            value = (value << 1) | *bit;
+        }
+        return ((1U << zeros) - 1U) + value;
+    }
+
+private:
+    std::optional<u32> ReadBit() {
+        if (m_pos >= m_data.size() * 8) {
+            return std::nullopt;
+        }
+        const u32 bit = (m_data[m_pos / 8] >> (7 - m_pos % 8)) & 1U;
+        ++m_pos;
+        return bit;
+    }
+
+    std::span<const u8> m_data;
+    size_t m_pos = 0;
+};
+
+std::optional<u32> ReadSpsId(std::span<const u8> nal) {
+    const auto head = UnescapeNalHead(nal);
+    if (head.size() <= 3) {
+        return std::nullopt;
+    }
+    UeReader reader{std::span<const u8>{head}.subspan(3)};
+    return reader.Next();
+}
+
+std::optional<std::pair<u32, u32>> ReadPpsIds(std::span<const u8> nal) {
+    const auto head = UnescapeNalHead(nal);
+    UeReader reader{head};
+    const auto pps_id = reader.Next();
+    const auto sps_id = reader.Next();
+    if (!pps_id || !sps_id) {
+        return std::nullopt;
+    }
+    return std::pair{*pps_id, *sps_id};
+}
+
+std::optional<u32> ReadSlicePpsId(std::span<const u8> nal) {
+    const auto head = UnescapeNalHead(nal);
+    UeReader reader{head};
+    if (!reader.Next() || !reader.Next()) {
+        return std::nullopt;
+    }
+    return reader.Next();
+}
+
 }
 
 void CollectVideoParameterSets(std::string_view mime, std::span<const u8> data,
@@ -133,7 +220,11 @@ void PrependVideoParameterSets(std::string_view mime, const std::vector<std::vec
     }
     bool has_sps = false;
     bool has_pps = false;
+    bool ids_known = true;
     size_t last_sps_end = 0;
+    std::vector<u32> packet_sps_ids;
+    std::vector<std::pair<u32, u32>> packet_pps_ids;
+    std::optional<u32> slice_pps_id;
     ForEachH264Nal(packet, [&](std::span<const u8> nal) {
         if (nal.empty()) {
             return;
@@ -142,12 +233,73 @@ void PrependVideoParameterSets(std::string_view mime, const std::vector<std::vec
         if (type == 7) {
             has_sps = true;
             last_sps_end = static_cast<size_t>(nal.data() - packet.data()) + nal.size();
+            if (const auto id = ReadSpsId(nal)) {
+                packet_sps_ids.push_back(*id);
+            } else {
+                ids_known = false;
+            }
         } else if (type == 8) {
             has_pps = true;
+            if (const auto ids = ReadPpsIds(nal)) {
+                packet_pps_ids.push_back(*ids);
+            } else {
+                ids_known = false;
+            }
+        } else if (type >= 1 && type <= 5 && !slice_pps_id) {
+            slice_pps_id = ReadSlicePpsId(nal);
         }
     });
-    if (has_sps && has_pps) {
+    const bool resolve_by_id = ids_known && slice_pps_id.has_value();
+    if (!resolve_by_id && has_sps && has_pps) {
         return;
+    }
+    std::vector<const std::vector<u8>*> add_sps;
+    std::vector<const std::vector<u8>*> add_pps;
+    if (resolve_by_id) {
+        std::optional<u32> needed_sps_id;
+        const auto in_packet = std::find_if(
+            packet_pps_ids.begin(), packet_pps_ids.end(),
+            [&](const std::pair<u32, u32>& ids) { return ids.first == *slice_pps_id; });
+        if (in_packet != packet_pps_ids.end()) {
+            needed_sps_id = in_packet->second;
+        } else {
+            for (auto it = sets.rbegin(); it != sets.rend(); ++it) {
+                if (it->empty() || (it->front() & 0x1F) != 8) {
+                    continue;
+                }
+                const auto ids = ReadPpsIds(*it);
+                if (ids && ids->first == *slice_pps_id) {
+                    add_pps.push_back(&*it);
+                    needed_sps_id = ids->second;
+                    break;
+                }
+            }
+        }
+        if (needed_sps_id &&
+            std::ranges::find(packet_sps_ids, *needed_sps_id) == packet_sps_ids.end()) {
+            for (auto it = sets.rbegin(); it != sets.rend(); ++it) {
+                if (it->empty() || (it->front() & 0x1F) != 7) {
+                    continue;
+                }
+                const auto id = ReadSpsId(*it);
+                if (id && *id == *needed_sps_id) {
+                    add_sps.push_back(&*it);
+                    break;
+                }
+            }
+        }
+    } else {
+        for (const auto& set : sets) {
+            if (set.empty()) {
+                continue;
+            }
+            const u8 type = set[0] & 0x1F;
+            if (type == 7 && !has_sps) {
+                add_sps.push_back(&set);
+            } else if (type == 8 && !has_pps) {
+                add_pps.push_back(&set);
+            }
+        }
     }
     const bool annex_b = IsAnnexB(packet);
     const auto append_set = [annex_b](std::vector<u8>& dst, const std::vector<u8>& set) {
@@ -162,16 +314,11 @@ void PrependVideoParameterSets(std::string_view mime, const std::vector<std::vec
     };
     std::vector<u8> prefix;
     std::vector<u8> after_sps;
-    for (const auto& set : sets) {
-        if (set.empty()) {
-            continue;
-        }
-        const u8 type = set[0] & 0x1F;
-        if (type == 7 && !has_sps) {
-            append_set(prefix, set);
-        } else if (type == 8 && !has_pps) {
-            append_set(has_sps ? after_sps : prefix, set);
-        }
+    for (const auto* set : add_sps) {
+        append_set(prefix, *set);
+    }
+    for (const auto* set : add_pps) {
+        append_set(has_sps ? after_sps : prefix, *set);
     }
     if (prefix.empty() && after_sps.empty()) {
         return;

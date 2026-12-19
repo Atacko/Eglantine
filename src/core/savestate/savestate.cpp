@@ -304,7 +304,17 @@ Result LoadFromBufferImpl(Core::System& system, std::span<const u8> file, bool f
                            "CoreTiming", spent.count() / 1'000'000);
         }
     }
-    ServiceState::FinishRestore();
+    bool finish_failed = false;
+    while (ServiceState::HasPendingFinish()) {
+        std::string finish_error;
+        if (!RunCatchingExceptions([] { ServiceState::FinishNextRestore(); }, finish_error)) {
+            LOG_CRITICAL(Core, "Save state finalization failed after apply: {}", finish_error);
+            finish_failed = true;
+        }
+    }
+    if (finish_failed) {
+        return Result::ApplyFailed;
+    }
     return Result::Success;
 }
 

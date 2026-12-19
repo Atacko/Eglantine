@@ -217,16 +217,27 @@ void KConditionVariable::Signal(u64 cv_key, s32 count) {
         auto it = m_tree.nfind_key({cv_key, -1});
         const auto rw = m_restore_waiters.empty() ? m_restore_waiters.end()
                                                   : m_restore_waiters.find(cv_key);
+        if (rw != m_restore_waiters.end()) {
+            for (auto& thread : GetCurrentProcess(m_system.Kernel()).GetThreadList()) {
+                const u64 tid = thread.GetThreadId();
+                for (auto& waiter : rw->second) {
+                    if (waiter.thread_id == tid) {
+                        waiter.priority = thread.GetPriority();
+                    }
+                }
+            }
+        }
         auto next_unsignaled = [&]() -> RestoreWaiter* {
             if (rw == m_restore_waiters.end()) {
                 return nullptr;
             }
+            RestoreWaiter* best = nullptr;
             for (auto& waiter : rw->second) {
-                if (!waiter.signaled) {
-                    return std::addressof(waiter);
+                if (!waiter.signaled && (best == nullptr || waiter.priority < best->priority)) {
+                    best = std::addressof(waiter);
                 }
             }
-            return nullptr;
+            return best;
         };
         while (count <= 0 || num_waiters < count) {
             const bool has_tree = (it != m_tree.end()) && (it->GetConditionVariableKey() == cv_key);

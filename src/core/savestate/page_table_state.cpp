@@ -735,6 +735,28 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
         return Result::Corrupt;
     }
 
+    {
+        const u64 heap_begin = sl.heap_region_start;
+        const u64 heap_end = heap_begin + sl.current_heap_size;
+        u64 covered = 0;
+        for (const auto& blk : saved.blocks) {
+            if (blk.MemoryState() != KMemoryState::Normal) {
+                continue;
+            }
+            const u64 lo = (std::max)(blk.address, heap_begin);
+            const u64 hi = (std::min)(blk.EndAddress(), heap_end);
+            if (lo < hi) {
+                covered += hi - lo;
+            }
+        }
+        if (covered != sl.current_heap_size) {
+            LOG_ERROR(Core,
+                      "Save state: saved heap blocks cover {:#x} of the {:#x}-byte heap",
+                      covered, sl.current_heap_size);
+            return Result::Corrupt;
+        }
+    }
+
     if (CollectStateIntervals(saved, KMemoryState::CodeData) !=
         CollectStateIntervals(current, KMemoryState::CodeData)) {
         LOG_ERROR(Core, "Save state: CodeData address intervals differ from current process");
@@ -780,9 +802,16 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
 
         if (True(attr & ImmutableLockAttributes) || blk.ipc_lock_count > 0 ||
             blk.device_use_count > 0) {
-            if (!HasIdenticalBlock(current, blk)) {
+            const auto cur_idx = FindIdenticalBlockIndex(current, blk);
+            if (!cur_idx) {
                 RecordUnsupported(unsupported, blk,
                                   "IPC-locked or device-shared block cannot be recreated");
+            } else if ((svc_state == Svc::MemoryState::Transferred ||
+                        svc_state == Svc::MemoryState::SharedTransferred) &&
+                       !TransferSourcesMatch(saved, plan, i, current, *cur_idx)) {
+                RecordUnsupported(unsupported, blk,
+                                  "device-shared TransferMemory mapping has a different backing "
+                                  "than current process");
             }
             continue;
         }
@@ -1011,7 +1040,13 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
 
         switch (svc_state) {
         case Svc::MemoryState::Free:
+            break;
         case Svc::MemoryState::CodeData:
+            if (True(attr & KMemoryAttribute::Locked)) {
+                RecordUnsupported(
+                    unsupported, blk,
+                    "current CodeData block holds a CodeMemory lock not in save state");
+            }
             break;
         case Svc::MemoryState::Normal:
             if (True(attr & KMemoryAttribute::Locked) && !plan.current_src_claimed[i]) {
@@ -1075,7 +1110,7 @@ Result ValidateSnapshot(KProcess& process, const Snapshot& saved, const Snapshot
 
 bool ReconcileAliasRegion(Kernel::KernelCore& kernel, KProcess& process,
                           KProcessPageTable& page_table, const Snapshot& saved,
-                          const Snapshot& current) {
+                          const Snapshot& current, bool map_pass) {
     const u64 alias_start = saved.layout.alias_region_start;
     const u64 alias_end = alias_start + saved.layout.alias_region_size;
     if (alias_start >= alias_end) {
@@ -1090,37 +1125,36 @@ bool ReconcileAliasRegion(Kernel::KernelCore& kernel, KProcess& process,
     };
 
     u64 pos = alias_start;
-    u64 unmap_start = 0;
-    u64 unmap_size = 0;
-    auto flush_unmap = [&]() {
-        if (unmap_size == 0) {
-            return true;
-        }
-        const auto res = page_table.UnmapPhysicalMemory(unmap_start, unmap_size);
-        unmap_size = 0;
-        return res.IsSuccess();
-    };
-    while (pos < alias_end) {
-        const auto cur_it = find_at(current, pos);
-        const auto sav_it = find_at(saved, pos);
-        const u64 next = (std::min)({alias_end, cur_it->EndAddress(), sav_it->EndAddress()});
-        const auto sav_state = sav_it->MemoryState();
-        if (cur_it->MemoryState() == KMemoryState::Normal &&
-            (sav_state == KMemoryState::Free || sav_state == KMemoryState::Stack)) {
+    if (!map_pass) {
+        u64 unmap_start = 0;
+        u64 unmap_size = 0;
+        auto flush_unmap = [&]() {
             if (unmap_size == 0) {
-                unmap_start = pos;
+                return true;
             }
-            unmap_size += (next - pos);
-        } else if (!flush_unmap()) {
-            return false;
+            const auto res = page_table.UnmapPhysicalMemory(unmap_start, unmap_size);
+            unmap_size = 0;
+            return res.IsSuccess();
+        };
+        while (pos < alias_end) {
+            const auto cur_it = find_at(current, pos);
+            const auto sav_it = find_at(saved, pos);
+            const u64 next = (std::min)({alias_end, cur_it->EndAddress(), sav_it->EndAddress()});
+            const auto sav_state = sav_it->MemoryState();
+            if (cur_it->MemoryState() == KMemoryState::Normal &&
+                (sav_state == KMemoryState::Free || sav_state == KMemoryState::Stack)) {
+                if (unmap_size == 0) {
+                    unmap_start = pos;
+                }
+                unmap_size += (next - pos);
+            } else if (!flush_unmap()) {
+                return false;
+            }
+            pos = next;
         }
-        pos = next;
-    }
-    if (!flush_unmap()) {
-        return false;
+        return flush_unmap();
     }
 
-    pos = alias_start;
     u64 map_start = 0;
     u64 map_size = 0;
     auto flush_map = [&]() {
@@ -1249,6 +1283,10 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
+    if (!ReconcileAliasRegion(kernel, process, page_table, saved, current, false)) {
+        return Result::LayoutMismatch;
+    }
+
     if (page_table.GetCurrentHeapSize() != saved.layout.current_heap_size) {
         KProcessAddress unused{};
         if (page_table.SetHeapSize(std::addressof(unused), saved.layout.current_heap_size)
@@ -1257,7 +1295,7 @@ Result ApplySnapshot(Kernel::KernelCore& kernel, KProcess& process, const Snapsh
         }
     }
 
-    if (!ReconcileAliasRegion(kernel, process, page_table, saved, current)) {
+    if (!ReconcileAliasRegion(kernel, process, page_table, saved, current, true)) {
         return Result::LayoutMismatch;
     }
 

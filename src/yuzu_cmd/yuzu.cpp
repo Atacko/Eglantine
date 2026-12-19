@@ -1224,7 +1224,8 @@ static void RunSaveStateTest(Core::System& system) {
     const auto loaded = load_ran ? system.ReadSaveState(request->second) : saved;
     const auto end = std::chrono::steady_clock::now();
     std::error_code error;
-    const auto size = load_ran ? std::filesystem::file_size(request->second, error) : 0;
+    const bool written = load_ran || saved == Core::SaveState::Result::SyncFailed;
+    const auto size = written ? std::filesystem::file_size(request->second, error) : 0;
     LOG_INFO(Frontend, "Save state test at present {}: save {} ({} ms, {} bytes), load {} ({} ms)",
              Core::g_nx2_present_count.load(), Core::SaveState::ResultToString(saved),
              std::chrono::duration_cast<std::chrono::milliseconds>(mid - start).count(),

@@ -108,26 +108,31 @@ void SyncpointManager::AdvanceForSaveState(u32 syncpoint_id, u32 guest_value, u3
         }
     };
     const auto advance = [&](std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
-                             std::list<RegisteredAction>& actions, u32 value) {
+                             std::list<RegisteredAction>& actions, u32 value,
+                             std::optional<u32> mirrored_id) {
         const u32 from = syncpoint.load(std::memory_order_relaxed);
         if (from == value) {
             return;
         }
         if (value < from) {
-            run_due(actions, std::numeric_limits<u32>::max());
+            constexpr u32 PreWrap = std::numeric_limits<u32>::max();
+            if (mirrored_id && guest_mirror) {
+                guest_mirror(*mirrored_id, PreWrap);
+            }
+            syncpoint.store(PreWrap, std::memory_order_release);
+            run_due(actions, PreWrap);
+        }
+        if (mirrored_id && guest_mirror) {
+            guest_mirror(*mirrored_id, value);
         }
         syncpoint.store(value, std::memory_order_release);
         run_due(actions, value);
         wait_cv.notify_all();
     };
-    if (guest_mirror &&
-        syncpoints_guest[syncpoint_id].load(std::memory_order_relaxed) != guest_value) {
-        guest_mirror(syncpoint_id, guest_value);
-    }
     advance(syncpoints_guest[syncpoint_id], wait_guest_cv, guest_action_storage[syncpoint_id],
-            guest_value);
+            guest_value, syncpoint_id);
     advance(syncpoints_host[syncpoint_id], wait_host_cv, host_action_storage[syncpoint_id],
-            host_value);
+            host_value, std::nullopt);
 }
 
 void SyncpointManager::IncrementHost(u32 syncpoint_id) {

@@ -706,6 +706,9 @@ Result System::Update(std::span<const u8> input, std::span<u8> performance, std:
         info_updater.UpdateMixes(mix_context, mix_buffer_count, effect_context, splitter_context);
     if (result.IsError()) {
         LOG_ERROR(Service_Audio, "Failed to update Mixes!");
+        if (replayed_mixes) {
+            static_cast<void>(SortReplayedMixes());
+        }
         return result;
     }
 

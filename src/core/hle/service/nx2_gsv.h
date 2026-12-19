@@ -3365,13 +3365,12 @@ public:
         bool start = false;
         {
             std::scoped_lock lk{m_mutex};
-            if (m_pending_worker_start && !m_quit && !m_worker.joinable()) {
-                m_pending_worker_start = false;
-                start = true;
-            }
+            start = m_pending_worker_start && !m_quit && !m_worker.joinable();
         }
         if (start) {
             m_worker = std::thread{[this] { DecodeLoop(); }};
+            std::scoped_lock lk{m_mutex};
+            m_pending_worker_start = false;
         }
     }
 

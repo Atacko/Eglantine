@@ -174,6 +174,7 @@ struct SaveStateAccess {
         std::array<u8, 8> bound{};
         std::array<PendingUpload, 3> uploads{};
         Engines::Maxwell3D::RootTables root_tables{};
+        u8 execute_on = 1;
     };
 
     static bool WriteChannel(Core::System& system, Control::ChannelState& channel, Archive& ar,
@@ -241,6 +242,8 @@ struct SaveStateAccess {
         ar.Do(root.offset);
         u8 loaded = root.loaded ? 1 : 0;
         ar.Do(loaded);
+        u8 execute_on = m3d.execute_on ? 1 : 0;
+        ar.Do(execute_on);
         if (!ar.Ok()) {
             error = ar.Error();
             return false;
@@ -288,12 +291,19 @@ struct SaveStateAccess {
             ar.Do(decoded.root_tables.offset);
             ar.Do(loaded);
         }
+        if (version >= 4) {
+            ar.Do(decoded.execute_on);
+        }
         if (!ar.Ok()) {
             error = ar.Error();
             return false;
         }
         if (ar.Remaining() != 0) {
             error = "channel state has trailing data";
+            return false;
+        }
+        if (decoded.execute_on > 1) {
+            error = "the 3D conditional render state is damaged";
             return false;
         }
         if (version >= 3) {
@@ -403,6 +413,7 @@ struct SaveStateAccess {
         ApplyUpload(compute.upload_state, decoded.uploads[1]);
         ApplyUpload(payload.kepler_memory.upload_state, decoded.uploads[2]);
         m3d.root_tables = decoded.root_tables;
+        m3d.execute_on = decoded.execute_on != 0;
         m3d.dirty.flags.set();
         m3d.dirty.pipeline_state_dirty = true;
     }

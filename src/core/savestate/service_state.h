@@ -41,7 +41,8 @@ private:
 
 [[nodiscard]] u32 MayCreateTimingEventCount(std::string_view name);
 [[nodiscard]] std::optional<u64> ExpectedTimingEvents(std::string_view name);
-void FinishRestore();
+[[nodiscard]] bool HasPendingFinish();
+void FinishNextRestore();
 void ClearValidated();
 
 }

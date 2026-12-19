@@ -787,7 +787,7 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
     node_by_id.reserve(snapshot.creation_nodes.size());
     u32 audio_out_events = 0;
     u32 audsmx_events = 0;
-    u32 nx2_vi2_events = 0;
+    std::unordered_set<u32> vi2_sessions;
     u32 gsv_syncpt_events = 0;
     u32 vdec_events = 0;
     u32 needed_sessions = 0;
@@ -811,7 +811,7 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
         if (n.name == "nx2:vi2" && n.kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
             n.request.is_tipc != 0 &&
             (n.request.command_id == 31 || n.request.command_id == 32)) {
-            ++nx2_vi2_events;
+            vi2_sessions.insert(n.parent_node_id);
         }
         if (n.kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
             n.request.is_tipc != 0 && n.request.command_id == 204 &&
@@ -1061,6 +1061,16 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
                           d.object_id, d.node_id, g.group_id);
                 return Result::LayoutMismatch;
             }
+            if (const auto* dnode = node_by_id[d.node_id];
+                !is_session_node(dnode) &&
+                !(dnode->kind == static_cast<u8>(Service::CreationKind::IpcCommand) &&
+                  dnode->result_kind == static_cast<u8>(Service::IpcResultKind::DomainObject))) {
+                LOG_ERROR(Core,
+                          "Save state: SVCI domain object {} (node {}) does not produce a handler "
+                          "for group {}",
+                          d.object_id, d.node_id, g.group_id);
+                return Result::LayoutMismatch;
+            }
             if (g.is_domain != 0 &&
                 !domain_handlers.emplace(d.object_id, d.handler_name).second) {
                 LOG_ERROR(Core, "Save state: SVCI domain object {} is repeated for group {}",
@@ -1207,7 +1217,7 @@ Result ValidateSnapshot(Core::System& system, const ServiceInventorySnapshot& sn
             .sessions = std::move(validated_sessions),
             .audio_out_events = audio_out_events,
             .audsmx_events = audsmx_events,
-            .nx2_vi2_events = nx2_vi2_events,
+            .nx2_vi2_events = static_cast<u32>(vi2_sessions.size()),
             .gsv_syncpt_events = gsv_syncpt_events,
             .vdec_events = vdec_events,
         };
@@ -1227,10 +1237,24 @@ struct RebuiltNodeState {
 
 Result ReplayOneCommand(Core::System& system, Kernel::KProcess* process,
                         Kernel::KThread* cur_thread, RebuiltNodeState& target_state,
-                        const SavedIpcRequest& sreq, Service::HLERequestContext& ctx) {
+                        const SavedIpcRequest& sreq, Service::HLERequestContext& ctx,
+                        bool is_setup) {
     if (!target_state.handler || !target_state.session_mgr) {
         LOG_ERROR(Core, "Save state: SVCI replay target missing handler or manager");
         return Result::LayoutMismatch;
+    }
+    {
+        const std::string_view rebuilt_name{target_state.handler->HandlerName()};
+        const bool allowed =
+            is_setup ? Service::IsSetupCommandForTracking(rebuilt_name, sreq.command_id,
+                                                          sreq.is_tipc != 0)
+                     : Service::IsReplayableCreationCommand(rebuilt_name, sreq.command_id,
+                                                            sreq.is_tipc != 0);
+        if (!allowed) {
+            LOG_ERROR(Core, "Save state: SVCI replay of cmd {} is not allowed on rebuilt handler {}",
+                      sreq.command_id, rebuilt_name);
+            return Result::Unsupported;
+        }
     }
 
     auto& kernel = system.Kernel();
@@ -1412,7 +1436,7 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
             Service::HLERequestContext ctx{kernel, process->GetMemory(), st.server_session,
                                           app_thread};
             if (const Result r = ReplayOneCommand(system, process, app_thread, st,
-                                                  setups[st.setup_applied], ctx);
+                                                  setups[st.setup_applied], ctx, true);
                 r != Result::Success) {
                 return r;
             }
@@ -1575,7 +1599,7 @@ Result ApplySnapshot(Core::System& system, const ServiceInventorySnapshot& snaps
             if (!reuse) {
                 last_replay.reset();
                 if (const Result rr = ReplayOneCommand(system, process, app_thread, parent_st,
-                                                       n.request, ctx);
+                                                       n.request, ctx, false);
                     rr != Result::Success) {
                     return rr;
                 }

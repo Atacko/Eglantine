@@ -1219,8 +1219,13 @@ bool IsBootableCandidate(Core::System& system, const FileSys::VirtualFilesystem&
         return false;
     }
     if (file_type == Loader::FileType::NCA) {
-        if (Loader::IdentifyFile(file) != Loader::FileType::NCA) {
-            return true;
+        const auto candidate_type = Loader::IdentifyFile(file);
+        if (candidate_type != Loader::FileType::NCA) {
+            if (!Loader::IsContainerType(candidate_type)) {
+                return true;
+            }
+            return HasBootableApplicationProgram(file, candidate_type, launch_program_id,
+                                                 launch_program_index, program_id);
         }
         const FileSys::NCA nca{file};
         if (nca.GetStatus() != Loader::ResultStatus::Success ||

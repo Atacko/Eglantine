@@ -5,7 +5,9 @@
 #include <array>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -227,6 +229,29 @@ bool ValidateAudioOutLayout(Archive& ar, u32 version) {
         return false;
     }
     return true;
+}
+
+bool BlobKindMatchesHandler(u32 kind, std::string_view name) {
+    switch (kind) {
+    case ServiceBlobs::KindNx2Vi2:
+        return name == "nx2:vi2";
+    case ServiceBlobs::KindNx2Gpu:
+        return name == "nx2:gpu";
+    case ServiceBlobs::KindNx2Syncpt:
+        return name == "nx2:syncpt";
+    case ServiceBlobs::KindAudioOut:
+        return name == "IAudioOut";
+    case ServiceBlobs::KindNx2Gsv:
+        return name == "nx2:gsv";
+    case ServiceBlobs::KindAudioDevice:
+        return name == "IAudioDevice";
+    case ServiceBlobs::KindNx2Video:
+        return name == "nx2:vdecsvc" || name == "nx2:vdec" || name == "nx2:vdec2";
+    case ServiceBlobs::KindAudioRenderer:
+        return name == "IAudioRenderer";
+    default:
+        return false;
+    }
 }
 
 bool ValidateBlob(const Snapshot& snapshot, const SavedBlob& blob, Validated& out) {
@@ -461,7 +486,18 @@ Result ValidateSnapshot(Core::System& system, const Snapshot& snapshot) {
     const auto client_token = Kernel::KClientSession::GetStaticTypeObj().GetClassToken();
     Validated validated{};
     std::unordered_set<u32> claimed;
+    std::set<std::pair<u32, u32>> bound;
     for (const auto& blob : snapshot.blobs) {
+        if (!bound.emplace(blob.handle, blob.object_id).second) {
+            LOG_ERROR(Core, "Save state: SVST has two states for handle {:#x} object {}",
+                      blob.handle, blob.object_id);
+            return Result::Corrupt;
+        }
+        if (!BlobKindMatchesHandler(blob.kind, blob.handler_name)) {
+            LOG_ERROR(Core, "Save state: SVST blob kind {} does not belong to handler {}",
+                      blob.kind, blob.handler_name);
+            return Result::Corrupt;
+        }
         if (!ServiceInventory::HasValidatedHandle(blob.handle, client_token, "KClientSession")) {
             LOG_ERROR(Core,
                       "Save state: SVST state of {} belongs to handle {:#x}, which SVCI does not "
@@ -565,9 +601,15 @@ Result ApplySnapshot(Core::System& system, const Snapshot& snapshot) {
 
     std::vector<Service::SessionRequestHandlerPtr> pending_finish;
     pending_finish.reserve(snapshot.blobs.size());
+    std::unordered_set<const Service::SessionRequestHandler*> bound_handlers;
     for (const auto& blob : snapshot.blobs) {
         bool is_domain = false;
         auto handler = FindHandler(system, blob.handle, blob.object_id, is_domain);
+        if (handler && !bound_handlers.insert(handler.get()).second) {
+            LOG_ERROR(Core, "Save state: SVST handle {:#x} object {} is saved twice",
+                      blob.handle, blob.object_id);
+            return Result::LayoutMismatch;
+        }
         if (!handler) {
             LOG_ERROR(Core, "Save state: SVST handle {:#x} object {} has no handler after SVCI",
                       blob.handle, blob.object_id);
@@ -679,7 +721,17 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
     std::vector<Change> restores;
     u32 unchanged = 0;
     u32 kept = 0;
+    std::set<std::pair<u32, u32>> bound;
+    std::unordered_set<const Service::SessionRequestHandler*> bound_handlers;
     for (const auto& saved : snapshot.blobs) {
+        if (!bound.emplace(saved.handle, saved.object_id).second ||
+            !BlobKindMatchesHandler(saved.kind, saved.handler_name)) {
+            LOG_ERROR(Core,
+                      "Save state: SVST same-boot load refused: state of {} (handle {:#x} object "
+                      "{}) is duplicated or has the wrong kind",
+                      saved.handler_name, saved.handle, saved.object_id);
+            return Result::Corrupt;
+        }
         const auto live = std::ranges::find(now, key(saved), key);
         if (live != now.end() && live->handler_name == saved.handler_name &&
             live->kind == saved.kind && live->data == saved.data &&
@@ -696,6 +748,12 @@ Result LoadSameBoot(Core::System& system, const Snapshot& snapshot, const LoadCo
             LOG_ERROR(Core, "Save state: SVST same-boot load refused: {} (handle {:#x}) is gone",
                       saved.handler_name, saved.handle);
             return Result::Unsupported;
+        }
+        if (!bound_handlers.insert(handler.get()).second) {
+            LOG_ERROR(Core,
+                      "Save state: SVST same-boot load refused: {} (handle {:#x}) is saved twice",
+                      saved.handler_name, saved.handle);
+            return Result::Corrupt;
         }
         if (saved.kind == ServiceBlobs::KindNx2Vi2) {
             ServiceBlobs::Nx2Vi2State saved_state{};
@@ -986,15 +1044,22 @@ std::optional<u64> ExpectedTimingEvents(std::string_view name) {
     return g_validated->vi2_releases;
 }
 
-void FinishRestore() {
-    std::vector<Service::SessionRequestHandlerPtr> pending;
+bool HasPendingFinish() {
+    std::scoped_lock lk{g_validated_mutex};
+    return !g_pending_finish.empty();
+}
+
+void FinishNextRestore() {
+    Service::SessionRequestHandlerPtr handler;
     {
         std::scoped_lock lk{g_validated_mutex};
-        pending.swap(g_pending_finish);
+        if (g_pending_finish.empty()) {
+            return;
+        }
+        handler = std::move(g_pending_finish.front());
+        g_pending_finish.erase(g_pending_finish.begin());
     }
-    for (const auto& handler : pending) {
-        handler->FinishSaveStateRestore();
-    }
+    handler->FinishSaveStateRestore();
 }
 
 void ClearValidated() {

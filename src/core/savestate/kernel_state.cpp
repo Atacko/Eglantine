@@ -237,10 +237,16 @@ std::pair<WaitKind, bool> ClassifyWait(Kernel::ThreadState state,
         return {WaitKind::WaitSynchronization, true};
     case Kernel::Svc::SvcId::ArbitrateLock:
         return {WaitKind::ArbitrateLock, true};
-    case Kernel::Svc::SvcId::WaitForAddress:
-        return {WaitKind::WaitForAddress,
-                static_cast<Kernel::Svc::ArbitrationType>(svc.args[1]) !=
-                    Kernel::Svc::ArbitrationType::DecrementAndWaitIfLessThan};
+    case Kernel::Svc::SvcId::WaitForAddress: {
+        switch (static_cast<Kernel::Svc::ArbitrationType>(static_cast<u32>(svc.args[1]))) {
+        case Kernel::Svc::ArbitrationType::WaitIfLessThan:
+        case Kernel::Svc::ArbitrationType::WaitIfEqual:
+        case Kernel::Svc::ArbitrationType::WaitIfEqual64:
+            return {WaitKind::WaitForAddress, true};
+        default:
+            return {WaitKind::WaitForAddress, false};
+        }
+    }
     case Kernel::Svc::SvcId::SleepThread:
         return {WaitKind::SleepThread, true};
     case Kernel::Svc::SvcId::SendSyncRequest:
@@ -529,8 +535,14 @@ void ApplyGuestSuspendMask(Kernel::KernelCore& kernel, Kernel::KThread* thread,
     }
 }
 
+u64 EffectiveAllowedCoreMask(const Kernel::KProcess& process) {
+    constexpr u64 low = (1ULL << Core::Hardware::NUM_CPU_CORES) - 1;
+    const u64 process_mask = process.GetCoreMask();
+    return process_mask | (process_mask & low) | ((process_mask >> Core::Hardware::NUM_CPU_CORES) & low);
+}
+
 s32 PickValidInitialCore(const Kernel::KProcess& process, u64 affinity_mask, s32 ideal_core) {
-    const u64 valid_mask = affinity_mask & process.GetCoreMask();
+    const u64 valid_mask = affinity_mask & EffectiveAllowedCoreMask(process);
     if (ideal_core >= 0 && ideal_core < static_cast<s32>(Core::Hardware::NumVirtualCores) &&
         ((1ULL << ideal_core) & valid_mask) != 0) {
         return ideal_core;
@@ -550,8 +562,8 @@ s32 PickValidTerminatedPriority(const Kernel::KProcess& process) {
 }
 
 bool ValidateCoreAndAffinity(const Kernel::KProcess& process, const SavedThreadRecord& rec) {
-    const u64 process_mask = process.GetCoreMask();
-    if (rec.virtual_affinity_mask == 0 || (rec.virtual_affinity_mask & process_mask) == 0) {
+    const u64 process_mask = EffectiveAllowedCoreMask(process);
+    if (rec.virtual_affinity_mask == 0 || (rec.virtual_affinity_mask & ~process_mask) != 0) {
         return false;
     }
     if (rec.virtual_ideal_core_id == Kernel::Svc::IdealCoreDontCare) {
@@ -1468,7 +1480,9 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                 thread->SetCvWaitRestorePending(static_cast<WaitKind>(rec.wait_kind) ==
                                                 WaitKind::WaitProcessWideKeyAtomic);
                 if (static_cast<WaitKind>(rec.wait_kind) == WaitKind::WaitProcessWideKeyAtomic) {
-                    process->GetConditionVariableForSaveState().AddSaveStateRestoreWaiter(rec.svc_args[1], rec.thread_id, rec.priority);
+                    process->GetConditionVariableForSaveState().AddSaveStateRestoreWaiter(
+                        is_64bit ? rec.svc_args[1] : static_cast<u32>(rec.svc_args[1]),
+                        rec.thread_id, rec.priority);
                 }
 
                 for (size_t core = 0; core < Core::Hardware::NUM_CPU_CORES; ++core) {
@@ -1658,7 +1672,9 @@ Result Load(Core::System& system, Archive& ar, u32 version, const LoadContext& c
                     raw_thread->SetCvWaitRestorePending(static_cast<WaitKind>(rec.wait_kind) ==
                                                           WaitKind::WaitProcessWideKeyAtomic);
                     if (static_cast<WaitKind>(rec.wait_kind) == WaitKind::WaitProcessWideKeyAtomic) {
-                        process->GetConditionVariableForSaveState().AddSaveStateRestoreWaiter(rec.svc_args[1], rec.thread_id, rec.priority);
+                        process->GetConditionVariableForSaveState().AddSaveStateRestoreWaiter(
+                        is_64bit ? rec.svc_args[1] : static_cast<u32>(rec.svc_args[1]),
+                        rec.thread_id, rec.priority);
                     }
                 }
                 ApplyGuestSuspendMask(kernel, raw_thread, rec.suspend_request_mask);

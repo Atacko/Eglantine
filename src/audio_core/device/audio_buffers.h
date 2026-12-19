@@ -309,11 +309,9 @@ public:
         static_assert(std::is_trivially_copyable_v<AudioBuffer>);
         std::scoped_lock l{lock};
         if (!ar.IsReading()) {
-            if (!ActiveAudioBufferSizesFit(buffers, static_cast<s32>(append_limit),
-                                           registered_index, registered_count) ||
-                !ActiveAudioBufferSizesFit(buffers, static_cast<s32>(append_limit), appended_index,
-                                           appended_count)) {
-                ar.Fail("audio buffer size exceeds the supported bound");
+            if (!ValidateAudioBufferRingState(buffers, released_index, released_count,
+                                              registered_index, registered_count, appended_index,
+                                              appended_count, append_limit, append_limit, ar)) {
                 return;
             }
             ar.DoBytes(buffers.data(), sizeof(buffers));
