@@ -203,11 +203,19 @@ menu order. Set the count to the number of populated entries for your profile.
 `boot` runs before recording. Use `{"wait_s": 5}` for a wall-clock delay,
 `{"steps": [{"frames": 12, "buttons": ["A"]}]}` for controller input,
 `{"min_luma": 0.3}` or `{"max_luma": 0.12}` for brightness checkpoints, or
-`{"wait_text": "Camera"}` to wait for text in a screenshot. The last three
-support `timeout_s`. A text checkpoint may also include `steps` to replay
-between unsuccessful checks, for example to advance tutorial dialogue.
+`{"wait_text": "Camera"}` to wait for text in a screenshot. The luma, text and
+screen checkpoints support `timeout_s`. A text checkpoint may also include
+`steps` to replay between unsuccessful checks, for example to advance tutorial
+dialogue.
 `{"wait_menu": "Single Player"}` reads stylized menu panels with OCR and
 fuzzy matching, for screens `wait_text` cannot read.
+`{"wait_screen": "shots/menu.png", "crop": [240, 240, 400, 335]}` waits for a
+cropped region of a 640×360 screenshot to match a reference crop without OCR:
+it masks pixels brighter than 150, compares the masks by intersection over
+union, and accepts at 0.85 by default; add `"match": 0.9` to change the
+threshold. `crop` is `[left, top, right, bottom]` in 640×360 coordinates and
+`wait_screen` is resolved relative to the suite manifest. Use it for
+image-based menu checkpoints where Tesseract is unavailable or unreliable.
 `{"select_course": "Rainbow Road"}` drives the Mario Kart World map to a
 calibrated course and verifies its card. `{"calibrate": true}` sweeps the map
 and rewrites the course table; the calibration suite uses it.
