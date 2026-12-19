@@ -468,6 +468,7 @@ struct Recorder::Impl {
     Impl(GuestMemory& memory_, Sink& sink_);
 
     GuestMemory& memory;
+    std::atomic<u32> window_origin{0};
     Sink& sink;
     AtomicStats stats;
 

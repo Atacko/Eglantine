@@ -26,6 +26,8 @@ add_library(core STATIC
     core_timing.h
     cpu_manager.cpp
     cpu_manager.h
+    det_mode.cpp
+    det_mode.h
     launch_params.cpp
     launch_params.h
     savestate/core_timing_state.cpp
@@ -70,6 +72,8 @@ add_library(core STATIC
     debugger/debugger.cpp
     debugger/debugger.h
     debugger/debugger_interface.h
+    debugger/det_log.cpp
+    debugger/det_log.h
     debugger/gdbstub.cpp
     debugger/gdbstub.h
     debugger/gdbstub_arch.cpp
@@ -1133,6 +1137,7 @@ add_library(core STATIC
     hle/service/nx2_streamplay.h
     hle/service/nx2_stub_interface.h
     hle/service/nx2_gsv.h
+    hle/service/nx2_present.h
     hle/service/nx2_movie_pacing.h
     hle/service/nx2_video_input_queue.h
     hle/service/nx2_video_ready.h

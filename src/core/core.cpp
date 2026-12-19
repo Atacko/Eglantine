@@ -27,6 +27,7 @@
 #include "core/arm/debug.h"
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
+#include "core/det_mode.h"
 #include "core/savestate/enabled.h"
 #include "core/savestate/savestate.h"
 #include "core/debugger/debugger.h"
@@ -51,6 +52,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_scheduler.h"
 #include "core/hle/kernel/k_thread.h"
+#include "core/hle/kernel/k_worker_task_manager.h"
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/physical_core.h"
 #include "core/hle/nvn/bridge.h"
@@ -267,7 +269,8 @@ struct System::Impl {
         const auto posix_time = std::chrono::system_clock::now().time_since_epoch();
         const s64 current_time =
             std::chrono::duration_cast<std::chrono::seconds>(posix_time).count();
-        const s64 target_time = current_time + time_offset;
+        const auto det_time = Core::Det::WallSeconds(system);
+        const s64 target_time = det_time ? *det_time : current_time + time_offset;
         const u64 new_time = static_cast<u64>((std::max<s64>)(0, target_time));
 
         Service::PSC::Time::SystemClockContext context{};
@@ -524,6 +527,8 @@ struct System::Impl {
         host1x_core.reset();
         perf_stats.reset();
         cpu_manager.Shutdown();
+        kernel.WorkerTaskManager().ReleaseDeterministicTasks(kernel);
+        Core::Det::Shutdown();
         Core::NvnHle::Hle::Runtime::Instance().Release();
         debugger.reset();
         kernel.Shutdown();

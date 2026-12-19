@@ -25,6 +25,7 @@
 #include "common/settings_enums.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#include "core/det_mode.h"
 #include "core/frontend/emu_window.h"
 #include "core/frontend/graphics_context.h"
 #include "core/gpu_dirty_memory_manager.h"
@@ -189,15 +190,25 @@ struct GPU::Impl {
         return current_sync_fence.load(std::memory_order_relaxed);
     }
 
-    void WaitForSyncOperation(const u64 fence) {
+    void CancelSyncOperations() {
+        std::scoped_lock lck{sync_request_mutex};
+        sync_requests_cancelled = true;
+        sync_request_cv.notify_all();
+    }
+
+    bool WaitForSyncOperation(const u64 fence) {
+        Core::Det::GpuWaitPoint(system, "sync-operation");
         std::unique_lock lck{sync_request_mutex};
-        sync_request_cv.wait(lck, [this, fence] { return CurrentSyncRequestFence() >= fence; });
+        sync_request_cv.wait(lck, [this, fence] {
+            return CurrentSyncRequestFence() >= fence || sync_requests_cancelled;
+        });
+        return CurrentSyncRequestFence() >= fence;
     }
 
     void WaitForIdle() {
         const u64 fence = RequestSyncOperation([] {});
         gpu_thread.TickGPU(is_async);
-        WaitForSyncOperation(fence);
+        static_cast<void>(WaitForSyncOperation(fence));
     }
 
     void TickWork() {
@@ -248,12 +259,14 @@ struct GPU::Impl {
 
     void Start() {
         Settings::UpdateGPUAccuracy();
-        gpu_thread.StartThread(*renderer, renderer->Context(), scheduler);
+        gpu_thread.StartThread(*renderer, renderer->Context(), scheduler,
+                               [this] { CancelSyncOperations(); });
     }
 
     void NotifyShutdown() {
         shutting_down.store(true, std::memory_order_relaxed);
         gpu_thread.NotifyShutdown();
+        CancelSyncOperations();
         std::unique_lock lk{sync_mutex};
         sync_cv.notify_all();
     }
@@ -269,16 +282,22 @@ struct GPU::Impl {
         cpu_context->DoneCurrent();
     }
 
+    std::chrono::nanoseconds VideoClockNow() const {
+        if (Core::Det::ModeActive()) {
+            return system.CoreTiming().GetGlobalTimeNs();
+        }
+        return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch());
+    }
+
     void RecordNx2VideoFrame() {
-        last_video_frame.store(std::chrono::steady_clock::now().time_since_epoch().count(),
-                               std::memory_order_relaxed);
+        last_video_frame.store(VideoClockNow().count(), std::memory_order_relaxed);
     }
 
     bool IsNx2VideoPlaying() const {
         const auto last_frame = last_video_frame.load(std::memory_order_relaxed);
         return last_frame != 0 &&
-               std::chrono::steady_clock::now().time_since_epoch() -
-                       std::chrono::steady_clock::duration{last_frame} <
+               VideoClockNow() - std::chrono::nanoseconds{last_frame} <
                    std::chrono::milliseconds{500};
     }
 
@@ -355,7 +374,9 @@ struct GPU::Impl {
             }
         });
         gpu_thread.TickGPU(is_async);
-        WaitForSyncOperation(fence);
+        if (!WaitForSyncOperation(fence)) {
+            return {};
+        }
         if (readback_stats) {
             const auto elapsed = std::chrono::duration_cast<Micros>(Clock::now() - started);
             cpu_wait_us.fetch_add(elapsed.count(), std::memory_order_relaxed);
@@ -379,7 +400,9 @@ struct GPU::Impl {
                     rasterizer->OnCacheInvalidation(addr, size);
                 });
                 gpu_thread.TickGPU(is_async);
-                WaitForSyncOperation(fence);
+                if (!WaitForSyncOperation(fence)) {
+                    return;
+                }
             }
             return;
         }
@@ -443,18 +466,20 @@ struct GPU::Impl {
         if (shutting_down.load(std::memory_order_relaxed)) {
             return;
         }
-        WaitForSyncOperation(fence);
+        static_cast<void>(WaitForSyncOperation(fence));
     }
 
     std::vector<u8> GetAppletCaptureBuffer() {
-        std::vector<u8> out;
+        auto out = std::make_shared<std::vector<u8>>();
 
         const auto wait_fence =
-            RequestSyncOperation([&] { out = renderer->GetAppletCaptureBuffer(); });
+            RequestSyncOperation([this, out] { *out = renderer->GetAppletCaptureBuffer(); });
         gpu_thread.TickGPU(is_async);
-        WaitForSyncOperation(wait_fence);
+        if (!WaitForSyncOperation(wait_fence)) {
+            return {};
+        }
 
-        return out;
+        return std::move(*out);
     }
 
     Core::System& system;
@@ -494,6 +519,7 @@ struct GPU::Impl {
     std::atomic<size_t> pending_map_count{};
     std::mutex sync_request_mutex;
     std::condition_variable sync_request_cv;
+    bool sync_requests_cancelled{};
 
     const bool is_async;
 
@@ -580,7 +606,7 @@ u64 GPU::CurrentSyncRequestFence() const {
     return impl->CurrentSyncRequestFence();
 }
 
-void GPU::WaitForSyncOperation(u64 fence) {
+bool GPU::WaitForSyncOperation(u64 fence) {
     return impl->WaitForSyncOperation(fence);
 }
 

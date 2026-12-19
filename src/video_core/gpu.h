@@ -147,7 +147,7 @@ public:
 
     [[nodiscard]] u64 CurrentSyncRequestFence() const;
 
-    void WaitForSyncOperation(u64 fence);
+    [[nodiscard]] bool WaitForSyncOperation(u64 fence);
 
     void WaitForIdle();
 

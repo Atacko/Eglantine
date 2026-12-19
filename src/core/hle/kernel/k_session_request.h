@@ -7,8 +7,12 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <functional>
 
 #include "common/intrusive_list.h"
+
+#include "core/det_mode.h"
 
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/k_event.h"
@@ -189,6 +193,7 @@ public:
         m_event = event;
         m_address = address;
         m_size = size;
+        m_det_tracked.store(false, std::memory_order_relaxed);
 
         m_thread->Open(kernel);
         if (m_event != nullptr) {
@@ -221,6 +226,25 @@ public:
 
     void ClearThread() {
         m_thread = nullptr;
+    }
+
+    bool SetDetTracked(u64 client_thread_id) {
+        if (!Core::Det::HostRequestQueued(this, client_thread_id)) {
+            return false;
+        }
+        m_det_tracked.store(true, std::memory_order_relaxed);
+        return true;
+    }
+
+    bool DetHandOffReply(std::function<void()>&& apply) {
+        return Core::Det::g_mode_requested && m_det_tracked.exchange(false, std::memory_order_acq_rel) &&
+               Core::Det::HostReplyReady(this, std::move(apply));
+    }
+
+    void DetUntrack() {
+        if (Core::Det::g_mode_requested && m_det_tracked.exchange(false, std::memory_order_acq_rel)) {
+            Core::Det::HostRequestDone(this);
+        }
     }
     void ClearEvent() {
         m_event = nullptr;
@@ -292,6 +316,7 @@ public:
 
 private:
     void Finalize(KernelCore& kernel) override {
+        this->DetUntrack();
         m_mappings.Finalize();
         if (m_thread) {
             m_thread->Close(kernel);
@@ -311,6 +336,7 @@ private:
     KEvent* m_event{};
     uintptr_t m_address{};
     size_t m_size{};
+    std::atomic<bool> m_det_tracked{};
 };
 
 }

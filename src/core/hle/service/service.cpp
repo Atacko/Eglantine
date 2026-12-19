@@ -27,6 +27,7 @@
 #include "common/settings.h"
 #include "core/arm/debug.h"
 #include "core/core.h"
+#include "core/debugger/det_log.h"
 #include "core/debugger/trace_hooks.h"
 #include "core/hle/ipc.h"
 #include "core/hle/kernel/k_client_session.h"
@@ -423,7 +424,8 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
     const auto guard = LockService();
     const auto ipc_hook = Core::Trace::g_ipc_hook.load(std::memory_order_relaxed);
     std::array<u32, 16> request_words{};
-    if (ipc_hook != nullptr) {
+    const bool det = Core::Det::Enabled();
+    if (ipc_hook != nullptr || det) {
         std::memcpy(request_words.data(), ctx.CommandBuffer(), sizeof(request_words));
     }
 
@@ -449,6 +451,9 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
             saved_domain_obj_id = ctx.GetDomainMessageHeader().object_id;
         }
     }
+    if (det) {
+        ctx.ResetDetOutputHash();
+    }
     SCOPE_EXIT {
         const auto* cmd_buf = ctx.CommandBuffer();
         u32 result_word = 0;
@@ -464,6 +469,12 @@ Result ServiceFrameworkBase::HandleSyncRequest(Kernel::KServerSession& session,
             }
         }
         CountRequest(service_name, ctx.GetCommand(), type, result_word);
+        if (det) {
+            const u64 buffers = ctx.GetDetOutputHash();
+            Core::Det::OnIpc(system, ctx.GetThread(), service_name, ctx.GetCommand(), type,
+                             result_word, request_words, std::span<const u32>{cmd_buf, 16},
+                             buffers);
+        }
         if (ipc_hook != nullptr) {
             const auto& table = type >= 16 ? handlers_tipc : handlers;
             const auto it = table.find(ctx.GetCommand());

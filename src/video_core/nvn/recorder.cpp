@@ -1030,6 +1030,7 @@ Recorder::~Recorder() {
 }
 
 void Recorder::SetDeviceModes(u32 window_origin, u32 depth_mode) {
+    impl->window_origin.store(window_origin, std::memory_order_relaxed);
     impl->sink.SetDeviceModes(window_origin, depth_mode);
 }
 
@@ -1387,7 +1388,8 @@ u64 Recorder::QueuePresentTexture(u64 queue_va, u64 window_va, u32 slot) {
     ++impl->snapshot_cpu.presents;
     impl->snapshot_cpu.last_rearm_presents = impl->snapshot_cpu.presents;
     impl->sink.Present(PresentRequest{seq, queue->index, window->textures[slot], slot,
-                                      window->interval, window->crop});
+                                      window->interval, window->crop,
+                                      impl->window_origin.load(std::memory_order_relaxed)});
     return seq;
 }
 

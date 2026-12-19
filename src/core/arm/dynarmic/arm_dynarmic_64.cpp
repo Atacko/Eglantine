@@ -21,6 +21,8 @@
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
 #include "core/arm/dynarmic/nvn_scalar_svc.h"
 #include "core/core_timing.h"
+#include "core/debugger/det_log.h"
+#include "core/det_mode.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/k_thread.h"
 #include "core/hle/nvn/bridge.h"
@@ -105,24 +107,34 @@ void DynarmicCallbacks64::MemoryWrite128(u64 vaddr, Dynarmic::A64::Vector value)
 }
 
 bool DynarmicCallbacks64::MemoryWriteExclusive8(u64 vaddr, std::uint8_t value, std::uint8_t expected) {
-    return CheckMemoryAccess(vaddr, 1, Kernel::DebugWatchpointType::Write) &&
+    const bool ok = CheckMemoryAccess(vaddr, 1, Kernel::DebugWatchpointType::Write) &&
             m_memory.WriteExclusive8(vaddr, value, expected);
+    Core::Det::NoteExclusiveResult(ok, vaddr);
+    return ok;
 }
 bool DynarmicCallbacks64::MemoryWriteExclusive16(u64 vaddr, std::uint16_t value, std::uint16_t expected) {
-    return CheckMemoryAccess(vaddr, 2, Kernel::DebugWatchpointType::Write) &&
+    const bool ok = CheckMemoryAccess(vaddr, 2, Kernel::DebugWatchpointType::Write) &&
             m_memory.WriteExclusive16(vaddr, value, expected);
+    Core::Det::NoteExclusiveResult(ok, vaddr);
+    return ok;
 }
 bool DynarmicCallbacks64::MemoryWriteExclusive32(u64 vaddr, std::uint32_t value, std::uint32_t expected) {
-    return CheckMemoryAccess(vaddr, 4, Kernel::DebugWatchpointType::Write) &&
+    const bool ok = CheckMemoryAccess(vaddr, 4, Kernel::DebugWatchpointType::Write) &&
             m_memory.WriteExclusive32(vaddr, value, expected);
+    Core::Det::NoteExclusiveResult(ok, vaddr);
+    return ok;
 }
 bool DynarmicCallbacks64::MemoryWriteExclusive64(u64 vaddr, std::uint64_t value, std::uint64_t expected) {
-    return CheckMemoryAccess(vaddr, 8, Kernel::DebugWatchpointType::Write) &&
+    const bool ok = CheckMemoryAccess(vaddr, 8, Kernel::DebugWatchpointType::Write) &&
             m_memory.WriteExclusive64(vaddr, value, expected);
+    Core::Det::NoteExclusiveResult(ok, vaddr);
+    return ok;
 }
 bool DynarmicCallbacks64::MemoryWriteExclusive128(u64 vaddr, Dynarmic::A64::Vector value, Dynarmic::A64::Vector expected) {
-    return CheckMemoryAccess(vaddr, 16, Kernel::DebugWatchpointType::Write) &&
+    const bool ok = CheckMemoryAccess(vaddr, 16, Kernel::DebugWatchpointType::Write) &&
             m_memory.WriteExclusive128(vaddr, value, expected);
+    Core::Det::NoteExclusiveResult(ok, vaddr);
+    return ok;
 }
 
 void DynarmicCallbacks64::InstructionCacheOperationRaised(Dynarmic::A64::InstructionCacheOperation op, u64 value) {
@@ -202,9 +214,7 @@ bool ArmDynarmic64::TryScalarSvc(u32 svc) {
 
 void DynarmicCallbacks64::AddTicks(u64 ticks) {
     ASSERT(!m_parent.m_uses_wall_clock && "Dynarmic ticking disabled");
-    u64 amortized_ticks = ticks / Core::Hardware::NUM_CPU_CORES;
-    amortized_ticks = std::max<u64>(amortized_ticks, 1);
-    m_parent.m_system.CoreTiming().AddTicks(amortized_ticks);
+    m_parent.m_system.CoreTiming().AddExecutedCycles(ticks);
 }
 
 u64 DynarmicCallbacks64::GetTicksRemaining() {
@@ -441,7 +451,8 @@ bool ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     default:
         break;
     }
-    if (!Settings::IsFastmemEnabled()) {
+    const bool deterministic = Core::Det::ModeEligible();
+    if (!Settings::IsFastmemEnabled() || deterministic) {
         config.fastmem_pointer = std::nullopt;
         config.fastmem_exclusive_access = false;
     }

@@ -13,6 +13,7 @@
 
 #include "core/arm/arm_interface.h"
 #include "core/core.h"
+#include "core/debugger/det_log.h"
 #include "core/debugger/trace_hooks.h"
 #include "core/hle/kernel/k_process.h"
 #include "core/hle/kernel/svc.h"
@@ -2518,6 +2519,11 @@ void Call(Core::System& system, u32 imm) {
     if (svc_hook != nullptr) {
         svc_in = {GetArg64(args, 0), GetArg64(args, 1), GetArg64(args, 2), GetArg64(args, 3)};
     }
+    const bool det = Core::Det::Enabled();
+    std::array<uint64_t, 8> det_in{};
+    if (det) {
+        det_in = args;
+    }
     LOG_TRACE(Kernel_SVC, "{} [0]={:#x} [1]={:#x} [2]={:#x} [3]={:#x} [4]={:#x} [5]={:#x} [6]={:#x}",
         imm, GetArg64(args, 0), GetArg64(args, 1), GetArg64(args, 2),
         GetArg64(args, 3), GetArg64(args, 4), GetArg64(args, 5), GetArg64(args, 6));
@@ -2633,6 +2639,9 @@ void Call(Core::System& system, u32 imm) {
             .in = svc_in,
             .out = {GetArg64(args, 0), GetArg64(args, 1), GetArg64(args, 2)},
         });
+    }
+    if (det) {
+        Core::Det::OnSvc(system, GetCurrentThread(kernel), imm, det_in, args);
     }
     kernel.CurrentPhysicalCore().LoadSvcArguments(process, args);
 }

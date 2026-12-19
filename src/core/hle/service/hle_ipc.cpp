@@ -15,10 +15,13 @@
 #include <boost/range/algorithm_ext/erase.hpp>
 
 #include "common/assert.h"
+#include "common/cityhash.h"
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "common/scratch_buffer.h"
+#include "core/debugger/det_log.h"
+#include "core/det_mode.h"
 #include "core/guest_memory.h"
 #include "core/hle/kernel/k_auto_object.h"
 #include "core/hle/kernel/k_handle_table.h"
@@ -452,6 +455,24 @@ std::size_t HLERequestContext::WriteBuffer(const void* buffer, std::size_t size,
     return size;
 }
 
+void HLERequestContext::WriteGuestBuffer(Common::ProcessAddress address, const void* buffer,
+                                         std::size_t size) const {
+    if (Core::Det::Enabled()) {
+        det_output_hash = Common::CityHash64WithSeed(static_cast<const char*>(buffer), size,
+                                                     det_output_hash ^ 0x9e3779b97f4a7c15ULL);
+    }
+    if (Core::Det::ModeActive()) {
+        const auto* bytes = static_cast<const u8*>(buffer);
+        if (Core::Det::DeferReplyWrite(
+                [&mem = memory, address, data = std::vector<u8>(bytes, bytes + size)] {
+                    mem.WriteBlock(address, data.data(), data.size());
+                })) {
+            return;
+        }
+    }
+    memory.WriteBlock(address, buffer, size);
+}
+
 std::size_t HLERequestContext::WriteBufferB(const void* buffer, std::size_t size,
                                             std::size_t buffer_index) const {
     if (buffer_index >= BufferDescriptorB().size() || size == 0) {
@@ -469,7 +490,7 @@ std::size_t HLERequestContext::WriteBufferB(const void* buffer, std::size_t size
         return size;
     }
 
-    memory.WriteBlock(BufferDescriptorB()[buffer_index].Address(), buffer, size);
+    WriteGuestBuffer(BufferDescriptorB()[buffer_index].Address(), buffer, size);
     return size;
 }
 
@@ -490,7 +511,7 @@ std::size_t HLERequestContext::WriteBufferC(const void* buffer, std::size_t size
         return size;
     }
 
-    memory.WriteBlock(BufferDescriptorC()[buffer_index].Address(), buffer, size);
+    WriteGuestBuffer(BufferDescriptorC()[buffer_index].Address(), buffer, size);
     return size;
 }
 

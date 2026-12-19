@@ -669,6 +669,13 @@ public:
         return outgoing_domain_objects;
     }
 
+    u64 GetDetOutputHash() const {
+        return det_output_hash;
+    }
+    void ResetDetOutputHash() {
+        det_output_hash = 0;
+    }
+
 private:
     friend struct IPC::ResponseBuilder;
 
@@ -692,6 +699,10 @@ private:
 
     mutable std::array<Common::ScratchBuffer<u8>, 3> read_buffer_data_a{};
     mutable std::array<Common::ScratchBuffer<u8>, 3> read_buffer_data_x{};
+    mutable u64 det_output_hash{};
+
+    void WriteGuestBuffer(Common::ProcessAddress address, const void* buffer,
+                          std::size_t size) const;
 
     std::optional<IPC::CommandHeader> command_header;
     std::optional<IPC::HandleDescriptorHeader> handle_descriptor_header;

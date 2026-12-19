@@ -42,6 +42,7 @@
 #include "video_core/renderer_vulkan/nvn/nvn_submit_policy.h"
 #include "video_core/renderer_vulkan/nvn/nvn_untile_staging.h"
 #include "video_core/renderer_vulkan/nvn/nvn_upload.h"
+#include "video_core/renderer_vulkan/nvn/nvn_viewport.h"
 #include "video_core/renderer_vulkan/present/filters.h"
 #include "video_core/renderer_vulkan/present/fsr.h"
 #include "video_core/renderer_vulkan/present/fsr3.h"
@@ -271,7 +272,8 @@ public:
     std::filesystem::path gpu_capture_png;
     void WatchSnapshot(std::string tag, u64 peek_address = 0, u32 size_override = 0);
     [[nodiscard]] bool RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>& generated,
-                                     const VideoCommon::Nvn::PresentCrop& window_crop);
+                                     const VideoCommon::Nvn::PresentCrop& window_crop,
+                                     u32 window_origin);
     VkImage RawPresentCopy(Storage& s, VkFormat raw_format, bool sampled = false);
     struct PictureReadback {
         vk::Image image;
@@ -281,7 +283,7 @@ public:
     PictureReadback CreatePictureReadback(const Frame& frame, u32 width, u32 height);
     void RecordPictureReadback(PictureReadback& readback, VkImage source,
                                VkImageLayout source_layout, const PixelRect& source_rect,
-                               VkFilter filter, const PixelRect& target);
+                               VkFilter filter, const PixelRect& target, bool flip_y = false);
     void Finish(std::span<const VkSemaphore> binary_signals);
     void SetLookahead(const VC::Submission& submission, size_t list) {
         lookahead_submission = &submission;
@@ -882,7 +884,7 @@ private:
     void SubmitSegments(std::span<const VkSemaphore> binary_signals);
     bool RecordWindowFilter(Texture& texture, VkFormat source_format, const Frame& frame,
                             const PixelRect& crop, const PixelRect& picture,
-                            Settings::ScalingFilter filter, bool aligned_area);
+                            Settings::ScalingFilter filter, bool aligned_area, bool flip_y);
     void WarnUnsupportedPresentPasses(bool applied_filter);
     void GenerateFrames(size_t count, const Frame& frame, std::vector<Frame*>& generated);
     [[nodiscard]] GpuProf::Tag ProfTexture(GpuProf::Kind kind, u64 serial, u32 count = 0) const;
@@ -7568,7 +7570,8 @@ VkImage Recorder::RawPresentCopy(Storage& s, VkFormat raw_format, bool sampled) 
 
 bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, const Frame& frame,
                                   const PixelRect& crop, const PixelRect& picture,
-                                  Settings::ScalingFilter filter, bool aligned_area) {
+                                  Settings::ScalingFilter filter, bool aligned_area,
+                                  bool flip_y) {
     Storage& source = *texture.storage;
     using Settings::ScalingFilter;
     const bool native_size = crop.width == picture.width && crop.height == picture.height;
@@ -7654,6 +7657,9 @@ bool Recorder::RecordWindowFilter(Texture& texture, VkFormat source_format, cons
     upscale(cached.fsr);
     upscale(cached.fsr3);
     upscale(cached.sgsr);
+    if (flip_y) {
+        std::swap(uv.top, uv.bottom);
+    }
     auto descriptors = cached.pass->RecordTexture(
         Cmd(), frame, view, uv,
         {picture.x, picture.y, picture.x + picture.width, picture.y + picture.height});
@@ -7728,7 +7734,8 @@ GpuProf::Tag Recorder::ProfTexture(GpuProf::Kind kind, u64 serial, u32 count) co
 }
 
 bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>& generated,
-                             const VideoCommon::Nvn::PresentCrop& window_crop) {
+                             const VideoCommon::Nvn::PresentCrop& window_crop,
+                             u32 window_origin) {
     VideoCommon::NvnDrawProbe::OnPresent();
     if (impl.vtxcov_diag) {
         impl.VtxCovOnPresent();
@@ -7800,6 +7807,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
             ? VK_FILTER_NEAREST
             : VK_FILTER_LINEAR;
     const Layout::FramebufferLayout layout = impl.present_target->ScreenLayout();
+    const bool flip_y = PresentFlipsY(window_origin);
     const PixelRect guest_crop =
         CropRectOf(window_crop.x, window_crop.y, window_crop.width, window_crop.height,
                    guest.extent.width, guest.extent.height);
@@ -7839,7 +7847,7 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
         impl.device.IsFormatSupported(frame_format, VK_FORMAT_FEATURE_BLIT_DST_BIT,
                                       FormatType::Optimal);
     if (!area_blit && RecordWindowFilter(filter_texture, filter_format, frame, crop_rect,
-                                          picture_rect, window_filter, aligned_area)) {
+                                          picture_rect, window_filter, aligned_area, flip_y)) {
         through_passes = true;
         picture_source = *s.image;
         picture_layout = VK_IMAGE_LAYOUT_GENERAL;
@@ -7897,9 +7905,12 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
                 .baseArrayLayer = 0,
                 .layerCount = 1,
             },
-            .srcOffsets = {{static_cast<s32>(crop_rect.x), static_cast<s32>(crop_rect.y), 0},
+            .srcOffsets = {{static_cast<s32>(crop_rect.x),
+                            static_cast<s32>(flip_y ? crop_rect.y + crop_rect.height : crop_rect.y),
+                            0},
                            {static_cast<s32>(crop_rect.x + crop_rect.width),
-                            static_cast<s32>(crop_rect.y + crop_rect.height), 1}},
+                            static_cast<s32>(flip_y ? crop_rect.y : crop_rect.y + crop_rect.height),
+                            1}},
             .dstSubresource{
                 .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
                 .mipLevel = 0,
@@ -8128,9 +8139,10 @@ bool Recorder::RecordPresent(Texture& texture, Frame& frame, std::vector<Frame*>
         } else {
             prepare_readback_source();
             RecordPictureReadback(readback, picture_source, picture_layout, crop_rect,
-                                  present_filter, ScreenRect(requested_layout.screen,
-                                                             requested_layout.width,
-                                                             requested_layout.height));
+                                  present_filter,
+                                  ScreenRect(requested_layout.screen, requested_layout.width,
+                                             requested_layout.height),
+                                  flip_y);
         }
     };
     const bool gpu_capture_due = !gpu_capture_png.empty();
@@ -8234,7 +8246,7 @@ Recorder::PictureReadback Recorder::CreatePictureReadback(const Frame& frame, u3
 
 void Recorder::RecordPictureReadback(PictureReadback& readback, VkImage source_image,
                                      VkImageLayout source_layout, const PixelRect& source,
-                                     VkFilter filter, const PixelRect& target) {
+                                     VkFilter filter, const PixelRect& target, bool flip_y) {
     const VkImageSubresourceRange range{
         .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
         .baseMipLevel = 0,
@@ -8266,9 +8278,10 @@ void Recorder::RecordPictureReadback(PictureReadback& readback, VkImage source_i
                               barrier);
         const VkImageBlit blit{
             .srcSubresource{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-            .srcOffsets = {{static_cast<s32>(source.x), static_cast<s32>(source.y), 0},
+            .srcOffsets = {{static_cast<s32>(source.x),
+                            static_cast<s32>(flip_y ? source.y + source.height : source.y), 0},
                            {static_cast<s32>(source.x + source.width),
-                            static_cast<s32>(source.y + source.height), 1}},
+                            static_cast<s32>(flip_y ? source.y : source.y + source.height), 1}},
             .dstSubresource{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
             .dstOffsets = {{static_cast<s32>(target.x), static_cast<s32>(target.y), 0},
                            {static_cast<s32>(target.x + target.width),
@@ -8971,7 +8984,8 @@ void Context::Impl::ExecutePresent(const VC::PresentRequest& request, InFlight& 
         Recorder recorder(*this, request.queue, flight, true);
         recorder.gpu_capture_png = std::move(gpu_capture_png);
         replay_stage.store("present: record", std::memory_order_relaxed);
-        if (frame && !recorder.RecordPresent(*texture, *frame, generated, request.crop)) {
+        if (frame && !recorder.RecordPresent(*texture, *frame, generated, request.crop,
+                                                   request.window_origin)) {
             present_target->ReleaseFrame(std::exchange(frame, nullptr));
         }
         replay_stage.store("present: finish", std::memory_order_relaxed);

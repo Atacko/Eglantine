@@ -191,6 +191,8 @@ public:
     std::jthread RunOnHostCoreThread(std::string&& thread_name, std::function<void()> func,
                                      KProcess* process);
 
+    void RunOnGuestCoreThread(std::function<void()> func);
+
     KObjectNameGlobalData& ObjectNameGlobalData();
 
     KMemoryManager& MemoryManager();

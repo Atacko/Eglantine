@@ -29,6 +29,12 @@ public:
         return Emplace<PushMode::Try>(std::forward<Args>(args)...);
     }
 
+    [[nodiscard]] bool Full() const noexcept {
+        return producer.index.load(std::memory_order::relaxed) -
+                   consumer.index.load(std::memory_order::acquire) ==
+               Capacity;
+    }
+
     template <typename... Args>
     void EmplaceWait(Args&&... args) noexcept {
         Emplace<PushMode::Wait>(std::forward<Args>(args)...);

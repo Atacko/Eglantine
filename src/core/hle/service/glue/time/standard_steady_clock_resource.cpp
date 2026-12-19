@@ -7,6 +7,7 @@
 #include <chrono>
 
 #include "common/settings.h"
+#include "core/det_mode.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/kernel/svc.h"
@@ -19,6 +20,10 @@ namespace {
 [[maybe_unused]] constexpr u32 Max77620RtcSession = 0x3B000001;
 
 Result GetTimeInSeconds(Core::System& system, s64& out_time_s) {
+    if (const auto det = Core::Det::WallSeconds(system)) {
+        out_time_s = *det;
+        R_SUCCEED();
+    }
     out_time_s = std::chrono::duration_cast<std::chrono::seconds>(
                      std::chrono::system_clock::now().time_since_epoch())
                      .count();

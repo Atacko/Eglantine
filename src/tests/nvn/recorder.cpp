@@ -978,6 +978,21 @@ TEST_CASE("nvn recorder: completion applies event and report writes in order", "
     CHECK(f.sink.event_cpu[2].value == 4);
 }
 
+TEST_CASE("nvn recorder: each present carries the window origin it was queued under", "[nvn]") {
+    Fixture f;
+    REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));
+    REQUIRE(f.recorder.TextureInitialize(Obj(11), MakeTextureDesc(), Fixture::POOL, 0x10000));
+    REQUIRE(f.recorder.WindowInitialize(Obj(12), std::array<u64, 2>{Obj(10), Obj(11)}, 2));
+
+    CHECK(f.recorder.QueuePresentTexture(Fixture::QUEUE, Obj(12), 0) != 0);
+    f.recorder.SetDeviceModes(1, 0);
+    CHECK(f.recorder.QueuePresentTexture(Fixture::QUEUE, Obj(12), 1) != 0);
+    f.recorder.SetDeviceModes(0, 0);
+    REQUIRE(f.sink.presents.size() == 2);
+    CHECK(f.sink.presents[0].window_origin == 0);
+    CHECK(f.sink.presents[1].window_origin == 1);
+}
+
 TEST_CASE("nvn recorder: presents are ordered with submits", "[nvn]") {
     Fixture f;
     REQUIRE(f.recorder.TextureInitialize(Obj(10), MakeTextureDesc(), Fixture::POOL, 0));

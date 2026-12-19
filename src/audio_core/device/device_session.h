@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -62,6 +63,7 @@ public:
 
     u64 GetStreamPlayedSampleCountForSaveState() const;
     void SetPlayedSampleCountForSaveState(u64 count);
+    void SkipUnregisteredFrames(u64 frames);
 
     std::optional<std::chrono::nanoseconds> ThreadFunc();
 
@@ -82,6 +84,10 @@ private:
     std::shared_ptr<Core::Timing::EventType> thread_event;
     bool initialized{};
     Common::ScratchBuffer<s16> tmp_samples{};
+    std::atomic<u64> det_played{};
+    std::atomic<u64> det_appended{};
+    s64 det_last_ns{};
+    u64 det_frame_remainder{};
 };
 
 }
