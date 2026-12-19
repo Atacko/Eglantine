@@ -13,7 +13,7 @@ exe=${EGLANTINE_BIN:-$repo/build/bin/eglantine}
 [ -x "$exe" ] || { echo "no binary at $exe" >&2; exit 1; }
 mkdir -p "$session"
 
-for f in eden_log.txt eden_log.txt.old.txt; do
+for f in eglantine_log.txt eglantine_log.txt.old.txt; do
     [ -f "$data/log/$f" ] && cp -p "$data/log/$f" "$session/prev-$f"
 done
 

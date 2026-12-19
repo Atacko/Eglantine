@@ -98,10 +98,10 @@ $L stop
    `keys.txt`, `capture --settle 1` right after, repeat ~12 times; paste the PNGs into one contact
    sheet (PIL) and compare neighbours with vision, then zoom (`region`) into any patch that is
    only in one frame. Single captures while walking miss them.
-8b. **Flashes with a still camera: burst-capture every present.** Launch with
+   8b. **Flashes with a still camera: burst-capture every present.** Launch with
    `--env EDEN_NX2_FRAME_CAPTURE=<dir>` and write N to `<dir>/burst`: the next N presents are saved
    as `nx2-frame-<present>.tga` (every 2nd in practice, the readback is async). `scripts/oot_burst.sh
-   <tag> <N> [launch args]` boots, bursts and stops; `scripts/flash_scan.py <dir> <sheet.png>` finds
+<tag> <N> [launch args]` boots, bursts and stops; `scripts/flash_scan.py <dir> <sheet.png>` finds
    pixels >0.3 brighter than the median of the 8 frames around them and makes a sheet of the worst
    event. 400-600 frames (20-30 s in the lab) caught ~1 flash per run in OoT.
 9. **A/B a fix against the build without it** when the symptom is intermittent: save the fix
@@ -111,12 +111,12 @@ $L stop
 
 ### A crash the user reports from the Qt app
 
-Read the log timeline before any stack: `log/eden_log.txt` in the Eglantine data directory
+Read the log timeline before any stack: `log/eglantine_log.txt` in the Eglantine data directory
 (Linux default `~/.local/share/eglantine`, Windows `%APPDATA%\eglantine`, portable install
-`user/`; see `docs/user/HowToAccessLogs.mdx`). The previous run is `eden_log.txt.old.txt`.
+`user/`; see `docs/user/HowToAccessLogs.mdx`). The previous run is `eglantine_log.txt.old.txt`.
 
 ```bash
-LOG="${EGLANTINE_LOG:-${XDG_DATA_HOME:-$HOME/.local/share}/eglantine/log/eden_log.txt}"
+LOG="${EGLANTINE_LOG:-${XDG_DATA_HOME:-$HOME/.local/share}/eglantine/log/eglantine_log.txt}"
 tr -d '\000' < "$LOG" | grep -a -E "LogSettings: M- Renderer.gpu_accuracy|GPU thread split|Waited [0-9]+ s|Shutdown requested|Userspace PANIC|failed to stop|SIGSEGV"
 ```
 
@@ -126,7 +126,7 @@ tr -d '\000' < "$LOG" | grep -a -E "LogSettings: M- Renderer.gpu_accuracy|GPU th
 - A core written at teardown has no emulation threads left and often won't symbolize. Only a SEGV
   without a preceding stall has a useful `coredumpctl info` stack.
 - Several `Channel N waits on semaphore` lines at once, or a looping `Waited N s for the GPU
-  thread`, is a fence/split deadlock: see `references/gpu-split-hangs.md` for the signatures,
+thread`, is a fence/split deadlock: see `references/gpu-split-hangs.md` for the signatures,
   the split invariants and how to get live stacks.
 - `GPU thread split: stopped` / `engine methods run on a second thread` mid-log means the user
   switched GPU accuracy during the run. Reproduce that sequence (`gpu high`/`gpu low` in

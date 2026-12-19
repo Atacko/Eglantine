@@ -24,10 +24,10 @@ command output, request raw output or read the files directly.
 
 ## 2. Is it the right log?
 
-Logs rotate: `eden_log.txt` becomes `eden_log.txt.old.txt` at every launch and only that one
+Logs rotate: `eglantine_log.txt` becomes `eglantine_log.txt.old.txt` at every launch and only that one
 survives (`src/common/logging.cpp`). A 20-line log of an idle session after a crash is the
-relaunch's log. Ask for `eden_log.txt` copied BEFORE relaunching, or `eden_log.txt.old.txt` after
-one relaunch. On Windows the default path is `%APPDATA%\eglantine\log\eden_log.txt`; see
+relaunch's log. Ask for `eglantine_log.txt` copied BEFORE relaunching, or `eglantine_log.txt.old.txt` after
+one relaunch. On Windows the default path is `%APPDATA%\eglantine\log\eglantine_log.txt`; see
 `docs/user/HowToAccessLogs.mdx` for other platforms and portable installs.
 
 ## 3. How did it end?
@@ -36,7 +36,7 @@ one relaunch. On Windows the default path is `%APPDATA%\eglantine\log\eden_log.t
   was copied while running. A GPU device loss prints `ReportLoss: Device loss occurred!` first
   (it then sleeps 15 s).
 - Timeline of boot: `Guest counter frequency` -> AES assert (non-fatal, normal) -> `Using RomFS
-  directory next to the ExeFS` -> `Patching RomFS` (0.5-23 s later) -> `Module rtld loaded`. A log
+directory next to the ExeFS` -> `Patching RomFS` (0.5-23 s later) -> `Module rtld loaded`. A log
   that stops after the RomFS line waited on the loader.
 - `Unknown / unimplemented function` Critical lines for `nx2:` ports are auto-stubbed and normal.
   `keys for gen 0x17+ required` appears in working logs too.
@@ -63,8 +63,8 @@ one relaunch. On Windows the default path is `%APPDATA%\eglantine\log\eden_log.t
 
 ## 6. What to ask the tester
 
-1. Reproduce, then copy `eden_log.txt` from the Eglantine log directory before launching again
-   (`%APPDATA%\eglantine\log\eden_log.txt` on Windows; see `docs/user/HowToAccessLogs.mdx`).
+1. Reproduce, then copy `eglantine_log.txt` from the Eglantine log directory before launching again
+   (`%APPDATA%\eglantine\log\eglantine_log.txt` on Windows; see `docs/user/HowToAccessLogs.mdx`).
 2. Windows Event Viewer, Windows Logs, Application, "Application Error": the faulting module
    (`eglantine.exe` or `amdvlk64.dll`) separates a driver crash from ours.
 3. GPU and driver version if the log has no `Report:` lines; PGO or not; exact environment variables
